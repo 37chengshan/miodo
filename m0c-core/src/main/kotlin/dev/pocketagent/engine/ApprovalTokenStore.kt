@@ -14,9 +14,8 @@ sealed interface TokenDecision {
 /**
  * In-memory single-consumption store for approval tokens.
  *
- * The store is the authority: [Approval.consumed] is only a snapshot. Checks run
- * in the order replay → expiry → epoch → digests so a stale or replayed token
- * cannot be distinguished into a weaker reason.
+ * Expiry uses the monotonic clock by default, so a wall-clock rollback cannot
+ * extend a ticket. [useWallClockExpiry] exists only for the oracle's mutation.
  */
 class ApprovalTokenStore(
     /** Test-only mutation hook: when true, consumption is not recorded. */
@@ -27,18 +26,25 @@ class ApprovalTokenStore(
 
     fun consume(
         approval: Approval,
-        now: Long,
+        nowWall: Long,
+        nowElapsed: Long,
         epoch: Long,
         targetDigest: TargetDigest,
         effectDigest: EffectDigest,
         skipEpochCheck: Boolean = false,
+        useWallClockExpiry: Boolean = false,
     ): TokenDecision =
         synchronized(lock) {
             val ignoringConsumption = skipConsume()
             if (!ignoringConsumption && (approval.consumed || consumed.contains(approval.approvalId))) {
                 return TokenDecision.Rejected("consumed")
             }
-            if (approval.isExpired(now)) return TokenDecision.Rejected("expired")
+            val expired = if (useWallClockExpiry) {
+                nowWall > approval.ttl
+            } else {
+                nowElapsed > approval.ttlElapsed
+            }
+            if (expired) return TokenDecision.Rejected("expired")
             if (!skipEpochCheck && approval.epoch != epoch) {
                 return TokenDecision.Rejected("epoch_mismatch")
             }

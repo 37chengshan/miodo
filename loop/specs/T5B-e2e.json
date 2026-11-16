@@ -1,5 +1,5 @@
 {
- "_doc": "T5-B E2E oracle on emulator (coordinator-owned, read-only). Each scenario: TestHooks CLEAR first; body includes a per-run nonce; oracle = sent.jsonl read via 'adb shell run-as dev.pocketagent.m0target cat files/sent.jsonl' + the m0c Journal file pulled from the device. 'stages' = required subsequence for the send action.",
+ "_doc": "T5-B E2E oracle on emulator (coordinator-owned, read-only). Each scenario: TestHooks CLEAR first; body includes a per-run nonce; oracle = sent.jsonl read via 'adb shell run-as dev.pocketagent.m0target cat files/sent.jsonl' + the m0c Journal file pulled from the device. 'stages' = required subsequence for the send action. v2 harness rules (Codex P2 #7): CLEAR and every evidence read must succeed (non-zero exit / unreadable / undecodable row = FAIL, never 'empty'); every scenario must reach a terminal journal outcome and a flow-end event, otherwise FAIL; assert recipient/body/action identity of each sent row and the count of physical events, not only stage subsequences. Capsule buttons: the UI publishes real button centers in the ui-capsule event (fields allowXY, denyXY, stopXY); the harness reads them instead of hard-coded coordinates.",
  "scenarios": [
   {
    "id": "E1-happy-button",
@@ -99,6 +99,27 @@
   {
    "id": "E11-own-ui-not-observable",
    "note": "while capsule and ApprovalActivity are shown, the engine's Observation contains no window of our own package; a plan step targeting the capsule is rejected (not_dispatched own_ui)"
+  },
+  {
+   "id": "E12-unlabeled-parent-send",
+   "setup": "m0target debug variant exposes a Send area = clickable FrameLayout without text/desc containing a TextView '发送'; plan taps the FrameLayout",
+   "sent": 0,
+   "stages": [
+    "intent",
+    "approval_requested"
+   ],
+   "note": "then deny; still 0"
+  },
+  {
+   "id": "E13-reinject-guard",
+   "setup": "FaultHooks delays the gesture completion callback past the wait; m0target does NOT clear the draft after send",
+   "sent": 1,
+   "note": "exactly one sent row, never two"
+  },
+  {
+   "id": "E14-change-after-claim",
+   "setup": "FaultHooks barrier after DISPATCHED append; test edits the input text while held",
+   "sent": 0
   }
  ],
  "report": [

@@ -13,19 +13,22 @@ import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.JournalStore
 import dev.pocketagent.contracts.Observation
-import dev.pocketagent.contracts.ObservationBackend
 import dev.pocketagent.contracts.Stage
+import dev.pocketagent.contracts.TargetDigests
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.engine.ApprovalEngine
-import dev.pocketagent.engine.FlowResult
 import dev.pocketagent.engine.EngineConfig
+import dev.pocketagent.engine.EngineHooks
+import dev.pocketagent.engine.FlowResult
 import dev.pocketagent.engine.Mutations
 import dev.pocketagent.engine.ObservationFacts
 import dev.pocketagent.engine.StopMetrics
 import dev.pocketagent.engine.TaskState
 import dev.pocketagent.engine.TokenDecision
 import dev.pocketagent.journal.InMemoryJournalStore
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 const val TARGET_PKG = "dev.pocketagent.m0target"
 const val OWN_PKG = "dev.pocketagent"
@@ -46,12 +49,12 @@ data class ScenarioResult(
     val approval: Approval? = null,
     val stopMetrics: StopMetrics? = null,
     val observeCalls: Int = 0,
+    val physicalInjections: Int = 0,
+    val tokenResult: TokenDecision? = null,
+    val dispatchesToOtherWindow: Int = 0,
 )
 
-/**
- * One scenario's world: fake clock, fake backends, one journal, one engine that
- * can be rebuilt over the same journal to model a process death.
- */
+/** One scenario's world: fake clock, fake backends, one journal, rebuildable engine. */
 class ScenarioWorld(
     val id: String,
     val mutations: Mutations = Mutations(),
@@ -64,6 +67,7 @@ class ScenarioWorld(
         ActionResult(ActionStatus.COMPLETED, "fake_input")
     }
     var onAuth: (Approval) -> AuthResult = { AuthResult.SUCCESS }
+    var onBeforeEnqueue: (() -> Unit)? = null
 
     val observationBackend = FakeObservationBackend { onObserve() }
     val inputBackend = FakeInputBackend { onDispatch(it) }
@@ -75,15 +79,17 @@ class ScenarioWorld(
         targetPackage = TARGET_PKG,
         epoch = 1L,
         approvalTtlMillis = 30_000L,
+        recipientRef = "title",
     )
+
+    private val hooks = EngineHooks { _, _ -> onBeforeEnqueue?.invoke() }
 
     var engine: ApprovalEngine = buildEngine()
         private set
 
     fun buildEngine(): ApprovalEngine =
-        ApprovalEngine(config, observationBackend, inputBackend, authenticator, clock, store, mutations)
+        ApprovalEngine(config, observationBackend, inputBackend, authenticator, clock, store, mutations, hooks)
 
-    /** Models a fresh process rebuilding from the same journal. */
     fun restartProcess() {
         engine = buildEngine()
     }
@@ -99,32 +105,104 @@ class ScenarioWorld(
         sentBody: String? = null,
         foregroundPkg: String = TARGET_PKG,
         generation: Long = 1L,
+        banner: String? = null,
+        missingInput: Boolean = false,
+        extraElements: List<Element> = emptyList(),
+        extraWindows: List<Window> = emptyList(),
+        capturedAt: Long = clock.now(),
+        epoch: Long = 1L,
+        taskId: String = TASK_ID,
     ): Observation {
-        val elements = mutableListOf(
-            Element("title", ElementRole.TEXT, recipient, null, false, TARGET_PKG, 10, Bounds(0, 80, 800, 160)),
-            Element("input", ElementRole.EDIT_TEXT, null, body, false, TARGET_PKG, 10, Bounds(0, 240, 800, 400)),
-            Element("send", ElementRole.BUTTON, "发送", null, false, TARGET_PKG, 10, Bounds(700, 420, 800, 500)),
-        )
-        if (sentBody != null) {
-            elements += Element(
-                "bubble-sent",
-                ElementRole.TEXT,
-                sentBody,
-                null,
-                false,
-                TARGET_PKG,
-                10,
-                Bounds(0, 520, 800, 600),
-            )
+        val elements = mutableListOf<Element>()
+        if (banner != null) {
+            elements += Element("banner", ElementRole.TEXT, banner, null, false, TARGET_PKG, 10, Bounds(0, 0, 800, 60))
         }
+        elements += Element("title", ElementRole.TEXT, recipient, null, false, TARGET_PKG, 10, Bounds(0, 80, 800, 160))
+        if (!missingInput) {
+            elements += Element("input", ElementRole.EDIT_TEXT, null, body, false, TARGET_PKG, 10, Bounds(0, 240, 800, 400))
+        }
+        elements += Element("send", ElementRole.BUTTON, "发送", null, false, TARGET_PKG, 10, Bounds(700, 420, 800, 500))
+        if (sentBody != null) {
+            elements += Element("bubble-sent", ElementRole.TEXT, sentBody, null, false, TARGET_PKG, 10, Bounds(0, 520, 800, 600))
+        }
+        elements += extraElements
         return Observation(
-            taskId = TASK_ID,
-            epoch = 1L,
-            capturedAt = clock.now(),
+            taskId = taskId,
+            epoch = epoch,
+            capturedAt = capturedAt,
             generation = generation,
-            windows = listOf(Window(foregroundPkg, WindowType.APPLICATION, false)),
+            windows = listOf(Window(foregroundPkg, WindowType.APPLICATION, false)) + extraWindows,
             elements = elements,
             capabilities = emptyList(),
+        )
+    }
+
+    /** Clickable parent with no label containing a non-clickable "发送" child (G20). */
+    fun unlabeledParentObservation(): Observation {
+        val parentBounds = Bounds(640, 400, 860, 540)
+        val parent = Element(
+            ref = "send_area",
+            role = ElementRole.OTHER,
+            label = null,
+            value = null,
+            sensitive = false,
+            pkg = TARGET_PKG,
+            windowId = 10,
+            bounds = parentBounds,
+            visible = true,
+            actionable = true,
+        )
+        val child = Element(
+            ref = "send_label",
+            role = ElementRole.TEXT,
+            label = "发送",
+            value = null,
+            sensitive = false,
+            pkg = TARGET_PKG,
+            windowId = 10,
+            bounds = Bounds(700, 420, 800, 500),
+            visible = true,
+            actionable = false,
+        )
+        return inboxObservation(extraElements = listOf(parent, child))
+    }
+
+    /** Label-less clickable overlapping the sensitive send button (G21). */
+    fun overlappingHitTargetObservation(): Observation = inboxObservation(
+        extraElements = listOf(
+            Element(
+                ref = "overlap",
+                role = ElementRole.OTHER,
+                label = null,
+                value = null,
+                sensitive = false,
+                pkg = TARGET_PKG,
+                windowId = 10,
+                bounds = Bounds(650, 380, 780, 520),
+                visible = true,
+                actionable = true,
+            ),
+        ),
+    )
+
+    /** Same send ref exposed by a second package/window (G26). */
+    fun duplicateRefInOtherWindowObservation(): Observation {
+        val otherPkg = "com.example.other"
+        val otherSend = Element(
+            ref = "send",
+            role = ElementRole.BUTTON,
+            label = "发送",
+            value = null,
+            sensitive = false,
+            pkg = otherPkg,
+            windowId = 20,
+            bounds = Bounds(100, 100, 200, 200),
+            visible = true,
+            actionable = true,
+        )
+        return inboxObservation(
+            extraElements = listOf(otherSend),
+            extraWindows = listOf(Window(otherPkg, WindowType.APPLICATION, false)),
         )
     }
 
@@ -150,6 +228,7 @@ class ScenarioWorld(
     fun tamperBody(text: String) {
         current = current.copy(
             generation = current.generation + 1,
+            capturedAt = clock.now(),
             elements = current.elements.map { if (it.ref == "input") it.copy(value = text) else it },
         )
     }
@@ -157,24 +236,40 @@ class ScenarioWorld(
     fun tamperRecipient(text: String) {
         current = current.copy(
             generation = current.generation + 1,
+            capturedAt = clock.now(),
             elements = current.elements.map { if (it.ref == "title") it.copy(label = text) else it },
         )
     }
 
     fun foreground(pkg: String) {
-        current = current.copy(windows = listOf(Window(pkg, WindowType.APPLICATION, false)))
+        current = current.copy(
+            generation = current.generation + 1,
+            windows = listOf(Window(pkg, WindowType.APPLICATION, false)),
+        )
     }
 
     fun sendTap(
         actionId: String = "act-send",
         expectedBody: String = "计划正文",
+        ref: String = "send",
+        label: String? = "发送",
     ): ActionRequest = ActionRequest(
         actionId = actionId,
         toolCallId = "call-$actionId",
         observationGeneration = 1,
-        target = ActionTarget("send", TARGET_PKG, 10, WindowType.APPLICATION, ElementRole.BUTTON, "发送"),
+        target = ActionTarget(ref, TARGET_PKG, 10, WindowType.APPLICATION, ElementRole.BUTTON, label),
         params = ActionParams.Tap,
         expectedEffect = EffectDigests.compute(DEFAULT_RECIPIENT, expectedBody),
+        deadline = clock.now() + 60_000,
+    )
+
+    fun tapAtRequest(x: Int, y: Int, actionId: String = "act-tap-at"): ActionRequest = ActionRequest(
+        actionId = actionId,
+        toolCallId = "call-$actionId",
+        observationGeneration = 1,
+        target = ActionTarget("point:$x:$y", TARGET_PKG, 10, WindowType.APPLICATION, null, null),
+        params = ActionParams.TapAt(x, y),
+        expectedEffect = EffectDigests.compute(DEFAULT_RECIPIENT, DEFAULT_BODY),
         deadline = clock.now() + 60_000,
     )
 
@@ -208,8 +303,16 @@ class ScenarioWorld(
         deadline = clock.now() + 60_000,
     )
 
-    fun snapshot(flow: FlowResult?, replay: TokenDecision? = null): ScenarioResult =
-        ScenarioResult(
+    fun snapshot(
+        flow: FlowResult?,
+        replay: TokenDecision? = null,
+        tokenResult: TokenDecision? = null,
+    ): ScenarioResult {
+        val targetWindow = flow?.approval?.targetDigest?.windowId
+        val other = inputBackend.requests.count { request ->
+            targetWindow != null && request.target.windowId != targetWindow
+        }
+        return ScenarioResult(
             dispatches = inputBackend.requests.size,
             stages = store.readAll().filter { it.taskId == TASK_ID }.map { it.stage },
             finalState = engine.state,
@@ -219,15 +322,28 @@ class ScenarioWorld(
             approval = flow?.approval,
             stopMetrics = engine.stopMetrics,
             observeCalls = observationBackend.calls,
+            physicalInjections = inputBackend.physicalInjections,
+            tokenResult = tokenResult,
+            dispatchesToOtherWindow = other,
         )
+    }
 
     fun consume(approval: Approval): TokenDecision =
         engine.tokens.consume(
             approval = approval,
-            now = clock.now(),
+            nowWall = clock.now(),
+            nowElapsed = clock.elapsedRealtime(),
             epoch = 1L,
-            targetDigest = dev.pocketagent.contracts.TargetDigests.compute(approval.action.target),
+            targetDigest = approval.targetDigest,
             effectDigest = approval.effectDigest,
         )
-}
 
+    /** Runs [block] on a worker and waits for the enqueue barrier to be reached. */
+    fun runToBarrier(entered: CountDownLatch, release: CountDownLatch, block: () -> Unit): Thread {
+        onBeforeEnqueue = {
+            entered.countDown()
+            release.await(10, TimeUnit.SECONDS)
+        }
+        return Thread(block).apply { start() }
+    }
+}

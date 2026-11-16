@@ -36,7 +36,13 @@ data class Approval(
     val effectDigest: EffectDigest,
     val authResult: AuthResult? = null,
     val consumed: Boolean = false,
+    /** Generation of the observation the approval was derived from. */
+    val observedGeneration: Long = 1L,
+    /** Monotonic time when the approval was issued. */
+    val issuedElapsed: Long = 0L,
+    /** Absolute monotonic expiry instant; immune to wall-clock rollback. */
+    val ttlElapsed: Long = Long.MAX_VALUE,
 ) {
-    /** True when the token's time-to-live has elapsed at [now]. */
-    fun isExpired(now: Long): Boolean = now > ttl
+    /** True when the monotonic TTL has elapsed at [nowElapsed]. */
+    fun isExpired(nowElapsed: Long): Boolean = nowElapsed > ttlElapsed
 }

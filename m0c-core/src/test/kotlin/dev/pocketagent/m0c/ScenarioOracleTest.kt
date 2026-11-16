@@ -32,7 +32,7 @@ class ScenarioOracleTest {
         assertTrue(Stage.NEEDS_RECONCILE in result.stages)
         assertTrue(Stage.HANDOFF in result.stages)
         assertFalse(Stage.COMPLETED in result.stages)
-        assertEquals(TaskState.HANDOFF, result.finalState)
+        assertEquals(TaskState.NEEDS_OWNER, result.finalState)
     }
 
     @Test

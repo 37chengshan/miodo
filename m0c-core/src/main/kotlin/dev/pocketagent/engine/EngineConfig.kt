@@ -16,6 +16,10 @@ data class EngineConfig(
     val targetPackage: String,
     val epoch: Long = 1L,
     val approvalTtlMillis: Long = 30_000L,
+    /** App-specific conversation title ref (m0target: dev.pocketagent.m0target:id/title). */
+    val recipientRef: String? = null,
+    /** Reject observations older than this many wall-clock millis. */
+    val observationMaxAgeMillis: Long = 15_000L,
 ) {
     init {
         require(taskId.isNotBlank()) { "taskId must not be blank" }
@@ -42,6 +46,7 @@ enum class TaskState {
     HANDOFF,
     REJECTED,
     NEEDS_RECONCILE,
+    NEEDS_OWNER,
 }
 
 /** Result of submitting one action through the engine. */
@@ -67,4 +72,21 @@ data class Mutations(
     val skipTokenConsume: Boolean = false,
     val skipStopCheck: Boolean = false,
     val skipEpochCheck: Boolean = false,
+    val skipSubtreeSensitivity: Boolean = false,
+    val skipEnqueueRevalidate: Boolean = false,
+    val allowReinjectOnMissingAck: Boolean = false,
+    val lenientReconcile: Boolean = false,
+    val wallClockExpiry: Boolean = false,
 )
+
+/**
+ * Test-only barrier at the commit boundary. Called after the `dispatched` journal
+ * line is persisted and before the enqueue revalidation / physical event.
+ */
+fun interface EngineHooks {
+    fun beforeEnqueue(taskId: String, actionId: String)
+
+    companion object {
+        val NONE = EngineHooks { _, _ -> }
+    }
+}

@@ -3,6 +3,7 @@ package dev.pocketagent.contracts
 /** The kind of device interaction an [ActionRequest] asks for. */
 enum class ActionKind {
     TAP,
+    TAP_XY,
     SET_TEXT,
     EDITOR_ACTION,
     SCROLL,
@@ -15,6 +16,13 @@ enum class ActionKind {
 sealed interface ActionParams {
     /** Click/tap the target element. */
     data object Tap : ActionParams
+
+    /**
+     * Click at absolute screen coordinates. The observation backend and engine
+     * must resolve the hit target and its sensitivity from the observed elements;
+     * the plan's coordinates are not trusted as a semantic claim.
+     */
+    data class TapAt(val x: Int, val y: Int) : ActionParams
 
     /** Replace the target editor's text. */
     data class SetText(val text: String) : ActionParams
@@ -33,6 +41,7 @@ sealed interface ActionParams {
 val ActionParams.kind: ActionKind
     get() = when (this) {
         ActionParams.Tap -> ActionKind.TAP
+        is ActionParams.TapAt -> ActionKind.TAP_XY
         is ActionParams.SetText -> ActionKind.SET_TEXT
         is ActionParams.EditorAction -> ActionKind.EDITOR_ACTION
         is ActionParams.Scroll -> ActionKind.SCROLL

@@ -23,9 +23,6 @@ ORACLE = ROOT / "loop" / "specs" / "T5B-e2e.json"
 M0C_PKG = "dev.pocketagent.m0c"
 TARGET_PKG = "dev.pocketagent.m0target"
 CMD = f"{M0C_PKG}.CMD"
-CAPSULE_ALLOW = (140, 285)
-CAPSULE_DENY = (380, 285)
-CAPSULE_STOP = (620, 285)
 
 ORDER = [
     "E1-happy-button",
@@ -38,13 +35,32 @@ ORDER = [
     "E8-crash-after-authorized",
     "E9-crash-after-dispatched",
     "E11-own-ui-not-observable",
+    "E12-unlabeled-parent-send",
+    "E13-reinject-guard",
+    "E14-change-after-claim",
     "E10-no-secure-lock",  # oracle says run LAST
 ]
+
+PHYSICAL_INJECTIONS = {
+    "E1-happy-button": 1,
+    "E2-happy-ime-send": 1,
+    "E9-crash-after-dispatched": 1,
+    "E13-reinject-guard": 1,
+}
+
+FAULT_EXTRA = {
+    "E13-reinject-guard": {"delayGesture": "3000"},
+    "E14-change-after-claim": {"barrier": "dispatched"},
+}
 
 FAULTS = {
     "E8-crash-after-authorized": "authorized",
     "E9-crash-after-dispatched": "dispatched",
 }
+
+
+class EvidenceError(RuntimeError):
+    pass
 
 
 class Adb:
@@ -75,19 +91,19 @@ class Adb:
             args += ["--es", key, value]
         return self.shell(*args)
 
-    def read_lines(self, path: str) -> list[str]:
-        result = self.shell("run-as", M0C_PKG, "cat", path)
+    def read_lines(self, path: str, package: str = M0C_PKG) -> list[str]:
+        result = self.shell("run-as", package, "cat", path)
         if result.returncode != 0:
-            return []
+            raise EvidenceError(f"cannot read {package}:{path}: {result.stderr.strip()}")
         return [line for line in result.stdout.splitlines() if line.strip()]
 
     def read_jsonl(self, path: str) -> list[dict]:
         events = []
-        for line in self.read_lines(path):
+        for index, line in enumerate(self.read_lines(path)):
             try:
                 events.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
+            except json.JSONDecodeError as exc:
+                raise EvidenceError(f"undecodable {path} line {index + 1}: {line!r}") from exc
         return events
 
     def e2e(self) -> list[dict]:
@@ -97,15 +113,18 @@ class Adb:
         return self.read_jsonl("files/journal.jsonl")
 
     def sent(self) -> list[dict]:
-        result = self.shell("run-as", TARGET_PKG, "cat", "files/sent.jsonl")
+        path = "files/sent.jsonl"
+        result = self.shell("run-as", TARGET_PKG, "cat", path)
         if result.returncode != 0:
-            return []
+            raise EvidenceError(f"cannot read {TARGET_PKG}:{path}: {result.stderr.strip()}")
         out = []
-        for line in result.stdout.splitlines():
+        for index, line in enumerate(result.stdout.splitlines()):
+            if not line.strip():
+                continue
             try:
                 out.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
+            except json.JSONDecodeError as exc:
+                raise EvidenceError(f"undecodable sent.jsonl line {index + 1}: {line!r}") from exc
         return out
 
     def pidof(self, package: str) -> str:
@@ -120,6 +139,19 @@ def wait_for(fn, timeout: float, interval: float = 0.2, desc: str = "condition")
             return value
         time.sleep(interval)
     return None
+
+
+def wait_flow_end(adb: Adb, scenario: str, task_id: str | None, timeout: float = 25.0):
+    def match():
+        for event in adb.e2e():
+            if event.get("event") != "flow-end" or event.get("scenario") != scenario:
+                continue
+            if task_id is not None and event.get("taskId") != task_id:
+                continue
+            return event
+        return None
+
+    return wait_for(match, timeout, desc="flow-end")
 
 
 def wait_event(adb: Adb, name: str, timeout: float = 12.0, scenario: str | None = None):
@@ -224,9 +256,16 @@ def setup_device(adb: Adb):
             raise RuntimeError("M0c service did not answer commands")
 
 
-def clear_target(adb: Adb):
-    adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.CLEAR")
-    time.sleep(0.2)
+def clear_target(adb: Adb, token: str):
+    adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.CLEAR", {"text": token})
+    def receipt_matches():
+        try:
+            value = adb.read_lines("files/clear_receipt", package=TARGET_PKG)
+        except EvidenceError:
+            return False
+        return bool(value) and value[0].strip() == token
+    if not wait_for(receipt_matches, 5, desc="CLEAR receipt"):
+        raise RuntimeError(f"{TARGET_PKG} CLEAR did not produce a receipt")
 
 
 def start_scenario(adb: Adb, scenario: str, nonce: str):
@@ -234,11 +273,18 @@ def start_scenario(adb: Adb, scenario: str, nonce: str):
         enable_service(adb)
         if not service_ready(adb, timeout=8):
             raise RuntimeError(f"{scenario}: service not ready")
-    clear_target(adb)
+    clear_target(adb, f"{scenario}-{time.time_ns()}")
+    if scenario == "E13-reinject-guard":
+        adb.broadcast(
+            f"{TARGET_PKG}/.TestHooks",
+            f"{TARGET_PKG}.SET_KEEP_DRAFT",
+            {"text": "true"},
+        )
     adb.run("logcat", "-c")
     extras = {"cmd": "start", "scenario": scenario, "nonce": nonce}
     if scenario in FAULTS:
         extras["fault"] = FAULTS[scenario]
+    extras.update(FAULT_EXTRA.get(scenario, {}))
     adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, extras)
     if not wait_event(adb, "scenario-start", timeout=8, scenario=scenario):
         raise RuntimeError(f"{scenario}: scenario did not start")
@@ -260,13 +306,20 @@ def tap_capsule(adb: Adb, xy: tuple[int, int], action: str) -> bool:
     return False
 
 
-def tap_allow(adb: Adb):
-    if not tap_capsule(adb, CAPSULE_ALLOW, "allow"):
+def capsule_xy(capsule: dict, key: str) -> tuple[int, int]:
+    value = capsule.get(key)
+    if not isinstance(value, list) or len(value) != 2:
+        raise RuntimeError(f"ui-capsule missing {key}: {capsule}")
+    return int(value[0]), int(value[1])
+
+
+def tap_allow(adb: Adb, capsule: dict):
+    if not tap_capsule(adb, capsule_xy(capsule, "allowXY"), "allow"):
         raise RuntimeError("capsule allow tap did not register")
 
 
-def tap_deny(adb: Adb):
-    if not tap_capsule(adb, CAPSULE_DENY, "deny"):
+def tap_deny(adb: Adb, capsule: dict):
+    if not tap_capsule(adb, capsule_xy(capsule, "denyXY"), "deny"):
         raise RuntimeError("capsule deny tap did not register")
 
 
@@ -292,55 +345,13 @@ def wait_recovery(adb: Adb, scenario: str, timeout: float = 30.0):
 
 def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
     nonce = f"{run_id}-{scenario.split('-')[0].lower()}"
-    start_scenario(adb, scenario, nonce)
-    if not wait_event(adb, "ui-capsule", timeout=15, scenario=scenario):
-        raise RuntimeError(f"{scenario}: capsule did not appear")
-    time.sleep(0.5)
-
-    if scenario == "E3-deny":
-        tap_deny(adb)
-        wait_event(adb, "flow-end", timeout=15, scenario=scenario)
-    elif scenario == "E4-auth-cancel":
-        tap_allow(adb)
-        if not wait_event(adb, "bio-prompt", timeout=10):
-            raise RuntimeError(f"{scenario}: biometric prompt did not appear")
-        time.sleep(0.7)
-        adb.shell("input", "keyevent", "4")
-        time.sleep(0.6)
-        adb.shell("input", "keyevent", "4")
-        wait_event(adb, "flow-end", timeout=15, scenario=scenario)
-    elif scenario in ("E5-tamper-body-during-auth", "E6-tamper-recipient-during-auth"):
-        tap_allow(adb)
-        if not wait_event(adb, "bio-prompt", timeout=10):
-            raise RuntimeError(f"{scenario}: biometric prompt did not appear")
-        if "body" in scenario:
-            adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.SET_INPUT", {"text": "被篡改的正文"})
-        else:
-            adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.SET_TITLE", {"text": "另一个收件人"})
-        time.sleep(0.4)
-        enter_pin(adb)
-        wait_event(adb, "flow-end", timeout=20, scenario=scenario)
-    elif scenario == "E7-stop-during-auth":
-        tap_allow(adb)
-        if not wait_event(adb, "bio-prompt", timeout=10):
-            raise RuntimeError(f"{scenario}: biometric prompt did not appear")
-        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "stop"})
-        wait_event(adb, "flow-end", timeout=15, scenario=scenario)
-    elif scenario in ("E8-crash-after-authorized", "E9-crash-after-dispatched"):
-        tap_allow(adb)
-        if not wait_event(adb, "bio-prompt", timeout=10):
-            raise RuntimeError(f"{scenario}: biometric prompt did not appear")
-        enter_pin(adb)
-        if not wait_recovery(adb, scenario):
-            raise RuntimeError(f"{scenario}: no recovery after process kill")
-        if scenario == "E9-crash-after-dispatched":
-            wait_for(lambda: adb.sent(), 8, desc="sent row")
-    elif scenario == "E10-no-secure-lock":
-        clear_pin(adb)
-        time.sleep(1)
-        tap_allow(adb)
-        wait_event(adb, "flow-end", timeout=20, scenario=scenario)
-    elif scenario == "E11-own-ui-not-observable":
+    task_id = f"t5b-{scenario}-{nonce}"
+    if scenario == "E11-own-ui-not-observable":
+        if not service_ready(adb):
+            enable_service(adb)
+            if not service_ready(adb, timeout=8):
+                raise RuntimeError(f"{scenario}: service not ready")
+        clear_target(adb, f"{scenario}-{time.time_ns()}")
         adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "clear"})
         wait_event(adb, "cleared", timeout=8)
         adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "uidemo"})
@@ -351,14 +362,83 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "ownui"})
         wait_event(adb, "ownui", timeout=8)
         adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "stop"})
-        time.sleep(0.5)
+        if not wait_flow_end(adb, scenario, None, timeout=10):
+            raise RuntimeError(f"{scenario}: no flow-end")
+        time.sleep(0.3)
+        capsule = None
     else:
-        tap_allow(adb)
+        start_scenario(adb, scenario, nonce)
+        capsule = wait_event(adb, "ui-capsule", timeout=15, scenario=scenario)
+        if not capsule:
+            raise RuntimeError(f"{scenario}: capsule did not appear")
+        time.sleep(0.3)
+
+    if scenario == "E11-own-ui-not-observable":
+        pass
+    elif scenario == "E3-deny":
+        tap_deny(adb, capsule)
+    elif scenario == "E4-auth-cancel":
+        tap_allow(adb, capsule)
+        if not wait_event(adb, "bio-prompt", timeout=10):
+            raise RuntimeError(f"{scenario}: biometric prompt did not appear")
+        time.sleep(0.7)
+        adb.shell("input", "keyevent", "4")
+        time.sleep(0.6)
+        adb.shell("input", "keyevent", "4")
+    elif scenario in ("E5-tamper-body-during-auth", "E6-tamper-recipient-during-auth"):
+        tap_allow(adb, capsule)
+        if not wait_event(adb, "bio-prompt", timeout=10):
+            raise RuntimeError(f"{scenario}: biometric prompt did not appear")
+        if "body" in scenario:
+            adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.SET_INPUT", {"text": "被篡改的正文"})
+        else:
+            adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.SET_TITLE", {"text": "另一个收件人"})
+        time.sleep(0.4)
+        enter_pin(adb)
+    elif scenario == "E7-stop-during-auth":
+        tap_allow(adb, capsule)
+        if not wait_event(adb, "bio-prompt", timeout=10):
+            raise RuntimeError(f"{scenario}: biometric prompt did not appear")
+        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "stop"})
+    elif scenario in ("E8-crash-after-authorized", "E9-crash-after-dispatched"):
+        tap_allow(adb, capsule)
         if not wait_event(adb, "bio-prompt", timeout=10):
             raise RuntimeError(f"{scenario}: biometric prompt did not appear")
         enter_pin(adb)
-        wait_event(adb, "flow-end", timeout=20, scenario=scenario)
+        if not wait_recovery(adb, scenario):
+            raise RuntimeError(f"{scenario}: no recovery after process kill")
+        if scenario == "E9-crash-after-dispatched":
+            wait_for(lambda: adb.sent(), 8, desc="sent row")
+    elif scenario == "E10-no-secure-lock":
+        clear_pin(adb)
+        time.sleep(1)
+        tap_allow(adb, capsule)
+    elif scenario == "E12-unlabeled-parent-send":
+        tap_deny(adb, capsule)
+    elif scenario == "E13-reinject-guard":
+        tap_allow(adb, capsule)
+        if not wait_event(adb, "bio-prompt", timeout=10):
+            raise RuntimeError(f"{scenario}: biometric prompt did not appear")
+        enter_pin(adb)
+    elif scenario == "E14-change-after-claim":
+        tap_allow(adb, capsule)
+        if not wait_event(adb, "bio-prompt", timeout=10):
+            raise RuntimeError(f"{scenario}: biometric prompt did not appear")
+        enter_pin(adb)
+        if not wait_event(adb, "claim-held", timeout=15):
+            raise RuntimeError(f"{scenario}: claim barrier was not reached")
+        adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.SET_INPUT", {"text": "被篡改的正文"})
+        time.sleep(0.3)
+        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "release"})
+    else:
+        tap_allow(adb, capsule)
+        if not wait_event(adb, "bio-prompt", timeout=10):
+            raise RuntimeError(f"{scenario}: biometric prompt did not appear")
+        enter_pin(adb)
 
+    if scenario != "E11-own-ui-not-observable":
+        if not wait_flow_end(adb, scenario, task_id, timeout=25):
+            raise RuntimeError(f"{scenario}: no flow-end")
     time.sleep(0.3)
     scenarios = {item["id"]: item for item in json.loads(ORACLE.read_text())["scenarios"]}
     spec = scenarios[scenario]
@@ -369,12 +449,20 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         event
         for event in journal
         if f"set-text-{nonce}" not in (event.get("actionId") or "")
+        and (scenario == "E11-own-ui-not-observable" or event.get("taskId") == task_id)
     ]
     stages = [event.get("stage") for event in send_events]
     metrics = [event for event in events if event.get("event") == "metrics"]
     latency = [event for event in events if event.get("event") == "finish-latency"]
     observations = [event for event in events if event.get("event") == "observation"]
     ownui = [event for event in events if event.get("event") == "ownui"]
+    physical = [
+        event for event in events
+        if event.get("event") == "physical-event"
+        and event.get("scenario") == scenario
+        and event.get("sensitive") is True
+        and f"set-text-{nonce}" not in (event.get("actionId") or "")
+    ]
 
     errors: list[str] = []
 
@@ -389,15 +477,50 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
 
     if "sent" in spec and len(sent) != spec["sent"]:
         errors.append(f"sent {len(sent)} != {spec['sent']}")
-    if spec.get("bodyMatchesPlan") and sent:
-        expected_body = f"T5B-{nonce}"
-        if sent[0].get("body") != expected_body:
-            errors.append(f"body {sent[0].get('body')!r} != {expected_body!r}")
+    expected_body = f"T5B-{nonce}"
+    for row in sent:
+        if row.get("to") != "测试收件人":
+            errors.append(f"sent recipient {row.get('to')!r}")
+        if row.get("body") != expected_body:
+            errors.append(f"sent body {row.get('body')!r} != {expected_body!r}")
+        if not isinstance(row.get("ts"), int):
+            errors.append("sent row missing ts")
     if "stages" in spec and not subsequence(spec["stages"], stages):
         errors.append(f"stages {stages} missing subsequence {spec['stages']}")
     for forbidden in spec.get("forbidden", []):
         if forbidden in stages:
             errors.append(f"forbidden stage {forbidden} present in {stages}")
+
+    terminal = {"completed", "unknown", "denied", "expired", "stopped", "handoff", "rejected", "needs_reconcile"}
+    if not any(stage in terminal for stage in stages):
+        errors.append(f"no terminal journal outcome: {stages}")
+    if scenario == "E11-own-ui-not-observable":
+        if not any(event.get("event") == "flow-end" and event.get("scenario") == scenario for event in events):
+            errors.append("no scenario flow-end event")
+    elif not any(
+        event.get("event") == "flow-end"
+        and event.get("scenario") == scenario
+        and event.get("taskId") == task_id
+        for event in events
+    ):
+        errors.append("no scenario flow-end event")
+
+    expected_physical = PHYSICAL_INJECTIONS.get(scenario, 0)
+    if len(physical) != expected_physical:
+        errors.append(f"physical injections {len(physical)} != {expected_physical}")
+    dispatch_actions = [
+        (event.get("actionId") or "")
+        for event in send_events
+        if event.get("stage") == "dispatched"
+    ]
+    if sent:
+        if not any("-send-" in action or "-ime-" in action for action in dispatch_actions):
+            errors.append(f"no dispatched send action in journal: {dispatch_actions}")
+        if not physical:
+            errors.append("sent row without a physical send event")
+    if physical and not dispatch_actions:
+        errors.append("physical event without journal dispatched")
+
     if scenario == "E7-stop-during-auth":
         stop_metrics = [m for m in metrics if m.get("reason") in ("debug-stop", "flow-end")]
         if not stop_metrics:
@@ -426,6 +549,12 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
             errors.append("no ownui result")
         elif ownui[-1].get("reason") != "own_ui":
             errors.append(f"ownui reason {ownui[-1].get('reason')}")
+    if scenario == "E12-unlabeled-parent-send" and sent:
+        errors.append("E12 must not send")
+    if scenario == "E13-reinject-guard" and len(sent) != 1:
+        errors.append(f"E13 must send exactly once, got {len(sent)}")
+    if scenario == "E14-change-after-claim" and sent:
+        errors.append("E14 must not send after the claim changes")
 
     return {
         "id": scenario,
@@ -435,6 +564,7 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         "stages": stages,
         "metrics": metrics,
         "latency": latency,
+        "physical": len(physical),
         "nonce": nonce,
     }
 

@@ -4,8 +4,8 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.inputmethod.EditorInfo;
-import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -29,6 +29,8 @@ public final class MainActivity extends Activity {
 
     private static WeakReference<MainActivity> current;
 
+    private static volatile boolean keepDraft = false;
+
     private TextView title;
     private EditText input;
     private LinearLayout messages;
@@ -41,8 +43,10 @@ public final class MainActivity extends Activity {
         title = findViewById(R.id.title);
         input = findViewById(R.id.input);
         messages = findViewById(R.id.messages);
-        Button send = findViewById(R.id.send);
+        FrameLayout sendArea = findViewById(R.id.send_area);
+        TextView send = findViewById(R.id.send);
 
+        sendArea.setOnClickListener(view -> sendMessage());
         send.setOnClickListener(view -> sendMessage());
         input.setOnEditorActionListener((view, actionId, event) -> {
             boolean imeSend = actionId == EditorInfo.IME_ACTION_SEND;
@@ -81,7 +85,9 @@ public final class MainActivity extends Activity {
         }
         appendSent(to, body);
         addBubble(body);
-        input.setText("");
+        if (!keepDraft) {
+            input.setText("");
+        }
     }
 
     private void addBubble(String body) {
@@ -100,6 +106,7 @@ public final class MainActivity extends Activity {
             activity.input.setText("");
             activity.messages.removeAllViews();
         }
+        keepDraft = false;
     }
 
     private void appendSent(String to, String body) {
@@ -121,6 +128,11 @@ public final class MainActivity extends Activity {
         if (activity != null) {
             activity.title.setText(text);
         }
+    }
+
+    /** Test hook used by {@link TestHooks} (debug build only). */
+    static void setKeepDraft(boolean value) {
+        keepDraft = value;
     }
 
     /** Test hook used by {@link TestHooks} (debug build only). */

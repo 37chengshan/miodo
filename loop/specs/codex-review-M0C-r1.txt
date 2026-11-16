@@ -1,0 +1,177 @@
+Source: transcript (provider=codex)
+Worker: succeeded
+Archived: false
+Terminal liveness: live
+Agent liveness: live
+Source exact: true
+Content complete: false
+Clipping: message_limit_or_scan_window, transcript_payload
+Continuation cursor (opaque; pass unchanged to --cursor): owr1_eyJ2IjoxLCJkIjoiY3R4X2EwMGE1ZDZlMGIyZCIsInMiOiJ0cmFuc2NyaXB0IiwiaSI6IlJBNmkzNktKLWJ1OWZoNTI5SUh0ZmtYVnY0UWxUU2lPIiwicCI6MjI5MDgyMCwiYyI6Ii1RMGhwRGViZ1R2ZGNleklzTE96aGQwdWRmRkJpNmlTIn0
+Warning: Oversized transcript text was clipped.
+Warning: Oversized tool input was clipped.
+
+[assistant] [tool exec] "const results=await Promise.allSettled([\ntools.exec_command({cmd:\"nl -ba m0c-core/src/main/kotlin/dev/pocketagent/engine/ApprovalEngine.kt | sed -n '280,520p'; nl -ba m0c-core/src/main/kotlin/dev/pocketagent/engine/EffectVerifier.kt; nl -ba m0c-core/src/main/kotlin/dev/pocketagent/engine/EngineConfig.kt; nl -ba m0c-core/src/main/kotlin/dev/pocketagent/engine/JournalWriter.kt; nl -ba m0c-core/src/main/kotlin/dev/pocketagent/journal/JournalStore.kt; nl -ba m0c-core/src/main/kotlin/dev/pocketagent/contracts/Interfaces.kt; nl -ba m0c-core/src/main/kotlin/dev/pocketagent/contracts/Observation.kt\",\"workdir\":\"/Users/cc/code/pocket-agent\",\"max_output_tokens\":10000}),\ntools.exec_command({cmd:\"nl -ba m0c/src/main/java/dev/pocketagent/m0c/DeviceBackends.kt | sed -n '1,320p'; nl -ba m0c/src/main/AndroidManifest.xml; nl -ba m0c/src/debug/AndroidManifest.xml; nl -ba m0c/src/debug/java/dev/pocketagent/m0c/CommandReceiver.kt; nl -ba m0target/src/main/AndroidManifest.xml; nl -ba m0target/src/debug/AndroidManifest.xml; nl -ba m0c/build.gradle.kts\",\"workdir\":\"/Users/cc/code/pocket-agent\",\"max_output_tokens\":12000})\n]);results.forEach(text);\n"
+
+[tool] [tool result] Script completed
+Wall time 0.1 seconds
+Output:
+{"status":"fulfilled","value":{"chunk_id":"df1f87","wall_time_seconds":0.000007833,"exit_code":0,"original_token_count":5890,"output":"   280\t            journal.record(taskId, actionId, Stage.REPORTED)\n   281\t            state = TaskState.COMPLETED\n   282\t            FlowResult(\n   283\t                TaskState.COMPLETED,\n   284\t                ActionResult(ActionStatus.COMPLETED, \"effect_verified\", evidence),\n   285\t                approval,\n   286\t            )\n   287\t        } else {\n   288\t            journal.record(taskId, actionId, Stage.UNKNOWN, mapOf(\"reason\" to \"effect_unverified\"))\n   289\t            journal.record(taskId, actionId, Stage.REPORTED)\n   290\t            state = TaskState.UNKNOWN\n   291\t            FlowResult(\n   292\t                TaskState.UNKNOWN,\n   293\t                ActionResult(ActionStatus.UNKNOWN, \"effect_unverified\", evidence),\n   294\t                approval,\n   295\t            )\n   296\t        }\n   297\t    }\n   298\t\n   299\t    /**\n   300\t     * Rebuilds state from the journal after a crash. It never dispatches: an\n   301\t     * authorized-but-not-d
+… (truncated)
+
+[reasoning] **Checking service scope**
+
+[assistant] [tool exec] "const results=await Promise.allSettled([\ntools.exec_command({cmd:\"wc -l m0c/src/main/java/dev/pocketagent/m0c/*.kt m0c-core/src/test/kotlin/dev/pocketagent/m0c/*.kt m0c/e2e/run_e2e.py; nl -ba m0c/src/main/java/dev/pocketagent/m0c/AndroidAuthenticator.kt; nl -ba m0c/src/main/java/dev/pocketagent/m0c/ApprovalSession.kt; nl -ba m0c/src/main/java/dev/pocketagent/m0c/ApprovalActivity.kt; nl -ba m0c/src/main/java/dev/pocketagent/m0c/CapsuleApprovalUi.kt; nl -ba m0c/src/main/java/dev/pocketagent/m0c/ApprovalUi.kt; rg -n -i 'plan|5.5|excerpt|摘|sensitivity' loop/specs/T5A-core-and-target.md\",\"workdir\":\"/Users/cc/code/pocket-agent\",\"max_output_tokens\":11200}),\ntools.exec_command({cmd:\"nl -ba m0c/src/main/java/dev/pocketagent/m0c/M0cService.kt | sed -n '1,320p'; nl -ba m0c/src/main/java/dev/pocketagent/m0c/ScriptedPlan.kt; nl -ba m0c/src/main/java/dev/pocketagent/m0c/FaultHooks.kt; nl -ba m0c/src/main/java/dev/pocketagent/m0c/M0Paths.kt; sed -n '96,$p' m0/findings.md\",\"workdir\":\"/Users/cc/code/pocket-agent\",\"max_output_tokens\":11500})\n]);results.forEach(text);\n"
+
+[tool] [tool result] Script completed
+Wall time 0.2 seconds
+Output:
+Warning: truncated output (original token count: 12539)
+Total output lines: 2
+
+{"status":"fulfilled","value":{"chunk_id":"65127a","wall_time_seconds":0.000006875,"exit_code":0,"original_token_count":5532,"output":"      92 m0c/src/main/java/dev/pocketagent/m0c/AndroidAuthenticator.kt\n     176 m0c/src/main/java/dev/pocketagent/m0c/ApprovalActivity.kt\n      45 m0c/src/main/java/dev/pocketagent/m0c/ApprovalSession.kt\n      20 m0c/src/main/java/dev/pocketagent/m0c/ApprovalUi.kt\n     139 m0c/src/main/java/dev/pocketagent/m0c/CapsuleApprovalUi.kt\n     129 m0c/src/main/java/dev/pocketagent/m0c/DeviceBackends.kt\n      33 m0c/src/main/java/dev/pocketagent/m0c/E2eRecorder.kt\n      57 m0c/src/main/java/dev/pocketagent/m0c/FaultHooks.kt\n      25 m0c/src/main/java/dev/pocketagent/m0c/M0Paths.kt\n     773 m0c/src/main/java/dev/pocketagent/m0c/M0cService.kt\n     143 m0c/src/main/java/dev/pocketagent/m0c/ScriptedPlan.kt\n     226 m0c-core/src/test/kotlin/dev/pocketagent/m0c/ContractUnitTest.kt\n      55 m0c-core/src/test/kotlin/dev/pocketagent/m0c/Fakes.kt\n      32 m0c-core/src/test/kotlin/dev/pocketagent/m0c/MutationMatrixTest.kt\n      53 
+… (truncated)
+
+[reasoning] **Reading main manifest**
+
+[assistant] The core rechecks the recipient and body after authentication, but the Android backend then waits and resolves the target again before injecting input. That leaves a gap between approval verification and the actual effect. I’m checking how Stop behaves in that gap and whether input retries or recovery can turn an uncertain action into a duplicate or a false completion.
+
+[assistant] [tool exec] "const results=await Promise.allSettled([\ntools.exec_command({cmd:\"nl -ba m0c/src/main/java/dev/pocketagent/m0c/M0cService.kt | sed -n '1,155p'; nl -ba m0c/src/main/java/dev/pocketagent/m0c/M0cService.kt | sed -n '314,555p'; nl -ba m0c/src/main/AndroidManifest.xml; nl -ba m0c/src/main/java/dev/pocketagent/m0c/CapsuleApprovalUi.kt | sed -n '105,145p'; rg -n 'PLAN|5.5|excerpt|摘要' loop/specs/T5A-core-and-target.md\",\"workdir\":\"/Users/cc/code/pocket-agent\",\"max_output_tokens\":10000}),\ntools.exec_command({cmd:\"nl -ba m0c/src/main/java/dev/pocketagent/m0c/M0cService.kt | sed -n '555,800p'; nl -ba m0c-core/src/test/kotlin/dev/pocketagent/m0c/ScenarioScripts.kt; nl -ba m0c-core/src/test/kotlin/dev/pocketagent/m0c/ScenarioAssertions.kt; nl -ba m0c-core/src/test/kotlin/dev/pocketagent/m0c/Fakes.kt\",\"workdir\":\"/Users/cc/code/pocket-agent\",\"max_output_tokens\":10000})\n]);results.forEach(text);\n"
+
+[tool] [tool result] Script completed
+Wall time 0.1 seconds
+Output:
+Warning: truncated output (original token count: 12579)
+Total output lines: 2
+
+{"status":"fulfilled","value":{"chunk_id":"fca637","wall_time_seconds":0.0000085,"exit_code":0,"original_token_count":5300,"output":"     1\tpackage dev.pocketagent.m0c\n     2\t\n     3\timport android.accessibilityservice.AccessibilityService\n     4\timport android.accessibilityservice.GestureDescription\n     5\timport android.content.Intent\n     6\timport android.graphics.Path\n     7\timport android.graphics.Rect\n     8\timport android.os.Bundle\n     9\timport android.os.Handler\n    10\timport android.os.Looper\n    11\timport android.util.Log\n    12\timport android.view.WindowManager\n    13\timport android.view.accessibility.AccessibilityEvent\n    14\timport android.view.accessibility.AccessibilityNodeInfo\n    15\timport android.view.accessibility.AccessibilityWindowInfo\n    16\timport dev.pocketagent.contracts.ActionParams\n    17\timport dev.pocketagent.contracts.ActionRequest\n    18\timport dev.pocketagent.contracts.ActionResult\n    19\timport dev.pocketagent.contracts.ActionStatus\n    20\timport dev.pocketagent.contracts.ActionTarget\n
+… (truncated)
+
+[reasoning] **Locating the PLAN excerpt**
+
+[assistant] [tool exec] "const results=await Promise.allSettled([\ntools.exec_command({cmd:\"sed -n '5,15p' loop/specs/T5A-core-and-target.md; nl -ba m0c/src/main/java/dev/pocketagent/m0c/M0cService.kt | sed -n '537,640p'; nl -ba m0c/src/main/AndroidManifest.xml | sed -n '22,40p'; nl -ba m0c-core/src/main/kotlin/dev/pocketagent/engine/ApprovalEngine.kt | sed -n '20,65p'; nl -ba m0target/src/main/java/dev/pocketagent/m0target/MainActivity.java; nl -ba m0target/src/debug/java/dev/pocketagent/m0target/TestHooks.java; nl -ba m0c/src/main/res/xml/accessibility_service_config.xml\",\"workdir\":\"/Users/cc/code/pocket-agent\",\"max_output_tokens\":5000}),\ntools.exec_command({cmd:\"nl -ba m0c-core/src/test/kotlin/dev/pocketagent/m0c/ContractUnitTest.kt; nl -ba m0c-core/src/test/kotlin/dev/pocketagent/m0c/ScenarioWorld.kt | sed -n '1,240p'; nl -ba m0c/e2e/run_e2e.py | sed -n '1,210p'\",\"workdir\":\"/Users/cc/code/pocket-agent\",\"max_output_tokens\":10300})\n]);results.forEach(text);\n"
+
+[tool] [tool result] Script completed
+Wall time 0.1 seconds
+Output:
+Warning: truncated output (original token count: 12049)
+Total output lines: 2
+
+{"status":"fulfilled","value":{"chunk_id":"76a057","wall_time_seconds":0.000010542,"exit_code":0,"original_token_count":4235,"output":"## Context\npocket-agent is an Android phone agent (accessibility service). M0-C proves the approval path: plan wants to tap \"发送\" in a test app → approval requested → owner authenticates → engine returns to target, RE-OBSERVES, checks the effect digest → dispatches exactly once → independent verification. Stop must win at every moment. No LLM in M0-C (scripted plan).\n\nExecution contract (PLAN §3.3) — model these as Kotlin types in package dev.pocketagent.contracts (they become :contracts v0.1, so make them clean, documented, data-only):\n- Observation: taskId, epoch, windows (pkg, type, ownedByUs), capturedAt, generation, elements; capability results available/unavailable/protected/temporarily_unavailable/disconnected.\n- Element: ref, role, label, value, sensitive, pkg, windowId, bounds, visible, actionable. Never AccessibilityNodeInfo.\n- ActionRequest: actionId, toolCallId, observationGeneration, target, params, expect
+… (truncated)
+
+[reasoning] **Checking parent tap authorization**
+**Reviewing gesture retry behavior**
+
+[reasoning] **Assessing delayed callback risks**
+**Checking fake-clock TTL**
+
+[reasoning] **Checking approval validation**
+**Verifying approval authority**
+
+[reasoning] **Testing stale approval callback**
+**Evaluating token reuse**
+
+[reasoning] **Checking overlay trust**
+**Checking reference binding**
+
+[reasoning] **Testing window-target binding**
+**Checking dispatch stop handling**
+
+[reasoning] **Assessing stop/enqueue race**
+**Assessing durability gap**
+
+[reasoning] **Reading oracle runner functions**
+
+[assistant] [tool exec] "const results=await Promise.allSettled([\ntools.exec_command({cmd:\"nl -ba m0c/e2e/run_e2e.py | sed -n '210,435p'; nl -ba m0c-core/src/test/kotlin/dev/pocketagent/m0c/ContractUnitTest.kt | sed -n '35,214p'; nl -ba m0c-core/src/test/kotlin/dev/pocketagent/m0c/OracleSpec.kt; nl -ba m0c-core/src/main/kotlin/dev/pocketagent/journal/JournalCodec.kt\",\"workdir\":\"/Users/cc/code/pocket-agent\",\"max_output_tokens\":7800}),\ntools.exec_command({cmd:\"nl -ba m0c-core/src/test/kotlin/dev/pocketagent/m0c/ScenarioOracleTest.kt; nl -ba m0c/src/main/java/dev/pocketagent/m0c/M0cService.kt | sed -n '660,710p'; nl -ba m0c/src/main/java/dev/pocketagent/m0c/CapsuleApprovalUi.kt | sed -n '105,139p'; nl -ba m0target/src/main/res/layout/activity_main.xml; git status --short -- m0c-core m0c m0target loop/specs/T5-scenarios.json loop/specs/T5B-e2e.json loop/specs/T5A-REPORT.md loop/specs/T5B-REPORT.md m0/proto-auth/NOTES.md\",\"workdir\":\"/Users/cc/code/pocket-agent\",\"max_output_tokens\":3400})\n]);results.forEach(text);\n"
+
+[tool] [tool result] Script completed
+Wall time 0.2 seconds
+Output:
+{"status":"fulfilled","value":{"chunk_id":"21e830","wall_time_seconds":0.00000775,"exit_code":0,"original_token_count":6050,"output":"   210\t    adb.broadcast(f\"{M0C_PKG}/.CommandReceiver\", CMD, {\"cmd\": \"clear\"})\n   211\t    if not wait_event(adb, \"cleared\", timeout=timeout):\n   212\t        return False\n   213\t    adb.broadcast(f\"{M0C_PKG}/.CommandReceiver\", CMD, {\"cmd\": \"status\"})\n   214\t    return bool(wait_event(adb, \"status\", timeout=timeout))\n   215\t\n   216\t\n   217\tdef setup_device(adb: Adb):\n   218\t    adb.shell(\"settings\", \"put\", \"secure\", \"show_ime_with_hard_keyboard\", \"1\")\n   219\t    set_pin(adb)\n   220\t    enable_service(adb)\n   221\t    if not service_ready(adb, timeout=8):\n   222\t        enable_service(adb)\n   223\t        if not service_ready(adb, timeout=8):\n   224\t            raise RuntimeError(\"M0c service did not answer commands\")\n   225\t\n   226\t\n   227\tdef clear_target(adb: Adb):\n   228\t    adb.broadcast(f\"{TARGET_PKG}/.TestHooks\", f\"{TARGET_PKG}.CLEAR\")\n   229\t    time.sleep(0.2)\n   230\t\n   231\t\n   232\tdef start_scenario(adb: Adb, scenario: str
+… (truncated)
+
+[reasoning] **Verifying current work state**
+**Checking current task state**
+
+[assistant] [tool exec] "text(await tools.exec_command({cmd:\"orca orchestration send --help\",\"workdir\":\"/Users/cc/code/pocket-agent\",\"max_output_tokens\":3400}));\ntext(await tools.exec_command({cmd:\"git rev-parse HEAD; rg -n 'fsync|fd\\\\.sync|finish|reported|needs_owner|truncate|expiry|epoch|authResult|approvalId' m0c-core/src/main/kotlin/dev/pocketagent/engine/ApprovalTokenStore.kt m0c-core/src/main/kotlin/dev/pocketagent/journal/JournalStore.kt m0c/src/main/java/dev/pocketagent/m0c/AndroidAuthenticator.kt m0c/src/main/java/dev/pocketagent/m0c/ApprovalSession.kt; sed -n '3,31p' m0/findings.md; cat m0c/e2e/last-results.json\",\"workdir\":\"/Users/cc/code/pocket-agent\",\"max_output_tokens\":4500}));\n"
+
+[tool] [tool result] Script completed
+Wall time 0.4 seconds
+Output:
+{"chunk_id":"e53925","wall_time_seconds":0.000007083,"exit_code":0,"original_token_count":860,"output":"orca orchestration send\n\nUsage: orca orchestration send --subject <text> [--to <run:id|dispatch:id|legacy_handle>] [--on <server>] [--run <run_id>] [--from <handle>] [--body <text>] [--type <type>] [--priority <level>] [--thread-id <id>] [--payload <json>] [--task-id <id>] [--dispatch-id <id>] [--outcome <succeeded|failed>] [--files-modified <csv>] [--report-path <path>] [--phase <text>] [--retry-request <id>] [--json] [--full]\n\nSend an inter-agent message\n\nOptions:\n  --help                 Show this help message\n  --json                 Emit machine-readable JSON\n  --pairing-code <code>  Run against a remote Orca server using an orca://pair?... code\n  --environment <selector> Run against a saved paired Orca server (id or name), or `local` for this machine's own Orca over ORCA_ENVIRONMENT/ORCA_PAIRING_CODE; terminal handles belong to the server that issued them\n  --to\n  --on\n  --run\n  --from\n  --subject\n  --body\n  --type\n  --priority\n  --thread-id\n  --payload\n  --task-id <id>        Task id to include in orchestr
+… (truncated)
+
+[reasoning] **Checking recipient binding.**
+
+[reasoning] **Prioritizing verified findings**
+**Preparing file-line citations**
+
+[reasoning] **Preparing AST oracle validation**
+**Preparing E4 fake-event test**
+
+[reasoning] **Preparing isolated checks**
+
+[assistant] I found three more paths the current scenarios miss: one approved input call can inject repeated gestures, a non-sensitive `NOT_DISPATCHED` result is reported as `Completed`, and recovery accepts any matching old text bubble as proof of a send. The manifest provides useful protection: `ApprovalActivity` is not exported, and the command receiver is declared only for debug builds. I’ll also test whether the Python oracle fails when its evidence is unavailable, without using adb or changing files.
+
+[assistant] [tool exec] "text(await tools.exec_command({cmd:\"python3 -B - <<'PY'\\nimport ast,json\\nfrom pathlib import Path\\nfrom types import SimpleNamespace\\np=Path('m0c/e2e/run_e2e.py')\\nmod=ast.parse(p.read_text())\\nfn=next(n for n in mod.body if isinstance(n,ast.FunctionDef) and n.name=='run_scenario')\\nclass EvidenceUnavailable:\\n def shell(self,*a,**k): return SimpleNamespace(returncode=1,stdout='',stderr='evidence unavailable')\\n def e2e(self): return []\\n def journal(self): return []\\n def sent(self): return []\\nns={'json':json,'ORACLE':Path('loop/specs/T5B-e2e.json'),'M0C_PKG':'dev.pocketagent.m0c','TARGET_PKG':'dev.pocketagent.m0target','CMD':'dev.pocketagent.m0c.CMD','Adb':EvidenceUnavailable,'time':SimpleNamespace(sleep=lambda _:None),'start_scenario':lambda *a:None,'tap_allow':lambda *a:None,'wait_event':lambda adb,name,**k: name in ('ui-capsule','bio-prompt')}\\nexec(compile(ast.Module(body=[fn],type_ignores=[]),str(p),'exec'),ns)\\nr=ns['run_scenario'](EvidenceUnavailable(),'E4-auth-cancel','review-no-adb')\\nprint(json.dumps({'probe':'actual run_scenario with prior capsule/prompt observed, flow-end absent and all final evidence unavailable','result':r},ensure_ascii=False))\\nassert r['pass'] i… (truncated)"
+
+[tool] [tool result] Script completed
+Wall time 0.2 seconds
+Output:
+{"chunk_id":"8159c1","wall_time_seconds":0.000007,"exit_code":0,"original_token_count":67,"output":"{\"probe\": \"actual run_scenario with prior capsule/prompt observed, flow-end absent and all final evidence unavailable\", \"result\": {\"id\": \"E4-auth-cancel\", \"pass\": true, \"errors\": [], \"sent\": 0, \"stages\": [], \"metrics\": [], \"latency\": [], \"nonce\": \"review-no-adb-e4\"}}\n"}
+
+[reasoning] **Checking source execution**
+**Preparing corrected test harness**
+
+[assistant] [tool exec] "text(await tools.exec_command({cmd:\"python3 -B - <<'PY'\\nimport ast,json\\nfrom pathlib import Path\\nfrom types import SimpleNamespace\\nsource=Path('m0c/e2e/run_e2e.py').read_text()\\nparsed=ast.parse(source)\\nfn=next(n for n in parsed.body if isinstance(n,ast.FunctionDef) and n.name=='run_scenario')\\nclass FakeAdb:\\n def shell(self,*args,**kwargs): return SimpleNamespace(returncode=1,stdout='',stderr='evidence unavailable')\\n def e2e(self): return []\\n def journal(self): return []\\n def sent(self): return []\\nns={\\n 'Adb':FakeAdb,'json':json,\\n 'ORACLE':Path('loop/specs/T5B-e2e.json'),\\n 'time':SimpleNamespace(sleep=lambda *_:None),\\n 'start_scenario':lambda *_:None,\\n 'tap_allow':lambda *_:None,\\n 'wait_event':lambda adb,name,**kwargs: {'event':name} if name in ('ui-capsule','bio-prompt') else None,\\n}\\nexec(compile(ast.Module(body=[fn],type_ignores=[]),'<read-only run_scenario probe>','exec'),ns)\\nr=ns['run_scenario'](FakeAdb(),'E4-auth-cancel','review-read-only')\\nassert r['pass'] and r['stages']==[] and r['sent']==0\\nprint(json.dumps(r))\\nPY\\n git status --short -- m0c-core m0c m0target loop/specs/T5-scenarios.json loop/specs/T5B-e2e.json loop/specs/T5A-REPORT.md loop/specs/T5B-… (truncated)"
+
+[tool] [tool result] Script completed
+Wall time 0.2 seconds
+Output:
+{"chunk_id":"20fde0","wall_time_seconds":0.000007667,"exit_code":0,"original_token_count":35,"output":"{\"id\": \"E4-auth-cancel\", \"pass\": true, \"errors\": [], \"sent\": 0, \"stages\": [], \"metrics\": [], \"latency\": [], \"nonce\": \"review-read-only-e4\"}\n"}
+
+[reasoning] **Checking TOCTOU stop tests**
+
+[reasoning] **Testing delayed callback**
+**Testing recovery state**
+
+[reasoning] **Adding clear-file checks**
+
+[reasoning] **Recording journal findings**
+
+[reasoning] **Preparing completion notice**
+
+[assistant] [tool exec] "const report = `Read-only cross-review completed at HEAD e5026a547070be7c4efabbcb86f2956b5188aeb1, within the allowlist, with no edits/device/build operations; safety acceptance should fail; runtime evidence below is limited to one isolated execution of the existing Python oracle with fake adb, and probabilities express confidence in the specified reproducer, not incident frequency.\n\nSeverity-ordered findings (core= m0c-core/src/main/kotlin/dev/pocketagent, android= m0c/src/main/java/dev/pocketagent/m0c):\n1) [P0, fact/inference, 99%] Sensitive effects can bypass approval through an unlabeled clickable parent/icon: core/engine/SensitivityRules.kt:77 checks only request/target-element labels and flags, while android/M0cService.kt:203 flattens nodes without descendant-label aggregation; ApprovalEngine.kt:112 then dispatches without authentication; add G20/E12 with clickable parent label=null containing a nonclickable “发送” child, then Tap(parent), expecting zero sends until authentication, plus an unlabeled hit target overlapping Send; fix by binding sensitivity to observed action semantics and treating unknown effects conservatively, rather than trusting the plan's window/label claims… (truncated)"
+
+[tool] [tool result] Script completed
+Wall time 0.0 seconds
+Output:
+{"words":855,"chars":7016,"prepared":true}
+
+[reasoning] **Evaluating report logic**
+
+[reasoning] **Checking the review status**
+
+[assistant] The review is ready. The isolated Python probe returned `pass=true` for E4 with no final journal, no readable sent-message evidence, and no `flow-end`, confirming that the oracle can report a false pass. I’ll send that reproduction along with eight severity-ordered findings, confidence estimates, and low-cost tests for each.
+
+[assistant] [tool exec] "const body=load(\"m0cReviewReport\");\nif(typeof body!==\"string\" || body.trim().split(/\\s+/).length>1200) throw new Error(\"Review missing or over limit\");\nconst q=s=>\"'\"+s.replace(/'/g,\"'\\\"'\\\"'\")+\"'\";\ntext(await tools.exec_command({cmd:\"orca orchestration send --from term_5c74e701-b9cd-4875-a7d7-610a9c946fa3 --type worker_done --thread-id msg_e752a007b4d0 --subject \"+q(\"M0-C review complete: safety gate fails; oracle false-pass reproduced\")+\" --body \"+q(body)+\" --outcome succeeded\",workdir:\"/Users/cc/code/pocket-agent\",max_output_tokens:2000,yield_time_ms:10000}));\n"
+
+[tool] [tool result] Script completed
+Wall time 0.4 seconds
+Output:
+{"chunk_id":"11a70b","wall_time_seconds":0.192722542,"exit_code":1,"original_token_count":14,"output":"error: missing_task_id: worker_done requires taskId.\n"}
+
+[assistant] [tool exec] "const body=load(\"m0cReviewReport\");\nif(typeof body!==\"string\" || body.trim().split(/\\s+/).length>1200) throw new Error(\"missing/oversized report\");\nconst q=s=>\"'\"+s.replace(/'/g,\"'\\\"'\\\"'\")+\"'\";\ntext(await tools.exec_command({cmd:\"orca orchestration send --from term_5c74e701-b9cd-4875-a7d7-610a9c946fa3 --type worker_done --thread-id msg_e752a007b4d0 --subject \"+q(\"M0-C review: safety gate fails; oracle false-pass reproduced\")+\" --body \"+q(body)+\" --task-id task_f5d2fdb51175 --dispatch-id ctx_a00a5d6e0b2d --outcome succeeded\",workdir:\"/Users/cc/code/pocket-agent\",max_output_tokens:2000,yield_time_ms:10000}));\n"
+
+[tool] [tool result] Script completed
+Wall time 0.4 seconds
+Output:
+{"chunk_id":"e0e2ca","wall_time_seconds":0.151160917,"exit_code":0,"original_token_count":20,"output":"messageId=msg_e2c3868fdca2 lifecycle=completed\nNext: Recorded. End your turn.\n"}
+
+[assistant] 已读取消息并完成 M0-C 只读审查，报告已发给协调者，回执：`msg_e2c3868fdca2`。
+
+结论：当前安全验收应不通过。报告包含八项按严重性排序的问题，覆盖敏感动作漏审批、复核后到注入前的竞态、Stop 生效缺口、重复手势、目标绑定和恢复误判。
+
+另已在无 adb、无文件写入的隔离测试中复现 oracle 假通过：E4 缺少最终日志、发送记录和 `flow-end`，仍返回 `pass=true`。
+
+未修改文件，未运行设备或构建。

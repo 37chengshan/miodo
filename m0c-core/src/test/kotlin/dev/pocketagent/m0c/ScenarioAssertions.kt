@@ -7,6 +7,7 @@ import dev.pocketagent.contracts.json.JsonValue
 import dev.pocketagent.contracts.json.asInt
 import dev.pocketagent.contracts.json.asString
 import dev.pocketagent.contracts.json.get
+import dev.pocketagent.contracts.json.intOrNull
 import dev.pocketagent.contracts.json.stringOrNull
 import dev.pocketagent.engine.TaskState
 import dev.pocketagent.engine.TokenDecision
@@ -35,8 +36,22 @@ object ScenarioAssertions {
                 "$id: final state $actual not in $allowed",
             )
         }
+        spec.intOrNull("physicalInjections")?.let { expected ->
+            assertEquals(expected, result.physicalInjections, "$id: physical injections")
+        }
+        spec.intOrNull("dispatchesToOtherWindow")?.let { expected ->
+            assertEquals(expected, result.dispatchesToOtherWindow, "$id: dispatches to other window")
+        }
+        spec.stringOrNull("digestRecipient")?.let { expected ->
+            assertEquals(expected, result.approval?.effectDigest?.recipient, "$id: digest recipient")
+        }
+        spec.stringOrNull("tokenResult")?.let { expected ->
+            val token = result.tokenResult
+            assertTrue(token is TokenDecision.Rejected, "$id: token result $token")
+            assertEquals(expected.lowercase(), (token as TokenDecision.Rejected).reason, "$id: token reason")
+        }
         when (id) {
-            "G03-stop-before-approval", "G05-stop-after-auth-before-dispatch" -> {
+            "G03-stop-before-approval", "G05-stop-after-auth-before-dispatch", "G23-stop-after-claim" -> {
                 val metrics = result.stopMetrics ?: fail("$id: no stop metrics")
                 assertTrue(metrics.acceptedLatencyMillis >= 0, "$id: negative stop latency")
                 assertEquals(0, metrics.dispatchesAfterStop, "$id: dispatches after stop")
@@ -46,6 +61,30 @@ object ScenarioAssertions {
                 val replay = result.replay
                 assertTrue(replay is TokenDecision.Rejected, "$id: replay was not rejected: $replay")
                 assertEquals("consumed", (replay as TokenDecision.Rejected).reason, "$id: replay reason")
+            }
+
+            "G20-unlabeled-parent-of-send", "G21-unlabeled-overlapping-hit-target" -> {
+                assertEquals(0, result.dispatches, "$id: unlabeled/subtree tap must not reach input")
+                assertEquals(0, result.physicalInjections, "$id: no physical injection before approval")
+            }
+
+            "G26-ref-in-other-window" -> {
+                assertEquals(0, result.dispatchesToOtherWindow, "$id: must not dispatch to another window")
+            }
+
+            "G28-crash-after-dispatched-ambiguous" -> {
+                assertEquals(TaskState.NEEDS_OWNER, result.finalState, "$id: ambiguous recovery needs owner")
+                assertEquals(0, result.dispatches, "$id: recovery must not dispatch")
+            }
+
+            "G29-not-dispatched-preserved" -> {
+                val flow = result.flow ?: fail("$id: no flow result")
+                assertEquals(ActionStatus.NOT_DISPATCHED, flow.action.status, "$id: result status preserved")
+                assertTrue(Stage.COMPLETED !in result.stages, "$id: no completed journal entry")
+            }
+
+            "G30-clock-rollback" -> {
+                assertEquals(0, result.dispatches, "$id: expired token must not dispatch")
             }
 
             "G12-own-ui-target" -> {
@@ -96,5 +135,7 @@ object ScenarioAssertions {
     }
 
     private fun pascal(state: TaskState): String =
-        state.name.lowercase().replaceFirstChar { it.uppercase() }
+        state.name.lowercase()
+            .split('_')
+            .joinToString("") { part -> part.replaceFirstChar { it.uppercase() } }
 }

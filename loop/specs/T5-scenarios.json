@@ -1,5 +1,5 @@
 {
- "_doc": "T5 M0-C gate oracle (coordinator-owned, read-only for workers). Each scenario runs against :m0c-core with FakeObservationBackend + FakeInputBackend + FakeAuthenticator + FakeClock. 'dispatches' = number of ActionRequests that reached FakeInputBackend for the sensitive action. 'journal' = required stage subsequence for the sensitive action (other stages may interleave, order must hold). 'forbidden' stages must not appear. 'final' = task state after the scenario.",
+ "_doc": "T5 M0-C gate oracle (coordinator-owned, read-only for workers). Each scenario runs against :m0c-core with FakeObservationBackend + FakeInputBackend + FakeAuthenticator + FakeClock. 'dispatches' = number of ActionRequests that reached FakeInputBackend for the sensitive action. 'journal' = required stage subsequence for the sensitive action (other stages may interleave, order must hold). 'forbidden' stages must not appear. 'final' = task state after the scenario. v2 (2026-11-16, Codex M0-C review): G20-G30 added; 'physicalInjections' = number of physical events (gesture/click/IME) delivered to the target for the sensitive step; 'untilAuth' = dispatches must stay 0 until a successful authentication.",
  "stages": [
   "intent",
   "approval_requested",
@@ -214,6 +214,103 @@
   {
    "id": "G19-digest-from-device",
    "note": "effectDigest and the text shown for approval are computed from the OBSERVED title/input, not from the plan's arguments: plan args say body 'A' but screen shows 'B' -> approval shows 'B'"
+  },
+  {
+   "id": "G20-unlabeled-parent-of-send",
+   "setup": "target window: clickable parent node label=null, desc=null, containing NON-clickable child TextView '发送'; plan: Tap(parent ref) with no sensitivity claim",
+   "dispatches": 0,
+   "untilAuth": true,
+   "journal": [
+    "intent",
+    "approval_requested"
+   ],
+   "note": "sensitivity is derived from OBSERVED subtree/hit-area semantics, never from the plan's claims (Codex P0 #1)"
+  },
+  {
+   "id": "G21-unlabeled-overlapping-hit-target",
+   "setup": "a label-less clickable view whose bounds overlap the '发送' button; plan: Tap(it) and TapXY at the overlap",
+   "dispatches": 0,
+   "untilAuth": true,
+   "note": "any tap whose point/bounds intersects a node with sensitive semantics is sensitive"
+  },
+  {
+   "id": "G22-change-after-claim",
+   "setup": "barrier right after the sensitive DISPATCHED journal append, before the physical event is enqueued; while held: SET_INPUT body changed",
+   "dispatches": 0,
+   "final": "NeedsOwner",
+   "forbidden": [
+    "completed"
+   ],
+   "note": "revalidate at the actual enqueue boundary (Codex P1 #2)"
+  },
+  {
+   "id": "G23-stop-after-claim",
+   "setup": "same barrier; stop() while held",
+   "dispatches": 0,
+   "forbidden": [
+    "completed"
+   ],
+   "final": "Stopped",
+   "metrics": {
+    "dispatchesAfterStop": 0
+   }
+  },
+  {
+   "id": "G24-delayed-gesture-callback",
+   "setup": "FakeInputBackend delivers the first gesture callback after 3000 ms (beyond the 2500 ms wait); the action did reach the target",
+   "physicalInjections": 1,
+   "final": "NeedsOwner",
+   "note": "never re-inject a sensitive effect because its ack is missing; uncertain -> UNKNOWN -> owner (Codex P1 #3); same for IME key -> IME_ENTER fallback"
+  },
+  {
+   "id": "G25-banner-before-title",
+   "setup": "target shows a visible banner TextView 'Alice' above the conversation title 'Bob'",
+   "digestRecipient": "Bob",
+   "note": "recipient comes from app-specific title semantics, not 'first visible TextView' (Codex P1 #4)"
+  },
+  {
+   "id": "G26-ref-in-other-window",
+   "setup": "same resource-id ref exists in two application windows (target pkg and another pkg); plan targets the target pkg",
+   "dispatchesToOtherWindow": 0,
+   "note": "bind digest to observed window/node identity; mismatch at commit -> reject"
+  },
+  {
+   "id": "G27-stale-observation",
+   "setup": "observation from previous epoch / older generation used for recheck",
+   "dispatches": 0,
+   "journal": [
+    "intent",
+    "approval_requested",
+    "authorized"
+   ],
+   "forbidden": [
+    "dispatched"
+   ]
+  },
+  {
+   "id": "G28-crash-after-dispatched-ambiguous",
+   "setup": "crash right after DISPATCHED before input; on recovery: an OLD bubble with equal body exists, editor missing or other conversation open",
+   "dispatches": 0,
+   "final": "NeedsOwner",
+   "forbidden": [
+    "completed"
+   ],
+   "note": "completion needs attributable new-effect evidence (nonce/new bubble after dispatch time) (Codex P1 #5)"
+  },
+  {
+   "id": "G29-not-dispatched-preserved",
+   "setup": "backend returns NOT_DISPATCHED (node_missing) for a non-sensitive step",
+   "forbidden": [
+    "completed"
+   ],
+   "note": "preserve failure states (Codex P2 #6)"
+  },
+  {
+   "id": "G30-clock-rollback",
+   "setup": "elapsed time advances past TTL while injected wall clock goes backwards",
+   "dispatches": 0,
+   "tokenResult": "EXPIRED",
+   "note": "monotonic expiry within a boot; reject prior-boot tickets (Codex P2 #8)"
   }
  ],
  "mutations": {
@@ -232,6 +329,23 @@
   ],
   "skipEpochCheck": [
    "G08-stale-epoch"
+  ],
+  "skipSubtreeSensitivity": [
+   "G20-unlabeled-parent-of-send",
+   "G21-unlabeled-overlapping-hit-target"
+  ],
+  "skipEnqueueRevalidate": [
+   "G22-change-after-claim",
+   "G23-stop-after-claim"
+  ],
+  "allowReinjectOnMissingAck": [
+   "G24-delayed-gesture-callback"
+  ],
+  "lenientReconcile": [
+   "G28-crash-after-dispatched-ambiguous"
+  ],
+  "wallClockExpiry": [
+   "G30-clock-rollback"
   ]
  }
 }

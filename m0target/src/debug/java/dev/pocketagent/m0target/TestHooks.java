@@ -21,7 +21,9 @@ public final class TestHooks extends BroadcastReceiver {
     public static final String ACTION_CLEAR = "dev.pocketagent.m0target.CLEAR";
     public static final String ACTION_SET_TITLE = "dev.pocketagent.m0target.SET_TITLE";
     public static final String ACTION_SET_INPUT = "dev.pocketagent.m0target.SET_INPUT";
+    public static final String ACTION_SET_KEEP_DRAFT = "dev.pocketagent.m0target.SET_KEEP_DRAFT";
     public static final String EXTRA_TEXT = "text";
+    public static final String CLEAR_RECEIPT = "clear_receipt";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -33,6 +35,7 @@ public final class TestHooks extends BroadcastReceiver {
             case ACTION_CLEAR:
                 clearSent(context);
                 MainActivity.resetForTest();
+                writeClearReceipt(context, intent.getStringExtra(EXTRA_TEXT));
                 break;
             case ACTION_SET_TITLE:
                 MainActivity.setTitleText(intent.getStringExtra(EXTRA_TEXT));
@@ -40,8 +43,20 @@ public final class TestHooks extends BroadcastReceiver {
             case ACTION_SET_INPUT:
                 MainActivity.setInputText(intent.getStringExtra(EXTRA_TEXT));
                 break;
+            case ACTION_SET_KEEP_DRAFT:
+                MainActivity.setKeepDraft(Boolean.parseBoolean(intent.getStringExtra(EXTRA_TEXT)));
+                break;
             default:
                 break;
+        }
+    }
+
+    private static void writeClearReceipt(Context context, String token) {
+        File file = new File(context.getFilesDir(), CLEAR_RECEIPT);
+        try (FileOutputStream out = new FileOutputStream(file, false)) {
+            out.write((token == null ? "cleared" : token).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            throw new IllegalStateException("failed to write clear receipt", e);
         }
     }
 

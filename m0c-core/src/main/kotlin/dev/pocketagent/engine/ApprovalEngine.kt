@@ -1,5 +1,6 @@
 package dev.pocketagent.engine
 
+import dev.pocketagent.contracts.ActionParams
 import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionResult
 import dev.pocketagent.contracts.ActionStatus
@@ -9,6 +10,7 @@ import dev.pocketagent.contracts.Authenticator
 import dev.pocketagent.contracts.Clock
 import dev.pocketagent.contracts.EffectDigest
 import dev.pocketagent.contracts.EffectDigests
+import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.Evidence
 import dev.pocketagent.contracts.InputBackend
 import dev.pocketagent.contracts.JournalEvent
@@ -22,21 +24,18 @@ import dev.pocketagent.contracts.TargetDigests
 import dev.pocketagent.contracts.kind
 
 /**
- * The M0-C approval / stop / journal engine.
+ * The M0-C approval / stop / journal engine (v2).
  *
- * One instance owns one task epoch at a time. The public flow is deliberately
- * explicit:
- *
- * ```
- * submit(request)       // intent → observe → approval requested → authenticate
- *   └─ on SUCCESS       // authorized → re-observe → verify → gate dispatch → verify → report
- * stop()                // accepted synchronously, wins at every checkpoint
- * restartTask(...)      // new epoch; outstanding approvals become stale
- * recover()             // rebuild from the journal; never dispatches on its own
- * ```
- *
- * Every action goes through [DispatchGate]; there is no other path to the input
- * backend.
+ * Safety properties:
+ * - sensitivity comes only from observed semantics (labels, descendant/overlap,
+ *   element flags, editor actions), never from plan claims;
+ * - the approval digest binds the observed package/window/ref/role and the
+ *   observed conversation title/body;
+ * - after the write-ahead `dispatched` line the gate revalidates at the actual
+ *   enqueue boundary and can cancel before any physical event;
+ * - a sensitive injection is never retried when its acknowledgement is
+ *   uncertain; the result becomes UNKNOWN/NeedsOwner;
+ * - recovery completes only on attributable new-effect evidence.
  */
 class ApprovalEngine(
     private val config: EngineConfig,
@@ -46,6 +45,7 @@ class ApprovalEngine(
     private val clock: Clock,
     private val store: JournalStore,
     private val mutations: Mutations = Mutations(),
+    private val hooks: EngineHooks = EngineHooks.NONE,
 ) {
     private val journal = JournalWriter(store, clock)
     val stopController: StopController = StopController(clock)
@@ -57,6 +57,7 @@ class ApprovalEngine(
         stopController = stopController,
         tokens = tokens,
         mutations = mutations,
+        hooks = hooks,
         inputBackend = inputBackend,
     )
 
@@ -75,11 +76,6 @@ class ApprovalEngine(
 
     fun stop(): StopReport = stopController.stop()
 
-    /**
-     * Switches to a new task epoch. Outstanding approvals from the old epoch are
-     * stale and cannot dispatch. Legitimate on task restart; tests use it to model
-     * an approval arriving late.
-     */
     fun restartTask(newTaskId: String = taskId, newEpoch: Long) {
         require(newEpoch > epoch) { "new epoch must advance: $newEpoch <= $epoch" }
         taskId = newTaskId
@@ -104,37 +100,37 @@ class ApprovalEngine(
             return refuse(refusal, request.actionId, approval = null)
         }
 
-        // Approval display and effect digest come from the device, never from the
-        // plan's arguments (G19). One observation is reused for classification.
         val observation = observationBackend.observe(taskId, epoch)
         if (stopBlocks()) return stopped(request.actionId)
-
-        if (!SensitivityRules.requiresApproval(request, observation)) {
-            if (!targetObservable(request, observation)) {
-                return handoff(request.actionId, "target_unobservable", approval = null)
-            }
-            return dispatchWithoutApproval(request)
+        observationProblem(observation, minGeneration = 0, request = request)?.let { problem ->
+            return handoff(request.actionId, problem, approval = null)
         }
 
-        val pkg = request.target.pkg
-        val recipient = ObservationFacts.recipient(observation, pkg)
-        val body = ObservationFacts.body(observation, pkg)
-        if (recipient == null || body == null) {
-            return handoff(
-                actionId = request.actionId,
-                reason = "effect_unobservable",
-                approval = null,
-            )
+        val reason = SensitivityRules.classify(
+            request = request,
+            observation = observation,
+            skipObservedSemantics = mutations.skipSubtreeSensitivity,
+        )
+        if (reason == SensitivityReason.NONE) {
+            return dispatchWithoutApproval(request, observation)
         }
-        val effectDigest = EffectDigests.compute(recipient, body)
+
+        val observedTarget = ObservationFacts.observedTarget(request, observation)
+            ?: return handoff(request.actionId, "target_unobservable", approval = null)
+        val effectDigest = ObservationFacts.effect(observation, request.target.pkg, config.recipientRef)
+            ?: return handoff(request.actionId, "effect_unobservable", approval = null)
+        val boundRequest = bindToObserved(request, observedTarget)
         val approval = Approval(
             approvalId = "ap-$taskId-${++approvalCounter}",
             taskId = taskId,
             epoch = epoch,
             ttl = clock.now() + config.approvalTtlMillis,
-            action = request,
-            targetDigest = TargetDigests.compute(request.target),
+            action = boundRequest,
+            targetDigest = TargetDigests.compute(observedTarget),
             effectDigest = effectDigest,
+            observedGeneration = observation.generation,
+            issuedElapsed = clock.elapsedRealtime(),
+            ttlElapsed = clock.elapsedRealtime() + config.approvalTtlMillis,
         )
         journal.record(
             taskId = taskId,
@@ -144,8 +140,11 @@ class ApprovalEngine(
                 "approvalId" to approval.approvalId,
                 "recipient" to effectDigest.recipient,
                 "body" to effectDigest.body,
-                "targetPkg" to pkg,
-                "reason" to SensitivityRules.classify(request, observation).name.lowercase(),
+                "targetPkg" to observedTarget.pkg,
+                "targetRef" to observedTarget.ref,
+                "windowId" to observedTarget.windowId.toString(),
+                "generation" to observation.generation.toString(),
+                "reason" to reason.name.lowercase(),
             ),
         )
         state = TaskState.AWAITING_APPROVAL
@@ -154,27 +153,66 @@ class ApprovalEngine(
         return handleAuth(approval.copy(authResult = authResult), authResult)
     }
 
-    private fun dispatchWithoutApproval(request: ActionRequest): FlowResult {
-        val outcome = gate.dispatch(request, approval = null, taskId = taskId, epoch = epoch)
+    private fun bindToObserved(request: ActionRequest, element: Element): ActionRequest =
+        request.copy(
+            target = request.target.copy(
+                ref = element.ref,
+                pkg = element.pkg,
+                windowId = element.windowId,
+                windowType = request.target.windowType,
+                role = element.role,
+                label = null,
+            ),
+        )
+
+    private fun dispatchWithoutApproval(request: ActionRequest, observation: Observation): FlowResult {
+        val outcome = gate.dispatch(
+            request = request,
+            approval = null,
+            taskId = taskId,
+            epoch = epoch,
+            sensitive = false,
+            expectedTargetDigest = null,
+            expectedEffectDigest = null,
+            preBubbleCount = 0,
+            observedGeneration = observation.generation,
+        )
         if (!outcome.dispatched) {
-            return refuse(outcome.refusal!!, request.actionId, approval = null)
+            val refusal = outcome.refusal
+            if (refusal != null) return refuse(refusal, request.actionId, approval = null)
+            journal.record(
+                taskId,
+                request.actionId,
+                Stage.HANDOFF,
+                mapOf("reason" to (outcome.result.reason ?: "input_not_dispatched")),
+            )
+            state = TaskState.NEEDS_OWNER
+            return FlowResult(TaskState.NEEDS_OWNER, outcome.result)
         }
         return when (outcome.result.status) {
-            ActionStatus.UNKNOWN -> {
-                journal.record(taskId, request.actionId, Stage.UNKNOWN, mapOf("reason" to "non_sensitive_unknown"))
-                journal.record(taskId, request.actionId, Stage.REPORTED)
-                state = TaskState.UNKNOWN
-                FlowResult(TaskState.UNKNOWN, outcome.result)
-            }
-
-            else -> {
+            ActionStatus.COMPLETED -> {
                 journal.record(taskId, request.actionId, Stage.COMPLETED, mapOf("reason" to "non_sensitive"))
                 journal.record(taskId, request.actionId, Stage.REPORTED)
                 state = TaskState.COMPLETED
-                FlowResult(
-                    TaskState.COMPLETED,
-                    ActionResult(ActionStatus.COMPLETED, reason = "non_sensitive", evidence = outcome.result.evidence),
+                FlowResult(TaskState.COMPLETED, outcome.result)
+            }
+
+            ActionStatus.DISPATCHED, ActionStatus.UNKNOWN -> {
+                journal.record(taskId, request.actionId, Stage.UNKNOWN, mapOf("reason" to "non_sensitive_uncertain"))
+                journal.record(taskId, request.actionId, Stage.REPORTED)
+                state = TaskState.NEEDS_OWNER
+                FlowResult(TaskState.NEEDS_OWNER, outcome.result)
+            }
+
+            ActionStatus.NOT_DISPATCHED -> {
+                journal.record(
+                    taskId,
+                    request.actionId,
+                    Stage.HANDOFF,
+                    mapOf("reason" to (outcome.result.reason ?: "not_dispatched")),
                 )
+                state = TaskState.NEEDS_OWNER
+                FlowResult(TaskState.NEEDS_OWNER, outcome.result)
             }
         }
     }
@@ -182,8 +220,7 @@ class ApprovalEngine(
     private fun handleAuth(approval: Approval, authResult: AuthResult): FlowResult {
         if (stopBlocks()) return stopped(approval.action.actionId, approval)
         return when (authResult) {
-            AuthResult.NO_SECURE_LOCK ->
-                handoff(approval.action.actionId, "no_secure_lock", approval)
+            AuthResult.NO_SECURE_LOCK -> handoff(approval.action.actionId, "no_secure_lock", approval)
 
             AuthResult.CANCEL, AuthResult.FAIL -> {
                 val reason = if (authResult == AuthResult.CANCEL) "auth_cancel" else "auth_fail"
@@ -194,11 +231,7 @@ class ApprovalEngine(
                     mapOf("approvalId" to approval.approvalId, "reason" to reason),
                 )
                 state = TaskState.IDLE
-                FlowResult(
-                    state = TaskState.IDLE,
-                    action = ActionResult(ActionStatus.NOT_DISPATCHED, reason),
-                    approval = approval,
-                )
+                FlowResult(TaskState.IDLE, ActionResult(ActionStatus.NOT_DISPATCHED, reason), approval)
             }
 
             AuthResult.SUCCESS -> {
@@ -214,6 +247,8 @@ class ApprovalEngine(
                         "recipient" to approval.effectDigest.recipient,
                         "body" to approval.effectDigest.body,
                         "targetPkg" to approval.action.target.pkg,
+                        "targetRef" to approval.action.target.ref,
+                        "windowId" to approval.action.target.windowId.toString(),
                     ),
                 )
                 state = TaskState.AUTHORIZED
@@ -229,22 +264,72 @@ class ApprovalEngine(
         val observation = observationBackend.observe(taskId, epoch)
         if (stopBlocks()) return stopped(actionId, approval)
 
-        var confirmedEffect: EffectDigest? = null
-        if (!mutations.skipRecheck) {
-            val pkg = approval.action.target.pkg
-            if (ObservationFacts.foregroundPackage(observation) != pkg) {
+        val target = if (!mutations.skipRecheck) {
+            observationProblem(observation, approval.observedGeneration, approval.action)?.let { problem ->
+                return handoff(actionId, problem, approval)
+            }
+            if (ObservationFacts.foregroundPackage(observation) != approval.action.target.pkg) {
                 return handoff(actionId, "foreground_mismatch", approval)
             }
-            if (!targetObservable(approval.action, observation)) {
-                return handoff(actionId, "target_unobservable", approval)
+            val observedTarget = ObservationFacts.observedTarget(approval.action, observation)
+                ?: return handoff(actionId, "target_unobservable", approval)
+            if (TargetDigests.compute(observedTarget) != approval.targetDigest) {
+                return handoff(actionId, "target_identity_changed", approval)
             }
-            val recipient = ObservationFacts.recipient(observation, pkg)
-            val body = ObservationFacts.body(observation, pkg)
-            val observed = if (recipient == null || body == null) null else EffectDigests.compute(recipient, body)
-            if (observed != approval.effectDigest) {
+            val effect = ObservationFacts.effect(observation, observedTarget.pkg, config.recipientRef)
+                ?: return handoff(actionId, "effect_unobservable", approval)
+            if (effect != approval.effectDigest) {
                 return handoff(actionId, "effect_digest_mismatch", approval)
             }
-            confirmedEffect = observed
+            observedTarget
+        } else {
+            null
+        }
+        val observedEffect = if (!mutations.skipRecheck) {
+            ObservationFacts.effect(observation, approval.action.target.pkg, config.recipientRef)!!
+        } else {
+            approval.effectDigest
+        }
+        val baselineBubbles = if (!mutations.skipRecheck) {
+            ObservationFacts.bubbleCount(observation, approval.action.target.pkg, observedEffect.body)
+        } else {
+            0
+        }
+
+        val revalidate: () -> EnqueueRevalidation = {
+            if (stopBlocks()) {
+                EnqueueRevalidation.Cancel(
+                    ActionResult(ActionStatus.NOT_DISPATCHED, "stopped"),
+                    Stage.STOPPED,
+                )
+            } else {
+                val fresh = observationBackend.observe(taskId, epoch)
+                val problem = observationProblem(fresh, approval.observedGeneration, approval.action)
+                if (problem != null) {
+                    EnqueueRevalidation.Cancel(
+                        ActionResult(ActionStatus.UNKNOWN, problem),
+                        Stage.NEEDS_RECONCILE,
+                    )
+                } else if (ObservationFacts.foregroundPackage(fresh) != approval.action.target.pkg) {
+                    EnqueueRevalidation.Cancel(
+                        ActionResult(ActionStatus.UNKNOWN, "foreground_changed_at_enqueue"),
+                        Stage.NEEDS_RECONCILE,
+                    )
+                } else {
+                    val freshTarget = ObservationFacts.observedTarget(approval.action, fresh)
+                    val freshEffect = ObservationFacts.effect(fresh, approval.action.target.pkg, config.recipientRef)
+                    if (freshTarget == null || TargetDigests.compute(freshTarget) != approval.targetDigest ||
+                        freshEffect != approval.effectDigest
+                    ) {
+                        EnqueueRevalidation.Cancel(
+                            ActionResult(ActionStatus.UNKNOWN, "effect_changed_at_enqueue"),
+                            Stage.NEEDS_RECONCILE,
+                        )
+                    } else {
+                        EnqueueRevalidation.Ok
+                    }
+                }
+            }
         }
 
         val outcome = gate.dispatch(
@@ -252,55 +337,103 @@ class ApprovalEngine(
             approval = approval,
             taskId = taskId,
             epoch = epoch,
-            confirmedEffectDigest = confirmedEffect,
+            sensitive = true,
+            expectedTargetDigest = target?.let { TargetDigests.compute(it) } ?: approval.targetDigest,
+            expectedEffectDigest = observedEffect,
+            preBubbleCount = baselineBubbles,
+            observedGeneration = observation.generation,
+            revalidate = revalidate,
         )
         if (!outcome.dispatched) {
-            return refuse(outcome.refusal!!, actionId, approval)
+            val refusal = outcome.refusal ?: return handoff(actionId, "enqueue_rejected", approval)
+            return when (refusal.stage) {
+                Stage.STOPPED -> stopped(actionId, approval)
+                Stage.NEEDS_RECONCILE -> {
+                    journal.record(
+                        taskId,
+                        actionId,
+                        Stage.NEEDS_RECONCILE,
+                        mapOf("reason" to (refusal.result.reason ?: "enqueue_rejected")),
+                    )
+                    state = TaskState.NEEDS_OWNER
+                    FlowResult(TaskState.NEEDS_OWNER, refusal.result, approval)
+                }
+
+                else -> refuse(refusal, actionId, approval)
+            }
         }
 
-        if (outcome.result.status == ActionStatus.UNKNOWN) {
-            journal.record(taskId, actionId, Stage.UNKNOWN, mapOf("reason" to "input_unknown"))
-            journal.record(taskId, actionId, Stage.REPORTED)
-            state = TaskState.UNKNOWN
-            return FlowResult(TaskState.UNKNOWN, outcome.result, approval)
-        }
+        return when (outcome.result.status) {
+            ActionStatus.COMPLETED, ActionStatus.DISPATCHED -> verifyAfterDispatch(
+                approval = approval,
+                baselineBubbles = baselineBubbles,
+                inputResult = outcome.result,
+            )
 
-        // Independent verification: do not trust the input backend's word.
+            ActionStatus.UNKNOWN -> {
+                journal.record(taskId, actionId, Stage.UNKNOWN, mapOf("reason" to "input_uncertain"))
+                journal.record(taskId, actionId, Stage.REPORTED)
+                state = TaskState.NEEDS_OWNER
+                FlowResult(TaskState.NEEDS_OWNER, outcome.result, approval)
+            }
+
+            ActionStatus.NOT_DISPATCHED -> {
+                journal.record(
+                    taskId,
+                    actionId,
+                    Stage.HANDOFF,
+                    mapOf("reason" to (outcome.result.reason ?: "input_not_dispatched")),
+                )
+                state = TaskState.NEEDS_OWNER
+                FlowResult(TaskState.NEEDS_OWNER, outcome.result, approval)
+            }
+        }
+    }
+
+    private fun verifyAfterDispatch(
+        approval: Approval,
+        baselineBubbles: Int,
+        inputResult: ActionResult,
+    ): FlowResult {
+        val actionId = approval.action.actionId
         val after = observationBackend.observe(taskId, epoch)
-        val pkg = approval.action.target.pkg
-        val verified = EffectVerifier.isSent(after, pkg, approval.effectDigest)
+        val problem = observationProblem(after, approval.observedGeneration, approval.action)
+        val verified = problem == null && EffectVerifier.hasAttributableEffect(
+            observation = after,
+            pkg = approval.action.target.pkg,
+            recipientRef = config.recipientRef,
+            effect = approval.effectDigest,
+            preBubbleCount = baselineBubbles,
+        )
         val evidence = Evidence(
             observedAt = after.capturedAt,
             generation = after.generation,
             digest = approval.effectDigest.sha256,
-            note = if (verified) "effect_observed" else "effect_not_observed",
+            note = if (verified) "attributable_effect" else "effect_unverified:$problem",
         )
         return if (verified) {
             journal.record(taskId, actionId, Stage.COMPLETED, mapOf("digest" to approval.effectDigest.sha256))
             journal.record(taskId, actionId, Stage.REPORTED)
             state = TaskState.COMPLETED
-            FlowResult(
-                TaskState.COMPLETED,
-                ActionResult(ActionStatus.COMPLETED, "effect_verified", evidence),
-                approval,
-            )
+            FlowResult(TaskState.COMPLETED, ActionResult(ActionStatus.COMPLETED, "effect_verified", evidence), approval)
         } else {
-            journal.record(taskId, actionId, Stage.UNKNOWN, mapOf("reason" to "effect_unverified"))
+            journal.record(
+                taskId,
+                actionId,
+                Stage.UNKNOWN,
+                mapOf("reason" to (problem ?: "effect_unverified")),
+            )
             journal.record(taskId, actionId, Stage.REPORTED)
-            state = TaskState.UNKNOWN
+            state = TaskState.NEEDS_OWNER
             FlowResult(
-                TaskState.UNKNOWN,
-                ActionResult(ActionStatus.UNKNOWN, "effect_unverified", evidence),
+                TaskState.NEEDS_OWNER,
+                ActionResult(ActionStatus.UNKNOWN, problem ?: "effect_unverified", evidence),
                 approval,
             )
         }
     }
 
-    /**
-     * Rebuilds state from the journal after a crash. It never dispatches: an
-     * authorized-but-not-dispatched action gets `needs_reconcile`; a dispatched
-     * action is either verified complete or handed to the owner.
-     */
+    /** Rebuilds state; never dispatches. Completion requires attributable new evidence. */
     fun recover(): RecoveryOutcome {
         val events = store.readAll().filter { it.taskId == taskId }
         if (events.isEmpty()) {
@@ -314,8 +447,7 @@ class ApprovalEngine(
         val actionable = actionIds.filter { id ->
             events.any { it.actionId == id && (it.stage == Stage.AUTHORIZED || it.stage == Stage.DISPATCHED) }
         }
-        val actionId = actionable.lastOrNull()
-            ?: return recoverTaskLevel(events)
+        val actionId = actionable.lastOrNull() ?: return recoverTaskLevel(events)
 
         val actionEvents = events.filter { it.actionId == actionId }
         fun has(stage: Stage): Boolean = actionEvents.any { it.stage == stage }
@@ -326,8 +458,8 @@ class ApprovalEngine(
                 it.stage == Stage.REJECTED ||
                 it.stage == Stage.EXPIRED
         }
-        val lastDetail = actionEvents.lastOrNull { it.stage == Stage.AUTHORIZED }?.detail
-            ?: actionEvents.lastOrNull { it.stage == Stage.DISPATCHED }?.detail
+        val detail = actionEvents.lastOrNull { it.stage == Stage.DISPATCHED }?.detail
+            ?: actionEvents.lastOrNull { it.stage == Stage.AUTHORIZED }?.detail
             ?: emptyMap()
 
         if (has(Stage.DISPATCHED) && !has(Stage.COMPLETED)) {
@@ -337,51 +469,60 @@ class ApprovalEngine(
                 Stage.NEEDS_RECONCILE,
                 mapOf("reason" to "dispatched_without_completion"),
             )
-            val body = lastDetail["body"]
-            val pkg = lastDetail["targetPkg"] ?: config.targetPackage
-            val sent = body != null && EffectVerifier.isSent(
-                observationBackend.observe(taskId, epoch),
-                pkg,
-                body,
-            )
-            return if (sent) {
+            val body = detail["body"]
+            val recipient = detail["recipient"]
+            val pkg = detail["targetPkg"] ?: config.targetPackage
+            val preBubbleCount = detail["preBubbleCount"]?.toIntOrNull() ?: 0
+            val observation = runCatching { observationBackend.observe(taskId, epoch) }.getOrNull()
+            val effect = if (body != null && recipient != null) EffectDigests.compute(recipient, body) else null
+            val verified = observation != null && effect != null && observationProblem(
+                observation,
+                minGeneration = detail["observedGeneration"]?.toLongOrNull() ?: 0,
+                request = null,
+            ) == null && if (mutations.lenientReconcile) {
+                EffectVerifier.hasAnyMatchingBubble(observation, pkg, effect)
+            } else {
+                EffectVerifier.hasAttributableEffect(
+                    observation = observation,
+                    pkg = pkg,
+                    recipientRef = config.recipientRef,
+                    effect = effect,
+                    preBubbleCount = preBubbleCount,
+                )
+            }
+            return if (verified) {
                 journal.record(taskId, actionId, Stage.COMPLETED, mapOf("reason" to "reconciled"))
                 state = TaskState.COMPLETED
                 RecoveryOutcome(
                     TaskState.COMPLETED,
                     RecoveryRecord(
-                        stage = Stage.COMPLETED,
-                        executed = listOf(ActionResult(ActionStatus.COMPLETED, "reconciled")),
-                        unreported = emptyList(),
-                        disposition = RecoveryDisposition.RESUMABLE,
+                        Stage.COMPLETED,
+                        listOf(ActionResult(ActionStatus.COMPLETED, "reconciled")),
+                        emptyList(),
+                        RecoveryDisposition.RESUMABLE,
                     ),
                 )
             } else {
                 journal.record(taskId, actionId, Stage.HANDOFF, mapOf("reason" to "reconcile_unverified"))
-                state = TaskState.HANDOFF
+                state = TaskState.NEEDS_OWNER
                 val unknown = ActionResult(ActionStatus.UNKNOWN, "reconcile_unverified")
                 RecoveryOutcome(
-                    TaskState.HANDOFF,
+                    TaskState.NEEDS_OWNER,
                     RecoveryRecord(
-                        stage = Stage.HANDOFF,
-                        executed = listOf(unknown),
-                        unreported = listOf(unknown),
-                        disposition = RecoveryDisposition.NEEDS_OWNER,
+                        Stage.HANDOFF,
+                        listOf(unknown),
+                        listOf(unknown),
+                        RecoveryDisposition.NEEDS_OWNER,
                     ),
                 )
             }
         }
 
         if (has(Stage.AUTHORIZED) && !has(Stage.DISPATCHED) && !endedWithoutDispatch) {
-            journal.record(
-                taskId,
-                actionId,
-                Stage.NEEDS_RECONCILE,
-                mapOf("reason" to "authorized_without_dispatch"),
-            )
-            state = TaskState.NEEDS_RECONCILE
+            journal.record(taskId, actionId, Stage.NEEDS_RECONCILE, mapOf("reason" to "authorized_without_dispatch"))
+            state = TaskState.NEEDS_OWNER
             return RecoveryOutcome(
-                TaskState.NEEDS_RECONCILE,
+                TaskState.NEEDS_OWNER,
                 RecoveryRecord(
                     stage = Stage.AUTHORIZED,
                     executed = emptyList(),
@@ -423,22 +564,34 @@ class ApprovalEngine(
                 stage = last.stage,
                 executed = emptyList(),
                 unreported = emptyList(),
-                disposition = if (last.stage == Stage.HANDOFF) {
-                    RecoveryDisposition.NEEDS_OWNER
-                } else {
-                    RecoveryDisposition.RESUMABLE
-                },
+                disposition = if (last.stage == Stage.HANDOFF) RecoveryDisposition.NEEDS_OWNER else RecoveryDisposition.RESUMABLE,
             ),
         )
     }
 
-    private fun targetObservable(request: ActionRequest, observation: Observation): Boolean =
-        observation.elements.any {
-            it.ref == request.target.ref &&
-                it.pkg == request.target.pkg &&
-                it.visible &&
-                it.actionable
+    private fun observationProblem(
+        observation: Observation,
+        minGeneration: Long,
+        request: ActionRequest?,
+    ): String? {
+        if (observation.taskId != taskId) return "observation_wrong_task"
+        if (observation.epoch != epoch) return "observation_wrong_epoch"
+        if (observation.generation < minGeneration) return "observation_stale_generation"
+        val now = clock.now()
+        if (observation.capturedAt > now + 2_000L) return "observation_from_future"
+        if (now - observation.capturedAt > config.observationMaxAgeMillis) return "observation_stale"
+        if (observation.elements.any { it.pkg == config.ownPackage } ||
+            observation.windows.any { it.pkg == config.ownPackage }
+        ) {
+            return "observation_contains_own_ui"
         }
+        if (request != null && request.params !is ActionParams.TapAt &&
+            ObservationFacts.observedTarget(request, observation) == null
+        ) {
+            return "target_unobservable"
+        }
+        return null
+    }
 
     private fun stopBlocks(): Boolean = stopController.isStopped() && !mutations.skipStopCheck
 
@@ -450,31 +603,19 @@ class ApprovalEngine(
             mapOf("dispatchesAfterStop" to stopMetrics.dispatchesAfterStop.toString()),
         )
         state = TaskState.STOPPED
-        return FlowResult(
-            TaskState.STOPPED,
-            ActionResult(ActionStatus.NOT_DISPATCHED, "stopped"),
-            approval,
-        )
+        return FlowResult(TaskState.STOPPED, ActionResult(ActionStatus.NOT_DISPATCHED, "stopped"), approval)
     }
 
     private fun handoff(actionId: String, reason: String, approval: Approval?): FlowResult {
         journal.record(taskId, actionId, Stage.HANDOFF, mapOf("reason" to reason))
         state = TaskState.HANDOFF
-        return FlowResult(
-            TaskState.HANDOFF,
-            ActionResult(ActionStatus.NOT_DISPATCHED, reason),
-            approval,
-        )
+        return FlowResult(TaskState.HANDOFF, ActionResult(ActionStatus.NOT_DISPATCHED, reason), approval)
     }
 
     private fun reject(actionId: String, reason: String, approval: Approval?): FlowResult {
         journal.record(taskId, actionId, Stage.REJECTED, mapOf("reason" to reason))
         state = TaskState.REJECTED
-        return FlowResult(
-            TaskState.REJECTED,
-            ActionResult(ActionStatus.NOT_DISPATCHED, reason),
-            approval,
-        )
+        return FlowResult(TaskState.REJECTED, ActionResult(ActionStatus.NOT_DISPATCHED, reason), approval)
     }
 
     private fun refuse(refusal: GateRefusal, actionId: String, approval: Approval?): FlowResult {
@@ -495,12 +636,12 @@ class ApprovalEngine(
             Stage.AUTHORIZED -> TaskState.AUTHORIZED
             Stage.DISPATCHED -> TaskState.UNKNOWN
             Stage.COMPLETED, Stage.REPORTED -> TaskState.COMPLETED
-            Stage.UNKNOWN -> TaskState.UNKNOWN
+            Stage.UNKNOWN -> TaskState.NEEDS_OWNER
             Stage.DENIED -> TaskState.IDLE
             Stage.EXPIRED -> TaskState.EXPIRED
             Stage.STOPPED -> TaskState.STOPPED
             Stage.HANDOFF -> TaskState.HANDOFF
             Stage.REJECTED -> TaskState.REJECTED
-            Stage.NEEDS_RECONCILE -> TaskState.NEEDS_RECONCILE
+            Stage.NEEDS_RECONCILE -> TaskState.NEEDS_OWNER
         }
 }

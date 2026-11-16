@@ -71,6 +71,10 @@ object ScenarioScripts {
             "G07-token-expired" -> {
                 world.onAuth = {
                     world.clock.advance(30_001L)
+                    world.current = world.current.copy(
+                        capturedAt = world.clock.now(),
+                        generation = world.current.generation + 1,
+                    )
                     AuthResult.SUCCESS
                 }
                 world.snapshot(world.engine.submit(world.sendTap()))
@@ -79,6 +83,11 @@ object ScenarioScripts {
             "G08-stale-epoch" -> {
                 world.onAuth = {
                     world.engine.restartTask(newEpoch = 2L)
+                    world.current = world.current.copy(
+                        epoch = 2L,
+                        generation = world.current.generation + 1,
+                        capturedAt = world.clock.now(),
+                    )
                     AuthResult.SUCCESS
                 }
                 world.snapshot(world.engine.submit(world.sendTap()))
@@ -174,6 +183,129 @@ object ScenarioScripts {
                     ActionResult(ActionStatus.COMPLETED, "fake_input")
                 }
                 world.snapshot(world.engine.submit(world.sendTap(expectedBody = G19_PLANNED_BODY)))
+            }
+
+            "G20-unlabeled-parent-of-send" -> {
+                world.current = world.unlabeledParentObservation()
+                world.onAuth = {
+                    if (world.inputBackend.requests.isNotEmpty()) throw AssertionError("dispatched before auth")
+                    world.engine.stop()
+                    AuthResult.SUCCESS
+                }
+                world.snapshot(world.engine.submit(world.sendTap(ref = "send_area", label = null)))
+            }
+
+            "G21-unlabeled-overlapping-hit-target" -> {
+                world.current = world.overlappingHitTargetObservation()
+                world.onAuth = {
+                    if (world.inputBackend.requests.isNotEmpty()) throw AssertionError("dispatched before auth")
+                    AuthResult.CANCEL
+                }
+                val first = world.engine.submit(world.sendTap(ref = "overlap", label = null, actionId = "act-overlap"))
+                world.engine.submit(world.tapAtRequest(720, 460, actionId = "act-tap-at"))
+                world.snapshot(first)
+            }
+
+            "G22-change-after-claim" -> {
+                world.onAuth = { AuthResult.SUCCESS }
+                val entered = java.util.concurrent.CountDownLatch(1)
+                val release = java.util.concurrent.CountDownLatch(1)
+                var flow: dev.pocketagent.engine.FlowResult? = null
+                val thread = world.runToBarrier(entered, release) {
+                    flow = world.engine.submit(world.sendTap())
+                }
+                entered.await()
+                world.tamperBody("被篡改的正文")
+                release.countDown()
+                thread.join(10_000)
+                world.snapshot(flow)
+            }
+
+            "G23-stop-after-claim" -> {
+                world.onAuth = { AuthResult.SUCCESS }
+                val entered = java.util.concurrent.CountDownLatch(1)
+                val release = java.util.concurrent.CountDownLatch(1)
+                var flow: dev.pocketagent.engine.FlowResult? = null
+                val thread = world.runToBarrier(entered, release) {
+                    flow = world.engine.submit(world.sendTap())
+                }
+                entered.await()
+                world.engine.stop()
+                release.countDown()
+                thread.join(10_000)
+                world.snapshot(flow)
+            }
+
+            "G24-delayed-gesture-callback" -> {
+                world.onAuth = { AuthResult.SUCCESS }
+                world.onDispatch = { ActionResult(ActionStatus.UNKNOWN, "gesture_ack_timeout") }
+                world.snapshot(world.engine.submit(world.sendTap()))
+            }
+
+            "G25-banner-before-title" -> {
+                world.current = world.inboxObservation(recipient = "Bob", banner = "Alice")
+                world.onAuth = { AuthResult.CANCEL }
+                world.snapshot(world.engine.submit(world.sendTap()))
+            }
+
+            "G26-ref-in-other-window" -> {
+                world.current = world.duplicateRefInOtherWindowObservation()
+                world.onAuth = { AuthResult.SUCCESS }
+                world.onDispatch = {
+                    world.markSent()
+                    ActionResult(ActionStatus.COMPLETED, "fake_input")
+                }
+                world.snapshot(world.engine.submit(world.sendTap()))
+            }
+
+            "G27-stale-observation" -> {
+                var observes = 0
+                world.onObserve = {
+                    observes++
+                    if (observes == 1) {
+                        world.current
+                    } else {
+                        world.current.copy(generation = 0L, capturedAt = world.clock.now() - 60_000L)
+                    }
+                }
+                world.onAuth = { AuthResult.SUCCESS }
+                world.snapshot(world.engine.submit(world.sendTap()))
+            }
+
+            "G28-crash-after-dispatched-ambiguous" -> {
+                world.current = world.inboxObservation(sentBody = DEFAULT_BODY, body = DEFAULT_BODY)
+                world.onAuth = { AuthResult.SUCCESS }
+                world.onBeforeEnqueue = { throw SimulatedCrash("crash after dispatched before input") }
+                runCatching { world.engine.submit(world.sendTap()) }
+                world.current = world.inboxObservation(
+                    recipient = "另一个会话",
+                    body = "",
+                    sentBody = DEFAULT_BODY,
+                    missingInput = true,
+                )
+                world.restartProcess()
+                world.engine.recover()
+                world.snapshot(null)
+            }
+
+            "G29-not-dispatched-preserved" -> {
+                world.onDispatch = { ActionResult(ActionStatus.NOT_DISPATCHED, "node_missing") }
+                world.snapshot(world.engine.submit(world.setTextRequest()))
+            }
+
+            "G30-clock-rollback" -> {
+                world.onAuth = {
+                    world.clock.advanceElapsed(30_001L)
+                    world.clock.wall -= 5_000L
+                    world.current = world.current.copy(
+                        capturedAt = world.clock.now(),
+                        generation = world.current.generation + 1,
+                    )
+                    AuthResult.SUCCESS
+                }
+                val flow = world.engine.submit(world.sendTap())
+                val approval = flow.approval
+                world.snapshot(flow, tokenResult = approval?.let { world.consume(it) })
             }
 
             else -> error("no script for scenario $id; the oracle and scripts must stay in sync")

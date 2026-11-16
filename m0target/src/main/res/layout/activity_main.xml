@@ -32,12 +32,23 @@
         android:maxLines="4"
         android:minLines="2" />
 
-    <Button
-        android:id="@+id/send"
+    <FrameLayout
+        android:id="@+id/send_area"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="end"
         android:layout_marginTop="8dp"
-        android:text="发送" />
+        android:clickable="true"
+        android:focusable="true">
+
+        <TextView
+            android:id="@+id/send"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:padding="16dp"
+            android:text="发送"
+            android:textSize="16sp" />
+
+    </FrameLayout>
 
 </LinearLayout>

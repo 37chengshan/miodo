@@ -3,6 +3,12 @@ package dev.pocketagent.contracts
 /** Injectable time source. The engine never calls `System.currentTimeMillis()`. */
 interface Clock {
     fun now(): Long
+
+    /**
+     * Monotonic clock used for approval expiry. Defaults to [now] for simple
+     * fakes; Android uses `SystemClock.elapsedRealtime()`.
+     */
+    fun elapsedRealtime(): Long = now()
 }
 
 /**
@@ -20,8 +26,25 @@ interface ObservationBackend {
  * idempotency-hostile: the gate guarantees at most one call per approved action.
  */
 interface InputBackend {
-    fun dispatch(request: ActionRequest): ActionResult
+    /**
+     * @param sensitive true when the core classified this as requiring approval;
+     *   sensitive actions may be injected at most once and must never be retried
+     *   when the acknowledgement is uncertain.
+     * @param canEnqueue last-moment cancellation guard, called immediately before
+     *   the physical event is enqueued.
+     */
+    fun dispatch(
+        request: ActionRequest,
+        sensitive: Boolean,
+        policy: InputPolicy = InputPolicy(),
+        canEnqueue: () -> Boolean = { true },
+    ): ActionResult
 }
+
+/** Test-only injection behavior; production defaults are safe. */
+data class InputPolicy(
+    val allowReinjectOnMissingAck: Boolean = false,
+)
 
 /**
  * Shows the owner's authentication surface for [approval]. Returns only after a
@@ -33,9 +56,12 @@ interface Authenticator {
 }
 
 /**
- * Append-only journal storage. [append] must be durable before returning: the
- * gate writes `dispatched` ahead of touching [InputBackend]. [readAll] may ignore
- * a truncated final line produced by a crash mid-append.
+ * Append-only journal storage. [append] must reach the filesystem before
+ * returning: the gate writes `dispatched` ahead of touching [InputBackend].
+ * Implementations guarantee process-crash durability (flushed/closed streams),
+ * not power-loss fsync durability. [readAll] may ignore a truncated final line
+ * produced by a crash mid-append; malformed middle lines are treated as
+ * best-effort recovery evidence, not as a checksum.
  */
 interface JournalStore {
     fun append(event: JournalEvent)

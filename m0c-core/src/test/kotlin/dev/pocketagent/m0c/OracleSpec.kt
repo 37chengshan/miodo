@@ -42,6 +42,11 @@ object OracleSpec {
             "skipTokenConsume" -> Mutations(skipTokenConsume = true)
             "skipStopCheck" -> Mutations(skipStopCheck = true)
             "skipEpochCheck" -> Mutations(skipEpochCheck = true)
+            "skipSubtreeSensitivity" -> Mutations(skipSubtreeSensitivity = true)
+            "skipEnqueueRevalidate" -> Mutations(skipEnqueueRevalidate = true)
+            "allowReinjectOnMissingAck" -> Mutations(allowReinjectOnMissingAck = true)
+            "lenientReconcile" -> Mutations(lenientReconcile = true)
+            "wallClockExpiry" -> Mutations(wallClockExpiry = true)
             else -> error("unknown mutation $name")
         }
 

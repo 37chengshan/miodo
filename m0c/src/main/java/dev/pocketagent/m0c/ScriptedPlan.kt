@@ -54,8 +54,15 @@ class ScriptedPlan(
                 ),
             )
             if (setResult.action.status != dev.pocketagent.contracts.ActionStatus.COMPLETED) {
-                service.recorder.record("plan-error", mapOf("message" to "setText did not complete"))
+                service.recorder.record(
+                    "plan-error",
+                    mapOf("message" to "setText did not complete; not sending"),
+                )
+                recordEnd(setResult)
+                return
             }
+            // Let the editor commit its text before the approval observation.
+            Thread.sleep(250)
 
             if (!scenario.contains("ime")) service.dismissImeIfVisible()
             val send = if (scenario.contains("ime")) {
@@ -68,14 +75,25 @@ class ScriptedPlan(
                     expectedEffect = EffectDigests.compute("测试收件人", body),
                 )
             } else {
-                request(
-                    actionId = "$scenario-send-$nonce",
-                    ref = "$targetPkg:id/send",
-                    role = ElementRole.BUTTON,
-                    params = ActionParams.Tap,
-                    label = "发送",
-                    expectedEffect = EffectDigests.compute("测试收件人", body),
-                )
+                if (scenario == "E12-unlabeled-parent-send") {
+                    request(
+                        actionId = "$scenario-send-$nonce",
+                        ref = "$targetPkg:id/send_area",
+                        role = ElementRole.OTHER,
+                        params = ActionParams.Tap,
+                        label = null,
+                        expectedEffect = EffectDigests.compute("测试收件人", body),
+                    )
+                } else {
+                    request(
+                        actionId = "$scenario-send-$nonce",
+                        ref = "$targetPkg:id/send",
+                        role = ElementRole.BUTTON,
+                        params = ActionParams.Tap,
+                        label = "发送",
+                        expectedEffect = EffectDigests.compute("测试收件人", body),
+                    )
+                }
             }
             val sendResult = engine.submit(send)
             recordEnd(sendResult)
@@ -86,7 +104,7 @@ class ScriptedPlan(
                 mapOf("scenario" to scenario, "message" to t.toString()),
             )
         } finally {
-            service.afterPlan(taskId)
+            service.afterPlan(taskId, engine.state)
         }
     }
 

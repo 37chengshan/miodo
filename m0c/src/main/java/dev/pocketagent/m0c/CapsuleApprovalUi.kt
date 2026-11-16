@@ -9,6 +9,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import dev.pocketagent.contracts.Approval
+import org.json.JSONArray
 
 /**
  * Plain-View placeholder capsule: a horizontal row of Allow / Deny / Stop at a
@@ -53,15 +54,31 @@ class CapsuleApprovalUi(private val service: M0cService) : ApprovalUi {
                 actions.stop()
             }
             row.visibility = View.VISIBLE
-            service.recorder.record(
-                "ui-capsule",
-                mapOf(
-                    "scenario" to service.currentScenarioName,
-                    "approvalId" to approval.approvalId,
-                    "recipient" to approval.effectDigest.recipient,
-                    "body" to approval.effectDigest.body,
-                ),
-            )
+            row.post {
+                val allow = center(row.findViewById(1))
+                val deny = center(row.findViewById(2))
+                val stop = center(row.findViewById(3))
+                service.recorder.record(
+                    "ui-capsule",
+                    mapOf(
+                        "scenario" to service.currentScenarioName,
+                        "approvalId" to approval.approvalId,
+                        "recipient" to approval.effectDigest.recipient,
+                        "body" to approval.effectDigest.body,
+                        "allowXY" to JSONArray(listOf(allow.first, allow.second)),
+                        "denyXY" to JSONArray(listOf(deny.first, deny.second)),
+                        "stopXY" to JSONArray(listOf(stop.first, stop.second)),
+                    ),
+                )
+                service.recorder.record(
+                    "capsule-coords",
+                    mapOf(
+                        "allowXY" to JSONArray(listOf(allow.first, allow.second)),
+                        "denyXY" to JSONArray(listOf(deny.first, deny.second)),
+                        "stopXY" to JSONArray(listOf(stop.first, stop.second)),
+                    ),
+                )
+            }
         }
     }
 
@@ -92,6 +109,12 @@ class CapsuleApprovalUi(private val service: M0cService) : ApprovalUi {
                 root = null
             }
         }
+    }
+
+    private fun center(view: View): Pair<Int, Int> {
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        return Pair(location[0] + view.width / 2, location[1] + view.height / 2)
     }
 
     private fun ensureRow(): LinearLayout {

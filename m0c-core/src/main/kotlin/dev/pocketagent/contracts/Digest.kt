@@ -21,6 +21,7 @@ data class TargetDigest(
     val pkg: String,
     val windowId: Int,
     val ref: String,
+    val role: ElementRole? = null,
     val sha256: String,
 )
 
@@ -42,16 +43,35 @@ object EffectDigests {
             .joinToString(separator = "") { byte -> "%02x".format(byte) }
 }
 
-/** Digest helper for [ActionTarget]. */
+/**
+ * Digest helper. The approval digest MUST be built from an observed [Element]
+ * (package, window id, ref, role), never from the plan's [ActionTarget].
+ */
 object TargetDigests {
+    fun compute(element: Element): TargetDigest {
+        val role = element.role.name
+        return TargetDigest(
+            pkg = element.pkg,
+            windowId = element.windowId,
+            ref = element.ref,
+            role = element.role,
+            sha256 = EffectDigests.sha256(
+                "pkg=${element.pkg.length}:${element.pkg};window=${element.windowId};" +
+                    "ref=${element.ref.length}:${element.ref};role=${role.length}:$role",
+            ),
+        )
+    }
+
+    /** Legacy helper for non-approval call sites; not a substitute for observation. */
     fun compute(target: ActionTarget): TargetDigest =
         TargetDigest(
             pkg = target.pkg,
             windowId = target.windowId,
             ref = target.ref,
+            role = target.role,
             sha256 = EffectDigests.sha256(
                 "pkg=${target.pkg.length}:${target.pkg};window=${target.windowId};" +
-                    "ref=${target.ref.length}:${target.ref}",
+                    "ref=${target.ref.length}:${target.ref};role=${target.role?.name?.length ?: 0}:${target.role?.name.orEmpty()}",
             ),
         )
 }

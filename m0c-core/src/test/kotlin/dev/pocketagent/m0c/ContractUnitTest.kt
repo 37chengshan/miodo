@@ -50,9 +50,28 @@ class ContractUnitTest {
     @Test
     fun everyPlanTermRequiresApproval() {
         for (term in SensitivityRules.terms) {
+            val observed = Observation(
+                taskId = "t",
+                epoch = 1,
+                capturedAt = 0,
+                generation = 1,
+                windows = listOf(Window(TARGET_PKG, WindowType.APPLICATION)),
+                elements = listOf(
+                    Element(
+                        "target",
+                        ElementRole.BUTTON,
+                        "请$term",
+                        null,
+                        false,
+                        TARGET_PKG,
+                        10,
+                        Bounds(0, 0, 100, 100),
+                    ),
+                ),
+            )
             assertEquals(
                 SensitivityReason.TERM,
-                SensitivityRules.classify(request(label = "请$term")),
+                SensitivityRules.classify(request(label = null), observed),
                 "term $term must require approval",
             )
         }
@@ -104,29 +123,31 @@ class ContractUnitTest {
             action = action,
             targetDigest = TargetDigests.compute(action.target),
             effectDigest = EffectDigests.compute(DEFAULT_RECIPIENT, DEFAULT_BODY),
+            issuedElapsed = 1_000,
+            ttlElapsed = 2_000,
         )
         val store = ApprovalTokenStore()
         val targetDigest = TargetDigests.compute(action.target)
         val effectDigest = approval.effectDigest
 
-        assertTrue(store.consume(approval, 1_500, 1, targetDigest, effectDigest) is TokenDecision.Valid)
+        assertTrue(store.consume(approval, 1_500, 1_500, 1, targetDigest, effectDigest) is TokenDecision.Valid)
         assertEquals(
             "consumed",
-            (store.consume(approval, 1_500, 1, targetDigest, effectDigest) as TokenDecision.Rejected).reason,
+            (store.consume(approval, 1_500, 1_500, 1, targetDigest, effectDigest) as TokenDecision.Rejected).reason,
         )
         assertEquals(
             "expired",
-            (ApprovalTokenStore().consume(approval, 2_001, 1, targetDigest, effectDigest) as TokenDecision.Rejected).reason,
+            (ApprovalTokenStore().consume(approval, 2_001, 2_001, 1, targetDigest, effectDigest) as TokenDecision.Rejected).reason,
         )
         assertEquals(
             "epoch_mismatch",
-            (ApprovalTokenStore().consume(approval, 1_500, 2, targetDigest, effectDigest) as TokenDecision.Rejected).reason,
+            (ApprovalTokenStore().consume(approval, 1_500, 1_500, 2, targetDigest, effectDigest) as TokenDecision.Rejected).reason,
         )
         assertEquals(
             "effect_digest_mismatch",
             (
                 ApprovalTokenStore()
-                    .consume(approval, 1_500, 1, targetDigest, EffectDigests.compute("r", "other")) as TokenDecision.Rejected
+                    .consume(approval, 1_500, 1_500, 1, targetDigest, EffectDigests.compute("r", "other")) as TokenDecision.Rejected
                 ).reason,
         )
     }
@@ -142,11 +163,13 @@ class ContractUnitTest {
             action = action,
             targetDigest = TargetDigests.compute(action.target),
             effectDigest = EffectDigests.compute(DEFAULT_RECIPIENT, DEFAULT_BODY),
+            issuedElapsed = 0,
+            ttlElapsed = 10_000,
         )
         val store = ApprovalTokenStore(skipConsume = { true })
         val targetDigest = TargetDigests.compute(action.target)
-        assertTrue(store.consume(approval, 1, 1, targetDigest, approval.effectDigest) is TokenDecision.Valid)
-        assertTrue(store.consume(approval, 1, 1, targetDigest, approval.effectDigest) is TokenDecision.Valid)
+        assertTrue(store.consume(approval, 1, 1, 1, targetDigest, approval.effectDigest) is TokenDecision.Valid)
+        assertTrue(store.consume(approval, 1, 1, 1, targetDigest, approval.effectDigest) is TokenDecision.Valid)
     }
 
     @Test

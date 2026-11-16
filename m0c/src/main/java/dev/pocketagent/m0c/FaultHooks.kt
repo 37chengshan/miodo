@@ -5,28 +5,77 @@ import android.util.Log
 import dev.pocketagent.contracts.JournalEvent
 import dev.pocketagent.contracts.JournalStore
 import dev.pocketagent.contracts.Stage
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
- * Debug-only in-process fault injection. `authorized` kills right after the
- * journal line is persisted; `dispatched` is killed by the input backend after
- * the gesture has been performed (the gate persists `dispatched` before input).
+ * Debug-only in-process fault injection:
+ * - `authorized` kills right after that journal line is persisted;
+ * - `dispatched` kills after the physical send event;
+ * - `barrier=dispatched` blocks after the DISPATCHED line until `cmd release`;
+ * - `delayGestureMs` delays the gesture completion callback beyond the wait.
  */
 object FaultHooks {
     @Volatile
     private var killAfter: Stage? = null
 
-    fun configure(stageName: String?) {
+    @Volatile
+    private var barrierAfterDispatched = false
+
+    @Volatile
+    var gestureCallbackDelayMs: Long = 0L
+        private set
+
+    @Volatile
+    var onBarrier: (() -> Unit)? = null
+
+    @Volatile
+    private var barrierActionId: String? = null
+
+    private val lock = Any()
+    private var barrierLatch: CountDownLatch? = null
+
+    fun configure(stageName: String?, barrier: Boolean, delayGestureMs: Long, barrierActionId: String? = null) {
         killAfter = stageName?.takeIf { it.isNotBlank() }?.let { Stage.fromWire(it) }
-        if (killAfter != null) Log.i(M0cService.TAG, "fault configured stage=${killAfter!!.wire}")
+        synchronized(lock) {
+            barrierAfterDispatched = barrier
+            barrierLatch = if (barrier) CountDownLatch(1) else null
+        }
+        gestureCallbackDelayMs = delayGestureMs.coerceAtLeast(0L)
+        this.barrierActionId = barrierActionId
+        Log.i(
+            M0cService.TAG,
+            "fault configured kill=${killAfter?.wire} barrier=$barrier delayGestureMs=$delayGestureMs",
+        )
     }
 
     fun clear() {
         killAfter = null
+        synchronized(lock) {
+            barrierAfterDispatched = false
+            barrierLatch?.countDown()
+            barrierLatch = null
+        }
+        barrierActionId = null
+        gestureCallbackDelayMs = 0L
+        onBarrier = null
     }
 
-    fun afterJournal(stage: Stage) {
+    fun releaseBarrier() {
+        Log.i(M0cService.TAG, "fault-barrier-release")
+        synchronized(lock) { barrierLatch?.countDown() }
+    }
+
+    fun afterJournal(event: JournalEvent) {
         if (!BuildConfig.DEBUG) return
-        // `dispatched` must be killed after the input, never before it.
+        val stage = event.stage
+        if (stage == Stage.DISPATCHED && barrierAfterDispatched &&
+            (barrierActionId == null || event.actionId == barrierActionId)
+        ) {
+            Log.i(M0cService.TAG, "fault-barrier-claim-held")
+            onBarrier?.invoke()
+            synchronized(lock) { barrierLatch }?.await(20, TimeUnit.SECONDS)
+        }
         if (stage == Stage.DISPATCHED) return
         if (killAfter == stage) killNow("journal:${stage.wire}")
     }
@@ -34,8 +83,6 @@ object FaultHooks {
     fun afterDispatch(actionId: String) {
         if (!BuildConfig.DEBUG) return
         if (killAfter != Stage.DISPATCHED) return
-        // The oracle's fault applies to the sensitive send, not to the plan's
-        // preparatory setText action.
         if (actionId.contains("-set-text-")) return
         killNow("dispatch:${Stage.DISPATCHED.wire}")
     }
@@ -46,11 +93,10 @@ object FaultHooks {
     }
 }
 
-/** JournalStore that lets the fault hook observe each persisted line. */
 class HookedJournalStore(private val delegate: JournalStore) : JournalStore {
     override fun append(event: JournalEvent) {
         delegate.append(event)
-        FaultHooks.afterJournal(event.stage)
+        FaultHooks.afterJournal(event)
     }
 
     override fun readAll(): List<JournalEvent> = delegate.readAll()

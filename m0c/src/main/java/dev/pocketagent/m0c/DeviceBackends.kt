@@ -9,8 +9,8 @@ import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.contracts.Capability
 import dev.pocketagent.contracts.CapabilityStatus
 import dev.pocketagent.contracts.Evidence
-import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.InputBackend
+import dev.pocketagent.contracts.InputPolicy
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationBackend
 import dev.pocketagent.contracts.Window
@@ -23,14 +23,12 @@ data class CapturedWindow(
     val windowId: Int,
     val layer: Int,
     val active: Boolean,
-    val elements: List<Element>,
+    val elements: List<dev.pocketagent.contracts.Element>,
 )
 
 /**
- * Observation backend over the accessibility service. Only active, non-own
- * application windows are returned; own windows (capsule, ApprovalActivity) and
- * system UI are excluded by construction. After auth, observe polls briefly for
- * the target app to become active again (finish() -> target observable).
+ * Observation backend: active non-own application windows only. Own windows and
+ * system UI are excluded. After auth observe polls briefly for the target app.
  */
 class DeviceObservationBackend(
     private val service: M0cService,
@@ -64,7 +62,7 @@ class DeviceObservationBackend(
         active: CapturedWindow?,
     ): Observation {
         generation++
-        val observation = Observation(
+        return Observation(
             taskId = taskId,
             epoch = epoch,
             capturedAt = System.currentTimeMillis(),
@@ -75,55 +73,106 @@ class DeviceObservationBackend(
                 Capability("accessibility", CapabilityStatus.AVAILABLE),
                 Capability("gestures", CapabilityStatus.AVAILABLE),
             ),
-        )
-        Log.i(
-            M0cService.TAG,
-            "observation gen=$generation active=${active?.pkg} windows=" +
-                observation.windows.joinToString(",") { it.pkg } +
-                " elements=${observation.elements.size}",
-        )
-        return observation
+        ).also {
+            Log.i(
+                M0cService.TAG,
+                "observation gen=$generation active=${active?.pkg} windows=" +
+                    it.windows.joinToString(",") { w -> w.pkg } + " elements=${it.elements.size}",
+            )
+        }
     }
 }
 
-/** Input backend: gesture tap at element center, ACTION_SET_TEXT, ACTION_IME_ENTER. */
+/**
+ * Input backend with a single-injection policy for sensitive actions.
+ *
+ * Bounds/layout preparation is cancellable and happens before the event. Once a
+ * sensitive gesture is enqueued, a missing or late acknowledgement yields UNKNOWN
+ * and is never retried (no gesture retry, ACTION_CLICK or IME_ENTER fallback).
+ */
 class DeviceInputBackend(private val service: M0cService) : InputBackend {
-    override fun dispatch(request: ActionRequest): ActionResult {
-        val node = service.resolveNode(request.target.ref)
-        if (node == null) {
-            Log.i(M0cService.TAG, "input node-missing ref=${request.target.ref}")
-            return ActionResult(ActionStatus.NOT_DISPATCHED, "node_missing")
-        }
-        val ok = try {
+    override fun dispatch(
+        request: ActionRequest,
+        sensitive: Boolean,
+        policy: InputPolicy,
+        canEnqueue: () -> Boolean,
+    ): ActionResult {
+        val result = try {
             when (val params = request.params) {
                 ActionParams.Tap -> {
-                    // Let the foreground transition after finish() settle; a
-                    // gesture injected into a moving window is silently dropped.
-                    Thread.sleep(250)
-                    service.tapCenter(node, request.target.ref)
+                    val node = service.resolveNode(request.target)
+                    if (node == null) {
+                        ActionResult(ActionStatus.NOT_DISPATCHED, "node_missing")
+                    } else {
+                        service.performTap(
+                            node = node,
+                            request = request,
+                            sensitive = sensitive,
+                            canEnqueue = canEnqueue,
+                            kind = "tap",
+                        )
+                    }
                 }
-                is ActionParams.SetText -> service.setText(node, params.text)
-                is ActionParams.EditorAction -> service.editorAction(node, params.action)
-                is ActionParams.Scroll -> node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+
+                is ActionParams.TapAt -> service.performTapAt(
+                    x = params.x,
+                    y = params.y,
+                    request = request,
+                    sensitive = sensitive,
+                    canEnqueue = canEnqueue,
+                )
+
+                is ActionParams.SetText -> {
+                    val node = service.resolveNode(request.target)
+                    if (node == null) {
+                        ActionResult(ActionStatus.NOT_DISPATCHED, "node_missing")
+                    } else if (!service.setText(node, params.text)) {
+                        ActionResult(ActionStatus.NOT_DISPATCHED, "set_text_failed")
+                    } else {
+                        ActionResult(ActionStatus.COMPLETED, "set_text")
+                    }
+                }
+
+                is ActionParams.EditorAction -> {
+                    val node = service.resolveNode(request.target)
+                    if (node == null) {
+                        ActionResult(ActionStatus.NOT_DISPATCHED, "node_missing")
+                    } else {
+                        service.performEditorAction(
+                            node = node,
+                            request = request,
+                            sensitive = sensitive,
+                            canEnqueue = canEnqueue,
+                        )
+                    }
+                }
+
+                is ActionParams.Scroll -> {
+                    val node = service.resolveNode(request.target)
+                    if (node != null &&
+                        node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                    ) {
+                        ActionResult(ActionStatus.COMPLETED, "scrolled")
+                    } else {
+                        ActionResult(ActionStatus.NOT_DISPATCHED, "scroll_failed")
+                    }
+                }
             }
         } catch (t: Throwable) {
             Log.e(M0cService.TAG, "input-exception ref=${request.target.ref}", t)
-            false
+            ActionResult(ActionStatus.UNKNOWN, "input_exception")
         }
+
         Log.i(
             M0cService.TAG,
-            "input action=${request.params.kind} ref=${request.target.ref} ok=$ok",
+            "input action=${request.params.kind} ref=${request.target.ref} sensitive=$sensitive " +
+                "status=${result.status} reason=${result.reason}",
         )
-        if (!ok) return ActionResult(ActionStatus.UNKNOWN, "input_action_failed")
-        if (BuildConfig.DEBUG) {
-            // The oracle's `dispatched` fault means "after the click was performed".
+        if (BuildConfig.DEBUG && sensitive && result.status != ActionStatus.NOT_DISPATCHED) {
+            // The oracle's `dispatched` fault means "after the physical send".
             Thread.sleep(300)
             FaultHooks.afterDispatch(request.actionId)
         }
-        return ActionResult(
-            ActionStatus.COMPLETED,
-            reason = "device_action",
-            evidence = Evidence(note = "ref=${request.target.ref}"),
-        )
+        return result
     }
 }
