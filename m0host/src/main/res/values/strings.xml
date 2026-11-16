@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="service_description">pocket-agent M0 测量用：读取屏幕内容、截图、点击和输入。只响应电脑通过 adb 发来的命令，不联网。</string>
+</resources>
