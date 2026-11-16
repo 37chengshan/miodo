@@ -85,6 +85,14 @@ def aggregate_label(el, elements, redacted_ids=frozenset()):
         cb = _bounds(candidate)
         if not _inside(cb, own_b):
             return None
+        # Never steal a label that belongs to a nested clickable's subtree.
+        for other in elements:
+            if (other is el or other is candidate or other.get("win") != win
+                    or not other.get("click")):
+                continue
+            ob = _bounds(other)
+            if _inside(ob, own_b) and _inside(cb, ob):
+                return None
         text = _text_source(candidate, redacted_ids)
         return (cb, text) if text else None
 

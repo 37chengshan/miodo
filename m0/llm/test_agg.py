@@ -111,3 +111,17 @@ def test_default_off_has_no_derived_label():
     ]
     out = rows(elements, agg=False)
     assert not any("text~" in line for line in out)
+
+
+def test_nested_clickable_child_not_stolen_by_outer():
+    elements = [
+        el(0, "0 0 900 500", cls="Root"),
+        el(1, "10 10 800 400", click=True, parent=0, cls="FrameLayout"),
+        el(2, "20 20 300 100", click=True, parent=1, cls="Button"),
+        el(3, "30 30 200 80", text="InnerChild", parent=2),
+    ]
+    out = rows(elements)
+    outer = next(line for line in out if line.startswith("[1] "))
+    inner = next(line for line in out if line.startswith("[2] "))
+    assert "text~" not in outer
+    assert 'text~="InnerChild"' in inner

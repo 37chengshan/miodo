@@ -104,3 +104,8 @@ flagIncludeNotImportantViews 打开后，节点数翻 2–2.5 倍，可用元素
 - oracle v3 共 55 个 case，OkHttp **55/55**（W1；主控连跑 2 遍都是 55/55）。变异测试：`retryOnConnectionFailure` 改回 true，测试挂 1 个。
 - OkHttp 的两个坑：① 503 加 `Retry-After: 0` 时，OkHttp 会自己重发 → 用 network interceptor 把这个头改名，计数才等于真正打到服务端的请求数；② cancel 掉的 connect 会让共享的 RouteDatabase 推迟这条路由 → 每个 client 用自己的 ProxySelector。
 - 还没做：T4b，冻结版本的 release APK，在 Android 的 org.json 上回放；Codex 第 2 轮复审。
+
+# T6：文字聚合（D2 跟进，2026-11-16）
+- eval.py 加了 `--agg` 开关（默认关；关着的时候，序列化结果和以前逐字节一致）：可点击但自己没文字的节点，取子节点的文字；还没有，就取同一窗口里、完全落在它框内的不可点击节点的文字，按距离由近到远；聚合来的标签标成 `text~=`。单测 9/9（主控重跑过）。
+- 设置页（commandcode 模型，每题 3 次）：树+图 22/24 → **24/24**，只给树一直是 24/24。原来那 2 次都错在 g26：点到了蓝牙的下一行。**提升幅度不大**：这个模型的基线本来就高，原来 D2 的严重错误是在 eco 模型上看到的。
+- M1 决定草案：把聚合放进设备上 Computer 的序列化（Kotlin），默认开。
