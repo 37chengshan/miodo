@@ -21,7 +21,8 @@ class MainActivity : ComponentActivity() {
         val steps = intent.getStringExtra("step")?.toIntOrNull() ?: 0
         val gallery = intent.getBooleanExtra("gallery", true)
         setContent {
-            val session = remember { FakeSession().also { s -> repeat(steps) { s.next() } } }
+            val lang = resources.configuration.locales[0].language
+            val session = remember { FakeSession(dev.pocketagent.appui.proto.Script.forLanguage(lang)).also { s -> repeat(steps) { s.next() } } }
             CompositionLocalProvider(LocalAppColors provides if (isSystemInDarkTheme()) DarkColors else LightColors) {
                 MainScreen(session, onGalleryNext = if (gallery) ({ session.next() }) else null)
             }
