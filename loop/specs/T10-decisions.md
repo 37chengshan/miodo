@@ -31,3 +31,8 @@
 - Markdown（M3）：首选 mikepenz/multiplatform-markdown-renderer（Apache-2.0）。
 - 触感、权限状态机、步骤器、光球/角色动画：用 Compose 自带的能力自己写。CONFIRM/REJECT 要 API 30，SEGMENT/TOGGLE/DRAG 要 API 34，低版本做回退。
 - 拒绝：GetStream（专有 EULA）、Lottie/Rive（体积大；角色用序列帧或 Canvas 播放）。
+
+## 角色定稿（tt，2026-11-16 22:23）
+- tt 否掉了 Codex 画的概念图，**自己定了正式角色**：`art/ref/canon-turnaround.webp`（正面、侧面、背面）和 `canon-expressions.webp`（开心、惊讶、思考、眨眼、挥手、认真）。粉色头发带奶油色斑点、圆耳朵发髻、黑色闪电发带、麻花辫、黄色眼睛、黑色连帽外套配粉色边。
+- ART-1 改为：严格按定稿出各状态的序列帧（只在定稿上修改，不重新设计）。
+- **风险（已告知 tt）**：这个角色明显延续了那张有签名的参考图（发带、耳朵、配色）。素材先放在 git-ignore 里，**公开推送前要确认版权**（自己画的、有授权，或者改到足够不同）→ 加进 P0-push 检查。

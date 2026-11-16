@@ -36,3 +36,4 @@ Orca run：`run_b96916f5d8d4`
 - P0-push 擦除清单追加：loop/specs/T10-poki-behavior-spec*.md 的文件名和 Sources 行带有品牌名 → 推送前重命名或删除 Sources 行（规格正文可以保留）；scratchpad 里的 poki-src 不进仓库。
 - 2026-11-16 22:05 tt：T10 视觉形象选原创小角色（参考图 art/ref/，不照搬）；公开说明「Poki 的 Android 移植」，AGPL 部分可以直接移植；iOS 审批做法记作参考，M1 体验差再换。ART-1 Codex 在跑（ctx_069c5d9863ea）。
 - 2026-11-16 22:20 T5-fix3 已提交 47f1bdc，core 77/77、E2E 19/19（主控重跑过，oracle 文件没改）；已发 Codex 第 4 轮。
+- P0-push 追加：art/ 角色素材推送前确认版权（定稿延续了一张有签名的第三方图）。
