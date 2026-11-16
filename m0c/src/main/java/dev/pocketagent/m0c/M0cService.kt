@@ -351,6 +351,24 @@ class M0cService : AccessibilityService() {
         return ok
     }
 
+    fun captureImeKeyElement(): Element? = onMain {
+        val node = findImeActionNode() ?: return@onMain null
+        val bounds = boundsOf(node)
+        val pkg = node.packageName?.toString() ?: return@onMain null
+        Element(
+            ref = node.viewIdResourceName ?: "ime-action-key",
+            role = ElementRole.OTHER,
+            label = node.contentDescription?.toString() ?: node.text?.toString(),
+            value = null,
+            sensitive = false,
+            pkg = pkg,
+            windowId = node.windowId,
+            bounds = Bounds(bounds.left, bounds.top, bounds.right, bounds.bottom),
+            visible = true,
+            actionable = true,
+        )
+    }
+
     fun findImeActionNode(): AccessibilityNodeInfo? =
         onMain {
             for (window in runCatching { windows }.getOrNull().orEmpty()) {
@@ -744,7 +762,11 @@ class M0cService : AccessibilityService() {
                 preparation: dev.pocketagent.contracts.InputPreparation,
                 policy: dev.pocketagent.contracts.InputPolicy,
                 guard: () -> Boolean,
-            ): ActionResult = ActionResult(ActionStatus.UNKNOWN, "must_not_dispatch")
+            ): dev.pocketagent.contracts.InputCommit =
+                object : dev.pocketagent.contracts.InputCommit {
+                    override fun awaitResult(): ActionResult =
+                        ActionResult(ActionStatus.UNKNOWN, "must_not_dispatch")
+                }
         }
         val stubAuth = object : Authenticator {
             override fun requestAuth(approval: Approval): AuthResult = AuthResult.CANCEL

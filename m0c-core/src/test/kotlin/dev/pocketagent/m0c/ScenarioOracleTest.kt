@@ -44,3 +44,4 @@ class ScenarioOracleTest {
         assertFalse(Stage.DISPATCHED in result.stages)
     }
 }
+

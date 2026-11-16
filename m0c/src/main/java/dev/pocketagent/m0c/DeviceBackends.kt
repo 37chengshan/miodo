@@ -13,6 +13,7 @@ import dev.pocketagent.contracts.Capability
 import dev.pocketagent.contracts.CapabilityStatus
 import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.InputBackend
+import dev.pocketagent.contracts.InputCommit
 import dev.pocketagent.contracts.InputPolicy
 import dev.pocketagent.contracts.InputPreparation
 import dev.pocketagent.contracts.InputPreparationResult
@@ -42,6 +43,7 @@ class DeviceObservationBackend(
     private val timeoutMillis: Long = 5000L,
 ) : ObservationBackend {
     private val incarnation = UUID.randomUUID().toString()
+    @Volatile
     private var generation = 0L
 
     override fun observe(taskId: String, epoch: Long): Observation {
@@ -61,6 +63,8 @@ class DeviceObservationBackend(
         }
     }
 
+    override fun latestGeneration(): Long? = generation
+
     private fun observation(
         taskId: String,
         epoch: Long,
@@ -76,6 +80,7 @@ class DeviceObservationBackend(
             incarnation = incarnation,
             windows = captured.map { Window(it.pkg, WindowType.APPLICATION, ownedByUs = false) },
             elements = active?.elements.orEmpty(),
+            imeKey = service.captureImeKeyElement(),
             capabilities = listOf(
                 Capability("accessibility", CapabilityStatus.AVAILABLE),
                 Capability("gestures", CapabilityStatus.AVAILABLE),
@@ -153,6 +158,90 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             Log.e(M0cService.TAG, "input-prepare-exception ref=${request.target.ref}", t)
             failed("prepare_exception")
         }
+    }
+
+    override fun rebind(
+        preparation: InputPreparation,
+        finalObservation: dev.pocketagent.contracts.Observation,
+        cancelled: () -> Boolean,
+    ): InputPreparationResult {
+        if (cancelled()) return failed("cancelled_before_rebind")
+        return when (val prep = preparation as AndroidPreparation) {
+            is TextPreparation -> {
+                val target = findObserved(prep.request, finalObservation)
+                if (target == null) failed("target_missing_at_rebind") else InputPreparationResult.Ready(prep)
+            }
+
+            is ScrollPreparation -> {
+                val target = findObserved(prep.request, finalObservation)
+                if (target == null) failed("target_missing_at_rebind") else InputPreparationResult.Ready(prep)
+            }
+
+            is GesturePreparation -> {
+                if (prep.kind == "ime-key") {
+                    val input = findObserved(prep.request, finalObservation)
+                    if (input == null || input.role != dev.pocketagent.contracts.ElementRole.EDIT_TEXT) {
+                        return failed("ime_editor_missing_at_rebind")
+                    }
+                    val key = finalObservation.imeKey ?: return failed("ime_key_missing_at_rebind")
+                    if (!service.isOnScreen(
+                            android.graphics.Rect(
+                                key.bounds.left,
+                                key.bounds.top,
+                                key.bounds.right,
+                                key.bounds.bottom,
+                            ),
+                        )
+                    ) {
+                        return failed("ime_key_offscreen_at_rebind")
+                    }
+                    InputPreparationResult.Ready(
+                        prep.copy(
+                            x = (key.bounds.left + key.bounds.right) / 2f,
+                            y = (key.bounds.top + key.bounds.bottom) / 2f,
+                        ),
+                    )
+                } else if (prep.kind == "tap_xy") {
+                    val pointHits = finalObservation.elements.filter {
+                        it.visible && it.actionable &&
+                            prep.x.toInt() >= it.bounds.left && prep.x.toInt() < it.bounds.right &&
+                            prep.y.toInt() >= it.bounds.top && prep.y.toInt() < it.bounds.bottom
+                    }
+                    val hit = pointHits.minByOrNull {
+                        (it.bounds.right - it.bounds.left).toLong() * (it.bounds.bottom - it.bounds.top)
+                    } ?: return failed("point_hit_missing_at_rebind")
+                    if (hit.pkg != prep.request.target.pkg || hit.ref != prep.request.target.ref ||
+                        (prep.request.target.windowId > 0 && hit.windowId != prep.request.target.windowId)
+                    ) {
+                        return failed("point_hit_identity_changed")
+                    }
+                    InputPreparationResult.Ready(prep)
+                } else {
+                    val target = findObserved(prep.request, finalObservation)
+                        ?: return failed("target_missing_at_rebind")
+                    val oldX = prep.x.toInt()
+                    val oldY = prep.y.toInt()
+                    val stillInside = oldX >= target.bounds.left && oldX < target.bounds.right &&
+                        oldY >= target.bounds.top && oldY < target.bounds.bottom
+                    if (!stillInside) return failed("prepared_geometry_changed")
+                    InputPreparationResult.Ready(
+                        prep.copy(
+                            x = (target.bounds.left + target.bounds.right) / 2f,
+                            y = (target.bounds.top + target.bounds.bottom) / 2f,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun findObserved(
+        request: ActionRequest,
+        observation: dev.pocketagent.contracts.Observation,
+    ): dev.pocketagent.contracts.Element? = observation.elements.firstOrNull {
+        it.pkg == request.target.pkg &&
+            it.ref == request.target.ref &&
+            (request.target.windowId <= 0 || it.windowId == request.target.windowId)
     }
 
     private fun prepareTap(
@@ -235,72 +324,64 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         preparation: InputPreparation,
         policy: InputPolicy,
         guard: () -> Boolean,
-    ): ActionResult {
-        if (!guard()) return ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_at_commit")
-        val result = when (val prep = preparation as AndroidPreparation) {
-            is GesturePreparation -> commitGesture(prep, guard)
+    ): InputCommit {
+        if (!guard()) {
+            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_at_commit"))
+        }
+        return when (val prep = preparation as AndroidPreparation) {
+            is GesturePreparation -> enqueueGesture(prep)
             is TextPreparation -> {
                 val ok = service.setText(prep.node, prep.text)
-                if (ok) {
-                    service.recordPhysicalEvent(prep.request, "set_text", sensitive = false)
-                    ActionResult(ActionStatus.COMPLETED, "set_text")
-                } else {
-                    ActionResult(ActionStatus.NOT_DISPATCHED, "set_text_failed")
-                }
+                if (ok) service.recordPhysicalEvent(prep.request, "set_text", sensitive = false)
+                ImmediateCommit(
+                    if (ok) ActionResult(ActionStatus.COMPLETED, "set_text")
+                    else ActionResult(ActionStatus.NOT_DISPATCHED, "set_text_failed"),
+                )
             }
 
             is ScrollPreparation -> {
-                if (prep.node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
-                    service.recordPhysicalEvent(prep.request, "scroll", sensitive = false)
-                    ActionResult(ActionStatus.COMPLETED, "scrolled")
-                } else {
-                    ActionResult(ActionStatus.NOT_DISPATCHED, "scroll_failed")
-                }
+                val ok = prep.node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                if (ok) service.recordPhysicalEvent(prep.request, "scroll", sensitive = false)
+                ImmediateCommit(
+                    if (ok) ActionResult(ActionStatus.COMPLETED, "scrolled")
+                    else ActionResult(ActionStatus.NOT_DISPATCHED, "scroll_failed"),
+                )
             }
         }
-        Log.i(
-            M0cService.TAG,
-            "input-commit request=${requestId(preparation)} status=${result.status} reason=${result.reason}",
-        )
-        val requestedActionId = when (preparation) {
-            is GesturePreparation -> preparation.request.actionId
-            is TextPreparation -> preparation.request.actionId
-            is ScrollPreparation -> preparation.request.actionId
-        }
-        val sensitive = preparation is GesturePreparation && preparation.sensitive
-        if (BuildConfig.DEBUG && sensitive && result.status != ActionStatus.NOT_DISPATCHED) {
-            Thread.sleep(300)
-            FaultHooks.afterDispatch(requestedActionId)
-        }
-        return result
     }
 
-    private fun commitGesture(prep: GesturePreparation, guard: () -> Boolean): ActionResult {
+    private fun enqueueGesture(prep: GesturePreparation): InputCommit {
         val sent = service.dispatchGestureAt(prep.x, prep.y)
         if (sent) {
             service.recordPhysicalEvent(prep.request, prep.kind, prep.sensitive)
-            val completed = service.awaitGesture(prep.kind)
-            return if (completed) {
-                ActionResult(ActionStatus.COMPLETED, "gesture_completed")
-            } else {
-                ActionResult(ActionStatus.UNKNOWN, "gesture_ack_missing")
+            return object : InputCommit {
+                override fun awaitResult(): ActionResult {
+                    val completed = service.awaitGesture(prep.kind)
+                    val result = if (completed) {
+                        ActionResult(ActionStatus.COMPLETED, "gesture_completed")
+                    } else {
+                        ActionResult(ActionStatus.UNKNOWN, "gesture_ack_missing")
+                    }
+                    if (BuildConfig.DEBUG && prep.sensitive && result.status != ActionStatus.NOT_DISPATCHED) {
+                        Thread.sleep(300)
+                        FaultHooks.afterDispatch(prep.request.actionId)
+                    }
+                    return result
+                }
             }
         }
-        if (!prep.sensitive && prep.fallbackNode != null && guard()) {
+        if (!prep.sensitive && prep.fallbackNode != null) {
             val clicked = prep.fallbackNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             if (clicked) {
                 service.recordPhysicalEvent(prep.request, "action_click", prep.sensitive)
-                return ActionResult(ActionStatus.COMPLETED, "action_click")
+                return ImmediateCommit(ActionResult(ActionStatus.COMPLETED, "action_click"))
             }
         }
-        return ActionResult(ActionStatus.NOT_DISPATCHED, "gesture_not_enqueued")
+        return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "gesture_not_enqueued"))
     }
 
-    private fun requestId(preparation: InputPreparation): String = when (preparation) {
-        is GesturePreparation -> preparation.request.actionId
-        is TextPreparation -> preparation.request.actionId
-        is ScrollPreparation -> preparation.request.actionId
-        else -> "unknown"
+    private class ImmediateCommit(private val result: ActionResult) : InputCommit {
+        override fun awaitResult(): ActionResult = result
     }
 
     private fun failed(reason: String): InputPreparationResult =

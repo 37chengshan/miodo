@@ -35,12 +35,18 @@ data class StopReport(
  * already in flight and [stop] returns after it.
  */
 class StopController(private val clock: Clock) {
+    /** Test-only emulation of the old wait-under-commit-lock window. */
+    @Volatile
+    var artificialWaitMillis: Long = 0L
     private val lock = Any()
+    private val stopLock = Any()
     private val commitLock = Any()
 
     @Volatile
     private var stoppedAt: Long? = null
 
+    private var stopCompleted = false
+    private var stopInProgress = false
     private var acceptedLatency = 0L
     private var dispatchCountAfterStop = 0
     private var inFlight: InFlight? = null
@@ -49,24 +55,34 @@ class StopController(private val clock: Clock) {
     private data class InFlight(var stopAt: Long? = null)
 
     fun stop(): StopReport {
-        val t0 = clock.now()
-        val first = synchronized(lock) {
-            if (stoppedAt == null) {
-                stoppedAt = t0
-                true
-            } else {
-                false
+        val t0: Long
+        synchronized(stopLock) {
+            if (stopInProgress) {
+                val monitor = stopLock as java.lang.Object
+                while (!stopCompleted) monitor.wait(100)
+                return StopReport(acceptedAt = stoppedAt!!, acceptedLatencyMillis = acceptedLatency)
             }
+            if (stoppedAt != null) {
+                return StopReport(acceptedAt = stoppedAt!!, acceptedLatencyMillis = acceptedLatency)
+            }
+            stopInProgress = true
+            t0 = clock.now()
+            stoppedAt = t0
         }
-        if (!first) {
-            return StopReport(acceptedAt = stoppedAt!!, acceptedLatencyMillis = acceptedLatency)
-        }
-        // Wait for a commit that is already past its latch check; it is in flight.
+        // Admission lock covers only the cheap final checks + physical enqueue.
+        // Observations and acknowledgement waits never hold it.
         synchronized(commitLock) {
             synchronized(lock) { inFlight?.stopAt = t0 }
         }
+        val wait = artificialWaitMillis
+        if (wait > 0L) Thread.sleep(wait)
         val latency = clock.now() - t0
-        synchronized(lock) { acceptedLatency = latency }
+        synchronized(stopLock) {
+            acceptedLatency = latency
+            stopCompleted = true
+            stopInProgress = false
+            (stopLock as java.lang.Object).notifyAll()
+        }
         return StopReport(acceptedAt = stoppedAt!!, acceptedLatencyMillis = latency)
     }
 

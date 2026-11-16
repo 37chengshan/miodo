@@ -18,6 +18,9 @@ interface Clock {
  */
 interface ObservationBackend {
     fun observe(taskId: String, epoch: Long): Observation
+
+    /** Latest generation produced by this backend, or null if unsupported. */
+    fun latestGeneration(): Long? = null
 }
 
 /**
@@ -47,6 +50,11 @@ sealed interface InputPreparationResult {
  *    physical injection. Sensitive actions must never be retried when the
  *    acknowledgement is uncertain; [InputPolicy] exists only for mutations.
  */
+interface InputCommit {
+    /** Waits for the physical acknowledgement outside the commit lock. */
+    fun awaitResult(): ActionResult
+}
+
 interface InputBackend {
     fun prepare(
         request: ActionRequest,
@@ -55,11 +63,25 @@ interface InputBackend {
         cancelled: () -> Boolean = { false },
     ): InputPreparationResult
 
+    /**
+     * Binds prepared geometry to the final observed state before the serialized
+     * commit. Runs without the commit lock; may observe/wait.
+     */
+    fun rebind(
+        preparation: InputPreparation,
+        finalObservation: Observation,
+        cancelled: () -> Boolean = { false },
+    ): InputPreparationResult = InputPreparationResult.Ready(preparation)
+
+    /**
+     * Called inside the commit admission lock: cheap final checks and exactly one
+     * physical enqueue. Must not wait for observations or acknowledgements.
+     */
     fun commit(
         preparation: InputPreparation,
         policy: InputPolicy = InputPolicy(),
         guard: () -> Boolean = { true },
-    ): ActionResult
+    ): InputCommit
 }
 
 /** Test-only injection behavior; production defaults are safe. */

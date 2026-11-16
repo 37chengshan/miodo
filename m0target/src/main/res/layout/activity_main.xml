@@ -13,6 +13,14 @@
         android:textSize="20sp"
         android:textStyle="bold" />
 
+    <Button
+        android:id="@+id/safe_send"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="继续"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/messages"
         android:layout_width="match_parent"

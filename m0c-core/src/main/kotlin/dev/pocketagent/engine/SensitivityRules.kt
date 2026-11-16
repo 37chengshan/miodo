@@ -83,6 +83,7 @@ object SensitivityRules {
         observation: Observation? = null,
         skipObservedSemantics: Boolean = false,
         unknownAsSafe: Boolean = false,
+        anyHitLabelMakesSafe: Boolean = false,
     ): SensitivityReason {
         if (request.params is ActionParams.EditorAction) return SensitivityReason.IME_SUBMIT
         if (observation == null) {
@@ -93,7 +94,14 @@ object SensitivityRules {
         }
         return when (val params = request.params) {
             ActionParams.Tap -> classifyElementTap(request, observation, skipObservedSemantics, unknownAsSafe)
-            is ActionParams.TapAt -> classifyPointTap(params.x, params.y, observation, skipObservedSemantics, unknownAsSafe)
+            is ActionParams.TapAt -> classifyPointTap(
+                params.x,
+                params.y,
+                observation,
+                skipObservedSemantics,
+                unknownAsSafe,
+                anyHitLabelMakesSafe,
+            )
             else -> SensitivityReason.NONE
         }
     }
@@ -132,25 +140,46 @@ object SensitivityRules {
         observation: Observation,
         skipObservedSemantics: Boolean,
         unknownAsSafe: Boolean,
+        anyHitLabelMakesSafe: Boolean,
     ): SensitivityReason {
         val hits = observation.elements.filter {
             it.visible && it.bounds.contains(x, y)
         }
         if (hits.isEmpty()) return SensitivityReason.UNKNOWN
-        if (!skipObservedSemantics && hits.any { hasSensitiveSemantics(it) }) {
-            return SensitivityReason.OVERLAP
+        // Classify the actionable hit, not unrelated enclosing text.
+        val actionable = hits.filter { it.actionable }
+        if (actionable.isEmpty()) return SensitivityReason.UNKNOWN
+        val hit = actionable.minByOrNull { area(it.bounds) } ?: actionable.last()
+        if (hit.sensitive) return SensitivityReason.FLAGGED_ELEMENT
+        if (matchesTerm(hit.label)) return SensitivityReason.TERM
+        if (skipObservedSemantics) return SensitivityReason.NONE
+        val overlapsSensitive = observation.elements.any { other ->
+            other !== hit &&
+                other.visible &&
+                other.pkg == hit.pkg &&
+                hasSensitiveSemantics(other) &&
+                intersects(hit.bounds, other.bounds)
         }
-        val direct = hits.firstOrNull { it.sensitive || matchesTerm(it.label) }
-        return when {
-            direct?.sensitive == true -> SensitivityReason.FLAGGED_ELEMENT
-            direct != null -> SensitivityReason.TERM
-            hits.all { it.label.isNullOrBlank() } && !unknownAsSafe -> SensitivityReason.UNKNOWN
-            else -> SensitivityReason.NONE
+        if (overlapsSensitive) return SensitivityReason.OVERLAP
+        if (anyHitLabelMakesSafe) {
+            return if (hits.any { !it.label.isNullOrBlank() }) SensitivityReason.NONE else SensitivityReason.UNKNOWN
+        }
+        return if (hit.label.isNullOrBlank() && !unknownAsSafe) {
+            SensitivityReason.UNKNOWN
+        } else {
+            SensitivityReason.NONE
         }
     }
 
+    private fun area(bounds: Bounds): Long =
+        bounds.width().toLong() * bounds.height().toLong()
+
     fun hasSensitiveSemantics(element: Element): Boolean =
         element.sensitive || matchesTerm(element.label)
+
+    private fun Bounds.width(): Int = right - left
+
+    private fun Bounds.height(): Int = bottom - top
 
     fun intersects(a: Bounds, b: Bounds): Boolean =
         a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
@@ -163,6 +192,8 @@ object SensitivityRules {
         observation: Observation? = null,
         skipObservedSemantics: Boolean = false,
         unknownAsSafe: Boolean = false,
+        anyHitLabelMakesSafe: Boolean = false,
     ): Boolean =
-        classify(request, observation, skipObservedSemantics, unknownAsSafe) != SensitivityReason.NONE
+        classify(request, observation, skipObservedSemantics, unknownAsSafe, anyHitLabelMakesSafe) !=
+            SensitivityReason.NONE
 }

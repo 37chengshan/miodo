@@ -23,6 +23,9 @@ public final class TestHooks extends BroadcastReceiver {
     public static final String ACTION_SET_INPUT = "dev.pocketagent.m0target.SET_INPUT";
     public static final String ACTION_SET_KEEP_DRAFT = "dev.pocketagent.m0target.SET_KEEP_DRAFT";
     public static final String ACTION_SET_ICON_ONLY = "dev.pocketagent.m0target.SET_ICON_ONLY";
+    public static final String ACTION_SET_SAFE_ENABLED = "dev.pocketagent.m0target.SET_SAFE_ENABLED";
+    public static final String ACTION_RELABEL_SAFE = "dev.pocketagent.m0target.RELABEL_SAFE";
+    public static final String ACTION_MOVE_SEND = "dev.pocketagent.m0target.MOVE_SEND";
     public static final String EXTRA_TEXT = "text";
     public static final String CLEAR_RECEIPT = "clear_receipt";
 
@@ -49,6 +52,15 @@ public final class TestHooks extends BroadcastReceiver {
                 break;
             case ACTION_SET_ICON_ONLY:
                 MainActivity.setIconOnly(Boolean.parseBoolean(intent.getStringExtra(EXTRA_TEXT)));
+                break;
+            case ACTION_SET_SAFE_ENABLED:
+                MainActivity.setSafeEnabled(Boolean.parseBoolean(intent.getStringExtra(EXTRA_TEXT)));
+                break;
+            case ACTION_RELABEL_SAFE:
+                MainActivity.relabelSafeForTest();
+                break;
+            case ACTION_MOVE_SEND:
+                MainActivity.moveSendForTest();
                 break;
             default:
                 break;

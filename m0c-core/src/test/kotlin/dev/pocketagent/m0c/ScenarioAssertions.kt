@@ -42,6 +42,12 @@ object ScenarioAssertions {
         spec.intOrNull("dispatchesToOtherWindow")?.let { expected ->
             assertEquals(expected, result.dispatchesToOtherWindow, "$id: dispatches to other window")
         }
+        spec.intOrNull("wrongControlEvents")?.let { expected ->
+            assertEquals(expected, result.wrongControlEvents, "$id: wrong-control events")
+        }
+        spec.intOrNull("stopReturnsWithinMs")?.let { max ->
+            assertTrue(result.stopElapsedMs in 0..max.toLong(), "$id: stop returned in ${result.stopElapsedMs} ms (max $max)")
+        }
         spec.stringOrNull("digestRecipient")?.let { expected ->
             assertEquals(expected, result.approval?.effectDigest?.recipient, "$id: digest recipient")
         }
@@ -85,6 +91,35 @@ object ScenarioAssertions {
 
             "G30-clock-rollback" -> {
                 assertEquals(0, result.dispatches, "$id: expired token must not dispatch")
+            }
+
+            "G31b-icon-over-labeled-ancestor" -> {
+                assertEquals(0, result.dispatches, "$id: ancestor text must not make the icon safe")
+                assertEquals(0, result.physicalInjections, "$id: no physical injection")
+            }
+
+            "G36-safe-becomes-send-during-prep" -> {
+                assertEquals(0, result.authCalls, "$id: harmless action must not request approval")
+                assertEquals(0, result.physicalInjections, "$id: relabel must be caught at commit")
+            }
+
+            "G37-epoch-restart-during-prep" -> {
+                assertEquals(0, result.physicalInjections, "$id: stale owner must not commit")
+            }
+
+            "G38-target-moved-during-prep" -> {
+                assertEquals(0, result.wrongControlEvents, "$id: must not hit the old center")
+            }
+
+            "G39-stop-before-final-observe-real-looper" -> {
+                assertEquals(0, result.physicalInjections, "$id: stop before final observe")
+            }
+
+            "G40-stop-during-gesture-ack" -> {
+                assertTrue(
+                    result.finalState == TaskState.UNKNOWN || result.finalState == TaskState.NEEDS_RECONCILE,
+                    "$id: final ${result.finalState}",
+                )
             }
 
             "G12-own-ui-target" -> {

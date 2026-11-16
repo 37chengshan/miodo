@@ -48,7 +48,9 @@ class ApprovalEngine(
     private val hooks: EngineHooks = EngineHooks.NONE,
 ) {
     private val journal = JournalWriter(store, clock)
-    val stopController: StopController = StopController(clock)
+    val stopController: StopController = StopController(clock).apply {
+        artificialWaitMillis = if (mutations.waitUnderCommitLock) 700L else 0L
+    }
     internal val tokens = ApprovalTokenStore(skipConsume = { mutations.skipTokenConsume })
     private val gate = DispatchGate(
         config = config,
@@ -78,9 +80,11 @@ class ApprovalEngine(
 
     fun restartTask(newTaskId: String = taskId, newEpoch: Long) {
         require(newEpoch > epoch) { "new epoch must advance: $newEpoch <= $epoch" }
-        taskId = newTaskId
-        epoch = newEpoch
-        state = TaskState.IDLE
+        stopController.withCommitLock {
+            taskId = newTaskId
+            epoch = newEpoch
+            state = TaskState.IDLE
+        }
     }
 
     fun submit(request: ActionRequest): FlowResult {
@@ -118,6 +122,7 @@ class ApprovalEngine(
             observation = observation,
             skipObservedSemantics = mutations.skipSubtreeSensitivity,
             unknownAsSafe = mutations.unknownSemanticsAsSafe,
+            anyHitLabelMakesSafe = mutations.anyHitLabelMakesSafe,
         )
         if (reason == SensitivityReason.NONE) {
             return dispatchWithoutApproval(request, observation)
@@ -175,17 +180,77 @@ class ApprovalEngine(
         )
 
     private fun dispatchWithoutApproval(request: ActionRequest, observation: Observation): FlowResult {
+        val captured = TaskOwnership(taskId, epoch)
+        fun verifyNonSensitive(fresh: Observation): EnqueueRevalidation {
+            if (stopBlocks()) {
+                return EnqueueRevalidation.Cancel(
+                    ActionResult(ActionStatus.NOT_DISPATCHED, "stopped"),
+                    Stage.STOPPED,
+                )
+            }
+            val problem = observationProblem(
+                fresh,
+                minGeneration = observation.generation,
+                request = request,
+                observedIncarnation = observation.incarnation,
+            )
+            if (problem != null) {
+                return EnqueueRevalidation.Cancel(
+                    ActionResult(ActionStatus.UNKNOWN, problem),
+                    Stage.NEEDS_RECONCILE,
+                )
+            }
+            if (ObservationFacts.foregroundPackage(fresh) != request.target.pkg) {
+                return EnqueueRevalidation.Cancel(
+                    ActionResult(ActionStatus.UNKNOWN, "foreground_changed_at_commit"),
+                    Stage.NEEDS_RECONCILE,
+                )
+            }
+            if (ObservationFacts.observedTarget(request, fresh) == null) {
+                return EnqueueRevalidation.Cancel(
+                    ActionResult(ActionStatus.UNKNOWN, "target_unobservable_at_commit"),
+                    Stage.NEEDS_RECONCILE,
+                )
+            }
+            val reason = SensitivityRules.classify(
+                request = request,
+                observation = fresh,
+                skipObservedSemantics = mutations.skipSubtreeSensitivity,
+                unknownAsSafe = mutations.unknownSemanticsAsSafe,
+                anyHitLabelMakesSafe = mutations.anyHitLabelMakesSafe,
+            )
+            if (reason != SensitivityReason.NONE) {
+                return EnqueueRevalidation.Cancel(
+                    ActionResult(ActionStatus.UNKNOWN, "became_sensitive_at_commit"),
+                    Stage.NEEDS_RECONCILE,
+                )
+            }
+            return EnqueueRevalidation.Ok(fresh)
+        }
+
+        val revalidate: (() -> EnqueueRevalidation)? = if (mutations.nullRevalidateForSafe) {
+            null
+        } else {
+            { if (stopBlocks()) verifyNonSensitive(observation) else verifyNonSensitive(observationBackend.observe(taskId, epoch)) }
+        }
+        val finalCheck: ((Observation) -> EnqueueRevalidation)? =
+            if (mutations.nullRevalidateForSafe) null else ::verifyNonSensitive
+
         val outcome = gate.dispatch(
             request = request,
             approval = null,
-            taskId = taskId,
-            epoch = epoch,
+            capturedOwner = captured,
+            liveOwner = { TaskOwnership(taskId, epoch) },
             sensitive = false,
             expectedTargetDigest = null,
             expectedEffectDigest = null,
             preBubbleCount = 0,
             observedGeneration = observation.generation,
             observedIncarnation = observation.incarnation,
+            fallbackObservation = observation,
+            latestGeneration = { observationBackend.latestGeneration() },
+            revalidate = revalidate,
+            finalCheck = finalCheck,
         )
         if (!outcome.dispatched) {
             val refusal = outcome.refusal
@@ -311,59 +376,68 @@ class ApprovalEngine(
             0
         }
 
-        val revalidate: () -> EnqueueRevalidation = {
+        fun verifySensitive(fresh: Observation): EnqueueRevalidation {
             if (stopBlocks()) {
-                EnqueueRevalidation.Cancel(
+                return EnqueueRevalidation.Cancel(
                     ActionResult(ActionStatus.NOT_DISPATCHED, "stopped"),
                     Stage.STOPPED,
                 )
-            } else {
-                val fresh = observationBackend.observe(taskId, epoch)
-                val problem = observationProblem(
-                    fresh,
-                    approval.observedGeneration,
-                    approval.action,
-                    observedIncarnation = approval.observedIncarnation,
-                )
-                if (problem != null) {
-                    EnqueueRevalidation.Cancel(
-                        ActionResult(ActionStatus.UNKNOWN, problem),
-                        Stage.NEEDS_RECONCILE,
-                    )
-                } else if (ObservationFacts.foregroundPackage(fresh) != approval.action.target.pkg) {
-                    EnqueueRevalidation.Cancel(
-                        ActionResult(ActionStatus.UNKNOWN, "foreground_changed_at_enqueue"),
-                        Stage.NEEDS_RECONCILE,
-                    )
-                } else {
-                    val freshTarget = ObservationFacts.observedTarget(approval.action, fresh)
-                    val freshEffect = ObservationFacts.effect(fresh, approval.action.target.pkg, config.recipientRef)
-                    if (freshTarget == null || TargetDigests.compute(freshTarget) != approval.targetDigest ||
-                        freshEffect != approval.effectDigest
-                    ) {
-                        EnqueueRevalidation.Cancel(
-                            ActionResult(ActionStatus.UNKNOWN, "effect_changed_at_enqueue"),
-                            Stage.NEEDS_RECONCILE,
-                        )
-                    } else {
-                        EnqueueRevalidation.Ok
-                    }
-                }
             }
+            val problem = observationProblem(
+                fresh,
+                approval.observedGeneration,
+                approval.action,
+                observedIncarnation = approval.observedIncarnation,
+            )
+            if (problem != null) {
+                return EnqueueRevalidation.Cancel(
+                    ActionResult(ActionStatus.UNKNOWN, problem),
+                    Stage.NEEDS_RECONCILE,
+                )
+            }
+            if (ObservationFacts.foregroundPackage(fresh) != approval.action.target.pkg) {
+                return EnqueueRevalidation.Cancel(
+                    ActionResult(ActionStatus.UNKNOWN, "foreground_changed_at_commit"),
+                    Stage.NEEDS_RECONCILE,
+                )
+            }
+            val freshTarget = ObservationFacts.observedTarget(approval.action, fresh)
+            val freshEffect = ObservationFacts.effect(fresh, approval.action.target.pkg, config.recipientRef)
+            if (freshTarget == null || TargetDigests.compute(freshTarget) != approval.targetDigest ||
+                freshEffect != approval.effectDigest
+            ) {
+                return EnqueueRevalidation.Cancel(
+                    ActionResult(ActionStatus.UNKNOWN, "effect_changed_at_commit"),
+                    Stage.NEEDS_RECONCILE,
+                )
+            }
+            return EnqueueRevalidation.Ok(fresh)
         }
 
+        val finalCheck: ((Observation) -> EnqueueRevalidation)? =
+            if (mutations.skipRecheck) null else ::verifySensitive
+        val revalidate: (() -> EnqueueRevalidation)? = if (mutations.skipRecheck) {
+            null
+        } else {
+            { if (stopBlocks()) verifySensitive(observation) else verifySensitive(observationBackend.observe(taskId, epoch)) }
+        }
+
+        val capturedOwner = TaskOwnership(taskId, epoch)
         val outcome = gate.dispatch(
             request = approval.action,
             approval = approval,
-            taskId = taskId,
-            epoch = epoch,
+            capturedOwner = capturedOwner,
+            liveOwner = { TaskOwnership(taskId, epoch) },
             sensitive = true,
             expectedTargetDigest = target?.let { TargetDigests.compute(it) } ?: approval.targetDigest,
             expectedEffectDigest = observedEffect,
             preBubbleCount = baselineBubbles,
             observedGeneration = observation.generation,
             observedIncarnation = observation.incarnation,
+            fallbackObservation = observation,
+            latestGeneration = { observationBackend.latestGeneration() },
             revalidate = revalidate,
+            finalCheck = finalCheck,
         )
         if (!outcome.dispatched) {
             val refusal = outcome.refusal ?: return handoff(actionId, "enqueue_rejected", approval)
@@ -394,8 +468,8 @@ class ApprovalEngine(
             ActionStatus.UNKNOWN -> {
                 journal.record(taskId, actionId, Stage.UNKNOWN, mapOf("reason" to "input_uncertain"))
                 journal.record(taskId, actionId, Stage.REPORTED)
-                state = TaskState.NEEDS_OWNER
-                FlowResult(TaskState.NEEDS_OWNER, outcome.result, approval)
+                state = if (stopController.isStopped()) TaskState.UNKNOWN else TaskState.NEEDS_OWNER
+                FlowResult(state, outcome.result, approval)
             }
 
             ActionStatus.NOT_DISPATCHED -> {

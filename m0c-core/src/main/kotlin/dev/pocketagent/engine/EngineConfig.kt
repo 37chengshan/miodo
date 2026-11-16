@@ -80,6 +80,11 @@ data class Mutations(
     val unknownSemanticsAsSafe: Boolean = false,
     val validateBeforePreparation: Boolean = false,
     val editorActionAnyRole: Boolean = false,
+    val nullRevalidateForSafe: Boolean = false,
+    val anyHitLabelMakesSafe: Boolean = false,
+    val capturedEpoch: Boolean = false,
+    val cachedPrepCoordinates: Boolean = false,
+    val waitUnderCommitLock: Boolean = false,
 )
 
 /**

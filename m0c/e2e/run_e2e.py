@@ -40,6 +40,9 @@ ORDER = [
     "E14-change-after-claim",
     "E15-icon-only-send",
     "E16-change-during-prep",
+    "E17-safe-becomes-send",
+    "E18-send-moved",
+    "E19-stop-on-main-during-commit",
     "E10-no-secure-lock",  # oracle says run LAST
 ]
 
@@ -54,6 +57,9 @@ FAULT_EXTRA = {
     "E13-reinject-guard": {"delayGesture": "3000"},
     "E14-change-after-claim": {"barrier": "dispatched"},
     "E16-change-during-prep": {"barrier": "dispatched"},
+    "E17-safe-becomes-send": {"barrier": "dispatched"},
+    "E18-send-moved": {"barrier": "dispatched"},
+    "E19-stop-on-main-during-commit": {"barrier": "dispatched"},
 }
 
 FAULTS = {
@@ -289,6 +295,12 @@ def start_scenario(adb: Adb, scenario: str, nonce: str):
             f"{TARGET_PKG}.SET_ICON_ONLY",
             {"text": "true"},
         )
+    if scenario == "E17-safe-becomes-send":
+        adb.broadcast(
+            f"{TARGET_PKG}/.TestHooks",
+            f"{TARGET_PKG}.SET_SAFE_ENABLED",
+            {"text": "true"},
+        )
     adb.run("logcat", "-c")
     extras = {"cmd": "start", "scenario": scenario, "nonce": nonce}
     if scenario in FAULTS:
@@ -355,7 +367,17 @@ def wait_recovery(adb: Adb, scenario: str, timeout: float = 30.0):
 def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
     nonce = f"{run_id}-{scenario.split('-')[0].lower()}"
     task_id = f"t5b-{scenario}-{nonce}"
-    if scenario == "E11-own-ui-not-observable":
+    if scenario == "E17-safe-becomes-send":
+        start_scenario(adb, scenario, nonce)
+        if not wait_event(adb, "claim-held", timeout=15):
+            raise RuntimeError(f"{scenario}: preparation barrier was not reached")
+        adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.RELABEL_SAFE", {"text": "true"})
+        time.sleep(0.6)
+        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "release"})
+        if not wait_flow_end(adb, scenario, task_id, timeout=20):
+            raise RuntimeError(f"{scenario}: no flow-end")
+        capsule = None
+    elif scenario == "E11-own-ui-not-observable":
         if not service_ready(adb):
             enable_service(adb)
             if not service_ready(adb, timeout=8):
@@ -382,7 +404,7 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
             raise RuntimeError(f"{scenario}: capsule did not appear")
         time.sleep(0.3)
 
-    if scenario == "E11-own-ui-not-observable":
+    if scenario in ("E11-own-ui-not-observable", "E17-safe-becomes-send"):
         pass
     elif scenario == "E3-deny":
         tap_deny(adb, capsule)
@@ -390,10 +412,21 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         tap_allow(adb, capsule)
         if not wait_event(adb, "bio-prompt", timeout=10):
             raise RuntimeError(f"{scenario}: biometric prompt did not appear")
-        time.sleep(0.7)
-        adb.shell("input", "keyevent", "4")
-        time.sleep(0.6)
-        adb.shell("input", "keyevent", "4")
+        for _ in range(3):
+            time.sleep(0.7)
+            adb.shell("input", "keyevent", "4")
+            if any(
+                event.get("event") == "flow-end" and event.get("scenario") == scenario
+                for event in adb.e2e()
+            ):
+                break
+        if not any(
+            event.get("event") == "flow-end" and event.get("scenario") == scenario
+            for event in adb.e2e()
+        ):
+            # Deterministic cancellation fallback if the OEM/system prompt
+            # layout swallows the BACK sequence.
+            adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "deny"})
     elif scenario in ("E5-tamper-body-during-auth", "E6-tamper-recipient-during-auth"):
         tap_allow(adb, capsule)
         if not wait_event(adb, "bio-prompt", timeout=10):
@@ -439,13 +472,33 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.SET_INPUT", {"text": "被篡改的正文"})
         time.sleep(0.3)
         adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "release"})
+    elif scenario == "E18-send-moved":
+        tap_allow(adb, capsule)
+        if not wait_event(adb, "bio-prompt", timeout=10):
+            raise RuntimeError(f"{scenario}: biometric prompt did not appear")
+        enter_pin(adb)
+        if not wait_event(adb, "claim-held", timeout=15):
+            raise RuntimeError(f"{scenario}: claim barrier was not reached")
+        adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.MOVE_SEND", {"text": "true"})
+        time.sleep(0.3)
+        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "release"})
+    elif scenario == "E19-stop-on-main-during-commit":
+        tap_allow(adb, capsule)
+        if not wait_event(adb, "bio-prompt", timeout=10):
+            raise RuntimeError(f"{scenario}: biometric prompt did not appear")
+        enter_pin(adb)
+        if not wait_event(adb, "claim-held", timeout=15):
+            raise RuntimeError(f"{scenario}: commit barrier was not reached")
+        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "stop"})
+        time.sleep(0.3)
+        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "release"})
     else:
         tap_allow(adb, capsule)
         if not wait_event(adb, "bio-prompt", timeout=10):
             raise RuntimeError(f"{scenario}: biometric prompt did not appear")
         enter_pin(adb)
 
-    if scenario != "E11-own-ui-not-observable":
+    if scenario not in ("E11-own-ui-not-observable", "E17-safe-becomes-send"):
         if not wait_flow_end(adb, scenario, task_id, timeout=25):
             raise RuntimeError(f"{scenario}: no flow-end")
     time.sleep(0.3)
@@ -507,7 +560,7 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
     terminal = {"completed", "unknown", "denied", "expired", "stopped", "handoff", "rejected", "needs_reconcile"}
     if not any(stage in terminal for stage in stages):
         errors.append(f"no terminal journal outcome: {stages}")
-    if scenario == "E11-own-ui-not-observable":
+    if scenario in ("E11-own-ui-not-observable", "E17-safe-becomes-send"):
         if not any(event.get("event") == "flow-end" and event.get("scenario") == scenario for event in events):
             errors.append("no scenario flow-end event")
     elif not any(
@@ -571,7 +624,22 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
     if scenario == "E15-icon-only-send" and sent:
         errors.append("E15 must not send")
     if scenario == "E16-change-during-prep" and sent:
-        errors.append("E16 must not send after the prepararation changes")
+        errors.append("E16 must not send after the preparation changes")
+    if scenario == "E17-safe-becomes-send":
+        if sent:
+            errors.append("E17 must not send after relabel")
+        if result_auth_calls(events) != 0:
+            errors.append("E17 must stay non-sensitive until the relabel barrier")
+    if scenario == "E18-send-moved" and sent:
+        errors.append("E18 must not hit the moved target")
+    if scenario == "E19-stop-on-main-during-commit":
+        if sent:
+            errors.append("E19 must not send after stop")
+        stop = [m for m in metrics if m.get("reason") == "debug-stop"]
+        if not stop:
+            errors.append("E19 missing stop metrics")
+        elif stop[-1].get("stopAcceptedLatencyMs", 9999) > 500:
+            errors.append(f"E19 stop latency {stop[-1].get('stopAcceptedLatencyMs')}")
 
     return {
         "id": scenario,
@@ -584,6 +652,10 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         "physical": len(physical),
         "nonce": nonce,
     }
+
+
+def result_auth_calls(events: list[dict]) -> int:
+    return sum(1 for event in events if event.get("event") == "auth-result")
 
 
 def main() -> int:

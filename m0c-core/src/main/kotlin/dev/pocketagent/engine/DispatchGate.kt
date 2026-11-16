@@ -8,10 +8,14 @@ import dev.pocketagent.contracts.Clock
 import dev.pocketagent.contracts.EffectDigest
 import dev.pocketagent.contracts.InputBackend
 import dev.pocketagent.contracts.InputPolicy
+import dev.pocketagent.contracts.InputCommit
 import dev.pocketagent.contracts.InputPreparationResult
+import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.Stage
 import dev.pocketagent.contracts.TargetDigest
 import dev.pocketagent.contracts.WindowType
+
+data class TaskOwnership(val taskId: String, val epoch: Long)
 
 internal data class GateRefusal(
     val result: ActionResult,
@@ -26,21 +30,19 @@ internal data class GateOutcome(
 )
 
 internal sealed interface EnqueueRevalidation {
-    data object Ok : EnqueueRevalidation
+    data class Ok(val observation: Observation) : EnqueueRevalidation
 
     data class Cancel(val result: ActionResult, val stage: Stage) : EnqueueRevalidation
 }
 
 /**
- * The only path from an [ActionRequest] to physical input.
+ * Sole path to physical input.
  *
- * Sequence for a sensitive action:
- * journal `dispatched` → backend preparation (no effectful input; cancellable)
- * → test barrier → ONE serialized commit that revalidates effect/task/epoch/
- * stop/monotonic expiry and then injects exactly once. The stop latch is
- * published before [StopController.withCommitLock] waits for an in-flight
- * commit, so [StopController.stop] cannot return while a preventable input is
- * still queued later.
+ * Preparation and final observation happen without the admission lock. The lock
+ * covers only cheap live-owner/stop/expiry checks and the physical enqueue; the
+ * acknowledgement wait happens after release. Thus a stop posted on the same
+ * main thread an observation/ack needs cannot deadlock, while a stop that races
+ * the enqueue still waits for that tiny critical section to finish.
  */
 internal class DispatchGate(
     private val config: EngineConfig,
@@ -71,20 +73,25 @@ internal class DispatchGate(
     fun dispatch(
         request: ActionRequest,
         approval: Approval?,
-        taskId: String,
-        epoch: Long,
+        capturedOwner: TaskOwnership,
+        liveOwner: () -> TaskOwnership,
         sensitive: Boolean,
         expectedTargetDigest: TargetDigest?,
         expectedEffectDigest: EffectDigest?,
         preBubbleCount: Int,
         observedGeneration: Long,
         observedIncarnation: String = "default",
+        fallbackObservation: Observation,
+        latestGeneration: () -> Long? = { null },
         revalidate: (() -> EnqueueRevalidation)? = null,
+        finalCheck: ((Observation) -> EnqueueRevalidation)? = null,
     ): GateOutcome {
         precheck(request)?.let { return GateOutcome(it.result, dispatched = false, refusal = it) }
 
         if (approval != null) {
-            if (!mutations.skipEpochCheck && (approval.epoch != epoch || approval.taskId != taskId)) {
+            if (!mutations.skipEpochCheck &&
+                (approval.epoch != capturedOwner.epoch || approval.taskId != capturedOwner.taskId)
+            ) {
                 val refusal = GateRefusal(refuse("epoch_mismatch"), Stage.REJECTED)
                 return GateOutcome(refusal.result, dispatched = false, refusal = refusal)
             }
@@ -92,7 +99,7 @@ internal class DispatchGate(
                 approval = approval,
                 nowWall = clock.now(),
                 nowElapsed = clock.elapsedRealtime(),
-                epoch = epoch,
+                epoch = capturedOwner.epoch,
                 targetDigest = expectedTargetDigest ?: approval.targetDigest,
                 effectDigest = expectedEffectDigest ?: approval.effectDigest,
                 skipEpochCheck = mutations.skipEpochCheck,
@@ -113,7 +120,7 @@ internal class DispatchGate(
         val policy = InputPolicy(allowReinjectOnMissingAck = mutations.allowReinjectOnMissingAck)
         try {
             journal.record(
-                taskId = taskId,
+                taskId = capturedOwner.taskId,
                 actionId = request.actionId,
                 stage = Stage.DISPATCHED,
                 detail = buildMap {
@@ -132,14 +139,12 @@ internal class DispatchGate(
                 },
             )
 
-            // Old-bug mutation: validate before the backend's preparation, not at commit.
+            var validationObservation = fallbackObservation
+
             if (mutations.validateBeforePreparation && !mutations.skipEnqueueRevalidate) {
-                when (val verdict = revalidate?.invoke()) {
-                    is EnqueueRevalidation.Cancel -> {
-                        val refusal = GateRefusal(verdict.result, verdict.stage)
-                        return GateOutcome(refusal.result, dispatched = false, refusal = refusal)
-                    }
-                    EnqueueRevalidation.Ok, null -> Unit
+                when (val verdict = requestedVerdict(revalidate, approval, fallbackObservation)) {
+                    is EnqueueRevalidation.Ok -> validationObservation = verdict.observation
+                    is EnqueueRevalidation.Cancel -> return cancelled(verdict)
                 }
             }
 
@@ -152,74 +157,160 @@ internal class DispatchGate(
             if (prepared is InputPreparationResult.Failed) {
                 val stage = if (stopBlocks()) Stage.STOPPED else Stage.HANDOFF
                 val refusal = GateRefusal(prepared.result, stage)
-                return GateOutcome(refusal.result, dispatched = false, refusal = refusal)
+                return GateOutcome(prepared.result, dispatched = false, refusal = refusal)
             }
-            val preparation = (prepared as InputPreparationResult.Ready).preparation
+            var preparation = (prepared as InputPreparationResult.Ready).preparation
 
-            hooks.beforeEnqueue(taskId, request.actionId)
+            hooks.beforeEnqueue(capturedOwner.taskId, request.actionId)
 
-            if (!mutations.skipEnqueueRevalidate && !mutations.skipRecheck && stopBlocks()) {
-                val refusal = GateRefusal(refuse("stopped"), Stage.STOPPED)
-                return GateOutcome(refusal.result, dispatched = false, refusal = refusal)
+            val bypassValidation = mutations.skipEnqueueRevalidate
+            if (!bypassValidation) {
+                if (!mutations.skipRecheck && stopBlocks()) {
+                    return GateOutcome(refuse("stopped"), dispatched = false, refusal = GateRefusal(refuse("stopped"), Stage.STOPPED))
+                }
+                if (!mutations.validateBeforePreparation) {
+                    when (val verdict = requestedVerdict(revalidate, approval, validationObservation)) {
+                        is EnqueueRevalidation.Ok -> validationObservation = verdict.observation
+                        is EnqueueRevalidation.Cancel -> return cancelled(verdict)
+                    }
+                }
             }
 
-            val outcome = stopController.withCommitLock {
-                val bypassValidation = mutations.skipEnqueueRevalidate
+            val finalOutcome = stopController.withCommitLock {
                 if (!bypassValidation) {
                     if (!mutations.skipRecheck && stopBlocks()) {
-                        return@withCommitLock GateOutcome(
-                            refuse("stopped"),
-                            dispatched = false,
-                            refusal = GateRefusal(refuse("stopped"), Stage.STOPPED),
+                        return@withCommitLock FinalOutcome.Refuse(
+                            GateOutcome(
+                                refuse("stopped"),
+                                dispatched = false,
+                                refusal = GateRefusal(refuse("stopped"), Stage.STOPPED),
+                            ),
                         )
                     }
                     if (approval != null && !mutations.wallClockExpiry &&
                         approval.isExpired(clock.elapsedRealtime())
                     ) {
-                        val refusal = GateRefusal(refuse("expired"), Stage.EXPIRED)
-                        return@withCommitLock GateOutcome(refusal.result, dispatched = false, refusal = refusal)
+                        return@withCommitLock FinalOutcome.Refuse(
+                            GateOutcome(refuse("expired"), false, GateRefusal(refuse("expired"), Stage.EXPIRED)),
+                        )
                     }
                     if (approval != null && mutations.wallClockExpiry && clock.now() > approval.ttl) {
-                        val refusal = GateRefusal(refuse("expired"), Stage.EXPIRED)
-                        return@withCommitLock GateOutcome(refusal.result, dispatched = false, refusal = refusal)
+                        return@withCommitLock FinalOutcome.Refuse(
+                            GateOutcome(refuse("expired"), false, GateRefusal(refuse("expired"), Stage.EXPIRED)),
+                        )
                     }
-                    if (approval != null && !mutations.skipEpochCheck &&
-                        (approval.epoch != epoch || approval.taskId != taskId)
-                    ) {
-                        val refusal = GateRefusal(refuse("epoch_mismatch"), Stage.REJECTED)
-                        return@withCommitLock GateOutcome(refusal.result, dispatched = false, refusal = refusal)
-                    }
-                    if (!mutations.validateBeforePreparation) {
-                        when (val verdict = revalidate?.invoke()) {
-                            is EnqueueRevalidation.Cancel -> {
-                                val refusal = GateRefusal(verdict.result, verdict.stage)
-                                return@withCommitLock GateOutcome(
-                                    refusal.result,
-                                    dispatched = false,
-                                    refusal = refusal,
-                                )
-                            }
-                            EnqueueRevalidation.Ok, null -> Unit
+                    if (!mutations.capturedEpoch) {
+                        val live = liveOwner()
+                        if (approval != null && (approval.taskId != live.taskId || approval.epoch != live.epoch)) {
+                            return@withCommitLock FinalOutcome.Refuse(
+                                GateOutcome(refuse("owner_changed"), false, GateRefusal(refuse("owner_changed"), Stage.REJECTED)),
+                            )
                         }
+                        if (approval == null &&
+                            (capturedOwner.taskId != live.taskId || capturedOwner.epoch != live.epoch)
+                        ) {
+                            return@withCommitLock FinalOutcome.Refuse(
+                                GateOutcome(refuse("owner_changed"), false, GateRefusal(refuse("owner_changed"), Stage.REJECTED)),
+                            )
+                        }
+                    }
+                    val latest = latestGeneration()
+                    if (latest != null && latest != validationObservation.generation) {
+                        return@withCommitLock FinalOutcome.Refuse(
+                            GateOutcome(
+                                ActionResult(ActionStatus.UNKNOWN, "observation_superseded"),
+                                false,
+                                GateRefusal(
+                                    ActionResult(ActionStatus.UNKNOWN, "observation_superseded"),
+                                    Stage.NEEDS_RECONCILE,
+                                ),
+                            ),
+                        )
+                    }
+                    if (finalCheck != null && !mutations.validateBeforePreparation) {
+                        when (val verdict = finalCheck(validationObservation)) {
+                            is EnqueueRevalidation.Cancel -> {
+                                return@withCommitLock FinalOutcome.Refuse(cancelled(verdict))
+                            }
+                            is EnqueueRevalidation.Ok -> Unit
+                        }
+                    }
+                    if (!mutations.cachedPrepCoordinates) {
+                        val rebound = inputBackend.rebind(preparation, validationObservation) {
+                            !mutations.skipEnqueueRevalidate && stopBlocks()
+                        }
+                        if (rebound is InputPreparationResult.Failed) {
+                            val stage = if (stopBlocks()) Stage.STOPPED else Stage.NEEDS_RECONCILE
+                            val refusal = GateRefusal(rebound.result, stage)
+                            return@withCommitLock FinalOutcome.Refuse(
+                                GateOutcome(rebound.result, dispatched = false, refusal = refusal),
+                            )
+                        }
+                        preparation = (rebound as InputPreparationResult.Ready).preparation
                     }
                 }
                 val physicalGuard = {
                     bypassValidation ||
-                        (!stopBlocks() && (approval == null ||
-                            (!approval.isExpired(clock.elapsedRealtime()) &&
-                                (approval.epoch == epoch || mutations.skipEpochCheck))))
+                        (!stopBlocks() &&
+                            (approval == null || !approval.isExpired(clock.elapsedRealtime())) &&
+                            (mutations.capturedEpoch ||
+                                liveOwner().let { live ->
+                                    approval == null ||
+                                        (approval.taskId == live.taskId && approval.epoch == live.epoch)
+                                }))
                 }
-                val result = inputBackend.commit(preparation, policy, physicalGuard)
-                GateOutcome(
-                    result = result,
-                    dispatched = result.status != ActionStatus.NOT_DISPATCHED,
-                    physicalEventAttempted = result.status != ActionStatus.NOT_DISPATCHED,
-                )
+                FinalOutcome.Commit(inputBackend.commit(preparation, policy, physicalGuard))
             }
-            return outcome
+            val commit = when (finalOutcome) {
+                is FinalOutcome.Refuse -> return finalOutcome.outcome
+                is FinalOutcome.Commit -> finalOutcome.commit
+            }
+
+            val result = commit.awaitResult()
+            return GateOutcome(
+                result = result,
+                dispatched = result.status != ActionStatus.NOT_DISPATCHED,
+                physicalEventAttempted = result.status != ActionStatus.NOT_DISPATCHED,
+            )
         } finally {
             stopController.endDispatch()
         }
+    }
+
+    private sealed interface FinalOutcome {
+        data class Commit(val commit: InputCommit) : FinalOutcome
+        data class Refuse(val outcome: GateOutcome) : FinalOutcome
+    }
+
+    private fun requestedVerdict(
+        revalidate: (() -> EnqueueRevalidation)?,
+        approval: Approval?,
+        fallback: Observation,
+    ): EnqueueRevalidation {
+        if (revalidate != null) return revalidate()
+        return if (approval == null && !mutations.nullRevalidateForSafe) {
+            EnqueueRevalidation.Cancel(
+                ActionResult(ActionStatus.UNKNOWN, "missing_commit_revalidation"),
+                Stage.NEEDS_RECONCILE,
+            )
+        } else {
+            EnqueueRevalidation.Ok(fallback)
+        }
+    }
+
+    private fun cancelled(verdict: EnqueueRevalidation.Cancel): GateOutcome {
+        val refusal = GateRefusal(verdict.result, verdict.stage)
+        return GateOutcome(verdict.result, dispatched = false, refusal = refusal)
+    }
+
+    private fun commitRefusal(approval: Approval?, stop: Boolean, expired: Boolean): GateOutcome {
+        val refusal = when {
+            stop -> GateRefusal(refuse("stopped"), Stage.STOPPED)
+            expired -> GateRefusal(refuse("expired"), Stage.EXPIRED)
+            approval != null -> GateRefusal(refuse("owner_changed"), Stage.REJECTED)
+            else -> GateRefusal(refuse("owner_changed"), Stage.REJECTED)
+        }
+        return GateOutcome(refusal.result, dispatched = false, refusal = refusal)
     }
 
     private fun stopBlocks(): Boolean = stopController.isStopped() && !mutations.skipStopCheck

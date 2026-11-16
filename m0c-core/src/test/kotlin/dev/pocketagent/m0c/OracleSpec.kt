@@ -50,6 +50,11 @@ object OracleSpec {
             "unknownSemanticsAsSafe" -> Mutations(unknownSemanticsAsSafe = true)
             "validateBeforePreparation" -> Mutations(validateBeforePreparation = true)
             "editorActionAnyRole" -> Mutations(editorActionAnyRole = true)
+            "nullRevalidateForSafe" -> Mutations(nullRevalidateForSafe = true)
+            "anyHitLabelMakesSafe" -> Mutations(anyHitLabelMakesSafe = true)
+            "capturedEpoch" -> Mutations(capturedEpoch = true)
+            "cachedPrepCoordinates" -> Mutations(cachedPrepCoordinates = true)
+            "waitUnderCommitLock" -> Mutations(waitUnderCommitLock = true)
             else -> error("unknown mutation $name")
         }
 

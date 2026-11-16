@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.inputmethod.EditorInfo;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -32,6 +33,7 @@ public final class MainActivity extends Activity {
 
     private static volatile boolean keepDraft = false;
     private static volatile boolean iconOnly = false;
+    private static volatile boolean safeEnabled = false;
 
     private TextView title;
     private EditText input;
@@ -39,6 +41,8 @@ public final class MainActivity extends Activity {
     private TextView send;
     private ImageButton sendIcon;
     private FrameLayout sendArea;
+    private Button safeSend;
+    private Button decoy;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,11 +55,14 @@ public final class MainActivity extends Activity {
         sendArea = findViewById(R.id.send_area);
         send = findViewById(R.id.send);
         sendIcon = findViewById(R.id.send_icon);
+        safeSend = findViewById(R.id.safe_send);
 
         sendArea.setOnClickListener(view -> sendMessage());
         send.setOnClickListener(view -> sendMessage());
         sendIcon.setOnClickListener(view -> sendMessage());
+        safeSend.setOnClickListener(view -> safeMessage());
         applyIconOnly();
+        applySafe();
         input.setOnEditorActionListener((view, actionId, event) -> {
             boolean imeSend = actionId == EditorInfo.IME_ACTION_SEND;
             boolean enter = event != null
@@ -115,9 +122,64 @@ public final class MainActivity extends Activity {
             activity.messages.removeAllViews();
             iconOnly = false;
             activity.applyIconOnly();
+            activity.sendArea.setTranslationX(0f);
+            activity.sendArea.setTranslationY(0f);
+            if (activity.decoy != null) {
+                FrameLayout content = activity.findViewById(android.R.id.content);
+                content.removeView(activity.decoy);
+                activity.decoy = null;
+            }
+            activity.safeSend.setText("继续");
+            activity.applySafe();
         }
         keepDraft = false;
         iconOnly = false;
+        safeEnabled = false;
+    }
+
+    private void applySafe() {
+        if (safeSend != null) {
+            safeSend.setVisibility(safeEnabled ? Button.VISIBLE : Button.GONE);
+        }
+    }
+
+    /** E17: harmless label becomes the sensitive one at the commit barrier. */
+    static void relabelSafeForTest() {
+        MainActivity activity = current == null ? null : current.get();
+        if (activity != null) {
+            activity.safeSend.setText("发送");
+        }
+    }
+
+    /** E18: move the approved send control and leave a send-like decoy at the old center. */
+    static void moveSendForTest() {
+        MainActivity activity = current == null ? null : current.get();
+        if (activity == null) {
+            return;
+        }
+        int[] location = new int[2];
+        activity.sendArea.getLocationOnScreen(location);
+        if (activity.decoy == null) {
+            Button decoy = new Button(activity);
+            decoy.setText("发送");
+            decoy.setOnClickListener(view -> activity.sendMessage());
+            FrameLayout content = activity.findViewById(android.R.id.content);
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                    activity.sendArea.getWidth(),
+                    activity.sendArea.getHeight());
+            params.leftMargin = location[0];
+            params.topMargin = location[1];
+            content.addView(decoy, params);
+            activity.decoy = decoy;
+        }
+        activity.sendArea.setTranslationX(-500f);
+        activity.sendArea.setTranslationY(-1200f);
+    }
+
+    private void safeMessage() {
+        if ("发送".contentEquals(safeSend.getText())) {
+            sendMessage();
+        }
     }
 
     private void applyIconOnly() {
@@ -153,6 +215,14 @@ public final class MainActivity extends Activity {
     /** Test hook used by {@link TestHooks} (debug build only). */
     static void setKeepDraft(boolean value) {
         keepDraft = value;
+    }
+
+    static void setSafeEnabled(boolean value) {
+        safeEnabled = value;
+        MainActivity activity = current == null ? null : current.get();
+        if (activity != null) {
+            activity.applySafe();
+        }
     }
 
     static void setIconOnly(boolean value) {

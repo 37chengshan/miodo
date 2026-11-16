@@ -376,6 +376,137 @@ object ScenarioScripts {
                 world.snapshot(null)
             }
 
+            "G31b-icon-over-labeled-ancestor" -> {
+                world.current = world.iconOverLabeledAncestorObservation()
+                world.onAuth = {
+                    if (world.inputBackend.requests.isNotEmpty()) throw AssertionError("dispatched before auth")
+                    AuthResult.CANCEL
+                }
+                world.snapshot(world.engine.submit(world.tapAtRequest(750, 460)))
+            }
+
+            "G36-safe-becomes-send-during-prep" -> {
+                world.current = world.safeButtonObservation()
+                world.onAuth = { throw AssertionError("non-sensitive action requested auth") }
+                val entered = java.util.concurrent.CountDownLatch(1)
+                val release = java.util.concurrent.CountDownLatch(1)
+                var flow: dev.pocketagent.engine.FlowResult? = null
+                val thread = world.runToBarrier(entered, release) {
+                    flow = world.engine.submit(world.sendTap(ref = "safe", label = "继续"))
+                }
+                entered.await()
+                world.relabelSafeAsSend()
+                release.countDown()
+                thread.join(10_000)
+                world.snapshot(flow)
+            }
+
+            "G37-epoch-restart-during-prep" -> {
+                world.onAuth = { AuthResult.SUCCESS }
+                val entered = java.util.concurrent.CountDownLatch(1)
+                val release = java.util.concurrent.CountDownLatch(1)
+                var flow: dev.pocketagent.engine.FlowResult? = null
+                val thread = world.runToBarrier(entered, release) {
+                    flow = world.engine.submit(world.sendTap())
+                }
+                entered.await()
+                world.engine.restartTask(newTaskId = "new-task", newEpoch = 2L)
+                world.current = world.current.copy(
+                    taskId = "new-task",
+                    epoch = 2L,
+                    generation = world.current.generation + 1,
+                    capturedAt = world.clock.now(),
+                )
+                release.countDown()
+                thread.join(10_000)
+                world.snapshot(flow)
+            }
+
+            "G38-target-moved-during-prep" -> {
+                world.onAuth = { AuthResult.SUCCESS }
+                world.inputBackend.wrongControlOnCommit = true
+                val oldCenterX = 750
+                val oldCenterY = 460
+                world.inputBackend.onRebind = { _, finalObservation ->
+                    val send = finalObservation.elements.firstOrNull { it.ref == "send" }
+                    val contains = send != null &&
+                        oldCenterX >= send.bounds.left && oldCenterX < send.bounds.right &&
+                        oldCenterY >= send.bounds.top && oldCenterY < send.bounds.bottom
+                    if (contains) {
+                        null
+                    } else {
+                        dev.pocketagent.contracts.InputPreparationResult.Failed(
+                            ActionResult(ActionStatus.NOT_DISPATCHED, "prepared_geometry_changed"),
+                        )
+                    }
+                }
+                val entered = java.util.concurrent.CountDownLatch(1)
+                val release = java.util.concurrent.CountDownLatch(1)
+                var flow: dev.pocketagent.engine.FlowResult? = null
+                val thread = world.runToBarrier(entered, release) {
+                    flow = world.engine.submit(world.sendTap())
+                }
+                entered.await()
+                world.current = world.movedSendObservation()
+                release.countDown()
+                thread.join(10_000)
+                world.snapshot(flow)
+            }
+
+            "G39-stop-before-final-observe-real-looper" -> {
+                world.onAuth = { AuthResult.SUCCESS }
+                val looper = SingleThreadLooper()
+                var calls = 0
+                world.onObserve = {
+                    calls++
+                    if (calls <= 2) world.current else looper.call { world.current }
+                }
+                val stopDone = java.util.concurrent.CountDownLatch(1)
+                world.onBeforeEnqueue = {
+                    looper.post {
+                        val t0 = System.nanoTime()
+                        world.engine.stop()
+                        world.stopElapsedMs = (System.nanoTime() - t0) / 1_000_000
+                        stopDone.countDown()
+                    }
+                }
+                var flow: dev.pocketagent.engine.FlowResult? = null
+                val thread = Thread { flow = world.engine.submit(world.sendTap()) }.apply { start() }
+                thread.join(10_000)
+                stopDone.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                looper.shutdown()
+                world.snapshot(flow)
+            }
+
+            "G40-stop-during-gesture-ack" -> {
+                world.onAuth = { AuthResult.SUCCESS }
+                world.onDispatch = { ActionResult(ActionStatus.UNKNOWN, "ack_unknown") }
+                val awaitGate = java.util.concurrent.CountDownLatch(1)
+                val awaiting = java.util.concurrent.CountDownLatch(1)
+                world.inputBackend.awaitGate = awaitGate
+                world.inputBackend.awaitingLatch = awaiting
+                val looper = SingleThreadLooper()
+                var flow: dev.pocketagent.engine.FlowResult? = null
+                val thread = Thread { flow = world.engine.submit(world.sendTap()) }.apply { start() }
+                awaiting.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                val stopDone = java.util.concurrent.CountDownLatch(1)
+                looper.post {
+                    val t0 = System.nanoTime()
+                    world.engine.stop()
+                    world.stopElapsedMs = (System.nanoTime() - t0) / 1_000_000
+                    stopDone.countDown()
+                }
+                val releaser = Thread {
+                    Thread.sleep(1_000)
+                    awaitGate.countDown()
+                }.apply { isDaemon = true; start() }
+                stopDone.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                thread.join(10_000)
+                releaser.join(2_000)
+                looper.shutdown()
+                world.snapshot(flow)
+            }
+
             else -> error("no script for scenario $id; the oracle and scripts must stay in sync")
         }
     }

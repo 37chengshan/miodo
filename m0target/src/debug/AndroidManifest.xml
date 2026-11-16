@@ -12,6 +12,9 @@
                 <action android:name="dev.pocketagent.m0target.SET_INPUT" />
                 <action android:name="dev.pocketagent.m0target.SET_KEEP_DRAFT" />
                 <action android:name="dev.pocketagent.m0target.SET_ICON_ONLY" />
+                <action android:name="dev.pocketagent.m0target.SET_SAFE_ENABLED" />
+                <action android:name="dev.pocketagent.m0target.RELABEL_SAFE" />
+                <action android:name="dev.pocketagent.m0target.MOVE_SEND" />
             </intent-filter>
         </receiver>
     </application>

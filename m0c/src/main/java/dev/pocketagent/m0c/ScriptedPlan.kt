@@ -104,6 +104,15 @@ class ScriptedPlan(
                         label = null,
                         expectedEffect = EffectDigests.compute("测试收件人", body),
                     )
+                } else if (scenario == "E17-safe-becomes-send") {
+                    request(
+                        actionId = "$scenario-send-$nonce",
+                        ref = "$targetPkg:id/safe_send",
+                        role = ElementRole.BUTTON,
+                        params = ActionParams.Tap,
+                        label = "继续",
+                        expectedEffect = EffectDigests.compute("测试收件人", body),
+                    )
                 } else if (scenario == "E15-icon-only-send") {
                     request(
                         actionId = "$scenario-send-$nonce",

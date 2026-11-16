@@ -112,4 +112,6 @@ data class Observation(
     val windows: List<Window>,
     val elements: List<Element>,
     val capabilities: List<Capability> = emptyList(),
+    /** Current IME action key, when the backend can observe it. */
+    val imeKey: Element? = null,
 )

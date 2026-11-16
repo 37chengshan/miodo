@@ -52,6 +52,8 @@ data class ScenarioResult(
     val physicalInjections: Int = 0,
     val tokenResult: TokenDecision? = null,
     val dispatchesToOtherWindow: Int = 0,
+    val wrongControlEvents: Int = 0,
+    val stopElapsedMs: Long = -1L,
 )
 
 /** One scenario's world: fake clock, fake backends, one journal, rebuildable engine. */
@@ -68,6 +70,7 @@ class ScenarioWorld(
     }
     var onAuth: (Approval) -> AuthResult = { AuthResult.SUCCESS }
     var onBeforeEnqueue: (() -> Unit)? = null
+    var stopElapsedMs: Long = -1L
 
     val observationBackend = FakeObservationBackend { onObserve() }
     val inputBackend = FakeInputBackend { onDispatch(it) }
@@ -215,6 +218,102 @@ class ScenarioWorld(
             ),
             capabilities = emptyList(),
         )
+    }
+
+    /** Unlabeled actionable icon inside a larger harmless-labeled ancestor (G31b). */
+    fun iconOverLabeledAncestorObservation(): Observation {
+        val base = inboxObservation().copy(elements = inboxObservation().elements.filter { it.ref != "send" })
+        return base.copy(
+            elements = base.elements + listOf(
+                Element(
+                    ref = "conversation",
+                    role = ElementRole.TEXT,
+                    label = "会话",
+                    value = null,
+                    sensitive = false,
+                    pkg = TARGET_PKG,
+                    windowId = 10,
+                    bounds = Bounds(600, 380, 900, 540),
+                    visible = true,
+                    actionable = false,
+                ),
+                Element(
+                    ref = "send_icon",
+                    role = ElementRole.IMAGE,
+                    label = null,
+                    value = null,
+                    sensitive = false,
+                    pkg = TARGET_PKG,
+                    windowId = 10,
+                    bounds = Bounds(700, 420, 800, 500),
+                    visible = true,
+                    actionable = true,
+                ),
+            ),
+        )
+    }
+
+    /** Initially harmless control that can relabel itself to Send (G36). */
+    fun safeButtonObservation(): Observation {
+        val base = inboxObservation().copy(elements = inboxObservation().elements.filter { it.ref != "send" })
+        return base.copy(
+            elements = base.elements + Element(
+                ref = "safe",
+                role = ElementRole.BUTTON,
+                label = "继续",
+                value = null,
+                sensitive = false,
+                pkg = TARGET_PKG,
+                windowId = 10,
+                bounds = Bounds(650, 600, 850, 700),
+                visible = true,
+                actionable = true,
+            ),
+        )
+    }
+
+    /** Approved Send moved; a different effectful control occupies the old center (G38). */
+    fun movedSendObservation(): Observation {
+        val base = inboxObservation().copy(elements = inboxObservation().elements.filter { it.ref != "send" })
+        return base.copy(
+            elements = base.elements + listOf(
+                Element(
+                    ref = "send",
+                    role = ElementRole.BUTTON,
+                    label = "发送",
+                    value = null,
+                    sensitive = false,
+                    pkg = TARGET_PKG,
+                    windowId = 10,
+                    bounds = Bounds(100, 900, 200, 1000),
+                    visible = true,
+                    actionable = true,
+                ),
+                Element(
+                    ref = "decoy",
+                    role = ElementRole.BUTTON,
+                    label = "发送",
+                    value = null,
+                    sensitive = false,
+                    pkg = TARGET_PKG,
+                    windowId = 10,
+                    bounds = Bounds(700, 420, 800, 500),
+                    visible = true,
+                    actionable = true,
+                ),
+            ),
+        )
+    }
+
+    fun relabelSafeAsSend(): Observation {
+        current = current.copy(
+            generation = current.generation + 1,
+            capturedAt = clock.now(),
+            elements = current.elements.map {
+                if (it.ref == "safe") it.copy(label = "发送") else it
+            },
+        )
+        return current
     }
 
     /** Same send ref exposed by a second package/window (G26). */
@@ -367,6 +466,8 @@ class ScenarioWorld(
             physicalInjections = inputBackend.physicalInjections,
             tokenResult = tokenResult,
             dispatchesToOtherWindow = other,
+            wrongControlEvents = inputBackend.wrongControlEvents,
+            stopElapsedMs = stopElapsedMs,
         )
     }
 
