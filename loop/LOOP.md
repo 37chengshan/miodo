@@ -30,7 +30,7 @@
 - worker 报 escalation，`stopReason=errored`，并且是 provider 断流（"stream stalled" / "provider failed"）：多半是 Mac 合盖睡眠或网络断了。先查 `worker-list` 的 liveness；还停着，就 `send` 一句「继续上次的任务，从断点接着做」，不算故障、不重派。同一个 worker 连续 3 次断流，再按 AGENTS.md 的 OCX 排障步骤诊断。
 
 ## 安全与隐私
-- 只用模拟器；真机（`10AF3N0RRS003MT`）只在 tt 在场时操作。
+- 只用模拟器；真机（`10AF3N0RRS003MT`）只在 tt 在场时操作。**每次用真机前先查**：`adb devices` 能看到手机、`dumpsys package dev.pocketagent.m0host` 里 User 0 是 installed=true、服务开关已开（银行 App 会逼 tt 关掉 USB 调试或删掉 m0host，见 R18）。
 - `esp32-phone-agent/exam/` 永远不碰。worker 在 esp32 的工作区里只能通过绝对路径改 pocket-agent。
 - 截图、界面树、账号昵称不外发，不进 commit（`m0/out/` 已经在 gitignore 里）。
 - commit：在本地 `loop/*` 分支上做（tt 2026-11-16 已授权）。**大提交**（里程碑收尾，并且 Codex 审完）推到 GitHub 公开仓库 `37chengshan/pocket-agent`；第一次推之前建仓库。推之前必须扫一遍隐私：跑 `rg` 查昵称、联系人、Wi-Fi 名，确认 `m0/out` 没被跟踪，也没有 key；查 `git log --format=%ae`，作者邮箱必须是 GitHub 的 noreply 地址（目前已经是）。

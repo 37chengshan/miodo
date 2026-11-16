@@ -1,5 +1,5 @@
 {
- "_doc": "M0-D conformance oracle. Owned by coordinator. Server = okhttp3 MockWebServer replaying 'responses' in order. Default request = REQ_SIMPLE (see conformance README). 'expect.turn' fields not listed are not checked. reasoning: compare with 'reasoningNonEmpty'. All error expectations are LlmError subclasses by simple name. server='https_self_signed': serve over HTTPS with a freshly generated self-signed cert the client does NOT trust (client uses the platform default trust store); completedRequestCount = requests the server fully received (0 if the handshake failed).",
+ "_doc": "M0-D conformance oracle. Owned by coordinator. Server = okhttp3 MockWebServer replaying 'responses' in order. Default request = REQ_SIMPLE (see conformance README). 'expect.turn' fields not listed are not checked. reasoning: compare with 'reasoningNonEmpty'. All error expectations are LlmError subclasses by simple name. server='https_self_signed': serve over HTTPS with a freshly generated self-signed cert the client does NOT trust (client uses the platform default trust store); completedRequestCount = requests the server fully received (0 if the handshake failed). v3 (2026-11-16, Codex review): EVERY request must be POST to <base>/chat/completions with Content-Type application/json and the Authorization header (runner checks globally). Unknown keys in 'expect' must fail the case. If expect.turn has no 'toolCalls' key, toolCalls must be []. New behaviors: chunk_bytes:N (write the body N bytes per flush), disconnect_at_eof (close socket instead of clean end), interruptAwaitAfterMs, cancelRace, subsequentAwaits, workerThreadsReleased.",
  "cases": [
   {
    "id": "rec-nonstream-toolcall",
@@ -370,7 +370,8 @@
     "error": "Http",
     "code": 503,
     "attempts": 3,
-    "requestCount": 3
+    "requestCount": 3,
+    "minElapsedMs": 550
    }
   },
   {
@@ -393,7 +394,9 @@
     "turn": {
      "attempts": 2
     },
-    "maxElapsedMs": 4000
+    "maxElapsedMs": 4000,
+    "minElapsedMs": 1900,
+    "requestCount": 2
    }
   },
   {
@@ -599,6 +602,433 @@
    "expect": {
     "error": "Timeout",
     "maxElapsedMs": 1600
+   }
+  },
+  {
+   "id": "v3-tool-id-changes",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-id-change.sse"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-duplicate-tool-id",
+   "stream": false,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-dup-id.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-negative-index",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-bad-index.sse"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-missing-index",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-missing-index.sse"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-late-error-envelope",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-late-error.sse"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-delta-after-finish",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-after-finish.sse"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-wrong-type-content",
+   "stream": false,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-wrong-type.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-object-arguments",
+   "stream": false,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-object-args.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-trailing-garbage-args",
+   "stream": false,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-trailing-args.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-duplicate-key-args",
+   "stream": false,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-dupkey-args.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-lenient-json-args",
+   "stream": false,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-sloppy-args.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-invalid-utf8",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-utf8-invalid.sse"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-oversized-line",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-oversized-line.sse"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-oversized-args",
+   "stream": false,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-oversized-args.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-utf8-split-bytes",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-utf8-ok.sse",
+     "behavior": "chunk_bytes:1"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "text": "搜😀",
+     "stop": "EndTurn",
+     "attempts": 1
+    },
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-finish-then-socket-drop",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v3-finish-then-drop.sse",
+     "behavior": "disconnect_at_eof"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "text": "ok",
+     "stop": "EndTurn"
+    }
+   }
+  },
+  {
+   "id": "v3-408-not-retried",
+   "stream": false,
+   "responses": [
+    {
+     "status": 408,
+     "bodyText": "busy"
+    },
+    {
+     "status": 200,
+     "body": "synthetic/v3-nonstream-ok.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "error": "Http",
+    "code": 408,
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v3-503-retry-after-zero",
+   "stream": false,
+   "responses": [
+    {
+     "status": 503,
+     "headers": {
+      "Retry-After": "0"
+     },
+     "bodyText": "busy"
+    },
+    {
+     "status": 200,
+     "body": "synthetic/v3-nonstream-ok.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "text": "ok",
+     "attempts": 2
+    },
+    "requestCount": 2,
+    "maxElapsedMs": 500
+   }
+  },
+  {
+   "id": "v3-retry-after-http-date",
+   "stream": false,
+   "responses": [
+    {
+     "status": 503,
+     "headers": {
+      "Retry-After": "Wed, 21 Oct 2099 07:28:00 GMT"
+     },
+     "bodyText": "busy"
+    },
+    {
+     "status": 200,
+     "body": "synthetic/v3-nonstream-ok.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "attempts": 2
+    },
+    "requestCount": 2,
+    "minElapsedMs": 180,
+    "maxElapsedMs": 1000
+   }
+  },
+  {
+   "id": "v3-retry-after-negative",
+   "stream": false,
+   "responses": [
+    {
+     "status": 503,
+     "headers": {
+      "Retry-After": "-5"
+     },
+     "bodyText": "busy"
+    },
+    {
+     "status": 200,
+     "body": "synthetic/v3-nonstream-ok.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "attempts": 2
+    },
+    "requestCount": 2,
+    "minElapsedMs": 180,
+    "maxElapsedMs": 1000
+   }
+  },
+  {
+   "id": "v3-retry-after-overflow",
+   "stream": false,
+   "responses": [
+    {
+     "status": 503,
+     "headers": {
+      "Retry-After": "99999999999999999999"
+     },
+     "bodyText": "busy"
+    },
+    {
+     "status": 200,
+     "body": "synthetic/v3-nonstream-ok.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "attempts": 2
+    },
+    "requestCount": 2,
+    "maxElapsedMs": 2600
+   }
+  },
+  {
+   "id": "v3-interrupt-await",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/length.sse",
+     "behavior": "delay_headers_ms:3000"
+    }
+   ],
+   "interruptAwaitAfterMs": 200,
+   "expect": {
+    "error": "Cancelled",
+    "maxMsAfterCancel": 500,
+    "subsequentAwaits": "Cancelled",
+    "workerThreadsReleased": true
+   }
+  },
+  {
+   "id": "v3-cancel-races-completion",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/length.sse"
+    }
+   ],
+   "cancelRace": {
+    "iterations": 200
+   },
+   "expect": {
+    "note": "each iteration: start, await on thread A, cancel on thread B at a random point; outcome is either the full Turn (cancel after await returned) or Cancelled for EVERY await; never a Turn after cancel() returned before await() returned; no leaked threads"
+   }
+  },
+  {
+   "id": "v3-double-cancel-and-multi-await",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/length.sse",
+     "behavior": "delay_headers_ms:2000"
+    }
+   ],
+   "cancelAfterMs": 100,
+   "expect": {
+    "error": "Cancelled",
+    "note": "cancel() called twice; await() called from 3 threads; all Cancelled"
    }
   }
  ],

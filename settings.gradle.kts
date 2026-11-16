@@ -19,3 +19,4 @@ include(":m0host")
 // M0-C: pure-JVM approval/stop/journal engine and its on-device test target app.
 include(":m0c-core")
 include(":m0target")
+include(":m0c")

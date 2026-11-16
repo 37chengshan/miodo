@@ -1,0 +1,4 @@
+data: {"choices": [{"index": 0, "delta": {"content": "ÿ"}, "finish_reason": "stop"}]}
+
+data: [DONE]
+

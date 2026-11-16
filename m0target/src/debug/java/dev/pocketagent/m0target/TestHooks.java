@@ -32,6 +32,7 @@ public final class TestHooks extends BroadcastReceiver {
         switch (action) {
             case ACTION_CLEAR:
                 clearSent(context);
+                MainActivity.resetForTest();
                 break;
             case ACTION_SET_TITLE:
                 MainActivity.setTitleText(intent.getStringExtra(EXTRA_TEXT));

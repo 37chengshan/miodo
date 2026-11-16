@@ -1,0 +1,6 @@
+data: {"choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]}
+
+data: {"choices": [{"index": 0, "delta": {"content": "THIS MUST NOT BE APPENDED"}}]}
+
+data: [DONE]
+

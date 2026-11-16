@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">pocket-agent M0-C</string>
+    <string name="service_description">M0-C approval and observation service (test build)</string>
+    <string name="approval_title">Approval required</string>
+</resources>

@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class ScriptedBackend(
     private val responses: List<CaseResponse>,
     private val otherServerBaseUrl: () -> String?,
+    /** cancelRace cases need the same scripted response for every iteration. */
+    private val repeat: Boolean = false,
 ) : Dispatcher() {
 
     private val nextResponse = AtomicInteger()
@@ -24,7 +26,11 @@ internal class ScriptedBackend(
     override fun dispatch(request: RecordedRequest): MockResponse {
         completed.incrementAndGet()
         val index = nextResponse.getAndIncrement()
-        val response = responses.getOrNull(index)
+        val response = if (repeat && responses.isNotEmpty()) {
+            responses[index % responses.size]
+        } else {
+            responses.getOrNull(index)
+        }
             ?: return MockResponse()
                 .setResponseCode(500)
                 .setBody("conformance suite: unexpected request #${index + 1}; the scripted responses are exhausted")
@@ -51,6 +57,14 @@ private fun CaseResponse.toMockResponse(otherServerBaseUrl: String?): MockRespon
             // observes a connection drop in the middle of the body.
             response.setBody(Buffer().write(bytes.copyOfRange(0, minOf(configured.bytes, bytes.size))))
             response.setHeader("Content-Length", bytes.size)
+            response.socketPolicy = SocketPolicy.DISCONNECT_AT_END
+        }
+        is Behavior.ChunkBytes ->
+            // Flush small pieces rather than handing the whole body to one socket write.
+            // MockWebServer's throttled transfer writes `bytes` at a time and flushes.
+            response.throttleBody(configured.bytes.toLong(), 1, TimeUnit.MILLISECONDS)
+        is Behavior.DisconnectAtEof -> {
+            // Abrupt close after the last byte; there is no clean HTTP end beyond the body.
             response.socketPolicy = SocketPolicy.DISCONNECT_AT_END
         }
         is Behavior.DelayHeadersMs -> response.setHeadersDelay(configured.millis, TimeUnit.MILLISECONDS)

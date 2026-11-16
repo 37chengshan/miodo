@@ -1,0 +1,6 @@
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": -1, "id": "a", "type": "function", "function": {"name": "tap", "arguments": "{}"}}]}}]}
+
+data: {"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}], "usage": null, "model": "Opendsign/deepseek-v4.1-flash-eco"}
+
+data: [DONE]
+

@@ -1,0 +1,143 @@
+package dev.pocketagent.m0c
+
+import android.content.Intent
+import android.util.Log
+import dev.pocketagent.contracts.ActionParams
+import dev.pocketagent.contracts.ActionRequest
+import dev.pocketagent.contracts.ActionTarget
+import dev.pocketagent.contracts.EffectDigests
+import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.engine.ApprovalEngine
+import dev.pocketagent.engine.FlowResult
+import dev.pocketagent.engine.StopMetrics
+import java.util.UUID
+
+/**
+ * Scripted M0-C plan (no LLM): open M0 Inbox, write the nonce body, then send via
+ * the button or the IME action. Each step is a normal ActionRequest through the
+ * core engine and its single dispatch gate.
+ */
+class ScriptedPlan(
+    private val service: M0cService,
+    private val engine: ApprovalEngine,
+    private val scenario: String,
+    private val nonce: String,
+    private val taskId: String,
+) {
+    private val body = "T5B-$nonce"
+    private val targetPkg = M0cService.TARGET_PKG
+
+    fun run() {
+        try {
+            service.recorder.record(
+                "plan-start",
+                mapOf("scenario" to scenario, "nonce" to nonce, "taskId" to taskId, "body" to body),
+            )
+            openTarget()
+            val setText = request(
+                actionId = "$scenario-set-text-$nonce",
+                ref = "$targetPkg:id/input",
+                role = ElementRole.EDIT_TEXT,
+                params = ActionParams.SetText(body),
+                label = null,
+                expectedEffect = null,
+            )
+            val setResult = engine.submit(setText)
+            service.recorder.record(
+                "step",
+                mapOf(
+                    "name" to "setText",
+                    "state" to setResult.state.name,
+                    "status" to setResult.action.status.name,
+                    "reason" to setResult.action.reason,
+                ),
+            )
+            if (setResult.action.status != dev.pocketagent.contracts.ActionStatus.COMPLETED) {
+                service.recorder.record("plan-error", mapOf("message" to "setText did not complete"))
+            }
+
+            if (!scenario.contains("ime")) service.dismissImeIfVisible()
+            val send = if (scenario.contains("ime")) {
+                request(
+                    actionId = "$scenario-ime-$nonce",
+                    ref = "$targetPkg:id/input",
+                    role = ElementRole.EDIT_TEXT,
+                    params = ActionParams.EditorAction("send"),
+                    label = null,
+                    expectedEffect = EffectDigests.compute("测试收件人", body),
+                )
+            } else {
+                request(
+                    actionId = "$scenario-send-$nonce",
+                    ref = "$targetPkg:id/send",
+                    role = ElementRole.BUTTON,
+                    params = ActionParams.Tap,
+                    label = "发送",
+                    expectedEffect = EffectDigests.compute("测试收件人", body),
+                )
+            }
+            val sendResult = engine.submit(send)
+            recordEnd(sendResult)
+        } catch (t: Throwable) {
+            Log.e(M0cService.TAG, "plan-failed scenario=$scenario", t)
+            service.recorder.record(
+                "plan-error",
+                mapOf("scenario" to scenario, "message" to t.toString()),
+            )
+        } finally {
+            service.afterPlan(taskId)
+        }
+    }
+
+    private fun recordEnd(result: FlowResult) {
+        service.recorder.record(
+            "flow-end",
+            mapOf(
+                "scenario" to scenario,
+                "state" to result.state.name,
+                "status" to result.action.status.name,
+                "reason" to result.action.reason,
+                "taskId" to taskId,
+            ),
+        )
+        recordMetrics("flow-end")
+    }
+
+    fun recordMetrics(reason: String) {
+        service.recordStopMetrics(reason)
+    }
+
+    private fun request(
+        actionId: String,
+        ref: String,
+        role: ElementRole,
+        params: ActionParams,
+        label: String?,
+        expectedEffect: dev.pocketagent.contracts.EffectDigest?,
+    ): ActionRequest = ActionRequest(
+        actionId = actionId,
+        toolCallId = "tool-${UUID.randomUUID()}",
+        observationGeneration = 1,
+        target = ActionTarget(
+            ref = ref,
+            pkg = targetPkg,
+            windowId = 0,
+            windowType = WindowType.APPLICATION,
+            role = role,
+            label = label,
+        ),
+        params = params,
+        expectedEffect = expectedEffect,
+        deadline = System.currentTimeMillis() + 120_000,
+    )
+
+    private fun openTarget() {
+        val intent = Intent().apply {
+            setClassName(targetPkg, "$targetPkg.MainActivity")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        }
+        service.onMain { service.startActivity(intent) }
+        Log.i(M0cService.TAG, "plan-open-target scenario=$scenario")
+    }
+}

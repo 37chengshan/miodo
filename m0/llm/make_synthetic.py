@@ -36,6 +36,28 @@ f["nonstream-text.json"] = json.dumps({"id": "x", "object": "chat.completion", "
 f["usage-tail.sse"] = ch({"content": "ok"}) + ch(finish="stop") + "data: " + json.dumps({"id": "x", "object": "chat.completion.chunk", "choices": [], "usage": U}) + "\n\n" + DONE
 # observed in M0-D eval (D3): non-stream reply with text but finish_reason null
 f["nonstream-null-finish.json"] = json.dumps({"id": "x", "object": "chat.completion", "choices": [{"index": 0, "finish_reason": None, "message": {"role": "assistant", "content": "我会点击搜索栏。"}}], "usage": U}, ensure_ascii=False)
+# ---- oracle v3 (Codex review 2026-11-16) ----
+def raw(obj):
+    return "data: " + json.dumps(obj, ensure_ascii=False) + "\n\n"
+f["v3-id-change.sse"] = raw({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "a", "type": "function", "function": {"name": "tap", "arguments": "{\"ref\":129}"}}]}}]}) + raw({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "b", "function": {"name": "tap_xy"}}]}, "finish_reason": "tool_calls"}]}) + DONE
+f["v3-dup-id.json"] = json.dumps({"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"tool_calls": [{"index": 0, "id": "a", "type": "function", "function": {"name": "tap", "arguments": "{\"ref\":129}"}}, {"index": 1, "id": "a", "type": "function", "function": {"name": "tap", "arguments": "{\"ref\":129}"}}]}}]})
+f["v3-bad-index.sse"] = raw({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": -1, "id": "a", "type": "function", "function": {"name": "tap", "arguments": "{}"}}]}}]}) + ch(finish="tool_calls") + DONE
+f["v3-missing-index.sse"] = raw({"choices": [{"index": 0, "delta": {"tool_calls": [{"id": "a", "type": "function", "function": {"name": "tap", "arguments": "{}"}}]}}]}) + raw({"choices": [{"index": 0, "delta": {"tool_calls": [{"id": "b", "type": "function", "function": {"name": "tap", "arguments": "{}"}}]}}]}) + ch(finish="tool_calls") + DONE
+f["v3-late-error.sse"] = raw({"choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]}) + raw({"error": {"message": "upstream aborted", "code": "upstream_error"}}) + DONE
+f["v3-after-finish.sse"] = raw({"choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]}) + raw({"choices": [{"index": 0, "delta": {"content": "THIS MUST NOT BE APPENDED"}}]}) + DONE
+f["v3-wrong-type.json"] = json.dumps({"choices": [{"index": 0, "finish_reason": "stop", "message": {"content": []}}]})
+f["v3-object-args.json"] = json.dumps({"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"tool_calls": [{"index": 0, "id": "a", "type": "function", "function": {"name": "tap", "arguments": {"ref": 129}}}]}}]})
+f["v3-trailing-args.json"] = json.dumps({"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"tool_calls": [{"index": 0, "id": "a", "type": "function", "function": {"name": "tap", "arguments": "{\"ref\":129} GARBAGE"}}]}}]})
+f["v3-dupkey-args.json"] = json.dumps({"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"tool_calls": [{"index": 0, "id": "a", "type": "function", "function": {"name": "tap", "arguments": "{\"ref\":129,\"ref\":131}"}}]}}]})
+f["v3-sloppy-args.json"] = json.dumps({"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"tool_calls": [{"index": 0, "id": "a", "type": "function", "function": {"name": "tap", "arguments": "{ref: 'x' /* c */}"}}]}}]})
+f["v3-utf8-ok.sse"] = raw({"choices": [{"index": 0, "delta": {"content": "搜😀"}, "finish_reason": "stop"}]}) + DONE
+f["v3-finish-then-drop.sse"] = raw({"choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]})
+f["v3-nonstream-ok.json"] = json.dumps({"choices": [{"index": 0, "finish_reason": "stop", "message": {"content": "ok"}}]})
 for k, v in f.items():
     (D / k).write_text(v)
+# binary fixtures
+(D / "v3-utf8-invalid.sse").write_bytes(("data: " + json.dumps({"choices": [{"index": 0, "delta": {"content": "X"}, "finish_reason": "stop"}]}) + "\n\n" + DONE).encode().replace(b'"X"', b'"\xff"'))
+(D / "v3-oversized-line.sse").write_bytes(b": " + b"x" * (1024 * 1024 + 1) + b"\n\n" + (ch({"content": "ok"}) + ch(finish="stop") + DONE).encode())
+big = "{\"t\":\"" + "a" * (64 * 1024 + 1) + "\"}"
+(D / "v3-oversized-args.json").write_text(json.dumps({"choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"tool_calls": [{"index": 0, "id": "a", "type": "function", "function": {"name": "tap", "arguments": big}}]}}]}))
 print(sorted(f))

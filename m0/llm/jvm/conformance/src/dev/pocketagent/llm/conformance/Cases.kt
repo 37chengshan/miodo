@@ -52,6 +52,10 @@ internal class CaseResponse(
 
 /** Simulated transport behaviour attached to a scripted response. */
 internal sealed interface Behavior {
+    /** Write the body in chunks of [bytes], flushing each chunk. */
+    data class ChunkBytes(val bytes: Int) : Behavior
+    /** Close the socket abruptly after the last body byte instead of a clean end. */
+    data object DisconnectAtEof : Behavior
     data class DisconnectAfterBytes(val bytes: Int) : Behavior
     data class DelayHeadersMs(val millis: Long) : Behavior
     data class ThrottleBytesPer100ms(val bytesPer100ms: Int) : Behavior
@@ -64,8 +68,12 @@ internal class CaseSpec(
     val timeoutMs: Long,
     val requestPreset: String,
     val cancelAfterMs: Long?,
+    val interruptAwaitAfterMs: Long?,
+    val cancelRaceIterations: Int?,
     val responses: List<CaseResponse>,
     val expect: Expect,
+    /** Unknown top-level case keys; the runner fails the case if this is non-empty. */
+    val unknownKeys: List<String>,
 )
 
 /** `expect` block. Absent fields (null) are not checked. */
@@ -83,12 +91,20 @@ internal class Expect(
     val maxMsAfterCancel: Long?,
     val authHeader: String?,
     val requestBodyShape: String?,
+    /** Documentation only; never changes assertions. */
+    val note: String?,
+    /** Expected result for additional await() calls after cancellation. */
+    val subsequentAwaits: String?,
+    val workerThreadsReleased: Boolean?,
+    /** Unknown `expect` keys; the runner fails the case if this is non-empty. */
+    val unknownKeys: List<String>,
 )
 
 internal class TurnExpect(
     val hasText: Boolean,
     val text: String?,
     val reasoningNonEmpty: Boolean,
+    val hasToolCalls: Boolean,
     val toolCalls: List<ToolCallExpect>?,
     val stop: String?,
     val hasUsage: Boolean,
@@ -105,6 +121,41 @@ internal class UsageExpect(
     val reasoningTokens: Int?,
 )
 
+private val CASE_KEYS = setOf(
+    "id",
+    "stream",
+    "responses",
+    "expect",
+    "timeoutMs",
+    "cancelAfterMs",
+    "request",
+    "server",
+    "interruptAwaitAfterMs",
+    "cancelRace",
+)
+
+private val EXPECT_KEYS = setOf(
+    "turn",
+    "error",
+    "code",
+    "bodyContains",
+    "attempts",
+    "requestCount",
+    "completedRequestCount",
+    "otherServerRequestCount",
+    "minElapsedMs",
+    "maxElapsedMs",
+    "maxMsAfterCancel",
+    "authHeader",
+    "requestBody",
+    "note",
+    "subsequentAwaits",
+    "workerThreadsReleased",
+)
+
+private fun JSONObject.unknownKeys(known: Set<String>): List<String> =
+    keySet().filterNot { it in known }.sorted()
+
 internal fun loadCases(oracle: Oracle): List<CaseSpec> {
     val document = try {
         JSONObject(oracle.casesFile.readText(UTF_8))
@@ -120,6 +171,12 @@ internal fun loadCases(oracle: Oracle): List<CaseSpec> {
 private fun parseCase(json: JSONObject, oracle: Oracle): CaseSpec {
     val id = json.optString("id", "<unnamed>")
     try {
+        val cancelRace = json.optJSONObject("cancelRace")?.let { race ->
+            check(race.has("iterations")) { "cancelRace requires 'iterations'" }
+            val iterations = race.getInt("iterations")
+            check(iterations > 0) { "cancelRace.iterations must be positive" }
+            iterations
+        }
         return CaseSpec(
             id = id,
             server = json.stringOrNull("server") ?: "http",
@@ -127,10 +184,13 @@ private fun parseCase(json: JSONObject, oracle: Oracle): CaseSpec {
             timeoutMs = json.longOrNull("timeoutMs") ?: 10_000L,
             requestPreset = json.stringOrNull("request") ?: "REQ_SIMPLE",
             cancelAfterMs = json.longOrNull("cancelAfterMs"),
+            interruptAwaitAfterMs = json.longOrNull("interruptAwaitAfterMs"),
+            cancelRaceIterations = cancelRace,
             responses = (0 until json.getJSONArray("responses").length()).map { index ->
                 parseResponse(json.getJSONArray("responses").getJSONObject(index), oracle)
             },
             expect = parseExpect(json.getJSONObject("expect")),
+            unknownKeys = json.unknownKeys(CASE_KEYS),
         )
     } catch (e: RuntimeException) {
         throw IllegalStateException("case '$id': ${e.message}", e)
@@ -148,6 +208,7 @@ private fun parseResponse(json: JSONObject, oracle: Oracle): CaseResponse {
     } ?: emptyList()
     return CaseResponse(
         status = json.optInt("status", 200),
+        // Binary fixtures (invalid UTF-8, oversized SSE lines) must stay raw bytes.
         bodyBytes = bodyPath?.let { oracle.fixture(it).readBytes() },
         bodyText = bodyText,
         contentType = json.stringOrNull("contentType") ?: defaultContentType(bodyPath),
@@ -164,10 +225,15 @@ private fun defaultContentType(bodyPath: String?): String = when {
 }
 
 private fun parseBehavior(raw: String): Behavior {
+    if (raw == "disconnect_at_eof") return Behavior.DisconnectAtEof
     val match = behaviorPattern.matchEntire(raw) ?: error("unsupported response behavior '$raw'")
     val (name, amount) = match.destructured
     val number = amount.toLong()
     return when (name) {
+        "chunk_bytes" -> {
+            check(number in 1..Int.MAX_VALUE) { "chunk_bytes must be positive" }
+            Behavior.ChunkBytes(number.toInt())
+        }
         "disconnect_after_bytes" -> Behavior.DisconnectAfterBytes(number.toInt())
         "delay_headers_ms" -> Behavior.DelayHeadersMs(number)
         "throttle_bytes_per_100ms" -> Behavior.ThrottleBytesPer100ms(number.toInt())
@@ -189,12 +255,21 @@ private fun parseExpect(json: JSONObject): Expect = Expect(
     maxMsAfterCancel = json.longOrNull("maxMsAfterCancel"),
     authHeader = json.stringOrNull("authHeader"),
     requestBodyShape = json.stringOrNull("requestBody"),
+    note = json.stringOrNull("note"),
+    subsequentAwaits = json.stringOrNull("subsequentAwaits"),
+    workerThreadsReleased = if (json.has("workerThreadsReleased") && !json.isNull("workerThreadsReleased")) {
+        json.getBoolean("workerThreadsReleased")
+    } else {
+        null
+    },
+    unknownKeys = json.unknownKeys(EXPECT_KEYS),
 )
 
 private fun parseTurnExpect(json: JSONObject): TurnExpect = TurnExpect(
     hasText = json.has("text"),
     text = json.stringOrNull("text"),
     reasoningNonEmpty = json.optBoolean("reasoningNonEmpty", false),
+    hasToolCalls = json.has("toolCalls"),
     toolCalls = json.optJSONArray("toolCalls")?.let { calls ->
         (0 until calls.length()).map { index ->
             val call = calls.getJSONObject(index)

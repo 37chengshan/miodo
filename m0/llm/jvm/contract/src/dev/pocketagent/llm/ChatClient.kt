@@ -29,7 +29,7 @@ data class ChatRequest(
     val messages: List<Message>,
     val tools: List<ToolSpec>,
     val stream: Boolean,
-    /** Whole-call deadline covering ALL attempts, retry back-offs included (connect + headers + full body). If the remaining time cannot cover the next back-off, fail with Timeout instead of sleeping. */
+    /** Whole-call deadline measured from start() (request serialization included) covering ALL attempts, retry back-offs included (connect + headers + full body). If the remaining time cannot cover the next back-off, fail with Timeout instead of sleeping. */
     val timeoutMs: Long = 60_000,
 )
 
@@ -56,9 +56,15 @@ data class Turn(
 sealed class LlmError(message: String) : Exception(message) {
     /** Non-2xx after retries are exhausted (or immediately for non-retryable codes). */
     class Http(val code: Int, val body: String, val attempts: Int) : LlmError("HTTP $code")
-    /** Body or a chunk could not be parsed, or a tool call's arguments are not a JSON object, or a tool call lacks id/name. */
+    /**
+     * Protocol violation. Includes: unparsable body/chunk; invalid UTF-8; wrong JSON types for known fields;
+     * tool call lacking id/name, or whose id/name changes across fragments of the same index, or duplicate tool call ids;
+     * arguments that are not a string holding exactly one complete JSON object (no trailing data, no duplicate keys);
+     * an "error" object inside a 200 stream; any choice delta after finish_reason (only a usage-only "choices": [] chunk and [DONE] may follow);
+     * limits exceeded: one SSE line > 1 MiB, whole body > 8 MiB, one tool call's arguments > 64 KiB.
+     */
     class Malformed(val detail: String) : LlmError("malformed: $detail")
-    /** Stream ended (EOF / connection drop) before any finish_reason was seen. */
+    /** Stream ended (EOF / connection drop) before any finish_reason was seen. A drop AFTER finish_reason is a success. */
     class Truncated(val detail: String) : LlmError("truncated: $detail")
     /** A finish_reason arrived but no content, no reasoning and no tool calls; or no choices at all. */
     class Empty : LlmError("empty response")
@@ -72,7 +78,11 @@ sealed class LlmError(message: String) : Exception(message) {
 interface PendingTurn {
     /** Blocks until done. Throws LlmError (never other exception types). */
     fun await(): Turn
-    /** Idempotent. After cancel(), await() must throw LlmError.Cancelled within 500 ms. */
+    /**
+     * Idempotent, thread-safe. If cancel() happens before await() has returned, every await() (any thread, any number of calls)
+     * throws LlmError.Cancelled within 500 ms and no Turn is ever published. Interrupting a thread blocked in await() counts as cancel().
+     * All worker threads/sockets must be released.
+     */
     fun cancel()
 }
 
@@ -83,6 +93,8 @@ interface ChatClient {
 /**
  * Retry policy every implementation must follow (tested):
  * - Retry ONLY on 429 / 500 / 502 / 503 / 504, and only before any 2xx body byte was read. Max 2 retries (3 attempts).
+ *   attempts == HTTP requests that reached the server; no hidden transport-level retries/follow-ups (OkHttp retryOnConnectionFailure=false). 408 is NOT retried.
+ *   Retry-After: integer seconds >= 0 (0 = retry immediately); anything else (HTTP-date, negative, non-numeric, overflow) -> default back-off.
  * - Honour Retry-After (seconds) capped at 2 s; otherwise backoff 200 ms, 400 ms.
  * - Never retry: other 4xx, Timeout, Cancelled, Malformed, Truncated, Tls.
  * - Stream usage may arrive either inside the finish chunk OR in a later chunk with "choices": [] (standard include_usage form); read both.

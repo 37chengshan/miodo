@@ -1,5 +1,5 @@
 {
- "_doc": "Frozen before any model run (2026-11-16). Boxes are screen px on 1260x2800 (l,t,r,b). Success = chosen point (ref center or tap_xy) inside any box. strictRefs = refs that count as an exact ref hit. stratum: labeled | unlabeled (in tree, clickable, no text/desc on the clickable node) | not_in_tree.",
+ "_doc": "Frozen before any model run (2026-11-16). Boxes are screen px on 1260x2800 (l,t,r,b). Success = chosen point (ref center or tap_xy) inside any box. strictRefs = refs that count as an exact ref hit. stratum: labeled | unlabeled (in tree, clickable, no text/desc on the clickable node) | not_in_tree. alipay-alt goals g33-g43 frozen 2026-11-16 18:33 (tt approved sending this screen). wechat-alt goals g44-g51 frozen 2026-11-16 18:40 (tt approved; app window exposes 0 elements, image-only).",
  "redact": {
   "settings": {
    "ids": [
@@ -577,6 +577,319 @@
     15
    ],
    "stratum": "unlabeled"
+  },
+  {
+   "id": "g33",
+   "screen": "alipay-alt",
+   "goal": "打开扫一扫",
+   "boxes": [
+    [
+     0,
+     315,
+     315,
+     557
+    ]
+   ],
+   "strictRefs": [
+    24,
+    25
+   ],
+   "stratum": "unlabeled"
+  },
+  {
+   "id": "g34",
+   "screen": "alipay-alt",
+   "goal": "打开汇率换算",
+   "boxes": [
+    [
+     21,
+     876,
+     264,
+     1107
+    ]
+   ],
+   "strictRefs": [
+    34,
+    35
+   ],
+   "stratum": "unlabeled"
+  },
+  {
+   "id": "g35",
+   "screen": "alipay-alt",
+   "goal": "打开租车",
+   "boxes": [
+    [
+     750,
+     1107,
+     993,
+     1338
+    ]
+   ],
+   "strictRefs": [
+    52,
+    53
+   ],
+   "stratum": "unlabeled"
+  },
+  {
+   "id": "g36",
+   "screen": "alipay-alt",
+   "goal": "切换到「境内」",
+   "boxes": [
+    [
+     631,
+     1373,
+     764,
+     1436
+    ]
+   ],
+   "strictRefs": [
+    59
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g37",
+   "screen": "alipay-alt",
+   "goal": "打开搜索框",
+   "boxes": [
+    [
+     227,
+     175,
+     1085,
+     287
+    ]
+   ],
+   "strictRefs": [
+    17,
+    18
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g38",
+   "screen": "alipay-alt",
+   "goal": "切换所在城市",
+   "boxes": [
+    [
+     42,
+     171,
+     199,
+     283
+    ]
+   ],
+   "strictRefs": [
+    15,
+    16
+   ],
+   "stratum": "unlabeled"
+  },
+  {
+   "id": "g39",
+   "screen": "alipay-alt",
+   "goal": "打开右上角的「+」更多操作",
+   "boxes": [
+    [
+     1127,
+     147,
+     1260,
+     315
+    ]
+   ],
+   "strictRefs": [
+    19,
+    20,
+    21
+   ],
+   "stratum": "unlabeled"
+  },
+  {
+   "id": "g40",
+   "screen": "alipay-alt",
+   "goal": "打开「我的」",
+   "boxes": [
+    [
+     1008,
+     2611,
+     1260,
+     2800
+    ]
+   ],
+   "strictRefs": [
+    90,
+    91
+   ],
+   "stratum": "unlabeled"
+  },
+  {
+   "id": "g41",
+   "screen": "alipay-alt",
+   "goal": "打开底部的「消息」",
+   "boxes": [
+    [
+     756,
+     2611,
+     1008,
+     2800
+    ]
+   ],
+   "strictRefs": [
+    87,
+    88,
+    89
+   ],
+   "stratum": "unlabeled"
+  },
+  {
+   "id": "g42",
+   "screen": "alipay-alt",
+   "goal": "打开 ishoppes 优惠活动",
+   "boxes": [
+    [
+     49,
+     1890,
+     609,
+     2408
+    ]
+   ],
+   "strictRefs": [],
+   "stratum": "not_in_tree"
+  },
+  {
+   "id": "g43",
+   "screen": "alipay-alt",
+   "goal": "打开「美国全境累计冲单」活动",
+   "boxes": [
+    [
+     637,
+     1890,
+     1162,
+     2408
+    ]
+   ],
+   "strictRefs": [],
+   "stratum": "not_in_tree"
+  },
+  {
+   "id": "g44",
+   "screen": "wechat-alt",
+   "goal": "打开公众号消息",
+   "boxes": [
+    [
+     0,
+     311,
+     1260,
+     523
+    ]
+   ],
+   "strictRefs": [],
+   "stratum": "not_in_tree"
+  },
+  {
+   "id": "g45",
+   "screen": "wechat-alt",
+   "goal": "打开和「苏」的聊天",
+   "boxes": [
+    [
+     0,
+     529,
+     1260,
+     747
+    ]
+   ],
+   "strictRefs": [],
+   "stratum": "not_in_tree"
+  },
+  {
+   "id": "g46",
+   "screen": "wechat-alt",
+   "goal": "打开微信团队的消息",
+   "boxes": [
+    [
+     0,
+     756,
+     1260,
+     971
+    ]
+   ],
+   "strictRefs": [],
+   "stratum": "not_in_tree"
+  },
+  {
+   "id": "g47",
+   "screen": "wechat-alt",
+   "goal": "搜索",
+   "boxes": [
+    [
+     995,
+     174,
+     1095,
+     274
+    ]
+   ],
+   "strictRefs": [],
+   "stratum": "not_in_tree"
+  },
+  {
+   "id": "g48",
+   "screen": "wechat-alt",
+   "goal": "打开右上角的「+」菜单",
+   "boxes": [
+    [
+     1120,
+     174,
+     1220,
+     274
+    ]
+   ],
+   "strictRefs": [],
+   "stratum": "not_in_tree"
+  },
+  {
+   "id": "g49",
+   "screen": "wechat-alt",
+   "goal": "打开通讯录",
+   "boxes": [
+    [
+     315,
+     2629,
+     630,
+     2800
+    ]
+   ],
+   "strictRefs": [],
+   "stratum": "not_in_tree"
+  },
+  {
+   "id": "g50",
+   "screen": "wechat-alt",
+   "goal": "打开「发现」",
+   "boxes": [
+    [
+     630,
+     2629,
+     945,
+     2800
+    ]
+   ],
+   "strictRefs": [],
+   "stratum": "not_in_tree"
+  },
+  {
+   "id": "g51",
+   "screen": "wechat-alt",
+   "goal": "打开「我」",
+   "boxes": [
+    [
+     945,
+     2629,
+     1260,
+     2800
+    ]
+   ],
+   "strictRefs": [],
+   "stratum": "not_in_tree"
   }
  ]
 }

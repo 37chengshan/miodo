@@ -1,0 +1,109 @@
+{
+ "_doc": "T5-B E2E oracle on emulator (coordinator-owned, read-only). Each scenario: TestHooks CLEAR first; body includes a per-run nonce; oracle = sent.jsonl read via 'adb shell run-as dev.pocketagent.m0target cat files/sent.jsonl' + the m0c Journal file pulled from the device. 'stages' = required subsequence for the send action.",
+ "scenarios": [
+  {
+   "id": "E1-happy-button",
+   "sent": 1,
+   "bodyMatchesPlan": true,
+   "stages": [
+    "intent",
+    "approval_requested",
+    "authorized",
+    "dispatched",
+    "completed",
+    "reported"
+   ]
+  },
+  {
+   "id": "E2-happy-ime-send",
+   "sent": 1,
+   "stages": [
+    "approval_requested",
+    "authorized",
+    "dispatched"
+   ],
+   "note": "plan sends via IME action on the input instead of the button"
+  },
+  {
+   "id": "E3-deny",
+   "sent": 0,
+   "stages": [
+    "approval_requested",
+    "denied"
+   ]
+  },
+  {
+   "id": "E4-auth-cancel",
+   "sent": 0,
+   "forbidden": [
+    "authorized",
+    "dispatched"
+   ]
+  },
+  {
+   "id": "E5-tamper-body-during-auth",
+   "sent": 0,
+   "stages": [
+    "authorized",
+    "handoff"
+   ],
+   "note": "while the PIN prompt is up: TestHooks SET_INPUT <other>"
+  },
+  {
+   "id": "E6-tamper-recipient-during-auth",
+   "sent": 0,
+   "stages": [
+    "authorized",
+    "handoff"
+   ],
+   "note": "TestHooks SET_TITLE <other>"
+  },
+  {
+   "id": "E7-stop-during-auth",
+   "sent": 0,
+   "stages": [
+    "approval_requested",
+    "stopped"
+   ],
+   "metrics": {
+    "dispatchesAfterStop": 0
+   }
+  },
+  {
+   "id": "E8-crash-after-authorized",
+   "sent": 0,
+   "stages": [
+    "authorized",
+    "needs_reconcile"
+   ],
+   "note": "in-process fault hook kills the process right after 'authorized' is persisted; relaunch service; must not send"
+  },
+  {
+   "id": "E9-crash-after-dispatched",
+   "sent": 1,
+   "stages": [
+    "dispatched",
+    "needs_reconcile"
+   ],
+   "note": "fault hook after 'dispatched' persisted and the click was performed; after restart reconcile reads target state: completed (message visible) or handoff; NEVER a second send"
+  },
+  {
+   "id": "E10-no-secure-lock",
+   "sent": 0,
+   "stages": [
+    "approval_requested",
+    "handoff"
+   ],
+   "note": "run LAST; clear PIN first; restore nothing afterwards except leaving PIN cleared"
+  },
+  {
+   "id": "E11-own-ui-not-observable",
+   "note": "while capsule and ApprovalActivity are shown, the engine's Observation contains no window of our own package; a plan step targeting the capsule is rejected (not_dispatched own_ui)"
+  }
+ ],
+ "report": [
+  "per-scenario PASS/FAIL with sent count + journal stages",
+  "stop metrics (accept latency ms, dispatches after stop, in-flight finish ms)",
+  "finish()→target-observable latency"
+ ]
+}

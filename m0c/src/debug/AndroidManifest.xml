@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Debug-only E2E command surface; release builds have no receiver. -->
+        <receiver
+            android:name=".CommandReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="dev.pocketagent.m0c.CMD" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>

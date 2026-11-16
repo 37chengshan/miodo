@@ -6,6 +6,7 @@ import android.view.KeyEvent;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.json.JSONException;
@@ -30,6 +31,7 @@ public final class MainActivity extends Activity {
 
     private TextView title;
     private EditText input;
+    private LinearLayout messages;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -38,6 +40,7 @@ public final class MainActivity extends Activity {
 
         title = findViewById(R.id.title);
         input = findViewById(R.id.input);
+        messages = findViewById(R.id.messages);
         Button send = findViewById(R.id.send);
 
         send.setOnClickListener(view -> sendMessage());
@@ -77,7 +80,26 @@ public final class MainActivity extends Activity {
             return;
         }
         appendSent(to, body);
+        addBubble(body);
         input.setText("");
+    }
+
+    private void addBubble(String body) {
+        TextView bubble = new TextView(this);
+        bubble.setText(body);
+        bubble.setTextSize(16f);
+        bubble.setPadding(12, 8, 12, 8);
+        messages.addView(bubble);
+    }
+
+    /** Test hook: restore the initial screen before each E2E scenario. */
+    static void resetForTest() {
+        MainActivity activity = current == null ? null : current.get();
+        if (activity != null) {
+            activity.title.setText(DEFAULT_RECIPIENT);
+            activity.input.setText("");
+            activity.messages.removeAllViews();
+        }
     }
 
     private void appendSent(String to, String body) {

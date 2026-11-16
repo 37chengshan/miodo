@@ -37,34 +37,48 @@ expresses that as `compileOnly` + test runtime.
 
 | File | LOC |
 |---|---|
-| `src/main/kotlin/dev/pocketagent/llm/okhttp/OkHttpChatClient.kt` (impl + `RequestJson`) | 587 |
-| `../contract/src/dev/pocketagent/llm/ChatClient.kt` (contract, included verbatim) | 91 |
+| `src/main/kotlin/dev/pocketagent/llm/okhttp/OkHttpChatClient.kt` (impl + `RequestJson`) | 981 |
+| `src/main/kotlin/dev/pocketagent/llm/okhttp/StrictJson.kt` (strict RFC 8259 validator) | 194 |
+| `../contract/src/dev/pocketagent/llm/ChatClient.kt` (contract, included verbatim) | 103 |
 | test entry point `OkHttpConformanceTest.kt` | 9 |
 
 ## Design decisions / judgment calls
 
-1. **One daemon worker thread per call.** `start()` starts it; `await()` joins it; `cancel()` sets a
-   flag, calls `Call.cancel()` **and** interrupts the worker (so retry back-off sleeps abort too).
-   The cancelled flag wins over any error, guaranteeing `LlmError.Cancelled`.
-2. **Deadline** = `ChatRequest.timeoutMs` is a *whole-call* budget covering every attempt, the
-   back-offs between them, and each response body. Each attempt's OkHttp call timeout is set (via
-   `Call.timeout()`) to the *remaining* budget; before sleeping a retry back-off the client checks
-   that the remaining budget can cover it and otherwise fails with `Timeout` instead of sleeping.
-   The default client disables connect/read/write timeouts so this deadline governs instead of
-   OkHttp's 10 s defaults. `http.newBuilder()` keeps the shared pool/dispatcher.
+1. **One daemon worker thread per call.** `start()` starts it; `await()` blocks on a latch and
+   decides under a lock shared with `cancel()`, re-checking the cancel flag immediately before
+   returning a Turn and converting a published error to `Cancelled` when the flag was set.
+   `cancel()` is idempotent and its first statement is the `compareAndSet` (its linearization
+   point); it also calls `Call.cancel()`, interrupts the worker (aborting retry sleeps), and joins
+   the worker for up to 1 s so threads/sockets are released. Interrupting a thread blocked in
+   `await()` counts as `cancel()`.
+2. **Deadline** = `ChatRequest.timeoutMs` is a *whole-call* budget measured in `PendingCall`'s
+   constructor, i.e. from `start()` with request serialization included. It covers every attempt,
+   the back-offs between them, and each response body. Each attempt's OkHttp call timeout is set
+   (via `Call.timeout()`) to the *remaining* budget; before sleeping a retry back-off the client
+   checks that the remaining budget can cover it and otherwise fails with `Timeout` instead of
+   sleeping. The deadline is re-checked before a parsed Turn is published. The default client
+   disables connect/read/write timeouts so this deadline governs instead of OkHttp's 10 s defaults.
 3. **Redirects** are disabled at the client level *and* per call; the `Authorization` header is only
    ever attached to the configured URL.
 4. **Retry** exactly per `RetryPolicy`: 429/500/502/503/504 before any 2xx byte, max 3 attempts,
-   `Retry-After` in whole seconds capped at 2 s, else 200 ms then 400 ms. Non-2xx bodies are read
-   fully into `LlmError.Http.body`. Parse failures are never retried.
-5. **Error mapping**: cancel flag → `Cancelled`; `InterruptedIOException` (incl. call timeout) →
-   `Timeout`; an `SSLException` or `GeneralSecurityException` anywhere in the cause chain →
-   `Tls` (handshake/certificate failure, e.g. `SSLHandshakeException: PKIX path building failed…`,
+   `Retry-After` parsed strictly as a non-negative integer number of seconds (digits only; 0 =
+   immediate; HTTP-dates, negatives, other syntax and overflow fall back to the default), capped at
+   2 s, else 200 ms then 400 ms. 408 is not retried. Non-2xx bodies are read (capped) into
+   `LlmError.Http.body`. Parse failures and transport failures are never retried. Transport retries
+   are disabled (`retryOnConnectionFailure(false)`) and OkHttp's own 503 + `Retry-After: 0` follow-up
+   is suppressed by a network interceptor (see 15), so `attempts` equals the requests that reached
+   the server.
+5. **Error mapping**: the cancel flag is checked before mapping any exception, so cancellation wins;
+   `InterruptedIOException` (incl. call timeout) → `Timeout`; an `SSLException` or
+   `GeneralSecurityException` anywhere in the cause chain → `Tls` (handshake/certificate failure,
    never retried, never downgraded); any other I/O failure → `Truncated` (the contract has no
-   generic "network" type, and it is literally a connection drop before a finish_reason).
-6. **SSE**: hand-rolled. `data:` lines accumulate into an event which is dispatched on a blank line;
-   `:` comments and other fields are ignored; CRLF/LF both handled (`BufferedReader.readLine`);
-   `[DONE]` ends the stream; EOF after a finish_reason is a normal end (no `[DONE]` required).
+   generic "network" type, and it is a connection drop before a finish_reason).
+6. **SSE**: hand-rolled at the byte level (`SseLineReader`): strict UTF-8 decoder with
+   `CodingErrorAction.REPORT`, CR/LF/CRLF terminators; `data:` lines accumulate into an event that is
+   dispatched on a blank line; `:` comments and other fields are ignored; `[DONE]` ends the stream.
+   Multi-byte characters split across network flushes decode correctly (lines are decoded only when
+   complete). A socket drop *after* a finish_reason is a success, before one it is `Truncated`.
+   Limits: 1 MiB per line and 8 MiB per body, both enforced while reading.
 7. **Empty vs Truncated**: finish_reason seen with no text/reasoning/tool calls → `Empty`; EOF with
    no finish_reason → `Truncated`, except a stream that never contained any choice object → `Empty`
    (cases.json: "or no choices at all").
@@ -76,71 +90,88 @@ expresses that as `compileOnly` + test runtime.
    (fallback `cached_read_tokens`), `completion_tokens_details.reasoning_tokens`; missing numbers
    default to 0, a missing usage object yields `usage = null`. Stream usage is taken from the finish
    chunk *and* from a trailing `choices: []` chunk (standard include_usage form).
-10. **Tool calls**: stream fragments are merged by `index` into a `TreeMap` (index order);
-    `id`/`name` take the first non-null value; arguments are concatenated and must parse as a JSON
-    *object* (`Malformed` otherwise). Only choice `index == 0` is assembled into the single `Turn`.
+10. **Tool calls**: stream fragments are merged by `index` into a `TreeMap` (index order). Every
+    fragment must carry an integer `index >= 0` (missing/negative/non-integer → `Malformed`).
+    `id`/`name` are strings; a non-empty value may appear once per index and a different later value
+    is `Malformed` (repeats of the same value and empty/null values are tolerated). `arguments`
+    fragments must be strings and are concatenated under a 64 KiB byte cap; the assembled text is
+    validated by `StrictJson` as exactly one JSON object. Duplicate ids across calls are
+    `Malformed`. Only choice `index == 0` is assembled into the single `Turn`.
 11. **Request JSON**: single text part → `content` string; otherwise a content-part array with
     `data:<mime>;base64,` image URLs (`java.util.Base64`; the app is minSdk 34). Assistant reasoning
     is never replayed. `parametersJsonSchema` is parsed into an object; an invalid schema surfaces
     as `Malformed` through `await()`.
-12. **Cancellation timing observed**: `cancel()` → `await()` throws in <1 ms in both cancel cases.
+12. **Cancellation timing observed**: `cancel()` → `await()` throws in <1 ms; the 200-iteration
+    cancel race passes with the Turn-or-Cancelled invariant and no leaked `pocket-agent-llm-call`
+    threads.
+13. **Strict field types** (no optString coercion): `content`, `reasoning`/`reasoning_content`,
+    `finish_reason`, `id`, `name` and `arguments` must be strings (or null/absent where the field is
+    optional); tool-call/choice `index` and usage numbers must be integers; any other type is
+    `Malformed`.
+14. **Arguments validator** (`StrictJson.kt`): a small recursive-descent RFC 8259 scanner (no value
+    tree, depth limit 128) that accepts exactly one complete JSON object and rejects trailing data,
+    duplicate keys (including escaped spellings), single quotes, unquoted keys, comments, trailing
+    commas, leading zeros, `NaN`/`Infinity`, bad escapes and raw control characters. It is
+    independent of org.json, so JVM and Android behaviour is identical.
+15. **OkHttp's own 503 follow-up is suppressed**: `RetryAndFollowUpInterceptor` re-sends a request
+    that gets `503` with `Retry-After: 0`, which would add a hidden request and make `attempts`
+    disagree with the contract. A network interceptor (which runs before that decision) moves the
+    header to `X-M0D-Retry-After`; the client's retry policy reads it from there and owns the retry.
+16. **RouteDatabase isolation**: OkHttp copies its per-client RouteDatabase into clients derived with
+    `newBuilder()`. A connect cancelled mid-flight marks that route failed, and with
+    `retryOnConnectionFailure(false)` a postponed route is never retried, so later calls to a
+    multi-address host (e.g. `localhost` → 127.0.0.1 + ::1) would try only the other address and
+    fail. Passing an identity-different delegating `ProxySelector` makes each per-call client create
+    a fresh RouteDatabase while preserving the caller's proxy selection exactly.
+17. **Transport details**: `Content-Type: application/json` (exact), POST to `<base>/chat/completions`,
+    `Authorization: Bearer <key>` only to the resolved endpoint, redirects disabled, no transport
+    retries; `attempts` counts the requests that reached the server.
 
-## Result (extended oracle, 31 cases)
+## Result (v3 oracle, 55 cases)
 
-`./gradlew -p m0/llm/jvm/okhttp test --rerun-tasks` → **31 dynamic tests, 31 passed, 0 failed**
-(test XML: `tests=31 failures=0 errors=0 skipped=0`).
+`./gradlew -p m0/llm/jvm/okhttp test --rerun-tasks` → **55 dynamic tests, 55 passed, 0 failed**
+(test XML: `tests=55 failures=0 errors=0 skipped=0`), three consecutive green runs.
 
-The shared runner also stays green for the SDK implementation (W2):
-`./gradlew -p m0/llm/jvm/sdk test --rerun-tasks` → `SdkConformanceTest` **31/31** + `SmokeTest` 1/1.
-
-Fresh measurements for the new / timing-sensitive cases:
-
-* `deadline-spans-retries`: `Timeout` after **1009 ms** (oracle bound 1600 ms). Attempt 1 gets a 503
-  after 600 ms, the 200 ms back-off fits the remaining budget, attempt 2 is capped by the remaining
-  ~200 ms. Per-attempt timeouts (the old behaviour) would have completed a third attempt instead.
-* `tls-self-signed`: `LlmError.Tls` after **46 ms**, detail
-  `SSLHandshakeException: (certificate_unknown) PKIX path building failed …`; 1 accepted TCP
-  connection, 0 completed HTTP requests — i.e. no retry and no downgrade.
-* `nonstream-null-finish`: `Unknown:` with the payload text kept.
-* `usage-tail-chunk`: usage read from the trailing `choices: []` chunk.
+New v3 cases:
 
 | Case | Result |
 |---|---|
-| rec-nonstream-toolcall | PASS |
-| rec-stream-toolcall | PASS |
-| rec-stream-text-after-toolresult | PASS |
-| multi-toolcall | PASS |
-| bad-args | PASS |
-| bad-chunk | PASS |
-| empty | PASS |
-| no-choices | PASS |
-| cut-stream | PASS |
-| cut-mid-body-socket | PASS (observed `unexpected end of stream`) |
-| unknown-stop | PASS |
-| length | PASS |
-| finish-without-done | PASS |
-| sse-comments | PASS |
-| sse-crlf | PASS |
-| nonstream-text | PASS |
-| nonstream-empty | PASS |
-| 429-then-ok | PASS (2 attempts, 1 s Retry-After honoured) |
-| 503-x3 | PASS (3 attempts, 200+400 ms back-off) |
-| retry-after-capped | PASS (Retry-After 120 s capped at 2 s) |
-| 400-no-retry | PASS |
-| timeout-headers | PASS (1 s deadline, headers after 3 s) |
-| timeout-slow-body | PASS (1 s deadline, throttled body) |
-| cancel-mid-stream | PASS (await threw immediately after cancel) |
-| cancel-before-headers | PASS (await threw immediately after cancel) |
-| redirect-not-followed | PASS (0 requests to the second server) |
-| request-shape-image | PASS |
-| usage-tail-chunk | PASS (usage from the trailing `choices: []` chunk) |
-| nonstream-null-finish | PASS (`Unknown:` with text) |
-| tls-self-signed | PASS (`Tls` in 46 ms, 1 TCP connection, 0 completed requests) |
-| deadline-spans-retries | PASS (`Timeout` in 1009 ms ≤ 1600 ms bound) |
+| v3-tool-id-changes | PASS (`Malformed`: id "a" → "b") |
+| v3-duplicate-tool-id | PASS (`Malformed`: two calls share id "a") |
+| v3-negative-index | PASS (`Malformed`: index −1) |
+| v3-missing-index | PASS (`Malformed`: fragment without index) |
+| v3-late-error-envelope | PASS (`Malformed`: error object after finish) |
+| v3-delta-after-finish | PASS (`Malformed`: content delta after finish) |
+| v3-wrong-type-content | PASS (`Malformed`: `content: []`) |
+| v3-object-arguments | PASS (`Malformed`: arguments is an object) |
+| v3-trailing-garbage-args | PASS (`Malformed`: trailing data) |
+| v3-duplicate-key-args | PASS (`Malformed`: duplicate key) |
+| v3-lenient-json-args | PASS (`Malformed`: `{ref: 'x' /* c */}`) |
+| v3-invalid-utf8 | PASS (`Malformed`: raw 0xFF) |
+| v3-oversized-line | PASS (`Malformed` at the 1 MiB line cap) |
+| v3-oversized-args | PASS (`Malformed` at the 64 KiB arguments cap) |
+| v3-utf8-split-bytes | PASS (1-byte flushes, text `搜😀`) |
+| v3-finish-then-socket-drop | PASS (drop after finish = success) |
+| v3-408-not-retried | PASS (`Http(408)`, attempts 1, requestCount 1) |
+| v3-503-retry-after-zero | PASS (attempts 2, requestCount 2, < 500 ms) |
+| v3-retry-after-http-date | PASS (attempts 2, default 200 ms back-off) |
+| v3-retry-after-negative | PASS (attempts 2, default back-off) |
+| v3-retry-after-overflow | PASS (attempts 2, default back-off) |
+| v3-interrupt-await | PASS (`Cancelled` ≤ 500 ms, later awaits `Cancelled`, no worker threads) |
+| v3-cancel-races-completion | PASS (200 iterations, Turn-or-Cancelled, no leaks) |
+| v3-double-cancel-and-multi-await | PASS (double cancel + 3 awaits, all `Cancelled`) |
+
+The 27 v1 cases and the 4 T3 additions (`usage-tail-chunk`, `nonstream-null-finish`,
+`tls-self-signed`, `deadline-spans-retries`) stay green; the earlier measurements are unchanged
+(e.g. TLS `Tls` in 46 ms, `deadline-spans-retries` `Timeout` at 1009 ms).
 
 ## Limits of this spike
 
 * `Content-Type` of responses is not consulted (`ChatRequest.stream` decides); no gzip/HTTP-2
   specifics exercised (MockWebServer serves HTTP/1.1 plain).
-* `Retry-After` as an HTTP-date falls back to the 200/400 ms back-off (not covered by the oracle).
+* `Retry-After` as an HTTP-date intentionally falls back to the default back-off (tested by
+  `v3-retry-after-http-date`).
 * Reasoning is intentionally dropped from replayed assistant turns (contract, not an oversight).
+* `StrictJson` validates arguments only; they are still passed through as the server's raw text.
+* The RouteDatabase isolation relies on OkHttp 4.12 invalidating its route database when the
+  `ProxySelector` identity changes; the cancel-race case is the regression test for it.
