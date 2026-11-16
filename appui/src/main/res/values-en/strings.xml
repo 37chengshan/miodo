@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pocket</string>
+    <string name="greeting_morning">Good morning</string>
+    <string name="greeting_afternoon">Good afternoon</string>
+    <string name="greeting_evening">Good evening</string>
+    <string name="home_prompt">What can I do for you today?</string>
+    <string name="chip_wechat">Message Mom on WeChat</string>
+    <string name="chip_settings">Turn on Bluetooth</string>
+    <string name="chip_search">Check the weather</string>
+    <string name="composer_hint">Ask me to do something…</string>
+    <string name="cd_send">Send</string>
+    <string name="cd_stop">Stop</string>
+    <string name="cd_mascot">Pocket</string>
+    <string name="thinking">Thinking…</string>
+    <string name="task_running">Using your phone</string>
+    <string name="task_steps">Step %1$d of %2$d</string>
+    <string name="task_done">Done</string>
+    <string name="task_failed">Didn\'t finish</string>
+    <string name="task_stopped">Stopped</string>
+    <string name="wait_approve_title">Check before sending</string>
+    <string name="wait_approve_reason">This step sends a message for you and needs your OK.</string>
+    <string name="wait_fact_app">App</string>
+    <string name="wait_fact_to">To</string>
+    <string name="wait_fact_body">Message</string>
+    <string name="wait_verified">Verified</string>
+    <string name="wait_allow">Allow and verify</string>
+    <string name="wait_deny">Don\'t allow</string>
+    <string name="wait_handoff_title">Your turn</string>
+    <string name="wait_handoff_body">This step needs you on the phone. Tap Continue when you\'re done.</string>
+    <string name="wait_continue">Continue</string>
+    <string name="wait_preparing">Getting ready…</string>
+    <string name="jump_latest">Latest</string>
+    <string name="new_chat">New chat</string>
+    <string name="gallery_next">Next state</string>
+</resources>

@@ -20,3 +20,6 @@ include(":m0host")
 include(":m0c-core")
 include(":m0target")
 include(":m0c")
+
+// T10: main-app UI prototype (fake state, no engine wiring until M0-C passes).
+include(":appui")
