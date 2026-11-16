@@ -33,3 +33,5 @@ Orca run：`run_b96916f5d8d4`
 | D4 | vivo 真机复验 T5-P：无障碍服务拉起 ApprovalActivity 时，会不会被 vivo 的「关联启动」弹窗（F3）或后台启动限制拦住 | T5-B | **yes** | todo | |
 
 - 2026-11-16 规则（tt）：只把重大、有争议或影响很大的决定拿给 tt；我有推荐、或者比较确定的，自己定，写进 specs，不再让 tt 二次决定。
+- P0-push 擦除清单追加：loop/specs/T10-poki-behavior-spec*.md 的文件名和 Sources 行带有品牌名 → 推送前重命名或删除 Sources 行（规格正文可以保留）；scratchpad 里的 poki-src 不进仓库。
+- 2026-11-16 22:05 tt：T10 视觉形象选原创小角色（参考图 art/ref/，不照搬）；公开说明「Poki 的 Android 移植」，AGPL 部分可以直接移植；iOS 审批做法记作参考，M1 体验差再换。ART-1 Codex 在跑（ctx_069c5d9863ea）。
