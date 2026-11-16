@@ -6,3 +6,4 @@ local.properties
 /m0/out/
 .kotlin/
 __pycache__/
+m0c/e2e/emulator.log
