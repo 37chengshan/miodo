@@ -1,0 +1,113 @@
+package dev.pocketagent.contracts
+
+/**
+ * Pixel bounds of an [Element] in screen coordinates.
+ *
+ * Data-only: no platform types leak into the execution contract.
+ */
+data class Bounds(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+) {
+    init {
+        require(right >= left) { "right < left" }
+        require(bottom >= top) { "bottom < top" }
+    }
+}
+
+/** Semantic role of an [Element]. Never an `AccessibilityNodeInfo`. */
+enum class ElementRole {
+    TEXT,
+    EDIT_TEXT,
+    BUTTON,
+    IMAGE,
+    LIST_ITEM,
+    CHECKBOX,
+    OTHER,
+}
+
+/**
+ * One addressable element of an [Observation].
+ *
+ * [ref] is opaque to the contract: the observation backend generates it and the
+ * input backend resolves it. [label] is the visible text; [value] is the current
+ * editable content. [sensitive] is the backend's own classification (for example
+ * a password field); it is advisory, the engine still applies [SensitivityRules].
+ */
+data class Element(
+    val ref: String,
+    val role: ElementRole,
+    val label: String? = null,
+    val value: String? = null,
+    val sensitive: Boolean = false,
+    val pkg: String,
+    val windowId: Int,
+    val bounds: Bounds,
+    val visible: Boolean = true,
+    val actionable: Boolean = true,
+)
+
+/** Kind of window an [Observation] can see. */
+enum class WindowType {
+    /** A normal application window. */
+    APPLICATION,
+
+    /** The soft keyboard. */
+    INPUT_METHOD,
+
+    /** System UI such as the credential prompt or permission dialogs. */
+    SYSTEM,
+
+    /** An overlay owned by pocket-agent (the capsule). */
+    ACCESSIBILITY_OVERLAY,
+}
+
+/** A window reported by the observation backend. */
+data class Window(
+    val pkg: String,
+    val type: WindowType,
+    /**
+     * True when the window belongs to pocket-agent itself. Own windows are
+     * usually filtered out of [Observation.elements]; `ownedByUs` keeps the fact
+     * that they existed so the engine can reason about foreground transitions.
+     */
+    val ownedByUs: Boolean = false,
+)
+
+/** Result of probing one device capability the task needs (accessibility, IME, ...). */
+enum class CapabilityStatus {
+    AVAILABLE,
+    UNAVAILABLE,
+    PROTECTED,
+    TEMPORARILY_UNAVAILABLE,
+    DISCONNECTED,
+}
+
+/** One capability probe result, carried inside [Observation]. */
+data class Capability(
+    val name: String,
+    val status: CapabilityStatus,
+    val detail: String? = null,
+)
+
+/**
+ * Immutable snapshot of what the agent could observe at one instant.
+ *
+ * [generation] is monotonic per task and is what [ActionRequest.observationGeneration]
+ * refers to. [windows] are listed bottom-to-top, so the last non-owned
+ * [WindowType.APPLICATION] window is the foreground app. Own-UI windows (capsule,
+ * approval activity) and the system credential UI are intentionally absent from
+ * [elements]; targets pointing at them are rejected by the dispatch gate as
+ * `own_ui`.
+ */
+data class Observation(
+    val taskId: String,
+    val epoch: Long,
+    val capturedAt: Long,
+    val generation: Long,
+    val windows: List<Window>,
+    val elements: List<Element>,
+    val capabilities: List<Capability> = emptyList(),
+)

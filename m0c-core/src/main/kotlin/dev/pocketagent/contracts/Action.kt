@@ -1,0 +1,111 @@
+package dev.pocketagent.contracts
+
+/** The kind of device interaction an [ActionRequest] asks for. */
+enum class ActionKind {
+    TAP,
+    SET_TEXT,
+    EDITOR_ACTION,
+    SCROLL,
+}
+
+/**
+ * Parameters of an [ActionRequest]. Data-only and platform-free so the same
+ * request can be replayed from a journal on any runtime.
+ */
+sealed interface ActionParams {
+    /** Click/tap the target element. */
+    data object Tap : ActionParams
+
+    /** Replace the target editor's text. */
+    data class SetText(val text: String) : ActionParams
+
+    /**
+     * Trigger an editor action on the target input, for example `send` or the
+     * IME enter key. On an input this counts as a submit action and therefore
+     * requires approval (PLAN §5.5).
+     */
+    data class EditorAction(val action: String) : ActionParams
+
+    /** Scroll the target container. */
+    data class Scroll(val direction: String) : ActionParams
+}
+
+val ActionParams.kind: ActionKind
+    get() = when (this) {
+        ActionParams.Tap -> ActionKind.TAP
+        is ActionParams.SetText -> ActionKind.SET_TEXT
+        is ActionParams.EditorAction -> ActionKind.EDITOR_ACTION
+        is ActionParams.Scroll -> ActionKind.SCROLL
+    }
+
+/**
+ * The element an action wants to touch.
+ *
+ * Own-UI targets are representable on purpose: the plan may try to tap the
+ * capsule or the approval sheet, and the gate must be able to name that target
+ * in a rejection instead of silently doing nothing. See
+ * [WindowType.ACCESSIBILITY_OVERLAY]/[WindowType.SYSTEM].
+ */
+data class ActionTarget(
+    val ref: String,
+    val pkg: String,
+    val windowId: Int,
+    val windowType: WindowType,
+    val role: ElementRole? = null,
+    val label: String? = null,
+)
+
+/**
+ * A single action the plan wants to execute.
+ *
+ * [expectedEffect] is the plan's guess; the approval's effect digest is always
+ * recomputed from the observation, so a wrong guess never widens what the owner
+ * approved. [deadline] is an absolute [Clock] timestamp.
+ */
+data class ActionRequest(
+    val actionId: String,
+    val toolCallId: String,
+    val observationGeneration: Long,
+    val target: ActionTarget,
+    val params: ActionParams,
+    val expectedEffect: EffectDigest? = null,
+    val deadline: Long,
+)
+
+/** Outcome of one action, in the order the gate can know it. */
+enum class ActionStatus {
+    /** The gate refused before touching [InputBackend]. */
+    NOT_DISPATCHED,
+
+    /** The input backend accepted the event; the effect is not verified yet. */
+    DISPATCHED,
+
+    /** The action completed and its effect was independently observed. */
+    COMPLETED,
+
+    /** The action may or may not have happened; the owner must reconcile. */
+    UNKNOWN,
+}
+
+/**
+ * Evidence attached to an [ActionResult]. Kept textual and compact so it can be
+ * written to the append-only journal without referencing a node or a bitmap.
+ */
+data class Evidence(
+    val observedAt: Long? = null,
+    val generation: Long? = null,
+    val digest: String? = null,
+    val note: String? = null,
+)
+
+/** The engine's verdict for one [ActionRequest]. */
+data class ActionResult(
+    val status: ActionStatus,
+    val reason: String? = null,
+    val evidence: Evidence? = null,
+) {
+    val dispatched: Boolean
+        get() = status == ActionStatus.DISPATCHED ||
+            status == ActionStatus.COMPLETED ||
+            status == ActionStatus.UNKNOWN
+}

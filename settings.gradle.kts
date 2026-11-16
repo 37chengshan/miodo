@@ -15,3 +15,7 @@ dependencyResolutionManagement {
 rootProject.name = "pocket-agent"
 // M0 spike: minimal accessibility host used to measure device capabilities. Not the product app.
 include(":m0host")
+
+// M0-C: pure-JVM approval/stop/journal engine and its on-device test target app.
+include(":m0c-core")
+include(":m0target")

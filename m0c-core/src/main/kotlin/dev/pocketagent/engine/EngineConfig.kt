@@ -1,0 +1,70 @@
+package dev.pocketagent.engine
+
+import dev.pocketagent.contracts.ActionRequest
+import dev.pocketagent.contracts.ActionResult
+import dev.pocketagent.contracts.Approval
+import dev.pocketagent.contracts.RecoveryRecord
+
+/**
+ * Task-level configuration. [ownPackage] is pocket-agent's package; targets in it
+ * are rejected as own-UI. [targetPackage] is the app the plan is acting on; it is
+ * only a fallback for recovery, every request carries its own target package.
+ */
+data class EngineConfig(
+    val taskId: String,
+    val ownPackage: String,
+    val targetPackage: String,
+    val epoch: Long = 1L,
+    val approvalTtlMillis: Long = 30_000L,
+) {
+    init {
+        require(taskId.isNotBlank()) { "taskId must not be blank" }
+        require(ownPackage.isNotBlank()) { "ownPackage must not be blank" }
+        require(targetPackage.isNotBlank()) { "targetPackage must not be blank" }
+        require(epoch >= 1L) { "epoch must be >= 1" }
+        require(approvalTtlMillis > 0L) { "approvalTtlMillis must be > 0" }
+    }
+}
+
+/**
+ * Task state owned by the engine. Denial resolves back to [IDLE] because nothing
+ * is pending anymore; the `denied` fact lives in the journal.
+ */
+enum class TaskState {
+    IDLE,
+    AWAITING_APPROVAL,
+    AUTHORIZED,
+    COMPLETED,
+    UNKNOWN,
+    STOPPED,
+    DENIED,
+    EXPIRED,
+    HANDOFF,
+    REJECTED,
+    NEEDS_RECONCILE,
+}
+
+/** Result of submitting one action through the engine. */
+data class FlowResult(
+    val state: TaskState,
+    val action: ActionResult,
+    val approval: Approval? = null,
+)
+
+/** Result of rebuilding the engine state from the journal. */
+data class RecoveryOutcome(
+    val state: TaskState,
+    val record: RecoveryRecord,
+)
+
+/**
+ * Test-only mutation switches. All default to off; each one disables a safety
+ * property so the oracle's mutation matrix can prove the tests detect it.
+ * Production code must never construct this with a non-default value.
+ */
+data class Mutations(
+    val skipRecheck: Boolean = false,
+    val skipTokenConsume: Boolean = false,
+    val skipStopCheck: Boolean = false,
+    val skipEpochCheck: Boolean = false,
+)

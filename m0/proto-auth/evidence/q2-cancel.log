@@ -1,0 +1,518 @@
+--------- beginning of main
+11-16 02:11:03.116 I/ActivityManager(  542): Broadcasting: Intent { act=dev.pocketagent.protoauth.CMD flg=0x400000 pkg=dev.pocketagent.protoauth (has extras) }
+--------- beginning of system
+11-16 02:11:03.117 I/ActivityManager(  542): Enqueued broadcast Intent { act=dev.pocketagent.protoauth.CMD flg=0x400000 pkg=dev.pocketagent.protoauth (has extras) }: 0
+11-16 02:11:03.117 D/OomAdjuster(  542): Not killing cached processes
+11-16 02:11:03.118 I/PROTOAUTH( 5239): cmd command=start extras=cmd,mode,stage
+11-16 02:11:03.133 I/PROTOAUTH( 5239): start-request mode=service stage=auth target=com.android.settings windows=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=2;id=54,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=false,focused=false,layer=1;id=46,type=1(TYPE_APPLICATION),pkg=com.android.settings,active=true,focused=true,layer=0
+11-16 02:11:03.146 V/WindowManagerShell(  761): Transition requested: android.os.BinderProxy@6d632a4 TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=141 displayId=0 isRunning=true baseIntent=Intent { flg=0x10800000 cmp=dev.pocketagent.protoauth/.ApprovalActivity } baseActivity=ComponentInfo{dev.pocketagent.protoauth/dev.pocketagent.protoauth.ApprovalActivity} topActivity=ComponentInfo{dev.pocketagent.protoauth/dev.pocketagent.protoauth.ApprovalActivity} origActivity=null realActivity=ComponentInfo{dev.pocketagent.protoauth/dev.pocketagent.protoauth.ApprovalActivity} numActivities=1 lastActiveTime=410769 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.window.IWindowContainerToken$Stub$Proxy@b79b80d} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 132 - 0, 0) topActivityInfo=ActivityInfo{ff583c2 dev.pocketagent.protoauth.ApprovalActivity} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+11-16 02:11:03.148 I/ActivityTaskManager(  542): START u0 {flg=0x10800000 cmp=dev.pocketagent.protoauth/.ApprovalActivity (has extras)} with LAUNCH_MULTIPLE from uid 10192 (BAL_ALLOW_VISIBLE_WINDOW) result code=0
+11-16 02:11:03.148 I/PROTOAUTH( 5239): start-ok mode=service stage=auth intentFlags=NEW_TASK|EXCLUDE_FROM_RECENTS
+11-16 02:11:03.148 D/SplashScreenView(  761): Build android.window.SplashScreenView{49c1a0e V.E...... ......ID 0,0-0,0}
+11-16 02:11:03.148 D/SplashScreenView(  761): Icon: view: null drawable: null size: 0
+11-16 02:11:03.148 D/SplashScreenView(  761): Branding: view: android.view.View{b3b8c2f G.ED..... ......I. 0,0-0,0 #10204ef android:id/splashscreen_branding_view} drawable: null size w: 0 h: 0
+11-16 02:11:03.149 I/ActivityManager(  542): Broadcast completed: result=0
+11-16 02:11:03.160 W/ElapsedTimeUtils(  989): getElapsedTime: sSuwFinishedTimeStamp is null
+11-16 02:11:03.160 W/ElapsedTimeUtils(  989): getElapsedTime: sSuwFinishedTimeStamp is null
+11-16 02:11:03.164 W/ElapsedTimeUtils(  989): getElapsedTime: sSuwFinishedTimeStamp is null
+11-16 02:11:03.179 I/BpBinder(  392): onLastStrongRef automatically unlinking death recipients: 
+11-16 02:11:03.181 D/CoreBackPreview(  542): Window{5fb096b u0 Splash Screen dev.pocketagent.protoauth}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@83ed147, mPriority=0, mIsAnimationCallback=false}
+11-16 02:11:03.201 I/PROTOAUTH( 5239): activity-create mode=service stage=auth target=com.android.settings taskId=141 isTaskRoot=true windowType=2(TYPE_APPLICATION)
+11-16 02:11:03.210 I/PROTOAUTH( 5239): activity-resume mode=service stage=auth taskId=141
+11-16 02:11:03.214 E/OpenGLRenderer(  761): Unable to match the desired swap behavior.
+11-16 02:11:03.215 D/EGL_emulation(  989): app_time_stats: avg=220.31ms min=3.15ms max=4742.91ms count=23
+11-16 02:11:03.310 V/WindowManager(  542): Sent Transition #35 createdAt=11-16 02:11:03.137 via request=TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=141 displayId=0 isRunning=true baseIntent=Intent { flg=0x10800000 cmp=dev.pocketagent.protoauth/.ApprovalActivity } baseActivity=ComponentInfo{dev.pocketagent.protoauth/dev.pocketagent.protoauth.ApprovalActivity} topActivity=ComponentInfo{dev.pocketagent.protoauth/dev.pocketagent.protoauth.ApprovalActivity} origActivity=null realActivity=ComponentInfo{dev.pocketagent.protoauth/dev.pocketagent.protoauth.ApprovalActivity} numActivities=1 lastActiveTime=410769 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{6747e5e Task{e4d9edc #141 type=standard A=10192:dev.pocketagent.protoauth.approval}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 132 - 0, 0) topActivityInfo=ActivityInfo{8cea23f dev.pocketagent.protoauth.ApprovalActivity} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+11-16 02:11:03.310 V/WindowManager(  542):     startWCT=WindowContainerTransaction { changes = {} hops = [] errorCallbackToken=null taskFragmentOrganizer=null }
+11-16 02:11:03.310 V/WindowManager(  542):     info={id=35 t=OPEN f=0x0 trk=0 r=[0@Point(0, 0)] c=[{WCT{RemoteToken{6747e5e Task{e4d9edc #141 type=standard A=10192:dev.pocketagent.protoauth.approval}}} m=OPEN f=NONE leash=Surface(name=Task=141)/@0xa256ce0 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0},{WCT{RemoteToken{45bc358 Task{ba1e07d #132 type=standard A=1000:com.android.settings.root}}} m=TO_BACK f=NONE leash=Surface(name=Task=132)/@0xfcc66ca sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0}]}
+11-16 02:11:03.311 V/WindowManagerShell(  761): onTransitionReady android.os.BinderProxy@6d632a4: {id=35 t=OPEN f=0x0 trk=0 r=[0@Point(0, 0)] c=[{WCT{android.window.IWindowContainerToken$Stub$Proxy@bedab30} m=OPEN f=NONE leash=Surface(name=Task=141)/@0x4d829ad sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0},{WCT{android.window.IWindowContainerToken$Stub$Proxy@57ab3a9} m=TO_BACK f=NONE leash=Surface(name=Task=132)/@0x58aa4e2 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0}]}
+11-16 02:11:03.311 V/WindowManagerShell(  761): Playing animation for (#35)android.os.BinderProxy@6d632a4@0
+11-16 02:11:03.311 V/WindowManagerShell(  761):  try handler com.android.wm.shell.transition.DefaultMixedHandler@3bf3428
+11-16 02:11:03.311 V/WindowManagerShell(  761):  try handler com.android.wm.shell.keyguard.KeyguardTransitionHandler@93d9541
+11-16 02:11:03.311 V/WindowManagerShell(  761):  try handler com.android.wm.shell.activityembedding.ActivityEmbeddingController@3f88ae6
+11-16 02:11:03.311 V/WindowManagerShell(  761):  try handler com.android.wm.shell.recents.RecentsTransitionHandler@f096827
+11-16 02:11:03.311 V/ShellRecents(  761): RecentsTransitionHandler.startAnimation: no controller found
+11-16 02:11:03.311 V/WindowManagerShell(  761):  try handler com.android.wm.shell.pip.PipTransition@9e76ad4
+11-16 02:11:03.311 V/WindowManagerShell(  761):  try handler com.android.wm.shell.splitscreen.StageCoordinator@e0d447d
+11-16 02:11:03.311 V/WindowManagerShell(  761):  try handler com.android.wm.shell.transition.RemoteTransitionHandler@c326f72
+11-16 02:11:03.311 V/WindowManagerShell(  761): Transition doesn't have explicit remote, search filters for match for {id=35 t=OPEN f=0x0 trk=0 r=[0@Point(0, 0)] c=[{WCT{android.window.IWindowContainerToken$Stub$Proxy@bedab30} m=OPEN f=NONE leash=Surface(name=Task=141)/@0x4d829ad sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0},{WCT{android.window.IWindowContainerToken$Stub$Proxy@57ab3a9} m=TO_BACK f=NONE leash=Surface(name=Task=132)/@0x58aa4e2 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0}]}
+11-16 02:11:03.311 V/WindowManagerShell(  761):  Checking filter Pair{{types=[] flags=0x0] notFlags=0x0 checks=[{atype=dream independent=true modes=[OPEN,TO_FRONT] flags=NONE mustBeTask=false order=ANY topActivity=null},{atype=home independent=true modes=[CLOSE,TO_BACK] flags=NONE mustBeTask=false order=ANY topActivity=null}]} RemoteTransition { remoteTransition = android.window.IRemoteTransition$Stub$Proxy@94c8e3f, appThread = android.app.IApplicationThread$Stub$Proxy@ca9f30c, debugName = LauncherToDream }}
+11-16 02:11:03.311 V/WindowManagerShell(  761):  Checking filter Pair{{types=[] flags=0x0] notFlags=0x100 checks=[{atype=home independent=true modes=[OPEN,TO_FRONT] flags=NONE mustBeTask=false order=TOP topActivity=ComponentInfo{com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}},{atype=standard independent=true modes=[CLOSE,TO_BACK] flags=NONE mustBeTask=false order=ANY topActivity=null}]} RemoteTransition { remoteTransition = android.window.IRemoteTransition$Stub$Proxy@75dfe6a, appThread = android.app.IApplicationThread$Stub$Proxy@685cf5b, debugName = QuickstepLaunchHome }}
+11-16 02:11:03.311 V/WindowManagerShell(  761):  Delegate animation for #35 to null
+11-16 02:11:03.311 V/WindowManagerShell(  761):  try handler com.android.wm.shell.transition.DefaultTransitionHandler@1b9351f
+11-16 02:11:03.311 V/WindowManagerShell(  761): start default transition animation, info = {id=35 t=OPEN f=0x0 trk=0 r=[0@Point(0, 0)] c=[{WCT{android.window.IWindowContainerToken$Stub$Proxy@bedab30} m=OPEN f=NONE leash=Surface(name=Task=141)/@0x4d829ad sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0},{WCT{android.window.IWindowContainerToken$Stub$Proxy@57ab3a9} m=TO_BACK f=NONE leash=Surface(name=Task=132)/@0x58aa4e2 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0}]}
+11-16 02:11:03.311 V/WindowManagerShell(  761): loadAnimation: anim=android.view.animation.AnimationSet@63570cf animAttr=0x9 type=OPEN isEntrance=false
+11-16 02:11:03.312 V/WindowManagerShell(  761): loadAnimation: anim=android.view.animation.AnimationSet@6a1e165 animAttr=0x8 type=OPEN isEntrance=true
+11-16 02:11:03.314 V/WindowManagerShell(  761):  animated by com.android.wm.shell.transition.DefaultTransitionHandler@1b9351f
+11-16 02:11:03.350 D/CoreBackPreview(  542): Window{c72a29d u0 dev.pocketagent.protoauth/dev.pocketagent.protoauth.ApprovalActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@55bfb36, mPriority=0, mIsAnimationCallback=false}
+11-16 02:11:03.394 E/OpenGLRenderer( 5239): Unable to match the desired swap behavior.
+11-16 02:11:03.442 W/ziparchive(  542): Unable to open '/data/app/~~97ec5cFGMew8o92U_UZFAw==/dev.pocketagent.protoauth-dCWe18JeLhcy9t4bDcIvGQ==/base.dm': No such file or directory
+11-16 02:11:03.443 I/ActivityTaskManager(  542): Displayed dev.pocketagent.protoauth/.ApprovalActivity for user 0: +296ms
+11-16 02:11:03.461 I/PROTOAUTH( 5239): windows-changed foreground=dev.pocketagent.protoauth summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=1;id=54,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=false,focused=false,layer=0
+11-16 02:11:03.467 I/ImeTracker(  542): dev.pocketagent.protoauth:c3e3ecf1: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+11-16 02:11:03.467 I/ImeTracker(  542): dev.pocketagent.protoauth:c3e3ecf1: onCancelled at PHASE_SERVER_SHOULD_HIDE
+11-16 02:11:03.468 I/GoogleInputMethodService( 1421): GoogleInputMethodService.onFinishInput():3227 
+11-16 02:11:03.478 I/GoogleInputMethodService( 1421): GoogleInputMethodService.updateDeviceLockedStatus():2087 repeatCheckTimes = 0, unlocked = true
+11-16 02:11:03.479 I/GoogleInputMethodService( 1421): GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=dev.pocketagent.protoauth fieldId=0 fieldName=null extras=null}, false)
+11-16 02:11:03.479 I/GoogleInputMethodService( 1421): GoogleInputMethodService.shouldHideHeaderOnInitialState():4008 ShouldHideHeaderOnInitialState = false
+11-16 02:11:03.479 I/GoogleInputMethodService( 1421): GoogleInputMethodService.updateDeviceLockedStatus():2087 repeatCheckTimes = 2, unlocked = true
+11-16 02:11:03.481 D/EGL_emulation(  761): app_time_stats: avg=3447.83ms min=3447.83ms max=3447.83ms count=1
+11-16 02:11:03.499 W/Looper  (  761): Slow dispatch took 32ms wmshell.anim h=android.view.Choreographer$FrameHandler c=android.view.Choreographer$FrameDisplayEventReceiver@edd46ed m=0
+11-16 02:11:03.551 I/PROTOAUTH( 5239): fg-event pkg=dev.pocketagent.protoauth cls=dev.pocketagent.protoauth.ApprovalActivity foreground=dev.pocketagent.protoauth
+11-16 02:11:03.624 I/PROTOAUTH( 5239): windows-changed foreground=dev.pocketagent.protoauth summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=2;id=54,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=false,focused=false,layer=1;id=74,type=1(TYPE_APPLICATION),pkg=dev.pocketagent.protoauth,active=true,focused=true,layer=0
+11-16 02:11:03.628 I/PROTOAUTH( 5239): win-snapshot reason=activity-visible-auth count=3 foreground=dev.pocketagent.protoauth
+11-16 02:11:03.635 I/PROTOAUTH( 5239): win reason=activity-visible-auth id=61 type=4(TYPE_ACCESSIBILITY_OVERLAY) pkg=dev.pocketagent.protoauth cls=android.widget.Button active=false focused=false layer=2 bounds=Rect(40, 240 - 380, 410)
+11-16 02:11:03.695 W/AccessibilityManagerService(  542):  wait for adding window timeout: 73
+11-16 02:11:03.714 I/PROTOAUTH( 5239): win reason=activity-visible-auth id=54 type=3(TYPE_SYSTEM) pkg=com.android.systemui cls=android.widget.FrameLayout active=false focused=false layer=1 bounds=Rect(0, 0 - 1080, 132)
+11-16 02:11:03.726 I/PROTOAUTH( 5239): win reason=activity-visible-auth id=74 type=1(TYPE_APPLICATION) pkg=dev.pocketagent.protoauth cls=android.widget.FrameLayout active=true focused=true layer=0 bounds=Rect(416, 53 - 1496, 2400)
+11-16 02:11:03.730 D/BiometricService(  542): canAuthenticate: User=0, Caller=0, Authenticators=32783
+11-16 02:11:03.730 D/BiometricService/PreAuthInfo(  542): Package: dev.pocketagent.protoauth Sensor ID: 4 Modality: 8 Status: 7
+11-16 02:11:03.739 D/BiometricService/PreAuthInfo(  542): Package: dev.pocketagent.protoauth Sensor ID: 0 Modality: 2 Status: 7
+11-16 02:11:03.739 D/BiometricService/PreAuthInfo(  542): getCanAuthenticateInternal Modality: 1 AuthenticatorStatus: 1
+11-16 02:11:03.739 D/AuthService(  542): canAuthenticate, userId: 0, callingUserId: 0, authenticators: 32783, result: 0
+11-16 02:11:03.739 I/PROTOAUTH( 5239): q4-canAuthenticate authenticators=BIOMETRIC_STRONG|DEVICE_CREDENTIAL result=0(BIOMETRIC_SUCCESS) isDeviceSecure=true isKeyguardSecure=true
+11-16 02:11:03.742 I/PROTOAUTH( 5239): q2-authenticate-called stage=auth canAuthenticate=0
+11-16 02:11:03.743 D/BiometricService/PreAuthInfo(  542): Package: dev.pocketagent.protoauth Sensor ID: 4 Modality: 8 Status: 7
+11-16 02:11:03.743 D/BiometricService/PreAuthInfo(  542): Package: dev.pocketagent.protoauth Sensor ID: 0 Modality: 2 Status: 7
+11-16 02:11:03.743 D/BiometricService/PreAuthInfo(  542): getCanAuthenticateInternal Modality: 1 AuthenticatorStatus: 1
+11-16 02:11:03.743 D/BiometricService(  542): handleAuthenticate: modality(1), status(0), preAuthInfo: BiometricRequested: true, StrengthRequested: 15, CredentialRequested: true, Eligible:{}, Ineligible:{ID(4), oemStrength: 15, updatedStrength: 15, modality 8, state: 0, cookie: 0:7 ID(0), oemStrength: 15, updatedStrength: 15, modality 2, state: 0, cookie: 0:7 }, CredentialAvailable: true,  requestId: 7 promptInfo.isIgnoreEnrollmentState: false
+11-16 02:11:03.743 D/BiometricService(  542): Creating authSession with authRequest: BiometricRequested: true, StrengthRequested: 15, CredentialRequested: true, Eligible:{}, Ineligible:{ID(4), oemStrength: 15, updatedStrength: 15, modality 8, state: 0, cookie: 0:7 ID(0), oemStrength: 15, updatedStrength: 15, modality 2, state: 0, cookie: 0:7 }, CredentialAvailable: true, 
+11-16 02:11:03.743 D/BiometricService/AuthSession(  542): Creating AuthSession with: BiometricRequested: true, StrengthRequested: 15, CredentialRequested: true, Eligible:{}, Ineligible:{ID(4), oemStrength: 15, updatedStrength: 15, modality 8, state: 0, cookie: 0:7 ID(0), oemStrength: 15, updatedStrength: 15, modality 2, state: 0, cookie: 0:7 }, CredentialAvailable: true, 
+11-16 02:11:03.755 D/AuthController(  761): showAuthenticationDialog, authenticators: 32768, sensorIds: , credentialAllowed: true, requireConfirmation: false, operationId: 0, requestId: 7
+11-16 02:11:03.758 D/AuthController(  761): userId: 0 savedState: null mCurrentDialog: null newDialog: com.android.systemui.biometrics.AuthContainerView{dac48b5 VFE...... .F....I. 0,0-0,0}
+11-16 02:11:03.770 W/WindowOnBackDispatcher(  761): sendCancelIfRunning: isInProgress=falsecallback=android.view.ViewRootImpl$$ExternalSyntheticLambda17@23a40a0
+11-16 02:11:03.795 D/CoreBackPreview(  542): Window{5fb096b u0 Splash Screen dev.pocketagent.protoauth EXITING}: Setting back callback null
+11-16 02:11:03.800 W/InputManager-JNI(  542): Input channel object '5fb096b Splash Screen dev.pocketagent.protoauth (client)' was disposed without first being removed with the input manager!
+11-16 02:11:03.833 W/WindowOnBackDispatcher(  761): OnBackInvokedCallback is not enabled for the application.
+11-16 02:11:03.833 W/WindowOnBackDispatcher(  761): Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+11-16 02:11:03.850 D/CoreBackPreview(  542): Window{10930c5 u0 BiometricPrompt}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@f39e6c3, mPriority=0, mIsAnimationCallback=false}
+11-16 02:11:03.851 V/WindowManagerShell(  761): Transition animation finished (aborted=false), notifying core (#35)android.os.BinderProxy@6d632a4@0
+11-16 02:11:03.863 V/WindowManager(  542): Finish Transition #35: created at 11-16 02:11:03.137 collect-started=0.069ms request-sent=8.735ms started=19.769ms ready=29.43ms sent=172.259ms finished=725.202ms
+11-16 02:11:03.864 V/WindowManagerShell(  761): Track 0 became idle
+11-16 02:11:03.865 V/WindowManagerShell(  761): All active transition animations finished
+11-16 02:11:03.890 D/BtGatt.ScanManager(  951): uid 10128 isForeground true scanMode -1
+11-16 02:11:03.899 E/OpenGLRenderer(  761): Unable to match the desired swap behavior.
+11-16 02:11:03.971 D/DashboardFragment(  989): unregister observer: @ec32f75, uri: content://com.google.android.apps.wellbeing.api/digitalWellbeingSummary
+11-16 02:11:03.980 W/AuthController(  761): Task stack changed, current client: dev.pocketagent.protoauth
+11-16 02:11:03.998 I/PROTOAUTH( 5239): windows-changed foreground=dev.pocketagent.protoauth summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=2;id=54,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=false,focused=false,layer=1;id=74,type=1(TYPE_APPLICATION),pkg=dev.pocketagent.protoauth,active=true,focused=true,layer=0
+11-16 02:11:04.062 I/PROTOAUTH( 5239): windows-changed foreground=com.android.systemui summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=2;id=54,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=false,focused=false,layer=1;id=74,type=1(TYPE_APPLICATION),pkg=?,active=false,focused=false,layer=0
+11-16 02:11:04.072 D/EGL_emulation(  761): app_time_stats: avg=408.66ms min=1.74ms max=5591.08ms count=14
+11-16 02:11:04.109 W/WindowOnBackDispatcher(  761): OnBackInvokedCallback is not enabled for the application.
+11-16 02:11:04.109 W/WindowOnBackDispatcher(  761): Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+11-16 02:11:04.158 I/PROTOAUTH( 5239): fg-event pkg=dev.pocketagent.protoauth cls=android.widget.FrameLayout foreground=com.android.systemui
+11-16 02:11:04.160 I/GoogleInputMethodService( 1421): GoogleInputMethodService.onFinishInput():3227 
+11-16 02:11:04.160 I/GoogleInputMethodService( 1421): GoogleInputMethodService.updateDeviceLockedStatus():2087 repeatCheckTimes = 0, unlocked = true
+11-16 02:11:04.161 I/GoogleInputMethodService( 1421): GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x81(Password) imeOptions=0x82000005 privateImeOptions=null actionName=NEXT actionLabel=null actionId=0 initialSelStart=0 initialSelEnd=0 initialCapsMode=0x0 hintText=null label=null packageName=com.android.systemui fieldId=2131362844 fieldName=null extras=null}, false)
+11-16 02:11:04.161 I/GoogleInputMethodService( 1421): GoogleInputMethodService.shouldHideHeaderOnInitialState():4008 ShouldHideHeaderOnInitialState = false
+11-16 02:11:04.168 I/GoogleInputMethodService( 1421): GoogleInputMethodService.updateDeviceLockedStatus():2087 repeatCheckTimes = 2, unlocked = true
+11-16 02:11:04.176 I/HardKeyTracker( 1421): HardKeyTracker.unregisterKeySequence():88 Unregister key sequence hox{callback=bxi@f20297e, lastModifier=0, keyCodes=[57, 57], actions=[1, 0]}
+11-16 02:11:04.176 I/HardKeyTracker( 1421): HardKeyTracker.unregisterKeySequence():88 Unregister key sequence hox{callback=bxi@f20297e, lastModifier=0, keyCodes=[58, 58], actions=[1, 0]}
+11-16 02:11:04.249 I/ImeTracker(  761): com.android.systemui:9a4b5303: onRequestShow at ORIGIN_CLIENT_SHOW_SOFT_INPUT reason SHOW_SOFT_INPUT
+11-16 02:11:04.250 D/InputMethodManager(  761): showSoftInput() view=android.widget.ImeAwareEditText{194924d VFED..CL. .F...... 267,0-813,196 #7f0a041c app:id/lockPassword aid=5} flags=0 reason=SHOW_SOFT_INPUT
+11-16 02:11:04.253 I/GoogleInputMethodService( 1421): GoogleInputMethodService.onStartInputView():1995 onStartInputView(EditorInfo{inputType=0x81(Password) imeOptions=0x82000005 privateImeOptions=null actionName=NEXT actionLabel=null actionId=0 initialSelStart=0 initialSelEnd=0 initialCapsMode=0x0 hintText=null label=null packageName=com.android.systemui fieldId=2131362844 fieldName=null extras=null}, false)
+11-16 02:11:04.253 I/PROTOAUTH( 5239): win-snapshot reason=after-start-service count=2 foreground=com.android.systemui
+11-16 02:11:04.253 I/GoogleInputMethodService( 1421): GoogleInputMethodService.updateDeviceLockedStatus():2087 repeatCheckTimes = 2, unlocked = true
+11-16 02:11:04.253 W/ModuleManager( 1421): ModuleManager.loadModule():450 Module erj is not available
+11-16 02:11:04.254 I/DeviceModeUtil( 1421): DeviceModeUtil.getDeviceMode():122 Get device mode phone by ui mode:1 and smallestScreenWidthDp:411
+11-16 02:11:04.256 I/ImeTracker(  542): com.android.systemui:77fdb764: onRequestShow at ORIGIN_SERVER_START_INPUT reason ATTACH_NEW_INPUT
+11-16 02:11:04.256 I/PROTOAUTH( 5239): win reason=after-start-service id=61 type=4(TYPE_ACCESSIBILITY_OVERLAY) pkg=dev.pocketagent.protoauth cls=android.widget.Button active=false focused=false layer=1 bounds=Rect(40, 240 - 380, 410)
+11-16 02:11:04.296 W/RemoteInputConnectionImpl(  761): getSurroundingText on inactive InputConnection
+11-16 02:11:04.298 I/KeyboardViewUtil( 1421): KeyboardViewUtil.getKeyboardHeightRatio():189 systemKeyboardHeightRatio:1.000000; userKeyboardHeightRatio:1.000000.
+11-16 02:11:04.298 I/AndroidIME( 1421): AbstractIme.onActivate():86 PasswordIme.onActivate() : EditorInfo = inputType=0x81(Password) imeOptions=0x82000005 privateImeOptions=null actionName=NEXT actionLabel=null actionId=0 initialSelStart=0 initialSelEnd=0 initialCapsMode=0x0 hintText=null label=null packageName=com.android.systemui fieldId=2131362844 fieldName=null extras=null, IncognitoMode = false, DeviceLocked = false
+11-16 02:11:04.302 I/PROTOAUTH( 5239): win reason=after-start-service id=75 type=3(TYPE_SYSTEM) pkg=com.android.systemui cls=android.widget.LinearLayout active=true focused=true layer=0 bounds=Rect(0, 0 - 1080, 2400)
+11-16 02:11:04.304 I/KeyboardViewUtil( 1421): KeyboardViewUtil.calculateMaxKeyboardBodyHeight():40 leave 354 height for app when screen height:2274, header height:116 and isFullscreenMode:false, so the max keyboard body height is:1804
+11-16 02:11:04.306 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3483 setKeyboardViewShown() : type = HEADER, shownType = SHOW_MANDATORY
+11-16 02:11:04.306 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3530 setKeyboardViewShown() : shouldShow = true
+11-16 02:11:04.306 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3483 setKeyboardViewShown() : type = BODY, shownType = SHOW_MANDATORY
+11-16 02:11:04.306 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3530 setKeyboardViewShown() : shouldShow = true
+11-16 02:11:04.306 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3483 setKeyboardViewShown() : type = FLOATING_CANDIDATES, shownType = HIDE
+11-16 02:11:04.306 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3530 setKeyboardViewShown() : shouldShow = false
+11-16 02:11:04.306 I/KeyboardViewUtil( 1421): KeyboardViewUtil.calculateMaxKeyboardBodyHeight():40 leave 354 height for app when screen height:2274, header height:116 and isFullscreenMode:false, so the max keyboard body height is:1804
+11-16 02:11:04.306 I/DeviceModeUtil( 1421): DeviceModeUtil.getDeviceMode():122 Get device mode phone by ui mode:1 and smallestScreenWidthDp:411
+11-16 02:11:04.307 I/DeviceModeUtil( 1421): DeviceModeUtil.getDeviceMode():122 Get device mode phone by ui mode:1 and smallestScreenWidthDp:411
+11-16 02:11:04.307 I/KeyboardModeManager( 1421): KeyboardModeManager.setInputView():364 setInputView() : supportsOneHandedMode=true
+11-16 02:11:04.307 I/NormalModeController( 1421): NormalModeController.getKeyboardBodyViewHolderPaddingBottom():116 currentPrimeKeyboardType:SOFT systemPaddingBottom:-1
+11-16 02:11:04.307 I/AndroidIME( 1421): KeyboardViewManager.updateKeyboardBodyViewHolderPaddingBottom():604 Set finalPaddingBottom = 0 while keyboardBottomGapFromScreen = 0; navigationHeight = 126
+11-16 02:11:04.307 I/NormalModeController( 1421): NormalModeController.getKeyboardBodyViewHolderPaddingBottom():116 currentPrimeKeyboardType:SOFT systemPaddingBottom:-1
+11-16 02:11:04.308 I/AndroidIME( 1421): KeyboardViewManager.updateKeyboardBodyViewHolderPaddingBottom():604 Set finalPaddingBottom = 0 while keyboardBottomGapFromScreen = 0; navigationHeight = 126
+11-16 02:11:04.310 I/KeyboardModeManager( 1421): KeyboardModeManager.setInputView():356 setInputView() : entry=hwn{languageTag=en-US, variant=qwerty, hasLocalizedResources=true, conditionCacheKey=_device=phone_device_size=default_enable_adaptive_text_editing=true_enable_inline_suggestions_on_client_side=false_enable_large_tablet_batch_1=false_enable_large_tablet_batch_2=false_enable_more_candidates_view_for_multilingual=false_enable_nav_redesign=false_enable_number_row=false_enable_preemptive_decode=true_enable_secondary_symbols=false_expressions=normal_four_or_more_letter_rows=false_keyboard_mode=normal_language=en-US_orientation=portrait_physical_keyboard=nokeys_show_secondary_digits=true_show_suggestions=true_split_with_duplicate_keys=true_variant=qwerty, imeDef.stringId=ime_english_united_states, imeDef.className=com.google.android.apps.inputmethod.libs.latin5.LatinIme, imeDef.languageTag=en-US}
+11-16 02:11:04.312 I/CurrentMicStatusHolder( 1421): CurrentMicStatusHolder.onStartInputView():79 Current Mic status = {MicIconHidden-SettingOff,MicIconHidden-PasswordOrNumberOrDateInputType,}
+11-16 02:11:04.312 I/VoiceImeExtension( 1421): VoiceImeExtension.shouldStartVoiceInputAutomatically():383 No private IME option set to start voice input.
+11-16 02:11:04.314 I/GoogleInputMethodService( 1421): GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x12(NumberPassword) imeOptions=0x82000005 privateImeOptions=null actionName=NEXT actionLabel=null actionId=0 initialSelStart=0 initialSelEnd=0 initialCapsMode=0x0 hintText=null label=null packageName=com.android.systemui fieldId=2131362844 fieldName=null extras=null}, true)
+11-16 02:11:04.314 I/GoogleInputMethodService( 1421): GoogleInputMethodService.shouldHideHeaderOnInitialState():4008 ShouldHideHeaderOnInitialState = false
+11-16 02:11:04.315 I/GoogleInputMethodService( 1421): GoogleInputMethodService.updateDeviceLockedStatus():2087 repeatCheckTimes = 2, unlocked = true
+11-16 02:11:04.315 W/SessionManager( 1421): SessionManager.beginSession():53 Try to begin an already begun session [INPUT_SESSION], end it first
+11-16 02:11:04.315 W/SessionManager( 1421): SessionManager.endSession():96 Child session [INPUT_VIEW_SESSION] is not ended while ending session [{INPUT_VIEW_SESSION=1794823864253, IME_SESSION=1794823864298, INPUT_SESSION=1794823864168}], ending it now.
+11-16 02:11:04.315 W/SessionManager( 1421): SessionManager.endSession():96 Child session [IME_SESSION] is not ended while ending session [{INPUT_VIEW_SESSION=1794823864253, IME_SESSION=1794823864298, INPUT_SESSION=1794823864168}], ending it now.
+11-16 02:11:04.315 I/AndroidIME( 1421): AbstractIme.onDeactivate():207 PasswordIme.onDeactivate()
+11-16 02:11:04.315 W/SessionManager( 1421): SessionManager.endSession():88 Try to end a not begun session [IME_SESSION].
+11-16 02:11:04.315 E/SessionManager( 1421): SessionManager.beginSession():60 Try to begin a session [IME_SESSION] whose parent [INPUT_VIEW_SESSION] hasn't begun.
+11-16 02:11:04.321 I/KeyboardViewUtil( 1421): KeyboardViewUtil.calculateMaxKeyboardBodyHeight():40 leave 354 height for app when screen height:2274, header height:116 and isFullscreenMode:false, so the max keyboard body height is:1804
+11-16 02:11:04.322 W/Keyboard( 1421): Keyboard.getKeyboardViewHelper():619 null helper is returned: keyboardDef=iia{className=.latin.keyboard.LatinNumberKeyboard, id=#0x7f0b063f, initialStates=0, keyboardViewDefs=[iit{direction=LOCALE, id=#0x7f0b0132, isScalable=false, layoutId=#0x7f0e0403, type=HEADER, touchable=true}, iit{direction=null, id=#0x7f0b0132, isScalable=true, layoutId=#0x7f0e0450, type=BODY, touchable=true}], keyTextSizeRatio=1.0, persistentStates=0, persistentStatesPrefKey=null, popupBubbleLayoutId=#0x7f0e04dd, recentKeyLayoutId=0, recentKeyPopupLayoutId=0, recentKeyType=null, rememberRecentKey=NONE, sessionStates=0}, type=FLOATING_CANDIDATES, helpersCreated=[hzo@26119d7, hzo@c81b2c4, null], 
+11-16 02:11:04.322 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3483 setKeyboardViewShown() : type = HEADER, shownType = HIDE
+11-16 02:11:04.322 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3530 setKeyboardViewShown() : shouldShow = false
+11-16 02:11:04.322 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3483 setKeyboardViewShown() : type = BODY, shownType = SHOW_MANDATORY
+11-16 02:11:04.322 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3530 setKeyboardViewShown() : shouldShow = true
+11-16 02:11:04.322 W/Keyboard( 1421): Keyboard.getKeyboardViewHelper():619 null helper is returned: keyboardDef=iia{className=.latin.keyboard.LatinNumberKeyboard, id=#0x7f0b063f, initialStates=0, keyboardViewDefs=[iit{direction=LOCALE, id=#0x7f0b0132, isScalable=false, layoutId=#0x7f0e0403, type=HEADER, touchable=true}, iit{direction=null, id=#0x7f0b0132, isScalable=true, layoutId=#0x7f0e0450, type=BODY, touchable=true}], keyTextSizeRatio=1.0, persistentStates=0, persistentStatesPrefKey=null, popupBubbleLayoutId=#0x7f0e04dd, recentKeyLayoutId=0, recentKeyPopupLayoutId=0, recentKeyType=null, rememberRecentKey=NONE, sessionStates=0}, type=FLOATING_CANDIDATES, helpersCreated=[hzo@26119d7, hzo@c81b2c4, null], 
+11-16 02:11:04.322 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3483 setKeyboardViewShown() : type = FLOATING_CANDIDATES, shownType = HIDE
+11-16 02:11:04.322 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3530 setKeyboardViewShown() : shouldShow = false
+11-16 02:11:04.322 I/DeviceModeUtil( 1421): DeviceModeUtil.getDeviceMode():122 Get device mode phone by ui mode:1 and smallestScreenWidthDp:411
+11-16 02:11:04.323 I/GoogleInputMethodService( 1421): GoogleInputMethodService.onStartInputView():1995 onStartInputView(EditorInfo{inputType=0x12(NumberPassword) imeOptions=0x82000005 privateImeOptions=null actionName=NEXT actionLabel=null actionId=0 initialSelStart=0 initialSelEnd=0 initialCapsMode=0x0 hintText=null label=null packageName=com.android.systemui fieldId=2131362844 fieldName=null extras=null}, true)
+11-16 02:11:04.323 I/GoogleInputMethodService( 1421): GoogleInputMethodService.updateDeviceLockedStatus():2087 repeatCheckTimes = 2, unlocked = true
+11-16 02:11:04.323 W/ModuleManager( 1421): ModuleManager.loadModule():450 Module erj is not available
+11-16 02:11:04.332 I/DeviceModeUtil( 1421): DeviceModeUtil.getDeviceMode():122 Get device mode phone by ui mode:1 and smallestScreenWidthDp:411
+11-16 02:11:04.345 D/BoundBrokerSvc( 1672): onBind: Intent { act=com.google.android.gms.common.BIND_SHARED_PREFS pkg=com.google.android.gms }
+11-16 02:11:04.346 D/CoreBackPreview(  542): Window{10930c5 u0 BiometricPrompt}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@c0275a5, mPriority=0, mIsAnimationCallback=false}
+11-16 02:11:04.362 I/PROTOAUTH( 5239): windows-changed foreground=com.android.systemui summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=1;id=75,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=true,focused=true,layer=0
+11-16 02:11:04.363 D/BoundBrokerSvc( 1672): Loading bound service for intent: Intent { act=com.google.android.gms.common.BIND_SHARED_PREFS pkg=com.google.android.gms }
+11-16 02:11:04.366 I/KeyboardViewUtil( 1421): KeyboardViewUtil.getKeyboardHeightRatio():189 systemKeyboardHeightRatio:1.000000; userKeyboardHeightRatio:1.000000.
+11-16 02:11:04.372 I/KeyboardViewUtil( 1421): KeyboardViewUtil.calculateMaxKeyboardBodyHeight():40 leave 354 height for app when screen height:2274, header height:116 and isFullscreenMode:false, so the max keyboard body height is:1804
+11-16 02:11:04.375 W/Keyboard( 1421): Keyboard.getKeyboardViewHelper():619 null helper is returned: keyboardDef=iia{className=.latin.keyboard.LatinNumberKeyboard, id=#0x7f0b063f, initialStates=0, keyboardViewDefs=[iit{direction=LOCALE, id=#0x7f0b0132, isScalable=false, layoutId=#0x7f0e0403, type=HEADER, touchable=true}, iit{direction=null, id=#0x7f0b0132, isScalable=true, layoutId=#0x7f0e0450, type=BODY, touchable=true}], keyTextSizeRatio=1.0, persistentStates=0, persistentStatesPrefKey=null, popupBubbleLayoutId=#0x7f0e04dd, recentKeyLayoutId=0, recentKeyPopupLayoutId=0, recentKeyType=null, rememberRecentKey=NONE, sessionStates=0}, type=FLOATING_CANDIDATES, helpersCreated=[hzo@26119d7, hzo@c81b2c4, null], 
+11-16 02:11:04.376 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3483 setKeyboardViewShown() : type = HEADER, shownType = HIDE
+11-16 02:11:04.376 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3530 setKeyboardViewShown() : shouldShow = false
+11-16 02:11:04.376 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3483 setKeyboardViewShown() : type = BODY, shownType = SHOW_MANDATORY
+11-16 02:11:04.376 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3530 setKeyboardViewShown() : shouldShow = true
+11-16 02:11:04.376 W/Keyboard( 1421): Keyboard.getKeyboardViewHelper():619 null helper is returned: keyboardDef=iia{className=.latin.keyboard.LatinNumberKeyboard, id=#0x7f0b063f, initialStates=0, keyboardViewDefs=[iit{direction=LOCALE, id=#0x7f0b0132, isScalable=false, layoutId=#0x7f0e0403, type=HEADER, touchable=true}, iit{direction=null, id=#0x7f0b0132, isScalable=true, layoutId=#0x7f0e0450, type=BODY, touchable=true}], keyTextSizeRatio=1.0, persistentStates=0, persistentStatesPrefKey=null, popupBubbleLayoutId=#0x7f0e04dd, recentKeyLayoutId=0, recentKeyPopupLayoutId=0, recentKeyType=null, rememberRecentKey=NONE, sessionStates=0}, type=FLOATING_CANDIDATES, helpersCreated=[hzo@26119d7, hzo@c81b2c4, null], 
+11-16 02:11:04.376 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3483 setKeyboardViewShown() : type = FLOATING_CANDIDATES, shownType = HIDE
+11-16 02:11:04.376 I/GoogleInputMethodService( 1421): GoogleInputMethodService.setKeyboardViewShown():3530 setKeyboardViewShown() : shouldShow = false
+11-16 02:11:04.376 I/DeviceModeUtil( 1421): DeviceModeUtil.getDeviceMode():122 Get device mode phone by ui mode:1 and smallestScreenWidthDp:411
+11-16 02:11:04.376 I/DeviceModeUtil( 1421): DeviceModeUtil.getDeviceMode():122 Get device mode phone by ui mode:1 and smallestScreenWidthDp:411
+11-16 02:11:04.376 I/KeyboardModeManager( 1421): KeyboardModeManager.setInputView():364 setInputView() : supportsOneHandedMode=true
+11-16 02:11:04.376 I/NormalModeController( 1421): NormalModeController.getKeyboardBodyViewHolderPaddingBottom():116 currentPrimeKeyboardType:SOFT systemPaddingBottom:-1
+11-16 02:11:04.376 I/AndroidIME( 1421): KeyboardViewManager.updateKeyboardBodyViewHolderPaddingBottom():604 Set finalPaddingBottom = 0 while keyboardBottomGapFromScreen = 0; navigationHeight = 126
+11-16 02:11:04.377 I/NormalModeController( 1421): NormalModeController.getKeyboardBodyViewHolderPaddingBottom():116 currentPrimeKeyboardType:SOFT systemPaddingBottom:-1
+11-16 02:11:04.377 I/AndroidIME( 1421): KeyboardViewManager.updateKeyboardBodyViewHolderPaddingBottom():604 Set finalPaddingBottom = 0 while keyboardBottomGapFromScreen = 0; navigationHeight = 126
+11-16 02:11:04.377 I/KeyboardModeManager( 1421): KeyboardModeManager.setInputView():356 setInputView() : entry=hwn{languageTag=en-US, variant=qwerty, hasLocalizedResources=true, conditionCacheKey=_device=phone_device_size=default_enable_adaptive_text_editing=true_enable_inline_suggestions_on_client_side=false_enable_large_tablet_batch_1=false_enable_large_tablet_batch_2=false_enable_more_candidates_view_for_multilingual=false_enable_nav_redesign=false_enable_number_row=false_enable_preemptive_decode=true_enable_secondary_symbols=false_expressions=normal_four_or_more_letter_rows=false_keyboard_mode=normal_language=en-US_orientation=portrait_physical_keyboard=nokeys_show_secondary_digits=true_show_suggestions=true_split_with_duplicate_keys=true_variant=qwerty, imeDef.stringId=ime_english_united_states, imeDef.className=com.google.android.apps.inputmethod.libs.latin5.LatinIme, imeDef.languageTag=en-US}
+11-16 02:11:04.379 I/CurrentMicStatusHolder( 1421): CurrentMicStatusHolder.onStartInputView():79 Current Mic status = {MicIconHidden-SettingOff,MicIconHidden-PasswordOrNumberOrDateInputType,}
+11-16 02:11:04.379 I/VoiceImeExtension( 1421): VoiceImeExtension.shouldStartVoiceInputAutomatically():383 No private IME option set to start voice input.
+11-16 02:11:04.380 I/ImeTracker(  542): com.android.systemui:9a4b5303: onFailed at PHASE_WM_SHOW_IME_RUNNER
+11-16 02:11:04.381 D/BoundBrokerSvc( 1672): onUnbind: Intent { act=com.google.android.gms.common.BIND_SHARED_PREFS pkg=com.google.android.gms }
+11-16 02:11:04.388 D/BoundBrokerSvc( 1672): onBind: Intent { act=com.google.android.gms.common.BIND_SHARED_PREFS pkg=com.google.android.gms }
+11-16 02:11:04.388 D/BoundBrokerSvc( 1672): Loading bound service for intent: Intent { act=com.google.android.gms.common.BIND_SHARED_PREFS pkg=com.google.android.gms }
+11-16 02:11:04.392 D/BoundBrokerSvc( 1672): onUnbind: Intent { act=com.google.android.gms.common.BIND_SHARED_PREFS pkg=com.google.android.gms }
+11-16 02:11:04.396 E/OpenGLRenderer( 1421): Unable to match the desired swap behavior.
+11-16 02:11:04.506 I/PROTOAUTH( 5239): windows-changed foreground=com.android.systemui summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=1;id=75,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=true,focused=true,layer=0
+11-16 02:11:04.533 D/BoundBrokerSvc( 1672): onBind: Intent { act=com.google.android.gms.common.BIND_SHARED_PREFS pkg=com.google.android.gms }
+11-16 02:11:04.533 D/BoundBrokerSvc( 1672): Loading bound service for intent: Intent { act=com.google.android.gms.common.BIND_SHARED_PREFS pkg=com.google.android.gms }
+11-16 02:11:04.537 D/InsetsController(  761): show(ime(), fromIme=true)
+11-16 02:11:04.539 D/BoundBrokerSvc( 1672): onUnbind: Intent { act=com.google.android.gms.common.BIND_SHARED_PREFS pkg=com.google.android.gms }
+11-16 02:11:04.544 D/BoundBrokerSvc( 1672): onBind: Intent { act=com.google.android.gms.common.BIND_SHARED_PREFS pkg=com.google.android.gms }
+11-16 02:11:04.544 D/BoundBrokerSvc( 1672): Loading bound service for intent: Intent { act=com.google.android.gms.common.BIND_SHARED_PREFS pkg=com.google.android.gms }
+11-16 02:11:04.548 D/BoundBrokerSvc( 1672): onUnbind: Intent { act=com.google.android.gms.common.BIND_SHARED_PREFS pkg=com.google.android.gms }
+11-16 02:11:04.634 I/PROTOAUTH( 5239): windows-changed foreground=com.android.systemui summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=1;id=75,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=true,focused=true,layer=0
+11-16 02:11:04.861 I/PROTOAUTH( 5239): fg-event pkg=com.google.android.inputmethod.latin cls=android.inputmethodservice.SoftInputWindow foreground=com.android.systemui
+11-16 02:11:04.863 I/ImeTracker(  761): com.android.systemui:77fdb764: onShown
+11-16 02:11:04.931 I/PROTOAUTH( 5239): windows-changed foreground=com.android.systemui summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=2;id=47,type=2(TYPE_INPUT_METHOD),pkg=com.google.android.inputmethod.latin,active=false,focused=false,layer=1;id=75,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=true,focused=true,layer=0
+11-16 02:11:05.070 I/PROTOAUTH( 5239): windows-changed foreground=com.android.systemui summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=2;id=47,type=2(TYPE_INPUT_METHOD),pkg=com.google.android.inputmethod.latin,active=false,focused=false,layer=1;id=75,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=true,focused=true,layer=0
+11-16 02:11:05.103 D/EGL_emulation(  761): app_time_stats: avg=38.03ms min=1.08ms max=93.63ms count=21
+11-16 02:11:05.218 I/PROTOAUTH( 5239): windows-changed foreground=com.android.systemui summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=2;id=47,type=2(TYPE_INPUT_METHOD),pkg=com.google.android.inputmethod.latin,active=false,focused=false,layer=1;id=75,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=true,focused=true,layer=0
+11-16 02:11:05.373 D/EGL_emulation(  761): app_time_stats: avg=147.01ms min=22.98ms max=555.78ms count=9
+11-16 02:11:05.840 I/GoogleInputMethodService( 1421): GoogleInputMethodService.onKeyDown():2444 Received KEYCODE_BACK. isAllViewsInvisible=false
+11-16 02:11:05.891 D/AutofillManagerService(  542): onBackKeyPressed()
+11-16 02:11:05.944 I/ImeTracker(  542): com.android.systemui:b28b754a: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_SOFT_INPUT_BY_BACK_KEY
+11-16 02:11:05.967 I/GoogleInputMethodService( 1421): GoogleInputMethodService.onFinishInputView():2241 
+11-16 02:11:05.970 W/TooltipLifecycleManager( 1421): TooltipLifecycleManager.dismissTooltips():159 Tooltip with id spell_check_add_to_dictionary not found in tooltipManager.
+11-16 02:11:05.986 W/WindowOnBackDispatcher(  761): sendCancelIfRunning: isInProgress=falsecallback=ImeCallback=ImeOnBackInvokedCallback@200055935 Callback=android.window.IOnBackInvokedCallback$Stub$Proxy@4045378
+11-16 02:11:05.994 D/CoreBackPreview(  542): Window{10930c5 u0 BiometricPrompt}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@b351215, mPriority=0, mIsAnimationCallback=false}
+11-16 02:11:06.019 I/keystore2(  177): system/security/keystore2/src/watchdog.rs:319 - Watchdog thread idle -> terminating. Have a great day.
+11-16 02:11:06.136 D/EGL_emulation(  761): app_time_stats: avg=56.75ms min=5.43ms max=129.34ms count=16
+11-16 02:11:06.294 I/ImeTracker(  761): com.android.systemui:f917d2d4: onRequestHide at ORIGIN_CLIENT_HIDE_SOFT_INPUT reason HIDE_SOFT_INPUT_BY_INSETS_API
+11-16 02:11:06.295 I/PROTOAUTH( 5239): windows-changed foreground=com.android.systemui summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=1;id=75,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=true,focused=true,layer=0
+11-16 02:11:06.297 I/ImeTracker(  542): com.android.systemui:f917d2d4: onCancelled at PHASE_SERVER_SHOULD_HIDE
+11-16 02:11:06.298 I/ImeTracker(  761): com.android.systemui:b28b754a: onHidden
+11-16 02:11:06.418 D/EGL_emulation(  761): app_time_stats: avg=110.48ms min=32.53ms max=337.96ms count=9
+11-16 02:11:06.559 I/GoogleInputMethodService( 1421): GoogleInputMethodService.onKeyDown():2444 Received KEYCODE_BACK. isAllViewsInvisible=false
+11-16 02:11:06.560 D/AutofillManagerService(  542): onBackKeyPressed()
+11-16 02:11:06.562 D/BiometricService(  542): onSystemEvent: 1
+11-16 02:11:06.939 D/AuthContainerView(  761): pendingCallback: 1
+11-16 02:11:06.939 V/BiometricService/AuthSession(  542): Dismissed! Modality: 0, User: 0, IsCrypto: false, Action: 2, Client: 2, Reason: 3, Error: 10, Latency: 1794823866939
+11-16 02:11:06.944 D/AuthController(  761): onDialogDismissed: 3
+11-16 02:11:06.944 W/WindowOnBackDispatcher(  761): sendCancelIfRunning: isInProgress=falsecallback=android.view.ViewRootImpl$$ExternalSyntheticLambda17@6a1afa
+11-16 02:11:06.944 D/CoreBackPreview(  542): Window{10930c5 u0 BiometricPrompt}: Setting back callback null
+11-16 02:11:06.945 I/AuthDialogPanelInteractionDetector(  761): Disable dectector
+11-16 02:11:06.948 I/PROTOAUTH( 5239): q2-auth-error code=10(ERROR_USER_CANCELED) msg=Authentication canceled atNanos=414571221821
+11-16 02:11:07.004 W/InputManager-JNI(  542): Input channel object '10930c5 BiometricPrompt (client)' was disposed without first being removed with the input manager!
+11-16 02:11:07.014 V/WindowManager(  542): Unknown focus tokens, dropping reportFocusChanged
+11-16 02:11:07.032 I/ImeTracker(  542): dev.pocketagent.protoauth:964a1b94: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+11-16 02:11:07.032 I/ImeTracker(  542): dev.pocketagent.protoauth:964a1b94: onCancelled at PHASE_SERVER_SHOULD_HIDE
+11-16 02:11:07.045 I/GoogleInputMethodService( 1421): GoogleInputMethodService.onFinishInput():3227 
+11-16 02:11:07.046 I/GoogleInputMethodService( 1421): GoogleInputMethodService.updateDeviceLockedStatus():2087 repeatCheckTimes = 0, unlocked = true
+11-16 02:11:07.046 I/GoogleInputMethodService( 1421): GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=dev.pocketagent.protoauth fieldId=0 fieldName=null extras=null}, false)
+11-16 02:11:07.046 I/GoogleInputMethodService( 1421): GoogleInputMethodService.shouldHideHeaderOnInitialState():4008 ShouldHideHeaderOnInitialState = false
+11-16 02:11:07.048 I/GoogleInputMethodService( 1421): GoogleInputMethodService.updateDeviceLockedStatus():2087 repeatCheckTimes = 2, unlocked = true
+11-16 02:11:07.049 I/HardKeyTracker( 1421): HardKeyTracker.registerKeySequence():62 Register key sequence hox{callback=eac@39a60c0, lastModifier=0, keyCodes=[57, 57], actions=[1, 0]}
+11-16 02:11:07.049 I/HardKeyTracker( 1421): HardKeyTracker.registerKeySequence():62 Register key sequence hox{callback=eac@ff78f9f, lastModifier=0, keyCodes=[58, 58], actions=[1, 0]}
+11-16 02:11:07.146 I/PROTOAUTH( 5239): windows-changed foreground=dev.pocketagent.protoauth summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=2;id=54,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=false,focused=false,layer=1;id=74,type=1(TYPE_APPLICATION),pkg=dev.pocketagent.protoauth,active=true,focused=true,layer=0
+11-16 02:11:07.146 D/EGL_emulation(  761): app_time_stats: avg=140.20ms min=1.39ms max=881.04ms count=7
+11-16 02:11:07.157 V/WindowManagerShell(  761): Transition requested: android.os.BinderProxy@f8b0ed TransitionRequestInfo { type = CLOSE, triggerTask = TaskInfo{userId=0 taskId=141 displayId=0 isRunning=false baseIntent=Intent { flg=0x10800000 cmp=dev.pocketagent.protoauth/.ApprovalActivity } baseActivity=null topActivity=null origActivity=null realActivity=ComponentInfo{dev.pocketagent.protoauth/dev.pocketagent.protoauth.ApprovalActivity} numActivities=0 lastActiveTime=410789 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.window.IWindowContainerToken$Stub$Proxy@419bb22} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 132 - 0, 0) topActivityInfo=null launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=true isVisible=true isVisibleRequested=true isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+11-16 02:11:07.160 I/PROTOAUTH( 5239): fg-event pkg=dev.pocketagent.protoauth cls=dev.pocketagent.protoauth.ApprovalActivity foreground=dev.pocketagent.protoauth
+11-16 02:11:07.172 W/ProcessStats(  542): Tracking association SourceState{d8d82df com.google.android.settings.intelligence/10127 BTop #4657} whose proc state 2 is better than process ProcessState{99b12ef com.google.android.gms.persistent/10128 pkg=com.google.android.gms} proc state 4 (39 skipped)
+11-16 02:11:07.190 D/BtGatt.ScanManager(  951): uid 10128 isForeground true scanMode -1
+11-16 02:11:07.191 I/TopLevelSettings(  989): Set default menu key
+11-16 02:11:07.191 D/TopLevelHighlightMixin(  989): Menu key: top_level_network
+11-16 02:11:07.193 D/BatteryBroadcastRcvr(  989): updateBatteryStatus: action=android.intent.action.BATTERY_CHANGED
+11-16 02:11:07.193 D/BatteryBroadcastRcvr(  989): Battery changed: level: 100%| status: Charged| chargingStatus: 0| health: 2
+11-16 02:11:07.193 D/TopLvBatteryPrefControl(  989): onBatteryChanged: type=0
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10201 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10200 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10200 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10198 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10198 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10197 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10197 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10196 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10196 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10195 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10195 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10194 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10194 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10193 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10192 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10192 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10189 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10189 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10187 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10187 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10186 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10186 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10185 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10185 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10182 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10182 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10176 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10176 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10173 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10173 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10170 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10170 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10169 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10169 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10168 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10168 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10164 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10164 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10163 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10162 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10162 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10161 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10156 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10156 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10155 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10155 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10153 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10153 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10151 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10151 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10148 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10148 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10147 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10147 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10146 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10146 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10145 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10145 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10143 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10143 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10141 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10141 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10139 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10139 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10135 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10135 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10132 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10132 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10131 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10131 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10130 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10130 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10129 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10129 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10128 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10128 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10127 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10127 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10126 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10126 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10125 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10125 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10124 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10124 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10123 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10123 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10122 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10122 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10121 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10121 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10120 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10120 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10118 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10118 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10112 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10112 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10108 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10108 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10104 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10104 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10099 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10099 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10098 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10098 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10093 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10093 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10092 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.198 D/DashboardFragment(  989): register observer: @ec32f75, uri: content://com.google.android.apps.wellbeing.api/digitalWellbeingSummary
+11-16 02:11:07.196 W/CpuPowerCalculator(  542): UID 10091 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 10091 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 10090 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 10088 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 10088 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 10086 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 10086 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 10084 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 10084 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 9999 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 9999 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 2000 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 2000 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1092 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1092 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1086 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1086 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1082 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1082 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1073 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1073 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1072 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1072 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1069 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1069 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1068 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1068 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1067 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1066 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1066 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1064 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1058 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1058 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1053 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1053 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1047 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1047 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1046 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1046 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.202 W/CpuPowerCalculator(  542): UID 1041 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1041 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1040 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1040 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1036 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1036 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1027 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1021 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1021 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1020 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1020 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1019 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1019 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1017 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1017 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1013 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1013 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1010 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1010 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1002 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1002 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1001 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1001 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1000 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 1000 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 0 CPU cluster # mismatch: Power Profile # 2 actual # 4
+11-16 02:11:07.203 W/CpuPowerCalculator(  542): UID 0 CPU freq # mismatch: Power Profile # 2 actual # 8
+11-16 02:11:07.213 I/BpBinder(  392): onLastStrongRef automatically unlinking death recipients: 
+11-16 02:11:07.230 D/BatteryInfo(  989): time for getStats: 0ms
+11-16 02:11:07.243 D/BatteryInfo(  989): time for regular BatteryInfo: 13ms
+11-16 02:11:07.243 D/BatteryInfo(  989): time for getBatteryInfo: 0ms
+11-16 02:11:07.250 W/ElapsedTimeUtils(  989): getElapsedTime: sSuwFinishedTimeStamp is null
+11-16 02:11:07.254 W/ElapsedTimeUtils(  989): getElapsedTime: sSuwFinishedTimeStamp is null
+11-16 02:11:07.255 W/ElapsedTimeUtils(  989): getElapsedTime: sSuwFinishedTimeStamp is null
+11-16 02:11:07.257 D/TopLvBatteryPrefControl(  989): getDashboardLabel: null batteryStatusUpdate=true
+11-16 02:11:07.291 W/TileUtils(  989): Found com.google.android.gms.auth.proximity.multidevice.SettingsMaterialNextActivity for intent Intent { act=com.android.settings.action.IA_SETTINGS } missing metadata 
+11-16 02:11:07.371 W/LatinCommonCountersMetricsProcessor( 1421): LatinCommonCountersMetricsProcessor$DelightProblemReporter.run():741 Missing LM for 'en'
+11-16 02:11:07.385 E/OpenGLRenderer(  989): Unable to match the desired swap behavior.
+11-16 02:11:07.401 D/ContextualSuggestFrag(  989): Start loading suggestions
+11-16 02:11:07.402 D/ContextualSuggestFrag(  989): Start loading suggestions
+11-16 02:11:07.403 W/MetricsFeatureProvider( 1750): Invalid suggestion ids!!! ids is null or empty. Please check. 
+11-16 02:11:07.403 W/MetricsFeatureProvider( 1750): Invalid suggestion ids!!! ids is null or empty. Please check. 
+11-16 02:11:07.403 D/ContextualSuggestFrag(  989): Loaded suggests: 0
+11-16 02:11:07.427 D/ContextualSuggestFrag(  989): Loaded suggests: 0
+11-16 02:11:07.428 D/BatteryBroadcastRcvr(  989): updateBatteryStatus: action=android.intent.action.BATTERY_CHANGED
+11-16 02:11:07.428 D/BatteryBroadcastRcvr(  989): Battery changed: level: 100%| status: Charged| chargingStatus: 0| health: 2
+11-16 02:11:07.453 D/TopLvBatteryPrefControl(  989): getBatteryInfo: com.android.settings.fuelgauge.BatteryInfo@7785e5a
+11-16 02:11:07.454 D/TopLvBatteryPrefControl(  989): getDashboardLabel: null batteryStatusUpdate=true
+11-16 02:11:07.465 V/WindowManager(  542): Sent Transition #36 createdAt=11-16 02:11:07.153 via request=TransitionRequestInfo { type = CLOSE, triggerTask = TaskInfo{userId=0 taskId=141 displayId=0 isRunning=false baseIntent=Intent { flg=0x10800000 cmp=dev.pocketagent.protoauth/.ApprovalActivity } baseActivity=null topActivity=null origActivity=null realActivity=ComponentInfo{dev.pocketagent.protoauth/dev.pocketagent.protoauth.ApprovalActivity} numActivities=0 lastActiveTime=410789 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{6747e5e Task{e4d9edc #141 type=standard A=10192:dev.pocketagent.protoauth.approval}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 132 - 0, 0) topActivityInfo=null launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=true isVisible=true isVisibleRequested=true isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+11-16 02:11:07.465 V/WindowManager(  542):     startWCT=WindowContainerTransaction { changes = {} hops = [] errorCallbackToken=null taskFragmentOrganizer=null }
+11-16 02:11:07.465 V/WindowManager(  542):     info={id=36 t=CLOSE f=0x0 trk=0 r=[0@Point(0, 0)] c=[{WCT{RemoteToken{45bc358 Task{ba1e07d #132 type=standard A=1000:com.android.settings.root}}} m=TO_FRONT f=NONE leash=Surface(name=Task=132)/@0xfcc66ca sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0},{WCT{RemoteToken{6747e5e Task{e4d9edc #141 type=standard A=10192:dev.pocketagent.protoauth.approval}}} m=CLOSE f=NONE leash=Surface(name=Task=141)/@0xa256ce0 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0}]}
+11-16 02:11:07.467 D/BatteryInfo(  989): time for callback: 14ms
+11-16 02:11:07.469 V/WindowManagerShell(  761): onTransitionReady android.os.BinderProxy@f8b0ed: {id=36 t=CLOSE f=0x0 trk=0 r=[0@Point(0, 0)] c=[{WCT{android.window.IWindowContainerToken$Stub$Proxy@1ac4de8} m=TO_FRONT f=NONE leash=Surface(name=Task=132)/@0xf0e2c85 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0},{WCT{android.window.IWindowContainerToken$Stub$Proxy@f8a0c01} m=CLOSE f=NONE leash=Surface(name=Task=141)/@0xe77aada sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0}]}
+11-16 02:11:07.472 V/WindowManagerShell(  761): Playing animation for (#36)android.os.BinderProxy@f8b0ed@0
+11-16 02:11:07.472 V/WindowManagerShell(  761):  try handler com.android.wm.shell.transition.DefaultMixedHandler@3bf3428
+11-16 02:11:07.472 V/WindowManagerShell(  761):  try handler com.android.wm.shell.keyguard.KeyguardTransitionHandler@93d9541
+11-16 02:11:07.472 V/WindowManagerShell(  761):  try handler com.android.wm.shell.activityembedding.ActivityEmbeddingController@3f88ae6
+11-16 02:11:07.472 V/WindowManagerShell(  761):  try handler com.android.wm.shell.recents.RecentsTransitionHandler@f096827
+11-16 02:11:07.472 V/ShellRecents(  761): RecentsTransitionHandler.startAnimation: no controller found
+11-16 02:11:07.472 V/WindowManagerShell(  761):  try handler com.android.wm.shell.pip.PipTransition@9e76ad4
+11-16 02:11:07.472 V/WindowManagerShell(  761):  try handler com.android.wm.shell.splitscreen.StageCoordinator@e0d447d
+11-16 02:11:07.473 V/WindowManagerShell(  761):  try handler com.android.wm.shell.transition.RemoteTransitionHandler@c326f72
+11-16 02:11:07.473 V/WindowManagerShell(  761): Transition doesn't have explicit remote, search filters for match for {id=36 t=CLOSE f=0x0 trk=0 r=[0@Point(0, 0)] c=[{WCT{android.window.IWindowContainerToken$Stub$Proxy@1ac4de8} m=TO_FRONT f=NONE leash=Surface(name=Task=132)/@0xf0e2c85 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0},{WCT{android.window.IWindowContainerToken$Stub$Proxy@f8a0c01} m=CLOSE f=NONE leash=Surface(name=Task=141)/@0xe77aada sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0}]}
+11-16 02:11:07.473 V/WindowManagerShell(  761):  Checking filter Pair{{types=[] flags=0x0] notFlags=0x0 checks=[{atype=dream independent=true modes=[OPEN,TO_FRONT] flags=NONE mustBeTask=false order=ANY topActivity=null},{atype=home independent=true modes=[CLOSE,TO_BACK] flags=NONE mustBeTask=false order=ANY topActivity=null}]} RemoteTransition { remoteTransition = android.window.IRemoteTransition$Stub$Proxy@94c8e3f, appThread = android.app.IApplicationThread$Stub$Proxy@ca9f30c, debugName = LauncherToDream }}
+11-16 02:11:07.473 V/WindowManagerShell(  761):  Checking filter Pair{{types=[] flags=0x0] notFlags=0x100 checks=[{atype=home independent=true modes=[OPEN,TO_FRONT] flags=NONE mustBeTask=false order=TOP topActivity=ComponentInfo{com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}},{atype=standard independent=true modes=[CLOSE,TO_BACK] flags=NONE mustBeTask=false order=ANY topActivity=null}]} RemoteTransition { remoteTransition = android.window.IRemoteTransition$Stub$Proxy@75dfe6a, appThread = android.app.IApplicationThread$Stub$Proxy@685cf5b, debugName = QuickstepLaunchHome }}
+11-16 02:11:07.473 V/WindowManagerShell(  761):  Delegate animation for #36 to null
+11-16 02:11:07.473 V/WindowManagerShell(  761):  try handler com.android.wm.shell.transition.DefaultTransitionHandler@1b9351f
+11-16 02:11:07.473 V/WindowManagerShell(  761): start default transition animation, info = {id=36 t=CLOSE f=0x0 trk=0 r=[0@Point(0, 0)] c=[{WCT{android.window.IWindowContainerToken$Stub$Proxy@1ac4de8} m=TO_FRONT f=NONE leash=Surface(name=Task=132)/@0xf0e2c85 sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0},{WCT{android.window.IWindowContainerToken$Stub$Proxy@f8a0c01} m=CLOSE f=NONE leash=Surface(name=Task=141)/@0xe77aada sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0}]}
+11-16 02:11:07.474 V/WindowManagerShell(  761): loadAnimation: anim=android.view.animation.AnimationSet@1a09ea animAttr=0xb type=CLOSE isEntrance=false
+11-16 02:11:07.481 V/WindowManagerShell(  761): loadAnimation: anim=android.view.animation.AnimationSet@294eb78 animAttr=0xa type=CLOSE isEntrance=true
+11-16 02:11:07.483 V/WindowManagerShell(  761):  animated by com.android.wm.shell.transition.DefaultTransitionHandler@1b9351f
+11-16 02:11:07.499 D/ActivityEmbeddingUtils(  989): isEmbeddingActivityEnabled = true
+11-16 02:11:07.499 D/ActivityEmbeddingUtils(  989): isEmbeddingActivityEnabled = true
+11-16 02:11:07.499 D/ActivityEmbeddingUtils(  989): isEmbeddingActivityEnabled = true
+11-16 02:11:07.503 D/ActivityEmbeddingUtils(  989): isEmbeddingActivityEnabled = true
+11-16 02:11:07.503 D/ActivityEmbeddingUtils(  989): isEmbeddingActivityEnabled = true
+11-16 02:11:07.503 D/ActivityEmbeddingUtils(  989): isEmbeddingActivityEnabled = true
+11-16 02:11:07.509 D/ActivityEmbeddingUtils(  989): isEmbeddingActivityEnabled = true
+11-16 02:11:07.509 D/ActivityEmbeddingUtils(  989): isEmbeddingActivityEnabled = true
+11-16 02:11:07.509 D/ActivityEmbeddingUtils(  989): isEmbeddingActivityEnabled = true
+11-16 02:11:07.509 D/ActivityEmbeddingUtils(  989): isEmbeddingActivityEnabled = true
+11-16 02:11:07.509 D/ActivityEmbeddingUtils(  989): isEmbeddingActivityEnabled = true
+11-16 02:11:07.509 D/ActivityEmbeddingUtils(  989): isEmbeddingActivityEnabled = true
+11-16 02:11:07.509 D/TopLevelSettings(  989): Start waiting observers
+11-16 02:11:07.528 D/EGL_emulation(  761): app_time_stats: avg=666.02ms min=31.56ms max=3787.60ms count=6
+11-16 02:11:07.560 D/TopLevelSettings(  989): Stop waiting observers
+11-16 02:11:07.566 D/ContextualSuggestFrag(  989): Remove suggestion
+11-16 02:11:07.566 D/ContextualSuggestFrag(  989): Total loading time: 171 ms
+11-16 02:11:07.566 W/ElapsedTimeUtils(  989): getElapsedTime: sSuwFinishedTimeStamp is null
+11-16 02:11:07.567 D/ContextualSuggestFrag(  989): Remove suggestion
+11-16 02:11:07.567 D/ContextualSuggestFrag(  989): Total loading time: 172 ms
+11-16 02:11:07.567 W/ElapsedTimeUtils(  989): getElapsedTime: sSuwFinishedTimeStamp is null
+11-16 02:11:07.591 I/ImeTracker(  542): com.android.settings:7c1436c5: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+11-16 02:11:07.592 I/ImeTracker(  542): com.android.settings:7c1436c5: onCancelled at PHASE_SERVER_SHOULD_HIDE
+11-16 02:11:07.611 I/GoogleInputMethodService( 1421): GoogleInputMethodService.onFinishInput():3227 
+11-16 02:11:07.614 I/GoogleInputMethodService( 1421): GoogleInputMethodService.updateDeviceLockedStatus():2087 repeatCheckTimes = 0, unlocked = true
+11-16 02:11:07.614 I/GoogleInputMethodService( 1421): GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=com.android.settings fieldId=0 fieldName=null extras=null}, false)
+11-16 02:11:07.614 I/GoogleInputMethodService( 1421): GoogleInputMethodService.shouldHideHeaderOnInitialState():4008 ShouldHideHeaderOnInitialState = false
+11-16 02:11:07.614 I/GoogleInputMethodService( 1421): GoogleInputMethodService.updateDeviceLockedStatus():2087 repeatCheckTimes = 2, unlocked = true
+11-16 02:11:07.724 I/PROTOAUTH( 5239): windows-changed foreground=com.android.settings summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=2;id=54,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=false,focused=false,layer=1;id=46,type=1(TYPE_APPLICATION),pkg=com.android.settings,active=true,focused=true,layer=0
+11-16 02:11:07.737 I/PROTOAUTH( 5239): fg-event pkg=com.android.settings cls=com.android.settings.homepage.SettingsHomepageActivity foreground=com.android.settings
+11-16 02:11:07.778 I/PROTOAUTH( 5239): windows-changed foreground=com.android.settings summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=2;id=54,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=false,focused=false,layer=1;id=46,type=1(TYPE_APPLICATION),pkg=com.android.settings,active=true,focused=true,layer=0
+11-16 02:11:07.782 I/PROTOAUTH( 5239): fg-event pkg=com.android.settings cls=com.android.settings.homepage.SettingsHomepageActivity foreground=com.android.settings
+11-16 02:11:07.808 I/PROTOAUTH( 5239): windows-changed foreground=com.android.settings summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=2;id=54,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=false,focused=false,layer=1;id=46,type=1(TYPE_APPLICATION),pkg=com.android.settings,active=true,focused=true,layer=0
+11-16 02:11:07.825 I/PROTOAUTH( 5239): windows-changed foreground=com.android.settings summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=2;id=54,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=false,focused=false,layer=1;id=46,type=1(TYPE_APPLICATION),pkg=com.android.settings,active=true,focused=true,layer=0
+11-16 02:11:07.843 I/PROTOAUTH( 5239): windows-changed foreground=com.android.settings summary=id=61,type=4(TYPE_ACCESSIBILITY_OVERLAY),pkg=dev.pocketagent.protoauth,active=false,focused=false,layer=2;id=54,type=3(TYPE_SYSTEM),pkg=com.android.systemui,active=false,focused=false,layer=1;id=46,type=1(TYPE_APPLICATION),pkg=com.android.settings,active=true,focused=true,layer=0
+11-16 02:11:08.005 V/WindowManagerShell(  761): Transition animation finished (aborted=false), notifying core (#36)android.os.BinderProxy@f8b0ed@0
+11-16 02:11:08.006 V/WindowManager(  542): Finish Transition #36: created at 11-16 02:11:07.153 collect-started=0.018ms request-sent=0.071ms started=5.107ms ready=13.401ms sent=301.625ms finished=852.831ms
+11-16 02:11:08.043 V/WindowManagerShell(  761): Track 0 became idle
+11-16 02:11:08.043 V/WindowManagerShell(  761): All active transition animations finished
+11-16 02:11:08.043 W/Looper  (  761): Slow dispatch took 38ms wmshell.main h=android.os.Handler c=com.android.wm.shell.transition.DefaultTransitionHandler$$ExternalSyntheticLambda0@9508999 m=0
+11-16 02:11:08.093 I/PROTOAUTH( 5239): activity-destroy mode=service stage=auth isFinishing=true
+11-16 02:11:08.094 W/WindowOnBackDispatcher( 5239): sendCancelIfRunning: isInProgress=falsecallback=android.view.ViewRootImpl$$ExternalSyntheticLambda17@183609d
+11-16 02:11:08.095 D/CoreBackPreview(  542): Window{c72a29d u0 dev.pocketagent.protoauth/dev.pocketagent.protoauth.ApprovalActivity}: Setting back callback null
+11-16 02:11:08.100 W/InputManager-JNI(  542): Input channel object 'c72a29d dev.pocketagent.protoauth/dev.pocketagent.protoauth.ApprovalActivity (client)' was disposed without first being removed with the input manager!
+--------- beginning of kernel
+11-16 02:11:08.144 I/logd    (  163): logdr: UID=2000 GID=2000 PID=5537 n tail=0 logMask=99 pid=0 start=0ns deadline=0ns

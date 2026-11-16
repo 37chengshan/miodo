@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Debug builds only: lets adb mutate the screen while an approval is in flight. -->
+        <receiver
+            android:name=".TestHooks"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="dev.pocketagent.m0target.CLEAR" />
+                <action android:name="dev.pocketagent.m0target.SET_TITLE" />
+                <action android:name="dev.pocketagent.m0target.SET_INPUT" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>
