@@ -5,7 +5,7 @@
 |---|---|---|---|---|
 | W1 omp | ctx_6e72e6aa286b | term_0532bd82-e174-4c6c-acc9-c0e2160afda7 | OkHttp 客户端 / APK 体积 | 空闲（T10-read 完成） |
 | W2 omp | ctx_9d80fc67e7ce | term_b5b50386-3375-45fc-8b08-421db48e957f | SDK 客户端 / 共享 runner | 在跑 T10-merge（交叉合并两份规格） |
-| A omp | ctx_0726ecd4021c | term_37aabf47-1f81-4e69-82f6-fbb3091d1f2c | T5-A m0c-core + m0target（工作区 pocket-agent） | 在跑 T5-fix4（第 5 轮合同：先写会挂的测试再修） |
+| A omp | undefined | term_37aabf47-1f81-4e69-82f6-fbb3091d1f2c | T5-A m0c-core + m0target（工作区 pocket-agent） | T5-fix4 补充：E1 在全套里第一个跑就失败（偶发可用性问题） |
 | Codex | ctx_bf17553b004c | term_5c74e701-b9cd-4875-a7d7-610a9c946fa3 | 交叉审查（gpt-6.1-sol xhigh，工作区 pocket-agent） | 已和主控对齐第 5 轮合同；等 T5-fix4 完成后审第 5 轮（最后一轮） |
 Orca run：`run_b96916f5d8d4`
 
@@ -44,3 +44,4 @@ Orca run：`run_b96916f5d8d4`
 - 2026-11-16 23:15 tt 的视频 01–06 已处理 → art/mascot/v3（保持原始 24fps，不抽帧；待机、探头各 240 帧，其余各 96 帧）。抠像干净。问题：02 探头、05 拿手机、06 用手机镜头太近，纸箱被裁掉，眼睛偏蓝 → 等 tt 用 kit v2 重新生成（~/Downloads/mascot-video-kit-v2.zip，加了构图约束和 30fps）。tt 去上课了，Mac 可能没电，循环继续推进。
 - 2026-11-16 23:35 角色 v4 汇总（art/mascot/v4 + manifest.json，24fps 原始帧）：idle/wave/thinking 用 v3；peek 用 redo；phone_pickup、phone_use、working 用 reroll（redo 那版纸箱被裁掉了）；sleep 用新视频。还缺：08 phone_show、09 waiting、10 success、11 fail、12 tap。wave/thinking 比 idle 小约 10%，Compose 里按每个状态单独缩放来修正。
 - 2026-11-16 23:55 T10 原型第 1 版：worktree /Users/cc/code/pocket-agent-t10，分支 t10/ui-proto（8c5087b t10: appui prototype - home/chat/task card/approval card/composer, mascot player (native fps, streamed decode), rose/sage/cream tokens, zh+en）。模块 :appui（假数据，不接引擎）。已有：首页（猫猫 + 问候 + 快捷词条）→ 会话（头部猫猫兼任务状态灯）、消息整块到达、任务卡（步骤呼吸点、完成后折叠）、发送前核对卡（从输入框上沿升起）、发送/停止共用一个按钮。token：玫瑰粉强调 + 鼠尾草绿成功 + 奶油底，亮/暗两套，对比度 ≥4.5。模拟器截图：亮色 6 个状态 + 暗色 3 个，没有崩溃。角色帧按原始 24fps 边解码边播放，素材 21MB（M1 再压缩）。下一步：EN 示例数据、2 倍字号/伪语言压测、MO1 过渡细节、ApprovalActivity 入口、设置/引导页。App 名「小口袋/Pocket」只是占位。
+- 2026-11-17 00:08 T5-fix4 主控核对：core 90/90（K01–K12 都有对应测试）；E2E 全套两次：第 1 次 E1/E9/E13 挂，第 2 次只挂 E1（都是失败即关闭，sent=0 → unknown）；E1 单独跑 3/3 通过。C3 里 snapshot 那一项 0/180（被截断，A 如实标了）。已退回 A 查根因，验收标准：连续 3 次全绿 + 冷启动一次。之后再发 Codex 第 5 轮。
