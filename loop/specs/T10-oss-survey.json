@@ -1,0 +1,320 @@
+{
+  "components": [
+    {
+      "need": "Compose chat message list (reverse list, jump-to-latest pill, keep position while new items arrive)",
+      "candidates": [
+        {
+          "repo": "https://github.com/android/compose-samples",
+          "stars": 23564,
+          "lastCommit": "2026-11-16",
+          "license": "Apache-2.0",
+          "use": "direct",
+          "why": "Official Jetchat sample. JumpToBottom.kt is an ExtendedFloatingActionButton pill (animated with updateTransition) for jump-to-latest; copy it with the Apache header kept. Only its imports were read, not the scroll logic, so read it before copying."
+        },
+        {
+          "repo": "https://github.com/shubham0204/SmolChat-Android",
+          "stars": 912,
+          "lastCommit": "2026-11-15",
+          "license": "Apache-2.0",
+          "use": "reference",
+          "why": "ChatMessageList.kt (183 lines): LazyColumn(reverseLayout = true), index 0 is the newest item. Caveat: on every messages.size change it calls animateScrollToItem(0) with no at-bottom check, so it does NOT keep position while the user reads history. Only the streaming-partial effect checks firstVisibleItemIndex <= 1. Keep-position logic has to be added on top."
+        },
+        {
+          "repo": "https://github.com/GetStream/stream-chat-android",
+          "stars": 1666,
+          "lastCommit": "2026-11-13",
+          "license": "Proprietary (Stream source code license agreement)",
+          "use": "reject",
+          "why": "LICENSE is a proprietary EULA ('PROPRIETARY PRODUCT'), so no code reuse. Its docs (search snippet) show a reverseLayout message list with a scroll-to-end handler; read them for behaviour ideas only."
+        }
+      ]
+    },
+    {
+      "need": "Compose markdown renderer for streamed/blocked LLM output (M3)",
+      "candidates": [
+        {
+          "repo": "https://github.com/mikepenz/multiplatform-markdown-renderer",
+          "stars": 1139,
+          "lastCommit": "2026-11-15",
+          "license": "Apache-2.0",
+          "use": "direct",
+          "why": "Recommended. Compose renderer with an M3 module (multiplatform-markdown-renderer-m3-android). Maven sizes (aar/jar, before R8): renderer-android 0.46.0 = 419 KiB, m3 = 23 KiB, JetBrains markdown parser 0.7.18 jar = 94 KiB, about 0.54 MiB if the parser is pulled in (not checked in its POM). For streamed text, assume the whole string is re-parsed per update: throttle or buffer updates and measure in M3."
+        },
+        {
+          "repo": "https://github.com/halilozercan/compose-richtext",
+          "stars": 991,
+          "lastCommit": "2026-06-07",
+          "license": "Apache-2.0",
+          "use": "direct",
+          "why": "Fallback, and proven in production: google-ai-edge/gallery MarkdownText.kt uses richtext-commonmark for on-device LLM chat (read in source). Maven sizes: richtext-ui-android 219 KiB, commonmark-java 0.32 jar 217 KiB, richtext-commonmark-android 16 KiB, richtext-ui-material3 11 KiB, about 0.46 MiB. Latest release is 1.0.0-alpha05 (alpha). Table support not checked."
+        },
+        {
+          "repo": "https://github.com/google-ai-edge/gallery",
+          "stars": 25311,
+          "lastCommit": "2026-11-16",
+          "license": "Apache-2.0",
+          "use": "reference",
+          "why": "BufferedFadingMarkdownText.kt (129 lines): draws new streamed text on a hidden overlay, fades it in (FADE_INTERVAL_MS = 120), then swaps the base text. This is the streamed-output pattern to copy; Apache-2.0, so copying with its header is allowed. Its MarkdownText.kt uses compose-richtext."
+        },
+        {
+          "repo": "https://github.com/jeziellago/compose-markdown",
+          "stars": 876,
+          "lastCommit": "2026-10-08",
+          "license": "MIT",
+          "use": "reject",
+          "why": "README: wraps a TextView-based renderer in Compose, so it is a View inside Compose, not a native Compose renderer. Not found on Maven Central under com.jeziellago or io.github.jeziellago (JitPack only, as far as checked)."
+        },
+        {
+          "repo": "https://github.com/noties/Markwon",
+          "stars": 3421,
+          "lastCommit": "2021-03-15",
+          "license": "Apache-2.0",
+          "use": "reject",
+          "why": "View-based (TextView, 'no WebView' per its description). Last commit 2021-03-15 (repo pushed 2024-04): stale. Core 4.6.2 aar = 130 KiB."
+        },
+        {
+          "repo": "https://github.com/JetBrains/markdown",
+          "stars": 970,
+          "lastCommit": "2026-11-16",
+          "license": "Apache-2.0",
+          "use": "reference",
+          "why": "Markdown parser only, no Compose UI. Comes in with mikepenz (0.7.18 jar = 94 KiB). Use directly only if we write our own renderer."
+        }
+      ]
+    },
+    {
+      "need": "Compose chat input bar: multi-line growth with one morphing primary button (send/stop)",
+      "candidates": [
+        {
+          "repo": "https://github.com/google-ai-edge/gallery",
+          "stars": 25311,
+          "lastCommit": "2026-11-16",
+          "license": "Apache-2.0",
+          "use": "reference",
+          "why": "Closest match. SendButton.kt (66 lines) is the primary button. MessageInputText.kt (1691 lines) swaps Send and Stop on inProgress && showStopButtonWhenInProgress (Stop icon at ~L1013-1023). Text field uses minLines = 1, maxLines = 3 (~L589-590). Too tied to ASR and attachments to copy whole: copy the pattern and rebuild the input."
+        },
+        {
+          "repo": "https://github.com/android/compose-samples",
+          "stars": 23564,
+          "lastCommit": "2026-11-16",
+          "license": "Apache-2.0",
+          "use": "direct",
+          "why": "Base for the multi-line input. Jetchat UserInput.kt (1138 lines): input row with AnimatedVisibility; send enabled when the text is not blank or a video is attached. No stop state, so the morph is ours to add. Keep the Apache header on copied code."
+        },
+        {
+          "repo": "https://github.com/shubham0204/SmolChat-Android",
+          "stars": 912,
+          "lastCommit": "2026-11-15",
+          "license": "Apache-2.0",
+          "use": "reference",
+          "why": "ChatMessageInput.kt (162 lines) has a Stop button (StopGeneration, ~L132) and a Send button (SendUserQuery, ~L147) with AnimatedVisibility. Simplest reference for the two-state button logic."
+        },
+        {
+          "repo": "https://github.com/GetStream/stream-chat-android-ai",
+          "stars": 25,
+          "lastCommit": "2026-10-21",
+          "license": "Proprietary (Stream source code license agreement)",
+          "use": "reject",
+          "why": "Its README matches the brief (ChatComposer with send and stop, StreamingText, markdown), but its LICENSE is the same proprietary EULA as the SDK. No code reuse."
+        }
+      ]
+    },
+    {
+      "need": "Compose haptics helpers (semantic haptics, Android 11+ HapticFeedbackConstants mapping)",
+      "candidates": [
+        {
+          "repo": "https://github.com/androidx/androidx",
+          "stars": 6136,
+          "lastCommit": "2026-11-16",
+          "license": "Apache-2.0",
+          "use": "direct",
+          "why": "Compose's built-in LocalHapticFeedback with HapticFeedbackType (added 1.0.0). The reference page lists 13 semantic types: Confirm, ContextClick, GestureEnd, GestureThresholdActivate, KeyboardTap, LongPress, Reject, SegmentFrequentTick, SegmentTick, TextHandleMove, ToggleOff, ToggleOn, VirtualKey (several added in 1.8.0). Use as the base and add a thin wrapper only for gaps. Not verified: how it falls back below API 30 (read the ui source before relying on it)."
+        },
+        {
+          "repo": "https://developer.android.com/reference/android/view/HapticFeedbackConstants",
+          "stars": null,
+          "lastCommit": "n/a",
+          "license": "n/a (documentation)",
+          "use": "reference",
+          "why": "Authoritative API levels, read from the reference page. API 30: CONFIRM, REJECT, GESTURE_START, GESTURE_END. API 27: KEYBOARD_PRESS, KEYBOARD_RELEASE, TEXT_HANDLE_MOVE, VIRTUAL_KEY_RELEASE. API 34: SEGMENT_TICK, SEGMENT_FREQUENT_TICK, TOGGLE_ON, TOGGLE_OFF, DRAG_START, GESTURE_THRESHOLD_ACTIVATE/DEACTIVATE, NO_HAPTICS. Older: CONTEXT_CLICK 23, CLOCK_TICK 21, KEYBOARD_TAP 8, VIRTUAL_KEY 5, LONG_PRESS 3. FLAG_IGNORE_GLOBAL_SETTING deprecated in 33. So on API 30-33 the segment, toggle and drag moments need a fallback (e.g. CLOCK_TICK or KEYBOARD_TAP)."
+        },
+        {
+          "repo": "https://github.com/BenItBuhner/cursor-for-android",
+          "stars": 5,
+          "lastCommit": "2026-10-24",
+          "license": "MIT",
+          "use": "reference",
+          "why": "Merged PR #345 adds a shared Haptics helper: Haptic.constant(sdk) picks the API 34 or 30 constant per moment and falls back; rememberHaptics() wraps View.performHapticFeedback and honours the system haptic setting. Known from a search snippet and the PR title/state, not read in source. MIT allows copying with attribution, but the helper is small enough to write ourselves."
+        },
+        {
+          "repo": "https://github.com/xfqwdsj/multihaptic",
+          "stars": 26,
+          "lastCommit": "2026-11-16",
+          "license": "MIT",
+          "use": "reference",
+          "why": "Kotlin Multiplatform: core, compose (Compose haptics), android-dsl (vibration-effect DSL) and Apple Core Haptics per its README. It targets vibration patterns, not HapticFeedbackConstants, and this app is Android-only, so it is more than we need. Maven: top.ltfan.multihaptic."
+        },
+        {
+          "repo": "https://github.com/nohli/haptic_feedback",
+          "stars": 29,
+          "lastCommit": "2026-11-16",
+          "license": "BSD-3-Clause",
+          "use": "reject",
+          "why": "Flutter/Dart plugin (wrong stack). Its README emulates iOS haptic patterns on Android: idea reference only."
+        }
+      ]
+    },
+    {
+      "need": "Compose onboarding/permission-check stepper (detect, open settings, re-check on resume)",
+      "candidates": [
+        {
+          "repo": "https://github.com/halilozel1903/PermissionFlow",
+          "stars": 0,
+          "lastCommit": "2026-10-06",
+          "license": "MIT",
+          "use": "reference",
+          "why": "Best match for detect, open settings, re-check. States the Android gap: shouldShowRequestPermissionRationale is false both before the first request and after 'Don't ask again', so it detects permanently-denied. Also a Settings redirect, rationale sheet and Flow status; calls itself a maintained Accompanist successor. 0 stars: read the source before any dependency; copy the detection idea."
+        },
+        {
+          "repo": "https://github.com/meticha/permissions-compose",
+          "stars": 149,
+          "lastCommit": "2026-02-20",
+          "license": "Apache-2.0",
+          "use": "reference",
+          "why": "Lifecycle-aware: re-runs the flow when the user returns from app settings (README). Custom rationale and settings dialogs, manifest check, minSdk 21. Maven: com.meticha:permissions_compose. Reference for the ON_RESUME re-check."
+        },
+        {
+          "repo": "https://github.com/google/accompanist",
+          "stars": 7852,
+          "lastCommit": "2025-08-18",
+          "license": "Apache-2.0",
+          "use": "reference",
+          "why": "accompanist-permissions is still listed in the README and not marked deprecated (the deprecated modules are navigation and systemuicontroller). Last commit 2025-08-18, so about a year old. Lowest-risk stock permission state, but its resume re-check is not verified."
+        },
+        {
+          "repo": "https://github.com/android/nowinandroid",
+          "stars": 22090,
+          "lastCommit": "2026-10-20",
+          "license": "Apache-2.0",
+          "use": "reject",
+          "why": "No permission stepper found. Onboarding code is in feature/foryou (OnboardingUiState.kt, not read); the only notification-permission code is a test rule."
+        },
+        {
+          "repo": "https://github.com/B-L-Studios/OnBoarding-compose",
+          "stars": 5,
+          "lastCommit": "2023-09-17",
+          "license": "Apache-2.0",
+          "use": "reject",
+          "why": "Onboarding-screen library per its description, not a permission tool. Stale (last commit 2023-09)."
+        }
+      ]
+    },
+    {
+      "need": "Compose plan steps / timeline / checklist animation components",
+      "candidates": [
+        {
+          "repo": "https://github.com/binayshaw7777/KotStep",
+          "stars": 325,
+          "lastCommit": "2026-09-17",
+          "license": "Apache-2.0",
+          "use": "reference",
+          "why": "Best fit for plan steps: Compose Multiplatform stepper with vertical timelines, checkmarks for done steps, and animated connector progress via a fractional Float (1.5f = halfway between steps 1 and 2) per README. Check its state model (pending, active, done, error) and whether it works as an Android-only dependency. Direct candidate if a short spike fits."
+        },
+        {
+          "repo": "https://github.com/halilozel1903/compose-timeline",
+          "stars": 0,
+          "lastCommit": "2026-10-19",
+          "license": "MIT",
+          "use": "reference",
+          "why": "Lazy vertical and horizontal timelines; step states Done, Active, Upcoming, Error (README); minSdk 24. 0 stars and new: read the source before use."
+        },
+        {
+          "repo": "https://github.com/Ali0092/StepMotion-Lib",
+          "stars": 11,
+          "lastCommit": "2026-06-06",
+          "license": "MIT",
+          "use": "reference",
+          "why": "Animated stepper: state changes animate colour, scale, checkmark and connector fill (README). Small; JitPack only. A motion reference for the checklist tick."
+        },
+        {
+          "repo": "https://github.com/skydoves/compose-animations",
+          "stars": 308,
+          "lastCommit": "2026-05-25",
+          "license": "Apache-2.0",
+          "use": "reference",
+          "why": "Collection of Compose animation examples, not a component. Use for spring and tween choices and checkmark-style motion."
+        },
+        {
+          "repo": "https://github.com/mejdi14/Blob-Stepper",
+          "stars": 2,
+          "lastCommit": "2024-03-29",
+          "license": "none (no license detected)",
+          "use": "reject",
+          "why": "No license, so reference only; also stale (2024-03)."
+        },
+        {
+          "repo": "https://github.com/MakeItEasyDev/Jetpack-Compose-TimeLine-View-Or-StepBar-Vertical",
+          "stars": 6,
+          "lastCommit": "2022-04-27",
+          "license": "Apache-2.0",
+          "use": "reject",
+          "why": "Vertical timeline sample, stale since 2022."
+        }
+      ]
+    },
+    {
+      "need": "Lottie-free lightweight animated character/orb in Compose (Canvas-based)",
+      "candidates": [
+        {
+          "repo": "https://github.com/Ali0092/Sketchy",
+          "stars": 43,
+          "lastCommit": "2026-11-10",
+          "license": "MIT",
+          "use": "reference",
+          "why": "Pure-Canvas animated illustrations for Compose with zero image assets (repo description). Closest to a Lottie-free Canvas character. Copy path or animation code with the MIT notice if needed; build the orb ourselves."
+        },
+        {
+          "repo": "https://github.com/zobaer53/Compose-Animations",
+          "stars": 0,
+          "lastCommit": "2026-10-18",
+          "license": "MIT",
+          "use": "reference",
+          "why": "Hand-drawn Canvas characters that stretch, morph and react, one module per demo (repo description). 0 stars: a sample to learn from, not a dependency."
+        },
+        {
+          "repo": "https://github.com/MadFlasheroo7/Compose-Animations",
+          "stars": 262,
+          "lastCommit": "2026-05-21",
+          "license": "Apache-2.0",
+          "use": "reference",
+          "why": "Showcase of Compose animations. Look at transition and spring patterns; no orb demo verified."
+        },
+        {
+          "repo": "https://github.com/PiotrPrus/ParticleEmitter",
+          "stars": 104,
+          "lastCommit": "2026-07-03",
+          "license": "none (no license detected)",
+          "use": "reject",
+          "why": "Canvas particle and glow effects. No license, so no code; idea reference only."
+        },
+        {
+          "repo": "https://github.com/rive-app/rive-android",
+          "stars": 549,
+          "lastCommit": "2026-11-16",
+          "license": "MIT",
+          "use": "reject",
+          "why": "Lottie-free, but it is a native runtime that plays authored .riv assets, not a lightweight Canvas orb. Off-brief."
+        },
+        {
+          "repo": "https://github.com/airbnb/lottie-android",
+          "stars": 35774,
+          "lastCommit": "2026-02-15",
+          "license": "Apache-2.0",
+          "use": "reject",
+          "why": "Lottie is excluded by the brief."
+        }
+      ]
+    }
+  ],
+  "recommendation": "Build on Apache-2.0 Google sources for patterns: Jetchat (jump-to-latest pill, input base) and google-ai-edge/gallery (streamed-markdown fade buffer, send/stop swap), with attribution. Markdown (M3): mikepenz/multiplatform-markdown-renderer first (about 0.54 MiB of Maven artifacts if the JetBrains parser is pulled in); compose-richtext (about 0.46 MiB, alpha, used by Gallery) as fallback. Haptics: Compose LocalHapticFeedback as the base, plus our own API-aware mapping from the official API levels (CONFIRM/REJECT need API 30; SEGMENT/TOGGLE/DRAG need API 34, so fall back). Permissions: write our own small state machine (ON_RESUME re-check, permanently-denied detection), using PermissionFlow and meticha as references. Steppers: KotStep as reference, or direct after a spike. Orb: our own Canvas, using Sketchy (MIT) as a pattern. Rejected: Stream (proprietary EULA), Lottie, Rive, View-based Markwon and compose-markdown, no-license ParticleEmitter and Blob-Stepper, Flutter haptics. Not listed: 0-star markdown forks (Shinglem/markdown-one, JackCaow/android-smooth-markdown, boswelja/compose-markdown, HighSpringSun/CMP-Markdown) and XNet-NGO/UniversalMarkdown (BSL 1.1, not OSS). Caveats: read-only survey, no builds or installs. Sizes are Maven aar/jar sizes before R8, not APK deltas. Not verified in source: cursor-for-android haptic code (from a search snippet), KotStep, PermissionFlow and compose-timeline APIs. Stars, dates and licenses are from the GitHub API as of 2026-11-16."
+}

@@ -25,3 +25,9 @@
 
 ## 原「待 tt 决定」
 - **视觉形象**：iOS 的首页、进入对话的过渡、状态卡的锚点、情绪反馈，都挂在一个会动的角色身上，这个角色我们不能用。拿什么替代，是品牌层面的决定，而且很难反悔。见给 tt 的选项单。
+
+## 开源调研（haiku，T10-oss-survey.json）→ 主控决定
+- 聊天列表和输入框：以 Jetchat（android/compose-samples，Apache-2.0）的 JumpToBottom、UserInput 为底子；「发送/停止」切换参考 google-ai-edge/gallery（Apache-2.0）。新消息到达时保持阅读位置的逻辑自己写。需要在 NOTICE 里写明 Apache-2.0 的来源。
+- Markdown（M3）：首选 mikepenz/multiplatform-markdown-renderer（Apache-2.0）。
+- 触感、权限状态机、步骤器、光球/角色动画：用 Compose 自带的能力自己写。CONFIRM/REJECT 要 API 30，SEGMENT/TOGGLE/DRAG 要 API 34，低版本做回退。
+- 拒绝：GetStream（专有 EULA）、Lottie/Rive（体积大；角色用序列帧或 Canvas 播放）。
