@@ -77,6 +77,9 @@ data class Mutations(
     val allowReinjectOnMissingAck: Boolean = false,
     val lenientReconcile: Boolean = false,
     val wallClockExpiry: Boolean = false,
+    val unknownSemanticsAsSafe: Boolean = false,
+    val validateBeforePreparation: Boolean = false,
+    val editorActionAnyRole: Boolean = false,
 )
 
 /**

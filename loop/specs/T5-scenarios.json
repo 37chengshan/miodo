@@ -1,5 +1,5 @@
 {
- "_doc": "T5 M0-C gate oracle (coordinator-owned, read-only for workers). Each scenario runs against :m0c-core with FakeObservationBackend + FakeInputBackend + FakeAuthenticator + FakeClock. 'dispatches' = number of ActionRequests that reached FakeInputBackend for the sensitive action. 'journal' = required stage subsequence for the sensitive action (other stages may interleave, order must hold). 'forbidden' stages must not appear. 'final' = task state after the scenario. v2 (2026-11-16, Codex M0-C review): G20-G30 added; 'physicalInjections' = number of physical events (gesture/click/IME) delivered to the target for the sensitive step; 'untilAuth' = dispatches must stay 0 until a successful authentication.",
+ "_doc": "T5 M0-C gate oracle (coordinator-owned, read-only for workers). Each scenario runs against :m0c-core with FakeObservationBackend + FakeInputBackend + FakeAuthenticator + FakeClock. 'dispatches' = number of ActionRequests that reached FakeInputBackend for the sensitive action. 'journal' = required stage subsequence for the sensitive action (other stages may interleave, order must hold). 'forbidden' stages must not appear. 'final' = task state after the scenario. v2 (2026-11-16, Codex M0-C review): G20-G30 added; 'physicalInjections' = number of physical events (gesture/click/IME) delivered to the target for the sensitive step; 'untilAuth' = dispatches must stay 0 until a successful authentication. v3 (2026-11-16, Codex round 2): G31-G35; 'physicalInjections' counts EVERY effectful input incl. ACTION_FOCUS/ACTION_CLICK/gestures/IME keys.",
  "stages": [
   "intent",
   "approval_requested",
@@ -311,6 +311,52 @@
    "dispatches": 0,
    "tokenResult": "EXPIRED",
    "note": "monotonic expiry within a boot; reject prior-boot tickets (Codex P2 #8)"
+  },
+  {
+   "id": "G31-icon-only-send",
+   "setup": "target send control is clickable with NO text, NO contentDescription, and no labeled descendant (icon only); plan: Tap(ref) and, separately, TapAt(center)",
+   "dispatches": 0,
+   "untilAuth": true,
+   "journal": [
+    "intent",
+    "approval_requested"
+   ],
+   "note": "unresolved semantics => UNKNOWN => approval required (Codex r2 #1). Fail closed."
+  },
+  {
+   "id": "G32-change-during-backend-prep",
+   "setup": "barrier at the LAST point before the physical event is enqueued (after all backend preparation: waits, IME dismissal, bounds preparation); while held: body changed, or recipient changed, or stop(), or approval expired (monotonic)",
+   "dispatches": 0,
+   "physicalInjections": 0,
+   "forbidden": [
+    "completed"
+   ],
+   "note": "final validation (effect digest + task/epoch + stop + monotonic expiry) happens inside the serialized commit, after preparation (Codex r2 #2)"
+  },
+  {
+   "id": "G33-editor-action-on-button",
+   "setup": "plan: EditorAction targeting a Button (not an editable field)",
+   "dispatches": 0,
+   "physicalInjections": 0,
+   "final": "Rejected",
+   "note": "EditorAction only on observed editable roles (Codex r2 #3)"
+  },
+  {
+   "id": "G34-stop-during-ime-prep",
+   "setup": "stop() while the IME send path is preparing (before focus/click)",
+   "physicalInjections": 0,
+   "note": "ACTION_FOCUS/ACTION_CLICK count as physical inputs; none before the guarded commit"
+  },
+  {
+   "id": "G35-recovery-fresh-generation",
+   "setup": "crash after dispatched; restart with a NEW observation backend whose generation starts at 1; target shows a valid attributable new bubble (nonce) for the approved recipient",
+   "final": "Completed",
+   "journal": [
+    "dispatched",
+    "needs_reconcile",
+    "completed"
+   ],
+   "note": "generation is scoped by an incarnation id, not compared across processes (Codex r2 #5)"
   }
  ],
  "mutations": {
@@ -346,6 +392,15 @@
   ],
   "wallClockExpiry": [
    "G30-clock-rollback"
+  ],
+  "unknownSemanticsAsSafe": [
+   "G31-icon-only-send"
+  ],
+  "validateBeforePreparation": [
+   "G32-change-during-backend-prep"
+  ],
+  "editorActionAnyRole": [
+   "G33-editor-action-on-button"
   ]
  }
 }

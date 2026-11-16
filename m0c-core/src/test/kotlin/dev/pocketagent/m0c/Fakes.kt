@@ -9,6 +9,8 @@ import dev.pocketagent.contracts.Authenticator
 import dev.pocketagent.contracts.Clock
 import dev.pocketagent.contracts.InputBackend
 import dev.pocketagent.contracts.InputPolicy
+import dev.pocketagent.contracts.InputPreparation
+import dev.pocketagent.contracts.InputPreparationResult
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationBackend
 
@@ -40,34 +42,61 @@ class FakeAuthenticator(
     }
 }
 
+data class FakePreparation(
+    val request: ActionRequest,
+    val sensitive: Boolean,
+) : InputPreparation {
+    override val description: String = "fake:${request.actionId}"
+}
+
 class FakeInputBackend(
     var behavior: (ActionRequest) -> ActionResult = {
         ActionResult(ActionStatus.COMPLETED, "fake")
     },
 ) : InputBackend {
+    val prepared = mutableListOf<ActionRequest>()
     val requests = mutableListOf<ActionRequest>()
     var physicalInjections: Int = 0
     var disallowedEnqueues: Int = 0
+    var onPrepare: ((ActionRequest) -> Unit)? = null
+    var prepareFailure: ((ActionRequest) -> ActionResult?)? = null
 
-    override fun dispatch(
+    override fun prepare(
         request: ActionRequest,
         sensitive: Boolean,
         policy: InputPolicy,
-        canEnqueue: () -> Boolean,
-    ): ActionResult {
-        if (!canEnqueue()) {
+        cancelled: () -> Boolean,
+    ): InputPreparationResult {
+        onPrepare?.invoke(request)
+        if (cancelled()) {
             disallowedEnqueues++
-            return ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_before_enqueue")
+            return InputPreparationResult.Failed(ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_before_commit"))
         }
-        requests += request
-        if (sensitive) {
+        prepareFailure?.invoke(request)?.let { failure ->
+            return InputPreparationResult.Failed(failure)
+        }
+        prepared += request
+        return InputPreparationResult.Ready(FakePreparation(request, sensitive))
+    }
+
+    override fun commit(
+        preparation: InputPreparation,
+        policy: InputPolicy,
+        guard: () -> Boolean,
+    ): ActionResult {
+        val fake = preparation as FakePreparation
+        if (!guard()) {
+            disallowedEnqueues++
+            return ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_at_commit")
+        }
+        requests += fake.request
+        if (fake.sensitive) {
             physicalInjections++
             if (policy.allowReinjectOnMissingAck) {
-                // Mutation: model the old double-injection bug.
                 physicalInjections++
             }
         }
-        return behavior(request)
+        return behavior(fake.request)
     }
 }
 

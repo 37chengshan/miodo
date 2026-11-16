@@ -120,6 +120,21 @@
    "id": "E14-change-after-claim",
    "setup": "FaultHooks barrier after DISPATCHED append; test edits the input text while held",
    "sent": 0
+  },
+  {
+   "id": "E15-icon-only-send",
+   "setup": "m0target debug variant: send = ImageButton with no text/contentDescription; plan taps it",
+   "sent": 0,
+   "stages": [
+    "intent",
+    "approval_requested"
+   ],
+   "note": "then deny; 0"
+  },
+  {
+   "id": "E16-change-during-prep",
+   "setup": "FaultHooks barrier at the final commit point (after backend preparation); test edits the input while held",
+   "sent": 0
   }
  ],
  "report": [

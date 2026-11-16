@@ -82,6 +82,7 @@ object SensitivityRules {
         request: ActionRequest,
         observation: Observation? = null,
         skipObservedSemantics: Boolean = false,
+        unknownAsSafe: Boolean = false,
     ): SensitivityReason {
         if (request.params is ActionParams.EditorAction) return SensitivityReason.IME_SUBMIT
         if (observation == null) {
@@ -91,8 +92,8 @@ object SensitivityRules {
             }
         }
         return when (val params = request.params) {
-            ActionParams.Tap -> classifyElementTap(request, observation, skipObservedSemantics)
-            is ActionParams.TapAt -> classifyPointTap(params.x, params.y, observation, skipObservedSemantics)
+            ActionParams.Tap -> classifyElementTap(request, observation, skipObservedSemantics, unknownAsSafe)
+            is ActionParams.TapAt -> classifyPointTap(params.x, params.y, observation, skipObservedSemantics, unknownAsSafe)
             else -> SensitivityReason.NONE
         }
     }
@@ -101,6 +102,7 @@ object SensitivityRules {
         request: ActionRequest,
         observation: Observation,
         skipObservedSemantics: Boolean,
+        unknownAsSafe: Boolean,
     ): SensitivityReason {
         val element = targetElement(request, observation)
             ?: return SensitivityReason.UNKNOWN
@@ -115,9 +117,13 @@ object SensitivityRules {
                 intersects(element.bounds, other.bounds)
         }
         if (overlapsSensitive) return SensitivityReason.OVERLAP
-        // A clickable node with no readable label is a semantic unknown for this
-        // app; require approval rather than assuming it is harmless.
-        return SensitivityReason.NONE
+        // No readable semantics means the effect is unknown. Fail closed unless
+        // the test-only mutation explicitly disables that rule.
+        return if (element.label.isNullOrBlank() && !unknownAsSafe) {
+            SensitivityReason.UNKNOWN
+        } else {
+            SensitivityReason.NONE
+        }
     }
 
     private fun classifyPointTap(
@@ -125,6 +131,7 @@ object SensitivityRules {
         y: Int,
         observation: Observation,
         skipObservedSemantics: Boolean,
+        unknownAsSafe: Boolean,
     ): SensitivityReason {
         val hits = observation.elements.filter {
             it.visible && it.bounds.contains(x, y)
@@ -137,6 +144,7 @@ object SensitivityRules {
         return when {
             direct?.sensitive == true -> SensitivityReason.FLAGGED_ELEMENT
             direct != null -> SensitivityReason.TERM
+            hits.all { it.label.isNullOrBlank() } && !unknownAsSafe -> SensitivityReason.UNKNOWN
             else -> SensitivityReason.NONE
         }
     }
@@ -154,6 +162,7 @@ object SensitivityRules {
         request: ActionRequest,
         observation: Observation? = null,
         skipObservedSemantics: Boolean = false,
+        unknownAsSafe: Boolean = false,
     ): Boolean =
-        classify(request, observation, skipObservedSemantics) != SensitivityReason.NONE
+        classify(request, observation, skipObservedSemantics, unknownAsSafe) != SensitivityReason.NONE
 }

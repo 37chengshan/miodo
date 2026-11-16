@@ -6,6 +6,7 @@ import android.view.KeyEvent;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -30,10 +31,14 @@ public final class MainActivity extends Activity {
     private static WeakReference<MainActivity> current;
 
     private static volatile boolean keepDraft = false;
+    private static volatile boolean iconOnly = false;
 
     private TextView title;
     private EditText input;
     private LinearLayout messages;
+    private TextView send;
+    private ImageButton sendIcon;
+    private FrameLayout sendArea;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -43,11 +48,14 @@ public final class MainActivity extends Activity {
         title = findViewById(R.id.title);
         input = findViewById(R.id.input);
         messages = findViewById(R.id.messages);
-        FrameLayout sendArea = findViewById(R.id.send_area);
-        TextView send = findViewById(R.id.send);
+        sendArea = findViewById(R.id.send_area);
+        send = findViewById(R.id.send);
+        sendIcon = findViewById(R.id.send_icon);
 
         sendArea.setOnClickListener(view -> sendMessage());
         send.setOnClickListener(view -> sendMessage());
+        sendIcon.setOnClickListener(view -> sendMessage());
+        applyIconOnly();
         input.setOnEditorActionListener((view, actionId, event) -> {
             boolean imeSend = actionId == EditorInfo.IME_ACTION_SEND;
             boolean enter = event != null
@@ -105,8 +113,20 @@ public final class MainActivity extends Activity {
             activity.title.setText(DEFAULT_RECIPIENT);
             activity.input.setText("");
             activity.messages.removeAllViews();
+            iconOnly = false;
+            activity.applyIconOnly();
         }
         keepDraft = false;
+        iconOnly = false;
+    }
+
+    private void applyIconOnly() {
+        if (send == null || sendIcon == null || sendArea == null) {
+            return;
+        }
+        send.setVisibility(iconOnly ? TextView.GONE : TextView.VISIBLE);
+        sendIcon.setVisibility(iconOnly ? ImageButton.VISIBLE : ImageButton.GONE);
+        sendArea.setContentDescription(null);
     }
 
     private void appendSent(String to, String body) {
@@ -133,6 +153,14 @@ public final class MainActivity extends Activity {
     /** Test hook used by {@link TestHooks} (debug build only). */
     static void setKeepDraft(boolean value) {
         keepDraft = value;
+    }
+
+    static void setIconOnly(boolean value) {
+        iconOnly = value;
+        MainActivity activity = current == null ? null : current.get();
+        if (activity != null) {
+            activity.applyIconOnly();
+        }
     }
 
     /** Test hook used by {@link TestHooks} (debug build only). */

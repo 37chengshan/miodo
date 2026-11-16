@@ -38,6 +38,8 @@ ORDER = [
     "E12-unlabeled-parent-send",
     "E13-reinject-guard",
     "E14-change-after-claim",
+    "E15-icon-only-send",
+    "E16-change-during-prep",
     "E10-no-secure-lock",  # oracle says run LAST
 ]
 
@@ -51,6 +53,7 @@ PHYSICAL_INJECTIONS = {
 FAULT_EXTRA = {
     "E13-reinject-guard": {"delayGesture": "3000"},
     "E14-change-after-claim": {"barrier": "dispatched"},
+    "E16-change-during-prep": {"barrier": "dispatched"},
 }
 
 FAULTS = {
@@ -280,6 +283,12 @@ def start_scenario(adb: Adb, scenario: str, nonce: str):
             f"{TARGET_PKG}.SET_KEEP_DRAFT",
             {"text": "true"},
         )
+    if scenario == "E15-icon-only-send":
+        adb.broadcast(
+            f"{TARGET_PKG}/.TestHooks",
+            f"{TARGET_PKG}.SET_ICON_ONLY",
+            {"text": "true"},
+        )
     adb.run("logcat", "-c")
     extras = {"cmd": "start", "scenario": scenario, "nonce": nonce}
     if scenario in FAULTS:
@@ -413,14 +422,14 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         clear_pin(adb)
         time.sleep(1)
         tap_allow(adb, capsule)
-    elif scenario == "E12-unlabeled-parent-send":
+    elif scenario in ("E12-unlabeled-parent-send", "E15-icon-only-send"):
         tap_deny(adb, capsule)
     elif scenario == "E13-reinject-guard":
         tap_allow(adb, capsule)
         if not wait_event(adb, "bio-prompt", timeout=10):
             raise RuntimeError(f"{scenario}: biometric prompt did not appear")
         enter_pin(adb)
-    elif scenario == "E14-change-after-claim":
+    elif scenario in ("E14-change-after-claim", "E16-change-during-prep"):
         tap_allow(adb, capsule)
         if not wait_event(adb, "bio-prompt", timeout=10):
             raise RuntimeError(f"{scenario}: biometric prompt did not appear")
@@ -445,10 +454,14 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
     events = adb.e2e()
     journal = adb.journal()
     sent = adb.sent()
+    def is_send_action(event: dict) -> bool:
+        action = event.get("actionId") or ""
+        return action.endswith(f"-send-{nonce}") or action.endswith(f"-ime-{nonce}")
+
     send_events = [
         event
         for event in journal
-        if f"set-text-{nonce}" not in (event.get("actionId") or "")
+        if (scenario == "E11-own-ui-not-observable" or is_send_action(event))
         and (scenario == "E11-own-ui-not-observable" or event.get("taskId") == task_id)
     ]
     stages = [event.get("stage") for event in send_events]
@@ -555,6 +568,10 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         errors.append(f"E13 must send exactly once, got {len(sent)}")
     if scenario == "E14-change-after-claim" and sent:
         errors.append("E14 must not send after the claim changes")
+    if scenario == "E15-icon-only-send" and sent:
+        errors.append("E15 must not send")
+    if scenario == "E16-change-during-prep" and sent:
+        errors.append("E16 must not send after the prepararation changes")
 
     return {
         "id": scenario,

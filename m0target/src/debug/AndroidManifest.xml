@@ -11,6 +11,7 @@
                 <action android:name="dev.pocketagent.m0target.SET_TITLE" />
                 <action android:name="dev.pocketagent.m0target.SET_INPUT" />
                 <action android:name="dev.pocketagent.m0target.SET_KEEP_DRAFT" />
+                <action android:name="dev.pocketagent.m0target.SET_ICON_ONLY" />
             </intent-filter>
         </receiver>
     </application>

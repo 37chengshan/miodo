@@ -66,18 +66,19 @@ object FaultHooks {
         synchronized(lock) { barrierLatch?.countDown() }
     }
 
+    /** Barrier at the final commit point, after backend preparation. */
+    fun afterPreparation(actionId: String) {
+        if (!BuildConfig.DEBUG || !barrierAfterDispatched) return
+        if (barrierActionId != null && actionId != barrierActionId) return
+        Log.i(M0cService.TAG, "fault-barrier-claim-held")
+        onBarrier?.invoke()
+        synchronized(lock) { barrierLatch }?.await(20, TimeUnit.SECONDS)
+    }
+
     fun afterJournal(event: JournalEvent) {
         if (!BuildConfig.DEBUG) return
-        val stage = event.stage
-        if (stage == Stage.DISPATCHED && barrierAfterDispatched &&
-            (barrierActionId == null || event.actionId == barrierActionId)
-        ) {
-            Log.i(M0cService.TAG, "fault-barrier-claim-held")
-            onBarrier?.invoke()
-            synchronized(lock) { barrierLatch }?.await(20, TimeUnit.SECONDS)
-        }
-        if (stage == Stage.DISPATCHED) return
-        if (killAfter == stage) killNow("journal:${stage.wire}")
+        if (event.stage == Stage.DISPATCHED) return
+        if (killAfter == event.stage) killNow("journal:${event.stage.wire}")
     }
 
     fun afterDispatch(actionId: String) {

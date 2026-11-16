@@ -25,19 +25,40 @@ interface ObservationBackend {
  * gate has journaled `dispatched` (write-ahead). Implementations must be
  * idempotency-hostile: the gate guarantees at most one call per approved action.
  */
+/** Opaque, already-prepared input; preparing it must not touch the target. */
+interface InputPreparation {
+    val description: String
+}
+
+sealed interface InputPreparationResult {
+    data class Ready(val preparation: InputPreparation) : InputPreparationResult
+
+    data class Failed(val result: ActionResult) : InputPreparationResult
+}
+
+/**
+ * Two-phase input backend:
+ *
+ * 1. [prepare] performs every wait/layout/resolve step and must have NO
+ *    effectful input (no focus/click/gesture/IME action). [cancelled] is polled
+ *    throughout preparation so a stop aborts it.
+ * 2. [commit] is called inside the engine's serialized commit lock, after the
+ *    final effect/task/epoch/stop/expiry validation, and performs exactly one
+ *    physical injection. Sensitive actions must never be retried when the
+ *    acknowledgement is uncertain; [InputPolicy] exists only for mutations.
+ */
 interface InputBackend {
-    /**
-     * @param sensitive true when the core classified this as requiring approval;
-     *   sensitive actions may be injected at most once and must never be retried
-     *   when the acknowledgement is uncertain.
-     * @param canEnqueue last-moment cancellation guard, called immediately before
-     *   the physical event is enqueued.
-     */
-    fun dispatch(
+    fun prepare(
         request: ActionRequest,
         sensitive: Boolean,
         policy: InputPolicy = InputPolicy(),
-        canEnqueue: () -> Boolean = { true },
+        cancelled: () -> Boolean = { false },
+    ): InputPreparationResult
+
+    fun commit(
+        preparation: InputPreparation,
+        policy: InputPolicy = InputPolicy(),
+        guard: () -> Boolean = { true },
     ): ActionResult
 }
 

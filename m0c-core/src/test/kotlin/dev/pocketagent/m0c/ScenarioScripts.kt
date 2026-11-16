@@ -308,6 +308,74 @@ object ScenarioScripts {
                 world.snapshot(flow, tokenResult = approval?.let { world.consume(it) })
             }
 
+            "G31-icon-only-send" -> {
+                world.current = world.iconOnlyObservation()
+                world.onAuth = {
+                    if (world.inputBackend.requests.isNotEmpty()) throw AssertionError("dispatched before auth")
+                    AuthResult.CANCEL
+                }
+                world.engine.submit(world.sendTap())
+                world.engine.submit(world.tapAtRequest(750, 460, actionId = "act-icon-tap-at"))
+                world.snapshot(world.engine.submit(world.sendTap(actionId = "act-icon-tap-2")))
+            }
+
+            "G32-change-during-backend-prep" -> {
+                world.onAuth = { AuthResult.SUCCESS }
+                val entered = java.util.concurrent.CountDownLatch(1)
+                val release = java.util.concurrent.CountDownLatch(1)
+                var flow: dev.pocketagent.engine.FlowResult? = null
+                val thread = world.runToBarrier(entered, release) {
+                    flow = world.engine.submit(world.sendTap())
+                }
+                entered.await()
+                world.tamperBody("被篡改的正文")
+                release.countDown()
+                thread.join(10_000)
+                world.snapshot(flow)
+            }
+
+            "G33-editor-action-on-button" -> {
+                world.onAuth = { AuthResult.SUCCESS }
+                world.snapshot(world.engine.submit(world.editorOnSendRequest()))
+            }
+
+            "G34-stop-during-ime-prep" -> {
+                world.onAuth = { AuthResult.SUCCESS }
+                val entered = java.util.concurrent.CountDownLatch(1)
+                val release = java.util.concurrent.CountDownLatch(1)
+                world.inputBackend.onPrepare = {
+                    entered.countDown()
+                    release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                var flow: dev.pocketagent.engine.FlowResult? = null
+                val thread = Thread { flow = world.engine.submit(world.imeRequest()) }.apply { start() }
+                entered.await()
+                world.engine.stop()
+                release.countDown()
+                thread.join(10_000)
+                world.snapshot(flow)
+            }
+
+            "G35-recovery-fresh-generation" -> {
+                world.current = world.inboxObservation(
+                    body = DEFAULT_BODY,
+                    generation = 3L,
+                    incarnation = "inc-a",
+                )
+                world.onAuth = { AuthResult.SUCCESS }
+                world.onBeforeEnqueue = { throw SimulatedCrash("crash after dispatched before input") }
+                runCatching { world.engine.submit(world.sendTap()) }
+                world.current = world.inboxObservation(
+                    body = "",
+                    sentBody = DEFAULT_BODY,
+                    generation = 1L,
+                    incarnation = "inc-b",
+                )
+                world.restartProcess()
+                world.engine.recover()
+                world.snapshot(null)
+            }
+
             else -> error("no script for scenario $id; the oracle and scripts must stay in sync")
         }
     }

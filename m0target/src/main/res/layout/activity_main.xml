@@ -49,6 +49,14 @@
             android:text="发送"
             android:textSize="16sp" />
 
+        <ImageButton
+            android:id="@+id/send_icon"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:contentDescription="@null"
+            android:src="@android:drawable/ic_dialog_email"
+            android:visibility="gone" />
+
     </FrameLayout>
 
 </LinearLayout>

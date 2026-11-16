@@ -112,6 +112,7 @@ class ScenarioWorld(
         capturedAt: Long = clock.now(),
         epoch: Long = 1L,
         taskId: String = TASK_ID,
+        incarnation: String = "inc-default",
     ): Observation {
         val elements = mutableListOf<Element>()
         if (banner != null) {
@@ -131,6 +132,7 @@ class ScenarioWorld(
             epoch = epoch,
             capturedAt = capturedAt,
             generation = generation,
+            incarnation = incarnation,
             windows = listOf(Window(foregroundPkg, WindowType.APPLICATION, false)) + extraWindows,
             elements = elements,
             capabilities = emptyList(),
@@ -184,6 +186,36 @@ class ScenarioWorld(
             ),
         ),
     )
+
+    /** Clickable icon-only send control with no readable label (G31). */
+    fun iconOnlyObservation(): Observation {
+        val icon = Element(
+            ref = "send",
+            role = ElementRole.IMAGE,
+            label = null,
+            value = null,
+            sensitive = false,
+            pkg = TARGET_PKG,
+            windowId = 10,
+            bounds = Bounds(700, 420, 800, 500),
+            visible = true,
+            actionable = true,
+        )
+        return Observation(
+            taskId = TASK_ID,
+            epoch = 1L,
+            capturedAt = clock.now(),
+            generation = 1L,
+            incarnation = "inc-default",
+            windows = listOf(Window(TARGET_PKG, WindowType.APPLICATION, false)),
+            elements = listOf(
+                Element("title", ElementRole.TEXT, DEFAULT_RECIPIENT, null, false, TARGET_PKG, 10, Bounds(0, 80, 800, 160)),
+                Element("input", ElementRole.EDIT_TEXT, null, DEFAULT_BODY, false, TARGET_PKG, 10, Bounds(0, 240, 800, 400)),
+                icon,
+            ),
+            capabilities = emptyList(),
+        )
+    }
 
     /** Same send ref exposed by a second package/window (G26). */
     fun duplicateRefInOtherWindowObservation(): Observation {
@@ -288,6 +320,16 @@ class ScenarioWorld(
         toolCallId = "call-ime-send",
         observationGeneration = 1,
         target = ActionTarget("input", TARGET_PKG, 10, WindowType.APPLICATION, ElementRole.EDIT_TEXT, null),
+        params = ActionParams.EditorAction("send"),
+        expectedEffect = EffectDigests.compute(DEFAULT_RECIPIENT, DEFAULT_BODY),
+        deadline = clock.now() + 60_000,
+    )
+
+    fun editorOnSendRequest(): ActionRequest = ActionRequest(
+        actionId = "act-editor-on-button",
+        toolCallId = "call-editor-on-button",
+        observationGeneration = 1,
+        target = ActionTarget("send", TARGET_PKG, 10, WindowType.APPLICATION, ElementRole.BUTTON, "发送"),
         params = ActionParams.EditorAction("send"),
         expectedEffect = EffectDigests.compute(DEFAULT_RECIPIENT, DEFAULT_BODY),
         deadline = clock.now() + 60_000,

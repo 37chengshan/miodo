@@ -300,148 +300,33 @@ class M0cService : AccessibilityService() {
 
     // -------------------------------------------------------------------- input
 
-    fun performTap(
-        node: AccessibilityNodeInfo,
-        request: ActionRequest,
-        sensitive: Boolean,
-        canEnqueue: () -> Boolean,
-        kind: String,
-        hideIme: Boolean = true,
-        refreshTarget: dev.pocketagent.contracts.ActionTarget? = request.target,
-        refreshNode: (() -> AccessibilityNodeInfo?)? = null,
-    ): ActionResult {
-        if (hideIme && sensitive && imeVisible()) {
-            Log.i(TAG, "prepare-tap hide-ime request=${request.actionId}")
-            if (!canEnqueue()) return ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_before_enqueue")
-            onMain { performGlobalAction(GLOBAL_ACTION_BACK) }
-            repeat(6) {
-                if (!canEnqueue()) return ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_before_enqueue")
-                Thread.sleep(50)
-            }
+    /** Cancellable preparation delay; no target input happens here. */
+    fun settleBeforeCommit(cancelled: () -> Boolean): Boolean {
+        repeat(8) {
+            if (cancelled()) return false
+            Thread.sleep(40)
         }
-        if (!settleBeforeEnqueue(canEnqueue)) {
-            return ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_before_enqueue")
-        }
-        var current = (refreshNode?.invoke() ?: refreshTarget?.let { resolveNode(it) }) ?: node
-        val deadline = android.os.SystemClock.uptimeMillis() + 1800L
-        var targetBounds: Rect? = null
-        while (android.os.SystemClock.uptimeMillis() <= deadline) {
-            if (!canEnqueue()) return ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_before_enqueue")
-            val bounds = Rect()
-            current.getBoundsInScreen(bounds)
-            Log.i(TAG, "tap-bounds request=${request.actionId} rect=$bounds")
-            if (isOnScreen(bounds)) {
-                targetBounds = bounds
-                break
-            }
-            Thread.sleep(100)
-            current = when {
-                refreshNode != null -> refreshNode.invoke() ?: current
-                refreshTarget != null -> resolveNode(refreshTarget) ?: current
-                else -> current
-            }
-        }
-        val bounds = targetBounds
-            ?: return ActionResult(ActionStatus.NOT_DISPATCHED, "bounds_unavailable")
-        if (!canEnqueue()) return ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_before_enqueue")
-        return dispatchTapAt(
-            x = bounds.exactCenterX(),
-            y = bounds.exactCenterY(),
-            request = request,
-            sensitive = sensitive,
-            canEnqueue = canEnqueue,
-            kind = kind,
-            fallbackNode = if (sensitive) null else current,
-        )
+        return !cancelled()
     }
 
-    fun performTapAt(
-        x: Int,
-        y: Int,
-        request: ActionRequest,
-        sensitive: Boolean,
-        canEnqueue: () -> Boolean,
-    ): ActionResult {
-        if (!isOnScreen(Rect(x, y, x + 1, y + 1))) {
-            return ActionResult(ActionStatus.NOT_DISPATCHED, "point_offscreen")
-        }
-        if (!settleBeforeEnqueue(canEnqueue)) {
-            return ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_before_enqueue")
-        }
-        return dispatchTapAt(
-            x = x.toFloat(),
-            y = y.toFloat(),
-            request = request,
-            sensitive = sensitive,
-            canEnqueue = canEnqueue,
-            kind = "tap_xy",
-            fallbackNode = null,
-        )
+    fun boundsOf(node: AccessibilityNodeInfo): Rect = Rect().also { node.getBoundsInScreen(it) }
+
+    fun isOnScreen(bounds: Rect): Boolean {
+        val screen = windowManager.currentWindowMetrics.bounds
+        return bounds.width() > 0 &&
+            bounds.height() > 0 &&
+            bounds.left >= screen.left &&
+            bounds.top >= screen.top &&
+            bounds.right <= screen.right &&
+            bounds.bottom <= screen.bottom
     }
 
-    private fun dispatchTapAt(
-        x: Float,
-        y: Float,
-        request: ActionRequest,
-        sensitive: Boolean,
-        canEnqueue: () -> Boolean,
-        kind: String,
-        fallbackNode: AccessibilityNodeInfo?,
-    ): ActionResult {
-        if (!canEnqueue()) return ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_before_enqueue")
-        val path = Path().apply { moveTo(x, y) }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
-            .build()
-        val latch = CountDownLatch(1)
-        val completed = java.util.concurrent.atomic.AtomicBoolean(false)
-        val sent = dispatchGesture(
-            gesture,
-            object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {
-                    val delay = FaultHooks.gestureCallbackDelayMs
-                    if (delay > 0L) {
-                        mainHandler.postDelayed({
-                            completed.set(true)
-                            latch.countDown()
-                        }, delay)
-                    } else {
-                        completed.set(true)
-                        latch.countDown()
-                    }
-                }
+    fun isPointOnScreen(x: Int, y: Int): Boolean = isOnScreen(Rect(x, y, x + 1, y + 1))
 
-                override fun onCancelled(gestureDescription: GestureDescription?) {
-                    latch.countDown()
-                }
-            },
-            mainHandler,
-        )
-        Log.i(TAG, "gesture-tap request=${request.actionId} kind=$kind x=$x y=$y sent=$sent sensitive=$sensitive")
-        if (sent) {
-            recordPhysicalEvent(request, kind, sensitive)
-            latch.await(2500, TimeUnit.MILLISECONDS)
-            return if (completed.get()) {
-                ActionResult(ActionStatus.COMPLETED, "gesture_completed")
-            } else {
-                // Event may have been accepted; never inject a second time.
-                ActionResult(ActionStatus.UNKNOWN, "gesture_ack_missing")
-            }
-        }
-        if (!sensitive && fallbackNode != null) {
-            Log.i(TAG, "gesture-not-enqueued fallback ACTION_CLICK request=${request.actionId}")
-            val clicked = fallbackNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            if (clicked) recordPhysicalEvent(request, "action_click", sensitive)
-            return if (clicked) {
-                ActionResult(ActionStatus.COMPLETED, "action_click")
-            } else {
-                ActionResult(ActionStatus.NOT_DISPATCHED, "action_click_failed")
-            }
-        }
-        return ActionResult(ActionStatus.NOT_DISPATCHED, "gesture_not_enqueued")
-    }
+    fun isEditable(node: AccessibilityNodeInfo): Boolean =
+        node.isEditable || node.className?.toString().orEmpty().contains("EditText")
 
-    private fun recordPhysicalEvent(request: ActionRequest, kind: String, sensitive: Boolean) {
+    fun recordPhysicalEvent(request: ActionRequest, kind: String, sensitive: Boolean) {
         recorder.record(
             "physical-event",
             mapOf(
@@ -452,30 +337,6 @@ class M0cService : AccessibilityService() {
             ),
         )
         Log.i(TAG, "physical-event request=${request.actionId} kind=$kind sensitive=$sensitive")
-    }
-
-    /** Cancellable settle after finish()/IME resize; no physical event yet. */
-    private fun settleBeforeEnqueue(canEnqueue: () -> Boolean): Boolean {
-        repeat(10) {
-            if (!canEnqueue()) return false
-            Thread.sleep(40)
-        }
-        return canEnqueue()
-    }
-
-    private fun imeVisible(): Boolean = onMain {
-        runCatching { windows }.getOrNull().orEmpty()
-            .any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-    }
-
-    private fun isOnScreen(bounds: Rect): Boolean {
-        val screen = windowManager.currentWindowMetrics.bounds
-        return bounds.width() > 0 &&
-            bounds.height() > 0 &&
-            bounds.left >= screen.left &&
-            bounds.top >= screen.top &&
-            bounds.right <= screen.right &&
-            bounds.bottom <= screen.bottom
     }
 
     fun setText(node: AccessibilityNodeInfo, text: String): Boolean {
@@ -490,60 +351,7 @@ class M0cService : AccessibilityService() {
         return ok
     }
 
-    /** Hides the soft keyboard when it would cover the target view. */
-    fun dismissImeIfVisible() {
-        val visible = onMain {
-            runCatching { windows }.getOrNull().orEmpty()
-                .any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-        }
-        if (visible) {
-            Log.i(TAG, "dismiss-ime")
-            onMain { performGlobalAction(GLOBAL_ACTION_BACK) }
-            Thread.sleep(300)
-        }
-    }
-
-    fun performEditorAction(
-        node: AccessibilityNodeInfo,
-        request: ActionRequest,
-        sensitive: Boolean,
-        canEnqueue: () -> Boolean,
-    ): ActionResult {
-        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        var imeAction: AccessibilityNodeInfo? = null
-        repeat(10) {
-            if (!canEnqueue()) return ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_before_enqueue")
-            imeAction = findImeActionNode()
-            if (imeAction == null) Thread.sleep(100)
-        }
-        val key = imeAction
-        if (key != null) {
-            val result = performTap(
-                node = key,
-                request = request,
-                sensitive = sensitive,
-                canEnqueue = canEnqueue,
-                kind = "ime-key",
-                hideIme = false,
-                refreshTarget = null,
-                refreshNode = { findImeActionNode() },
-            )
-            if (result.status != ActionStatus.NOT_DISPATCHED || sensitive) return result
-        } else if (sensitive) {
-            return ActionResult(ActionStatus.NOT_DISPATCHED, "ime_action_unavailable")
-        }
-        if (!sensitive) {
-            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            if (node.performAction(actionImeEnter)) {
-                recordPhysicalEvent(request, "ime_enter", sensitive = false)
-                return ActionResult(ActionStatus.COMPLETED, "ime_enter")
-            }
-        }
-        return ActionResult(ActionStatus.NOT_DISPATCHED, "ime_action_unavailable")
-    }
-
-    private fun findImeActionNode(): AccessibilityNodeInfo? =
+    fun findImeActionNode(): AccessibilityNodeInfo? =
         onMain {
             for (window in runCatching { windows }.getOrNull().orEmpty()) {
                 if (window.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
@@ -568,12 +376,58 @@ class M0cService : AccessibilityService() {
         return null
     }
 
-    private val actionImeEnter: Int by lazy {
-        runCatching {
-            AccessibilityNodeInfo::class.java
-                .getField("ACTION_IME_ENTER")
-                .getInt(null)
-        }.getOrDefault(0x01000000)
+    private val gestureLock = Any()
+    private var gestureLatch: CountDownLatch? = null
+    private val gestureCompleted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Enqueues exactly one physical gesture; no waits or retries. */
+    fun dispatchGestureAt(x: Float, y: Float): Boolean {
+        val latch = CountDownLatch(1)
+        synchronized(gestureLock) {
+            gestureLatch = latch
+            gestureCompleted.set(false)
+        }
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            .build()
+        val sent = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    val delay = FaultHooks.gestureCallbackDelayMs
+                    if (delay > 0L) {
+                        mainHandler.postDelayed({
+                            gestureCompleted.set(true)
+                            latch.countDown()
+                        }, delay)
+                    } else {
+                        gestureCompleted.set(true)
+                        latch.countDown()
+                    }
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    latch.countDown()
+                }
+            },
+            mainHandler,
+        )
+        Log.i(TAG, "gesture-enqueue x=$x y=$y sent=$sent")
+        if (!sent) {
+            synchronized(gestureLock) { gestureLatch = null }
+            latch.countDown()
+        }
+        return sent
+    }
+
+    fun awaitGesture(kind: String): Boolean {
+        val latch = synchronized(gestureLock) { gestureLatch }
+        latch?.await(2500, TimeUnit.MILLISECONDS)
+        val completed = gestureCompleted.get()
+        synchronized(gestureLock) { gestureLatch = null }
+        Log.i(TAG, "gesture-await kind=$kind completed=$completed")
+        return completed
     }
 
     // ---------------------------------------------------------------- lifecycle
@@ -595,7 +449,7 @@ class M0cService : AccessibilityService() {
             authenticator = authenticator,
             clock = WallClock,
             store = store,
-            hooks = EngineHooks.NONE,
+            hooks = EngineHooks { _, actionId -> FaultHooks.afterPreparation(actionId) },
         )
     }
 
@@ -876,11 +730,20 @@ class M0cService : AccessibilityService() {
                 error("own-ui must be rejected before observation")
         }
         val noDispatch = object : InputBackend {
-            override fun dispatch(
+            override fun prepare(
                 request: ActionRequest,
                 sensitive: Boolean,
                 policy: dev.pocketagent.contracts.InputPolicy,
-                canEnqueue: () -> Boolean,
+                cancelled: () -> Boolean,
+            ): dev.pocketagent.contracts.InputPreparationResult =
+                dev.pocketagent.contracts.InputPreparationResult.Failed(
+                    ActionResult(ActionStatus.UNKNOWN, "must_not_dispatch"),
+                )
+
+            override fun commit(
+                preparation: dev.pocketagent.contracts.InputPreparation,
+                policy: dev.pocketagent.contracts.InputPolicy,
+                guard: () -> Boolean,
             ): ActionResult = ActionResult(ActionStatus.UNKNOWN, "must_not_dispatch")
         }
         val stubAuth = object : Authenticator {

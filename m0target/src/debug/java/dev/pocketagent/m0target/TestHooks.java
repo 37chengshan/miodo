@@ -22,6 +22,7 @@ public final class TestHooks extends BroadcastReceiver {
     public static final String ACTION_SET_TITLE = "dev.pocketagent.m0target.SET_TITLE";
     public static final String ACTION_SET_INPUT = "dev.pocketagent.m0target.SET_INPUT";
     public static final String ACTION_SET_KEEP_DRAFT = "dev.pocketagent.m0target.SET_KEEP_DRAFT";
+    public static final String ACTION_SET_ICON_ONLY = "dev.pocketagent.m0target.SET_ICON_ONLY";
     public static final String EXTRA_TEXT = "text";
     public static final String CLEAR_RECEIPT = "clear_receipt";
 
@@ -45,6 +46,9 @@ public final class TestHooks extends BroadcastReceiver {
                 break;
             case ACTION_SET_KEEP_DRAFT:
                 MainActivity.setKeepDraft(Boolean.parseBoolean(intent.getStringExtra(EXTRA_TEXT)));
+                break;
+            case ACTION_SET_ICON_ONLY:
+                MainActivity.setIconOnly(Boolean.parseBoolean(intent.getStringExtra(EXTRA_TEXT)));
                 break;
             default:
                 break;

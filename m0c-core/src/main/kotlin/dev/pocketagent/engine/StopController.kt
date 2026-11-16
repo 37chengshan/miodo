@@ -25,15 +25,22 @@ data class StopReport(
 )
 
 /**
- * Thread-safe stop latch with dispatch accounting.
+ * Thread-safe stop latch with a serialized commit lock.
  *
- * The gate calls [beginDispatch] before writing the `dispatched` journal line and
- * before touching the input backend; this closes the check-then-act race between
- * a stop and a dispatch.
+ * The gate wraps its final validation and the physical injection in
+ * [withCommitLock]. [stop] publishes the latch immediately, then waits for any
+ * in-progress commit to finish before returning. That makes it impossible for a
+ * stop call to return while a physical input it could have prevented is still
+ * queued later: either the commit sees the latch and aborts, or the input is
+ * already in flight and [stop] returns after it.
  */
 class StopController(private val clock: Clock) {
     private val lock = Any()
+    private val commitLock = Any()
+
+    @Volatile
     private var stoppedAt: Long? = null
+
     private var acceptedLatency = 0L
     private var dispatchCountAfterStop = 0
     private var inFlight: InFlight? = null
@@ -41,21 +48,33 @@ class StopController(private val clock: Clock) {
 
     private data class InFlight(var stopAt: Long? = null)
 
-    fun stop(): StopReport =
-        synchronized(lock) {
-            val t0 = clock.now()
+    fun stop(): StopReport {
+        val t0 = clock.now()
+        val first = synchronized(lock) {
             if (stoppedAt == null) {
                 stoppedAt = t0
-                acceptedLatency = clock.now() - t0
-                inFlight?.let { it.stopAt = t0 }
+                true
+            } else {
+                false
             }
-            StopReport(acceptedAt = stoppedAt!!, acceptedLatencyMillis = acceptedLatency)
         }
+        if (!first) {
+            return StopReport(acceptedAt = stoppedAt!!, acceptedLatencyMillis = acceptedLatency)
+        }
+        // Wait for a commit that is already past its latch check; it is in flight.
+        synchronized(commitLock) {
+            synchronized(lock) { inFlight?.stopAt = t0 }
+        }
+        val latency = clock.now() - t0
+        synchronized(lock) { acceptedLatency = latency }
+        return StopReport(acceptedAt = stoppedAt!!, acceptedLatencyMillis = latency)
+    }
 
-    fun isStopped(): Boolean = synchronized(lock) { stoppedAt != null }
+    fun isStopped(): Boolean = stoppedAt != null
 
-    /** Set once, the first stop wins; null when nothing has been stopped. */
-    fun stoppedAt(): Long? = synchronized(lock) { stoppedAt }
+    fun stoppedAt(): Long? = stoppedAt
+
+    fun <T> withCommitLock(block: () -> T): T = synchronized(commitLock, block)
 
     /**
      * Claims the right to dispatch. Returns false (and counts a forbidden

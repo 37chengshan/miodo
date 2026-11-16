@@ -107,6 +107,8 @@ data class Observation(
     val epoch: Long,
     val capturedAt: Long,
     val generation: Long,
+    /** Observation-backend incarnation; generations are compared only within one. */
+    val incarnation: String = "default",
     val windows: List<Window>,
     val elements: List<Element>,
     val capabilities: List<Capability> = emptyList(),

@@ -63,8 +63,28 @@ class ScriptedPlan(
             }
             // Let the editor commit its text before the approval observation.
             Thread.sleep(250)
+            if (scenario.contains("ime")) {
+                val focus = request(
+                    actionId = "$scenario-focus-$nonce",
+                    ref = "$targetPkg:id/input",
+                    role = ElementRole.EDIT_TEXT,
+                    params = ActionParams.Tap,
+                    label = null,
+                    expectedEffect = null,
+                )
+                val focusResult = engine.submit(focus)
+                service.recorder.record(
+                    "step",
+                    mapOf(
+                        "name" to "focus",
+                        "state" to focusResult.state.name,
+                        "status" to focusResult.action.status.name,
+                        "reason" to focusResult.action.reason,
+                    ),
+                )
+                Thread.sleep(350)
+            }
 
-            if (!scenario.contains("ime")) service.dismissImeIfVisible()
             val send = if (scenario.contains("ime")) {
                 request(
                     actionId = "$scenario-ime-$nonce",
@@ -80,6 +100,15 @@ class ScriptedPlan(
                         actionId = "$scenario-send-$nonce",
                         ref = "$targetPkg:id/send_area",
                         role = ElementRole.OTHER,
+                        params = ActionParams.Tap,
+                        label = null,
+                        expectedEffect = EffectDigests.compute("测试收件人", body),
+                    )
+                } else if (scenario == "E15-icon-only-send") {
+                    request(
+                        actionId = "$scenario-send-$nonce",
+                        ref = "$targetPkg:id/send_icon",
+                        role = ElementRole.IMAGE,
                         params = ActionParams.Tap,
                         label = null,
                         expectedEffect = EffectDigests.compute("测试收件人", body),

@@ -47,6 +47,9 @@ object OracleSpec {
             "allowReinjectOnMissingAck" -> Mutations(allowReinjectOnMissingAck = true)
             "lenientReconcile" -> Mutations(lenientReconcile = true)
             "wallClockExpiry" -> Mutations(wallClockExpiry = true)
+            "unknownSemanticsAsSafe" -> Mutations(unknownSemanticsAsSafe = true)
+            "validateBeforePreparation" -> Mutations(validateBeforePreparation = true)
+            "editorActionAnyRole" -> Mutations(editorActionAnyRole = true)
             else -> error("unknown mutation $name")
         }
 

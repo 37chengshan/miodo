@@ -106,16 +106,24 @@ class ApprovalEngine(
             return handoff(request.actionId, problem, approval = null)
         }
 
+        val candidateTarget = ObservationFacts.observedTarget(request, observation)
+        if (request.params is ActionParams.EditorAction &&
+            !mutations.editorActionAnyRole &&
+            candidateTarget?.role != dev.pocketagent.contracts.ElementRole.EDIT_TEXT
+        ) {
+            return reject(request.actionId, "editor_action_requires_editable_target", approval = null)
+        }
         val reason = SensitivityRules.classify(
             request = request,
             observation = observation,
             skipObservedSemantics = mutations.skipSubtreeSensitivity,
+            unknownAsSafe = mutations.unknownSemanticsAsSafe,
         )
         if (reason == SensitivityReason.NONE) {
             return dispatchWithoutApproval(request, observation)
         }
 
-        val observedTarget = ObservationFacts.observedTarget(request, observation)
+        val observedTarget = candidateTarget
             ?: return handoff(request.actionId, "target_unobservable", approval = null)
         val effectDigest = ObservationFacts.effect(observation, request.target.pkg, config.recipientRef)
             ?: return handoff(request.actionId, "effect_unobservable", approval = null)
@@ -129,6 +137,7 @@ class ApprovalEngine(
             targetDigest = TargetDigests.compute(observedTarget),
             effectDigest = effectDigest,
             observedGeneration = observation.generation,
+            observedIncarnation = observation.incarnation,
             issuedElapsed = clock.elapsedRealtime(),
             ttlElapsed = clock.elapsedRealtime() + config.approvalTtlMillis,
         )
@@ -176,6 +185,7 @@ class ApprovalEngine(
             expectedEffectDigest = null,
             preBubbleCount = 0,
             observedGeneration = observation.generation,
+            observedIncarnation = observation.incarnation,
         )
         if (!outcome.dispatched) {
             val refusal = outcome.refusal
@@ -265,7 +275,12 @@ class ApprovalEngine(
         if (stopBlocks()) return stopped(actionId, approval)
 
         val target = if (!mutations.skipRecheck) {
-            observationProblem(observation, approval.observedGeneration, approval.action)?.let { problem ->
+            observationProblem(
+                observation,
+                approval.observedGeneration,
+                approval.action,
+                observedIncarnation = approval.observedIncarnation,
+            )?.let { problem ->
                 return handoff(actionId, problem, approval)
             }
             if (ObservationFacts.foregroundPackage(observation) != approval.action.target.pkg) {
@@ -304,7 +319,12 @@ class ApprovalEngine(
                 )
             } else {
                 val fresh = observationBackend.observe(taskId, epoch)
-                val problem = observationProblem(fresh, approval.observedGeneration, approval.action)
+                val problem = observationProblem(
+                    fresh,
+                    approval.observedGeneration,
+                    approval.action,
+                    observedIncarnation = approval.observedIncarnation,
+                )
                 if (problem != null) {
                     EnqueueRevalidation.Cancel(
                         ActionResult(ActionStatus.UNKNOWN, problem),
@@ -342,6 +362,7 @@ class ApprovalEngine(
             expectedEffectDigest = observedEffect,
             preBubbleCount = baselineBubbles,
             observedGeneration = observation.generation,
+            observedIncarnation = observation.incarnation,
             revalidate = revalidate,
         )
         if (!outcome.dispatched) {
@@ -397,7 +418,12 @@ class ApprovalEngine(
     ): FlowResult {
         val actionId = approval.action.actionId
         val after = observationBackend.observe(taskId, epoch)
-        val problem = observationProblem(after, approval.observedGeneration, approval.action)
+        val problem = observationProblem(
+            after,
+            approval.observedGeneration,
+            approval.action,
+            observedIncarnation = approval.observedIncarnation,
+        )
         val verified = problem == null && EffectVerifier.hasAttributableEffect(
             observation = after,
             pkg = approval.action.target.pkg,
@@ -479,6 +505,8 @@ class ApprovalEngine(
                 observation,
                 minGeneration = detail["observedGeneration"]?.toLongOrNull() ?: 0,
                 request = null,
+                observedIncarnation = detail["incarnation"],
+                allowIncarnationChange = true,
             ) == null && if (mutations.lenientReconcile) {
                 EffectVerifier.hasAnyMatchingBubble(observation, pkg, effect)
             } else {
@@ -573,10 +601,20 @@ class ApprovalEngine(
         observation: Observation,
         minGeneration: Long,
         request: ActionRequest?,
+        observedIncarnation: String? = null,
+        allowIncarnationChange: Boolean = false,
     ): String? {
         if (observation.taskId != taskId) return "observation_wrong_task"
         if (observation.epoch != epoch) return "observation_wrong_epoch"
-        if (observation.generation < minGeneration) return "observation_stale_generation"
+        if (observedIncarnation != null) {
+            if (observation.incarnation != observedIncarnation) {
+                if (!allowIncarnationChange) return "observation_incarnation_changed"
+            } else if (observation.generation < minGeneration) {
+                return "observation_stale_generation"
+            }
+        } else if (observation.generation < minGeneration) {
+            return "observation_stale_generation"
+        }
         val now = clock.now()
         if (observation.capturedAt > now + 2_000L) return "observation_from_future"
         if (now - observation.capturedAt > config.observationMaxAgeMillis) return "observation_stale"

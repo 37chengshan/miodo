@@ -38,6 +38,8 @@ data class Approval(
     val consumed: Boolean = false,
     /** Generation of the observation the approval was derived from. */
     val observedGeneration: Long = 1L,
+    /** Incarnation of that observation backend. */
+    val observedIncarnation: String = "default",
     /** Monotonic time when the approval was issued. */
     val issuedElapsed: Long = 0L,
     /** Absolute monotonic expiry instant; immune to wall-clock rollback. */
