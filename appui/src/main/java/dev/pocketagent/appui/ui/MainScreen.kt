@@ -336,5 +336,5 @@ private fun PillButton(text: String, primary: Boolean, modifier: Modifier = Modi
 @Composable
 private fun PlainButton(text: String, onClick: () -> Unit) {
     val c = LocalAppColors.current
-    Pressable(onClick) { BasicText(text, Modifier.padding(horizontal = Space.m), style = TextStyle(color = c.accent, fontSize = Type.body, fontWeight = FontWeight.Medium)) }
+    Pressable(onClick) { BasicText(text, Modifier.padding(horizontal = Space.m), style = TextStyle(color = c.accent, fontSize = Type.body, fontWeight = FontWeight.Medium), softWrap = false, maxLines = 1) }
 }

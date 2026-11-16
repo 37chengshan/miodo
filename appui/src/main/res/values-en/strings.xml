@@ -14,7 +14,7 @@
     <string name="cd_mascot">Pocket</string>
     <string name="thinking">Thinking…</string>
     <string name="task_running">Using your phone</string>
-    <string name="task_steps">Step %1$d of %2$d</string>
+    <string name="task_steps">Step ⁦%1$d⁩ of ⁦%2$d⁩</string>
     <string name="task_done">Done</string>
     <string name="task_failed">Didn\'t finish</string>
     <string name="task_stopped">Stopped</string>

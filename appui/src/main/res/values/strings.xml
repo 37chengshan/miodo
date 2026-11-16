@@ -14,7 +14,7 @@
     <string name="cd_mascot">小口袋</string>
     <string name="thinking">在想…</string>
     <string name="task_running">正在操作手机</string>
-    <string name="task_steps">%1$d / %2$d 步</string>
+    <string name="task_steps">第 ⁦%1$d / %2$d⁩ 步</string>
     <string name="task_done">已完成</string>
     <string name="task_failed">没做成</string>
     <string name="task_stopped">已停止</string>
