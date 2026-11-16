@@ -15,3 +15,4 @@
 - 2026-11-16 12:20 T5-fix 完成（core 57/57，9 个变异开关全部抓到，E2E 14/14，主控重跑过，commit 04ae4e2）。正式 UI 已接上，E2E 14/14（接入时修了包可见性导致 App 被判「核实不了」的问题）。Codex 第 2 轮开审。
 - 2026-11-16 12:30 Codex 第 2 轮：M0-C 不过（P0 纯图标按钮；P1 后端准备窗口、IME 路径没受保护的点击、整个响应 JSON 太宽松；P2 重启后代数、UI 坐标竞态）；M0-D 选 OkHttp 通过。oracle 加了 G31–G35、E15–E16、v4 × 5。A 修 #1 #2 #3 #5，W1 修 #4，主控修 #6（commit 999bc91 m0-c ui: bind coordinate publication to the active show (Codex r2 #6); minimal touch margin）。产品代价：认不出语义的图标按钮一律要审批（以后靠 T9 的规则放行）。
 - 2026-11-16 12:36 T4c 完成：整个响应都做严格 JSON 校验，60/60（主控重跑过），Android R8 回放 22/22；变异测试（requireDocument 改成空操作）→ 60 个挂 4 个。OkHttp APK 286,469 B。
+- 2026-11-16 13:00 T5-fix2 完成（26bebf3）：core 65/65，E2E 16/16（主控重跑过；run.sh 不带 --serial、没有现成模拟器时会全挂，这是环境问题）。已发 Codex 第 3 轮。

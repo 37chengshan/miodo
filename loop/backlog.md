@@ -5,8 +5,8 @@
 |---|---|---|---|---|
 | W1 omp | ctx_6e72e6aa286b | term_0532bd82-e174-4c6c-acc9-c0e2160afda7 | OkHttp 客户端 / APK 体积 | 在跑 T10-read（净室阅读，和 haiku 各写一份） |
 | W2 omp | ctx_ea2f3495e2fc | term_b5b50386-3375-45fc-8b08-421db48e957f | SDK 客户端 / 共享 runner | 空闲（T6 完成） |
-| A omp | ctx_ca1c3c0d21c9 | term_37aabf47-1f81-4e69-82f6-fbb3091d1f2c | T5-A m0c-core + m0target（工作区 pocket-agent） | 在跑 T5-fix2（Codex 第 2 轮：#1 #2 #3 #5） |
-| Codex | ctx_4db3fc91ec98 | term_5c74e701-b9cd-4875-a7d7-610a9c946fa3 | 交叉审查（gpt-6.1-sol xhigh，工作区 pocket-agent） | 第 2 轮：M0-C 不过 / 选 OkHttp 过；等修复后审第 3 轮 |
+| A omp | ctx_ca1c3c0d21c9 | term_37aabf47-1f81-4e69-82f6-fbb3091d1f2c | T5-A m0c-core + m0target（工作区 pocket-agent） | 空闲（T5-fix2 完成，26bebf3） |
+| Codex | ctx_f3859257d746 | term_5c74e701-b9cd-4875-a7d7-610a9c946fa3 | 交叉审查（gpt-6.1-sol xhigh，工作区 pocket-agent） | 在审第 3 轮 |
 Orca run：`run_b96916f5d8d4`
 
 ## 队列（状态：todo / doing / review / done / blocked）
