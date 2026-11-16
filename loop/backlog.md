@@ -5,8 +5,8 @@
 |---|---|---|---|---|
 | W1 omp | ctx_6e72e6aa286b | term_0532bd82-e174-4c6c-acc9-c0e2160afda7 | OkHttp 客户端 / APK 体积 | 空闲（T10-read 完成） |
 | W2 omp | ctx_9d80fc67e7ce | term_b5b50386-3375-45fc-8b08-421db48e957f | SDK 客户端 / 共享 runner | 在跑 T10-merge（交叉合并两份规格） |
-| A omp | ctx_c5f07bcf9e75 | term_37aabf47-1f81-4e69-82f6-fbb3091d1f2c | T5-A m0c-core + m0target（工作区 pocket-agent） | 空闲（T5-fix3 完成） |
-| Codex | ctx_bf17553b004c | term_5c74e701-b9cd-4875-a7d7-610a9c946fa3 | 交叉审查（gpt-6.1-sol xhigh，工作区 pocket-agent） | 第 4 轮不过 → 先和 Codex 对齐重新划定的安全声明 C1–C3 和证伪测试清单，再让 A 修，第 5 轮是最后一轮 |
+| A omp | ctx_0726ecd4021c | term_37aabf47-1f81-4e69-82f6-fbb3091d1f2c | T5-A m0c-core + m0target（工作区 pocket-agent） | 在跑 T5-fix4（第 5 轮合同：先写会挂的测试再修） |
+| Codex | ctx_bf17553b004c | term_5c74e701-b9cd-4875-a7d7-610a9c946fa3 | 交叉审查（gpt-6.1-sol xhigh，工作区 pocket-agent） | 已和主控对齐第 5 轮合同；等 T5-fix4 完成后审第 5 轮（最后一轮） |
 Orca run：`run_b96916f5d8d4`
 
 ## 队列（状态：todo / doing / review / done / blocked）
@@ -38,3 +38,4 @@ Orca run：`run_b96916f5d8d4`
 - 2026-11-16 22:20 T5-fix3 已提交 47f1bdc，core 77/77、E2E 19/19（主控重跑过，oracle 文件没改）；已发 Codex 第 4 轮。
 - P0-push 追加：art/ref/style-ref.jpg 是第三方图，永远不入库；只有 canon.png 和由它生成的帧可以入库。
 - 2026-11-16 22:33 Codex 第 4 轮：M0-C 不过（generation 不代表设备内容的版本、epoch 可能回退、admission 里有多次 SET_TEXT、rebind 合同和 admission 矛盾）。E17 结案（合法的失败即关闭）。改走：安全声明重新划定范围（C1–C3，残余时间窗要实测）→ 先和 Codex 对齐 → A 先写出会挂的测试，再修 → 第 5 轮。第 5 轮还不过 → 让 tt 在这几个里选：带限制通过（只在模拟器/测试 App 上，Safety Go 保持关闭）/ 缩小支持的敏感动作范围 / 再加几轮。
+- 2026-11-16 22:50 第 5 轮合同冻结（loop/specs/M0C-r5-contract.md：C1'–C3'，K01–K12，A01–A08）；A 开始 T5-fix4。
