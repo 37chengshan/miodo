@@ -3,10 +3,10 @@
 ## Sessions（最多 5 个）
 | 名字 | dispatch（最新） | 终端 | 用途 | 状态 |
 |---|---|---|---|---|
-| W1 omp | ctx_6e72e6aa286b | term_0532bd82-e174-4c6c-acc9-c0e2160afda7 | OkHttp 客户端 / APK 体积 | 在跑 T10-read（净室阅读，和 haiku 各写一份） |
-| W2 omp | ctx_ea2f3495e2fc | term_b5b50386-3375-45fc-8b08-421db48e957f | SDK 客户端 / 共享 runner | 空闲（T6 完成） |
-| A omp | ctx_ca1c3c0d21c9 | term_37aabf47-1f81-4e69-82f6-fbb3091d1f2c | T5-A m0c-core + m0target（工作区 pocket-agent） | 空闲（T5-fix2 完成，26bebf3） |
-| Codex | ctx_f3859257d746 | term_5c74e701-b9cd-4875-a7d7-610a9c946fa3 | 交叉审查（gpt-6.1-sol xhigh，工作区 pocket-agent） | 在审第 3 轮 |
+| W1 omp | ctx_6e72e6aa286b | term_0532bd82-e174-4c6c-acc9-c0e2160afda7 | OkHttp 客户端 / APK 体积 | 空闲（T10-read 完成） |
+| W2 omp | ctx_9d80fc67e7ce | term_b5b50386-3375-45fc-8b08-421db48e957f | SDK 客户端 / 共享 runner | 在跑 T10-merge（交叉合并两份规格） |
+| A omp | ctx_c5f07bcf9e75 | term_37aabf47-1f81-4e69-82f6-fbb3091d1f2c | T5-A m0c-core + m0target（工作区 pocket-agent） | 在跑 T5-fix3（Codex 第 3 轮） |
+| Codex | ctx_f3859257d746 | term_5c74e701-b9cd-4875-a7d7-610a9c946fa3 | 交叉审查（gpt-6.1-sol xhigh，工作区 pocket-agent） | 第 3 轮：M0-C 不过 / M0-D 通过；等 T5-fix3 后审第 4 轮（最多 5 轮） |
 Orca run：`run_b96916f5d8d4`
 
 ## 队列（状态：todo / doing / review / done / blocked）
@@ -31,3 +31,5 @@ Orca run：`run_b96916f5d8d4`
 | D3 | 用小号重新截干净的微信、支付宝页面，补跑评测 | — | **yes** | done | 支付宝小号 g33–g43、微信分身 g44–g51，都已完成（findings D3 / D6） |
 | T8 | 只有截图时的坐标定位：对照实验（叠网格 / 两段式裁切放大 / 换模型），拿微信分身那张图和 g44–g51 离线跑 | — | no | done | 像素坐标：微信 23/24、淘宝 11/15；严格 ref 命中掉到 14/18（要盯） |
 | D4 | vivo 真机复验 T5-P：无障碍服务拉起 ApprovalActivity 时，会不会被 vivo 的「关联启动」弹窗（F3）或后台启动限制拦住 | T5-B | **yes** | todo | |
+
+- 2026-11-16 规则（tt）：只把重大、有争议或影响很大的决定拿给 tt；我有推荐、或者比较确定的，自己定，写进 specs，不再让 tt 二次决定。

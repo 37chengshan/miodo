@@ -1,5 +1,5 @@
 {
- "_doc": "T5 M0-C gate oracle (coordinator-owned, read-only for workers). Each scenario runs against :m0c-core with FakeObservationBackend + FakeInputBackend + FakeAuthenticator + FakeClock. 'dispatches' = number of ActionRequests that reached FakeInputBackend for the sensitive action. 'journal' = required stage subsequence for the sensitive action (other stages may interleave, order must hold). 'forbidden' stages must not appear. 'final' = task state after the scenario. v2 (2026-11-16, Codex M0-C review): G20-G30 added; 'physicalInjections' = number of physical events (gesture/click/IME) delivered to the target for the sensitive step; 'untilAuth' = dispatches must stay 0 until a successful authentication. v3 (2026-11-16, Codex round 2): G31-G35; 'physicalInjections' counts EVERY effectful input incl. ACTION_FOCUS/ACTION_CLICK/gestures/IME keys.",
+ "_doc": "T5 M0-C gate oracle (coordinator-owned, read-only for workers). Each scenario runs against :m0c-core with FakeObservationBackend + FakeInputBackend + FakeAuthenticator + FakeClock. 'dispatches' = number of ActionRequests that reached FakeInputBackend for the sensitive action. 'journal' = required stage subsequence for the sensitive action (other stages may interleave, order must hold). 'forbidden' stages must not appear. 'final' = task state after the scenario. v2 (2026-11-16, Codex M0-C review): G20-G30 added; 'physicalInjections' = number of physical events (gesture/click/IME) delivered to the target for the sensitive step; 'untilAuth' = dispatches must stay 0 until a successful authentication. v3 (2026-11-16, Codex round 2): G31-G35; 'physicalInjections' counts EVERY effectful input incl. ACTION_FOCUS/ACTION_CLICK/gestures/IME keys. v4 (Codex round 3): G31b, G36-G40.",
  "stages": [
   "intent",
   "approval_requested",
@@ -357,6 +357,50 @@
     "completed"
    ],
    "note": "generation is scoped by an incarnation id, not compared across processes (Codex r2 #5)"
+  },
+  {
+   "id": "G36-safe-becomes-send-during-prep",
+   "setup": "target ref labeled '继续' (non-sensitive, no approval); in the after-preparation barrier the SAME view's label/handler changes to '发送'",
+   "physicalInjections": 0,
+   "untilAuth": true,
+   "note": "non-sensitive actions are reclassified against the fresh observation at commit; null revalidate is not allowed (Codex r3 P0)"
+  },
+  {
+   "id": "G31b-icon-over-labeled-ancestor",
+   "setup": "unlabeled actionable send icon whose hit point is inside a larger enclosing element labeled '会话'; plan TapAt(icon center)",
+   "dispatches": 0,
+   "untilAuth": true,
+   "note": "classify by the ACTIONABLE hit (deepest clickable at the point); unrelated ancestor text never makes it safe (Codex r3 P0)"
+  },
+  {
+   "id": "G37-epoch-restart-during-prep",
+   "setup": "in beforeEnqueue: restartTask(newTaskId='new', newEpoch=2); device content unchanged; backend echoes requested task/epoch",
+   "physicalInjections": 0,
+   "final": "Rejected",
+   "note": "approval validated against the LIVE owner/version at commit, not the captured arguments (Codex r3 P1)"
+  },
+  {
+   "id": "G38-target-moved-during-prep",
+   "setup": "after preparation the approved Send control moves; a DIFFERENT effectful control now sits at the old center; pkg/window/ref/role/recipient/body unchanged",
+   "wrongControlEvents": 0,
+   "note": "injection coordinates/hit region are derived from (and bound to) the final observation (Codex r3 P1)"
+  },
+  {
+   "id": "G39-stop-before-final-observe-real-looper",
+   "setup": "real single-thread 'main' looper: stop() is posted on main ahead of the final-observation runnable",
+   "stopReturnsWithinMs": 500,
+   "physicalInjections": 0,
+   "note": "no observation/ack wait while holding the commit lock; Stop on main never deadlocks (Codex r3 P1)"
+  },
+  {
+   "id": "G40-stop-during-gesture-ack",
+   "setup": "stop() on main while the backend awaits the gesture completion callback on main",
+   "stopReturnsWithinMs": 500,
+   "final": [
+    "Unknown",
+    "NeedsReconcile"
+   ],
+   "note": "never a false missing-ack caused by our own lock; repeated stop() returns only after the first completes (one linearization rule)"
   }
  ],
  "mutations": {
@@ -401,6 +445,22 @@
   ],
   "editorActionAnyRole": [
    "G33-editor-action-on-button"
+  ],
+  "nullRevalidateForSafe": [
+   "G36-safe-becomes-send-during-prep"
+  ],
+  "anyHitLabelMakesSafe": [
+   "G31b-icon-over-labeled-ancestor"
+  ],
+  "capturedEpoch": [
+   "G37-epoch-restart-during-prep"
+  ],
+  "cachedPrepCoordinates": [
+   "G38-target-moved-during-prep"
+  ],
+  "waitUnderCommitLock": [
+   "G39-stop-before-final-observe-real-looper",
+   "G40-stop-during-gesture-ack"
   ]
  }
 }

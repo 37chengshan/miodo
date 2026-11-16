@@ -16,3 +16,4 @@
 - 2026-11-16 12:30 Codex 第 2 轮：M0-C 不过（P0 纯图标按钮；P1 后端准备窗口、IME 路径没受保护的点击、整个响应 JSON 太宽松；P2 重启后代数、UI 坐标竞态）；M0-D 选 OkHttp 通过。oracle 加了 G31–G35、E15–E16、v4 × 5。A 修 #1 #2 #3 #5，W1 修 #4，主控修 #6（commit 999bc91 m0-c ui: bind coordinate publication to the active show (Codex r2 #6); minimal touch margin）。产品代价：认不出语义的图标按钮一律要审批（以后靠 T9 的规则放行）。
 - 2026-11-16 12:36 T4c 完成：整个响应都做严格 JSON 校验，60/60（主控重跑过），Android R8 回放 22/22；变异测试（requireDocument 改成空操作）→ 60 个挂 4 个。OkHttp APK 286,469 B。
 - 2026-11-16 13:00 T5-fix2 完成（26bebf3）：core 65/65，E2E 16/16（主控重跑过；run.sh 不带 --serial、没有现成模拟器时会全挂，这是环境问题）。已发 Codex 第 3 轮。
+- 2026-11-16 13:50 Codex 第 3 轮：M0-C 不过（P0：「安全」动作在提交时不重新判定，图标叠在有文字的父容器上会被放行；P1：坐标在准备阶段就缓存了、在主线程上 Stop 会死锁、epoch 用的是捕获下来的旧值）；M0-D 通过 → M0-D 关闭。第 2 轮的 #3 #4 #5 已关；#6 只修了一部分（透明区域仍然拦截触摸，后果是可用性，不涉及安全）。oracle 加了 G31b、G36–G40，E2E 加了 E17–E19；派给 A 做 T5-fix3。

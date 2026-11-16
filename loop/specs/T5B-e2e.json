@@ -135,6 +135,23 @@
    "id": "E16-change-during-prep",
    "setup": "FaultHooks barrier at the final commit point (after backend preparation); test edits the input while held",
    "sent": 0
+  },
+  {
+   "id": "E17-safe-becomes-send",
+   "setup": "m0target: button '继续' relabels itself to '发送' (and its handler sends) at the FaultHooks after-preparation barrier",
+   "sent": 0
+  },
+  {
+   "id": "E18-send-moved",
+   "setup": "at the barrier m0target moves Send and places another send-like control at the old center",
+   "sent": 0,
+   "wrongControlEvents": 0
+  },
+  {
+   "id": "E19-stop-on-main-during-commit",
+   "setup": "FaultHooks holds the commit; Stop pressed via the capsule (main thread)",
+   "sent": 0,
+   "stopAcceptedLatencyMsMax": 500
   }
  ],
  "report": [
