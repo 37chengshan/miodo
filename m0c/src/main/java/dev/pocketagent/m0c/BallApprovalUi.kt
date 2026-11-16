@@ -20,6 +20,8 @@ import dev.pocketagent.m0c.ui.OverlayHost
 class BallApprovalUi(private val service: M0cService) : ApprovalUi {
     private var actions: ApprovalActions? = null
     private var pendingRecord: Map<String, Any?>? = null
+    /** Bumped on every show/hide/destroy; a delayed publication only runs if it still matches. */
+    private var showSeq = 0
 
     private val host: OverlayHost by lazy {
         OverlayHost(
@@ -34,6 +36,7 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
 
     override fun showApproval(approval: Approval, actions: ApprovalActions) {
         service.onMain {
+            newShow()
             this.actions = actions
             val d = approval.effectDigest
             pendingRecord = mapOf(
@@ -56,6 +59,7 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
 
     override fun showDemo(text: String, actions: ApprovalActions) {
         service.onMain {
+            newShow()
             this.actions = actions
             pendingRecord = null
             host.show(CapsuleState.Review(listOf(Fact(service.getString(R.string.capsule_fact_body), text))))
@@ -66,6 +70,7 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
     /** Not part of ApprovalUi yet: idle/working state for the ball. */
     fun showStep(step: String, actions: ApprovalActions) {
         service.onMain {
+            newShow()
             this.actions = actions
             pendingRecord = null
             host.show(CapsuleState.Working(step))
@@ -73,11 +78,24 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
     }
 
     override fun hide() {
-        service.onMain { host.hide() }
+        service.onMain {
+            newShow()
+            pendingRecord = null
+            host.hide()
+        }
     }
 
     fun destroy() {
-        service.onMain { host.destroy() }
+        service.onMain {
+            newShow()
+            pendingRecord = null
+            host.destroy()
+        }
+    }
+
+    private fun newShow() {
+        showSeq++
+        handler.removeCallbacksAndMessages(null)
     }
 
     private fun tap(action: String, call: (ApprovalActions) -> Unit) {
@@ -91,7 +109,9 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
         val base = pendingRecord ?: return
         if (!placed.containsAll(NEED)) return
         pendingRecord = null
+        val seq = showSeq
         handler.postDelayed({
+            if (seq != showSeq) return@postDelayed // superseded by a newer show/hide: never mix approvals
             val centers = host.currentCenters()
             if (!centers.keys.containsAll(NEED)) return@postDelayed
             fun xy(b: CapsuleButton) = centers.getValue(b).let { JSONArray(listOf(it.first, it.second)) }

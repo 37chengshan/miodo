@@ -98,7 +98,8 @@ fun Capsule(
     if (state is CapsuleState.Hidden) return
     // The card grows out of the ball, which sits at the end edge (right in LTR, left in RTL).
     val origin = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TransformOrigin(0f, 0f) else TransformOrigin(1f, 0f)
-    Row(verticalAlignment = Alignment.Top, modifier = Modifier.padding(Space.s)) {
+    // Transparent margin only for shadows: the whole window rectangle intercepts touches, so keep it minimal.
+    Row(verticalAlignment = Alignment.Top, modifier = Modifier.padding(Space.xs)) {
         AnimatedVisibility(
             visible = state is CapsuleState.Review,
             enter = fadeIn(tween(Motion.CARD_IN_MS, easing = FastOutSlowInEasing)) +
