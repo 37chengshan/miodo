@@ -41,3 +41,4 @@ Orca run：`run_b96916f5d8d4`
 - 2026-11-16 22:50 第 5 轮合同冻结（loop/specs/M0C-r5-contract.md：C1'–C3'，K01–K12，A01–A08）；A 开始 T5-fix4。
 - 2026-11-16 22:55 ART-1 完成：13 种状态 × 6 帧 = 78 张 512 透明 PNG + sheet + contact（art/mascot/，目前在 git-ignore 里）。主控看过总览图，没有明显走样；预览 GIF 放在 scratchpad。已知问题：每一帧是单独生成的，帧和帧之间描线有细微抖动 → Compose 里先用交叉淡化 + 轻微位移/缩放来平滑，真机上看手感（未验证）。
 - 2026-11-16 23:04 tt 决定：角色动画由 tt 自己用视频生成（提示词包 ~/Downloads/mascot-video-kit.zip，13 个动作，每个 3–4 秒，纯蓝 #0047FF 背景）；ART-2 已取消。处理脚本 art/tools/video2frames.sh（抠蓝底 → 15fps → 512 透明 PNG）用合成视频测过：背景 alpha=0，前景不透明。Codex 美术 worker ctx_5e63d157ec5e 空闲。
+- 2026-11-16 23:15 tt 的视频 01–06 已处理 → art/mascot/v3（保持原始 24fps，不抽帧；待机、探头各 240 帧，其余各 96 帧）。抠像干净。问题：02 探头、05 拿手机、06 用手机镜头太近，纸箱被裁掉，眼睛偏蓝 → 等 tt 用 kit v2 重新生成（~/Downloads/mascot-video-kit-v2.zip，加了构图约束和 30fps）。tt 去上课了，Mac 可能没电，循环继续推进。
