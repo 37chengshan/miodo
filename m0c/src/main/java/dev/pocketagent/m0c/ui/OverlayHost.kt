@@ -1,0 +1,154 @@
+package dev.pocketagent.m0c.ui
+
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.PixelFormat
+import android.view.Gravity
+import android.view.WindowManager
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+
+/** Lifecycle + SavedState owner for a Compose tree that lives in a WindowManager window (no Activity). */
+private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner {
+    private val registry = LifecycleRegistry(this)
+    private val saved = SavedStateRegistryController.create(this)
+    override val lifecycle: Lifecycle get() = registry
+    override val savedStateRegistry: SavedStateRegistry get() = saved.savedStateRegistry
+
+    fun start() {
+        saved.performRestore(null)
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+    }
+
+    fun destroy() = registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+}
+
+/**
+ * The capsule window: TYPE_ACCESSIBILITY_OVERLAY, WRAP_CONTENT (it only covers what it draws),
+ * docked to the right edge, vertically draggable by the ball.
+ * Must be called on the main thread.
+ */
+class OverlayHost(
+    private val context: Context,
+    private val windowManager: WindowManager,
+    private val onAllow: () -> Unit,
+    private val onDeny: () -> Unit,
+    private val onStop: () -> Unit,
+    /** Screen-pixel centers of the buttons after each layout. */
+    private val onButtons: (Map<CapsuleButton, Pair<Int, Int>>) -> Unit,
+) {
+    val state = mutableStateOf<CapsuleState>(CapsuleState.Hidden)
+    private var view: ComposeView? = null
+    private var owner: OverlayOwner? = null
+    private val centers = mutableMapOf<CapsuleButton, Pair<Int, Int>>()
+    private val params = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        // Dock at the end edge of the current language direction, resolved to an absolute side.
+        gravity = Gravity.TOP or Gravity.getAbsoluteGravity(Gravity.END, context.resources.configuration.layoutDirection)
+        x = 0
+        y = (context.resources.displayMetrics.heightPixels * 0.28f).toInt()
+        title = "M0cCapsule"
+    }
+
+    fun show(next: CapsuleState) {
+        centers.clear()
+        if (next is CapsuleState.Review) liftForCard()
+        state.value = next
+        if (view == null) attach()
+    }
+
+    fun hide() {
+        state.value = CapsuleState.Hidden
+        centers.clear()
+    }
+
+    fun destroy() {
+        view?.let { runCatching { windowManager.removeView(it) } }
+        owner?.destroy()
+        view = null
+        owner = null
+    }
+
+    private fun attach() {
+        val o = OverlayOwner().also { it.start() }
+        val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val screenW = context.resources.displayMetrics.widthPixels
+        val v = ComposeView(context).apply {
+            setViewTreeLifecycleOwner(o)
+            setViewTreeSavedStateRegistryOwner(o)
+            setContent {
+                val density = LocalDensity.current
+                val maxH = with(density) { (context.resources.displayMetrics.heightPixels - params.y - MIN_BOTTOM.dp.roundToPx()).toDp() }
+                val maxCard = with(density) { (screenW - Size.ball.roundToPx() - (Space.s * 4).roundToPx()).toDp() }
+                    .coerceAtMost(Size.cardMaxWidth)
+                CompositionLocalProvider(LocalCapsuleColors provides if (dark) DarkCapsule else LightCapsule) {
+                    Capsule(
+                        state = state.value,
+                        onAllow = onAllow,
+                        onDeny = onDeny,
+                        onStop = onStop,
+                        onButtonPlaced = ::placed,
+                        onBallDrag = ::drag,
+                        maxCardWidth = maxCard,
+                        maxCardHeight = maxH,
+                    )
+                }
+            }
+        }
+        runCatching { windowManager.addView(v, params) }
+        view = v
+        owner = o
+    }
+
+    private fun placed(button: CapsuleButton, coords: LayoutCoordinates) {
+        val v = view ?: return
+        val loc = IntArray(2).also { v.getLocationOnScreen(it) }
+        val b = coords.boundsInWindow()
+        val center = (loc[0] + b.center.x).toInt() to (loc[1] + b.center.y).toInt()
+        if (centers[button] == center) return
+        centers[button] = center
+        onButtons(centers.toMap())
+    }
+
+    /** Keep at least MIN_CARD dp of room below the window top so the card is usable at large font scales. */
+    private fun liftForCard() {
+        val d = context.resources.displayMetrics.density
+        val limit = (context.resources.displayMetrics.heightPixels - (MIN_CARD + MIN_BOTTOM) * d).toInt()
+        if (params.y > limit) {
+            params.y = limit.coerceAtLeast(0)
+            view?.let { runCatching { windowManager.updateViewLayout(it, params) } }
+        }
+    }
+
+    private companion object {
+        const val MIN_CARD = 420
+        const val MIN_BOTTOM = 56
+    }
+
+    private fun drag(dy: Float) {
+        val v = view ?: return
+        val maxY = context.resources.displayMetrics.heightPixels - v.height
+        params.y = (params.y + dy.toInt()).coerceIn(0, maxY.coerceAtLeast(0))
+        runCatching { windowManager.updateViewLayout(v, params) }
+    }
+}
