@@ -1,0 +1,615 @@
+{
+ "_doc": "M0-D conformance oracle. Owned by coordinator. Server = okhttp3 MockWebServer replaying 'responses' in order. Default request = REQ_SIMPLE (see conformance README). 'expect.turn' fields not listed are not checked. reasoning: compare with 'reasoningNonEmpty'. All error expectations are LlmError subclasses by simple name. server='https_self_signed': serve over HTTPS with a freshly generated self-signed cert the client does NOT trust (client uses the platform default trust store); completedRequestCount = requests the server fully received (0 if the handshake failed).",
+ "cases": [
+  {
+   "id": "rec-nonstream-toolcall",
+   "stream": false,
+   "responses": [
+    {
+     "status": 200,
+     "body": "recorded/t1-nonstream-toolcall.response.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "text": null,
+     "reasoningNonEmpty": true,
+     "toolCalls": [
+      {
+       "id": "call_00_jq0r15i79lr68qwlnked2h0z",
+       "name": "tap",
+       "argumentsJson": "{\"ref\": 129, \"why\": \"点击淘宝首页的搜索栏以打开搜索框\"}"
+      }
+     ],
+     "stop": "ToolUse",
+     "usage": {
+      "inputTokens": 3131,
+      "outputTokens": 121,
+      "cachedInputTokens": 3072,
+      "reasoningTokens": 59
+     },
+     "attempts": 1
+    }
+   }
+  },
+  {
+   "id": "rec-stream-toolcall",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "recorded/t1-stream-toolcall.response.sse"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "text": null,
+     "reasoningNonEmpty": true,
+     "toolCalls": [
+      {
+       "id": "call_00_tgkkz34k8kvme44t1cx8lpa9",
+       "name": "tap",
+       "argumentsJson": "{\"ref\": 129, \"why\": \"点击淘宝首页的搜索栏，打开搜索框\"}"
+      }
+     ],
+     "stop": "ToolUse",
+     "usage": {
+      "inputTokens": 3131,
+      "outputTokens": 106,
+      "cachedInputTokens": 3072,
+      "reasoningTokens": 44
+     },
+     "attempts": 1
+    }
+   }
+  },
+  {
+   "id": "rec-stream-text-after-toolresult",
+   "stream": true,
+   "request": "REQ_TWO_TURN",
+   "responses": [
+    {
+     "status": 200,
+     "body": "recorded/t2-stream-after-toolresult.response.sse"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "text": "已点击搜索栏，淘宝搜索框已打开并弹出键盘。",
+     "toolCalls": [],
+     "stop": "EndTurn",
+     "usage": {
+      "inputTokens": 3287,
+      "outputTokens": 15,
+      "cachedInputTokens": 3072,
+      "reasoningTokens": 0
+     }
+    },
+    "requestBody": "REQ_TWO_TURN_SHAPE"
+   }
+  },
+  {
+   "id": "multi-toolcall",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/multi-toolcall.sse"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "text": null,
+     "reasoningNonEmpty": true,
+     "toolCalls": [
+      {
+       "id": "call_a",
+       "name": "tap",
+       "argumentsJson": "{\"ref\": 129, \"why\": \"搜索\"}"
+      },
+      {
+       "id": "call_b",
+       "name": "tap_xy",
+       "argumentsJson": "{\"x\": 500, \"y\": 120}"
+      }
+     ],
+     "stop": "ToolUse",
+     "usage": {
+      "inputTokens": 100,
+      "outputTokens": 20,
+      "cachedInputTokens": 64,
+      "reasoningTokens": 5
+     }
+    }
+   }
+  },
+  {
+   "id": "bad-args",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/bad-args.sse"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1
+   }
+  },
+  {
+   "id": "bad-chunk",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/bad-chunk.sse"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1
+   }
+  },
+  {
+   "id": "empty",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/empty.sse"
+    }
+   ],
+   "expect": {
+    "error": "Empty"
+   }
+  },
+  {
+   "id": "no-choices",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/no-choices.sse"
+    }
+   ],
+   "expect": {
+    "error": "Empty"
+   }
+  },
+  {
+   "id": "cut-stream",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/cut.sse"
+    }
+   ],
+   "expect": {
+    "error": "Truncated",
+    "attempts": 1
+   }
+  },
+  {
+   "id": "cut-mid-body-socket",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "recorded/t1-stream-toolcall.response.sse",
+     "behavior": "disconnect_after_bytes:2000"
+    }
+   ],
+   "expect": {
+    "error": "Truncated",
+    "attempts": 1
+   }
+  },
+  {
+   "id": "unknown-stop",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/unknown-stop.sse"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "text": "hm",
+     "stop": "Unknown:weird_new_reason"
+    }
+   }
+  },
+  {
+   "id": "length",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/length.sse"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "text": "很长的回答",
+     "stop": "MaxTokens"
+    }
+   }
+  },
+  {
+   "id": "finish-without-done",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/finish-no-done.sse"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "text": "ok",
+     "stop": "EndTurn"
+    }
+   }
+  },
+  {
+   "id": "sse-comments",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/comments-and-keepalive.sse"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "text": "ab",
+     "stop": "EndTurn",
+     "usage": null
+    }
+   }
+  },
+  {
+   "id": "sse-crlf",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/crlf.sse"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "text": "x",
+     "stop": "EndTurn"
+    }
+   }
+  },
+  {
+   "id": "nonstream-text",
+   "stream": false,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/nonstream-text.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "text": "好的",
+     "reasoningNonEmpty": true,
+     "stop": "EndTurn"
+    }
+   }
+  },
+  {
+   "id": "nonstream-empty",
+   "stream": false,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/nonstream-no-content.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "error": "Empty"
+   }
+  },
+  {
+   "id": "429-then-ok",
+   "stream": true,
+   "responses": [
+    {
+     "status": 429,
+     "headers": {
+      "Retry-After": "1"
+     },
+     "bodyText": "{\"error\":{\"message\":\"rate\"}}"
+    },
+    {
+     "status": 200,
+     "body": "synthetic/length.sse"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "stop": "MaxTokens",
+     "attempts": 2
+    },
+    "minElapsedMs": 900,
+    "requestCount": 2
+   }
+  },
+  {
+   "id": "503-x3",
+   "stream": true,
+   "responses": [
+    {
+     "status": 503,
+     "bodyText": "busy"
+    },
+    {
+     "status": 503,
+     "bodyText": "busy"
+    },
+    {
+     "status": 503,
+     "bodyText": "busy"
+    },
+    {
+     "status": 200,
+     "body": "synthetic/length.sse"
+    }
+   ],
+   "expect": {
+    "error": "Http",
+    "code": 503,
+    "attempts": 3,
+    "requestCount": 3
+   }
+  },
+  {
+   "id": "retry-after-capped",
+   "stream": true,
+   "responses": [
+    {
+     "status": 429,
+     "headers": {
+      "Retry-After": "120"
+     },
+     "bodyText": "{}"
+    },
+    {
+     "status": 200,
+     "body": "synthetic/length.sse"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "attempts": 2
+    },
+    "maxElapsedMs": 4000
+   }
+  },
+  {
+   "id": "400-no-retry",
+   "stream": true,
+   "responses": [
+    {
+     "status": 400,
+     "body": "synthetic/error-400.json",
+     "contentType": "application/json"
+    },
+    {
+     "status": 200,
+     "body": "synthetic/length.sse"
+    }
+   ],
+   "expect": {
+    "error": "Http",
+    "code": 400,
+    "attempts": 1,
+    "requestCount": 1,
+    "bodyContains": "invalid_image"
+   }
+  },
+  {
+   "id": "timeout-headers",
+   "stream": true,
+   "timeoutMs": 1000,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/length.sse",
+     "behavior": "delay_headers_ms:3000"
+    }
+   ],
+   "expect": {
+    "error": "Timeout",
+    "attempts": 1,
+    "maxElapsedMs": 2500
+   }
+  },
+  {
+   "id": "timeout-slow-body",
+   "stream": true,
+   "timeoutMs": 1000,
+   "responses": [
+    {
+     "status": 200,
+     "body": "recorded/t1-stream-toolcall.response.sse",
+     "behavior": "throttle_bytes_per_100ms:200"
+    }
+   ],
+   "expect": {
+    "error": "Timeout",
+    "maxElapsedMs": 2500
+   }
+  },
+  {
+   "id": "cancel-mid-stream",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "recorded/t1-stream-toolcall.response.sse",
+     "behavior": "throttle_bytes_per_100ms:200"
+    }
+   ],
+   "cancelAfterMs": 300,
+   "expect": {
+    "error": "Cancelled",
+    "maxMsAfterCancel": 500
+   }
+  },
+  {
+   "id": "cancel-before-headers",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/length.sse",
+     "behavior": "delay_headers_ms:3000"
+    }
+   ],
+   "cancelAfterMs": 200,
+   "expect": {
+    "error": "Cancelled",
+    "maxMsAfterCancel": 500,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "redirect-not-followed",
+   "stream": true,
+   "responses": [
+    {
+     "status": 307,
+     "headers": {
+      "Location": "OTHER_SERVER/v1/chat/completions"
+     },
+     "bodyText": ""
+    }
+   ],
+   "expect": {
+    "error": "Http",
+    "code": 307,
+    "otherServerRequestCount": 0
+   }
+  },
+  {
+   "id": "request-shape-image",
+   "stream": true,
+   "request": "REQ_IMAGE",
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/length.sse"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "stop": "MaxTokens"
+    },
+    "requestBody": "REQ_IMAGE_SHAPE",
+    "authHeader": "Bearer test-key"
+   }
+  },
+  {
+   "id": "usage-tail-chunk",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/usage-tail.sse"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "text": "ok",
+     "stop": "EndTurn",
+     "usage": {
+      "inputTokens": 100,
+      "outputTokens": 20,
+      "cachedInputTokens": 64,
+      "reasoningTokens": 5
+     }
+    }
+   }
+  },
+  {
+   "id": "nonstream-null-finish",
+   "stream": false,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/nonstream-null-finish.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "turn": {
+     "text": "我会点击搜索栏。",
+     "toolCalls": [],
+     "stop": "Unknown:"
+    }
+   }
+  },
+  {
+   "id": "tls-self-signed",
+   "stream": true,
+   "server": "https_self_signed",
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/length.sse"
+    }
+   ],
+   "expect": {
+    "error": "Tls",
+    "attempts": 1,
+    "completedRequestCount": 0
+   }
+  },
+  {
+   "id": "deadline-spans-retries",
+   "stream": true,
+   "timeoutMs": 1000,
+   "responses": [
+    {
+     "status": 503,
+     "bodyText": "busy",
+     "behavior": "delay_headers_ms:600"
+    },
+    {
+     "status": 503,
+     "bodyText": "busy",
+     "behavior": "delay_headers_ms:600"
+    },
+    {
+     "status": 200,
+     "body": "synthetic/length.sse"
+    }
+   ],
+   "expect": {
+    "error": "Timeout",
+    "maxElapsedMs": 1600
+   }
+  }
+ ],
+ "requests": {
+  "REQ_SIMPLE": "model='m', messages=[System('sys'), User([Text('hi')])], tools=[TAP], stream per case, timeoutMs per case (default 10000).",
+  "REQ_TWO_TURN": "Use exactly the messages of recorded/t2-stream-after-toolresult.request.json mapped to Message types (system, user text, Assistant(text=null, toolCalls=[call_00_tgkkz34k8kvme44t1cx8lpa9 tap {args}]), ToolResult, user text) and its tools.",
+  "REQ_IMAGE": "messages=[System('sys'), User([Text('look'), Image(bytes = ByteArray(64) { it.toByte() }, mime='image/jpeg')])], tools=[TAP].",
+  "TAP": "ToolSpec('tap','Tap one element of the current screen by its ref number.', '{\"type\":\"object\",\"properties\":{\"ref\":{\"type\":\"integer\"},\"why\":{\"type\":\"string\"}},\"required\":[\"ref\"]}')"
+ },
+ "shapes": {
+  "REQ_TWO_TURN_SHAPE": "POST /v1/chat/completions; JSON body, compared semantically (key order ignored) to recorded/t2-stream-after-toolresult.request.json with these differences allowed: assistant message has no 'reasoning' key; assistant 'content' may be null or absent. Must include stream=true and stream_options.include_usage=true. tools[].function.parameters must be a JSON object (not a string). tool_choice absent or 'auto'.",
+  "REQ_IMAGE_SHAPE": "messages[1].content is an array: [{type:text,text:'look'},{type:image_url,image_url:{url:'data:image/jpeg;base64,'+base64(0x00..0x3F)}}] (an optional 'detail' key is allowed)."
+ }
+}

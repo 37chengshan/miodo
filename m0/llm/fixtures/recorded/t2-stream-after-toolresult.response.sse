@@ -1,0 +1,30 @@
+data: {"id":"resp_021794816707549a4a9e4d164f3c176730993b0b2e8dd9dfc66f0","choices":[{"index":0,"delta":{}}],"created":1794816708,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"resp_021794816707549a4a9e4d164f3c176730993b0b2e8dd9dfc66f0","choices":[{"index":0,"delta":{}}],"created":1794816708,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"role":"assistant"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"content":"已点击搜索栏"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"content":"，淘宝"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"content":"搜索框"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"content":"已打开并"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"content":"弹出"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"content":"键盘。"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"resp_021794816707549a4a9e4d164f3c176730993b0b2e8dd9dfc66f0","choices":[{"index":0,"finish_reason":"stop","delta":{}}],"created":1794816708,"object":"chat.completion.chunk","system_fingerprint":"","usage":{"prompt_tokens":3287,"prompt_tokens_details":{"cached_read_tokens":3072,"cached_tokens":3072},"completion_tokens":15,"completion_tokens_details":{},"total_tokens":3302},"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: [DONE]
+

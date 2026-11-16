@@ -4,3 +4,5 @@ local.properties
 *.iml
 .idea/
 /m0/out/
+.kotlin/
+__pycache__/

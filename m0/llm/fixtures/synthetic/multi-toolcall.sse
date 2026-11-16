@@ -1,0 +1,18 @@
+data: {"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"role": "assistant"}}], "usage": null, "model": "Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"reasoning": "two taps"}}], "usage": null, "model": "Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call_a", "type": "function", "function": {"name": "tap", "arguments": ""}}]}}], "usage": null, "model": "Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{\"ref\": 1"}}]}}], "usage": null, "model": "Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 1, "id": "call_b", "type": "function", "function": {"name": "tap_xy", "arguments": "{\"x\": 50"}}]}}], "usage": null, "model": "Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "29, \"why\": \"搜索\"}"}}]}}], "usage": null, "model": "Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 1, "function": {"arguments": "0, \"y\": 120}"}}]}}], "usage": null, "model": "Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 100, "completion_tokens": 20, "prompt_tokens_details": {"cached_tokens": 64}, "completion_tokens_details": {"reasoning_tokens": 5}}, "model": "Opendsign/deepseek-v4.1-flash-eco"}
+
+data: [DONE]
+

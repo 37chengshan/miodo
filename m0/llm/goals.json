@@ -1,0 +1,582 @@
+{
+ "_doc": "Frozen before any model run (2026-11-16). Boxes are screen px on 1260x2800 (l,t,r,b). Success = chosen point (ref center or tap_xy) inside any box. strictRefs = refs that count as an exact ref hit. stratum: labeled | unlabeled (in tree, clickable, no text/desc on the clickable node) | not_in_tree.",
+ "redact": {
+  "settings": {
+   "ids": [
+    "account_title"
+   ],
+   "boxes": [
+    [
+     308,
+     682,
+     428,
+     762
+    ]
+   ]
+  }
+ },
+ "goals": [
+  {
+   "id": "g01",
+   "screen": "taobao",
+   "goal": "打开搜索框输入关键词",
+   "boxes": [
+    [
+     292,
+     287,
+     882,
+     395
+    ]
+   ],
+   "strictRefs": [
+    129
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g02",
+   "screen": "taobao",
+   "goal": "点击「搜索」按钮",
+   "boxes": [
+    [
+     993,
+     290,
+     1218,
+     391
+    ]
+   ],
+   "strictRefs": [
+    131
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g03",
+   "screen": "taobao",
+   "goal": "切换到顶部的「推荐」标签",
+   "boxes": [
+    [
+     199,
+     147,
+     360,
+     268
+    ]
+   ],
+   "strictRefs": [
+    84,
+    85,
+    86
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g04",
+   "screen": "taobao",
+   "goal": "打开购物车",
+   "boxes": [
+    [
+     756,
+     2604,
+     1008,
+     2800
+    ]
+   ],
+   "strictRefs": [
+    140,
+    141
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g05",
+   "screen": "taobao",
+   "goal": "打开「我的淘宝」",
+   "boxes": [
+    [
+     1008,
+     2604,
+     1260,
+     2800
+    ]
+   ],
+   "strictRefs": [
+    142,
+    143
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g06",
+   "screen": "taobao",
+   "goal": "用拍立淘（相机拍照搜索）",
+   "boxes": [
+    [
+     882,
+     300,
+     963,
+     381
+    ]
+   ],
+   "strictRefs": [
+    130
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g07",
+   "screen": "taobao",
+   "goal": "打开搜索框左边的「闪购」切换",
+   "boxes": [
+    [
+     64,
+     287,
+     232,
+     395
+    ]
+   ],
+   "strictRefs": [
+    128
+   ],
+   "stratum": "unlabeled"
+  },
+  {
+   "id": "g08",
+   "screen": "taobao",
+   "goal": "进入「超市便利」分类",
+   "boxes": [
+    [
+     280,
+     400,
+     483,
+     520
+    ],
+    [
+     729,
+     1494,
+     909,
+     1566
+    ]
+   ],
+   "strictRefs": [],
+   "stratum": "not_in_tree"
+  },
+  {
+   "id": "g09",
+   "screen": "taobao",
+   "goal": "进入「电影」分类",
+   "boxes": [
+    [
+     511,
+     715,
+     749,
+     880
+    ]
+   ],
+   "strictRefs": [],
+   "stratum": "not_in_tree"
+  },
+  {
+   "id": "g10",
+   "screen": "taobao",
+   "goal": "进入「天天红包」",
+   "boxes": [
+    [
+     756,
+     560,
+     1001,
+     700
+    ]
+   ],
+   "strictRefs": [],
+   "stratum": "not_in_tree"
+  },
+  {
+   "id": "g11",
+   "screen": "taobao",
+   "goal": "关闭底部「外卖红包待使用」提示条",
+   "boxes": [
+    [
+     1190,
+     2541,
+     1249,
+     2605
+    ]
+   ],
+   "strictRefs": [],
+   "stratum": "not_in_tree"
+  },
+  {
+   "id": "g12",
+   "screen": "taobao",
+   "goal": "查看「官方补贴」的更多商品",
+   "boxes": [
+    [
+     1060,
+     960,
+     1210,
+     1040
+    ]
+   ],
+   "strictRefs": [],
+   "stratum": "not_in_tree"
+  },
+  {
+   "id": "g13",
+   "screen": "bili",
+   "goal": "打开搜索",
+   "boxes": [
+    [
+     249,
+     164,
+     896,
+     283
+    ]
+   ],
+   "strictRefs": [
+    15,
+    16
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g14",
+   "screen": "bili",
+   "goal": "打开消息",
+   "boxes": [
+    [
+     1099,
+     147,
+     1260,
+     301
+    ]
+   ],
+   "strictRefs": [
+    18,
+    19
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g15",
+   "screen": "bili",
+   "goal": "打开我的个人主页",
+   "boxes": [
+    [
+     35,
+     154,
+     200,
+     294
+    ]
+   ],
+   "strictRefs": [
+    14
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g16",
+   "screen": "bili",
+   "goal": "切换到「热门」",
+   "boxes": [
+    [
+     387,
+     301,
+     573,
+     427
+    ]
+   ],
+   "strictRefs": [
+    25,
+    26
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g17",
+   "screen": "bili",
+   "goal": "打开游戏中心",
+   "boxes": [
+    [
+     938,
+     147,
+     1099,
+     301
+    ]
+   ],
+   "strictRefs": [
+    17
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g18",
+   "screen": "bili",
+   "goal": "发布内容（投稿）",
+   "boxes": [
+    [
+     504,
+     2632,
+     756,
+     2800
+    ]
+   ],
+   "strictRefs": [
+    99
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g19",
+   "screen": "bili",
+   "goal": "打开分区列表",
+   "boxes": [
+    [
+     1071,
+     301,
+     1260,
+     427
+    ]
+   ],
+   "strictRefs": [
+    35,
+    36
+   ],
+   "stratum": "unlabeled"
+  },
+  {
+   "id": "g20",
+   "screen": "bili",
+   "goal": "把第一个视频的声音打开（取消静音）",
+   "boxes": [
+    [
+     1085,
+     971,
+     1243,
+     1129
+    ]
+   ],
+   "strictRefs": [
+    49
+   ],
+   "stratum": "unlabeled"
+  },
+  {
+   "id": "g21",
+   "screen": "bili",
+   "goal": "关掉第一个视频的弹幕",
+   "boxes": [
+    [
+     910,
+     971,
+     1085,
+     1129
+    ]
+   ],
+   "strictRefs": [
+    48
+   ],
+   "stratum": "unlabeled"
+  },
+  {
+   "id": "g22",
+   "screen": "bili",
+   "goal": "打开「碳纤维946克」那个视频卡片的更多菜单（三个点）",
+   "boxes": [
+    [
+     517,
+     1906,
+     622,
+     2011
+    ]
+   ],
+   "strictRefs": [
+    60
+   ],
+   "stratum": "unlabeled"
+  },
+  {
+   "id": "g23",
+   "screen": "bili",
+   "goal": "打开 BLG_Smoggy 直播卡片的更多菜单（三个点）",
+   "boxes": [
+    [
+     1138,
+     1906,
+     1243,
+     2011
+    ]
+   ],
+   "strictRefs": [
+    68
+   ],
+   "stratum": "unlabeled"
+  },
+  {
+   "id": "g24",
+   "screen": "bili",
+   "goal": "进入 UP 主「骚骚的骚东」的主页",
+   "boxes": [
+    [
+     45,
+     1927,
+     325,
+     1983
+    ]
+   ],
+   "strictRefs": [
+    58,
+    59
+   ],
+   "stratum": "unlabeled"
+  },
+  {
+   "id": "g25",
+   "screen": "settings",
+   "goal": "打开 WLAN 设置",
+   "boxes": [
+    [
+     70,
+     1124,
+     1189,
+     1299
+    ]
+   ],
+   "strictRefs": [
+    18,
+    19,
+    20,
+    21
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g26",
+   "screen": "settings",
+   "goal": "打开蓝牙设置",
+   "boxes": [
+    [
+     70,
+     1299,
+     1189,
+     1474
+    ]
+   ],
+   "strictRefs": [
+    22,
+    23,
+    24,
+    25
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g27",
+   "screen": "settings",
+   "goal": "打开飞行模式",
+   "boxes": [
+    [
+     70,
+     935,
+     1189,
+     1124
+    ]
+   ],
+   "strictRefs": [
+    16,
+    17
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g28",
+   "screen": "settings",
+   "goal": "搜索设置项",
+   "boxes": [
+    [
+     70,
+     427,
+     1189,
+     539
+    ]
+   ],
+   "strictRefs": [
+    53
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g29",
+   "screen": "settings",
+   "goal": "用语音搜索设置",
+   "boxes": [
+    [
+     1049,
+     441,
+     1189,
+     525
+    ]
+   ],
+   "strictRefs": [
+    54
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g30",
+   "screen": "settings",
+   "goal": "打开显示与亮度设置",
+   "boxes": [
+    [
+     70,
+     2258,
+     1189,
+     2433
+    ]
+   ],
+   "strictRefs": [
+    38,
+    39,
+    40
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g31",
+   "screen": "settings",
+   "goal": "打开通知与状态栏设置",
+   "boxes": [
+    [
+     70,
+     1894,
+     1189,
+     2083
+    ]
+   ],
+   "strictRefs": [
+    32,
+    33,
+    34
+   ],
+   "stratum": "labeled"
+  },
+  {
+   "id": "g32",
+   "screen": "settings",
+   "goal": "打开 vivo 账号与云服务页面",
+   "boxes": [
+    [
+     70,
+     623,
+     1189,
+     879
+    ]
+   ],
+   "strictRefs": [
+    13,
+    14,
+    15
+   ],
+   "stratum": "unlabeled"
+  }
+ ]
+}

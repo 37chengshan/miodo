@@ -1,0 +1,54 @@
+data: {"id":"resp_0217948167112147f903ef278210a935664acc7f34a2224d8022f","choices":[{"index":0,"delta":{}}],"created":1794816712,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"resp_0217948167112147f903ef278210a935664acc7f34a2224d8022f","choices":[{"index":0,"delta":{}}],"created":1794816712,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"reasoning":"Search"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"reasoning":" page opened,"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"reasoning":" keyboard up. Goal"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"reasoning":" achieved"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"reasoning":"."}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"role":"assistant"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"content":"搜索"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"content":"框"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"content":"已打开，键盘已"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"content":"弹出并"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"content":"处于"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"content":"输入"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"content":"状态"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{"content":"。"}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"","choices":[{"index":0,"delta":{}}],"created":0,"object":"chat.completion.chunk","system_fingerprint":"","usage":null,"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id":"resp_0217948167112147f903ef278210a935664acc7f34a2224d8022f","choices":[{"index":0,"finish_reason":"stop","delta":{}}],"created":1794816712,"object":"chat.completion.chunk","system_fingerprint":"","usage":{"prompt_tokens":3244,"prompt_tokens_details":{"cached_read_tokens":3072,"cached_tokens":3072},"completion_tokens":24,"completion_tokens_details":{"reasoning_tokens":10},"total_tokens":3268},"model":"Opendsign/deepseek-v4.1-flash-eco"}
+
+data: [DONE]
+

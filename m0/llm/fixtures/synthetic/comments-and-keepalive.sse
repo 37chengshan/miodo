@@ -1,0 +1,14 @@
+: keep-alive
+
+data: {"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"content": "a"}}], "usage": null, "model": "Opendsign/deepseek-v4.1-flash-eco"}
+
+
+
+: ping
+
+data: {"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"content": "b"}}], "usage": null, "model": "Opendsign/deepseek-v4.1-flash-eco"}
+
+data: {"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": null, "model": "Opendsign/deepseek-v4.1-flash-eco"}
+
+data: [DONE]
+
