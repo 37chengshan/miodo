@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """M0-D offline paired eval: tree-only vs tree+screenshot on frozen goals (goals.json).
-Usage: eval.py <model> <reps> [screens,comma] [--grid] [--coords pixel] [--full] [--zoom] [--goals g08,g09]
+Usage: eval.py <model> <reps> [screens,comma] [--grid] [--coords pixel] [--full] [--zoom] [--goals g08,g09] [--agg]
 Prefix order (system, tools, tree, image) is fixed per screen so the provider prefix cache hits; the goal is last."""
 import base64, hashlib, io, json, sys, time, uuid, pathlib, urllib.error, urllib.request
 from dataclasses import dataclass
 from typing import Any
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageDraw
+from tree_agg import serialize_rows
 
 H = pathlib.Path(__file__).parent
 OUT = H.parent / "out" / "10AF3N0RRS003MT"
@@ -26,6 +27,7 @@ def parse_cli(argv: list[str]) -> tuple[str, int, str | None, dict[str, Any]]:
         "full": False,
         "zoom": False,
         "goals": None,
+        "agg": False,
     }
     screen_arg: str | None = None
     i = 0
@@ -35,6 +37,8 @@ def parse_cli(argv: list[str]) -> tuple[str, int, str | None, dict[str, Any]]:
             opts["grid"] = True
         elif arg == "--full":
             opts["full"] = True
+        elif arg == "--agg":
+            opts["agg"] = True
         elif arg == "--zoom":
             opts["zoom"] = True
         elif arg == "--coords":
@@ -68,6 +72,7 @@ GRID = bool(OPTS["grid"])
 COORDS = str(OPTS["coords"])
 FULL = bool(OPTS["full"])
 ZOOM = bool(OPTS["zoom"])
+AGG = bool(OPTS["agg"])
 GOALS_FILTER = OPTS["goals"]
 G = json.loads((H / "goals.json").read_text())
 if GOALS_FILTER is not None:
@@ -128,23 +133,8 @@ def load_screen(name: str) -> Screen:
     d = json.loads((OUT / f"{name}-imp.json").read_text())
     app = {w["id"] for w in d["windows"] if w["type"] == "application" and w.get("active")}
     red = G.get("redact", {}).get(name, {})
-    els, rows = {}, []
-    for e in d["elements"]:
-        if e["win"] not in app:
-            continue
-        l, t, r, b = map(int, e["b"].split())
-        if r <= l or b <= t or r <= 0 or b <= 0 or l >= W or t >= HH:
-            continue  # off-screen / degenerate: not shown, not tappable
-        label = (e.get("text") or e.get("desc") or "").replace("\n", " ")
-        rid = (e.get("id") or "").split("/")[-1]
-        if rid in red.get("ids", []):
-            label = "[已遮挡]"
-        if not label and not e.get("click") and not rid:
-            continue
-        els[e["ref"]] = (l, t, r, b)
-        flags = " ".join(f for f, on in (("click", e.get("click")), ("edit", e.get("edit")), ("scroll", e.get("scroll"))) if on)
-        rows.append(f'[{e["ref"]}] {e["cls"]} "{label[:40]}"' + (f" id={rid}" if rid else "") + (f" {flags}" if flags else "")
-                    + f" box={n(l, W)},{n(t, HH)},{n(r, W)},{n(b, HH)}")
+    elements = [e for e in d["elements"] if e["win"] in app]
+    els, rows = serialize_rows(elements, set(red.get("ids", [])), AGG)
     im = Image.open(OUT / f"{name}.jpg").convert("RGB")
     dr = ImageDraw.Draw(im)
     for bx in red.get("boxes", []):

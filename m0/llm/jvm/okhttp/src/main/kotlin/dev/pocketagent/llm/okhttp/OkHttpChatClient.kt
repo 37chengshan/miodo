@@ -381,6 +381,8 @@ class OkHttpChatClient(
                     val payload = pendingData.joinToString("\n")
                     pendingData.clear()
                     if (payload == "[DONE]") break
+                    // Strict syntax + exactly one value before org.json gets to be lenient.
+                    StrictJson.requireDocument(payload, "SSE data")
                     val chunk = try {
                         JSONObject(payload)
                     } catch (e: JSONException) {
@@ -497,6 +499,8 @@ class OkHttpChatClient(
         private fun parseNonStream(response: Response, attempt: Int): Turn {
             val body = response.body ?: throw LlmError.Empty()
             val payload = decodeUtf8Strict(readBodyCapped(body), "response body")
+            // Strict syntax + exactly one value before org.json gets to be lenient.
+            StrictJson.requireDocument(payload, "response body")
             val root = try {
                 JSONObject(payload)
             } catch (e: JSONException) {

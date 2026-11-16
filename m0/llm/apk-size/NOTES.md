@@ -203,3 +203,116 @@ Build artifacts are under `m0/llm/apk-size/build/` (git-ignored). The app id is
   emulator, not benchmarks.
 * The runtime proof used runtime overrides for endpoint/model (defaults stay as specified); the
   APKs measured in §1 are exactly the APKs that were installed and run.
+
+## v3 rebuild (T4b, 2026-11-16)
+
+Branch `loop/m0d`, HEAD `ca20287dec95566558ced97d450d94285008c2aa`
+("m0-d: OkHttp client passes oracle v3 (55/55); T8 pixel-coordinate grounding").
+
+Clean rebuild of the measured flavors:
+`./gradlew -p m0/llm/apk-size clean assembleBaselineRelease assembleOkhttpRelease`
+(AGP 9.2.1, Kotlin 2.3.0, R8 + shrinkResources, debug signing). Rebuilding again after adding the
+unmeasured `verify` flavor produced the same sizes and hashes, i.e. that flavor does not affect them.
+
+| flavor | APK bytes | sha256 | classes*.dex bytes |
+|---|---:|---|---:|
+| baseline | 23,518 | `2264d4862254ce7dfd9e61fa47937fd09546c785deb1cf61f7bc778f6960b68c` | 3,128 |
+| okhttp (v3 client) | 286,281 | `06697a12bff87d30f7910d00ef6e07d8d71d54c8f84578add9b1ede460e2e966` | 224,016 |
+
+okhttp-vs-baseline delta: +262,763 APK bytes, +220,888 dex bytes. The W3 table above
+(281,209 / 218,944) was measured with the pre-v3 client; this rebuild is the current HEAD.
+Signing makes byte-identical APK hashes across separate builds non-guaranteed; the sizes and dex
+bytes are stable (the clean rebuild and the post-verify incremental rebuild agree on both).
+
+### In-app oracle replay on Android's org.json (release, R8-minified)
+
+A fourth, **unmeasured** flavor `verify` packages `cases.json` + `fixtures/` as read-only assets and
+replays the JSON/tool-call cases in-process: `VerifyActivity` starts an in-app `MockWebServer` on
+127.0.0.1 (cleartext for that host is already allowed by the NSC) and drives the real minified
+`OkHttpChatClient`, comparing against `cases.json` (turn fields, error type, code/body, attempts,
+requestCount and the `REQ_TWO_TURN_SHAPE` request body). The flavor's APK is
+`assembleVerifyRelease` → 375,742 bytes (test-only, not part of the size table).
+
+Emulator `xiaopiao-phone-4` (API 34, headless); every adb command used `-s emulator-5554` and the
+physical phone was never addressed:
+
+```
+adb -s emulator-5554 install -r build/outputs/apk/verify/release/m0-llm-apk-size-verify-release.apk
+adb -s emulator-5554 shell am start -n dev.pocketagent.apksize/.VerifyActivity
+# logcat -s M0D:*
+I/M0D: verify-activity create release=true sdk=34
+I/M0D: REPLAY cases=17 client=OkHttpChatClient
+I/M0D: CASE rec-nonstream-toolcall PASS
+... (all 17 PASS, no AndroidRuntime lines)
+I/M0D: REPLAY passed=17 failed=0 total=17
+```
+
+| case | Android/R8 result |
+|---|---|
+| rec-nonstream-toolcall | PASS |
+| rec-stream-toolcall | PASS |
+| rec-stream-text-after-toolresult | PASS (incl. REQ_TWO_TURN request shape) |
+| multi-toolcall | PASS |
+| bad-args | PASS (`Malformed`) |
+| v3-tool-id-changes | PASS (`Malformed`) |
+| v3-duplicate-tool-id | PASS (`Malformed`) |
+| v3-negative-index | PASS (`Malformed`) |
+| v3-missing-index | PASS (`Malformed`) |
+| v3-wrong-type-content | PASS (`Malformed`) |
+| v3-object-arguments | PASS (`Malformed`) |
+| v3-trailing-garbage-args | PASS (`Malformed`) |
+| v3-duplicate-key-args | PASS (`Malformed`) |
+| v3-lenient-json-args | PASS (`Malformed`) |
+| v3-oversized-args | PASS (`Malformed`) |
+| v3-invalid-utf8 | PASS (`Malformed`) |
+| v3-utf8-split-bytes | PASS (text decoded across 1-byte flushes) |
+
+Conclusion: Android's org.json plus R8 did not change any observed behaviour for these cases, and
+`StrictJson` (which does not use org.json) behaves identically on-device. `cases.json`, the
+contract and `OkHttpChatClient` were not edited; only `m0/llm/apk-size` gained the verification
+flavor. The emulator was killed with `adb -s emulator-5554 emu kill`.
+
+## v4 rebuild (T4c, 2026-11-16)
+
+Codex round 2 #4: the client validated tool arguments strictly but handed whole envelopes to
+lenient org.json. `OkHttpChatClient` now calls `StrictJson.requireDocument` (exactly one complete
+JSON value, no duplicate keys, strict syntax) on every SSE data payload and every non-stream body
+*before* `JSONObject`; `cases.json`, the contract and the fixtures were not edited.
+
+Tree: HEAD `8da13c819e04eb9bd2c8377b6655071a537da314`, plus the coordinator's uncommitted v4 oracle
+(`cases.json` + 5 fixtures) and this task's client change. Rebuilt with
+`./gradlew -p m0/llm/apk-size assembleBaselineRelease assembleOkhttpRelease assembleVerifyRelease`.
+
+| flavor | APK bytes | sha256 | classes*.dex bytes |
+|---|---:|---|---:|
+| baseline | 23,518 | `2264d4862254ce7dfd9e61fa47937fd09546c785deb1cf61f7bc778f6960b68c` | 3,128 |
+| okhttp (v4 client) | 286,469 | `ee4112756d1122778d9bb483743911ebc2145fd32fdf0793cb8cad9eae3643bc` | 224,204 |
+
+okhttp-vs-baseline: +262,951 APK bytes, +221,076 dex bytes. Versus the v3 rebuild (286,281 / 224,016)
+the strict-envelope checks cost +188 APK/dex bytes. The verify APK is 377,488 bytes (test-only).
+
+`./gradlew -p m0/llm/jvm/okhttp test --rerun-tasks` → **60/60** (`tests=60 failures=0 errors=0`),
+including the five new v4 cases. The Android R8 replay (same verify flavor, now 22 cases) ran on
+emulator `xiaopiao-phone-4` at its own port (`-port 5556`, serial `emulator-5556`; only that serial
+was used, the physical phone was not connected):
+
+```
+I/M0D: verify-activity create release=true sdk=34
+I/M0D: REPLAY cases=22 client=OkHttpChatClient
+I/M0D: CASE v4-nonstream-trailing-garbage PASS
+I/M0D: CASE v4-nonstream-duplicate-key PASS
+I/M0D: CASE v4-nonstream-single-quoted PASS
+I/M0D: CASE v4-sse-event-trailing-garbage PASS
+I/M0D: CASE v4-sse-event-duplicate-key PASS
+I/M0D: REPLAY passed=22 failed=0 total=22
+```
+
+| v4 case | JVM (org.json) | Android release APK |
+|---|---|---|
+| v4-nonstream-trailing-garbage | PASS (`Malformed`) | PASS |
+| v4-nonstream-duplicate-key | PASS (`Malformed`) | PASS |
+| v4-nonstream-single-quoted | PASS (`Malformed`) | PASS |
+| v4-sse-event-trailing-garbage | PASS (`Malformed`) | PASS |
+| v4-sse-event-duplicate-key | PASS (`Malformed`) | PASS |
+
+The emulator was killed with `adb -s emulator-5556 emu kill`.

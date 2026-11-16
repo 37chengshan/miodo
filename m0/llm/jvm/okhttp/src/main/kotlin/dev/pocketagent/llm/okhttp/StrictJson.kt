@@ -4,18 +4,24 @@ import dev.pocketagent.llm.LlmError
 import java.util.HashSet
 
 /**
- * Small strict RFC 8259 validator for tool-call arguments.
+ * Small strict RFC 8259 validator for tool-call arguments and whole protocol documents (SSE data
+ * payloads, non-stream response bodies).
  *
  * org.json is lenient (single quotes, unquoted keys, comments, trailing commas, duplicate keys), so
- * arguments are validated here instead. The parser builds no value tree: it scans once and stops at
- * the first violation. It only uses plain String/Char operations, so it behaves identically on the
- * JVM and on Android's org.json.
+ * strict inputs are validated here before they reach it. The parser builds no value tree: it scans
+ * once and stops at the first violation. It only uses plain String/Char operations, so it behaves
+ * identically on the JVM and on Android's org.json.
  */
 internal object StrictJson {
 
+    /** Requires [text] to hold exactly one complete JSON value; duplicate keys are rejected. */
+    fun requireDocument(text: String, what: String) {
+        Parser(text, what).parseDocument(objectRoot = false)
+    }
+
     /** Requires [text] to hold exactly one complete JSON object; duplicate keys are rejected. */
     fun requireObject(text: String, what: String) {
-        Parser(text, what).parseDocument()
+        Parser(text, what).parseDocument(objectRoot = true)
     }
 
     private const val MAX_DEPTH = 128
@@ -24,12 +30,13 @@ internal object StrictJson {
     private class Parser(private val text: String, private val what: String) {
         private var index = 0
 
-        fun parseDocument() {
+        fun parseDocument(objectRoot: Boolean) {
             skipWhitespace()
-            if (peek() != '{') fail("must be a JSON object")
-            parseObject(0)
+            if (atEnd()) fail("empty input")
+            if (objectRoot && peek() != '{') fail("must be a JSON object")
+            parseValue(0)
             skipWhitespace()
-            if (index != text.length) fail("trailing data after the JSON object")
+            if (index != text.length) fail("trailing data after the JSON value")
         }
 
         private fun parseValue(depth: Int) {

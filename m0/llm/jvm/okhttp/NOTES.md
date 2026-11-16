@@ -37,8 +37,8 @@ expresses that as `compileOnly` + test runtime.
 
 | File | LOC |
 |---|---|
-| `src/main/kotlin/dev/pocketagent/llm/okhttp/OkHttpChatClient.kt` (impl + `RequestJson`) | 983 |
-| `src/main/kotlin/dev/pocketagent/llm/okhttp/StrictJson.kt` (strict RFC 8259 validator) | 194 |
+| `src/main/kotlin/dev/pocketagent/llm/okhttp/OkHttpChatClient.kt` (impl + `RequestJson`) | 987 |
+| `src/main/kotlin/dev/pocketagent/llm/okhttp/StrictJson.kt` (strict RFC 8259 validator) | 201 |
 | `../contract/src/dev/pocketagent/llm/ChatClient.kt` (contract, included verbatim) | 103 |
 | test entry point `OkHttpConformanceTest.kt` | 9 |
 
@@ -123,14 +123,29 @@ expresses that as `compileOnly` + test runtime.
     multi-address host (e.g. `localhost` → 127.0.0.1 + ::1) would try only the other address and
     fail. Passing an identity-different delegating `ProxySelector` makes each per-call client create
     a fresh RouteDatabase while preserving the caller's proxy selection exactly.
-17. **Transport details**: `Content-Type: application/json` (exact), POST to `<base>/chat/completions`,
+17. **Whole envelopes are strict too** (v4): every SSE `data:` payload and every non-stream body is
+    validated with `StrictJson.requireDocument` (exactly one complete JSON value, strict syntax, no
+    duplicate keys) *before* it reaches org.json. Arguments keep using `requireObject` (the root
+    must be an object).
+18. **Transport details**: `Content-Type: application/json` (exact), POST to `<base>/chat/completions`,
     `Authorization: Bearer <key>` only to the resolved endpoint, redirects disabled, no transport
     retries; `attempts` counts the requests that reached the server.
 
-## Result (v3 oracle, 55 cases)
+## Result (v4 oracle, 60 cases)
 
-`./gradlew -p m0/llm/jvm/okhttp test --rerun-tasks` → **55 dynamic tests, 55 passed, 0 failed**
-(test XML: `tests=55 failures=0 errors=0 skipped=0`); four full-suite runs of this code were green.
+`./gradlew -p m0/llm/jvm/okhttp test --rerun-tasks` → **60 dynamic tests, 60 passed, 0 failed**
+(test XML: `tests=60 failures=0 errors=0 skipped=0`), including the five v4 envelope cases:
+
+| v4 case | Result |
+|---|---|
+| v4-nonstream-trailing-garbage | PASS (`Malformed`) |
+| v4-nonstream-duplicate-key | PASS (`Malformed`) |
+| v4-nonstream-single-quoted | PASS (`Malformed`) |
+| v4-sse-event-trailing-garbage | PASS (`Malformed`) |
+| v4-sse-event-duplicate-key | PASS (`Malformed`) |
+
+The same five cases also pass on the R8-minified Android release APK via the `m0/llm/apk-size`
+`verify` flavor (22/22 replay cases), see that directory's NOTES.
 
 New v3 cases:
 

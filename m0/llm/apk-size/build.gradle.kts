@@ -51,6 +51,11 @@ android {
         create("sdk") {
             dimension = "llm"
         }
+        // Not measured: release build that replays the JSON/tool-call oracle cases in-process
+        // against the R8-minified OkHttpChatClient, with MockWebServer served from app assets.
+        create("verify") {
+            dimension = "llm"
+        }
     }
 
     sourceSets {
@@ -68,6 +73,14 @@ android {
                 "../jvm/contract/src",
                 "src/harness/kotlin",
             )
+        }
+        getByName("verify") {
+            kotlin.srcDirs(
+                "../jvm/okhttp/src/main/kotlin",
+                "../jvm/contract/src",
+            )
+            // Oracle + fixtures are packaged read-only; they are not copied or edited.
+            assets.srcDirs("../fixtures", "../jvm/conformance")
         }
     }
 
@@ -88,4 +101,6 @@ dependencies {
     // org.json comes from the Android framework (android.jar), so the OkHttp client needs no JSON dep.
     "okhttpImplementation"("com.squareup.okhttp3:okhttp:4.12.1")
     "sdkImplementation"("com.openai:openai-java:4.105.0")
+    "verifyImplementation"("com.squareup.okhttp3:okhttp:4.12.1")
+    "verifyImplementation"("com.squareup.okhttp3:mockwebserver:4.12.1")
 }

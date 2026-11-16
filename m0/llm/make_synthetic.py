@@ -55,6 +55,15 @@ f["v3-finish-then-drop.sse"] = raw({"choices": [{"index": 0, "delta": {"content"
 f["v3-nonstream-ok.json"] = json.dumps({"choices": [{"index": 0, "finish_reason": "stop", "message": {"content": "ok"}}]})
 for k, v in f.items():
     (D / k).write_text(v)
+# ---- oracle v4 (Codex round 2): whole-envelope strictness ----
+f["v4-nonstream-trailing.json"] = json.dumps({"choices": [{"index": 0, "finish_reason": "stop", "message": {"content": "ok"}}]}) + "GARBAGE"
+f["v4-nonstream-dupkey.json"] = '{"choices":[{"index":0,"finish_reason":"stop","message":{"content":"ok"}}],"choices":[]}'
+f["v4-nonstream-singlequote.json"] = "{'choices':[{'index':0,'finish_reason':'stop','message':{'content':'ok'}}]}"
+f["v4-sse-event-trailing.sse"] = "data: " + json.dumps({"choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]}) + " GARBAGE\n\n" + DONE
+f["v4-sse-event-dupkey.sse"] = 'data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"choices":[]}\n\n' + DONE
+for k, v in f.items():
+    if k.startswith("v4-"):
+        (D / k).write_text(v)
 # binary fixtures
 (D / "v3-utf8-invalid.sse").write_bytes(("data: " + json.dumps({"choices": [{"index": 0, "delta": {"content": "X"}, "finish_reason": "stop"}]}) + "\n\n" + DONE).encode().replace(b'"X"', b'"\xff"'))
 (D / "v3-oversized-line.sse").write_bytes(b": " + b"x" * (1024 * 1024 + 1) + b"\n\n" + (ch({"content": "ok"}) + ch(finish="stop") + DONE).encode())

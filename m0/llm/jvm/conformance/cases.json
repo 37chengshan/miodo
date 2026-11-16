@@ -1,5 +1,5 @@
 {
- "_doc": "M0-D conformance oracle. Owned by coordinator. Server = okhttp3 MockWebServer replaying 'responses' in order. Default request = REQ_SIMPLE (see conformance README). 'expect.turn' fields not listed are not checked. reasoning: compare with 'reasoningNonEmpty'. All error expectations are LlmError subclasses by simple name. server='https_self_signed': serve over HTTPS with a freshly generated self-signed cert the client does NOT trust (client uses the platform default trust store); completedRequestCount = requests the server fully received (0 if the handshake failed). v3 (2026-11-16, Codex review): EVERY request must be POST to <base>/chat/completions with Content-Type application/json and the Authorization header (runner checks globally). Unknown keys in 'expect' must fail the case. If expect.turn has no 'toolCalls' key, toolCalls must be []. New behaviors: chunk_bytes:N (write the body N bytes per flush), disconnect_at_eof (close socket instead of clean end), interruptAwaitAfterMs, cancelRace, subsequentAwaits, workerThreadsReleased.",
+ "_doc": "M0-D conformance oracle. Owned by coordinator. Server = okhttp3 MockWebServer replaying 'responses' in order. Default request = REQ_SIMPLE (see conformance README). 'expect.turn' fields not listed are not checked. reasoning: compare with 'reasoningNonEmpty'. All error expectations are LlmError subclasses by simple name. server='https_self_signed': serve over HTTPS with a freshly generated self-signed cert the client does NOT trust (client uses the platform default trust store); completedRequestCount = requests the server fully received (0 if the handshake failed). v3 (2026-11-16, Codex review): EVERY request must be POST to <base>/chat/completions with Content-Type application/json and the Authorization header (runner checks globally). Unknown keys in 'expect' must fail the case. If expect.turn has no 'toolCalls' key, toolCalls must be []. New behaviors: chunk_bytes:N (write the body N bytes per flush), disconnect_at_eof (close socket instead of clean end), interruptAwaitAfterMs, cancelRace, subsequentAwaits, workerThreadsReleased. v4 (Codex round 2): every SSE data payload and every non-stream body must be exactly one strict RFC 8259 JSON value before any lenient parsing.",
  "cases": [
   {
    "id": "rec-nonstream-toolcall",
@@ -1029,6 +1029,84 @@
    "expect": {
     "error": "Cancelled",
     "note": "cancel() called twice; await() called from 3 threads; all Cancelled"
+   }
+  },
+  {
+   "id": "v4-nonstream-trailing-garbage",
+   "stream": false,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v4-nonstream-trailing.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v4-nonstream-duplicate-key",
+   "stream": false,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v4-nonstream-dupkey.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v4-nonstream-single-quoted",
+   "stream": false,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v4-nonstream-singlequote.json",
+     "contentType": "application/json"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v4-sse-event-trailing-garbage",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v4-sse-event-trailing.sse"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
+   }
+  },
+  {
+   "id": "v4-sse-event-duplicate-key",
+   "stream": true,
+   "responses": [
+    {
+     "status": 200,
+     "body": "synthetic/v4-sse-event-dupkey.sse"
+    }
+   ],
+   "expect": {
+    "error": "Malformed",
+    "attempts": 1,
+    "requestCount": 1
    }
   }
  ],
