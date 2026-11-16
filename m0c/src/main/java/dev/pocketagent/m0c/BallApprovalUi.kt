@@ -1,7 +1,11 @@
 package dev.pocketagent.m0c
 
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import dev.pocketagent.m0c.ui.Motion
+import org.json.JSONArray
 import dev.pocketagent.contracts.Approval
 import dev.pocketagent.m0c.ui.CapsuleButton
 import dev.pocketagent.m0c.ui.CapsuleState
@@ -82,23 +86,36 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
         actions?.let(call)
     }
 
-    /** Record ui-capsule once all buttons of the review card have a position. */
-    private fun published(centers: Map<CapsuleButton, Pair<Int, Int>>) {
+    /** Record ui-capsule once all review buttons are placed and the card's enter animation has settled. */
+    private fun published(placed: Set<CapsuleButton>) {
         val base = pendingRecord ?: return
-        val need = setOf(CapsuleButton.ALLOW, CapsuleButton.DENY, CapsuleButton.STOP)
-        if (!centers.keys.containsAll(need)) return
+        if (!placed.containsAll(NEED)) return
         pendingRecord = null
-        fun xy(b: CapsuleButton) = centers.getValue(b).let { listOf(it.first, it.second) }
-        service.recorder.record(
-            "ui-capsule",
-            base + mapOf("allowXY" to xy(CapsuleButton.ALLOW), "denyXY" to xy(CapsuleButton.DENY), "stopXY" to xy(CapsuleButton.STOP)),
-        )
+        handler.postDelayed({
+            val centers = host.currentCenters()
+            if (!centers.keys.containsAll(NEED)) return@postDelayed
+            fun xy(b: CapsuleButton) = centers.getValue(b).let { JSONArray(listOf(it.first, it.second)) }
+            val coords = mapOf("allowXY" to xy(CapsuleButton.ALLOW), "denyXY" to xy(CapsuleButton.DENY), "stopXY" to xy(CapsuleButton.STOP))
+            service.recorder.record("ui-capsule", base + coords)
+            service.recorder.record("capsule-coords", coords)
+        }, (Motion.CARD_IN_MS + SETTLE_MS).toLong())
     }
 
-    private fun appLabel(pkg: String): String? = try {
+    private companion object {
+        val NEED = setOf(CapsuleButton.ALLOW, CapsuleButton.DENY, CapsuleButton.STOP)
+        const val SETTLE_MS = 120
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    /**
+     * The app is verified by the observed window's package; the label is cosmetic. Package visibility
+     * (Android 11+) can hide the label, so fall back to the package name instead of reporting "unverified".
+     */
+    private fun appLabel(pkg: String): String = try {
         val pm = service.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
     } catch (_: PackageManager.NameNotFoundException) {
-        null
+        pkg
     }
 }

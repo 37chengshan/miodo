@@ -71,7 +71,7 @@ class M0cService : AccessibilityService() {
         private set
     lateinit var recorder: E2eRecorder
         private set
-    lateinit var capsuleUi: CapsuleApprovalUi
+    lateinit var capsuleUi: BallApprovalUi
         private set
     lateinit var authenticator: AndroidAuthenticator
         private set
@@ -101,7 +101,7 @@ class M0cService : AccessibilityService() {
         super.onCreate()
         paths = M0Paths(this)
         recorder = E2eRecorder(paths.e2e)
-        capsuleUi = CapsuleApprovalUi(this)
+        capsuleUi = BallApprovalUi(this)
         authenticator = AndroidAuthenticator(this, capsuleUi)
     }
 

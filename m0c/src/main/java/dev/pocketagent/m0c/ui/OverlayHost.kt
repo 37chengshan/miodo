@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -49,13 +50,13 @@ class OverlayHost(
     private val onAllow: () -> Unit,
     private val onDeny: () -> Unit,
     private val onStop: () -> Unit,
-    /** Screen-pixel centers of the buttons after each layout. */
-    private val onButtons: (Map<CapsuleButton, Pair<Int, Int>>) -> Unit,
+    /** Called when the set of placed buttons changes; read positions with [currentCenters]. */
+    private val onButtons: (Set<CapsuleButton>) -> Unit,
 ) {
     val state = mutableStateOf<CapsuleState>(CapsuleState.Hidden)
     private var view: ComposeView? = null
     private var owner: OverlayOwner? = null
-    private val centers = mutableMapOf<CapsuleButton, Pair<Int, Int>>()
+    private val coords = mutableMapOf<CapsuleButton, LayoutCoordinates>()
     private val params = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
@@ -71,7 +72,7 @@ class OverlayHost(
     }
 
     fun show(next: CapsuleState) {
-        centers.clear()
+        coords.clear()
         if (next is CapsuleState.Review) liftForCard()
         state.value = next
         if (view == null) attach()
@@ -79,7 +80,7 @@ class OverlayHost(
 
     fun hide() {
         state.value = CapsuleState.Hidden
-        centers.clear()
+        coords.clear()
     }
 
     fun destroy() {
@@ -94,6 +95,9 @@ class OverlayHost(
         val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val screenW = context.resources.displayMetrics.widthPixels
         val v = ComposeView(context).apply {
+            // Our own accessibility service must never observe (or query) its own capsule: querying our own
+            // window from the service's main thread self-deadlocks with Compose answering on that same thread.
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             setViewTreeLifecycleOwner(o)
             setViewTreeSavedStateRegistryOwner(o)
             setContent {
@@ -120,14 +124,20 @@ class OverlayHost(
         owner = o
     }
 
-    private fun placed(button: CapsuleButton, coords: LayoutCoordinates) {
-        val v = view ?: return
+    private fun placed(button: CapsuleButton, c: LayoutCoordinates) {
+        val isNew = button !in coords
+        coords[button] = c
+        if (isNew) onButtons(coords.keys.toSet())
+    }
+
+    /** Current on-screen centers (reads live transforms, so call after enter animations settle). */
+    fun currentCenters(): Map<CapsuleButton, Pair<Int, Int>> {
+        val v = view ?: return emptyMap()
         val loc = IntArray(2).also { v.getLocationOnScreen(it) }
-        val b = coords.boundsInWindow()
-        val center = (loc[0] + b.center.x).toInt() to (loc[1] + b.center.y).toInt()
-        if (centers[button] == center) return
-        centers[button] = center
-        onButtons(centers.toMap())
+        return coords.filterValues { it.isAttached }.mapValues { (_, c) ->
+            val b = c.boundsInWindow()
+            (loc[0] + b.center.x).toInt() to (loc[1] + b.center.y).toInt()
+        }
     }
 
     /** Keep at least MIN_CARD dp of room below the window top so the card is usable at large font scales. */

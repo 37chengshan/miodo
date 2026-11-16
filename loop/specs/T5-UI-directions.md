@@ -26,7 +26,11 @@
 
 ## 交付记录（主控，2026-11-16 19:38）
 **代码**：`m0c/.../ui/Tokens.kt`（颜色亮/暗两套、间距、尺寸、字号、动效时长）、`ui/CapsuleContent.kt`（悬浮球、步骤气泡、核对清单卡）、`ui/OverlayHost.kt`（TYPE_ACCESSIBILITY_OVERLAY + WRAP_CONTENT + 自带 Lifecycle/SavedState owner，可上下拖动，卡片太高时把窗口往上抬）、`BallApprovalUi.kt`（实现 ApprovalUi；在 `ui-capsule` 事件里公布 allowXY/denyXY/stopXY）。debug 专用：`UiGalleryActivity`（压测页）。
-**还没接上**：M0cService 里现在还是占位的 CapsuleApprovalUi。A 在修 Codex 提的问题（同一批文件），等 A 修完再切换，并跑 E2E 11+3 个场景。
+**已接上**（20:19）：M0cService 改用 BallApprovalUi，E2E **14/14**（主控跑的）。接入时修了 3 个问题：
+1. App 名字查不到（安卓 11+ 的包可见性限制）时被判成「核实不了」→ 没有允许按钮 → ui-capsule 一直不发。App 是靠观察到的包名核实的，名字只是显示用，查不到就显示包名。
+2. 按钮坐标改成卡片进场动画结束后再读（等 200+120ms），否则会偏几十像素。
+3. 悬浮窗设成 `IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS`：去掉了「服务观察到自己的 ComposeView」这件事。第一次失败时的主线程超时，可能是自查询死锁，也可能和问题 1 有关；两处是一起改的，**没有分开验证**。
+- **代价（M1 要解决）**：胶囊现在对 TalkBack 也隐藏了，视障用户用不了。M1 的方案：恢复可见，改成在服务里过滤自己窗口的事件、从不查询自己的窗口，然后跑 TalkBack 验收。
 **token**：颜色只有一个强调色（蓝），绿色表示已核实，红色表示停止或核实不了；对比度全部 ≥4.5:1（color_ramp.py 核过）。圆角：卡片 20、按钮胶囊。触控区域 ≥48dp。
 **动效**：卡片从球的位置长出来（scale 0.92→1 + 淡入，200ms，FastOutSlowIn，原点跟着语言方向，在球那一侧）；收起 140ms；核对行依次出现，每行错开 40ms、各 180ms；按下按钮 scale 0.97、120ms；球上的进度弧 1.4 秒转一圈（审批时停下，并出现红点）。Compose 动画会跟随系统的「动画时长缩放」设置。
 **语言**：中文（默认）和英文都有完整文案；debug 包开了伪语言。**所有文字都在资源文件里**（包括 contentDescription），行高用 em 相对值，开了 supportsRtl，左右停靠按语言方向换算。以后加语言只要新增 values-xx，不用改代码；安全文案必须有母语者审过才上线。
