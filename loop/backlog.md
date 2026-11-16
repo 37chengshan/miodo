@@ -39,3 +39,5 @@ Orca run：`run_b96916f5d8d4`
 - P0-push 追加：art/ref/style-ref.jpg 是第三方图，永远不入库；只有 canon.png 和由它生成的帧可以入库。
 - 2026-11-16 22:33 Codex 第 4 轮：M0-C 不过（generation 不代表设备内容的版本、epoch 可能回退、admission 里有多次 SET_TEXT、rebind 合同和 admission 矛盾）。E17 结案（合法的失败即关闭）。改走：安全声明重新划定范围（C1–C3，残余时间窗要实测）→ 先和 Codex 对齐 → A 先写出会挂的测试，再修 → 第 5 轮。第 5 轮还不过 → 让 tt 在这几个里选：带限制通过（只在模拟器/测试 App 上，Safety Go 保持关闭）/ 缩小支持的敏感动作范围 / 再加几轮。
 - 2026-11-16 22:50 第 5 轮合同冻结（loop/specs/M0C-r5-contract.md：C1'–C3'，K01–K12，A01–A08）；A 开始 T5-fix4。
+- 2026-11-16 22:55 ART-1 完成：13 种状态 × 6 帧 = 78 张 512 透明 PNG + sheet + contact（art/mascot/，目前在 git-ignore 里）。主控看过总览图，没有明显走样；预览 GIF 放在 scratchpad。已知问题：每一帧是单独生成的，帧和帧之间描线有细微抖动 → Compose 里先用交叉淡化 + 轻微位移/缩放来平滑，真机上看手感（未验证）。
+- 2026-11-16 23:04 tt 决定：角色动画由 tt 自己用视频生成（提示词包 ~/Downloads/mascot-video-kit.zip，13 个动作，每个 3–4 秒，纯蓝 #0047FF 背景）；ART-2 已取消。处理脚本 art/tools/video2frames.sh（抠蓝底 → 15fps → 512 透明 PNG）用合成视频测过：背景 alpha=0，前景不透明。Codex 美术 worker ctx_5e63d157ec5e 空闲。
