@@ -641,6 +641,7 @@ private const val MAX_ARGUMENTS_BYTES = 64L * 1024
 /** How long cancel() waits for the worker to terminate after cancelling the call. */
 private const val CANCEL_JOIN_MS = 1_000L
 
+
 /**
  * Shared default. Socket-level timeouts are disabled because the contract's deadline is the whole
  * call across attempts (`ChatRequest.timeoutMs`, applied as the remaining budget on each attempt's

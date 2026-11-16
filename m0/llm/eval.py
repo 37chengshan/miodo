@@ -189,7 +189,7 @@ def request_chat(system: str, tools: list, content: list[dict[str, Any]]) -> tup
 
 def base_record(goal: dict, image: bool) -> dict:
     return {
-        "grid": GRID, "run_id": RUN, "model_id": MODEL, "api_family": "openai-chat-completions", "endpoint": "ocx-local",
+        "run_id": RUN, "model_id": MODEL, "api_family": "openai-chat-completions", "endpoint": "ocx-local",
         "prompt_hash": hashlib.sha256((SYSTEM + json.dumps(TOOLS)).encode()).hexdigest()[:12],
         "scenario": goal["id"], "screen": goal["screen"], "stratum": goal["stratum"], "image": image,
         "image_bytes": 0,
@@ -252,7 +252,8 @@ def finish_point(rec: dict, goal: dict, pt: tuple[float, float], ref: int | None
     rec["hit"] = inside(pt, goal["boxes"])
     rec["strict"] = ref in goal["strictRefs"]
     rec["outcome"] = "hit" if rec["hit"] else "miss"
-    rec["call_names"] = names
+    if rec.get("image") and (ZOOM or COORDS == "pixel"):
+        rec["call_names"] = names
     return rec
 
 

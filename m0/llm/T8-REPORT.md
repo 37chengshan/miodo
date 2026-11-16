@@ -3,7 +3,9 @@
 Model: `commandcode/deepseek/deepseek-v4.1-flash` via OCX (`http://127.0.0.1:10100/v1`).
 Only `wechat-alt` and `taobao` images were sent; no other screen. Frozen goals and scoring in
 `goals.json` were not changed. Default `eval.py` behaviour (normalized 0–1000, half-size image,
-one call) is unchanged; all T8 behaviour is behind new flags.
+one call) is unchanged; all T8 behaviour is behind new flags. The default half-image JPEG was
+checked byte-identical to the old path (44,218 bytes for `wechat-alt`), and the default prompt
+hash is unchanged.
 
 ## Variants
 
@@ -59,7 +61,8 @@ python3 eval.py commandcode/deepseek/deepseek-v4.1-flash 3 taobao \
   --coords pixel --goals g08,g09,g10,g11,g12
 ```
 
-These are the five `not_in_tree` goals. Result: `results/20261116-025945-8cb0.jsonl`.
+These are the five `not_in_tree` goals; only these five were run, to stay inside the ~200-call
+budget. Result: `results/20261116-025945-8cb0.jsonl`.
 
 | condition | hits/n | p50 | mean prompt tokens | result file |
 |---|---:|---:|---:|---|

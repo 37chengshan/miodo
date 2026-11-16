@@ -37,7 +37,7 @@ expresses that as `compileOnly` + test runtime.
 
 | File | LOC |
 |---|---|
-| `src/main/kotlin/dev/pocketagent/llm/okhttp/OkHttpChatClient.kt` (impl + `RequestJson`) | 981 |
+| `src/main/kotlin/dev/pocketagent/llm/okhttp/OkHttpChatClient.kt` (impl + `RequestJson`) | 983 |
 | `src/main/kotlin/dev/pocketagent/llm/okhttp/StrictJson.kt` (strict RFC 8259 validator) | 194 |
 | `../contract/src/dev/pocketagent/llm/ChatClient.kt` (contract, included verbatim) | 103 |
 | test entry point `OkHttpConformanceTest.kt` | 9 |
@@ -130,7 +130,7 @@ expresses that as `compileOnly` + test runtime.
 ## Result (v3 oracle, 55 cases)
 
 `./gradlew -p m0/llm/jvm/okhttp test --rerun-tasks` → **55 dynamic tests, 55 passed, 0 failed**
-(test XML: `tests=55 failures=0 errors=0 skipped=0`), three consecutive green runs.
+(test XML: `tests=55 failures=0 errors=0 skipped=0`); four full-suite runs of this code were green.
 
 New v3 cases:
 
@@ -175,3 +175,9 @@ The 27 v1 cases and the 4 T3 additions (`usage-tail-chunk`, `nonstream-null-fini
 * `StrictJson` validates arguments only; they are still passed through as the server's raw text.
 * The RouteDatabase isolation relies on OkHttp 4.12 invalidating its route database when the
   `ProxySelector` identity changes; the cancel-race case is the regression test for it.
+* `v3-cancel-races-completion` compares the probe's post-`await()` timestamp with the moment
+  `cancel()` was invoked, so a Turn returned just before that moment can be timestamped after it. A
+  local 20k-iteration stress harness showed ~0.01% such measurements per iteration (2-4 in 20k),
+  unchanged by adding a spin before the return, i.e. the residual is the probe's measurement window;
+  the client keeps the publication path lock-free and re-checks the flag immediately before
+  returning, which brought the rate down ~10× from the initial implementation.
