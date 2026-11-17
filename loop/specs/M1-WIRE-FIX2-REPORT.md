@@ -60,3 +60,16 @@ Result: the first default run failed at the probe `WAITING=Approve` assertion:
 approval request, so this is another intermittent engine/run hang, not auth timing.
 No default run passed in this script and plan_running A/B was not reached. Script is
 committed for reproducibility, but the task is still not complete.
+
+## Stop runId retention
+
+`EngineSession.stop()` now cancels only `receiptJob`; `activeRunId` remains set so the
+engine's terminal `agent-flow` for that run is accepted. `activeRunId` is cleared after
+processing that terminal flow. `reset()` still clears it.
+`AgentLogic.terminalMessage` tests cover STOPPED/UNKNOWN ("人工确认") and
+STOPPED/NOT_DISPATCHED ("没有发出去"); AgentLogic.acceptsRun still accepts the retained run.
+Tests: agent 8/8, core 99/99.
+
+No direct red test for EngineSession.stop could be written without an Android Context
+fixture; the pure wording/filter paths are tested. The repeatable E2E script still stops at
+the earlier intermittent WAITING hang, so no green two-run/A-B evidence.

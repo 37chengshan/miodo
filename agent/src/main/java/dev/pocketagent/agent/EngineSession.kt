@@ -198,6 +198,7 @@ class EngineSession(
                 if (waiting is Waiting.Approve && engineState == "STOPPED" && status == "NOT_DISPATCHED") {
                     say("这条消息没有发出去。")
                 }
+                activeRunId = null
             }
         }
     }
@@ -230,7 +231,8 @@ class EngineSession(
     override fun stop() {
         plannerJob?.cancel()
         receiptJob?.cancel()
-        activeRunId = null
+        // Keep activeRunId: the engine's terminal agent-flow for this run must
+        // still pass the strict run filter so UNKNOWN/NOT_DISPATCHED wording is shown.
         command(mapOf("cmd" to "stop"))
         val t = state.value.rows.lastOrNull { it is Row.Task } as? Row.Task
         if (t != null && t.state !in setOf(TaskState.Done, TaskState.Stopped, TaskState.Failed)) {

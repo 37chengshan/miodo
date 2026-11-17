@@ -24,6 +24,9 @@ class AgentLogicTest {
     @Test fun terminalWording() {
         assertEquals("已停止，这条消息没有发出去。", AgentLogic.terminalMessage("STOPPED", "NOT_DISPATCHED", ""))
         assertTrue(AgentLogic.terminalMessage("NEEDS_OWNER", "UNKNOWN", "").contains("人工确认"))
+        assertTrue(AgentLogic.terminalMessage("STOPPED", "UNKNOWN", "").contains("人工确认"))
+        assertEquals("已停止，这条消息没有发出去。", AgentLogic.terminalMessage("STOPPED", "NOT_DISPATCHED", ""))
+        assertTrue(AgentLogic.acceptsRun("r1", "r1"))
         assertEquals("这条消息没有发出去。", AgentLogic.terminalMessage("NEEDS_OWNER", "NOT_DISPATCHED", "no_secure_lock"))
         assertEquals(TaskState.Failed, AgentLogic.terminalState("NEEDS_OWNER", "NOT_DISPATCHED", "body_equals_hint"))
         assertTrue(AgentLogic.terminalMessage("FAILED", "UNKNOWN", "").contains("人工确认"))
