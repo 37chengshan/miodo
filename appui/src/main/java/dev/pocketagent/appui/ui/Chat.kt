@@ -153,12 +153,14 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             val inset = (maxHeight.value * 0.29f - 72f).coerceIn(24f, 112f).dp
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Column(
-                    Modifier.padding(top = inset, start = 24.dp, end = 24.dp)
-                        .graphicsLayer { val k = flight.value; alpha = 1f - k; translationY = if (reduce) 0f else -rise * k },
+                    Modifier.padding(top = inset, start = 24.dp, end = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    // The measuring box stays outside the moved layer: a position read through the layer that this
+                    // same read decides (rise -> translationY) settles into a two-value flip that recomposed this
+                    // whole page on every frame, for as long as the chat was open.
                     Box(Modifier.padding(bottom = 4.dp).size(HomeMotion.homeAvatar).onGloballyPositioned { homePlace = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f) })
-                    HomeGreeting()
+                    Box(Modifier.graphicsLayer { val k = flight.value; alpha = 1f - k; translationY = if (reduce) 0f else -rise * k }) { HomeGreeting() }
                 }
                 Spacer(Modifier.weight(1f))
                 if (pillsShown) Box(Modifier.graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }) {
