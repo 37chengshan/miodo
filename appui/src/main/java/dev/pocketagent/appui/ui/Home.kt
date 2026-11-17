@@ -1,0 +1,218 @@
+package dev.pocketagent.appui.ui
+
+import android.graphics.drawable.Drawable
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.core.graphics.drawable.toBitmap
+import com.kyant.backdrop.Backdrop
+import dev.pocketagent.appui.R
+import dev.pocketagent.appui.glass.liquidGlass
+import dev.pocketagent.appui.glass.pressableScale
+import dev.pocketagent.appui.glass.rememberReducedMotion
+import dev.pocketagent.appui.mascot.Mascot
+import dev.pocketagent.appui.mascot.MascotState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.res.stringResource
+import java.time.LocalTime
+
+/*
+ * Home page and the flight into the conversation, ported from Poki iOS `Chat/HomeView.swift` (AGPL-3.0):
+ * same sizes (picture 80 on home, 56 in the bar, buttons 48), same timings (flight .smooth 0.35 s, pills
+ * fade/sink 14 in 180 ms easeIn and come back easeOut 250 ms after 300 ms, name capsule easeOut 180 ms
+ * after 300 ms) and the same greeting type (Semibold 28, tracking -0.6, no gap between the lines).
+ * Changed: our character instead of the bear; Android app icons; marquee re-implemented (Compose).
+ */
+object HomeMotion {
+    val avatar = 56.dp
+    val homeAvatar = 80.dp
+    val button = 48.dp
+    /** SwiftUI .smooth(duration: 0.35): a critically damped spring with that response. */
+    fun <T> flight(): AnimationSpec<T> = spring(dampingRatio = 1f, stiffness = 322f)
+    val easeInOut = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
+    val easeOut = CubicBezierEasing(0f, 0f, 0.58f, 1f)
+    val easeIn = CubicBezierEasing(0.42f, 0f, 1f, 1f)
+    fun pills(home: Boolean): AnimationSpec<Float> = if (home) tween(250, 300, easeOut) else tween(180, 0, easeIn)
+    fun landing(home: Boolean): AnimationSpec<Float> = if (home) tween(120, 0, easeOut) else tween(180, 300, easeOut)
+    /** Pills move in dp per second; positive goes left. */
+    const val topSpeed = 20f
+    const val bottomSpeed = -18f
+}
+
+/** The round picture: our character on the pale portrait ground, cut at the chest like the bear. */
+@Composable
+fun PocketPicture(state: MascotState, side: Dp, modifier: Modifier = Modifier) {
+    val t = tint
+    Box(
+        modifier.size(side)
+            .shadow(if (t.dark) 8.dp else 7.dp, CircleShape, ambientColor = t.blue.copy(alpha = .35f), spotColor = t.blue.copy(alpha = if (t.dark) .35f else .18f))
+            .clip(CircleShape).background(t.portrait),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        MascotBust(state, side)
+    }
+}
+
+/** The character drawn at 1.7x the frame and pushed down so a round frame cuts it at the chest (as the bear is cut). */
+@Composable
+fun MascotBust(state: MascotState, side: Dp) {
+    Mascot(state, Modifier.requiredSize(side * 1.7f).offset(y = side * 0.41f), description = "")
+}
+
+/** The greeting for the time of day (iOS HomeGreeting: morning from 5, afternoon from 11, evening from 18, late from 23). */
+@Composable
+fun HomeGreeting(modifier: Modifier = Modifier) {
+    val t = tint
+    val hour = remember { LocalTime.now().hour }
+    val hello = stringResource(when (hour) { in 5..10 -> R.string.hello_morning; in 11..17 -> R.string.hello_afternoon; in 18..22 -> R.string.hello_evening; else -> R.string.hello_late })
+    val ask = stringResource(R.string.home_ask)
+    val style = TextStyle(fontSize = IosType.greeting, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6f / 28f).em, textAlign = TextAlign.Center, lineHeight = 34.sp2())
+    Column(modifier.semantics(mergeDescendants = true) { heading() }, horizontalAlignment = Alignment.CenterHorizontally) {
+        BasicText(hello, style = style.copy(color = t.greetingInk))
+        BasicText(ask, style = style.copy(color = t.greetingSoft))
+    }
+}
+
+private fun Int.sp2() = androidx.compose.ui.unit.TextUnit(this.toFloat(), androidx.compose.ui.unit.TextUnitType.Sp)
+
+data class Shortcut(val pkg: String, val app: String, val action: String, val prompt: String, val brand: Long)
+
+fun shortcuts(lang: String): List<Shortcut> = if (lang.startsWith("zh")) listOf(
+    Shortcut("com.tencent.mm", "微信", "发消息", "用微信发一条消息给", 0xFF07C160),
+    Shortcut("com.taobao.taobao", "淘宝", "查物流", "打开淘宝，看看我最近一单的物流到哪了", 0xFFFF5000),
+    Shortcut("com.dianping.v1", "大众点评", "找附近餐厅", "用大众点评找附近评分高的餐厅", 0xFFFF6633),
+    Shortcut("com.sankuai.meituan.takeoutnew", "美团外卖", "点外卖", "打开美团外卖，帮我看看附近有什么好吃的", 0xFFFFC300),
+    Shortcut("com.xunmeng.pinduoduo", "拼多多", "查订单", "打开拼多多，看看我的订单到哪了", 0xFFE02E24),
+    Shortcut("com.xingin.xhs", "小红书", "搜攻略", "在小红书搜一下攻略：", 0xFFFF2442),
+    Shortcut("com.taobao.idlefish", "闲鱼", "看我的闲置", "打开闲鱼，看看我发布的闲置有没有新消息", 0xFFFFDA00),
+    Shortcut("com.jingdong.app.mall", "京东", "查价格", "在京东查一下价格：", 0xFFE1251B),
+    Shortcut("com.baidu.BaiduMap", "百度地图", "导航回家", "打开百度地图，导航回家", 0xFF3385FF),
+    Shortcut("com.autonavi.minimap", "高德地图", "查路线", "打开高德地图，查一下路线，目的地是", 0xFF0091FF),
+) else listOf(
+    Shortcut("com.Slack", "Slack", "Tell the team I’m late", "In Slack, tell the team I’m late", 0xFF4A154B),
+    Shortcut("com.google.android.apps.messaging", "Messages", "Text Mom I’m on my way", "In Messages, text Mom I’m on my way", 0xFF1A73E8),
+    Shortcut("com.ubercab", "Uber", "Book a ride home", "In Uber, book a ride home", 0xFF000000),
+    Shortcut("com.starbucks.mobilecard", "Starbucks", "Order my usual coffee", "In Starbucks, order my usual coffee", 0xFF00704A),
+    Shortcut("com.google.android.keep", "Keep", "Add milk to my list", "In Keep, add milk to my list", 0xFFFBBC04),
+    Shortcut("com.instagram.android", "Instagram", "Post today’s photo", "In Instagram, post today’s photo", 0xFFE1306C),
+)
+
+/** The app's own icon when installed; otherwise a brand-coloured tile with its first letter. */
+@Composable
+fun AppIcon(pkg: String, name: String, brand: Long, size: Dp, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    val icon = remember(pkg) { runCatching<Drawable> { ctx.packageManager.getApplicationIcon(pkg) }.getOrNull()?.toBitmap(px, px)?.asImageBitmap() }
+    val shape = RoundedCornerShape(size * 0.225f)
+    if (icon != null) Image(BitmapPainter(icon), null, modifier.size(size).clip(shape))
+    else Box(modifier.size(size).clip(shape).background(Color(brand)), contentAlignment = Alignment.Center) {
+        BasicText(name.take(1), style = TextStyle(color = if (brand == 0xFFFFDA00 || brand == 0xFFFFC300 || brand == 0xFFFBBC04) Color(0xFF222222) else Color.White, fontSize = IosType.caption, fontWeight = FontWeight.Bold))
+    }
+}
+
+@Composable
+private fun ShortcutPill(s: Shortcut, backdrop: Backdrop?, pick: (String) -> Unit) {
+    val t = tint
+    val source = remember { MutableInteractionSource() }
+    Row(
+        Modifier.height(48.dp)
+            .liquidGlass(backdrop, RoundedCornerShape(50), film = Color.White.copy(alpha = if (t.dark) 0.06f else 0.22f))
+            .clickable(source, indication = null, role = Role.Button) { pick(s.prompt) }
+            .padding(start = 12.dp, end = 18.dp)
+            .semantics { contentDescription = s.app + ", " + s.action },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AppIcon(s.pkg, s.app, s.brand, 24.dp)
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            BasicText(s.app, maxLines = 1, style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+            BasicText(s.action, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.label.copy(alpha = .7f), fontSize = IosType.subheadline))
+        }
+    }
+}
+
+/**
+ * One row that goes by on its own, slowly and without an end, and that a finger drags (iOS `Marquee`, after
+ * nainamaharjan/MarqueeSwiftUI, MIT: speed eases toward target with velocity += (target - velocity) * dt * 3;
+ * content laid out several times over and the position wraps by one content width). Ends fade over 32 dp.
+ */
+@Composable
+private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    var offset by remember { mutableFloatStateOf(with(density) { start.toPx() }) }
+    var width by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        var velocity = 0f
+        var last = 0L
+        val target = with(density) { speed.dp.toPx() }
+        while (true) withFrameNanos { now ->
+            if (last != 0L) {
+                val dt = ((now - last) / 1e9f).coerceAtMost(0.1f)
+                velocity += ((if (dragging) 0f else target) - velocity) * dt * 3f
+                if (!dragging) offset += velocity * dt
+                if (width > 0f) offset = ((offset % width) + width) % width
+            }
+            last = now
+        }
+    }
+    val fade = with(density) { 32.dp.toPx() }
+    Layout(
+        content = { repeat(3) { Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(end = 8.dp)) { content() } } },
+        modifier = Modifier.fillMaxWidth().height(48.dp)
+            .pointerInput(Unit) { detectHorizontalDragGestures(onDragStart = { dragging = true }, onDragEnd = { dragging = false }, onDragCancel = { dragging = false }) { _, dx -> offset -= dx } }
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(Brush.horizontalGradient(0f to Color.Transparent, fade / size.width to Color.Black, 1f - fade / size.width to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+            },
+    ) { measurables, constraints ->
+        val ps = measurables.map { it.measure(constraints.copy(minWidth = 0, maxWidth = Int.MAX_VALUE)) }
+        width = ps.first().width.toFloat()
+        layout(constraints.maxWidth, ps.first().height) {
+            val x0 = -offset
+            ps.forEachIndexed { i, p -> p.place((x0 + i * width).toInt(), 0) }
+        }
+    }
+}
+
+/** Two rows of glass pills over the message field: three on top (or the larger half), the rest under. */
+@Composable
+fun ShortcutRows(list: List<Shortcut>, backdrop: Backdrop?, running: Boolean, pick: (String) -> Unit) {
+    val top = maxOf(3, (list.size + 1) / 2)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Marquee(HomeMotion.topSpeed, 64.dp, running) { list.take(top).forEach { ShortcutPill(it, backdrop, pick) } }
+        if (list.size > top) Marquee(HomeMotion.bottomSpeed, 0.dp, running) { list.drop(top).forEach { ShortcutPill(it, backdrop, pick) } }
+    }
+}

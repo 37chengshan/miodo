@@ -1,0 +1,230 @@
+package dev.pocketagent.appui.ui
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.pocketagent.appui.R
+import dev.pocketagent.appui.glass.pressableScale
+import dev.pocketagent.appui.glass.liquidGlass
+import dev.pocketagent.appui.mascot.Mascot
+import dev.pocketagent.appui.mascot.MascotState
+import dev.pocketagent.appui.proto.*
+import kotlinx.coroutines.delay
+
+/*
+ * Task card ported from Poki iOS `Chat/TaskCard.swift` (AGPL-3.0): blue while the agent has the phone
+ * (radius 26, padding 16, header 34 + title subheadline semibold + caption, steps 9 apart, 4dp bar with
+ * "Step n of N"), plain with amber marks while it waits for you, and a one-row result card (radius 20,
+ * app icon 32, footnote line, a 20dp tick / cross / stop) once over. Step entry motion is our own
+ * (fade + rise on a spring); the iOS plan motion uses Motion+ parameters we may not copy.
+ */
+
+private enum class Tone { Blue, Amber, Plain }
+
+/** What glass cards in the conversation sample: the light behind the page. */
+val LocalCardBackdrop = staticCompositionLocalOf<com.kyant.backdrop.Backdrop?> { null }
+
+/**
+ * The card material (tt 2026-11-17: "做成卡片液态玻璃，文字和状态有强调色就行，全是蓝色不好看"): the kit's
+ * Reading-panel level — thick enough film for text, a shallow lens, a soft separation shadow, no finger light.
+ */
+@Composable
+fun Modifier.glassCard(shape: androidx.compose.ui.graphics.Shape): Modifier {
+    val t = tint
+    return this.liquidGlass(LocalCardBackdrop.current, shape,
+        film = t.card.copy(alpha = if (t.dark) 0.42f else 0.62f), rim = Color.Black.copy(alpha = if (t.dark) 0.30f else 0.07f),
+        blur = 10.dp, lensHeight = 8.dp, lensAmount = 12.dp, shadow = 12.dp, interactive = false)
+        .border(if (t.dark) 0.5.dp else 1.dp, if (t.dark) Color.White.copy(alpha = .12f) else Color.White.copy(alpha = .7f), shape)
+}
+
+@Composable
+fun TaskCard(task: Row.Task) {
+    val t = tint
+    val blue = task.state == TaskState.Running
+    val waits = task.state == TaskState.NeedsYou || task.state == TaskState.YourTurn
+    val over = !blue && !waits
+    var open by remember(task.id) { mutableStateOf<Boolean?>(null) }
+    val isOpen = blue || (open ?: (task.state == TaskState.Failed || task.state == TaskState.YourTurn))
+    val tone = if (blue) Tone.Blue else if (waits) Tone.Amber else Tone.Plain
+    val ink = t.label
+    val soft = t.secondaryLabel
+    val shape = RoundedCornerShape(if (over) 20.dp else 26.dp)
+    val total = task.steps.size + task.upcoming.size
+    val finished = task.steps.count { it.state == StepState.Done }
+    val now by produceState(System.currentTimeMillis(), task.state) { while (blue || waits) { value = System.currentTimeMillis(); delay(1000) } }
+
+    Column(
+        Modifier.fillMaxWidth()
+            .glassCard(shape)
+            .then(if (waits) Modifier.border(1.dp, t.amberLine, shape) else Modifier)
+            .then(if (over) Modifier.clickable(role = Role.Button) { open = !isOpen } else Modifier)
+            .animateContentSize(spring(1f, 500f))
+            .padding(horizontal = if (over) 14.dp else 16.dp, vertical = if (over) 12.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // Header row
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (over) 12.dp else 10.dp)) {
+            when {
+                blue || waits -> Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(if (blue) t.blueSoft else t.amberSoft), contentAlignment = Alignment.TopCenter) {
+                    MascotBust(if (blue) MascotState.PhoneUse else MascotState.Idle, 34.dp)
+                }
+                else -> AppIcon(task.pkg, task.app, 0xFF07C160, 32.dp)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (over) 2.dp else 1.dp)) {
+                BasicText(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                val took = ((task.endedAt ?: now) - task.startedAt).coerceAtLeast(0) / 1000
+                val clock = "%d:%02d".format(took / 60, took % 60)
+                val line = when (task.state) {
+                    TaskState.Done -> stringResource(R.string.task_done_in, task.app, clock)
+                    TaskState.Failed -> stringResource(R.string.task_failed, task.app)
+                    TaskState.Stopped -> stringResource(R.string.task_stopped, task.app)
+                    else -> task.app + ", " + clock
+                }
+                BasicText(line, maxLines = 1, style = TextStyle(color = soft, fontSize = if (over) IosType.footnote else IosType.caption))
+            }
+            if (!over) TaskPill(if (waits && !isOpen) stringResource(R.string.needs_you) else stringResource(R.string.asker_you),
+                ink = if (waits && !isOpen) t.amberInk else if (blue) t.blueText else t.secondaryLabel,
+                ground = if (waits && !isOpen) t.amberSoft else if (blue) t.blueSoft else t.tertiaryFill)
+            if (over) EndMark(task.state)
+        }
+        if (isOpen) {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                task.steps.forEachIndexed { i, s -> key(i) { Entering { StepRow(s.text, s.state, tone) } } }
+                task.upcoming.forEach { StepRow(it, null, tone) }
+            }
+            if (!over && total > 1) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val p by animateFloatAsState(finished / total.toFloat(), tween(400, easing = HomeMotion.easeInOut), label = "bar")
+                    Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(t.tertiaryFill)) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(p).clip(CircleShape).background(if (blue) t.blue else t.amber))
+                    }
+                    BasicText(stringResource(R.string.step_of, minOf(finished + 1, total), total), style = TextStyle(color = soft, fontSize = IosType.caption, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"))
+                }
+            }
+        }
+    }
+}
+
+/** A new step comes in from below, faded, on a soft spring (our own parameters). */
+@Composable
+private fun Entering(content: @Composable () -> Unit) {
+    val k = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { k.animateTo(1f, spring(0.8f, 300f)) }
+    Box(Modifier.graphicsLayerCompat(k.value)) { content() }
+}
+
+private fun Modifier.graphicsLayerCompat(k: Float) = this.graphicsLayer { alpha = k; translationY = (1f - k) * 10.dp.toPx() }
+
+@Composable
+private fun TaskPill(text: String, ink: Color, ground: Color) {
+    BasicText(text, Modifier.heightIn(min = 24.dp).clip(CircleShape).background(ground).padding(horizontal = 10.dp, vertical = 4.dp),
+        style = TextStyle(color = ink, fontSize = IosType.caption, fontWeight = FontWeight.Medium))
+}
+
+@Composable
+private fun EndMark(state: TaskState) {
+    val t = tint
+    val (g, c) = when (state) { TaskState.Done -> Glyph.Check to t.green; TaskState.Failed -> Glyph.Cross to t.red; else -> Glyph.Stop to Color(0xFF8E8E93) }
+    Box(Modifier.size(20.dp).clip(CircleShape).background(c), contentAlignment = Alignment.Center) { GlyphIcon(g, Color.White, size = 13.dp, weight = 2.2.dp) }
+}
+
+/** A tick when done, a cross when it failed, a ring with a dot while under way, a dimmer ring for a step to come. */
+@Composable
+private fun StepRow(text: String, state: StepState?, tone: Tone) {
+    val t = tint
+    val ink = t.label
+    val soft = t.secondaryLabel
+    val accent = when (tone) { Tone.Blue -> t.blue; Tone.Amber -> t.amber; Tone.Plain -> t.green }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+            when (state) {
+                StepState.Done -> Box(Modifier.size(18.dp).clip(CircleShape).background(t.green), contentAlignment = Alignment.Center) {
+                    GlyphIcon(Glyph.Check, Color.White, size = 12.dp, weight = 2.dp) }
+                StepState.Failed -> Box(Modifier.size(18.dp).clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp) }
+                StepState.Current, StepState.Waiting -> {
+                    val pulse by rememberInfiniteTransition(label = "now").animateFloat(.55f, 1f, infiniteRepeatable(tween(900, easing = HomeMotion.easeInOut), RepeatMode.Reverse), label = "k")
+                    val c = if (state == StepState.Waiting) t.amber else accent
+                    Canvas(Modifier.size(18.dp)) {
+                        drawCircle(c, radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.6.dp.toPx()))
+                        drawCircle(c.copy(alpha = pulse), radius = 4.dp.toPx())
+                    }
+                }
+                null -> Canvas(Modifier.size(18.dp)) { drawCircle(soft.copy(alpha = .45f), radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.4.dp.toPx())) }
+            }
+        }
+        BasicText(text, style = TextStyle(color = if (state == null) soft else ink, fontSize = IosType.subheadline, fontWeight = if (state == StepState.Current || state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal))
+    }
+}
+
+/**
+ * The approval card above the message field (iOS: an approval shows as a card above the field). Plain card,
+ * amber edge, what will happen in rows; Allow is the one solid button. Per T10 decision 2, Allow goes on to
+ * the system unlock (ApprovalActivity → BiometricPrompt), so the button says so.
+ */
+@Composable
+fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit) {
+    val t = tint
+    val shape = RoundedCornerShape(26.dp)
+    Column(
+        Modifier.padding(horizontal = 16.dp).fillMaxWidth()
+            .glassCard(shape).border(1.dp, t.amberLine, shape).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 34.dp) }
+            Column(Modifier.weight(1f)) {
+                BasicText(stringResource(R.string.approve_title), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                BasicText(stringResource(R.string.approve_reason), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
+            }
+            TaskPill(stringResource(R.string.needs_you), t.amberInk, t.amberSoft)
+        }
+        Column(Modifier.clip(RoundedCornerShape(14.dp)).background(t.fill).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Fact(stringResource(R.string.fact_app), a.app); Fact(stringResource(R.string.fact_to), a.to); Fact(stringResource(R.string.fact_body), a.body)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CardButton(stringResource(R.string.deny), t.tertiaryFill, t.label, Modifier.weight(1f), deny)
+            CardButton(stringResource(R.string.allow), t.solid, t.onSolid, Modifier.weight(1f), allow)
+        }
+    }
+}
+
+@Composable
+private fun Fact(label: String, value: String) {
+    val t = tint
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        BasicText(label, Modifier.width(44.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+        BasicText(value, Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
+        GlyphIcon(Glyph.Check, t.green, size = 16.dp)
+    }
+}
+
+@Composable
+private fun CardButton(text: String, ground: Color, ink: Color, modifier: Modifier, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Box(modifier.height(48.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground).clickable(source, null, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+        BasicText(text, style = TextStyle(color = ink, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
+    }
+}

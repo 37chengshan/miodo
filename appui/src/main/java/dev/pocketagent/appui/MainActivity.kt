@@ -7,13 +7,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import dev.pocketagent.appui.glass.GlassPalette
+import dev.pocketagent.appui.glass.LocalGlassPalette
 import dev.pocketagent.appui.proto.FakeSession
-import dev.pocketagent.appui.ui.DarkColors
-import dev.pocketagent.appui.ui.LightColors
-import dev.pocketagent.appui.ui.LocalAppColors
-import dev.pocketagent.appui.ui.MainScreen
+import dev.pocketagent.appui.proto.Script
+import dev.pocketagent.appui.ui.ChatPage
+import dev.pocketagent.appui.ui.LocalTint
+import dev.pocketagent.appui.ui.Tint
 
-/** Prototype host. `--es step N` advances the scripted flow N times (screenshots); gallery button does the same by hand. */
+/** Prototype host. `--es step N` advances the scripted flow N times (screenshots); the gallery link does the same by hand. */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,9 +25,14 @@ class MainActivity : ComponentActivity() {
         val gallery = intent.getBooleanExtra("gallery", true)
         setContent {
             val lang = resources.configuration.locales[0].language
-            val session = remember { FakeSession(dev.pocketagent.appui.proto.Script.forLanguage(lang)).also { s -> repeat(steps) { s.next() } } }
-            CompositionLocalProvider(LocalAppColors provides if (isSystemInDarkTheme()) DarkColors else LightColors) {
-                MainScreen(session, onGalleryNext = if (gallery) ({ session.next() }) else null)
+            val session = remember { FakeSession(Script.forLanguage(lang)).also { s -> repeat(steps) { s.next() } } }
+            val dark = isSystemInDarkTheme()
+            val t = Tint(dark)
+            CompositionLocalProvider(
+                LocalTint provides t,
+                LocalGlassPalette provides GlassPalette(isDark = dark, card = t.card, ink = t.label, canvasGrouped = t.page, accent = t.blue, highlight = t.amber, tint = t.blueSoft),
+            ) {
+                ChatPage(session, lang, onGalleryNext = if (gallery) ({ session.next() }) else null)
             }
         }
     }

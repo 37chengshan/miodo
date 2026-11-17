@@ -1,0 +1,62 @@
+package dev.pocketagent.appui.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+
+/**
+ * Colours ported from Poki iOS `App/Theme.swift` (AGPL-3.0, JosssphZhou/poki): the same roles with the
+ * same light/dark values. Blue belongs to the agent (task card while it has the phone, your bubble, links);
+ * amber is your turn, green done, red a problem. iOS system semantic colours are spelled out here.
+ * The brand hue lives only in [blue]/[blueText]/[blueSoft]/[portrait] so a palette swap is one place.
+ */
+@Immutable
+data class Tint(
+    val dark: Boolean,
+    val blue: Color = Color(0xFF0177FD),
+    val blueSoft: Color = if (dark) Color(0xFF0C2748) else Color(0xFFE6F1FF),
+    val blueText: Color = if (dark) Color(0xFF4C9DFF) else Color(0xFF0177FD),
+    val amber: Color = Color(0xFFFFB020),
+    val amberSoft: Color = if (dark) Color(0xFF33270A) else Color(0xFFFFF4DC),
+    val amberInk: Color = if (dark) Color(0xFFFFD280) else Color(0xFF7A4B00),
+    val amberLine: Color = if (dark) Color(0xFF5C4410) else Color(0xFFF6DFAE),
+    val green: Color = Color(0xFF1FB86A),
+    val red: Color = if (dark) Color(0xFFF2555A) else Color(0xFFE5484D),
+    /** iOS .label / .secondaryLabel / .tertiaryLabel */
+    val label: Color = if (dark) Color.White else Color.Black,
+    val secondaryLabel: Color = if (dark) Color(0x99EBEBF5) else Color(0x993C3C43),
+    val tertiaryLabel: Color = if (dark) Color(0x4DEBEBF5) else Color(0x4D3C3C43),
+    /** Solid buttons (Allow, Done): ink in light, white in dark. */
+    val solid: Color = if (dark) Color.White else Color.Black,
+    val onSolid: Color = if (dark) Color.Black else Color.White,
+    /** .secondarySystemBackground / .secondarySystemGroupedBackground / .tertiarySystemFill */
+    val fill: Color = if (dark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7),
+    val card: Color = if (dark) Color(0xFF1C1C1E) else Color.White,
+    val tertiaryFill: Color = if (dark) Color(0x3D767680) else Color(0x1F767680),
+    val ring: Color = if (dark) Color.White.copy(alpha = 0.18f) else Color.Transparent,
+    val blueShadow: Color = if (dark) Color.Transparent else Color(0xFF0177FD).copy(alpha = 0.22f),
+    val page: Color = if (dark) Color(0xFF05070D) else Color(0xFFF5F8FC),
+    val portrait: Color = if (dark) Color(0xFF0C2748) else Color(0xFFE3EEFF),
+    val bubbleShadow: Color = if (dark) Color.Transparent else Color(0xFF11191C).copy(alpha = 0.05f),
+    val homeSecondary: Color = if (dark) Color(0xFF8E959A) else Color(0xFF5F676C),
+    val homePlaceholder: Color = if (dark) Color(0xFFC7CCD6) else Color(0xFF3D4549),
+    /** .systemGray5, the hairline around a card. */
+    val line: Color = if (dark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA),
+    val greetingInk: Color = if (dark) Color(0xFFF4F4F1) else Color(0xFF111110),
+    val greetingSoft: Color = if (dark) Color(0xFF8D8D87) else Color(0xFF6F6F69),
+)
+
+val LocalTint = staticCompositionLocalOf { Tint(dark = false) }
+val tint: Tint @Composable get() = LocalTint.current
+
+/** iOS Dynamic Type at the default size, in sp. */
+object IosType {
+    val body = 17.sp
+    val subheadline = 15.sp
+    val footnote = 13.sp
+    val caption = 12.sp
+    val caption2 = 11.sp
+    val greeting = 28.sp
+}
