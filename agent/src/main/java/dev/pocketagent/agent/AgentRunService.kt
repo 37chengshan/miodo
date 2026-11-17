@@ -15,7 +15,8 @@ class AgentRunService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val factory = notificationFactory
+        try {
+            val factory = notificationFactory
         val (id, notification) = if (factory != null) {
             factory(this)
         } else {
@@ -33,8 +34,13 @@ class AgentRunService : Service() {
                 .setOngoing(true)
                 .build()
         }
-        startForeground(id, notification)
-        return START_NOT_STICKY
+            startForeground(id, notification)
+            return START_NOT_STICKY
+        } catch (t: Throwable) {
+            Log.e(TAG, "foreground start failed", t)
+            stopSelf()
+            return START_NOT_STICKY
+        }
     }
 
     override fun onDestroy() {

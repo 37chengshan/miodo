@@ -38,6 +38,7 @@ class ProbeActivity : Activity() {
             val text = buildString {
                 append("STATE=").append(task?.state ?: "none").append('\n')
                 append("WAITING=").append(s.waiting?.javaClass?.simpleName ?: "none").append('\n')
+                append("LAST_REJECTED=").append(session.lastRejectedRunId ?: "none").append('\n')
                 append("ROWS=").append(s.rows.size).append('\n')
                 task?.steps?.forEach { append(it.state).append(' ').append(it.text).append('\n') }
             }

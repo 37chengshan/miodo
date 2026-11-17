@@ -70,8 +70,8 @@ def plan_running(adb):
     time.sleep(2.0)
     events = adb.e2e()
     assert any(e.get("event") == "command-rejected" and e.get("reason") == "plan_running" for e in events), "A/B: no e2e command-rejected plan_running"
-    log = adb.run("logcat", "-d", "-s", "M0C:I").stdout
-    assert "agent-rejected runId=B reason=plan_running" in log, "A/B: no agent-rejected runId=B"
+    rejected = wait_probe(adb, "LAST_REJECTED=B")
+    assert "LAST_REJECTED=B" in rejected, f"A/B: probe missing LAST_REJECTED=B: {rejected}"
     still = probe(adb)
     assert "WAITING=Approve" in still, "A/B: B wrongly changed A's waiting state"
     base.tap_allow(adb, cap)

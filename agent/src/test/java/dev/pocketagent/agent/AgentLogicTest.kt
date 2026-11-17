@@ -40,11 +40,13 @@ class AgentLogicTest {
     }
 
     @Test fun runServiceStopsOnlyForTerminalFlow() {
-        assertTrue(AgentLogic.shouldStopRunService("COMPLETED", "r1", "r1"))
-        assertTrue(AgentLogic.shouldStopRunService("STOPPED", "r1", "r1"))
-        assertTrue(AgentLogic.shouldStopRunService("FAILED", "r1", "r1"))
-        assertFalse(AgentLogic.shouldStopRunService("NEEDS_OWNER", "r1", "r1"))
+        for (state in listOf("COMPLETED", "STOPPED", "NEEDS_OWNER", "HANDOFF", "FAILED")) {
+            assertTrue(state, AgentLogic.shouldStopRunService(state, "r1", "r1"))
+        }
+        assertTrue(AgentLogic.shouldStopRunService("NEEDS_OWNER", "r1", "r1"))
+        assertFalse(AgentLogic.shouldStopRunService("RUNNING", "r1", "r1"))
         assertFalse(AgentLogic.shouldStopRunService("COMPLETED", "r1", "r2"))
+        assertFalse(AgentLogic.shouldStopRunService("COMPLETED", null, "r1"))
     }
 
     @Test fun startupTimeoutAndTerminalState() {

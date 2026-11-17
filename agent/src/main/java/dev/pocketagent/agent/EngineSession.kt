@@ -37,6 +37,9 @@ class EngineSession(
     private var activeRunId: String? = null
     private var accepted = false
     private var receiptJob: Job? = null
+    @Volatile
+    var lastRejectedRunId: String? = null
+        private set
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -137,6 +140,9 @@ class EngineSession(
             if (AgentLogic.startTimedOut(accepted, 6_000) &&
                 AgentLogic.receiptMayApply(activeRunId, runId, accepted)
             ) {
+                receiptJob?.cancel()
+                activeRunId = null
+                AgentRunService.stop(context)
                 updateTask(TaskState.Failed, ended = true)
                 mutable.update {
                     it.copy(mood = Mood.Tripped, thinking = false,
@@ -148,11 +154,15 @@ class EngineSession(
 
     private fun onEngineEvent(event: String, payload: JSONObject) {
         val runId = payload.optString("runId")
+        if (event == "rejected") lastRejectedRunId = runId
         if (!AgentLogic.acceptsRun(activeRunId, runId)) return
         when (event) {
             "scenario-start" -> { accepted = true; receiptJob?.cancel() }
             "rejected" -> {
                 accepted = true
+                receiptJob?.cancel()
+                activeRunId = null
+                AgentRunService.stop(context)
                 updateTask(TaskState.Failed, ended = true)
                 mutable.update { it.copy(thinking = false, mood = Mood.Tripped,
                     rows = it.rows + Row.Assistant(++seq, "引擎拒绝了这个任务：${payload.optString("reason")}")) }
@@ -199,8 +209,10 @@ class EngineSession(
                 if (waiting is Waiting.Approve && engineState == "STOPPED" && status == "NOT_DISPATCHED") {
                     say("这条消息没有发出去。")
                 }
-                activeRunId = null
-                AgentRunService.stop(context)
+                if (AgentLogic.shouldStopRunService(engineState, activeRunId, runId)) {
+                    activeRunId = null
+                    AgentRunService.stop(context)
+                }
             }
         }
     }

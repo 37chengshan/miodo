@@ -98,3 +98,31 @@ During a task, `dumpsys activity processes` showed agentdemo:
 Proc # 0: fg     T/A/TOP  LCMNFU 10665:dev.pocketagent.agentdemo/u0a201 (top-activity)
 ```
 not CAC. No push.
+
+## M1-fix3
+
+1. EngineSession receipt-timeout and rejected paths now cancel `receiptJob`, clear
+   `activeRunId`, and stop `AgentRunService` (`EngineSession.kt` timeout/rejected branches).
+2. `AgentRunService.onStartCommand` wraps factory + `startForeground` in try/catch; logs and
+   `stopSelf()` on failure.
+3. `AgentLogic.shouldStopRunService(engineState, active, incoming)` now stops for every
+   terminal state (COMPLETED/STOPPED/NEEDS_OWNER/HANDOFF/FAILED); EngineSession calls it
+   before clearing the run. Tests cover all five states, wrong run, null active.
+4. `M0cService` plan_running: if `agentPackageName == null` no rejected is sent; when package
+   is present, `runId` is `requestedRunId ?: ""` (no currentTaskId fallback).
+5. Probe records `LAST_REJECTED=<runId>`; `m1_e2e.py` A/B asserts probe LAST_REJECTED=B and
+   A still NeedsYou/Approve, then A Done/sent=1.
+
+### Acceptance
+
+`m0c/e2e/m1_e2e.sh emulator-5556`:
+```text
+PASS default run1: sent=1 probe=Done waiting=none
+PASS default run2: sent=1 probe=Done waiting=none
+PASS plan_running: rejected runId=B, A sent=1
+```
+`dumpsys activity processes` during run:
+`Proc # 0: fg     T/A/TOP  LCMNFU ...:dev.pocketagent.agentdemo/u0a201 (top-activity)`
+(not CAC).
+
+Tests: agent 9/9, core 99/99. No push.
