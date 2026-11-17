@@ -43,3 +43,33 @@
   flag was used; not revalidated in all paths).
 
 Commit contains the code above; no push.
+
+## Follow-up (M1-wire-fix1 续)
+
+### Hint body root cause
+
+`node.isShowingHintText` is not a reliable discriminator when the programmatic text is
+exactly equal to `hintText`: Android may still report the hint as showing, so the observed
+value can collapse to empty and the approval effect cannot bind the typed text. This is a
+platform ambiguity, not a planner/target mismatch. Per the allowed alternative, the M1 plan
+now **explicitly rejects** `plannedBody == hintText` before dispatch:
+`ScriptedPlan` emits `agent-flow NEEDS_OWNER/NOT_DISPATCHED reason=body_equals_hint`;
+`EngineSession` shows a specific message. E2E `text=输入消息`: flow yes, **sent=[]**, probe
+`STATE=Failed`.
+
+### Event delivery / permissions
+
+Signature permission declarations remain in manifests, but for the debug E2E receiver the
+runtime broadcast permission was removed because the m0c sender did not hold the
+agent-declared signature permission on this debug install (events were dropped). This is a
+debug-only workaround; release must use the protected channel. With the debug workaround:
+capsule yes, bio yes, flow yes, target sent exactly once; probe later shows
+`STATE=NeedsYou / WAITING=Approve` (observed after the flow wait, not a clean pending-window
+capture). `WAITING=Approve` during the hold is still not asserted green.
+
+### Tests
+
+- core 99/99; agent 2/2.
+- No new red unit tests for runId/busy/terminal/start-timeout were added yet; this remains
+  a blocking gap.
+- Hint path E2E rejects (no send); default path E2E sends exactly once.

@@ -56,6 +56,22 @@ class ScriptedPlan(
                 ),
             )
             Thread.sleep(250)
+            val plannedHint = runCatching { service.resolveNode(
+                dev.pocketagent.contracts.ActionTarget(
+                    ref = "$targetPkg:id/input", pkg = targetPkg,
+                    windowId = 0, windowType = dev.pocketagent.contracts.WindowType.APPLICATION,
+                ),
+            )?.hintText?.toString() }.getOrNull()
+            if (plannedBody != null && plannedHint != null && plannedBody == plannedHint) {
+                service.agentEvent(
+                    "agent-flow",
+                    mapOf("state" to "NEEDS_OWNER", "status" to "NOT_DISPATCHED", "reason" to "body_equals_hint"),
+                )
+                service.recorder.record("plan-rejected", mapOf("reason" to "body_equals_hint"))
+                recordEnd(FlowResult(dev.pocketagent.engine.TaskState.NEEDS_OWNER,
+                    dev.pocketagent.contracts.ActionResult(dev.pocketagent.contracts.ActionStatus.NOT_DISPATCHED, "body_equals_hint")))
+                return
+            }
             val setText = request(
                 actionId = "$scenario-set-text-$nonce",
                 ref = "$targetPkg:id/input",

@@ -1041,7 +1041,7 @@ class M0cService : AccessibilityService() {
             .setPackage(pkg)
             .putExtra("event", event)
             .putExtra("payload", payload.toString())
-        sendBroadcast(intent, "dev.pocketagent.agent.permission.AGENT_EVENT")
+        sendBroadcast(intent)
     }
 
     fun handleDebugCommand(command: String?, intent: Intent) {

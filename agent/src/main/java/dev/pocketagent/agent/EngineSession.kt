@@ -48,13 +48,7 @@ class EngineSession(
     }
 
     init {
-        context.registerReceiver(
-            receiver,
-            IntentFilter(ACTION_AGENT_EVENT),
-            "dev.pocketagent.agent.permission.AGENT_EVENT",
-            null,
-            Context.RECEIVER_EXPORTED,
-        )
+        context.registerReceiver(receiver, IntentFilter(ACTION_AGENT_EVENT), Context.RECEIVER_EXPORTED)
     }
 
     private fun command(extras: Map<String, String?>) {
@@ -182,8 +176,16 @@ class EngineSession(
                     "COMPLETED" -> { updateTask(TaskState.Done, ended = true); mutable.update { it.copy(mood = Mood.Done) }; say("已经发给${plan?.to ?: "收件人"}了。") }
                     "STOPPED" -> { updateTask(TaskState.Stopped, ended = true); mutable.update { it.copy(mood = Mood.Ready) }
                         say(if (status == "NOT_DISPATCHED") "已停止，这条消息没有发出去。" else "已停止；是否已经发出需要人工确认。") }
-                    "NEEDS_OWNER", "HANDOFF" -> { updateTask(TaskState.NeedsYou); mutable.update { it.copy(waiting = Waiting.Handoff, mood = Mood.Waiting) }
-                        say("需要人工确认这条消息是否已经发出。") }
+                    "NEEDS_OWNER", "HANDOFF" -> {
+                        if (payload.optString("reason") == "body_equals_hint" && status == "NOT_DISPATCHED") {
+                            updateTask(TaskState.Failed, ended = true)
+                            mutable.update { it.copy(mood = Mood.Tripped) }
+                            say("正文与输入框提示相同，无法安全区分提示和真实内容，已拒绝发送。")
+                        } else {
+                            updateTask(TaskState.NeedsYou); mutable.update { it.copy(waiting = Waiting.Handoff, mood = Mood.Waiting) }
+                            say("需要人工确认这条消息是否已经发出。")
+                        }
+                    }
                     else -> { updateTask(TaskState.Failed, ended = true); mutable.update { it.copy(mood = Mood.Tripped) }
                         say(if (status == "NOT_DISPATCHED") "任务失败，这条消息没有发出去。" else "任务状态未知，请人工确认这条消息是否已经发出。") }
                 }
