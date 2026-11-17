@@ -24,3 +24,27 @@
 
 ## Gap
 - Default-body E2E regression after fix2 is unresolved; do not merge.
+
+## Follow-up (default E2E)
+
+The failed default run was **auth_cancel**, not plan_running:
+`journal` shows `approval_requested -> denied(auth_cancel)`, e2e
+`flow-end state=IDLE status=NOT_DISPATCHED reason=auth_cancel`. No
+`agent-rejected plan_running` occurred. The E2E had simply missed the biometric
+window; with a longer bio settle, two default runs reported `sent=1` each.
+Probe `WAITING=Approve` was captured before Allow. However one probe read later
+showed `Failed/发送` from a prior auth_cancel run, so probe final-state assertion
+is still not clean; default E2E is not claimed fully green.
+
+### Additional tests
+
+`AgentLogic.receiptMayApply` makes stop/reset receipt invalidation testable:
+`receiptMayApply(null, ...)` false, `accepted` false, matching run true.
+Agent tests now 8/8; core 99/99.
+
+### Still missing
+
+- Plan_running A/B E2E and B-runId rejected assertion (M0c logs
+  `agent-rejected runId=... reason=plan_running` for manual verification).
+- Clean probe Done assertion after default send.
+- No red-first test run recorded for items 1-7; tests exist only for reducer.

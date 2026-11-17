@@ -9,6 +9,10 @@ object AgentLogic {
 
     fun startTimedOut(accepted: Boolean, elapsedMs: Long): Boolean = !accepted && elapsedMs >= 6_000
 
+    /** A delayed receipt is only relevant while its own run is still active. */
+    fun receiptMayApply(activeRunId: String?, runId: String, accepted: Boolean): Boolean =
+        !accepted && activeRunId != null && activeRunId == runId
+
     fun terminalState(engineState: String, status: String = "", reason: String = ""): TaskState {
         if (reason == "body_equals_hint" && status == "NOT_DISPATCHED") return TaskState.Failed
         return when (engineState) {

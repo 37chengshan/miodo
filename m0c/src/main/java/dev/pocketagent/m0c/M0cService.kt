@@ -752,6 +752,7 @@ class M0cService : AccessibilityService() {
     ) {
         if (planThread?.isAlive == true) {
             recorder.record("command-rejected", mapOf("reason" to "plan_running"))
+            Log.i(TAG, "agent-rejected runId=$requestedRunId reason=plan_running")
             agentEvent(
                 "rejected",
                 mapOf("reason" to "plan_running"),

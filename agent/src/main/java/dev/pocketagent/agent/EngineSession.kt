@@ -133,7 +133,9 @@ class EngineSession(
         )
         receiptJob = scope.launch {
             kotlinx.coroutines.delay(6_000)
-            if (AgentLogic.startTimedOut(accepted, 6_000) && activeRunId == runId) {
+            if (AgentLogic.startTimedOut(accepted, 6_000) &&
+                AgentLogic.receiptMayApply(activeRunId, runId, accepted)
+            ) {
                 updateTask(TaskState.Failed, ended = true)
                 mutable.update {
                     it.copy(mood = Mood.Tripped, thinking = false,
