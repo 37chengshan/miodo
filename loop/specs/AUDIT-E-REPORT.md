@@ -282,7 +282,7 @@ Compose `Path`（原代码 `innerPath.addPath(stroked.asComposePath())`）。新
   启动 `--es step 4`（工作中的 Run 态）→ 等 7 s（run 淡入 420 ms 已满）→ 每 200 ms 连拍一张，亮/暗各 6 张 → 裁输入框 `(0,1930,1080,2250)`。
 - 逐张对比脚本 `/tmp/pa-e-perf/compare_edge.py`，输出在 `/tmp/pa-e-perf/sheets/`：
   `compare-ref-fixed-prefix-light.png`、`compare-ref-fixed-prefix-dark.png`（每行一个相位，列 = 参照 / 修复 / 未修）、
-  `zoom-light.png`、`zoom-dark.png`（右半边的 2× 放大，能看清停止按钮的染色）。
+  `zoom2-light.png`、`zoom2-dark.png`（右半边的 2× 放大，每格标了版本名，能看清停止按钮的染色；`prefix frame 2` 就是复现到的那一个）。
 
 **数据**（6 个相位，phase-independent —— 只看「内部是否被渐变铺满」，与弧线转到哪儿无关）：
 
@@ -305,8 +305,8 @@ Compose `Path`（原代码 `innerPath.addPath(stroked.asComposePath())`）。新
 
 | 文件 | 是什么 |
 |---|---|
-| `sheets/compare-ref-fixed-prefix-light.png` / `-dark.png` | 6 行 × 3 列：参照 integrate / 修复后 / 未修，逐相位对齐 |
-| `sheets/zoom-light.png` / `-dark.png` | 右半边 2× 放大（2 个相位 × 3 个版本），能看清停止按钮有没有被染色 |
+| `sheets/compare-ref-fixed-prefix-light.png` / `-dark.png` | 6 行 × 3 列（列序固定为 `ref` / `fixed` / `prefix` = integrate / 修复后 / 未修），逐相位对齐 |
+| `sheets/zoom2-light.png` / `-dark.png` | 右半边 2× 放大，每格左上角打了版本名（读序：ref 2 / ref 5 / fixed 2，fixed 5 / prefix 2 / prefix 5），能看清停止按钮有没有被染色 |
 | `sheets/ref-*.png`、`sheets/fixed-*.png`、`sheets/prefix-*.png` | 三个版本各自的 6 张竖排原始板 |
 | `shots/{ref,fixed,prefix}-{light,dark}-{1..6}.png` | 1080×2400 原图 |
 | `shots/{ref,fixed,prefix}-{light,dark}-{1..6}-crop.png` | 裁出的输入框区域（对比用） |
