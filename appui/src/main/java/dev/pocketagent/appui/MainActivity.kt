@@ -46,6 +46,9 @@ object SessionHolder {
     var session: AgentSession? = null
         private set
 
+    /** UI-gate tests only: each test gets a fresh scripted session. */
+    internal fun resetForTest() { session = null }
+
     fun get(app: android.content.Context, create: () -> AgentSession): AgentSession = session ?: create().also { s ->
         val n = TaskNotifier(app).also { notifier = it }
         dev.pocketagent.agent.AgentRunService.notificationFactory = { n.foreground() }

@@ -132,6 +132,7 @@ half4 main(float2 p) {
 
 @Composable
 private fun MeshLayer(mesh: LightMesh, dark: Boolean, drift: Float, modifier: Modifier = Modifier) {
+    if (!dev.pocketagent.appui.glass.Shaders.enabled) return
     val shader = remember { RuntimeShader(MESH_SHADER) }
     val colours = remember(dark) {
         FloatArray(60).also { a -> (if (dark) mesh.dark else mesh.light).forEachIndexed { i, c ->
