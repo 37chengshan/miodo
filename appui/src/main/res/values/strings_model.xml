@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Model & key settings page (AUDIT-F-UI). Kept apart from strings.xml so parallel branches do not collide. -->
+<resources>
+    <string name="mdl_provider">服务商</string>
+    <string name="mdl_connection">连接</string>
+    <string name="mdl_pick">选择</string>
+    <string name="mdl_request_to">请求会发到 %1$s</string>
+    <string name="mdl_bad_address">地址格式不对，要以 http:// 或 https:// 开头</string>
+    <string name="mdl_key_footer">只存在这台手机上，保存后不再显示。</string>
+    <string name="mdl_key_new_address">地址换了，请重新填密钥。旧密钥不会发到新地址。</string>
+    <string name="mdl_forget_confirm">再点一次，删除密钥</string>
+    <string name="mdl_custom">自定义</string>
+    <string name="mdl_note_deepseek">官方接口</string>
+    <string name="mdl_note_openai">官方接口</string>
+    <string name="mdl_note_anthropic">Claude 官方接口</string>
+    <string name="mdl_note_gemini">Google 官方接口</string>
+    <string name="mdl_note_openrouter">一个密钥用多家模型</string>
+    <string name="mdl_note_siliconflow">国内直连</string>
+    <string name="mdl_note_custom">任意 OpenAI 兼容地址</string>
+    <string name="mdl_test_ok">连接成功 · %1$d ms</string>
+    <string name="mdl_test_not_found">地址或模型不对</string>
+    <string name="mdl_test_rate">被限流了，稍后再试</string>
+    <string name="mdl_test_network">连不上，检查网络</string>
+    <string name="mdl_test_timeout">等太久没回应</string>
+    <string name="mdl_test_tls">安全连接失败（证书或代理）</string>
+    <string name="mdl_test_code">服务器返回 %1$d</string>
+    <string name="mdl_key_empty">密钥不能为空</string>
+    <string name="mdl_key_long">密钥太长了</string>
+    <string name="mdl_key_chars">密钥里有空格、换行或中文，请重新粘贴</string>
+    <string name="mdl_save_key_failed">密钥没能保存，请重试</string>
+    <string name="mdl_save_config_failed">设置没能保存，请重试</string>
+    <string name="mdl_models_title">选择模型</string>
+    <string name="mdl_models_loading">正在读取模型列表…</string>
+    <string name="mdl_models_empty">服务商没有返回模型，可以直接手填</string>
+    <string name="mdl_models_filter">筛选</string>
+    <string name="mdl_models_more">还有 %1$d 个，输入筛选</string>
+    <string name="mdl_need_key">先填密钥</string>
+    <string name="mdl_retry">重试</string>
+</resources>

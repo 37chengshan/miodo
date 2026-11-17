@@ -21,6 +21,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -45,72 +47,12 @@ class PrefsPlanner(context: Context) : dev.pocketagent.agent.Planner {
         dev.pocketagent.agent.LlmPlanner(app).plan(userText, context)
 }
 
-/**
- * Model settings, on this phone only: provider/base URL/model in the agent's config store, the key
- * encrypted (AndroidKeyStore, AES-GCM) in the agent's secret store. The key is never shown again
- * once saved, and never logged.
- */
-class ModelPrefs(context: Context) {
-    private val app = context.applicationContext
-    private val config = dev.pocketagent.model.ModelStorage.config(app)
-    private val secrets = dev.pocketagent.model.ModelStorage.secrets(app)
-    private val saver = dev.pocketagent.model.ModelSaver(config, secrets)
-    private val probe = dev.pocketagent.llm.probe.ModelProbe()
-
-    val settings: dev.pocketagent.model.ModelSettings get() = config.read()
-    val provider: String get() = settings.provider
-    val baseUrl: String get() = settings.baseUrl
-    val model: String get() = settings.model
-    val hasKey: Boolean get() = secrets.has(dev.pocketagent.secrets.SecretStore.LLM)
-
-    /** Saves what the form shows; a blank [key] keeps the stored one. A known URL host picks its provider. */
-    fun save(baseUrl: String, model: String, key: String?): dev.pocketagent.model.ModelSaveResult =
-        save(dev.pocketagent.model.Providers.providerFor(baseUrl, provider), baseUrl, model, key)
-
-    /** Key and address land as one pair (see [dev.pocketagent.model.ModelSaver]); failures are shown, not thrown. */
-    fun save(provider: String?, baseUrl: String?, model: String?, key: String?): dev.pocketagent.model.ModelSaveResult =
-        saver.save(provider ?: this.provider, baseUrl, model, key)
-
-    fun forgetKey() {
-        secrets.remove(dev.pocketagent.secrets.SecretStore.LLM)
-    }
-
-    /** The URL a request will hit for these values, for the settings page to show. */
-    fun preview(provider: String = this.provider, baseUrl: String = this.baseUrl, model: String = this.model) =
-        dev.pocketagent.model.Providers.preview(provider, baseUrl, model)
-
-    /** The provider's model ids for the saved key. */
-    suspend fun models(): Result<List<String>> =
-        probe.listModels(provider, baseUrl, secrets.get(dev.pocketagent.secrets.SecretStore.LLM).orEmpty())
-
-    /**
-     * One real minimal request with the saved values: 200 ok, 401/403 bad key, 404 address or model
-     * wrong, 429 rate limited, 0 for network/TLS/other, -1 when no key is stored.
-     */
-    suspend fun test(): Int {
-        val key = secrets.get(dev.pocketagent.secrets.SecretStore.LLM)
-        if (key.isNullOrBlank()) return -1
-        return when (probe.testConnection(provider, baseUrl, model, key)) {
-            is dev.pocketagent.llm.probe.TestResult.Ok -> 200
-            dev.pocketagent.llm.probe.TestResult.BadKey -> 401
-            dev.pocketagent.llm.probe.TestResult.NotFound -> 404
-            dev.pocketagent.llm.probe.TestResult.RateLimited -> 429
-            else -> 0
-        }
-    }
-
-    companion object {
-        val DEFAULT_URL get() = dev.pocketagent.model.Providers.default.defaultBaseUrl
-        val DEFAULT_MODEL get() = dev.pocketagent.model.Providers.default.defaultModel
-    }
-}
-
 private enum class SettingsPage { Main, Names, Model, Approval, Setup, About }
 
 @Composable
-fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit) {
-    var page by remember { mutableStateOf(SettingsPage.Main) }
-    var depth by remember { mutableIntStateOf(0) }
+fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boolean = false) {
+    var page by remember { mutableStateOf(if (startAtModel) SettingsPage.Model else SettingsPage.Main) }
+    var depth by remember { mutableIntStateOf(if (startAtModel) 1 else 0) }
     val go = { p: SettingsPage -> page = p; depth = if (p == SettingsPage.Main) 0 else 1 }
     AnimatedContent(page, transitionSpec = {
         val forward = targetState != SettingsPage.Main
@@ -158,18 +100,21 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
     }
 }
 
-/** A plain field in a card row: label on top, the text under it. */
+/** A plain field in a card row: label on top, the text under it, an optional control at its right. */
 @Composable
-private fun FieldRow(label: String, value: String, onChange: (String) -> Unit, hint: String = "", secret: Boolean = false, last: Boolean = false, keyboard: KeyboardType = KeyboardType.Text) {
+internal fun FieldRow(label: String, value: String, onChange: (String) -> Unit, hint: String = "", secret: Boolean = false, last: Boolean = false, keyboard: KeyboardType = KeyboardType.Text, trailing: (@Composable () -> Unit)? = null) {
     val t = tint
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp)) {
         BasicText(label, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
-        Box(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp)) {
-            if (value.isEmpty()) BasicText(hint, style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.body))
-            BasicTextField(value, onChange, Modifier.fillMaxWidth(), singleLine = true, cursorBrush = SolidColor(t.blue),
-                textStyle = TextStyle(color = t.label, fontSize = IosType.body),
-                visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-                keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Next, autoCorrectEnabled = false))
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                if (value.isEmpty()) BasicText(hint, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.body))
+                BasicTextField(value, onChange, Modifier.fillMaxWidth().semantics { contentDescription = label }, singleLine = true, cursorBrush = SolidColor(t.blue),
+                    textStyle = TextStyle(color = t.label, fontSize = IosType.body),
+                    visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+                    keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Next, autoCorrectEnabled = false))
+            }
+            if (trailing != null) { Spacer(Modifier.width(8.dp)); trailing() }
         }
         if (!last) Box(Modifier.fillMaxWidth().height(0.5.dp).background(t.line))
     }
@@ -187,43 +132,6 @@ private fun NamesPage(onBack: () -> Unit) {
         }
         Spacer(Modifier.height(24.dp))
         MainButton(stringResource(R.string.save)) { names.save(agent, user); onBack() }
-    }
-}
-
-@Composable
-private fun ModelPage(onBack: () -> Unit) {
-    val t = tint
-    val ctx = LocalContext.current
-    val llm = remember { ModelPrefs(ctx) }
-    var url by remember { mutableStateOf(llm.baseUrl) }
-    var model by remember { mutableStateOf(llm.model) }
-    var key by remember { mutableStateOf("") }
-    var hasKey by remember { mutableStateOf(llm.hasKey) }
-    var saved by remember { mutableStateOf(false) }
-    GroupedPage(stringResource(R.string.settings_model), onBack) {
-        Section(footer = stringResource(R.string.model_footer)) {
-            FieldRow(stringResource(R.string.model_url), url, { url = it; saved = false }, hint = ModelPrefs.DEFAULT_URL, keyboard = KeyboardType.Uri)
-            FieldRow(stringResource(R.string.model_name), model, { model = it; saved = false }, hint = ModelPrefs.DEFAULT_MODEL)
-            FieldRow(stringResource(R.string.model_key), key, { key = it; saved = false },
-                hint = stringResource(if (hasKey) R.string.model_key_saved else R.string.model_key_hint), secret = true, last = true, keyboard = KeyboardType.Password)
-        }
-        if (hasKey) Section {
-            SettingRow(stringResource(R.string.model_forget), valueColor = t.red, chevron = false, last = true, onClick = { llm.forgetKey(); hasKey = false; saved = false })
-        }
-        var testing by remember { mutableStateOf(false) }
-        var result by remember { mutableStateOf<Int?>(null) }
-        val scope = rememberCoroutineScope()
-        Section {
-            SettingRow(stringResource(R.string.model_test), chevron = false, last = true,
-                value = when { testing -> stringResource(R.string.model_testing); result == null -> null; result == -1 -> stringResource(R.string.model_test_need_key)
-                    result == 200 -> stringResource(R.string.model_test_ok); result == 401 || result == 403 -> stringResource(R.string.model_test_bad_key); else -> stringResource(R.string.model_test_fail) },
-                valueColor = when (result) { 200 -> t.green; null -> null; else -> t.red },
-                onClick = if (testing) null else ({ testing = true; result = null; scope.launch { result = llm.test(); testing = false } }))
-        }
-        Spacer(Modifier.height(24.dp))
-        MainButton(stringResource(if (saved) R.string.model_saved else R.string.save), enabled = !saved) {
-            llm.save(url, model, key.ifBlank { null }); if (key.isNotBlank()) hasKey = true; key = ""; saved = true; result = null
-        }
     }
 }
 
