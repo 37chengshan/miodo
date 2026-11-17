@@ -5,7 +5,7 @@
 |---|---|---|---|---|
 | W1 omp | ctx_6e72e6aa286b | term_0532bd82-e174-4c6c-acc9-c0e2160afda7 | OkHttp 客户端 / APK 体积 | 空闲（T10-read 完成） |
 | W2 omp | ctx_9d80fc67e7ce | term_b5b50386-3375-45fc-8b08-421db48e957f | SDK 客户端 / 共享 runner | 在跑 T10-merge（交叉合并两份规格） |
-| A omp | ctx_0726ecd4021c | term_37aabf47-1f81-4e69-82f6-fbb3091d1f2c | T5-A m0c-core + m0target（工作区 pocket-agent） | 在跑 T5-fix4（第 5 轮合同：先写会挂的测试再修） |
+| A omp | undefined | term_37aabf47-1f81-4e69-82f6-fbb3091d1f2c | T5-A m0c-core + m0target（工作区 pocket-agent） | T5-fix4 补充：E1 在全套里第一个跑就失败（偶发可用性问题） |
 | Codex | ctx_bf17553b004c | term_5c74e701-b9cd-4875-a7d7-610a9c946fa3 | 交叉审查（gpt-6.1-sol xhigh，工作区 pocket-agent） | 已和主控对齐第 5 轮合同；等 T5-fix4 完成后审第 5 轮（最后一轮） |
 Orca run：`run_b96916f5d8d4`
 
@@ -43,3 +43,30 @@ Orca run：`run_b96916f5d8d4`
 - 2026-11-16 23:04 tt 决定：角色动画由 tt 自己用视频生成（提示词包 ~/Downloads/mascot-video-kit.zip，13 个动作，每个 3–4 秒，纯蓝 #0047FF 背景）；ART-2 已取消。处理脚本 art/tools/video2frames.sh（抠蓝底 → 15fps → 512 透明 PNG）用合成视频测过：背景 alpha=0，前景不透明。Codex 美术 worker ctx_5e63d157ec5e 空闲。
 - 2026-11-16 23:15 tt 的视频 01–06 已处理 → art/mascot/v3（保持原始 24fps，不抽帧；待机、探头各 240 帧，其余各 96 帧）。抠像干净。问题：02 探头、05 拿手机、06 用手机镜头太近，纸箱被裁掉，眼睛偏蓝 → 等 tt 用 kit v2 重新生成（~/Downloads/mascot-video-kit-v2.zip，加了构图约束和 30fps）。tt 去上课了，Mac 可能没电，循环继续推进。
 - 2026-11-16 23:35 角色 v4 汇总（art/mascot/v4 + manifest.json，24fps 原始帧）：idle/wave/thinking 用 v3；peek 用 redo；phone_pickup、phone_use、working 用 reroll（redo 那版纸箱被裁掉了）；sleep 用新视频。还缺：08 phone_show、09 waiting、10 success、11 fail、12 tap。wave/thinking 比 idle 小约 10%，Compose 里按每个状态单独缩放来修正。
+- 2026-11-16 23:55 T10 原型第 1 版：worktree /Users/cc/code/pocket-agent-t10，分支 t10/ui-proto（8c5087b t10: appui prototype - home/chat/task card/approval card/composer, mascot player (native fps, streamed decode), rose/sage/cream tokens, zh+en）。模块 :appui（假数据，不接引擎）。已有：首页（猫猫 + 问候 + 快捷词条）→ 会话（头部猫猫兼任务状态灯）、消息整块到达、任务卡（步骤呼吸点、完成后折叠）、发送前核对卡（从输入框上沿升起）、发送/停止共用一个按钮。token：玫瑰粉强调 + 鼠尾草绿成功 + 奶油底，亮/暗两套，对比度 ≥4.5。模拟器截图：亮色 6 个状态 + 暗色 3 个，没有崩溃。角色帧按原始 24fps 边解码边播放，素材 21MB（M1 再压缩）。下一步：EN 示例数据、2 倍字号/伪语言压测、MO1 过渡细节、ApprovalActivity 入口、设置/引导页。App 名「小口袋/Pocket」只是占位。
+- 2026-11-17 00:08 T5-fix4 主控核对：core 90/90（K01–K12 都有对应测试）；E2E 全套两次：第 1 次 E1/E9/E13 挂，第 2 次只挂 E1（都是失败即关闭，sent=0 → unknown）；E1 单独跑 3/3 通过。C3 里 snapshot 那一项 0/180（被截断，A 如实标了）。已退回 A 查根因，验收标准：连续 3 次全绿 + 冷启动一次。之后再发 Codex 第 5 轮。
+- 2026-11-17 00:43 T10 压测：2 倍字号、en-XA、ar-XB、zh-CN 都截了图。修了：RTL 下步数「1 / 4」显示反了（改用 LRI 隔离，没截图复核）、2 倍字号下「新对话」折行。**事故**：主控在 A 跑 E2E 时占用了 emulator-5554（00:41–00:43），已经通知 A 作废这段时间的结果。规则：主控做 UI 截图只用自己单独开的 AVD/端口，不碰 worker 正在用的模拟器。
+- 2026-11-17 01:08 T5-fix4 补充版：E1 根因是任务切换时的过渡中间帧（a11y 坐标偏了 100px）。主控核对：动画关着时全套 19/19；**动画开着时 E9、E13 挂了**（失败即关闭）。决定（主控）：敏感点击改成对核实过的节点执行 ACTION_CLICK，不再按坐标点；坐标手势只用于不敏感的动作 → T5-fix5 派给 A，验收要求动画开/关各连续 3 次全绿。
+- 2026-11-17 09:07 T5-fix5 完成并提交 63192bd：敏感点击改为语义 ACTION_CLICK。core 93/93（K01–K15）；A 在 5556 跑：动画关 3 轮 + 开 3 轮 + 冷启动 1 轮全绿；主控在 5554 开动画复核 19/19，core 93/93。E16/E17 的失败是 Mac 睡眠导致的，已作废重跑。**Codex 第 5 轮（最后一轮）已派** → ctx_bf17553b004c。
+- 10:31 **Codex r6b：⑤⑥ PASS，r6 六项整改全部闭合，M0-C 安全闸门定向复核收尾**（完整 K/A 未重审；真机 Safety Go 仍关闭；已放行原语窗口照旧记为已接受残余）。
+- 09:45 T5-fix6c 已提交 4c31fa4（K19/K20 先红后绿；core 99/99 主控复跑；R5 5556 8/8 + 主控 5554 8/8）；Codex r6b 复核 ⑤⑥ 已派。
+- 07:45 Codex r6：①–④ PASS；⑤ 持槽区异常漏 flight 槽、⑥ 旧手势回调提前唤醒新 latch → 派 worker A T5-fix6c（task_273f502c8d04）。残余窗口：已放行后、点击前正文被改仍可发出改后内容，属冻结 C1′/C2′ 已接受的「最多一个已放行原语」，收尾措辞不能写成「审批后任何变化绝不发送」。A10 publication 配对可加强（低优先）。
+- 07:20 T5-fix6 已提交 da61a74（R5 5554 主控自跑 8/8 + worker 2×8/8，5556 8/8，core 96/96）；Codex 定向复核已派 dispatch ctx_12b7424e7c5f → loop/specs/codex-review-M0C-r6.md。
+- 2026-11-17 09:55 **Codex 第 5 轮 FAIL**（loop/specs/codex-review-M0C-r5.md）。主控在源码里核实了三条：① 门卫读的是快照缓存的版本号（latestContentVersion 返回缓存值），审批后改正文发现不了，这是 C1' 的核心漏洞；② 无障碍事件只订了 3 类；③ A 声称已实现的「连续 3 次位置一致」检查根本没实现（报告与代码不符）。还有：测试工具的重试会吞掉第一次的失败证据；异常时 flight 槽位不释放；手势完成标志是全局共用的。决定（主控）：不按「有限制通过」收尾（因为第 1 条打穿核心承诺），派 T5-fix6，先写出能复现问题的 R1–R6 测试（在 63192bd 上必须红），再修。之后只请 Codex 针对这些问题做一次定向复核，不再开完整一轮。worker 汇报规则：每个机制都要给出 file:line 和对应测试，主控会对着源码核实。
+- 2026-11-17 11:17 T5-fix6 只完成了一部分：修复都写好了，主控对着源码核实（实时版本号、9 类事件、位置检查确实生效、去掉重试、flight 槽位在 finally 里释放），core 94/94，A10 正文被改的场景结果为 0 发送。缺的：在 63192bd 上先证明测试会红；R2/R3/R4/R6 的专门测试；最终版本的 3+3+1 验收。已退回 A 补齐。之后 Codex 只做定向复核。
+- 2026-11-17 13:30 **T10 v2 tt 反馈队列**（照 iOS 1:1，主控亲自做）：
+  - [x] T10-a 深色下玻璃太重 → 以 iOS 模拟器实拍为准校准（iOS：Poki 气泡、结束的任务卡 = 实色 secondarySystemGroupedBackground；审批卡 = 玻璃 + amberSoft 色调；输入框/顶栏按钮 = Glass.regular）。iOS 模拟器构建在跑。
+  - [x] T10-b 输入框多行：最多几行、增高方向、按钮贴底（iOS ComposerLayout：控件留在底边、编辑框向上长）。
+  - [x] T10-c `+` 能上传什么（iOS Attachments.swift：图片、文本文件…）→ 照搬能力范围，Android 用 Photo Picker / SAF。
+  - [x] T10-d 快捷词条怎么来、怎么设置（iOS HomeShortcuts：从你的历史会话和常用任务学；长按 编辑/忘掉；ShortcutEditor）。
+  - [x] T10-e 提示词记录 + 一键发送（iOS 点词条只填进输入框、不直接发；记录来源 = HomeShortcutStore）。 — 307a746；流光改为 有任务时转、输入时原地呼吸、平时无（tt 07:00）
+  - [x] T10-h EN/中文 × 2 倍字号压测（07:34）：首页、对话页、任务卡、胶囊、输入框都不溢出；长句由胶囊 260dp 上限和卡片标题省略号截断，可接受。
+  - [x] T10-i tt 08:15 真机反馈：字体/输入框/悬浮卡片整体偏大 → 全局缩一档；称呼改由 AI 首句询问；加 App 图标；出 release 包（不可调试 + R8，帧率明显好于 debug）。
+  - T10-perf 帧率优化（tt：真机帧率低）：先用 release 包确认；再查 HomeBackdrop/流光/玻璃 每帧重绘、Marquee withFrameNanos、猫猫逐帧解码；加 baseline profile；Macrobenchmark 量 jank。
+  - T10-g 真机验：长按菜单/编辑卡在模拟器上 2–15s 才出现（swiftshader 主线程被动画占满，InputDispatcher 2.2s），真机确认手感与延迟。
+
+- [x] T10-f 自定义名字（2026-11-17 完成，见 t10/ui-proto）（tt '2026-11-17' 要求写入）：首次打开引导加一步「给它起个名字」（默认 喵办/MeowDo）+「它该怎么叫你？」，均可跳过；设置里可改。
+  用到的地方：首页问候「晚上好，{用户名}」、顶部名字胶囊、输入框提示「给 {agent} 发消息」、任务/审批卡中的 agent 称呼。
+  strings 改为带 placeholder，中英同做；超长名字（20 字 / 30 chars）+ 2x 字号截图验收。顺序：T10-a 玻璃校准之后。
+
+- [x] T5-fix6 R5 安卓套件（da61a74，07:20 复跑 8/8）（主控 2026-11-17 在 5554 跑两次）：#1 6/8（A01/E16、A06/E13 失败），#2 7/8（A01/E16 仍失败，A06 过）。E16-change-during-prep 稳定复现失败 → 派 worker A 查（worker 报告在 5556 上 8/8，需对比环境/时序）；A06/E13 偶发，一并看。日志：主控 scratchpad r5-main.log / r5-main-2.log。

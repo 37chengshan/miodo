@@ -78,6 +78,7 @@ class FakeInputBackend(
     var onPrepare: ((ActionRequest) -> Unit)? = null
     var prepareFailure: ((ActionRequest) -> ActionResult?)? = null
     var onRebind: ((FakePreparation, Observation) -> InputPreparationResult?)? = null
+    var onCommit: (() -> Unit)? = null
     var awaitGate: CountDownLatch? = null
     var awaitingLatch: CountDownLatch? = null
     var wrongControlOnCommit: Boolean = false
@@ -101,12 +102,7 @@ class FakeInputBackend(
     override fun rebind(
         preparation: InputPreparation,
         finalObservation: Observation,
-        cancelled: () -> Boolean,
     ): InputPreparationResult {
-        if (cancelled()) {
-            disallowedEnqueues++
-            return InputPreparationResult.Failed(ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_before_rebind"))
-        }
         val fake = preparation as FakePreparation
         onRebind?.invoke(fake, finalObservation)?.let { return it }
         return InputPreparationResult.Ready(fake.copy(boundToFinal = true))
@@ -118,6 +114,7 @@ class FakeInputBackend(
         guard: () -> Boolean,
     ): InputCommit {
         val fake = preparation as FakePreparation
+        onCommit?.invoke()
         if (!guard()) {
             disallowedEnqueues++
             return FakeInputCommit(null, null) {
@@ -138,13 +135,20 @@ class FakeObservationBackend(
     var calls: Int = 0
     @Volatile
     private var latest: Long = 0L
+    @Volatile
+    private var latestContent: Long = 0L
 
     override fun observe(taskId: String, epoch: Long): Observation {
         calls++
-        return behavior().also { latest = it.generation }
+        return behavior().also {
+            latest = it.generation
+            latestContent = it.contentVersion
+        }
     }
 
     override fun latestGeneration(): Long? = latest
+
+    override fun latestContentVersion(): Long? = latestContent
 }
 
 class SimulatedCrash(message: String) : RuntimeException(message)

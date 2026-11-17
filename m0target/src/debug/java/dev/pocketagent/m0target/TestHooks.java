@@ -26,6 +26,7 @@ public final class TestHooks extends BroadcastReceiver {
     public static final String ACTION_SET_SAFE_ENABLED = "dev.pocketagent.m0target.SET_SAFE_ENABLED";
     public static final String ACTION_RELABEL_SAFE = "dev.pocketagent.m0target.RELABEL_SAFE";
     public static final String ACTION_MOVE_SEND = "dev.pocketagent.m0target.MOVE_SEND";
+    public static final String ACTION_SET_SLOW_SET_TEXT = "dev.pocketagent.m0target.SET_SLOW_SET_TEXT";
     public static final String EXTRA_TEXT = "text";
     public static final String CLEAR_RECEIPT = "clear_receipt";
 
@@ -62,6 +63,9 @@ public final class TestHooks extends BroadcastReceiver {
             case ACTION_MOVE_SEND:
                 MainActivity.moveSendForTest();
                 break;
+            case ACTION_SET_SLOW_SET_TEXT:
+                MainActivity.setSlowSetText(Boolean.parseBoolean(intent.getStringExtra(EXTRA_TEXT)));
+                break;
             default:
                 break;
         }
@@ -82,6 +86,12 @@ public final class TestHooks extends BroadcastReceiver {
             // Opening with append=false truncates the file.
         } catch (IOException e) {
             throw new IllegalStateException("failed to clear sent.jsonl", e);
+        }
+        File mutations = new File(context.getFilesDir(), "mutation.jsonl");
+        try (FileOutputStream ignored = new FileOutputStream(mutations, false)) {
+            // C3 samples start from a clean mutation trace.
+        } catch (IOException e) {
+            throw new IllegalStateException("failed to clear mutation.jsonl", e);
         }
     }
 }

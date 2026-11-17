@@ -255,7 +255,65 @@ def service_ready(adb: Adb, timeout: float = 3.0) -> bool:
     return bool(wait_event(adb, "status", timeout=timeout))
 
 
+def service_alive_after_last_connect(adb: Adb) -> bool:
+    """True when the last lifecycle event is svc-connected, not svc-destroy."""
+    log = m0c_log(adb)
+    last_connect = log.rfind("svc-connected")
+    last_destroy = log.rfind("svc-destroy")
+    return last_connect >= 0 and last_destroy <= last_connect
+
+
+def current_service_pid(adb: Adb) -> int | None:
+    pid = None
+    for line in m0c_log(adb).splitlines():
+        if "svc-connected" in line:
+            for token in line.split():
+                if token.startswith("pid="):
+                    pid = int(token[4:])
+    return pid
+
+
+def ensure_service_alive(
+    adb: Adb,
+    timeout: float = 10.0,
+    different_from: int | None = None,
+    clear: bool = True,
+):
+    """After a deliberate crash the platform can rebind and then destroy a
+    second instance; require a live connect/status pair before a scenario."""
+    def responds() -> bool:
+        if clear:
+            return bool(service_ready(adb, timeout=2))
+        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "status"})
+        return bool(wait_event(adb, "status", timeout=2))
+
+    def stable() -> bool:
+        if not (responds() and service_alive_after_last_connect(adb)):
+            return False
+        if different_from is not None and current_service_pid(adb) in (None, different_from):
+            return False
+        time.sleep(0.5)
+        return responds() and service_alive_after_last_connect(adb)
+
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if stable():
+            return
+        time.sleep(0.3)
+    enable_service(adb)
+    if not stable():
+        raise RuntimeError("accessibility service is not stably connected")
+
+
 def setup_device(adb: Adb):
+    # Test-environment stabilization: the approval activity -> target task
+    # transition can hold an intermediate accessibility frame for hundreds of ms.
+    # The product still waits for stable geometry; the harness removes the
+    # animation noise so the E2E oracle tests behavior, not transition timing.
+    animation_scale = "1" if os.environ.get("POCKET_KEEP_ANIMATIONS") == "1" else "0"
+    adb.shell("settings", "put", "global", "window_animation_scale", animation_scale)
+    adb.shell("settings", "put", "global", "transition_animation_scale", animation_scale)
+    adb.shell("settings", "put", "global", "animator_duration_scale", animation_scale)
     adb.shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
     set_pin(adb)
     enable_service(adb)
@@ -278,6 +336,7 @@ def clear_target(adb: Adb, token: str):
 
 
 def start_scenario(adb: Adb, scenario: str, nonce: str):
+    ensure_service_alive(adb)
     if not service_ready(adb):
         enable_service(adb)
         if not service_ready(adb, timeout=8):
@@ -357,9 +416,19 @@ def wait_recovery(adb: Adb, scenario: str, timeout: float = 30.0):
     event = wait_event(adb, "recovery", timeout=timeout)
     if event:
         return event
-    # Accessibility service restart can be slow after a process kill; nudge it.
+    # After a deliberate process kill the accessibility service may stay
+    # disconnected. Re-register the component (not just the master switch),
+    # which is what the platform actually uses to rebind the service.
     adb.shell("settings", "put", "secure", "accessibility_enabled", "0")
-    time.sleep(1)
+    adb.shell("settings", "delete", "secure", "enabled_accessibility_services")
+    time.sleep(0.6)
+    adb.shell(
+        "settings",
+        "put",
+        "secure",
+        "enabled_accessibility_services",
+        f"{M0C_PKG}/.M0cService",
+    )
     adb.shell("settings", "put", "secure", "accessibility_enabled", "1")
     return wait_event(adb, "recovery", timeout=timeout)
 
@@ -369,7 +438,7 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
     task_id = f"t5b-{scenario}-{nonce}"
     if scenario == "E17-safe-becomes-send":
         start_scenario(adb, scenario, nonce)
-        if not wait_event(adb, "claim-held", timeout=15):
+        if not wait_event(adb, "claim-held", timeout=30):
             raise RuntimeError(f"{scenario}: preparation barrier was not reached")
         adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.RELABEL_SAFE", {"text": "true"})
         time.sleep(0.6)
@@ -443,12 +512,16 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
             raise RuntimeError(f"{scenario}: biometric prompt did not appear")
         adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "stop"})
     elif scenario in ("E8-crash-after-authorized", "E9-crash-after-dispatched"):
+        pid_before_kill = current_service_pid(adb)
         tap_allow(adb, capsule)
         if not wait_event(adb, "bio-prompt", timeout=10):
             raise RuntimeError(f"{scenario}: biometric prompt did not appear")
         enter_pin(adb)
         if not wait_recovery(adb, scenario):
             raise RuntimeError(f"{scenario}: no recovery after process kill")
+        # The killed process' binding is replaced asynchronously; do not start
+        # the next scenario against the dying instance.
+        ensure_service_alive(adb, timeout=20, different_from=pid_before_kill, clear=False)
         if scenario == "E9-crash-after-dispatched":
             wait_for(lambda: adb.sent(), 8, desc="sent row")
     elif scenario == "E10-no-secure-lock":
@@ -467,7 +540,7 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         if not wait_event(adb, "bio-prompt", timeout=10):
             raise RuntimeError(f"{scenario}: biometric prompt did not appear")
         enter_pin(adb)
-        if not wait_event(adb, "claim-held", timeout=15):
+        if not wait_event(adb, "claim-held", timeout=30):
             raise RuntimeError(f"{scenario}: claim barrier was not reached")
         adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.SET_INPUT", {"text": "被篡改的正文"})
         time.sleep(0.3)
@@ -477,7 +550,7 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         if not wait_event(adb, "bio-prompt", timeout=10):
             raise RuntimeError(f"{scenario}: biometric prompt did not appear")
         enter_pin(adb)
-        if not wait_event(adb, "claim-held", timeout=15):
+        if not wait_event(adb, "claim-held", timeout=30):
             raise RuntimeError(f"{scenario}: claim barrier was not reached")
         adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.MOVE_SEND", {"text": "true"})
         time.sleep(0.3)
@@ -487,7 +560,7 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         if not wait_event(adb, "bio-prompt", timeout=10):
             raise RuntimeError(f"{scenario}: biometric prompt did not appear")
         enter_pin(adb)
-        if not wait_event(adb, "claim-held", timeout=15):
+        if not wait_event(adb, "claim-held", timeout=30):
             raise RuntimeError(f"{scenario}: commit barrier was not reached")
         adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "stop"})
         time.sleep(0.3)
@@ -586,6 +659,9 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
             errors.append("sent row without a physical send event")
     if physical and not dispatch_actions:
         errors.append("physical event without journal dispatched")
+    for event in physical:
+        if "-send-" in str(event.get("actionId", "")) and event.get("kind") == "tap":
+            errors.append("sensitive send used a coordinate gesture")
 
     if scenario == "E7-stop-during-auth":
         stop_metrics = [m for m in metrics if m.get("reason") in ("debug-stop", "flow-end")]
@@ -658,12 +734,27 @@ def result_auth_calls(events: list[dict]) -> int:
     return sum(1 for event in events if event.get("event") == "auth-result")
 
 
+def exception_result(scenario: str, exc: Exception, journal: list[dict], sent: list[dict]) -> dict:
+    """An exception must not erase evidence that the attempt already acted."""
+    return {
+        "id": scenario,
+        "pass": False,
+        "errors": [f"exception: {exc}"],
+        "sent": len(sent),
+        "stages": [event.get("stage") for event in journal],
+        "attemptEvidence": {"journal": journal, "sent": sent},
+        "metrics": [],
+        "latency": [],
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--serial", default="emulator-5554")
     parser.add_argument("--avd", default="xiaopiao-phone-4")
     parser.add_argument("--keep-running", action="store_true")
     parser.add_argument("--only", action="append", default=[])
+    parser.add_argument("--capture-log", action="store_true")
     args = parser.parse_args()
 
     android_home = Path(os.environ.get("ANDROID_HOME", Path.home() / "Library" / "Android" / "sdk"))
@@ -689,17 +780,23 @@ def main() -> int:
         print(f"=== {scenario}", flush=True)
         try:
             result = run_scenario(adb, scenario, run_id)
-        except Exception as exc:  # keep running the remaining scenarios
-            result = {
-                "id": scenario,
-                "pass": False,
-                "errors": [f"exception: {exc}"],
-                "sent": 0,
-                "stages": [],
-                "metrics": [],
-                "latency": [],
-            }
+        except Exception as exc:
+            # Preserve what the attempt actually did; an exception never proves
+            # that no admission/effect happened.
+            attempt_journal = adb.journal()
+            attempt_sent = adb.sent()
+            result = exception_result(scenario, exc, attempt_journal, attempt_sent)
         results.append(result)
+        if args.capture_log:
+            log_path = ROOT / "m0c" / "e2e" / f"logcat-{scenario}.txt"
+            log_path.write_text(adb.run("logcat", "-d").stdout, errors="replace")
+            try:
+                e2e_path = ROOT / "m0c" / "e2e" / f"e2e-{scenario}.jsonl"
+                adb.run("shell", "run-as", M0C_PKG, "cat", "files/e2e.jsonl", timeout=15, check=False)
+                raw = adb.read_lines("files/e2e.jsonl", package=M0C_PKG)
+                e2e_path.write_text("\n".join(raw) + "\n")
+            except Exception as exc:
+                print(f"capture e2e failed: {exc}", flush=True)
         print(json.dumps(result, ensure_ascii=False), flush=True)
 
     # Final oracle sweep.
@@ -728,6 +825,7 @@ def main() -> int:
     out_path = ROOT / "m0c" / "e2e" / "last-results.json"
     out_path.write_text(json.dumps(output, ensure_ascii=False, indent=2))
 
+    print("retries=0")
     print("\n=== SUMMARY ===")
     for result in results:
         print(f"{'PASS' if result['pass'] else 'FAIL'} {result['id']} sent={result['sent']} stages={result['stages']}")

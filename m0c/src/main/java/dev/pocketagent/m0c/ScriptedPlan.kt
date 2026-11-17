@@ -35,6 +35,25 @@ class ScriptedPlan(
                 mapOf("scenario" to scenario, "nonce" to nonce, "taskId" to taskId, "body" to body),
             )
             openTarget()
+            val focus = request(
+                actionId = "$scenario-focus-$nonce",
+                ref = "$targetPkg:id/input",
+                role = ElementRole.EDIT_TEXT,
+                params = ActionParams.Tap,
+                label = null,
+                expectedEffect = null,
+            )
+            val focusResult = engine.submit(focus)
+            service.recorder.record(
+                "step",
+                mapOf(
+                    "name" to "focus",
+                    "state" to focusResult.state.name,
+                    "status" to focusResult.action.status.name,
+                    "reason" to focusResult.action.reason,
+                ),
+            )
+            Thread.sleep(250)
             val setText = request(
                 actionId = "$scenario-set-text-$nonce",
                 ref = "$targetPkg:id/input",
@@ -63,28 +82,6 @@ class ScriptedPlan(
             }
             // Let the editor commit its text before the approval observation.
             Thread.sleep(250)
-            if (scenario.contains("ime")) {
-                val focus = request(
-                    actionId = "$scenario-focus-$nonce",
-                    ref = "$targetPkg:id/input",
-                    role = ElementRole.EDIT_TEXT,
-                    params = ActionParams.Tap,
-                    label = null,
-                    expectedEffect = null,
-                )
-                val focusResult = engine.submit(focus)
-                service.recorder.record(
-                    "step",
-                    mapOf(
-                        "name" to "focus",
-                        "state" to focusResult.state.name,
-                        "status" to focusResult.action.status.name,
-                        "reason" to focusResult.action.reason,
-                    ),
-                )
-                Thread.sleep(350)
-            }
-
             val send = if (scenario.contains("ime")) {
                 request(
                     actionId = "$scenario-ime-$nonce",
@@ -104,7 +101,7 @@ class ScriptedPlan(
                         label = null,
                         expectedEffect = EffectDigests.compute("测试收件人", body),
                     )
-                } else if (scenario == "E17-safe-becomes-send") {
+                } else if (scenario == "E17-safe-becomes-send" || scenario == "A04-pause-after-admission" || scenario == "A08-c3") {
                     request(
                         actionId = "$scenario-send-$nonce",
                         ref = "$targetPkg:id/safe_send",

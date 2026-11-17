@@ -9,9 +9,11 @@ import dev.pocketagent.contracts.ActionParams
 import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionResult
 import dev.pocketagent.contracts.ActionStatus
+import dev.pocketagent.contracts.Bounds
 import dev.pocketagent.contracts.Capability
 import dev.pocketagent.contracts.CapabilityStatus
 import dev.pocketagent.contracts.Element
+import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.InputBackend
 import dev.pocketagent.contracts.InputCommit
 import dev.pocketagent.contracts.InputPolicy
@@ -21,6 +23,10 @@ import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationBackend
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.engine.ObservationStability
+import dev.pocketagent.engine.SemanticClickPolicy
+import dev.pocketagent.engine.SemanticIdentity
+import dev.pocketagent.engine.TapPrimitive
 import java.util.UUID
 
 data class CapturedWindow(
@@ -28,6 +34,11 @@ data class CapturedWindow(
     val windowId: Int,
     val layer: Int,
     val active: Boolean,
+    val focused: Boolean,
+    val rootLeft: Int,
+    val rootTop: Int,
+    val rootRight: Int,
+    val rootBottom: Int,
     val elements: List<Element>,
 )
 
@@ -43,21 +54,58 @@ class DeviceObservationBackend(
     private val timeoutMillis: Long = 5000L,
 ) : ObservationBackend {
     private val incarnation = UUID.randomUUID().toString()
+
+    private fun geometrySignature(captured: List<CapturedWindow>, imeKey: Element?): String {
+        val windows = captured.joinToString("|") { window ->
+            val elements = window.elements.joinToString(",") { element ->
+                "${element.ref}:${element.bounds.left},${element.bounds.top},${element.bounds.right},${element.bounds.bottom}:${element.visible}"
+            }
+            "${window.pkg}:${window.windowId}:${window.layer}:${window.active}:${window.focused}:" +
+                "${window.rootLeft},${window.rootTop},${window.rootRight},${window.rootBottom}:$elements"
+        }
+        val ime = imeKey?.let {
+            "${it.ref}:${it.bounds.left},${it.bounds.top},${it.bounds.right},${it.bounds.bottom}"
+        }.orEmpty()
+        return "$windows|ime=$ime"
+    }
+
     @Volatile
     private var generation = 0L
+    @Volatile
+    private var contentVersion: Long = 0L
 
     override fun observe(taskId: String, epoch: Long): Observation {
         val deadline = SystemClock.uptimeMillis() + timeoutMillis
         var captured: List<CapturedWindow> = emptyList()
+        val stability = ObservationStability()
+        var lastContentVersion = service.currentContentVersion()
         while (true) {
+            val versionBefore = service.currentContentVersion()
             captured = service.captureAppWindows()
+            service.pauseBetweenAppAndIme()
             val active = captured.lastOrNull { it.active }
-            if (active != null && (!waitForTarget || active.pkg == targetPkg)) {
-                if (active.pkg == targetPkg) service.noteTargetObservable()
-                return observation(taskId, epoch, captured, active)
+            // IME capture is part of the same coherent bracket as the app tree.
+            val imeKey = service.captureImeKeyElement()
+            val versionAfter = service.currentContentVersion()
+            if (versionBefore == versionAfter) {
+                lastContentVersion = versionAfter
+                val rootOnScreen = active != null &&
+                    active.rootLeft >= 0 && active.rootTop >= 0 &&
+                    active.rootRight <= service.displayWidth() &&
+                    active.rootBottom <= service.displayHeight()
+                val stable = stability.observe(
+                    geometrySignature(captured, imeKey), versionAfter, rootOnScreen,
+                )
+                if (stable && active != null && (!waitForTarget || active.pkg == targetPkg)) {
+                    if (active.pkg == targetPkg) service.noteTargetObservable()
+                    return observation(taskId, epoch, captured, active, imeKey, lastContentVersion)
+                }
+                if (stable && (!waitForTarget || SystemClock.uptimeMillis() >= deadline)) {
+                    return observation(taskId, epoch, captured, null, imeKey, lastContentVersion)
+                }
             }
-            if (!waitForTarget || SystemClock.uptimeMillis() >= deadline) {
-                return observation(taskId, epoch, captured, null)
+            if (SystemClock.uptimeMillis() >= deadline) {
+                return observation(taskId, epoch, captured, null, null, -1L)
             }
             Thread.sleep(25)
         }
@@ -65,22 +113,48 @@ class DeviceObservationBackend(
 
     override fun latestGeneration(): Long? = generation
 
+    override fun latestContentVersion(): Long? = service.currentContentVersion()
+
     private fun observation(
         taskId: String,
         epoch: Long,
         captured: List<CapturedWindow>,
         active: CapturedWindow?,
+        imeKey: Element?,
+        snapshotContentVersion: Long,
     ): Observation {
         generation++
+        contentVersion = snapshotContentVersion
+        service.recorder.record(
+            "snapshot",
+            mapOf(
+                "generation" to generation,
+                "contentVersion" to snapshotContentVersion,
+                "nanos" to android.os.SystemClock.elapsedRealtimeNanos(),
+                "active" to (active?.pkg ?: ""),
+                "activeFocused" to (active?.focused ?: false),
+
+                "stabilityMs" to service.observationStabilityMillis(),
+                "elements" to active?.elements.orEmpty().map { element ->
+                    mapOf(
+                        "ref" to element.ref,
+                        "label" to element.label,
+                        "bounds" to listOf(element.bounds.left, element.bounds.top, element.bounds.right, element.bounds.bottom),
+                        "visible" to element.visible,
+                    )
+                },
+            ),
+        )
         return Observation(
             taskId = taskId,
             epoch = epoch,
             capturedAt = System.currentTimeMillis(),
             generation = generation,
+            contentVersion = snapshotContentVersion,
             incarnation = incarnation,
             windows = captured.map { Window(it.pkg, WindowType.APPLICATION, ownedByUs = false) },
             elements = active?.elements.orEmpty(),
-            imeKey = service.captureImeKeyElement(),
+            imeKey = imeKey,
             capabilities = listOf(
                 Capability("accessibility", CapabilityStatus.AVAILABLE),
                 Capability("gestures", CapabilityStatus.AVAILABLE),
@@ -97,13 +171,23 @@ class DeviceObservationBackend(
 
 private sealed class AndroidPreparation : InputPreparation
 
+private data class SemanticPreparation(
+    val request: ActionRequest,
+    val sensitive: Boolean,
+    val role: ElementRole,
+    val label: String?,
+    val preparedBounds: Bounds,
+    val accepted: Element? = null,
+) : AndroidPreparation() {
+    override val description: String = "semantic:${request.actionId}"
+}
+
 private data class GesturePreparation(
     val request: ActionRequest,
     val sensitive: Boolean,
     val x: Float,
     val y: Float,
     val kind: String,
-    val fallbackNode: AccessibilityNodeInfo?,
 ) : AndroidPreparation() {
     override val description: String = "gesture:${request.actionId}:$kind"
 }
@@ -139,8 +223,16 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
     ): InputPreparationResult {
         return try {
             when (val params = request.params) {
-                ActionParams.Tap -> prepareTap(request, sensitive, cancelled)
-                is ActionParams.TapAt -> prepareTapAt(request, sensitive, params.x, params.y, cancelled)
+                ActionParams.Tap -> when (SemanticClickPolicy.primitiveFor(sensitive, params)) {
+                    TapPrimitive.SEMANTIC_CLICK -> prepareSemantic(request)
+                    TapPrimitive.COORDINATE_TAP -> prepareTap(request, sensitive, cancelled)
+                    TapPrimitive.NONE -> failed("tap_primitive_unavailable")
+                }
+                is ActionParams.TapAt -> when (SemanticClickPolicy.primitiveFor(sensitive, params)) {
+                    TapPrimitive.SEMANTIC_CLICK -> failed("sensitive_point_has_no_node")
+                    TapPrimitive.COORDINATE_TAP -> prepareTapAt(request, sensitive, params.x, params.y, cancelled)
+                    TapPrimitive.NONE -> failed("sensitive_point_requires_semantic_target")
+                }
                 is ActionParams.SetText -> {
                     val node = service.resolveNode(request.target)
                         ?: return failed("node_missing")
@@ -163,9 +255,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
     override fun rebind(
         preparation: InputPreparation,
         finalObservation: dev.pocketagent.contracts.Observation,
-        cancelled: () -> Boolean,
     ): InputPreparationResult {
-        if (cancelled()) return failed("cancelled_before_rebind")
         return when (val prep = preparation as AndroidPreparation) {
             is TextPreparation -> {
                 val target = findObserved(prep.request, finalObservation)
@@ -177,6 +267,38 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                 if (target == null) failed("target_missing_at_rebind") else InputPreparationResult.Ready(prep)
             }
 
+            is SemanticPreparation -> {
+                val target = findObserved(prep.request, finalObservation)
+                    ?: return failed("semantic_target_missing_at_rebind")
+                if (!target.visible || !target.actionable ||
+                    target.role != prep.role || target.label != prep.label
+                ) {
+                    return failed("semantic_target_identity_changed")
+                }
+                // A same-label actionable node with no stable view id appeared
+                // since prepare: that is a new control (the moved-control decoy),
+                // not a transient accessibility frame of the validated one.
+                val duplicateAtOldLocation = finalObservation.elements.any { other ->
+                    other !== target && other.visible && other.actionable &&
+                        other.pkg == target.pkg &&
+                        other.ref.startsWith("path:") &&
+                        other.label == prep.label
+                }
+                service.recorder.record(
+                    "semantic-rebind",
+                    mapOf(
+                        "actionId" to prep.request.actionId,
+                        "prepared" to prep.preparedBounds.toString(),
+                        "target" to target.bounds.toString(),
+                        "duplicate" to duplicateAtOldLocation,
+                    ),
+                )
+                if (duplicateAtOldLocation) {
+                    return failed("semantic_target_duplicated_after_move")
+                }
+                InputPreparationResult.Ready(prep.copy(accepted = target))
+            }
+
             is GesturePreparation -> {
                 if (prep.kind == "ime-key") {
                     val input = findObserved(prep.request, finalObservation)
@@ -184,17 +306,6 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                         return failed("ime_editor_missing_at_rebind")
                     }
                     val key = finalObservation.imeKey ?: return failed("ime_key_missing_at_rebind")
-                    if (!service.isOnScreen(
-                            android.graphics.Rect(
-                                key.bounds.left,
-                                key.bounds.top,
-                                key.bounds.right,
-                                key.bounds.bottom,
-                            ),
-                        )
-                    ) {
-                        return failed("ime_key_offscreen_at_rebind")
-                    }
                     InputPreparationResult.Ready(
                         prep.copy(
                             x = (key.bounds.left + key.bounds.right) / 2f,
@@ -244,6 +355,24 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             (request.target.windowId <= 0 || it.windowId == request.target.windowId)
     }
 
+    private fun prepareSemantic(request: ActionRequest): InputPreparationResult {
+        val node = service.resolveNode(request.target) ?: return failed("semantic_target_missing")
+        if (!node.isEnabled) return failed("semantic_target_disabled")
+        val role = service.roleOfNode(node)
+        val label = service.labelOfNode(node)
+        if (label.isNullOrBlank()) return failed("semantic_target_unlabeled")
+        val bounds = service.boundsOf(node)
+        return InputPreparationResult.Ready(
+            SemanticPreparation(
+                request = request,
+                sensitive = true,
+                role = role,
+                label = label,
+                preparedBounds = Bounds(bounds.left, bounds.top, bounds.right, bounds.bottom),
+            ),
+        )
+    }
+
     private fun prepareTap(
         request: ActionRequest,
         sensitive: Boolean,
@@ -264,7 +393,6 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                         x = bounds.exactCenterX(),
                         y = bounds.exactCenterY(),
                         kind = "tap",
-                        fallbackNode = if (sensitive) null else node,
                     ),
                 )
             }
@@ -284,7 +412,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         if (!service.settleBeforeCommit(cancelled)) return failed("cancelled_before_commit")
         if (!service.isPointOnScreen(x, y)) return failed("point_offscreen")
         return InputPreparationResult.Ready(
-            GesturePreparation(request, sensitive, x.toFloat(), y.toFloat(), "tap_xy", null),
+            GesturePreparation(request, sensitive, x.toFloat(), y.toFloat(), "tap_xy"),
         )
     }
 
@@ -310,7 +438,6 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                             x = bounds.exactCenterX(),
                             y = bounds.exactCenterY(),
                             kind = "ime-key",
-                            fallbackNode = null,
                         ),
                     )
                 }
@@ -328,10 +455,33 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         if (!guard()) {
             return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_at_commit"))
         }
-        return when (val prep = preparation as AndroidPreparation) {
+        val androidPreparation = preparation as AndroidPreparation
+        val actionId = when (androidPreparation) {
+            is SemanticPreparation -> androidPreparation.request.actionId
+            is GesturePreparation -> androidPreparation.request.actionId
+            is TextPreparation -> androidPreparation.request.actionId
+            is ScrollPreparation -> androidPreparation.request.actionId
+        }
+        service.recorder.record(
+            "admission-entry",
+            mapOf("actionId" to actionId, "nanos" to android.os.SystemClock.elapsedRealtimeNanos()),
+        )
+        FaultHooks.afterAdmission(actionId)
+        return when (val prep = androidPreparation) {
+            is SemanticPreparation -> commitSemantic(prep)
             is GesturePreparation -> enqueueGesture(prep)
             is TextPreparation -> {
+                val apiEntry = android.os.SystemClock.elapsedRealtimeNanos()
                 val ok = service.setText(prep.node, prep.text)
+                service.recorder.record(
+                    "api-entry",
+                    mapOf(
+                        "actionId" to prep.request.actionId,
+                        "kind" to "set_text",
+                        "nanos" to apiEntry,
+                        "ackNanos" to android.os.SystemClock.elapsedRealtimeNanos(),
+                    ),
+                )
                 if (ok) service.recordPhysicalEvent(prep.request, "set_text", sensitive = false)
                 ImmediateCommit(
                     if (ok) ActionResult(ActionStatus.COMPLETED, "set_text")
@@ -340,7 +490,17 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             }
 
             is ScrollPreparation -> {
+                val apiEntry = android.os.SystemClock.elapsedRealtimeNanos()
                 val ok = prep.node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                service.recorder.record(
+                    "api-entry",
+                    mapOf(
+                        "actionId" to prep.request.actionId,
+                        "kind" to "scroll",
+                        "nanos" to apiEntry,
+                        "ackNanos" to android.os.SystemClock.elapsedRealtimeNanos(),
+                    ),
+                )
                 if (ok) service.recordPhysicalEvent(prep.request, "scroll", sensitive = false)
                 ImmediateCommit(
                     if (ok) ActionResult(ActionStatus.COMPLETED, "scrolled")
@@ -350,13 +510,69 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         }
     }
 
+    private fun commitSemantic(prep: SemanticPreparation): InputCommit {
+        val accepted = prep.accepted
+            ?: return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "semantic_target_missing"))
+        val node = service.resolveNode(prep.request.target)
+            ?: return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "semantic_target_missing"))
+        val bounds = service.boundsOf(node)
+        val actualRef = node.viewIdResourceName ?: "path:${node.windowId}:"
+        val expected = SemanticIdentity(
+            accepted.pkg, accepted.windowId, accepted.ref, prep.role, prep.label,
+            enabled = true, clickable = true, onScreen = true,
+        )
+        val actual = SemanticIdentity(
+            node.packageName?.toString().orEmpty(), node.windowId, actualRef,
+            service.roleOfNode(node), service.labelOfNode(node),
+            enabled = node.isEnabled, clickable = node.isClickable,
+            onScreen = service.isOnScreen(bounds),
+        )
+        if (!SemanticClickPolicy.matches(expected, actual)) {
+            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "semantic_target_mismatch"))
+        }
+        service.recorder.record(
+            "semantic-click",
+            mapOf(
+                "actionId" to prep.request.actionId,
+                "ref" to prep.request.target.ref,
+                "windowId" to prep.request.target.windowId,
+                "role" to prep.role.name,
+                "label" to prep.label,
+            ),
+        )
+        val clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (!clicked) {
+            return ImmediateCommit(ActionResult(SemanticClickPolicy.resultFor(false), "accessibility_click_rejected"))
+        }
+        service.recordPhysicalEvent(prep.request, "accessibility_click", sensitive = true)
+        if (BuildConfig.DEBUG && prep.sensitive) {
+            if (FaultHooks.killsAfterDispatch()) {
+                service.awaitInputCleared("${prep.request.target.pkg}:id/input", 2_000L)
+            }
+            Thread.sleep(300)
+            FaultHooks.afterDispatch(prep.request.actionId)
+        }
+        return ImmediateCommit(ActionResult(SemanticClickPolicy.resultFor(true), "accessibility_click"))
+    }
+
     private fun enqueueGesture(prep: GesturePreparation): InputCommit {
-        val sent = service.dispatchGestureAt(prep.x, prep.y)
+        val apiEntry = android.os.SystemClock.elapsedRealtimeNanos()
+        val gestureId = service.dispatchGestureAt(prep.x, prep.y)
+        val sent = gestureId >= 0L
         if (sent) {
             service.recordPhysicalEvent(prep.request, prep.kind, prep.sensitive)
             return object : InputCommit {
                 override fun awaitResult(): ActionResult {
-                    val completed = service.awaitGesture(prep.kind)
+                    val completed = service.awaitGesture(prep.kind, gestureId)
+                    service.recorder.record(
+                        "api-entry",
+                        mapOf(
+                            "actionId" to prep.request.actionId,
+                            "kind" to prep.kind,
+                            "nanos" to apiEntry,
+                            "ackNanos" to android.os.SystemClock.elapsedRealtimeNanos(),
+                        ),
+                    )
                     val result = if (completed) {
                         ActionResult(ActionStatus.COMPLETED, "gesture_completed")
                     } else {
@@ -368,13 +584,6 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                     }
                     return result
                 }
-            }
-        }
-        if (!prep.sensitive && prep.fallbackNode != null) {
-            val clicked = prep.fallbackNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            if (clicked) {
-                service.recordPhysicalEvent(prep.request, "action_click", prep.sensitive)
-                return ImmediateCommit(ActionResult(ActionStatus.COMPLETED, "action_click"))
             }
         }
         return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "gesture_not_enqueued"))

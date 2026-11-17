@@ -40,9 +40,9 @@ class ApprovalTokenStore(
                 return TokenDecision.Rejected("consumed")
             }
             val expired = if (useWallClockExpiry) {
-                nowWall > approval.ttl
+                nowWall >= approval.ttl
             } else {
-                nowElapsed > approval.ttlElapsed
+                nowElapsed >= approval.ttlElapsed
             }
             if (expired) return TokenDecision.Rejected("expired")
             if (!skipEpochCheck && approval.epoch != epoch) {

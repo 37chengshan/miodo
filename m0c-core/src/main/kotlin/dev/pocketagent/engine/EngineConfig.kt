@@ -20,6 +20,7 @@ data class EngineConfig(
     val recipientRef: String? = null,
     /** Reject observations older than this many wall-clock millis. */
     val observationMaxAgeMillis: Long = 15_000L,
+    val serviceSessionId: String = "default",
 ) {
     init {
         require(taskId.isNotBlank()) { "taskId must not be blank" }
@@ -91,6 +92,14 @@ data class Mutations(
  * Test-only barrier at the commit boundary. Called after the `dispatched` journal
  * line is persisted and before the enqueue revalidation / physical event.
  */
+fun interface AdmissionHooks {
+    fun afterFinalObservation(taskId: String, actionId: String)
+
+    companion object {
+        val NONE = AdmissionHooks { _, _ -> }
+    }
+}
+
 fun interface EngineHooks {
     fun beforeEnqueue(taskId: String, actionId: String)
 

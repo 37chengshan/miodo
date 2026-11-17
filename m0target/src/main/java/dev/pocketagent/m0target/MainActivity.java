@@ -2,6 +2,10 @@ package dev.pocketagent.m0target;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.util.Log;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.KeyEvent;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
@@ -34,6 +38,7 @@ public final class MainActivity extends Activity {
     private static volatile boolean keepDraft = false;
     private static volatile boolean iconOnly = false;
     private static volatile boolean safeEnabled = false;
+    private static volatile boolean slowSetTextEnabled = false;
 
     private TextView title;
     private EditText input;
@@ -43,6 +48,7 @@ public final class MainActivity extends Activity {
     private FrameLayout sendArea;
     private Button safeSend;
     private Button decoy;
+    private View.AccessibilityDelegate slowDelegate;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -63,6 +69,7 @@ public final class MainActivity extends Activity {
         safeSend.setOnClickListener(view -> safeMessage());
         applyIconOnly();
         applySafe();
+        applySlowSetText();
         input.setOnEditorActionListener((view, actionId, event) -> {
             boolean imeSend = actionId == EditorInfo.IME_ACTION_SEND;
             boolean enter = event != null
@@ -93,6 +100,7 @@ public final class MainActivity extends Activity {
 
     /** Called by the send button and by the IME send/enter action. */
     void sendMessage() {
+        Log.i("M0TARGET", "send-click package=" + getPackageName() + " focused=" + hasWindowFocus());
         String to = title.getText().toString();
         String body = input.getText().toString();
         if (body.isEmpty()) {
@@ -131,6 +139,10 @@ public final class MainActivity extends Activity {
             }
             activity.safeSend.setText("继续");
             activity.applySafe();
+            slowSetTextEnabled = false;
+            activity.input.setAccessibilityDelegate(null);
+            activity.slowDelegate = null;
+            new File(activity.getFilesDir(), "slow_set_text.log").delete();
         }
         keepDraft = false;
         iconOnly = false;
@@ -145,6 +157,7 @@ public final class MainActivity extends Activity {
 
     /** E17: harmless label becomes the sensitive one at the commit barrier. */
     static void relabelSafeForTest() {
+        recordMutation("RELABEL_SAFE");
         MainActivity activity = current == null ? null : current.get();
         if (activity != null) {
             activity.safeSend.setText("发送");
@@ -153,6 +166,7 @@ public final class MainActivity extends Activity {
 
     /** E18: move the approved send control and leave a send-like decoy at the old center. */
     static void moveSendForTest() {
+        recordMutation("MOVE_SEND");
         MainActivity activity = current == null ? null : current.get();
         if (activity == null) {
             return;
@@ -191,6 +205,22 @@ public final class MainActivity extends Activity {
         sendArea.setContentDescription(null);
     }
 
+    static void recordMutation(String kind) {
+        MainActivity activity = current == null ? null : current.get();
+        if (activity == null) return;
+        JSONObject record = new JSONObject();
+        try {
+            record.put("kind", kind);
+            record.put("wallMs", System.currentTimeMillis());
+            record.put("elapsedNanos", SystemClock.elapsedRealtimeNanos());
+            try (FileOutputStream out = new FileOutputStream(new File(activity.getFilesDir(), "mutation.jsonl"), true)) {
+                out.write((record.toString() + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (IOException | JSONException e) {
+            throw new IllegalStateException("failed to append mutation.jsonl", e);
+        }
+    }
+
     private void appendSent(String to, String body) {
         File file = new File(getFilesDir(), SENT_FILE);
         try (FileOutputStream out = new FileOutputStream(file, true)) {
@@ -198,6 +228,7 @@ public final class MainActivity extends Activity {
             record.put("to", to);
             record.put("body", body);
             record.put("ts", System.currentTimeMillis());
+            record.put("elapsedNanos", SystemClock.elapsedRealtimeNanos());
             out.write((record.toString() + "\n").getBytes(StandardCharsets.UTF_8));
         } catch (IOException | JSONException e) {
             throw new IllegalStateException("failed to append sent.jsonl", e);
@@ -206,6 +237,7 @@ public final class MainActivity extends Activity {
 
     /** Test hook used by {@link TestHooks} (debug build only). */
     static void setTitleText(String text) {
+        recordMutation("SET_TITLE");
         MainActivity activity = current == null ? null : current.get();
         if (activity != null) {
             activity.title.setText(text);
@@ -225,6 +257,45 @@ public final class MainActivity extends Activity {
         }
     }
 
+    static void setSlowSetText(boolean value) {
+        slowSetTextEnabled = value;
+        MainActivity activity = current == null ? null : current.get();
+        if (activity != null) {
+            activity.applySlowSetText();
+        }
+    }
+
+    private void applySlowSetText() {
+        if (!slowSetTextEnabled) {
+            input.setAccessibilityDelegate(null);
+            slowDelegate = null;
+            return;
+        }
+        if (slowDelegate != null) return;
+        slowDelegate = new View.AccessibilityDelegate() {
+            @Override
+            public boolean performAccessibilityAction(View host, int action, Bundle args) {
+                if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
+                    appendSlowTrace(MainActivity.this, "attempt");
+                    appendSlowTrace(MainActivity.this, "started");
+                    SystemClock.sleep(1500);
+                    return false;
+                }
+                return super.performAccessibilityAction(host, action, args);
+            }
+        };
+        input.setAccessibilityDelegate(slowDelegate);
+    }
+
+    private static void appendSlowTrace(MainActivity activity, String line) {
+        try (FileOutputStream out = new FileOutputStream(
+                new File(activity.getFilesDir(), "slow_set_text.log"), true)) {
+            out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     static void setIconOnly(boolean value) {
         iconOnly = value;
         MainActivity activity = current == null ? null : current.get();
@@ -235,6 +306,7 @@ public final class MainActivity extends Activity {
 
     /** Test hook used by {@link TestHooks} (debug build only). */
     static void setInputText(String text) {
+        recordMutation("SET_INPUT");
         MainActivity activity = current == null ? null : current.get();
         if (activity != null) {
             activity.input.setText(text);

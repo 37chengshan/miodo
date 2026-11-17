@@ -27,7 +27,8 @@ import dev.pocketagent.m0c.ui.LocalCapsuleColors
 
 /**
  * Debug-only stress gallery for the capsule (not in release).
- * adb shell am start -n dev.pocketagent.m0c/.UiGalleryActivity --es state normal|long|unverified|working
+ * adb shell am start -n dev.pocketagent.m0c/.UiGalleryActivity --es state normal|long|unverified|working|done|failed|demo
+ * demo plays a whole task: steps, the card asking for your yes, then done.
  */
 class UiGalleryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,7 +41,9 @@ class UiGalleryActivity : ComponentActivity() {
         val state = when (intent.getStringExtra("state")) {
             "long" -> CapsuleState.Review(listOf(Fact(app, s.app), Fact(to, s.longTo), Fact(body, s.longBody)))
             "unverified" -> CapsuleState.Review(listOf(Fact(app, s.app), Fact(to, null), Fact(body, s.body)))
-            "working" -> CapsuleState.Working(s.step)
+            "working" -> CapsuleState.Working(s.step, 2, 4)
+            "done" -> CapsuleState.Finished(true, if (en) "Sent to Su" else "已发给 苏")
+            "failed" -> CapsuleState.Finished(false, if (en) "Couldn't find Su" else "没找到联系人 苏")
             else -> CapsuleState.Review(listOf(Fact(app, "M0 Inbox"), Fact(to, s.to), Fact(body, s.body)))
         }
         val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -49,7 +52,18 @@ class UiGalleryActivity : ComponentActivity() {
                 FakeChat(dark)
                 CompositionLocalProvider(LocalCapsuleColors provides if (dark) DarkCapsule else LightCapsule) {
                     Box(Modifier.align(Alignment.TopEnd).padding(top = 220.dp)) {
-                        Capsule(state, onAllow = {}, onDeny = {}, onStop = {}, maxCardHeight = (resources.displayMetrics.heightPixels / resources.displayMetrics.density - 220 - 56).dp)
+                        val shown = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(state) }
+                        if (intent.getStringExtra("state") == "demo") androidx.compose.runtime.LaunchedEffect(Unit) {
+                            val steps = if (en) listOf("Opening WeChat", "Finding “Su”", "Typing the message", "Sending") else listOf("打开微信", "找到「苏」", "输入消息", "发送")
+                            while (true) {
+                                steps.take(3).forEachIndexed { i, st -> shown.value = CapsuleState.Working(st, i + 1, 4); kotlinx.coroutines.delay(1600) }
+                                shown.value = CapsuleState.Review(listOf(Fact(app, s.app), Fact(to, s.to), Fact(body, s.body))); kotlinx.coroutines.delay(3000)
+                                shown.value = CapsuleState.Working(steps[3], 4, 4); kotlinx.coroutines.delay(1200)
+                                shown.value = CapsuleState.Finished(true, if (en) "Sent to Su" else "已发给 苏"); kotlinx.coroutines.delay(1800)
+                                shown.value = CapsuleState.Hidden; kotlinx.coroutines.delay(900)
+                            }
+                        }
+                        Capsule(shown.value, onAllow = {}, onDeny = {}, onStop = {}, maxCardHeight = (resources.displayMetrics.heightPixels / resources.displayMetrics.density - 220 - 56).dp)
                     }
                 }
             }

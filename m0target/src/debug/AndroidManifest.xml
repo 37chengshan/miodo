@@ -15,6 +15,7 @@
                 <action android:name="dev.pocketagent.m0target.SET_SAFE_ENABLED" />
                 <action android:name="dev.pocketagent.m0target.RELABEL_SAFE" />
                 <action android:name="dev.pocketagent.m0target.MOVE_SEND" />
+                <action android:name="dev.pocketagent.m0target.SET_SLOW_SET_TEXT" />
             </intent-filter>
         </receiver>
     </application>

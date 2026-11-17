@@ -46,6 +46,8 @@ class ApprovalEngine(
     private val store: JournalStore,
     private val mutations: Mutations = Mutations(),
     private val hooks: EngineHooks = EngineHooks.NONE,
+    private val admissionHooks: AdmissionHooks = AdmissionHooks.NONE,
+    private val serviceFlight: ServiceFlight = ServiceFlight(),
 ) {
     private val journal = JournalWriter(store, clock)
     val stopController: StopController = StopController(clock).apply {
@@ -61,6 +63,10 @@ class ApprovalEngine(
         mutations = mutations,
         hooks = hooks,
         inputBackend = inputBackend,
+        admissionHooks = admissionHooks,
+        latestContentVersion = { observationBackend.latestContentVersion() },
+        serviceSession = { config.serviceSessionId },
+        serviceFlight = serviceFlight,
     )
 
     private var taskId: String = config.taskId
@@ -81,9 +87,12 @@ class ApprovalEngine(
     fun restartTask(newTaskId: String = taskId, newEpoch: Long) {
         require(newEpoch > epoch) { "new epoch must advance: $newEpoch <= $epoch" }
         stopController.withCommitLock {
-            taskId = newTaskId
-            epoch = newEpoch
-            state = TaskState.IDLE
+            // Recheck inside admission: a delayed restart must not regress epoch.
+            if (newEpoch > epoch) {
+                taskId = newTaskId
+                epoch = newEpoch
+                state = TaskState.IDLE
+            }
         }
     }
 
@@ -137,6 +146,7 @@ class ApprovalEngine(
             approvalId = "ap-$taskId-${++approvalCounter}",
             taskId = taskId,
             epoch = epoch,
+            serviceSessionId = config.serviceSessionId,
             ttl = clock.now() + config.approvalTtlMillis,
             action = boundRequest,
             targetDigest = TargetDigests.compute(observedTarget),

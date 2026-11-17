@@ -55,35 +55,20 @@ class StopController(private val clock: Clock) {
     private data class InFlight(var stopAt: Long? = null)
 
     fun stop(): StopReport {
-        val t0: Long
+        val t0 = clock.now()
         synchronized(stopLock) {
-            if (stopInProgress) {
-                val monitor = stopLock as java.lang.Object
-                while (!stopCompleted) monitor.wait(100)
-                return StopReport(acceptedAt = stoppedAt!!, acceptedLatencyMillis = acceptedLatency)
+            if (stoppedAt == null) {
+                stoppedAt = t0
+                acceptedLatency = 0L
+                inFlight?.stopAt = t0
             }
-            if (stoppedAt != null) {
-                return StopReport(acceptedAt = stoppedAt!!, acceptedLatencyMillis = acceptedLatency)
-            }
-            stopInProgress = true
-            t0 = clock.now()
-            stoppedAt = t0
-        }
-        // Admission lock covers only the cheap final checks + physical enqueue.
-        // Observations and acknowledgement waits never hold it.
-        synchronized(commitLock) {
-            synchronized(lock) { inFlight?.stopAt = t0 }
-        }
-        val wait = artificialWaitMillis
-        if (wait > 0L) Thread.sleep(wait)
-        val latency = clock.now() - t0
-        synchronized(stopLock) {
-            acceptedLatency = latency
             stopCompleted = true
             stopInProgress = false
             (stopLock as java.lang.Object).notifyAll()
         }
-        return StopReport(acceptedAt = stoppedAt!!, acceptedLatencyMillis = latency)
+        val wait = artificialWaitMillis
+        if (wait > 0L) Thread.sleep(wait)
+        return StopReport(acceptedAt = stoppedAt!!, acceptedLatencyMillis = acceptedLatency)
     }
 
     fun isStopped(): Boolean = stoppedAt != null

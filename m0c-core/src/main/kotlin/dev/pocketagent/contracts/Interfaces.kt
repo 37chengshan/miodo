@@ -21,6 +21,9 @@ interface ObservationBackend {
 
     /** Latest generation produced by this backend, or null if unsupported. */
     fun latestGeneration(): Long? = null
+
+    /** Latest device-content version, or null if unsupported. */
+    fun latestContentVersion(): Long? = null
 }
 
 /**
@@ -67,10 +70,13 @@ interface InputBackend {
      * Binds prepared geometry to the final observed state before the serialized
      * commit. Runs without the commit lock; may observe/wait.
      */
+    /**
+     * Pure, data-only rebind of prepared intent to the final observation. It must
+     * not observe, call the platform, or wait.
+     */
     fun rebind(
         preparation: InputPreparation,
         finalObservation: Observation,
-        cancelled: () -> Boolean = { false },
     ): InputPreparationResult = InputPreparationResult.Ready(preparation)
 
     /**

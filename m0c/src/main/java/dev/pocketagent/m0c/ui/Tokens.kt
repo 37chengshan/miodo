@@ -83,7 +83,7 @@ object Size {
     val labelColumn = 56.dp
     val cardMaxWidth = 320.dp
     val bodyMaxHeight = 156.dp
-    val cardRadius = 20.dp
+    val cardRadius = 22.dp
     val rowRadius = 12.dp
 }
 

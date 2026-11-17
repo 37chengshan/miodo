@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -63,11 +64,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.togetherWith
+import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import dev.pocketagent.m0c.R
 
 /** One fact on the checklist. value == null means the device could not verify it. */
@@ -76,7 +80,10 @@ data class Fact(val label: String, val value: String?)
 /** Everything the capsule can show. Plain data so previews and tests do not need the engine. */
 sealed interface CapsuleState {
     data object Hidden : CapsuleState
-    data class Working(val step: String) : CapsuleState
+    /** A step under way; index/total (1-based) show as "2/4" when total > 0. */
+    data class Working(val step: String, val index: Int = 0, val total: Int = 0) : CapsuleState
+    /** The task ended: ok = done, otherwise failed or stopped. Shown briefly, then the capsule goes. */
+    data class Finished(val ok: Boolean, val text: String) : CapsuleState
     data class Review(val facts: List<Fact>) : CapsuleState {
         val allVerified: Boolean get() = facts.all { it.value != null }
     }
@@ -96,6 +103,13 @@ fun Capsule(
     maxCardHeight: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Unspecified,
 ) {
     if (state is CapsuleState.Hidden) return
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // Felt once: when it needs your yes, and when the task ends.
+    LaunchedEffect(state is CapsuleState.Review) { if (state is CapsuleState.Review) capsuleBuzz(ctx, needsYou = true) }
+    LaunchedEffect(state is CapsuleState.Finished) { if (state is CapsuleState.Finished) capsuleBuzz(ctx, needsYou = false) }
+    // The step bubble folds into the ball on a tap of the ball; a card asking for your yes always opens it.
+    var folded by remember { mutableStateOf(false) }
+    LaunchedEffect(state is CapsuleState.Review) { if (state is CapsuleState.Review) folded = false }
     // The card grows out of the ball, which sits at the end edge (right in LTR, left in RTL).
     val origin = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TransformOrigin(0f, 0f) else TransformOrigin(1f, 0f)
     // Transparent margin only for shadows: the whole window rectangle intercepts touches, so keep it minimal.
@@ -110,35 +124,98 @@ fun Capsule(
             val review = state as? CapsuleState.Review
             if (review != null) ReviewCard(review, onAllow, onDeny, onStop, onButtonPlaced, maxCardWidth, maxCardHeight)
         }
-        if (state is CapsuleState.Working) {
-            StepBubble(state.step, onStop, onButtonPlaced)
+        AnimatedVisibility(
+            visible = !folded && (state is CapsuleState.Working || state is CapsuleState.Finished),
+            enter = fadeIn(tween(Motion.CARD_IN_MS)) + scaleIn(androidx.compose.animation.core.spring(0.75f, 520f), initialScale = 0.6f, transformOrigin = TransformOrigin(1f, 0.5f)),
+            exit = fadeOut(tween(Motion.CARD_OUT_MS)) + scaleOut(tween(Motion.CARD_OUT_MS), targetScale = 0.6f, transformOrigin = TransformOrigin(1f, 0.5f)),
+        ) {
+            when (state) {
+                is CapsuleState.Working -> StepBubble(state, onStop, onButtonPlaced)
+                is CapsuleState.Finished -> EndBubble(state)
+                else -> Unit
+            }
         }
         Spacer(Modifier.width(Space.s))
-        Ball(attention = state is CapsuleState.Review, onDrag = onBallDrag)
+        Ball(
+            mode = when (state) { is CapsuleState.Review -> BallMode.Attention; is CapsuleState.Finished -> if (state.ok) BallMode.Done else BallMode.Failed; else -> BallMode.Working },
+            onTap = { if (state !is CapsuleState.Review) folded = !folded },
+            onDrag = onBallDrag,
+        )
     }
 }
 
 @Composable
-private fun StepBubble(step: String, onStop: () -> Unit, onPlaced: (CapsuleButton, LayoutCoordinates) -> Unit) {
+private fun StepBubble(state: CapsuleState.Working, onStop: () -> Unit, onPlaced: (CapsuleButton, LayoutCoordinates) -> Unit) {
     val c = LocalCapsuleColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .padding(top = Space.xs)
-            .shadow(6.dp, CircleShape, clip = false)
-            .background(c.ball, CircleShape)
+            .shadow(10.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = .15f), spotColor = Color.Black.copy(alpha = .15f))
+            .background(c.card, CircleShape)
             .padding(start = Space.l),
     ) {
-        BasicText(
-            step,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = TextStyle(color = c.onBall, fontSize = Type.label),
-            modifier = Modifier.widthIn(max = 200.dp),
-        )
-        PlainButton(stringResource(R.string.capsule_stop), c.onBallDanger, onStop,
+        // A new step slides up into place; the old one slides up and away.
+        androidx.compose.animation.AnimatedContent(
+            targetState = state.step,
+            transitionSpec = {
+                (androidx.compose.animation.slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(220))) togetherWith
+                    (androidx.compose.animation.slideOutVertically(tween(160)) { -it / 2 } + fadeOut(tween(140)))
+            },
+            label = "step",
+        ) { step ->
+            BasicText(
+                step,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = c.ink, fontSize = Type.label, fontWeight = FontWeight.Medium),
+                modifier = Modifier.widthIn(max = 190.dp),
+            )
+        }
+        if (state.total > 0) {
+            Spacer(Modifier.width(Space.s))
+            BasicText("${state.index}/${state.total}", style = TextStyle(color = c.sub, fontSize = Type.caption, fontFeatureSettings = "tnum"))
+        }
+        PlainButton(stringResource(R.string.capsule_stop), c.danger, onStop,
             Modifier.onGloballyPositioned { onPlaced(CapsuleButton.STOP, it) })
     }
+}
+
+/** The last word before the capsule goes: done with a green tick, otherwise the reason in red. */
+@Composable
+private fun EndBubble(state: CapsuleState.Finished) {
+    val c = LocalCapsuleColors.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .padding(top = Space.xs)
+            .shadow(10.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = .15f), spotColor = Color.Black.copy(alpha = .15f))
+            .background(c.card, CircleShape)
+            .sizeIn(minHeight = Size.touch)
+            .padding(horizontal = Space.l),
+    ) {
+        BasicText(
+            state.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = TextStyle(color = if (state.ok) c.verified else c.danger, fontSize = Type.label, fontWeight = FontWeight.Medium),
+            modifier = Modifier.widthIn(max = 230.dp),
+        )
+    }
+}
+
+/** What the capsule makes you feel: one clear buzz when it needs your yes, a double tap when the task ends. */
+private fun capsuleBuzz(ctx: android.content.Context, needsYou: Boolean) {
+    val v = ctx.getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator ?: return
+    if (!v.hasVibrator()) return
+    val click = android.os.VibrationEffect.Composition.PRIMITIVE_CLICK
+    val rise = android.os.VibrationEffect.Composition.PRIMITIVE_QUICK_RISE
+    val prims = if (needsYou) intArrayOf(rise, click) else intArrayOf(click)
+    val effect = if (v.areAllPrimitivesSupported(*prims)) {
+        android.os.VibrationEffect.startComposition().apply {
+            if (needsYou) { addPrimitive(rise, .6f); addPrimitive(click, 1f, 30) } else { addPrimitive(click, .6f); addPrimitive(click, 1f, 90) }
+        }.compose()
+    } else android.os.VibrationEffect.createPredefined(if (needsYou) android.os.VibrationEffect.EFFECT_HEAVY_CLICK else android.os.VibrationEffect.EFFECT_DOUBLE_CLICK)
+    // A buzz must never take the capsule down: it is on screen while the owner decides.
+    runCatching { v.vibrate(effect) }
 }
 
 @Composable
@@ -289,33 +366,88 @@ private fun Bang(color: Color) {
     }
 }
 
+private enum class BallMode { Working, Attention, Done, Failed }
+
+/** The three colours of the app's edge light: blue, violet, pink. */
+private val ringColors = listOf(Color(0xFF4D8DFF), Color(0xFFA772FF), Color(0xFFFF73B3))
+
+/**
+ * The ball: the cat's face in a white circle. While a task works, a blue-violet-pink arc runs round it; when it
+ * needs your yes the ring turns amber and breathes, with a red dot; at the end a green tick or a red mark pops
+ * on its corner. A tap squashes it a little (and folds or opens the step bubble); drag it up or down.
+ */
 @Composable
-private fun Ball(attention: Boolean, onDrag: (Float) -> Unit) {
+private fun Ball(mode: BallMode, onTap: () -> Unit, onDrag: (Float) -> Unit) {
     val c = LocalCapsuleColors.current
     val ballCd = stringResource(R.string.capsule_cd_ball)
-    val spin = rememberInfiniteTransition(label = "spin")
-    val angle by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart), label = "a")
+    val loop = rememberInfiniteTransition(label = "ball")
+    val angle by loop.animateFloat(0f, 360f, infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart), label = "a")
+    val breath by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b")
+    val badge by animateFloatAsState(if (mode == BallMode.Working) 0f else 1f, androidx.compose.animation.core.spring(0.45f, 600f), label = "badge")
+    val squash = remember { androidx.compose.animation.core.Animatable(1f) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val amber = Color(0xFFFFA928)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(Size.ball)
-            .shadow(6.dp, CircleShape, clip = false)
-            .background(c.ball, CircleShape)
+            .graphicsLayer {
+                val pulse = if (mode == BallMode.Attention) 1f + 0.05f * breath else 1f
+                scaleY = squash.value * pulse; scaleX = (2f - squash.value) * pulse
+            }
             .ballDrag(onDrag)
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    onTap()
+                    scope.launch {
+                        squash.animateTo(0.92f, tween(70)); squash.animateTo(1.05f, tween(110))
+                        squash.animateTo(1f, androidx.compose.animation.core.spring(0.45f, 420f))
+                    }
+                }
+            }
             .semantics { contentDescription = ballCd },
     ) {
-        Canvas(Modifier.size(40.dp)) {
-            drawArc(
-                c.ballArc, startAngle = if (attention) -90f else angle, sweepAngle = if (attention) 360f else 100f,
-                useCenter = false, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round), alpha = if (attention) 0.35f else 1f,
+        Canvas(Modifier.size(Size.ball)) {
+            val w = 3.dp.toPx(); val r = size.minDimension / 2f - w / 2f
+            when (mode) {
+                BallMode.Working -> drawArc(
+                    Brush.sweepGradient(listOf(Color.Transparent, ringColors[0], ringColors[1], ringColors[2], Color.Transparent), center),
+                    startAngle = angle, sweepAngle = 300f, useCenter = false,
+                    topLeft = Offset(center.x - r, center.y - r), size = androidx.compose.ui.geometry.Size(r * 2, r * 2),
+                    style = Stroke(w, cap = StrokeCap.Round),
+                )
+                BallMode.Attention -> {
+                    drawCircle(amber.copy(alpha = 0.18f + 0.22f * breath), r + w * (1f + breath))
+                    drawCircle(amber, r, style = Stroke(w))
+                }
+                BallMode.Done -> drawCircle(c.verified, r, style = Stroke(w))
+                BallMode.Failed -> drawCircle(c.danger, r, style = Stroke(w))
+            }
+        }
+        Box(
+            Modifier.size(Size.ball - 10.dp).shadow(6.dp, CircleShape, clip = false).background(Color.White, CircleShape)
+                .then(Modifier.padding(2.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.foundation.Image(
+                androidx.compose.ui.res.painterResource(R.drawable.capsule_cat), null,
+                Modifier.size(Size.ball - 14.dp).clip(CircleShape),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             )
         }
-        BasicText("P", style = TextStyle(color = c.onBall, fontSize = Type.title, fontWeight = FontWeight.SemiBold))
-        if (attention) {
-            Box(Modifier.align(Alignment.TopEnd).size(14.dp).background(c.danger, CircleShape))
+        if (badge > 0.01f) {
+            val (fill, mark) = when (mode) { BallMode.Attention -> c.danger to 0; BallMode.Done -> c.verified to 1; else -> c.danger to 2 }
+            Box(
+                Modifier.align(Alignment.TopEnd).size(18.dp).graphicsLayer { scaleX = badge; scaleY = badge }
+                    .background(fill, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                when (mark) { 1 -> CheckMark(Color.White, 1f); 2 -> Bang(Color.White); else -> Unit }
+            }
         }
     }
 }
+
 
 private fun Modifier.ballDrag(onDrag: (Float) -> Unit): Modifier =
     pointerInput(Unit) { detectVerticalDragGestures { change, dy -> change.consume(); onDrag(dy) } }

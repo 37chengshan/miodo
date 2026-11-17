@@ -47,6 +47,7 @@ class AndroidAuthenticator(
         }
         service.onMain { ui.showApproval(approval, this) }
         val result = request.await()
+        service.noteAuthReturned()
         service.onMain { ui.hide() }
         synchronized(lock) {
             if (pending === request) pending = null
