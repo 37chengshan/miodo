@@ -36,6 +36,9 @@ object AgentLogic {
         else -> "任务状态未知，请人工确认这条消息是否已经发出。"
     }
 
+    fun shouldStopRunService(engineState: String, activeRunId: String?, incomingRunId: String): Boolean =
+        activeRunId != null && incomingRunId == activeRunId && terminalState(engineState) != TaskState.NeedsYou
+
     fun steps(planSteps: List<String>, state: TaskState, current: Int, waiting: Boolean, doneCount: Int): List<Step> {
         val done = when {
             state == TaskState.Done -> planSteps.size

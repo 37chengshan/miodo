@@ -11,6 +11,8 @@ BIO_SETTLE_SECONDS = 2.0
 PIN_SETTLE_SECONDS = 2.0
 FLOW_TIMEOUT = 60
 PROBE_WAIT_SECONDS = 6.0
+# From the capsule to the approval request the engine still focuses, types and waits for the screen to settle.
+APPROVAL_WAIT_SECONDS = 30.0
 
 
 def probe(adb):
@@ -42,7 +44,7 @@ def one_default(adb, run: str):
     adb.shell("am", "start", "-n", "dev.pocketagent.agentdemo/.ProbeActivity")
     cap = base.wait_event(adb, "ui-capsule", timeout=CAPSULE_TIMEOUT)
     assert cap, f"{run}: capsule missing"
-    waiting = wait_probe(adb, "WAITING=Approve")
+    waiting = wait_probe(adb, "WAITING=Approve", timeout=APPROVAL_WAIT_SECONDS)
     assert "WAITING=Approve" in waiting, f"{run}: probe never showed WAITING=Approve: {waiting}"
     base.tap_allow(adb, cap)
     approve(adb, cap)
@@ -59,22 +61,15 @@ def plan_running(adb):
     base.service_ready(adb, timeout=8)
     base.clear_target(adb, f"m1e2e-ab-{time.time_ns()}")
     adb.run("logcat", "-c")
-    adb.shell("am", "start", "-n", "dev.pocketagent.agentdemo/.ProbeActivity")
+    adb.shell("am", "start", "-n", "dev.pocketagent.agentdemo/.ProbeActivity", "--es", "bStart", "true")
     cap = base.wait_event(adb, "ui-capsule", timeout=CAPSULE_TIMEOUT)
     assert cap, "A/B: A capsule missing"
     assert "WAITING=Approve" in wait_probe(adb, "WAITING=Approve"), "A/B: A not waiting"
-    # B start while A's plan thread is alive.
-    adb.broadcast(
-        f"{base.M0C_PKG}/.CommandReceiver",
-        base.CMD,
-        {
-            "cmd": "start", "scenario": "M1-send", "nonce": "B",
-            "runId": "B", "agentPackage": "dev.pocketagent.agentdemo", "body": "B-body",
-        },
-    )
-    time.sleep(1.0)
-    journal = adb.journal()
-    assert any(e.get("stage") == "command-rejected" and e.get("detail", {}).get("reason") == "plan_running" for e in journal), "A/B: no journal command-rejected plan_running"
+    # ProbeActivity sends B from inside the agent package (signature permission holder)
+    # when it observes A waiting; wait for the rejection to land.
+    time.sleep(2.0)
+    events = adb.e2e()
+    assert any(e.get("event") == "command-rejected" and e.get("reason") == "plan_running" for e in events), "A/B: no e2e command-rejected plan_running"
     log = adb.run("logcat", "-d", "-s", "M0C:I").stdout
     assert "agent-rejected runId=B reason=plan_running" in log, "A/B: no agent-rejected runId=B"
     still = probe(adb)

@@ -73,3 +73,28 @@ Tests: agent 8/8, core 99/99.
 No direct red test for EngineSession.stop could be written without an Android Context
 fixture; the pure wording/filter paths are tested. The repeatable E2E script still stops at
 the earlier intermittent WAITING hang, so no green two-run/A-B evidence.
+
+## M1-fgs foreground service
+
+- `agent/.../AgentRunService.kt`: `specialUse` foreground service with
+  `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`, notificationFactory hook, fallback
+  low-priority `agent_run` channel. Manifest has FOREGROUND_SERVICE,
+  FOREGROUND_SERVICE_SPECIAL_USE, POST_NOTIFICATIONS; exported=false.
+- `EngineSession.startEngine` starts FGS; terminal `agent-flow`, reset, close stop it;
+  stop keeps runId and has a 15s fallback stop. Start is wrapped and logs failure.
+- Pure `AgentLogic.shouldStopRunService` tested (terminal vs NeedsYou vs other run).
+- agent tests 9/9; core 99/99.
+
+### Acceptance
+
+`m0c/e2e/m1_e2e.sh emulator-5556` (two default + A/B):
+```text
+PASS default run1: sent=1 probe=Done waiting=none
+PASS default run2: sent=1 probe=Done waiting=none
+PASS plan_running: rejected runId=B, A sent=1
+```
+During a task, `dumpsys activity processes` showed agentdemo:
+```text
+Proc # 0: fg     T/A/TOP  LCMNFU 10665:dev.pocketagent.agentdemo/u0a201 (top-activity)
+```
+not CAC. No push.

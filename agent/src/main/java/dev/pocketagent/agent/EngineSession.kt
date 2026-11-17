@@ -122,6 +122,7 @@ class EngineSession(
         activeRunId = runId
         accepted = false
         receiptJob?.cancel()
+        AgentRunService.start(context)
         command(
             mapOf(
                 "cmd" to "start",
@@ -199,6 +200,7 @@ class EngineSession(
                     say("这条消息没有发出去。")
                 }
                 activeRunId = null
+                AgentRunService.stop(context)
             }
         }
     }
@@ -234,6 +236,14 @@ class EngineSession(
         // Keep activeRunId: the engine's terminal agent-flow for this run must
         // still pass the strict run filter so UNKNOWN/NOT_DISPATCHED wording is shown.
         command(mapOf("cmd" to "stop"))
+        val runId = activeRunId
+        scope.launch {
+            kotlinx.coroutines.delay(15_000)
+            if (activeRunId == runId) {
+                AgentRunService.stop(context)
+                activeRunId = null
+            }
+        }
         val t = state.value.rows.lastOrNull { it is Row.Task } as? Row.Task
         if (t != null && t.state !in setOf(TaskState.Done, TaskState.Stopped, TaskState.Failed)) {
             updateTask(TaskState.Stopped, ended = true)
@@ -246,12 +256,14 @@ class EngineSession(
         receiptJob?.cancel()
         activeRunId = null
         command(mapOf("cmd" to "stop"))
+        AgentRunService.stop(context)
         mutable.value = AgentUiState()
         plan = null
         seq = 0
     }
 
     override fun close() {
+        AgentRunService.stop(context)
         runCatching { context.unregisterReceiver(receiver) }
         scope.cancel()
     }

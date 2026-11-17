@@ -39,6 +39,14 @@ class AgentLogicTest {
         assertEquals(StepState.Failed, states[1].state)
     }
 
+    @Test fun runServiceStopsOnlyForTerminalFlow() {
+        assertTrue(AgentLogic.shouldStopRunService("COMPLETED", "r1", "r1"))
+        assertTrue(AgentLogic.shouldStopRunService("STOPPED", "r1", "r1"))
+        assertTrue(AgentLogic.shouldStopRunService("FAILED", "r1", "r1"))
+        assertFalse(AgentLogic.shouldStopRunService("NEEDS_OWNER", "r1", "r1"))
+        assertFalse(AgentLogic.shouldStopRunService("COMPLETED", "r1", "r2"))
+    }
+
     @Test fun startupTimeoutAndTerminalState() {
         assertFalse(AgentLogic.startTimedOut(true, 10_000))
         assertFalse(AgentLogic.startTimedOut(false, 5_999))
