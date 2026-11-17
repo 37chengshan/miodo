@@ -45,8 +45,26 @@ class LlmPlanner(context: Context, private val config: LlmConfig? = LlmConfig.fr
             timeoutMs = 20_000,
         )
         val turn = client.start(request).await()
-        if (turn.stop != StopReason.EndTurn) throw PlannerUnavailable("planner did not finish normally")
-        val text = turn.text ?: throw PlannerUnavailable("empty planner response")
+        val text = turn.text
+        return PlannerJson.parse(text, turn.stop, context)
+    }
+}
+
+/** Deterministic planner for tests / when the model is unavailable. */
+class FixedPlanner(
+    private val plan: AgentPlan = AgentPlan(
+        "给测试收件人发消息", "M0 Inbox", "dev.pocketagent.m0target", "测试收件人",
+        "你好，这是一条测试消息", listOf("打开 M0 Inbox", "填写正文", "等待审批", "发送"),
+    ),
+) : Planner {
+    override fun plan(userText: String, context: PlanContext): AgentPlan = plan.copy(body = userText)
+}
+
+
+object PlannerJson {
+    fun parse(text: String?, stop: StopReason, context: PlanContext): AgentPlan {
+        if (stop != StopReason.EndTurn) throw PlannerUnavailable("planner did not finish normally")
+        if (text == null) throw PlannerUnavailable("empty planner response")
         val json = JSONObject(text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
         fun required(name: String): String {
             val value = json.opt(name)
@@ -71,14 +89,4 @@ class LlmPlanner(context: Context, private val config: LlmConfig? = LlmConfig.fr
             steps = steps,
         )
     }
-}
-
-/** Deterministic planner for tests / when the model is unavailable. */
-class FixedPlanner(
-    private val plan: AgentPlan = AgentPlan(
-        "给测试收件人发消息", "M0 Inbox", "dev.pocketagent.m0target", "测试收件人",
-        "你好，这是一条测试消息", listOf("打开 M0 Inbox", "填写正文", "等待审批", "发送"),
-    ),
-) : Planner {
-    override fun plan(userText: String, context: PlanContext): AgentPlan = plan.copy(body = userText)
 }

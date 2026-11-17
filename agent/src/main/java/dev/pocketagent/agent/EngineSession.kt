@@ -48,7 +48,13 @@ class EngineSession(
     }
 
     init {
-        context.registerReceiver(receiver, IntentFilter(ACTION_AGENT_EVENT), Context.RECEIVER_EXPORTED)
+        context.registerReceiver(
+            receiver,
+            IntentFilter(ACTION_AGENT_EVENT),
+            "dev.pocketagent.agent.permission.AGENT_EVENT",
+            null,
+            Context.RECEIVER_EXPORTED,
+        )
     }
 
     private fun command(extras: Map<String, String?>) {
@@ -70,7 +76,7 @@ class EngineSession(
 
     override fun send(text: String) {
         if (text.isBlank()) return
-        if (busy) {
+        if (AgentLogic.rejectsSend(state.value)) {
             say("我还在处理上一条任务，先等它完成或点停止。")
             return
         }
@@ -127,7 +133,7 @@ class EngineSession(
         )
         receiptJob = scope.launch {
             kotlinx.coroutines.delay(6_000)
-            if (!accepted && activeRunId == runId) {
+            if (AgentLogic.startTimedOut(accepted, 6_000) && activeRunId == runId) {
                 updateTask(TaskState.Failed, ended = true)
                 mutable.update {
                     it.copy(mood = Mood.Tripped, thinking = false,
@@ -139,7 +145,7 @@ class EngineSession(
 
     private fun onEngineEvent(event: String, payload: JSONObject) {
         val runId = payload.optString("runId")
-        if (activeRunId != null && runId.isNotEmpty() && runId != activeRunId) return
+        if (!AgentLogic.acceptsRun(activeRunId, runId)) return
         when (event) {
             "scenario-start" -> { accepted = true; receiptJob?.cancel() }
             "rejected" -> {
@@ -172,6 +178,7 @@ class EngineSession(
                 val waiting = state.value.waiting
                 mutable.update { it.copy(waiting = null) }
                 val status = payload.optString("status")
+                val reason = payload.optString("reason")
                 when (engineState) {
                     "COMPLETED" -> { updateTask(TaskState.Done, ended = true); mutable.update { it.copy(mood = Mood.Done) }; say("已经发给${plan?.to ?: "收件人"}了。") }
                     "STOPPED" -> { updateTask(TaskState.Stopped, ended = true); mutable.update { it.copy(mood = Mood.Ready) }
@@ -206,14 +213,7 @@ class EngineSession(
         mutable.update { ui ->
             val old = ui.rows.lastOrNull { it is Row.Task } as? Row.Task ?: return@update ui
             val idx = if (current >= 0) current else old.steps.count { it.state == StepState.Done }
-            val steps = p.steps.take(if (ended) p.steps.size else (idx + 1).coerceAtMost(p.steps.size)).mapIndexed { i, text ->
-                Step(text, when {
-                    ended -> StepState.Done
-                    waiting && i == idx -> StepState.Waiting
-                    i < idx -> StepState.Done
-                    else -> StepState.Current
-                })
-            }
+            val steps = AgentLogic.steps(p.steps, taskState, idx, waiting, idx)
             ui.copy(rows = ui.rows.map { if (it.id == old.id) old.copy(steps = steps, state = taskState, endedAt = if (ended) clock() else null, upcoming = if (ended) emptyList() else p.steps.drop(steps.size)) else it })
         }
     }

@@ -73,3 +73,40 @@ capture). `WAITING=Approve` during the hold is still not asserted green.
 - No new red unit tests for runId/busy/terminal/start-timeout were added yet; this remains
   a blocking gap.
 - Hint path E2E rejects (no send); default path E2E sends exactly once.
+
+## Follow-up 2 (final)
+
+### Signature permission root cause/fix
+
+Both permissions (`dev.pocketagent.m0c.permission.AGENT`,
+`dev.pocketagent.agent.permission.AGENT_EVENT`) are now declared with
+`protectionLevel="signature"` in both m0c and agent manifests, with matching
+uses-permission. Runtime event receiver and `sendBroadcast(..., permission)` are restored.
+Fresh uninstall/reinstall in **both orders**, no `pm grant`:
+- agentdemo then m0c: `WAITING=Approve` true, flow complete, sent exactly once.
+- m0c then agentdemo: same, sent exactly once.
+
+### Pure reducer tests
+
+`AgentLogic.kt` extracted pure decisions used by `EngineSession`; `AgentLogicTest` covers:
+- runId filter (old run ignored),
+- busy send rejected,
+- terminal wording NOT_DISPATCHED vs UNKNOWN/NEEDS_OWNER,
+- Failed/Stopped does not mark every step Done,
+- start timeout -> Failed,
+- `PlannerJson.parse` rejects non-EndTurn, `{}`, missing body; accepts valid plan.
+
+`agent:testDebugUnitTest`: **8/8**; core 99/99.
+
+### WAITING=Approve
+
+Probe writes `files/probe.txt` every 200ms. E2E now polls it **before** tapping Allow:
+`STATE=NeedsYou|WAITING=Approve|...|Waiting 发送` was captured green, then bio + PIN +
+sent exactly once. Both install orders verified.
+
+### Hint
+
+`text=输入消息` is rejected before dispatch (`body_equals_hint`, NOT_DISPATCHED,
+UI `STATE=Failed`, no target sent row); accepted per coordinator.
+
+No push.
