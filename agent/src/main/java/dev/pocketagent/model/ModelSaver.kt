@@ -1,12 +1,28 @@
 package dev.pocketagent.model
 
+import dev.pocketagent.secrets.SecretState
 import dev.pocketagent.secrets.SecretStore
 import dev.pocketagent.secrets.SecretStoreException
 
-/** Outcome of a settings save; [Rejected.message] is safe to show and never contains the key. */
+/** Outcome of a settings save; a rejection is a reason, never text that could carry the key. */
 sealed interface ModelSaveResult {
     data object Saved : ModelSaveResult
-    data class Rejected(val message: String) : ModelSaveResult
+    data class Rejected(val reason: SaveProblem) : ModelSaveResult
+}
+
+enum class SaveProblem {
+    KeyEmpty, KeyTooLong, KeyBadCharacters,
+    BadAddress,
+
+    /** The address moved to another origin and no key came with it: the stored key never follows. */
+    NewAddressNeedsKey,
+    KeyNotSaved, ConfigNotSaved,
+}
+
+internal fun ApiKey.Problem.asSaveProblem() = when (this) {
+    ApiKey.Problem.Empty -> SaveProblem.KeyEmpty
+    ApiKey.Problem.TooLong -> SaveProblem.KeyTooLong
+    ApiKey.Problem.BadCharacters -> SaveProblem.KeyBadCharacters
 }
 
 /**
@@ -16,9 +32,14 @@ sealed interface ModelSaveResult {
  * reads both as a snapshot under the same lock, so writing the address first would briefly pair the
  * new host with the old key — and the old key would be sent there.
  *
+ * Two more rules keep a stored key from following the user to a host they did not type it for:
+ * - moving to a different origin (scheme + host + port) without a new key is rejected;
+ * - that check asks whether a key *entry* exists, not whether it decrypts right now — an entry that
+ *   is momentarily unreadable is still the user's key and would be paired with the new address on
+ *   the next successful read.
+ *
  * Rollback is exact: only what this call changed is undone. A blank key means the secret was never
- * touched, so a failed configuration write must not remove or rewrite it (a temporarily unreadable
- * key is still the user's key).
+ * touched, so a failed configuration write must not remove or rewrite it.
  */
 class ModelSaver(
     private val config: ModelConfigStore,
@@ -29,12 +50,18 @@ class ModelSaver(
 
     private fun saveLocked(provider: String?, baseUrl: String?, model: String?, key: String?): ModelSaveResult {
         val keyToStore = key?.trim()?.takeIf { it.isNotEmpty() }
-        keyToStore?.let { ApiKey.problem(it) }?.let { return ModelSaveResult.Rejected(it) }
+        keyToStore?.let { ApiKey.problem(it) }?.let { return ModelSaveResult.Rejected(it.asSaveProblem()) }
         val target = Providers.spec(provider)
         val normalized = try {
             Providers.normalize(target, baseUrl)
         } catch (e: ProviderUrlException) {
-            return ModelSaveResult.Rejected("地址不对，应该是 http(s):// 开头的地址")
+            return ModelSaveResult.Rejected(SaveProblem.BadAddress)
+        }
+
+        // "Has a key" means an entry exists, readable or not: an unreadable one comes back later.
+        val hasStoredKey = secrets.state(SecretStore.LLM) != SecretState.Absent
+        if (keyToStore == null && hasStoredKey && !Providers.sameOrigin(config.read().baseUrl, normalized)) {
+            return ModelSaveResult.Rejected(SaveProblem.NewAddressNeedsKey)
         }
 
         // Only a save that actually writes a key can need a rollback.
@@ -48,7 +75,7 @@ class ModelSaver(
                 // The store restores its previous ciphertext on a refused write; restore the plaintext
                 // too if it had been readable, so the saved pair is exactly what it was.
                 if (previousKey != null) runCatching { secrets.put(SecretStore.LLM, previousKey) }
-                return ModelSaveResult.Rejected("密钥没能保存，请重试")
+                return ModelSaveResult.Rejected(SaveProblem.KeyNotSaved)
             }
         }
 
@@ -60,8 +87,25 @@ class ModelSaver(
                     else secrets.put(SecretStore.LLM, previousKey)
                 }
             }
-            return ModelSaveResult.Rejected("设置没能保存，请重试")
+            return ModelSaveResult.Rejected(SaveProblem.ConfigNotSaved)
         }
         return ModelSaveResult.Saved
+    }
+
+    /**
+     * The key a settings-page probe (test / list models) may send to [baseUrl] for [provider]:
+     * the one just typed, or else the stored one — but only while the form still points at the
+     * origin it was saved with. null means "ask for a key"; [typedKey] is not validated here.
+     */
+    fun keyForProbe(provider: String?, baseUrl: String?, typedKey: String?): String? {
+        typedKey?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val target = try {
+            Providers.normalize(Providers.spec(provider), baseUrl)
+        } catch (e: ProviderUrlException) {
+            return null
+        }
+        return synchronized(ModelPair.LOCK) {
+            if (Providers.sameOrigin(config.read().baseUrl, target)) secrets.get(SecretStore.LLM) else null
+        }
     }
 }

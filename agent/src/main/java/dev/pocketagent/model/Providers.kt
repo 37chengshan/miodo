@@ -186,6 +186,20 @@ object Providers {
         }
     }
 
+    /** [preview] for a form that may be half-typed: null instead of throwing on an unusable address. */
+    fun previewOrNull(provider: String?, rawUrl: String?, model: String?): String? = try {
+        preview(provider, rawUrl, model)
+    } catch (e: ProviderUrlException) {
+        null
+    }
+
+    /** Same scheme, host and port (HttpUrl fills default ports); paths do not matter. Unparsable -> false. */
+    fun sameOrigin(a: String?, b: String?): Boolean {
+        val x = a?.toHttpUrlOrNull() ?: return false
+        val y = b?.toHttpUrlOrNull() ?: return false
+        return x.scheme == y.scheme && x.host == y.host && x.port == y.port
+    }
+
     /** Gemini wants a bare id in the path; people (and the models list) often include `models/`. */
     fun normalizeModel(spec: ProviderSpec, model: String?): String {
         val raw = model?.trim().orEmpty()

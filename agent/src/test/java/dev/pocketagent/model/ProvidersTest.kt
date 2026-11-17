@@ -296,4 +296,21 @@ class ProvidersTest {
             Providers.normalize("custom", "\u0661\u0660.\u0660.\u0660.\u0661"),
         )
     }
+
+    @Test
+    fun aHalfTypedAddressHasNoPreviewInsteadOfThrowing() {
+        for (partial in listOf("h", "ht", "https:/", "https://", "ftp://x", "https://exa mple")) {
+            Providers.previewOrNull("custom", partial, "m") // must not throw
+        }
+        assertEquals(null, Providers.previewOrNull("custom", "ftp://x", "m"))
+        assertEquals("https://api.deepseek.com/v1/chat/completions", Providers.previewOrNull("deepseek", "", ""))
+    }
+
+    @Test
+    fun sameOriginComparesSchemeHostAndPortOnly() {
+        assertTrue(Providers.sameOrigin("https://api.openai.com/v1", "https://api.openai.com:443/x"))
+        assertFalse(Providers.sameOrigin("https://api.openai.com", "http://api.openai.com"))
+        assertFalse(Providers.sameOrigin("https://api.openai.com", "https://api.openai.com.evil.example"))
+        assertFalse(Providers.sameOrigin("https://a.example", "not a url"))
+    }
 }
