@@ -238,11 +238,21 @@ private val edgeColors = listOf(Color(0xFF4D8DFF), Color(0xFFA772FF), Color(0xFF
 @Composable
 fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolean, mode: EdgeLight): Modifier {
     val reduce = rememberReducedMotion()
-    val run by animateFloatAsState(if (mode == EdgeLight.Run) 1f else 0f, tween(if (mode == EdgeLight.Run) 420 else 280), label = "edgeRun")
-    val glow by animateFloatAsState(if (mode == EdgeLight.Glow) 1f else 0f, tween(if (mode == EdgeLight.Glow) 320 else 240), label = "edgeGlow")
-    val loop = rememberInfiniteTransition(label = "edge")
-    val turn by loop.animateFloat(0f, 360f, infiniteRepeatable(tween(6000, easing = LinearEasing)), label = "turn")
-    val clock by loop.animateFloat(0f, 1000f, infiniteRepeatable(tween(1_000_000, easing = LinearEasing)), label = "clock")
+    val runState = animateFloatAsState(if (mode == EdgeLight.Run) 1f else 0f, tween(if (mode == EdgeLight.Run) 420 else 280), label = "edgeRun")
+    val glowState = animateFloatAsState(if (mode == EdgeLight.Glow) 1f else 0f, tween(if (mode == EdgeLight.Glow) 320 else 240), label = "edgeGlow")
+    val run by runState
+    val glow by glowState
+    // The loops tick only while their light shows; an unlit edge asks for no frames at all.
+    val spinning by remember { androidx.compose.runtime.derivedStateOf { runState.value > 0f } }
+    val flickering by remember { androidx.compose.runtime.derivedStateOf { glowState.value > 0f } }
+    val turnAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+    val clockAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(spinning, reduce) {
+        if (spinning && !reduce) while (true) { turnAnim.snapTo(turnAnim.value % 360f); turnAnim.animateTo(turnAnim.value + 360f, tween(6000, easing = LinearEasing)) }
+    }
+    androidx.compose.runtime.LaunchedEffect(flickering, reduce) {
+        if (flickering && !reduce) while (true) clockAnim.animateTo(clockAnim.value + 60f, tween(60_000, easing = LinearEasing))
+    }
     val a = if (dark) 0.75f else 0.85f
     fun argb(c: Color, k: Float = 1f) = c.copy(alpha = a * k).toArgb()
     val arc = intArrayOf(android.graphics.Color.TRANSPARENT, argb(edgeColors[0]), argb(edgeColors[1]), argb(edgeColors[2]), android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
@@ -262,13 +272,14 @@ fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolea
         onDrawWithContent {
             drawContent()
             if (run > 0f) {
-                matrix.setRotate((if (reduce) 0f else turn) + 200f, cx, cy)
+                matrix.setRotate((if (reduce) 0f else turnAnim.value) + 200f, cx, cy)
                 arcShader.setLocalMatrix(matrix)
                 clipPath(path) { drawPath(path, arcBrush, alpha = 0.32f * run, style = inner) }
                 drawPath(path, arcBrush, alpha = run, style = stroke)
             }
             if (glow > 0f) {
                 // Two slow waves of different speeds: bright, dim, a quick flicker, bright again.
+                val clock = clockAnim.value
                 val w = if (reduce) .8f else (.5f + .3f * kotlin.math.sin(clock * 3.1f) + .2f * kotlin.math.sin(clock * 7.3f + 1f)).coerceIn(.15f, 1f)
                 clipPath(path) { drawPath(path, ringBrush, alpha = 0.30f * glow * w, style = inner) }
                 drawPath(path, ringBrush, alpha = glow * (.35f + .65f * w), style = stroke)

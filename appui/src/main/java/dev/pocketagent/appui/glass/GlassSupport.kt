@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -60,8 +61,11 @@ internal val glassPalette: GlassPalette @Composable get() = LocalGlassPalette.cu
 fun rememberReducedMotion(): Boolean {
     val resolver = LocalContext.current.applicationContext.contentResolver
     SideEffect { ReducedMotionSetting.start(resolver) }
-    return ReducedMotionSetting.reduced
+    return ReducedMotionSetting.reduced || LocalCovered.current
 }
+
+/** True while another page fully covers this one: everything that moves on its own holds still (no frames spent off screen). */
+val LocalCovered = compositionLocalOf { false }
 
 private object ReducedMotionSetting {
     private val state = mutableStateOf(false)

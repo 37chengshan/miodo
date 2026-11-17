@@ -43,6 +43,8 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.activity:activity-compose:1.13.0")
+    // Installs the Compose libraries' baseline profiles on sideloaded release builds (faster first frames, less jank).
+    implementation("androidx.profileinstaller:profileinstaller:1.4.0")
     // Liquid glass (ui-37-design template): Kyant0/AndroidLiquidGlass, Apache-2.0.
     implementation("io.github.kyant0:backdrop:2.0.0")
     // In-app camera, same version as xiaopiao's InAppCamera.

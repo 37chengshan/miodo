@@ -72,7 +72,7 @@ object Readiness {
 fun rememberMissing(): List<Need> {
     val ctx = LocalContext.current
     var missing by remember { mutableStateOf(Readiness.missing(ctx)) }
-    LaunchedEffect(Unit) { while (true) { delay(1000); missing = Readiness.missing(ctx) } }
+    LaunchedEffect(Unit) { while (true) { delay(1000); missing = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Readiness.missing(ctx) } } }
     return missing
 }
 

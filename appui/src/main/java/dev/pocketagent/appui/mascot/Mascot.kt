@@ -57,10 +57,11 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
         android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
     val finished by rememberUpdatedState(onFinished)
-    LaunchedEffect(state) {
+    val covered = dev.pocketagent.appui.glass.LocalCovered.current
+    LaunchedEffect(state, covered) {
         val c = ClipCache.get(ctx, state) ?: return@LaunchedEffect
         frame = withContext(Dispatchers.Default) { ClipCache.decode(ctx, c, 0) }
-        if (reduceMotion) return@LaunchedEffect
+        if (reduceMotion || covered) return@LaunchedEffect
         val frameNanos = 1_000_000_000L / c.fps
         val n = c.names.size
         var shown = 0

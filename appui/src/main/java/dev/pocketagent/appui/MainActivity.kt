@@ -6,6 +6,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import dev.pocketagent.appui.glass.LocalCovered
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.AnimatedVisibility
@@ -59,13 +61,17 @@ class MainActivity : ComponentActivity() {
                 val chats = remember { Chats() }
                 val missing = rememberMissing()
                 val fix = rememberFixer(openModel = { settings = true })
+                // The chat stays composed under settings / welcome; once they have fully slid in, its motion stops.
+                val over = settings || !welcomed
+                var covered by remember { mutableStateOf(false) }
+                LaunchedEffect(over) { if (over) kotlinx.coroutines.delay(400); covered = over }
                 Box(Modifier.fillMaxSize()) {
                     DrawerHost(drawer, { drawer = it },
                         panel = { DrawerPanel(chats, onPick = { chats.open(session, it); drawer = false }, onNew = { chats.startNew(session); drawer = false },
                             onDelete = { chats.delete(session, it) }, onSettings = { settings = true }) },
                     ) {
-                        ChatPage(session, lang, onGalleryNext = if (gallery) ({ session.next() }) else null, initialDraft = draft,
-                            onMenu = { chats.keep(session); drawer = true }, onNew = { chats.startNew(session) }, missing = missing, fix = fix)
+                        CompositionLocalProvider(LocalCovered provides covered) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ session.next() }) else null, initialDraft = draft,
+                            onMenu = { chats.keep(session); drawer = true }, onNew = { chats.startNew(session) }, missing = missing, fix = fix) }
                     }
                     AnimatedVisibility(settings, enter = slideInHorizontally(tween(340)) { it } + fadeIn(tween(200)), exit = slideOutHorizontally(tween(280)) { it } + fadeOut(tween(200))) {
                         SettingsScreen(onClose = { settings = false }, onWelcome = { settings = false; drawer = false; welcomed = false })
