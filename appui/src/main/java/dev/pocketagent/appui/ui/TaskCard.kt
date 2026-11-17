@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.kyant.backdrop.Backdrop
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -62,9 +63,9 @@ fun Modifier.solidCard(shape: androidx.compose.ui.graphics.Shape): Modifier {
 
 /** The card that asks (approval): iOS Glass.regular tinted. */
 @Composable
-fun Modifier.glassCard(shape: androidx.compose.ui.graphics.Shape): Modifier {
+fun Modifier.glassCard(shape: androidx.compose.ui.graphics.Shape, backdrop: Backdrop? = LocalCardBackdrop.current): Modifier {
     val t = tint
-    return this.liquidGlass(LocalCardBackdrop.current, shape,
+    return this.liquidGlass(backdrop, shape,
         // iOS Glass.regular: close to clear in dark (the page shows through, lifted a touch), milky in light.
         film = if (t.dark) Color.White.copy(alpha = .05f) else Color.White.copy(alpha = .55f), rim = Color.Black.copy(alpha = if (t.dark) 0f else 0.05f),
         blur = 10.dp, lensHeight = 8.dp, lensAmount = 10.dp, shadow = if (t.dark) 0.dp else 12.dp, innerRim = Color.White.copy(alpha = if (t.dark) .06f else .35f), interactive = false)

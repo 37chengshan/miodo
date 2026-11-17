@@ -84,6 +84,8 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
     var composerH by remember { mutableIntStateOf(0) }
     var draft by remember { mutableStateOf(initialDraft) }
     val attachments = remember { mutableStateListOf<Attachment>() }
+    val names = LocalNames.current
+    var namesOpen by remember { mutableStateOf(false) }
     val reduce = rememberReducedMotion()
     val flight by animateFloatAsState(if (home) 0f else 1f, if (reduce) tween(200) else HomeMotion.flight(), label = "flight")
     val pills by animateFloatAsState(if (home) 1f else 0f, HomeMotion.pills(home), label = "pills")
@@ -118,7 +120,7 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
             }
         }
 
-        TopBar(home, session.busy, backdrop, onNew = { session.reset(); draft = "" },
+        TopBar(home, session.busy, backdrop, onNew = { session.reset(); draft = "" }, onNames = { namesOpen = true },
             topPlace = { topPlace = it }, bottom = { barBottom = it })
 
         // The one picture of the agent: over the greeting at 80, in the bar at 56; one view all the way.
@@ -141,6 +143,7 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
                     style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
             }
         }
+        if (namesOpen || !names.asked) NamesCard(first = !names.asked, backdrop = backdrop) { namesOpen = false }
     }
 }
 
@@ -159,7 +162,7 @@ private fun RoundGlassButton(glyph: Glyph, label: String, backdrop: Backdrop, di
 
 /** iOS ChatTopBar: two round glass buttons at the sides, the picture and the name in a glass capsule between them. */
 @Composable
-private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -> Unit, topPlace: (Offset) -> Unit, bottom: (Float) -> Unit) {
+private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -> Unit, onNames: () -> Unit, topPlace: (Offset) -> Unit, bottom: (Float) -> Unit) {
     val t = tint
     val haptics = LocalHapticFeedback.current
     val landing by animateFloatAsState(if (home) 0f else 1f, HomeMotion.landing(home), label = "landing")
@@ -175,10 +178,10 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
         Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(HomeMotion.avatar).onGloballyPositioned { topPlace(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)) })
             Box(Modifier.heightIn(min = 24.dp).graphicsLayer { alpha = landing; scaleX = 0.9f + 0.1f * landing; scaleY = scaleX }) {
-                if (landing > 0.01f) BasicText(stringResource(R.string.agent_name),
-                    Modifier.liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
+                if (landing > 0.01f) BasicText(agentName(),
+                    Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names), onClick = onNames).liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
                         .padding(horizontal = 12.dp, vertical = 4.dp),
-                    style = TextStyle(color = t.label, fontSize = IosType.caption, fontWeight = FontWeight.SemiBold))
+                    style = TextStyle(color = t.label, fontSize = IosType.caption, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }
     }

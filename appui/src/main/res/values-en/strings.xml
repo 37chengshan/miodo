@@ -6,8 +6,8 @@
     <string name="hello_afternoon">Good afternoon.</string>
     <string name="hello_evening">Good evening.</string>
     <string name="hello_late">Up late.</string>
-    <string name="home_ask">What should Miodo do?</string>
-    <string name="composer_hint">Message Miodo</string>
+    <string name="home_ask">What should %1$s do?</string>
+    <string name="composer_hint">Message %1$s</string>
     <string name="cd_conversations">Conversations</string>
     <string name="new_chat">New conversation</string>
     <string name="cd_mascot">Miodo</string>
@@ -37,4 +37,17 @@
     <string name="camera_failed">Couldn\'t take the photo, try again</string>
     <string name="camera_unavailable">Camera unavailable, choose from your photos</string>
     <string name="camera_close">Close camera</string>
+    <string name="names_title_first">Nice to meet you</string>
+    <string name="names_title">Names</string>
+    <string name="names_agent">What it\'s called</string>
+    <string name="names_user">What it calls you</string>
+    <string name="names_user_hint">e.g. tt</string>
+    <string name="names_skip">Skip</string>
+    <string name="cancel">Cancel</string>
+    <string name="save">Save</string>
+    <string name="hello_morning_named">Good morning, %1$s.</string>
+    <string name="hello_afternoon_named">Good afternoon, %1$s.</string>
+    <string name="hello_evening_named">Good evening, %1$s.</string>
+    <string name="hello_late_named">Up late, %1$s.</string>
+    <string name="cd_names">Change names</string>
 </resources>

@@ -6,8 +6,8 @@
     <string name="hello_afternoon">下午好，</string>
     <string name="hello_evening">晚上好，</string>
     <string name="hello_late">夜深了，</string>
-    <string name="home_ask">需要喵办做什么？</string>
-    <string name="composer_hint">给喵办发消息</string>
+    <string name="home_ask">需要%1$s做什么？</string>
+    <string name="composer_hint">给%1$s发消息</string>
     <string name="cd_conversations">对话</string>
     <string name="new_chat">新对话</string>
     <string name="cd_mascot">喵办</string>
@@ -37,4 +37,17 @@
     <string name="camera_failed">没拍成，再试一次</string>
     <string name="camera_unavailable">相机不可用，可以从相册选</string>
     <string name="camera_close">关闭相机</string>
+    <string name="names_title_first">先认识一下</string>
+    <string name="names_title">名字</string>
+    <string name="names_agent">它叫什么</string>
+    <string name="names_user">它该怎么叫你</string>
+    <string name="names_user_hint">比如：tt</string>
+    <string name="names_skip">跳过</string>
+    <string name="cancel">取消</string>
+    <string name="save">保存</string>
+    <string name="hello_morning_named">早上好，%1$s</string>
+    <string name="hello_afternoon_named">下午好，%1$s</string>
+    <string name="hello_evening_named">晚上好，%1$s</string>
+    <string name="hello_late_named">夜深了，%1$s</string>
+    <string name="cd_names">改名字</string>
 </resources>

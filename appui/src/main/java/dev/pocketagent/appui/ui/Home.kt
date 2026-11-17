@@ -95,10 +95,12 @@ fun HomeGreeting(modifier: Modifier = Modifier) {
     val t = tint
     val hour = remember { LocalTime.now().hour }
     val hello = stringResource(when (hour) { in 5..10 -> R.string.hello_morning; in 11..17 -> R.string.hello_afternoon; in 18..22 -> R.string.hello_evening; else -> R.string.hello_late })
-    val ask = stringResource(R.string.home_ask)
+    val ask = stringResource(R.string.home_ask, agentName())
+    val user = LocalNames.current.user
+    val greeting = if (user.isBlank()) hello else stringResource(when (hour) { in 5..10 -> R.string.hello_morning_named; in 11..17 -> R.string.hello_afternoon_named; in 18..22 -> R.string.hello_evening_named; else -> R.string.hello_late_named }, user)
     val style = TextStyle(fontSize = IosType.greeting, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6f / 28f).em, textAlign = TextAlign.Center, lineHeight = 34.sp2())
     Column(modifier.semantics(mergeDescendants = true) { heading() }, horizontalAlignment = Alignment.CenterHorizontally) {
-        BasicText(hello, style = style.copy(color = t.greetingInk))
+        BasicText(greeting, style = style.copy(color = t.greetingInk), maxLines = 2)
         BasicText(ask, style = style.copy(color = t.greetingSoft))
     }
 }

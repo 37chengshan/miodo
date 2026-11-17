@@ -24,6 +24,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
@@ -48,6 +52,7 @@ import dev.pocketagent.appui.glass.Chrome
 import dev.pocketagent.appui.glass.Chrome.chromeEdge
 import dev.pocketagent.appui.glass.liquidGlass
 import dev.pocketagent.appui.glass.pressableScale
+import dev.pocketagent.appui.glass.rememberReducedMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -124,7 +129,7 @@ fun Composer(
         Row(
             Modifier.fillMaxWidth()
                 .liquidGlass(backdrop, sheet, film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .55f), rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
-                .chromeEdge(sheet).padding(6.dp),
+                .chromeEdge(sheet).flowingEdge(sheet, t.dark, t.blue).padding(6.dp),
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Plus: a plain fill (label at 12 % / 16 % dark), no glass on glass.
@@ -140,7 +145,7 @@ fun Composer(
                     files = { menu = false; files.launch(arrayOf("image/*", "application/pdf", "text/plain", "text/markdown", "application/json")) })
             }
             Box(Modifier.weight(1f).heightIn(min = 44.dp).padding(vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
-                if (draft.isEmpty()) BasicText(stringResource(if (attachments.isEmpty()) R.string.composer_hint else R.string.composer_hint_add), maxLines = 1,
+                if (draft.isEmpty()) BasicText(if (attachments.isEmpty()) stringResource(R.string.composer_hint, agentName()) else stringResource(R.string.composer_hint_add), maxLines = 1,
                     style = TextStyle(color = t.homePlaceholder, fontSize = IosType.body))
                 BasicTextField(draft, onDraft, Modifier.fillMaxWidth().heightIn(max = 140.dp), maxLines = 6,
                     textStyle = TextStyle(color = t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.25f), cursorBrush = SolidColor(t.blue))
@@ -190,6 +195,44 @@ private fun PlusMenu(onDismiss: () -> Unit, photos: () -> Unit, camera: () -> Un
                 BasicText(stringResource(label), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = go).padding(horizontal = 18.dp, vertical = 13.dp),
                     style = TextStyle(color = t.label, fontSize = IosType.body))
             }
+        }
+    }
+}
+
+/**
+ * A faint light that runs around the field's edge (tt 2026-11-17: 对话框有一层浅浅的流光): a soft arc of blue to white,
+ * about a quarter of the way round, one turn every 7 s. Only the edge draws; the words under it stay still. With
+ * reduced motion it holds still at the top left.
+ */
+@Composable
+fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolean, accent: Color): Modifier {
+    val reduce = rememberReducedMotion()
+    val turn = if (reduce) null else rememberInfiniteTransition(label = "flow").animateFloat(0f, 360f, infiniteRepeatable(tween(7000, easing = LinearEasing)), label = "turn")
+    val a = if (dark) 0.50f else 0.60f
+    val colors = intArrayOf(
+        android.graphics.Color.TRANSPARENT,
+        accent.copy(alpha = a).toArgb(),
+        Color(0xFF8EC5FF).copy(alpha = a).toArgb(),
+        Color.White.copy(alpha = a * 0.9f).toArgb(),
+        android.graphics.Color.TRANSPARENT,
+        android.graphics.Color.TRANSPARENT,
+    )
+    val stops = floatArrayOf(0f, 0.10f, 0.17f, 0.23f, 0.32f, 1f)
+    return this.drawWithCache {
+        val path = androidx.compose.ui.graphics.Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+        val cx = size.width / 2f; val cy = size.height / 2f
+        val shader = android.graphics.SweepGradient(cx, cy, colors, stops)
+        val matrix = android.graphics.Matrix()
+        val brush = androidx.compose.ui.graphics.ShaderBrush(shader)
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx())
+        // The soft light inside the edge: a wide stroke clipped to the field, so it glows inward only.
+        val glow = androidx.compose.ui.graphics.drawscope.Stroke(10.dp.toPx())
+        onDrawWithContent {
+            drawContent()
+            matrix.setRotate((turn?.value ?: 0f) + 200f, cx, cy)
+            shader.setLocalMatrix(matrix)
+            clipPath(path) { drawPath(path, brush, alpha = 0.28f, style = glow) }
+            drawPath(path, brush, style = stroke)
         }
     }
 }
