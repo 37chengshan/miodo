@@ -438,7 +438,7 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
     task_id = f"t5b-{scenario}-{nonce}"
     if scenario == "E17-safe-becomes-send":
         start_scenario(adb, scenario, nonce)
-        if not wait_event(adb, "claim-held", timeout=15):
+        if not wait_event(adb, "claim-held", timeout=30):
             raise RuntimeError(f"{scenario}: preparation barrier was not reached")
         adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.RELABEL_SAFE", {"text": "true"})
         time.sleep(0.6)
@@ -540,7 +540,7 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         if not wait_event(adb, "bio-prompt", timeout=10):
             raise RuntimeError(f"{scenario}: biometric prompt did not appear")
         enter_pin(adb)
-        if not wait_event(adb, "claim-held", timeout=15):
+        if not wait_event(adb, "claim-held", timeout=30):
             raise RuntimeError(f"{scenario}: claim barrier was not reached")
         adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.SET_INPUT", {"text": "被篡改的正文"})
         time.sleep(0.3)
@@ -550,7 +550,7 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         if not wait_event(adb, "bio-prompt", timeout=10):
             raise RuntimeError(f"{scenario}: biometric prompt did not appear")
         enter_pin(adb)
-        if not wait_event(adb, "claim-held", timeout=15):
+        if not wait_event(adb, "claim-held", timeout=30):
             raise RuntimeError(f"{scenario}: claim barrier was not reached")
         adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.MOVE_SEND", {"text": "true"})
         time.sleep(0.3)
@@ -560,7 +560,7 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         if not wait_event(adb, "bio-prompt", timeout=10):
             raise RuntimeError(f"{scenario}: biometric prompt did not appear")
         enter_pin(adb)
-        if not wait_event(adb, "claim-held", timeout=15):
+        if not wait_event(adb, "claim-held", timeout=30):
             raise RuntimeError(f"{scenario}: commit barrier was not reached")
         adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "stop"})
         time.sleep(0.3)

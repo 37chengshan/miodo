@@ -186,6 +186,7 @@ internal class DispatchGate(
             val permitId = "${serviceSession()}:${capturedOwner.taskId}:${capturedOwner.epoch}:" +
                 "${request.actionId}:${permitCounter.incrementAndGet()}"
             var permitHeld = false
+            try {
             val finalOutcome = stopController.withCommitLock {
                 if (!serviceFlight.tryAcquire(permitId)) {
                     return@withCommitLock FinalOutcome.Refuse(
@@ -333,12 +334,7 @@ internal class DispatchGate(
                 try {
                     FinalOutcome.Commit(inputBackend.commit(preparation, policy, physicalGuard))
                 } catch (t: Throwable) {
-                    // A backend exception before/inside native entry must not wedge
-                    // the service-wide flight slot; the outcome is unknown.
-                    if (permitHeld) {
-                        serviceFlight.release(permitId)
-                        permitHeld = false
-                    }
+                    // The outer permit finally releases the slot; keep UNKNOWN semantics.
                     FinalOutcome.Refuse(
                         GateOutcome(
                             ActionResult(ActionStatus.UNKNOWN, "commit_exception"),
@@ -352,10 +348,7 @@ internal class DispatchGate(
                 }
             }
             val commit = when (finalOutcome) {
-                is FinalOutcome.Refuse -> {
-                    if (permitHeld) serviceFlight.release(permitId)
-                    return finalOutcome.outcome
-                }
+                is FinalOutcome.Refuse -> return finalOutcome.outcome
                 is FinalOutcome.Commit -> finalOutcome.commit
             }
 
@@ -377,7 +370,13 @@ internal class DispatchGate(
                     physicalEventAttempted = decided.status != ActionStatus.NOT_DISPATCHED,
                 )
             } finally {
-                if (permitHeld) serviceFlight.release(permitId)
+                // await completion is covered by the single outer permit cleanup.
+            }
+            } finally {
+                if (permitHeld) {
+                    serviceFlight.release(permitId)
+                    permitHeld = false
+                }
             }
         } finally {
             stopController.endDispatch()

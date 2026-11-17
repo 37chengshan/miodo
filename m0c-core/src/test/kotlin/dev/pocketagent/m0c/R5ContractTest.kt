@@ -25,6 +25,7 @@ import dev.pocketagent.engine.TokenDecision
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CountDownLatch
@@ -345,6 +346,47 @@ class R5ContractTest {
         assertFalse(registry.await(b, 10), "old completion must not complete B")
         registry.completed(b)
         assertTrue(registry.await(b, 10), "B own completion must satisfy")
+    }
+
+    @Test
+    fun k19_rebind_exception_releases_service_flight_slot() {
+        val world = ScenarioWorld("K19")
+        world.inputBackend.onRebind = { _, _ -> throw IllegalStateException("rebind boom") }
+        runCatching { world.engine.submit(world.sendTap()) }
+        assertNull(world.serviceFlight.activePermit(), "flight slot leaked after rebind exception")
+    }
+
+    @Test
+    fun k20_old_gesture_completion_cannot_wake_new_waiter() {
+        val registry = GestureCompletionRegistry()
+        val a = registry.begin()
+        val b = registry.begin()
+        val result = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+        val waiter = Thread { result.set(registry.await(b, 1500)) }
+        waiter.start()
+        Thread.sleep(100)
+        registry.completed(a)
+        registry.cancelled(a)
+        Thread.sleep(300)
+        assertNull(result.get(), "old A callbacks must not wake B")
+        registry.completed(b)
+        waiter.join(1000)
+        assertTrue(result.get() == true, "B own completion must return true")
+    }
+
+    @Test
+    fun k21_cancelled_wrong_id_does_not_wake_current_waiter() {
+        val registry = GestureCompletionRegistry()
+        val a = registry.begin()
+        val b = registry.begin()
+        val result = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+        val waiter = Thread { result.set(registry.await(b, 300)) }
+        waiter.start()
+        registry.cancelled(a)
+        Thread.sleep(100)
+        assertNull(result.get(), "old cancelled must not wake B")
+        waiter.join(1000)
+        assertTrue(result.get() == false, "B times out false")
     }
 
 }

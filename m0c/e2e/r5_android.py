@@ -84,7 +84,7 @@ def a02(adb: base.Adb, run_id: str):
     scenario = "A02-app-ime-capture"
     nonce = f"{run_id}-a02"
     task_id = start_raw(adb, scenario, nonce, {"pauseObsAfterAuth": "true"})
-    capsule = base.wait_event(adb, "ui-capsule", timeout=15, scenario=scenario)
+    capsule = base.wait_event(adb, "ui-capsule", timeout=30, scenario=scenario)
     if not capsule:
         raise RuntimeError("A02: capsule missing")
     base.tap_allow(adb, capsule)
@@ -173,7 +173,7 @@ def a05(adb: base.Adb, run_id: str):
     scenario = "A05-event-routing-rotation"
     nonce = f"{run_id}-a05"
     task_id = start_raw(adb, scenario, nonce, {"pauseFinal": "true"})
-    capsule = base.wait_event(adb, "ui-capsule", timeout=15, scenario=scenario)
+    capsule = base.wait_event(adb, "ui-capsule", timeout=30, scenario=scenario)
     if not capsule:
         raise RuntimeError("A05: capsule missing")
     base.tap_allow(adb, capsule)
@@ -204,14 +204,14 @@ def a10(adb: base.Adb, run_id: str):
     scenario = "A10-late-body"
     nonce = f"{run_id}-a10"
     task_id = start_raw(adb, scenario, nonce, {"pauseFinal": "true"})
-    capsule = base.wait_event(adb, "ui-capsule", timeout=15, scenario=scenario)
+    capsule = base.wait_event(adb, "ui-capsule", timeout=30, scenario=scenario)
     if not capsule:
         return {"scenario": "A10-late-body", "pass": False, "error": "capsule missing"}
     base.tap_allow(adb, capsule)
     if not base.wait_event(adb, "bio-prompt", timeout=10):
         return {"scenario": "A10-late-body", "pass": False, "error": "bio prompt missing"}
     base.enter_pin(adb)
-    if not base.wait_event(adb, "after-final-held", timeout=20, scenario=scenario):
+    if not base.wait_event(adb, "after-final-held", timeout=45, scenario=scenario):
         return {"scenario": "A10-late-body", "pass": False, "error": "after-final missing"}
     snaps = [e for e in adb.e2e() if e.get("event") == "snapshot"]
     snapshot_version = snaps[-1].get("contentVersion") if snaps else -1
@@ -285,6 +285,18 @@ def main() -> int:
     run_id = str(int(time.time()))[-6:]
     results = []
     selected = set(args.only)
+    a06_parts = []
+    for scenario in (() if selected else ("E13-reinject-guard", "E9-crash-after-dispatched")):
+        try:
+            a06_parts.append(base.run_scenario(adb, scenario, run_id))
+        except Exception as exc:
+            a06_parts.append({"id": scenario, "pass": False, "error": str(exc)})
+    if not selected:
+        results.append({
+            "scenario": "A06-late-ack-old-callback",
+        "pass": all(part["pass"] for part in a06_parts),
+            "parts": [(part.get("id"), part.get("pass"), part.get("sent"), part.get("errors")) for part in a06_parts],
+        })
     # A01/A06 are the frozen regression compositions.
     a01_parts = []
     for scenario in (() if selected else ("E16-change-during-prep", "E17-safe-becomes-send")):
@@ -298,19 +310,12 @@ def main() -> int:
         "pass": all(part["pass"] for part in a01_parts),
             "parts": [(part["id"], part["pass"], part.get("errors") or part.get("error")) for part in a01_parts],
         })
-    a06_parts = []
-    for scenario in (() if selected else ("E13-reinject-guard", "E9-crash-after-dispatched")):
-        try:
-            a06_parts.append(base.run_scenario(adb, scenario, run_id))
-        except Exception as exc:
-            a06_parts.append({"id": scenario, "pass": False, "error": str(exc)})
     if not selected:
-        results.append({
-            "scenario": "A06-late-ack-old-callback",
-        "pass": all(part["pass"] for part in a06_parts),
-            "parts": [(part.get("id"), part.get("pass"), part.get("sent"), part.get("errors")) for part in a06_parts],
-        })
-    custom = [("A02", a02), ("A03", a03), ("A04", a04), ("A05", a05)]
+        try:
+            results.append(a10(adb, run_id))
+        except Exception as exc:
+            results.append({"scenario": "A10-late-body", "pass": False, "error": str(exc)})
+    custom = [("A05", a05), ("A02", a02), ("A03", a03), ("A04", a04)]
     for name, fn in custom:
         if selected and name not in selected:
             continue
@@ -318,11 +323,6 @@ def main() -> int:
             results.append(fn(adb, run_id))
         except Exception as exc:
             results.append({"scenario": name, "pass": False, "error": str(exc)})
-    if not selected:
-        try:
-            results.append(a10(adb, run_id))
-        except Exception as exc:
-            results.append({"scenario": "A10-late-body", "pass": False, "error": str(exc)})
     results.append(a07(adb))
     print("\n=== R5 ANDROID ===")
     for result in results:

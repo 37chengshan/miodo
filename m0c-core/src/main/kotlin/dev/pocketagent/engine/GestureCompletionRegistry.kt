@@ -22,14 +22,18 @@ class GestureCompletionRegistry {
 
     fun completed(id: Long) {
         val current = synchronized(lock) {
-            if (sequence == id) completedId = id
+            if (sequence != id) return
+            completedId = id
             latch
         }
         current?.countDown()
     }
 
-    fun cancelled() {
-        synchronized(lock) { latch }?.countDown()
+    fun cancelled(id: Long) {
+        synchronized(lock) {
+            if (sequence != id) return
+            latch
+        }?.countDown()
     }
 
     fun currentId(): Long = synchronized(lock) { sequence }

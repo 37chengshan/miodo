@@ -530,7 +530,7 @@ class M0cService : AccessibilityService() {
     private val gestureCompletion = dev.pocketagent.engine.GestureCompletionRegistry()
 
     /** Enqueues exactly one physical gesture; no waits or retries. */
-    fun dispatchGestureAt(x: Float, y: Float): Boolean {
+    fun dispatchGestureAt(x: Float, y: Float): Long {
         val gestureId = gestureCompletion.begin()
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
@@ -549,7 +549,7 @@ class M0cService : AccessibilityService() {
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
-                    gestureCompletion.cancelled()
+                    gestureCompletion.cancelled(gestureId)
                 }
             },
             mainHandler,
@@ -565,13 +565,12 @@ class M0cService : AccessibilityService() {
             ),
         )
         Log.i(TAG, "gesture-enqueue x=$x y=$y sent=$sent")
-        if (!sent) gestureCompletion.cancelled()
-        return sent
+        if (!sent) gestureCompletion.cancelled(gestureId)
+        return if (sent) gestureId else -1L
     }
 
-    fun awaitGesture(kind: String): Boolean {
-        val id = gestureCompletion.currentId()
-        val completed = gestureCompletion.await(id, 2500)
+    fun awaitGesture(kind: String, gestureId: Long): Boolean {
+        val completed = gestureCompletion.await(gestureId, 2500)
         Log.i(TAG, "gesture-await kind=$kind completed=$completed")
         return completed
     }

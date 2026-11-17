@@ -557,12 +557,13 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
 
     private fun enqueueGesture(prep: GesturePreparation): InputCommit {
         val apiEntry = android.os.SystemClock.elapsedRealtimeNanos()
-        val sent = service.dispatchGestureAt(prep.x, prep.y)
+        val gestureId = service.dispatchGestureAt(prep.x, prep.y)
+        val sent = gestureId >= 0L
         if (sent) {
             service.recordPhysicalEvent(prep.request, prep.kind, prep.sensitive)
             return object : InputCommit {
                 override fun awaitResult(): ActionResult {
-                    val completed = service.awaitGesture(prep.kind)
+                    val completed = service.awaitGesture(prep.kind, gestureId)
                     service.recorder.record(
                         "api-entry",
                         mapOf(
