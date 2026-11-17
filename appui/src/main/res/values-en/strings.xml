@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Pocket</string>
-    <string name="agent_name">Pocket</string>
+    <string name="app_name">MeowDo</string>
+    <string name="agent_name">MeowDo</string>
     <string name="hello_morning">Good morning.</string>
     <string name="hello_afternoon">Good afternoon.</string>
     <string name="hello_evening">Good evening.</string>
     <string name="hello_late">Up late.</string>
-    <string name="home_ask">What should Pocket do?</string>
-    <string name="composer_hint">Message Pocket</string>
+    <string name="home_ask">What should MeowDo do?</string>
+    <string name="composer_hint">Message MeowDo</string>
     <string name="cd_conversations">Conversations</string>
     <string name="new_chat">New conversation</string>
-    <string name="cd_mascot">Pocket</string>
+    <string name="cd_mascot">MeowDo</string>
     <string name="asker_you">You</string>
     <string name="needs_you">Needs you</string>
     <string name="step_of">Step ⁦%1$d⁩ of ⁦%2$d⁩</string>

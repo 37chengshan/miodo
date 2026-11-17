@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">小口袋</string>
-    <string name="agent_name">小口袋</string>
+    <string name="app_name">喵办</string>
+    <string name="agent_name">喵办</string>
     <string name="hello_morning">早上好，</string>
     <string name="hello_afternoon">下午好，</string>
     <string name="hello_evening">晚上好，</string>
     <string name="hello_late">夜深了，</string>
-    <string name="home_ask">需要小口袋做什么？</string>
-    <string name="composer_hint">给小口袋发消息</string>
+    <string name="home_ask">需要喵办做什么？</string>
+    <string name="composer_hint">给喵办发消息</string>
     <string name="cd_conversations">对话</string>
     <string name="new_chat">新对话</string>
-    <string name="cd_mascot">小口袋</string>
+    <string name="cd_mascot">喵办</string>
     <string name="asker_you">你</string>
     <string name="needs_you">需要你</string>
     <string name="step_of">第 ⁦%1$d/%2$d⁩ 步</string>
