@@ -86,8 +86,39 @@ def tap_allow_app(adb, cap):
     raise AssertionError("capsule allow tap did not register")
 
 
+def wait_auth_window(adb, timeout=30.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        out = adb.shell("dumpsys", "window").stdout
+        focus = ""
+        for line in out.splitlines():
+            if "mCurrentFocus" in line:
+                focus = line.strip()
+        if focus and not APP_PKG in focus and any(
+            marker in focus for marker in ("Biometric", "biometric", "systemui", "ApprovalActivity")
+        ):
+            return focus
+        time.sleep(0.25)
+    raise AssertionError("authentication window never took focus")
+
+
+def tap_deny_app(adb, cap):
+    xy = cap.get("denyXY")
+    assert isinstance(xy, list) and len(xy) == 2, "capsule missing denyXY"
+    for _ in range(4):
+        adb.shell("input", "tap", int(xy[0]), int(xy[1]))
+        deadline = time.time() + 1.5
+        while time.time() < deadline:
+            if any(e.get("event") == "capsule-tap" and e.get("action") == "deny" for e in app_events(adb)):
+                return
+            time.sleep(0.2)
+        time.sleep(0.4)
+    raise AssertionError("capsule deny tap did not register")
+
+
 def approve(adb, cap):
     assert app_event(adb, "bio-prompt", timeout=15), "biometric prompt missing"
+    wait_auth_window(adb)
     time.sleep(BIO_SETTLE_SECONDS)
     base.enter_pin(adb)
     time.sleep(PIN_SETTLE_SECONDS)
@@ -113,6 +144,23 @@ def one_default(adb, run: str):
     print(f"PASS default {run}: sent=1 probe=Done waiting=none")
 
 
+def one_deny(adb):
+    adb.shell("am", "force-stop", APP_PKG)
+    enable_app_engine(adb)
+    base.clear_target(adb, f"m1e2e-deny-{time.time_ns()}")
+    adb.shell("am", "start", "-n", MAIN, "--ez", "fixedPlanner", "true",
+              "--ez", "skipWelcome", "true", "--ez", "autoSend", "true")
+    cap = app_event(adb, "ui-capsule", timeout=CAPSULE_TIMEOUT)
+    assert cap, "deny: capsule missing"
+    assert "WAITING=Approve" in wait_probe(adb, "WAITING=Approve", timeout=APPROVAL_WAIT_SECONDS), "deny: not waiting"
+    tap_deny_app(adb, cap)
+    assert wait_app_flow(adb, FLOW_TIMEOUT), "deny: no flow-end"
+    done = wait_probe(adb, "STATE=Stopped")
+    assert "STATE=Stopped" in done, f"deny: probe not Stopped: {done}"
+    assert len(adb.sent()) == 0, f"deny: sent {len(adb.sent())}"
+    print("PASS deny: sent=0 probe=Stopped")
+
+
 def plan_running(adb):
     adb.shell("am", "force-stop", APP_PKG)
     enable_app_engine(adb)
@@ -122,7 +170,7 @@ def plan_running(adb):
               "--ez", "skipWelcome", "true", "--ez", "autoSend", "true", "--ez", "bStart", "true")
     cap = app_event(adb, "ui-capsule", timeout=CAPSULE_TIMEOUT)
     assert cap, "A/B: A capsule missing"
-    assert "WAITING=Approve" in wait_probe(adb, "WAITING=Approve"), "A/B: A not waiting"
+    assert "WAITING=Approve" in wait_probe(adb, "WAITING=Approve", timeout=APPROVAL_WAIT_SECONDS), "A/B: A not waiting"
     # ProbeActivity sends B from inside the agent package (signature permission holder)
     # when it observes A waiting; wait for the rejection to land.
     time.sleep(2.0)
@@ -146,4 +194,5 @@ if __name__ == "__main__":
     enable_app_engine(adb)
     one_default(adb, "run1")
     one_default(adb, "run2")
+    one_deny(adb)
     plan_running(adb)

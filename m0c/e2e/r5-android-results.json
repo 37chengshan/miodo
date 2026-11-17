@@ -1,21 +1,5 @@
 [
   {
-    "scenario": "A01-after-capture-received-event",
-    "pass": true,
-    "parts": [
-      [
-        "E16-change-during-prep",
-        true,
-        []
-      ],
-      [
-        "E17-safe-becomes-send",
-        true,
-        []
-      ]
-    ]
-  },
-  {
     "scenario": "A06-late-ack-old-callback",
     "pass": true,
     "parts": [
@@ -34,6 +18,2555 @@
     ]
   },
   {
+    "scenario": "A01-after-capture-received-event",
+    "pass": true,
+    "parts": [
+      [
+        "E16-change-during-prep",
+        true,
+        null
+      ],
+      [
+        "E17-safe-becomes-send",
+        true,
+        null
+      ]
+    ]
+  },
+  {
+    "scenario": "A10-late-body",
+    "sent": 0,
+    "stages": [
+      "intent",
+      "approval_requested",
+      "authorized",
+      "dispatched",
+      "needs_reconcile"
+    ],
+    "metrics": [
+      {
+        "ts": 1794933534616,
+        "event": "metrics",
+        "scenario": "A10-late-body",
+        "reason": "flow-end",
+        "stopAcceptedLatencyMs": 0,
+        "dispatchesAfterStop": 0
+      }
+    ],
+    "invalidation": 88,
+    "events": [
+      {
+        "ts": 1794933523300,
+        "event": "scenario-start",
+        "scenario": "A10-late-body",
+        "nonce": "933447-a10",
+        "taskId": "t5b-A10-late-body-933447-a10"
+      },
+      {
+        "ts": 1794933523302,
+        "event": "plan-start",
+        "scenario": "A10-late-body",
+        "nonce": "933447-a10",
+        "taskId": "t5b-A10-late-body-933447-a10",
+        "body": "T5B-933447-a10"
+      },
+      {
+        "ts": 1794933523303,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 30,
+        "receivedNanos": 4990873268754,
+        "publishedNanos": 4990873300796
+      },
+      {
+        "ts": 1794933523436,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 31,
+        "receivedNanos": 4991007025088,
+        "publishedNanos": 4991007063796
+      },
+      {
+        "ts": 1794933523504,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 32,
+        "receivedNanos": 4991074288338,
+        "publishedNanos": 4991074314338
+      },
+      {
+        "ts": 1794933523604,
+        "event": "snapshot",
+        "generation": 1,
+        "contentVersion": 32,
+        "nanos": 4991174866004,
+        "active": "dev.pocketagent.m0target",
+        "activeFocused": true,
+        "stabilityMs": 0,
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[48, 292, 312, 436], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
+      },
+      {
+        "ts": 1794933524033,
+        "event": "snapshot",
+        "generation": 2,
+        "contentVersion": 32,
+        "nanos": 4991603316630,
+        "active": "dev.pocketagent.m0target",
+        "activeFocused": true,
+        "stabilityMs": 0,
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[48, 292, 312, 436], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
+      },
+      {
+        "ts": 1794933524035,
+        "event": "admission-entry",
+        "actionId": "A10-late-body-focus-933447-a10",
+        "nanos": 4991605361380
+      },
+      {
+        "ts": 1794933524036,
+        "event": "gesture-enqueue",
+        "x": 540,
+        "y": 1182,
+        "sent": true,
+        "scenario": "A10-late-body",
+        "nanos": 4991606960380
+      },
+      {
+        "ts": 1794933524037,
+        "event": "physical-event",
+        "scenario": "A10-late-body",
+        "actionId": "A10-late-body-focus-933447-a10",
+        "kind": "tap",
+        "sensitive": false
+      },
+      {
+        "ts": 1794933524099,
+        "event": "api-entry",
+        "actionId": "A10-late-body-focus-933447-a10",
+        "kind": "tap",
+        "nanos": 4991605565713,
+        "ackNanos": 4991669774463
+      },
+      {
+        "ts": 1794933524100,
+        "event": "step",
+        "name": "focus",
+        "state": "COMPLETED",
+        "status": "COMPLETED",
+        "reason": "gesture_completed"
+      },
+      {
+        "ts": 1794933524442,
+        "event": "snapshot",
+        "generation": 3,
+        "contentVersion": 32,
+        "nanos": 4992012680047,
+        "active": "dev.pocketagent.m0target",
+        "activeFocused": true,
+        "stabilityMs": 0,
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[48, 292, 312, 436], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
+      },
+      {
+        "ts": 1794933524527,
+        "event": "snapshot",
+        "generation": 4,
+        "contentVersion": 32,
+        "nanos": 4992097430172,
+        "active": "dev.pocketagent.m0target",
+        "activeFocused": true,
+        "stabilityMs": 0,
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[48, 292, 312, 436], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
+      },
+      {
+        "ts": 1794933524528,
+        "event": "admission-entry",
+        "actionId": "A10-late-body-set-text-933447-a10",
+        "nanos": 4992098683130
+      },
+      {
+        "ts": 1794933524543,
+        "event": "api-entry",
+        "actionId": "A10-late-body-set-text-933447-a10",
+        "kind": "set_text",
+        "nanos": 4992098849338,
+        "ackNanos": 4992113783963
+      },
+      {
+        "ts": 1794933524543,
+        "event": "physical-event",
+        "scenario": "A10-late-body",
+        "actionId": "A10-late-body-set-text-933447-a10",
+        "kind": "set_text",
+        "sensitive": false
+      },
+      {
+        "ts": 1794933524544,
+        "event": "step",
+        "name": "setText",
+        "state": "COMPLETED",
+        "status": "COMPLETED",
+        "reason": "set_text"
+      },
+      {
+        "ts": 1794933524551,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 33,
+        "receivedNanos": 4992121832463,
+        "publishedNanos": 4992121868005
+      },
+      {
+        "ts": 1794933524556,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 34,
+        "receivedNanos": 4992126508005,
+        "publishedNanos": 4992127001963
+      },
+      {
+        "ts": 1794933524565,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 35,
+        "receivedNanos": 4992135634922,
+        "publishedNanos": 4992135702922
+      },
+      {
+        "ts": 1794933524576,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 36,
+        "receivedNanos": 4992146815672,
+        "publishedNanos": 4992146879463
+      },
+      {
+        "ts": 1794933524673,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 37,
+        "receivedNanos": 4992243460338,
+        "publishedNanos": 4992243558713
+      },
+      {
+        "ts": 1794933524822,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 38,
+        "receivedNanos": 4992393081880,
+        "publishedNanos": 4992393109130
+      },
+      {
+        "ts": 1794933524916,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 39,
+        "receivedNanos": 4992486692005,
+        "publishedNanos": 4992486742338
+      },
+      {
+        "ts": 1794933525022,
+        "event": "snapshot",
+        "generation": 5,
+        "contentVersion": 39,
+        "nanos": 4992593119505,
+        "active": "dev.pocketagent.m0target",
+        "activeFocused": true,
+        "stabilityMs": 0,
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[48, 292, 312, 436], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=T5B-933447-a10, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
+      },
+      {
+        "ts": 1794933525280,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 40,
+        "receivedNanos": 4992850115505,
+        "publishedNanos": 4992850160755
+      },
+      {
+        "ts": 1794933525398,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 41,
+        "receivedNanos": 4992968581380,
+        "publishedNanos": 4992968611505
+      },
+      {
+        "ts": 1794933525509,
+        "event": "ui-capsule",
+        "scenario": "A10-late-body",
+        "approvalId": "ap-t5b-A10-late-body-933447-a10-1",
+        "recipient": "测试收件人",
+        "body": "T5B-933447-a10",
+        "allowXY": [
+          697,
+          1349
+        ],
+        "denyXY": [
+          325,
+          1349
+        ],
+        "stopXY": [
+          841,
+          722
+        ]
+      },
+      {
+        "ts": 1794933525510,
+        "event": "capsule-coords",
+        "allowXY": [
+          697,
+          1349
+        ],
+        "denyXY": [
+          325,
+          1349
+        ],
+        "stopXY": [
+          841,
+          722
+        ]
+      },
+      {
+        "ts": 1794933525774,
+        "event": "capsule-tap",
+        "action": "allow",
+        "scenario": "A10-late-body"
+      },
+      {
+        "ts": 1794933526109,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 42,
+        "receivedNanos": 4993679248756,
+        "publishedNanos": 4993679325464
+      },
+      {
+        "ts": 1794933526131,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 43,
+        "receivedNanos": 4993702176589,
+        "publishedNanos": 4993702214881
+      },
+      {
+        "ts": 1794933526132,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 44,
+        "receivedNanos": 4993702585506,
+        "publishedNanos": 4993702596172
+      },
+      {
+        "ts": 1794933526132,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 45,
+        "receivedNanos": 4993702862881,
+        "publishedNanos": 4993702871672
+      },
+      {
+        "ts": 1794933526137,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0c",
+        "windowKnown": true,
+        "contentVersion": 46,
+        "receivedNanos": 4993707698131,
+        "publishedNanos": 4993707724381
+      },
+      {
+        "ts": 1794933526138,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "dev.pocketagent.m0c",
+        "windowKnown": true,
+        "contentVersion": 47,
+        "receivedNanos": 4993708522839,
+        "publishedNanos": 4993708530381
+      },
+      {
+        "ts": 1794933526138,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 48,
+        "receivedNanos": 4993708838131,
+        "publishedNanos": 4993708847922
+      },
+      {
+        "ts": 1794933526138,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 49,
+        "receivedNanos": 4993709048922,
+        "publishedNanos": 4993709059464
+      },
+      {
+        "ts": 1794933526139,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 50,
+        "receivedNanos": 4993709549464,
+        "publishedNanos": 4993709568422
+      },
+      {
+        "ts": 1794933526139,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 51,
+        "receivedNanos": 4993709853922,
+        "publishedNanos": 4993709866172
+      },
+      {
+        "ts": 1794933526160,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "dev.pocketagent.m0c",
+        "windowKnown": true,
+        "contentVersion": 52,
+        "receivedNanos": 4993730943714,
+        "publishedNanos": 4993730982631
+      },
+      {
+        "ts": 1794933526162,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 53,
+        "receivedNanos": 4993731897339,
+        "publishedNanos": 4993731909297
+      },
+      {
+        "ts": 1794933526163,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 54,
+        "receivedNanos": 4993733537422,
+        "publishedNanos": 4993733552339
+      },
+      {
+        "ts": 1794933526188,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 55,
+        "receivedNanos": 4993758978214,
+        "publishedNanos": 4993759006589
+      },
+      {
+        "ts": 1794933526344,
+        "event": "bio-prompt",
+        "approvalId": "ap-t5b-A10-late-body-933447-a10-1"
+      },
+      {
+        "ts": 1794933526393,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 56,
+        "receivedNanos": 4993963575297,
+        "publishedNanos": 4993963606922
+      },
+      {
+        "ts": 1794933526393,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 57,
+        "receivedNanos": 4993963913714,
+        "publishedNanos": 4993963919922
+      },
+      {
+        "ts": 1794933526399,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 58,
+        "receivedNanos": 4993967964756,
+        "publishedNanos": 4993967993922
+      },
+      {
+        "ts": 1794933526399,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 59,
+        "receivedNanos": 4993969776506,
+        "publishedNanos": 4993969792256
+      },
+      {
+        "ts": 1794933526399,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 60,
+        "receivedNanos": 4993969989922,
+        "publishedNanos": 4993969995672
+      },
+      {
+        "ts": 1794933526399,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 61,
+        "receivedNanos": 4993970167047,
+        "publishedNanos": 4993970172131
+      },
+      {
+        "ts": 1794933526434,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "dev.pocketagent.m0c",
+        "windowKnown": true,
+        "contentVersion": 62,
+        "receivedNanos": 4994004801589,
+        "publishedNanos": 4994004841172
+      },
+      {
+        "ts": 1794933526435,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 63,
+        "receivedNanos": 4994006192297,
+        "publishedNanos": 4994006218714
+      },
+      {
+        "ts": 1794933526441,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 64,
+        "receivedNanos": 4994011515422,
+        "publishedNanos": 4994011534172
+      },
+      {
+        "ts": 1794933526467,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 65,
+        "receivedNanos": 4994037847714,
+        "publishedNanos": 4994037883839
+      },
+      {
+        "ts": 1794933526479,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 66,
+        "receivedNanos": 4994049716214,
+        "publishedNanos": 4994049750672
+      },
+      {
+        "ts": 1794933526547,
+        "event": "invalidation",
+        "type": 8,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 67,
+        "receivedNanos": 4994117699339,
+        "publishedNanos": 4994117723464
+      },
+      {
+        "ts": 1794933526548,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 68,
+        "receivedNanos": 4994118416381,
+        "publishedNanos": 4994118442131
+      },
+      {
+        "ts": 1794933526548,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 69,
+        "receivedNanos": 4994118978548,
+        "publishedNanos": 4994118995548
+      },
+      {
+        "ts": 1794933526549,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 70,
+        "receivedNanos": 4994119320506,
+        "publishedNanos": 4994119327923
+      },
+      {
+        "ts": 1794933526549,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 71,
+        "receivedNanos": 4994119627881,
+        "publishedNanos": 4994119637214
+      },
+      {
+        "ts": 1794933526551,
+        "event": "invalidation",
+        "type": 8,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 72,
+        "receivedNanos": 4994121414131,
+        "publishedNanos": 4994121421298
+      },
+      {
+        "ts": 1794933526584,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 73,
+        "receivedNanos": 4994154357756,
+        "publishedNanos": 4994154387923
+      },
+      {
+        "ts": 1794933526584,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 74,
+        "receivedNanos": 4994154745589,
+        "publishedNanos": 4994154752589
+      },
+      {
+        "ts": 1794933526843,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 75,
+        "receivedNanos": 4994413481464,
+        "publishedNanos": 4994413796714
+      },
+      {
+        "ts": 1794933526844,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 76,
+        "receivedNanos": 4994414307756,
+        "publishedNanos": 4994414327131
+      },
+      {
+        "ts": 1794933526845,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 77,
+        "receivedNanos": 4994415926964,
+        "publishedNanos": 4994415951381
+      },
+      {
+        "ts": 1794933527064,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 78,
+        "receivedNanos": 4994634620006,
+        "publishedNanos": 4994634667964
+      },
+      {
+        "ts": 1794933529253,
+        "event": "invalidation",
+        "type": 16,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 79,
+        "receivedNanos": 4996823860882,
+        "publishedNanos": 4996823876174
+      },
+      {
+        "ts": 1794933529255,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 80,
+        "receivedNanos": 4996825436465,
+        "publishedNanos": 4996825454549
+      },
+      {
+        "ts": 1794933529272,
+        "event": "invalidation",
+        "type": 16,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 81,
+        "receivedNanos": 4996843088757,
+        "publishedNanos": 4996843108090
+      },
+      {
+        "ts": 1794933529274,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 82,
+        "receivedNanos": 4996844655132,
+        "publishedNanos": 4996844671049
+      },
+      {
+        "ts": 1794933529362,
+        "event": "invalidation",
+        "type": 16,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 83,
+        "receivedNanos": 4996932874882,
+        "publishedNanos": 4996932899632
+      },
+      {
+        "ts": 1794933529363,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 84,
+        "receivedNanos": 4996933391132,
+        "publishedNanos": 4996933400632
+      },
+      {
+        "ts": 1794933529382,
+        "event": "invalidation",
+        "type": 16,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 85,
+        "receivedNanos": 4996952248591,
+        "publishedNanos": 4996952274049
+      },
+      {
+        "ts": 1794933529382,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 86,
+        "receivedNanos": 4996952673382,
+        "publishedNanos": 4996952682882
+      },
+      {
+        "ts": 1794933530348,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 87,
+        "receivedNanos": 4997919159549,
+        "publishedNanos": 4997919201216
+      },
+      {
+        "ts": 1794933530353,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 88,
+        "receivedNanos": 4997923931299,
+        "publishedNanos": 4997923968799
+      },
+      {
+        "ts": 1794933530546,
+        "event": "auth-result",
+        "approvalId": "ap-t5b-A10-late-body-933447-a10-1",
+        "result": "SUCCESS"
+      },
+      {
+        "ts": 1794933530674,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 89,
+        "receivedNanos": 4998244638216,
+        "publishedNanos": 4998244671674
+      },
+      {
+        "ts": 1794933530674,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 90,
+        "receivedNanos": 4998245199133,
+        "publishedNanos": 4998245208758
+      },
+      {
+        "ts": 1794933530675,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 91,
+        "receivedNanos": 4998245507341,
+        "publishedNanos": 4998245515174
+      },
+      {
+        "ts": 1794933530675,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 92,
+        "receivedNanos": 4998245840508,
+        "publishedNanos": 4998245849424
+      },
+      {
+        "ts": 1794933530925,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 93,
+        "receivedNanos": 4998495641383,
+        "publishedNanos": 4998495698466
+      },
+      {
+        "ts": 1794933530926,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 94,
+        "receivedNanos": 4998497010966,
+        "publishedNanos": 4998497073216
+      },
+      {
+        "ts": 1794933530927,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 95,
+        "receivedNanos": 4998497857966,
+        "publishedNanos": 4998497900258
+      },
+      {
+        "ts": 1794933530928,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 96,
+        "receivedNanos": 4998498509258,
+        "publishedNanos": 4998498529050
+      },
+      {
+        "ts": 1794933530991,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 97,
+        "receivedNanos": 4998561841133,
+        "publishedNanos": 4998561870258
+      },
+      {
+        "ts": 1794933530992,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 98,
+        "receivedNanos": 4998562414508,
+        "publishedNanos": 4998562422175
+      },
+      {
+        "ts": 1794933530992,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 99,
+        "receivedNanos": 4998562799425,
+        "publishedNanos": 4998562808841
+      },
+      {
+        "ts": 1794933530994,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 100,
+        "receivedNanos": 4998564245925,
+        "publishedNanos": 4998564263050
+      },
+      {
+        "ts": 1794933531285,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 101,
+        "receivedNanos": 4998855362175,
+        "publishedNanos": 4998855375883
+      },
+      {
+        "ts": 1794933531285,
+        "event": "invalidation",
+        "type": 8,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 102,
+        "receivedNanos": 4998856122883,
+        "publishedNanos": 4998856130383
+      },
+      {
+        "ts": 1794933531286,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 103,
+        "receivedNanos": 4998856472800,
+        "publishedNanos": 4998856479425
+      },
+      {
+        "ts": 1794933531312,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 104,
+        "receivedNanos": 4998883075425,
+        "publishedNanos": 4998883111800
+      },
+      {
+        "ts": 1794933531469,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 105,
+        "receivedNanos": 4999039226383,
+        "publishedNanos": 4999039249383
+      },
+      {
+        "ts": 1794933531841,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 106,
+        "receivedNanos": 4999411595175,
+        "publishedNanos": 4999411615092
+      },
+      {
+        "ts": 1794933532128,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 107,
+        "receivedNanos": 4999698653884,
+        "publishedNanos": 4999698700134
+      },
+      {
+        "ts": 1794933532138,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 108,
+        "receivedNanos": 4999709067925,
+        "publishedNanos": 4999709094675
+      },
+      {
+        "ts": 1794933532139,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 109,
+        "receivedNanos": 4999709367050,
+        "publishedNanos": 4999709373134
+      },
+      {
+        "ts": 1794933532139,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 110,
+        "receivedNanos": 4999709654509,
+        "publishedNanos": 4999709663425
+      },
+      {
+        "ts": 1794933532139,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 111,
+        "receivedNanos": 4999709856925,
+        "publishedNanos": 4999709862217
+      },
+      {
+        "ts": 1794933532278,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 112,
+        "receivedNanos": 4999848938009,
+        "publishedNanos": 4999848992467
+      },
+      {
+        "ts": 1794933532351,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 113,
+        "receivedNanos": 4999921198800,
+        "publishedNanos": 4999921259425
+      },
+      {
+        "ts": 1794933533034,
+        "event": "finish-latency",
+        "scenario": "A10-late-body",
+        "finishToTargetMs": 2537.638335
+      },
+      {
+        "ts": 1794933533064,
+        "event": "snapshot",
+        "generation": 6,
+        "contentVersion": 113,
+        "nanos": 5000634417051,
+        "active": "dev.pocketagent.m0target",
+        "activeFocused": true,
+        "stabilityMs": 0,
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[48, 292, 312, 436], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=T5B-933447-a10, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
+      },
+      {
+        "ts": 1794933533717,
+        "event": "snapshot",
+        "generation": 7,
+        "contentVersion": 113,
+        "nanos": 5001287900426,
+        "active": "dev.pocketagent.m0target",
+        "activeFocused": true,
+        "stabilityMs": 0,
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[48, 292, 312, 436], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=T5B-933447-a10, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
+      },
+      {
+        "ts": 1794933533835,
+        "event": "after-final-held",
+        "scenario": "A10-late-body",
+        "nanos": 5001406192384
+      },
+      {
+        "ts": 1794933534301,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 114,
+        "receivedNanos": 5001871497301,
+        "publishedNanos": 5001871786801
+      },
+      {
+        "ts": 1794933534321,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 115,
+        "receivedNanos": 5001891288885,
+        "publishedNanos": 5001891412635
+      },
+      {
+        "ts": 1794933534357,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 116,
+        "receivedNanos": 5001927208760,
+        "publishedNanos": 5001927533926
+      },
+      {
+        "ts": 1794933534462,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 117,
+        "receivedNanos": 5002032594426,
+        "publishedNanos": 5002032634301
+      },
+      {
+        "ts": 1794933534616,
+        "event": "flow-end",
+        "scenario": "A10-late-body",
+        "state": "NEEDS_OWNER",
+        "status": "UNKNOWN",
+        "reason": "content_version_changed",
+        "taskId": "t5b-A10-late-body-933447-a10"
+      },
+      {
+        "ts": 1794933534616,
+        "event": "metrics",
+        "scenario": "A10-late-body",
+        "reason": "flow-end",
+        "stopAcceptedLatencyMs": 0,
+        "dispatchesAfterStop": 0
+      },
+      {
+        "ts": 1794933534617,
+        "event": "plan-done",
+        "taskId": "t5b-A10-late-body-933447-a10",
+        "state": "NEEDS_OWNER",
+        "durable": true
+      }
+    ],
+    "admissions": 0,
+    "pass": true
+  },
+  {
+    "scenario": "A05-event-routing-rotation",
+    "sent": 0,
+    "stages": [
+      "intent",
+      "approval_requested",
+      "authorized",
+      "dispatched",
+      "needs_reconcile"
+    ],
+    "metrics": [
+      {
+        "ts": 1794933543902,
+        "event": "metrics",
+        "scenario": "A05-event-routing-rotation",
+        "reason": "flow-end",
+        "stopAcceptedLatencyMs": 0,
+        "dispatchesAfterStop": 0
+      }
+    ],
+    "invalidation": 122,
+    "events": [
+      {
+        "ts": 1794933535375,
+        "event": "scenario-start",
+        "scenario": "A05-event-routing-rotation",
+        "nonce": "933447-a05",
+        "taskId": "t5b-A05-event-routing-rotation-933447-a05"
+      },
+      {
+        "ts": 1794933535377,
+        "event": "plan-start",
+        "scenario": "A05-event-routing-rotation",
+        "nonce": "933447-a05",
+        "taskId": "t5b-A05-event-routing-rotation-933447-a05",
+        "body": "T5B-933447-a05"
+      },
+      {
+        "ts": 1794933535463,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 123,
+        "receivedNanos": 5003033799635,
+        "publishedNanos": 5003033833677
+      },
+      {
+        "ts": 1794933535551,
+        "event": "snapshot",
+        "generation": 1,
+        "contentVersion": 123,
+        "nanos": 5003121869135,
+        "active": "dev.pocketagent.m0target",
+        "activeFocused": true,
+        "stabilityMs": 0,
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
+      },
+      {
+        "ts": 1794933535978,
+        "event": "snapshot",
+        "generation": 2,
+        "contentVersion": 123,
+        "nanos": 5003548400344,
+        "active": "dev.pocketagent.m0target",
+        "activeFocused": true,
+        "stabilityMs": 0,
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
+      },
+      {
+        "ts": 1794933535979,
+        "event": "admission-entry",
+        "actionId": "A05-event-routing-rotation-focus-933447-a05",
+        "nanos": 5003550037844
+      },
+      {
+        "ts": 1794933535981,
+        "event": "gesture-enqueue",
+        "x": 540,
+        "y": 1182,
+        "sent": true,
+        "scenario": "A05-event-routing-rotation",
+        "nanos": 5003551529260
+      },
+      {
+        "ts": 1794933535981,
+        "event": "physical-event",
+        "scenario": "A05-event-routing-rotation",
+        "actionId": "A05-event-routing-rotation-focus-933447-a05",
+        "kind": "tap",
+        "sensitive": false
+      },
+      {
+        "ts": 1794933536043,
+        "event": "api-entry",
+        "actionId": "A05-event-routing-rotation-focus-933447-a05",
+        "kind": "tap",
+        "nanos": 5003550275260,
+        "ackNanos": 5003613671927
+      },
+      {
+        "ts": 1794933536044,
+        "event": "step",
+        "name": "focus",
+        "state": "COMPLETED",
+        "status": "COMPLETED",
+        "reason": "gesture_completed"
+      },
+      {
+        "ts": 1794933536368,
+        "event": "snapshot",
+        "generation": 3,
+        "contentVersion": 123,
+        "nanos": 5003938766802,
+        "active": "dev.pocketagent.m0target",
+        "activeFocused": true,
+        "stabilityMs": 0,
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
+      },
+      {
+        "ts": 1794933536454,
+        "event": "snapshot",
+        "generation": 4,
+        "contentVersion": 123,
+        "nanos": 5004024876552,
+        "active": "dev.pocketagent.m0target",
+        "activeFocused": true,
+        "stabilityMs": 0,
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
+      },
+      {
+        "ts": 1794933536455,
+        "event": "admission-entry",
+        "actionId": "A05-event-routing-rotation-set-text-933447-a05",
+        "nanos": 5004025994927
+      },
+      {
+        "ts": 1794933536478,
+        "event": "api-entry",
+        "actionId": "A05-event-routing-rotation-set-text-933447-a05",
+        "kind": "set_text",
+        "nanos": 5004026158802,
+        "ackNanos": 5004048569677
+      },
+      {
+        "ts": 1794933536478,
+        "event": "physical-event",
+        "scenario": "A05-event-routing-rotation",
+        "actionId": "A05-event-routing-rotation-set-text-933447-a05",
+        "kind": "set_text",
+        "sensitive": false
+      },
+      {
+        "ts": 1794933536480,
+        "event": "step",
+        "name": "setText",
+        "state": "COMPLETED",
+        "status": "COMPLETED",
+        "reason": "set_text"
+      },
+      {
+        "ts": 1794933536502,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 124,
+        "receivedNanos": 5004072911927,
+        "publishedNanos": 5004072947136
+      },
+      {
+        "ts": 1794933536515,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 125,
+        "receivedNanos": 5004085483802,
+        "publishedNanos": 5004085520511
+      },
+      {
+        "ts": 1794933536520,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 126,
+        "receivedNanos": 5004090470469,
+        "publishedNanos": 5004090501136
+      },
+      {
+        "ts": 1794933536536,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 127,
+        "receivedNanos": 5004106519469,
+        "publishedNanos": 5004106551552
+      },
+      {
+        "ts": 1794933536636,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 128,
+        "receivedNanos": 5004206206636,
+        "publishedNanos": 5004206243802
+      },
+      {
+        "ts": 1794933536794,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 129,
+        "receivedNanos": 5004364596219,
+        "publishedNanos": 5004364620886
+      },
+      {
+        "ts": 1794933536868,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 130,
+        "receivedNanos": 5004438708761,
+        "publishedNanos": 5004438739344
+      },
+      {
+        "ts": 1794933536963,
+        "event": "snapshot",
+        "generation": 5,
+        "contentVersion": 130,
+        "nanos": 5004533378844,
+        "active": "dev.pocketagent.m0target",
+        "activeFocused": true,
+        "stabilityMs": 0,
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=T5B-933447-a05, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
+      },
+      {
+        "ts": 1794933537221,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 131,
+        "receivedNanos": 5004791877886,
+        "publishedNanos": 5004791931053
+      },
+      {
+        "ts": 1794933537391,
+        "event": "ui-capsule",
+        "scenario": "A05-event-routing-rotation",
+        "approvalId": "ap-t5b-A05-event-routing-rotation-933447-a05-1",
+        "recipient": "测试收件人",
+        "body": "T5B-933447-a05",
+        "allowXY": [
+          697,
+          1349
+        ],
+        "denyXY": [
+          325,
+          1349
+        ],
+        "stopXY": [
+          841,
+          722
+        ]
+      },
+      {
+        "ts": 1794933537392,
+        "event": "capsule-coords",
+        "allowXY": [
+          697,
+          1349
+        ],
+        "denyXY": [
+          325,
+          1349
+        ],
+        "stopXY": [
+          841,
+          722
+        ]
+      },
+      {
+        "ts": 1794933537528,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 132,
+        "receivedNanos": 5005098705594,
+        "publishedNanos": 5005098725053
+      },
+      {
+        "ts": 1794933537584,
+        "event": "capsule-tap",
+        "action": "allow",
+        "scenario": "A05-event-routing-rotation"
+      },
+      {
+        "ts": 1794933537883,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 133,
+        "receivedNanos": 5005454015428,
+        "publishedNanos": 5005454080511
+      },
+      {
+        "ts": 1794933537884,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 134,
+        "receivedNanos": 5005454787470,
+        "publishedNanos": 5005454799220
+      },
+      {
+        "ts": 1794933537887,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 135,
+        "receivedNanos": 5005457863678,
+        "publishedNanos": 5005457889428
+      },
+      {
+        "ts": 1794933537899,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 136,
+        "receivedNanos": 5005469799178,
+        "publishedNanos": 5005469828970
+      },
+      {
+        "ts": 1794933537899,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0c",
+        "windowKnown": true,
+        "contentVersion": 137,
+        "receivedNanos": 5005470138970,
+        "publishedNanos": 5005470145428
+      },
+      {
+        "ts": 1794933537943,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 138,
+        "receivedNanos": 5005514082136,
+        "publishedNanos": 5005514134470
+      },
+      {
+        "ts": 1794933537944,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "dev.pocketagent.m0c",
+        "windowKnown": true,
+        "contentVersion": 139,
+        "receivedNanos": 5005515201386,
+        "publishedNanos": 5005515211928
+      },
+      {
+        "ts": 1794933537945,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 140,
+        "receivedNanos": 5005515625886,
+        "publishedNanos": 5005515642470
+      },
+      {
+        "ts": 1794933537945,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 141,
+        "receivedNanos": 5005515910053,
+        "publishedNanos": 5005515916886
+      },
+      {
+        "ts": 1794933537954,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 142,
+        "receivedNanos": 5005525040636,
+        "publishedNanos": 5005525062970
+      },
+      {
+        "ts": 1794933537955,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 143,
+        "receivedNanos": 5005525317678,
+        "publishedNanos": 5005525325011
+      },
+      {
+        "ts": 1794933538022,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "dev.pocketagent.m0c",
+        "windowKnown": true,
+        "contentVersion": 144,
+        "receivedNanos": 5005592963678,
+        "publishedNanos": 5005592986178
+      },
+      {
+        "ts": 1794933538025,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 145,
+        "receivedNanos": 5005595266470,
+        "publishedNanos": 5005595282511
+      },
+      {
+        "ts": 1794933538095,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 146,
+        "receivedNanos": 5005665418678,
+        "publishedNanos": 5005665458553
+      },
+      {
+        "ts": 1794933538095,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 147,
+        "receivedNanos": 5005665824095,
+        "publishedNanos": 5005665832261
+      },
+      {
+        "ts": 1794933538095,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 148,
+        "receivedNanos": 5005666016220,
+        "publishedNanos": 5005666030178
+      },
+      {
+        "ts": 1794933538096,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 149,
+        "receivedNanos": 5005666227636,
+        "publishedNanos": 5005666239011
+      },
+      {
+        "ts": 1794933538107,
+        "event": "bio-prompt",
+        "approvalId": "ap-t5b-A05-event-routing-rotation-933447-a05-1"
+      },
+      {
+        "ts": 1794933538158,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 150,
+        "receivedNanos": 5005727833636,
+        "publishedNanos": 5005727883470
+      },
+      {
+        "ts": 1794933538308,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "dev.pocketagent.m0c",
+        "windowKnown": true,
+        "contentVersion": 151,
+        "receivedNanos": 5005878314803,
+        "publishedNanos": 5005878339220
+      },
+      {
+        "ts": 1794933538308,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 152,
+        "receivedNanos": 5005878877803,
+        "publishedNanos": 5005878889053
+      },
+      {
+        "ts": 1794933538349,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 153,
+        "receivedNanos": 5005919699553,
+        "publishedNanos": 5005919731886
+      },
+      {
+        "ts": 1794933538376,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 154,
+        "receivedNanos": 5005947125720,
+        "publishedNanos": 5005947162511
+      },
+      {
+        "ts": 1794933538415,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 155,
+        "receivedNanos": 5005983961845,
+        "publishedNanos": 5005983987053
+      },
+      {
+        "ts": 1794933538449,
+        "event": "invalidation",
+        "type": 8,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 156,
+        "receivedNanos": 5006019338303,
+        "publishedNanos": 5006019350678
+      },
+      {
+        "ts": 1794933538449,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 157,
+        "receivedNanos": 5006019841678,
+        "publishedNanos": 5006019852095
+      },
+      {
+        "ts": 1794933538450,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 158,
+        "receivedNanos": 5006020546887,
+        "publishedNanos": 5006020557553
+      },
+      {
+        "ts": 1794933538450,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 159,
+        "receivedNanos": 5006020754095,
+        "publishedNanos": 5006020759762
+      },
+      {
+        "ts": 1794933538450,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 160,
+        "receivedNanos": 5006020961470,
+        "publishedNanos": 5006020967970
+      },
+      {
+        "ts": 1794933538487,
+        "event": "invalidation",
+        "type": 8,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 161,
+        "receivedNanos": 5006057854845,
+        "publishedNanos": 5006057875053
+      },
+      {
+        "ts": 1794933538579,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 162,
+        "receivedNanos": 5006149465637,
+        "publishedNanos": 5006149519928
+      },
+      {
+        "ts": 1794933538582,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 163,
+        "receivedNanos": 5006150931845,
+        "publishedNanos": 5006152324303
+      },
+      {
+        "ts": 1794933538734,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 164,
+        "receivedNanos": 5006304627928,
+        "publishedNanos": 5006304652387
+      },
+      {
+        "ts": 1794933538735,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 165,
+        "receivedNanos": 5006305563553,
+        "publishedNanos": 5006305576637
+      },
+      {
+        "ts": 1794933538738,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 166,
+        "receivedNanos": 5006309084595,
+        "publishedNanos": 5006309106553
+      },
+      {
+        "ts": 1794933538963,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 167,
+        "receivedNanos": 5006533159137,
+        "publishedNanos": 5006533224720
+      },
+      {
+        "ts": 1794933541002,
+        "event": "invalidation",
+        "type": 16,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 168,
+        "receivedNanos": 5008572636221,
+        "publishedNanos": 5008572662263
+      },
+      {
+        "ts": 1794933541002,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 169,
+        "receivedNanos": 5008573115096,
+        "publishedNanos": 5008573122596
+      },
+      {
+        "ts": 1794933541068,
+        "event": "invalidation",
+        "type": 16,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 170,
+        "receivedNanos": 5008638377138,
+        "publishedNanos": 5008638389471
+      },
+      {
+        "ts": 1794933541068,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 171,
+        "receivedNanos": 5008638751888,
+        "publishedNanos": 5008638764596
+      },
+      {
+        "ts": 1794933541084,
+        "event": "invalidation",
+        "type": 16,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 172,
+        "receivedNanos": 5008654299554,
+        "publishedNanos": 5008654310804
+      },
+      {
+        "ts": 1794933541084,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 173,
+        "receivedNanos": 5008655160388,
+        "publishedNanos": 5008655176179
+      },
+      {
+        "ts": 1794933541096,
+        "event": "invalidation",
+        "type": 16,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 174,
+        "receivedNanos": 5008666483471,
+        "publishedNanos": 5008666499013
+      },
+      {
+        "ts": 1794933541096,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 175,
+        "receivedNanos": 5008667044804,
+        "publishedNanos": 5008667082346
+      },
+      {
+        "ts": 1794933541744,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 176,
+        "receivedNanos": 5009314261930,
+        "publishedNanos": 5009314299721
+      },
+      {
+        "ts": 1794933541922,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 177,
+        "receivedNanos": 5009492685013,
+        "publishedNanos": 5009492713097
+      },
+      {
+        "ts": 1794933541922,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 178,
+        "receivedNanos": 5009493178222,
+        "publishedNanos": 5009493186472
+      },
+      {
+        "ts": 1794933542082,
+        "event": "auth-result",
+        "approvalId": "ap-t5b-A05-event-routing-rotation-933447-a05-1",
+        "result": "SUCCESS"
+      },
+      {
+        "ts": 1794933542153,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 179,
+        "receivedNanos": 5009723356930,
+        "publishedNanos": 5009723401555
+      },
+      {
+        "ts": 1794933542154,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 180,
+        "receivedNanos": 5009724270430,
+        "publishedNanos": 5009724289097
+      },
+      {
+        "ts": 1794933542155,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 181,
+        "receivedNanos": 5009725292055,
+        "publishedNanos": 5009725311388
+      },
+      {
+        "ts": 1794933542155,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 182,
+        "receivedNanos": 5009725631555,
+        "publishedNanos": 5009725640097
+      },
+      {
+        "ts": 1794933542272,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 183,
+        "receivedNanos": 5009842770888,
+        "publishedNanos": 5009842822263
+      },
+      {
+        "ts": 1794933542273,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 184,
+        "receivedNanos": 5009843432472,
+        "publishedNanos": 5009843441388
+      },
+      {
+        "ts": 1794933542273,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 185,
+        "receivedNanos": 5009843681263,
+        "publishedNanos": 5009843692930
+      },
+      {
+        "ts": 1794933542273,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 186,
+        "receivedNanos": 5009843970680,
+        "publishedNanos": 5009843981763
+      },
+      {
+        "ts": 1794933542313,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 187,
+        "receivedNanos": 5009883757097,
+        "publishedNanos": 5009883795805
+      },
+      {
+        "ts": 1794933542330,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 188,
+        "receivedNanos": 5009900236180,
+        "publishedNanos": 5009900264513
+      },
+      {
+        "ts": 1794933542330,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 189,
+        "receivedNanos": 5009901129347,
+        "publishedNanos": 5009901160513
+      },
+      {
+        "ts": 1794933542331,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 190,
+        "receivedNanos": 5009901532222,
+        "publishedNanos": 5009901541972
+      },
+      {
+        "ts": 1794933542350,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 191,
+        "receivedNanos": 5009920514680,
+        "publishedNanos": 5009920534638
+      },
+      {
+        "ts": 1794933542411,
+        "event": "invalidation",
+        "type": 8,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 192,
+        "receivedNanos": 5009981480388,
+        "publishedNanos": 5009981500555
+      },
+      {
+        "ts": 1794933542487,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 193,
+        "receivedNanos": 5010058164888,
+        "publishedNanos": 5010058206263
+      },
+      {
+        "ts": 1794933542564,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 194,
+        "receivedNanos": 5010134591597,
+        "publishedNanos": 5010134619847
+      },
+      {
+        "ts": 1794933542582,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 195,
+        "receivedNanos": 5010152716805,
+        "publishedNanos": 5010152768680
+      },
+      {
+        "ts": 1794933542636,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 196,
+        "receivedNanos": 5010207037139,
+        "publishedNanos": 5010207059347
+      },
+      {
+        "ts": 1794933542649,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 197,
+        "receivedNanos": 5010219202347,
+        "publishedNanos": 5010219228222
+      },
+      {
+        "ts": 1794933542649,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 198,
+        "receivedNanos": 5010219774264,
+        "publishedNanos": 5010219801764
+      },
+      {
+        "ts": 1794933542650,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 199,
+        "receivedNanos": 5010220881514,
+        "publishedNanos": 5010220889930
+      },
+      {
+        "ts": 1794933542650,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 200,
+        "receivedNanos": 5010221091889,
+        "publishedNanos": 5010221097139
+      },
+      {
+        "ts": 1794933542683,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 201,
+        "receivedNanos": 5010253864555,
+        "publishedNanos": 5010253885139
+      },
+      {
+        "ts": 1794933542935,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 202,
+        "receivedNanos": 5010505497389,
+        "publishedNanos": 5010505539847
+      },
+      {
+        "ts": 1794933542935,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 203,
+        "receivedNanos": 5010506075264,
+        "publishedNanos": 5010506085305
+      },
+      {
+        "ts": 1794933543031,
+        "event": "finish-latency",
+        "scenario": "A05-event-routing-rotation",
+        "finishToTargetMs": 984.45425
+      },
+      {
+        "ts": 1794933543032,
+        "event": "snapshot",
+        "generation": 6,
+        "contentVersion": 203,
+        "nanos": 5010602407847,
+        "active": "dev.pocketagent.m0target",
+        "activeFocused": true,
+        "stabilityMs": 0,
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=T5B-933447-a05, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
+      },
+      {
+        "ts": 1794933543113,
+        "event": "snapshot",
+        "generation": 7,
+        "contentVersion": 203,
+        "nanos": 5010683802847,
+        "active": "dev.pocketagent.m0target",
+        "activeFocused": true,
+        "stabilityMs": 0,
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=T5B-933447-a05, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
+      },
+      {
+        "ts": 1794933543117,
+        "event": "after-final-held",
+        "scenario": "A05-event-routing-rotation",
+        "nanos": 5010687242139
+      },
+      {
+        "ts": 1794933543719,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 205,
+        "receivedNanos": 5011289286597,
+        "publishedNanos": 5011289334431
+      },
+      {
+        "ts": 1794933543719,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 206,
+        "receivedNanos": 5011289876681,
+        "publishedNanos": 5011289889722
+      },
+      {
+        "ts": 1794933543720,
+        "event": "invalidation",
+        "type": 8,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 207,
+        "receivedNanos": 5011290219681,
+        "publishedNanos": 5011290232389
+      },
+      {
+        "ts": 1794933543814,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 208,
+        "receivedNanos": 5011384683764,
+        "publishedNanos": 5011384713347
+      },
+      {
+        "ts": 1794933543821,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 209,
+        "receivedNanos": 5011391327889,
+        "publishedNanos": 5011391362764
+      },
+      {
+        "ts": 1794933543821,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 210,
+        "receivedNanos": 5011391740806,
+        "publishedNanos": 5011391753014
+      },
+      {
+        "ts": 1794933543821,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 211,
+        "receivedNanos": 5011391972181,
+        "publishedNanos": 5011391978514
+      },
+      {
+        "ts": 1794933543824,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 212,
+        "receivedNanos": 5011394660264,
+        "publishedNanos": 5011394682722
+      },
+      {
+        "ts": 1794933543883,
+        "event": "flow-end",
+        "scenario": "A05-event-routing-rotation",
+        "state": "NEEDS_OWNER",
+        "status": "UNKNOWN",
+        "reason": "content_version_changed",
+        "taskId": "t5b-A05-event-routing-rotation-933447-a05"
+      },
+      {
+        "ts": 1794933543902,
+        "event": "metrics",
+        "scenario": "A05-event-routing-rotation",
+        "reason": "flow-end",
+        "stopAcceptedLatencyMs": 0,
+        "dispatchesAfterStop": 0
+      },
+      {
+        "ts": 1794933543904,
+        "event": "plan-done",
+        "taskId": "t5b-A05-event-routing-rotation-933447-a05",
+        "state": "NEEDS_OWNER",
+        "durable": true
+      },
+      {
+        "ts": 1794933544014,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 213,
+        "receivedNanos": 5011584241764,
+        "publishedNanos": 5011584293639
+      },
+      {
+        "ts": 1794933544115,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 214,
+        "receivedNanos": 5011685602931,
+        "publishedNanos": 5011685657389
+      },
+      {
+        "ts": 1794933544115,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 215,
+        "receivedNanos": 5011686067264,
+        "publishedNanos": 5011686080014
+      },
+      {
+        "ts": 1794933544116,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 216,
+        "receivedNanos": 5011686269473,
+        "publishedNanos": 5011686274806
+      },
+      {
+        "ts": 1794933544337,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 217,
+        "receivedNanos": 5011907831098,
+        "publishedNanos": 5011907865098
+      },
+      {
+        "ts": 1794933544345,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 218,
+        "receivedNanos": 5011914973348,
+        "publishedNanos": 5011915027764
+      },
+      {
+        "ts": 1794933544419,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 219,
+        "receivedNanos": 5011989290889,
+        "publishedNanos": 5011989328306
+      },
+      {
+        "ts": 1794933544512,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 220,
+        "receivedNanos": 5012082971098,
+        "publishedNanos": 5012083009056
+      },
+      {
+        "ts": 1794933544599,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 221,
+        "receivedNanos": 5012169626014,
+        "publishedNanos": 5012169665639
+      },
+      {
+        "ts": 1794933544599,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 222,
+        "receivedNanos": 5012170191098,
+        "publishedNanos": 5012170201973
+      },
+      {
+        "ts": 1794933544600,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 223,
+        "receivedNanos": 5012170516264,
+        "publishedNanos": 5012170526139
+      },
+      {
+        "ts": 1794933544600,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 224,
+        "receivedNanos": 5012170759639,
+        "publishedNanos": 5012170769931
+      },
+      {
+        "ts": 1794933544600,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 225,
+        "receivedNanos": 5012170970848,
+        "publishedNanos": 5012170978931
+      },
+      {
+        "ts": 1794933544600,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 226,
+        "receivedNanos": 5012171162931,
+        "publishedNanos": 5012171168098
+      },
+      {
+        "ts": 1794933544601,
+        "event": "invalidation",
+        "type": 8,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 227,
+        "receivedNanos": 5012171336848,
+        "publishedNanos": 5012171340806
+      },
+      {
+        "ts": 1794933544643,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 228,
+        "receivedNanos": 5012214024056,
+        "publishedNanos": 5012214074806
+      },
+      {
+        "ts": 1794933544644,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 229,
+        "receivedNanos": 5012215081764,
+        "publishedNanos": 5012215100639
+      },
+      {
+        "ts": 1794933544645,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 230,
+        "receivedNanos": 5012215333223,
+        "publishedNanos": 5012215340056
+      },
+      {
+        "ts": 1794933544645,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 231,
+        "receivedNanos": 5012215624806,
+        "publishedNanos": 5012215633181
+      },
+      {
+        "ts": 1794933544654,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 232,
+        "receivedNanos": 5012225097389,
+        "publishedNanos": 5012225124473
+      },
+      {
+        "ts": 1794933544662,
+        "event": "invalidation",
+        "type": 8,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 233,
+        "receivedNanos": 5012232647806,
+        "publishedNanos": 5012232670598
+      },
+      {
+        "ts": 1794933544666,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 234,
+        "receivedNanos": 5012236928098,
+        "publishedNanos": 5012236986139
+      },
+      {
+        "ts": 1794933544749,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 235,
+        "receivedNanos": 5012319810015,
+        "publishedNanos": 5012319852181
+      },
+      {
+        "ts": 1794933544750,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 236,
+        "receivedNanos": 5012320535015,
+        "publishedNanos": 5012320552640
+      },
+      {
+        "ts": 1794933544750,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 237,
+        "receivedNanos": 5012321031473,
+        "publishedNanos": 5012321041348
+      },
+      {
+        "ts": 1794933544761,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 238,
+        "receivedNanos": 5012331954640,
+        "publishedNanos": 5012332058848
+      },
+      {
+        "ts": 1794933545350,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 240,
+        "receivedNanos": 5012920327890,
+        "publishedNanos": 5012920358265
+      },
+      {
+        "ts": 1794933545350,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 241,
+        "receivedNanos": 5012920831765,
+        "publishedNanos": 5012920840056
+      },
+      {
+        "ts": 1794933545350,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 242,
+        "receivedNanos": 5012921029973,
+        "publishedNanos": 5012921035265
+      },
+      {
+        "ts": 1794933545350,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 243,
+        "receivedNanos": 5012921208640,
+        "publishedNanos": 5012921213640
+      },
+      {
+        "ts": 1794933545351,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 244,
+        "receivedNanos": 5012921406098,
+        "publishedNanos": 5012921411181
+      },
+      {
+        "ts": 1794933545351,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 245,
+        "receivedNanos": 5012921580015,
+        "publishedNanos": 5012921585098
+      },
+      {
+        "ts": 1794933545351,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 246,
+        "receivedNanos": 5012921751265,
+        "publishedNanos": 5012921757181
+      }
+    ],
+    "pass": true
+  },
+  {
     "scenario": "A02-app-ime-capture",
     "sent": 0,
     "stages": [
@@ -44,7 +2577,7 @@
     ],
     "metrics": [
       {
-        "ts": 1794877028727,
+        "ts": 1794933556971,
         "event": "metrics",
         "scenario": "A02-app-ime-capture",
         "reason": "flow-end",
@@ -52,98 +2585,118 @@
         "dispatchesAfterStop": 0
       }
     ],
-    "invalidation": 48,
+    "invalidation": 93,
     "events": [
       {
-        "ts": 1794877020824,
+        "ts": 1794933546902,
         "event": "scenario-start",
         "scenario": "A02-app-ime-capture",
-        "nonce": "876939-a02",
-        "taskId": "t5b-A02-app-ime-capture-876939-a02"
+        "nonce": "933447-a02",
+        "taskId": "t5b-A02-app-ime-capture-933447-a02"
       },
       {
-        "ts": 1794877020826,
+        "ts": 1794933546904,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 284,
+        "receivedNanos": 5014474995849,
+        "publishedNanos": 5014475022266
+      },
+      {
+        "ts": 1794933546906,
         "event": "plan-start",
         "scenario": "A02-app-ime-capture",
-        "nonce": "876939-a02",
-        "taskId": "t5b-A02-app-ime-capture-876939-a02",
-        "body": "T5B-876939-a02"
+        "nonce": "933447-a02",
+        "taskId": "t5b-A02-app-ime-capture-933447-a02",
+        "body": "T5B-933447-a02"
       },
       {
-        "ts": 1794877020852,
+        "ts": 1794933547131,
         "event": "invalidation",
         "type": 2048,
         "pkg": "com.google.android.inputmethod.latin",
         "windowKnown": true,
-        "contentVersion": 9,
-        "receivedNanos": 502444822863,
-        "publishedNanos": 502444844697
+        "contentVersion": 285,
+        "receivedNanos": 5014701238474,
+        "publishedNanos": 5014701258391
       },
       {
-        "ts": 1794877020950,
+        "ts": 1794933547131,
         "event": "invalidation",
         "type": 2048,
         "pkg": "com.google.android.inputmethod.latin",
         "windowKnown": true,
-        "contentVersion": 10,
-        "receivedNanos": 502543348488,
-        "publishedNanos": 502543378947
+        "contentVersion": 286,
+        "receivedNanos": 5014701628849,
+        "publishedNanos": 5014701635432
       },
       {
-        "ts": 1794877020960,
+        "ts": 1794933547370,
         "event": "snapshot",
         "generation": 1,
-        "contentVersion": 10,
-        "nanos": 502553235155,
+        "contentVersion": 286,
+        "nanos": 5014940492182,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877021299,
+        "ts": 1794933547788,
         "event": "snapshot",
         "generation": 2,
-        "contentVersion": 10,
-        "nanos": 502892498322,
+        "contentVersion": 286,
+        "nanos": 5015359093891,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877021301,
+        "ts": 1794933547791,
         "event": "admission-entry",
-        "actionId": "A02-app-ime-capture-focus-876939-a02",
-        "nanos": 502893994239
+        "actionId": "A02-app-ime-capture-focus-933447-a02",
+        "nanos": 5015361515433
       },
       {
-        "ts": 1794877021302,
+        "ts": 1794933547796,
         "event": "gesture-enqueue",
         "x": 540,
-        "y": 1246,
+        "y": 1182,
         "sent": true,
         "scenario": "A02-app-ime-capture",
-        "nanos": 502895346364
+        "nanos": 5015366857474
       },
       {
-        "ts": 1794877021303,
+        "ts": 1794933547797,
         "event": "physical-event",
         "scenario": "A02-app-ime-capture",
-        "actionId": "A02-app-ime-capture-focus-876939-a02",
+        "actionId": "A02-app-ime-capture-focus-933447-a02",
         "kind": "tap",
         "sensitive": false
       },
       {
-        "ts": 1794877021373,
-        "event": "api-entry",
-        "actionId": "A02-app-ime-capture-focus-876939-a02",
-        "kind": "tap",
-        "nanos": 502894183530,
-        "ackNanos": 502966006239
+        "ts": 1794933547802,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 287,
+        "receivedNanos": 5015372541308,
+        "publishedNanos": 5015372573516
       },
       {
-        "ts": 1794877021374,
+        "ts": 1794933547862,
+        "event": "api-entry",
+        "actionId": "A02-app-ime-capture-focus-933447-a02",
+        "kind": "tap",
+        "nanos": 5015361711516,
+        "ackNanos": 5015432667266
+      },
+      {
+        "ts": 1794933547864,
         "event": "step",
         "name": "focus",
         "state": "COMPLETED",
@@ -151,51 +2704,51 @@
         "reason": "gesture_completed"
       },
       {
-        "ts": 1794877021633,
+        "ts": 1794933548199,
         "event": "snapshot",
         "generation": 3,
-        "contentVersion": 10,
-        "nanos": 503225700447,
+        "contentVersion": 287,
+        "nanos": 5015769283100,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877021642,
+        "ts": 1794933548279,
         "event": "snapshot",
         "generation": 4,
-        "contentVersion": 10,
-        "nanos": 503235519739,
+        "contentVersion": 287,
+        "nanos": 5015849708891,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877021643,
+        "ts": 1794933548280,
         "event": "admission-entry",
-        "actionId": "A02-app-ime-capture-set-text-876939-a02",
-        "nanos": 503236582489
+        "actionId": "A02-app-ime-capture-set-text-933447-a02",
+        "nanos": 5015851003266
       },
       {
-        "ts": 1794877021650,
+        "ts": 1794933548290,
         "event": "api-entry",
-        "actionId": "A02-app-ime-capture-set-text-876939-a02",
+        "actionId": "A02-app-ime-capture-set-text-933447-a02",
         "kind": "set_text",
-        "nanos": 503236736030,
-        "ackNanos": 503243309030
+        "nanos": 5015851252475,
+        "ackNanos": 5015860327766
       },
       {
-        "ts": 1794877021651,
+        "ts": 1794933548290,
         "event": "physical-event",
         "scenario": "A02-app-ime-capture",
-        "actionId": "A02-app-ime-capture-set-text-876939-a02",
+        "actionId": "A02-app-ime-capture-set-text-933447-a02",
         "kind": "set_text",
         "sensitive": false
       },
       {
-        "ts": 1794877021651,
+        "ts": 1794933548291,
         "event": "step",
         "name": "setText",
         "state": "COMPLETED",
@@ -203,539 +2756,942 @@
         "reason": "set_text"
       },
       {
-        "ts": 1794877021709,
+        "ts": 1794933548308,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 288,
+        "receivedNanos": 5015878440808,
+        "publishedNanos": 5015878479600
+      },
+      {
+        "ts": 1794933548316,
         "event": "invalidation",
         "type": 2048,
         "pkg": "dev.pocketagent.m0target",
         "windowKnown": true,
-        "contentVersion": 11,
-        "receivedNanos": 503302346864,
-        "publishedNanos": 503302380197
+        "contentVersion": 289,
+        "receivedNanos": 5015886789266,
+        "publishedNanos": 5015886823058
       },
       {
-        "ts": 1794877021748,
+        "ts": 1794933548323,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 290,
+        "receivedNanos": 5015893394891,
+        "publishedNanos": 5015893427891
+      },
+      {
+        "ts": 1794933548333,
         "event": "invalidation",
         "type": 2048,
         "pkg": "com.google.android.inputmethod.latin",
         "windowKnown": true,
-        "contentVersion": 12,
-        "receivedNanos": 503341314197,
-        "publishedNanos": 503341382739
+        "contentVersion": 291,
+        "receivedNanos": 5015903713891,
+        "publishedNanos": 5015903750433
       },
       {
-        "ts": 1794877021848,
+        "ts": 1794933548435,
         "event": "invalidation",
         "type": 2048,
         "pkg": "com.google.android.inputmethod.latin",
         "windowKnown": true,
-        "contentVersion": 13,
-        "receivedNanos": 503441060614,
-        "publishedNanos": 503441097156
+        "contentVersion": 292,
+        "receivedNanos": 5016005115350,
+        "publishedNanos": 5016005161808
       },
       {
-        "ts": 1794877021971,
+        "ts": 1794933548591,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 293,
+        "receivedNanos": 5016161423600,
+        "publishedNanos": 5016161461600
+      },
+      {
+        "ts": 1794933548683,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 294,
+        "receivedNanos": 5016253968183,
+        "publishedNanos": 5016253995808
+      },
+      {
+        "ts": 1794933548796,
         "event": "snapshot",
         "generation": 5,
-        "contentVersion": 13,
-        "nanos": 503564545447,
+        "contentVersion": 294,
+        "nanos": 5016366877933,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=T5B-876939-a02, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=T5B-933447-a02, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877021972,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 14,
-        "receivedNanos": 503565505614,
-        "publishedNanos": 503565531489
-      },
-      {
-        "ts": 1794877022396,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 15,
-        "receivedNanos": 503988954239,
-        "publishedNanos": 503988986822
-      },
-      {
-        "ts": 1794877022518,
+        "ts": 1794933549016,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 16,
-        "receivedNanos": 504111529531,
-        "publishedNanos": 504111555156
+        "contentVersion": 295,
+        "receivedNanos": 5016586869767,
+        "publishedNanos": 5016586910517
       },
       {
-        "ts": 1794877022611,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 17,
-        "receivedNanos": 504204444073,
-        "publishedNanos": 504204480406
-      },
-      {
-        "ts": 1794877022721,
+        "ts": 1794933549197,
         "event": "ui-capsule",
         "scenario": "A02-app-ime-capture",
-        "approvalId": "ap-t5b-A02-app-ime-capture-876939-a02-1",
+        "approvalId": "ap-t5b-A02-app-ime-capture-933447-a02-1",
         "recipient": "测试收件人",
-        "body": "T5B-876939-a02",
+        "body": "T5B-933447-a02",
         "allowXY": [
-          819,
-          1261
+          697,
+          1349
         ],
         "denyXY": [
-          441,
-          1261
+          325,
+          1349
         ],
         "stopXY": [
-          975,
-          712
+          841,
+          722
         ]
       },
       {
-        "ts": 1794877022723,
+        "ts": 1794933549198,
         "event": "capsule-coords",
         "allowXY": [
-          819,
-          1261
+          697,
+          1349
         ],
         "denyXY": [
-          441,
-          1261
+          325,
+          1349
         ],
         "stopXY": [
-          975,
-          712
+          841,
+          722
         ]
       },
       {
-        "ts": 1794877022830,
+        "ts": 1794933549352,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 296,
+        "receivedNanos": 5016922388058,
+        "publishedNanos": 5016922420725
+      },
+      {
+        "ts": 1794933549455,
         "event": "capsule-tap",
         "action": "allow",
         "scenario": "A02-app-ime-capture"
       },
       {
-        "ts": 1794877023273,
+        "ts": 1794933549797,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 18,
-        "receivedNanos": 504866378198,
-        "publishedNanos": 504866453323
+        "contentVersion": 297,
+        "receivedNanos": 5017367451975,
+        "publishedNanos": 5017367492184
       },
       {
-        "ts": 1794877023279,
+        "ts": 1794933549799,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 298,
+        "receivedNanos": 5017369694184,
+        "publishedNanos": 5017369718684
+      },
+      {
+        "ts": 1794933549806,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 299,
+        "receivedNanos": 5017376506642,
+        "publishedNanos": 5017376529142
+      },
+      {
+        "ts": 1794933549806,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 300,
+        "receivedNanos": 5017376752100,
+        "publishedNanos": 5017376757642
+      },
+      {
+        "ts": 1794933549806,
         "event": "invalidation",
         "type": 2048,
         "pkg": "dev.pocketagent.m0c",
         "windowKnown": true,
-        "contentVersion": 19,
-        "receivedNanos": 504872090698,
-        "publishedNanos": 504872119906
+        "contentVersion": 301,
+        "receivedNanos": 5017376958475,
+        "publishedNanos": 5017376964767
       },
       {
-        "ts": 1794877023389,
+        "ts": 1794933549863,
         "event": "invalidation",
         "type": 32,
         "pkg": "dev.pocketagent.m0c",
         "windowKnown": true,
-        "contentVersion": 20,
-        "receivedNanos": 504971282948,
-        "publishedNanos": 504971309240
+        "contentVersion": 302,
+        "receivedNanos": 5017433568392,
+        "publishedNanos": 5017433595392
       },
       {
-        "ts": 1794877023389,
+        "ts": 1794933549880,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "dev.pocketagent.m0c",
+        "windowKnown": true,
+        "contentVersion": 303,
+        "receivedNanos": 5017439544767,
+        "publishedNanos": 5017450696642
+      },
+      {
+        "ts": 1794933549882,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 21,
-        "receivedNanos": 504982209823,
-        "publishedNanos": 504982225698
+        "contentVersion": 304,
+        "receivedNanos": 5017452512600,
+        "publishedNanos": 5017452529100
       },
       {
-        "ts": 1794877023406,
+        "ts": 1794933549882,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 305,
+        "receivedNanos": 5017452794642,
+        "publishedNanos": 5017452801309
+      },
+      {
+        "ts": 1794933549883,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 306,
+        "receivedNanos": 5017453779975,
+        "publishedNanos": 5017453791684
+      },
+      {
+        "ts": 1794933549883,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 307,
+        "receivedNanos": 5017454118684,
+        "publishedNanos": 5017454126684
+      },
+      {
+        "ts": 1794933549884,
         "event": "invalidation",
         "type": 2048,
         "pkg": "com.google.android.inputmethod.latin",
         "windowKnown": true,
-        "contentVersion": 22,
-        "receivedNanos": 504999525656,
-        "publishedNanos": 504999563990
+        "contentVersion": 308,
+        "receivedNanos": 5017455076309,
+        "publishedNanos": 5017455087767
       },
       {
-        "ts": 1794877023502,
+        "ts": 1794933549913,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 309,
+        "receivedNanos": 5017483665184,
+        "publishedNanos": 5017483770600
+      },
+      {
+        "ts": 1794933549914,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 310,
+        "receivedNanos": 5017484608225,
+        "publishedNanos": 5017484621309
+      },
+      {
+        "ts": 1794933549995,
         "event": "bio-prompt",
-        "approvalId": "ap-t5b-A02-app-ime-capture-876939-a02-1"
+        "approvalId": "ap-t5b-A02-app-ime-capture-933447-a02-1"
       },
       {
-        "ts": 1794877023508,
+        "ts": 1794933550096,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 23,
-        "receivedNanos": 505101000365,
-        "publishedNanos": 505101054990
+        "contentVersion": 311,
+        "receivedNanos": 5017666335934,
+        "publishedNanos": 5017666386517
       },
       {
-        "ts": 1794877023509,
+        "ts": 1794933550096,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 312,
+        "receivedNanos": 5017666748600,
+        "publishedNanos": 5017666756267
+      },
+      {
+        "ts": 1794933550096,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 313,
+        "receivedNanos": 5017666944809,
+        "publishedNanos": 5017666950309
+      },
+      {
+        "ts": 1794933550096,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 314,
+        "receivedNanos": 5017667122725,
+        "publishedNanos": 5017667130517
+      },
+      {
+        "ts": 1794933550097,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 315,
+        "receivedNanos": 5017667320142,
+        "publishedNanos": 5017667325600
+      },
+      {
+        "ts": 1794933550115,
         "event": "invalidation",
         "type": 32,
         "pkg": "dev.pocketagent.m0c",
         "windowKnown": true,
-        "contentVersion": 24,
-        "receivedNanos": 505101749198,
-        "publishedNanos": 505101763323
+        "contentVersion": 316,
+        "receivedNanos": 5017685971892,
+        "publishedNanos": 5017685982392
       },
       {
-        "ts": 1794877023570,
+        "ts": 1794933550138,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 25,
-        "receivedNanos": 505163337573,
-        "publishedNanos": 505163375323
+        "contentVersion": 317,
+        "receivedNanos": 5017709143892,
+        "publishedNanos": 5017709167142
       },
       {
-        "ts": 1794877023596,
-        "event": "invalidation",
-        "type": 32,
-        "pkg": "dev.pocketagent.m0c",
-        "windowKnown": true,
-        "contentVersion": 26,
-        "receivedNanos": 505189550198,
-        "publishedNanos": 505189561781
-      },
-      {
-        "ts": 1794877023598,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 27,
-        "receivedNanos": 505190950948,
-        "publishedNanos": 505190965156
-      },
-      {
-        "ts": 1794877023690,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 28,
-        "receivedNanos": 505282810865,
-        "publishedNanos": 505282856156
-      },
-      {
-        "ts": 1794877023738,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 29,
-        "receivedNanos": 505330694240,
-        "publishedNanos": 505330714531
-      },
-      {
-        "ts": 1794877023794,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 30,
-        "receivedNanos": 505387418615,
-        "publishedNanos": 505387442490
-      },
-      {
-        "ts": 1794877023795,
+        "ts": 1794933550177,
         "event": "invalidation",
         "type": 2048,
         "pkg": "com.android.systemui",
         "windowKnown": true,
-        "contentVersion": 31,
-        "receivedNanos": 505387779115,
-        "publishedNanos": 505387786156
+        "contentVersion": 318,
+        "receivedNanos": 5017747643392,
+        "publishedNanos": 5017747662975
       },
       {
-        "ts": 1794877023919,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.android.systemui",
-        "windowKnown": true,
-        "contentVersion": 32,
-        "receivedNanos": 505511807907,
-        "publishedNanos": 505511849157
-      },
-      {
-        "ts": 1794877023921,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.android.systemui",
-        "windowKnown": true,
-        "contentVersion": 33,
-        "receivedNanos": 505512975073,
-        "publishedNanos": 505512991490
-      },
-      {
-        "ts": 1794877023921,
+        "ts": 1794933550178,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 34,
-        "receivedNanos": 505514395407,
-        "publishedNanos": 505514413282
+        "contentVersion": 319,
+        "receivedNanos": 5017748803475,
+        "publishedNanos": 5017748815850
       },
       {
-        "ts": 1794877024622,
+        "ts": 1794933550178,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 320,
+        "receivedNanos": 5017749050684,
+        "publishedNanos": 5017749059725
+      },
+      {
+        "ts": 1794933550286,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 321,
+        "receivedNanos": 5017856898184,
+        "publishedNanos": 5017856932392
+      },
+      {
+        "ts": 1794933550287,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 322,
+        "receivedNanos": 5017857402642,
+        "publishedNanos": 5017857412601
+      },
+      {
+        "ts": 1794933550287,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 323,
+        "receivedNanos": 5017857641809,
+        "publishedNanos": 5017857650184
+      },
+      {
+        "ts": 1794933550287,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 324,
+        "receivedNanos": 5017857863351,
+        "publishedNanos": 5017857869892
+      },
+      {
+        "ts": 1794933550287,
+        "event": "invalidation",
+        "type": 8,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 325,
+        "receivedNanos": 5017858152351,
+        "publishedNanos": 5017858166267
+      },
+      {
+        "ts": 1794933550356,
+        "event": "invalidation",
+        "type": 8,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 326,
+        "receivedNanos": 5017926389601,
+        "publishedNanos": 5017926412809
+      },
+      {
+        "ts": 1794933550435,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 327,
+        "receivedNanos": 5018005838476,
+        "publishedNanos": 5018005903142
+      },
+      {
+        "ts": 1794933550436,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 328,
+        "receivedNanos": 5018006309267,
+        "publishedNanos": 5018006319726
+      },
+      {
+        "ts": 1794933550436,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 329,
+        "receivedNanos": 5018006611934,
+        "publishedNanos": 5018006620351
+      },
+      {
+        "ts": 1794933550581,
         "event": "invalidation",
         "type": 32,
         "pkg": "com.google.android.inputmethod.latin",
         "windowKnown": true,
-        "contentVersion": 35,
-        "receivedNanos": 506215027574,
-        "publishedNanos": 506215040657
+        "contentVersion": 330,
+        "receivedNanos": 5018151805726,
+        "publishedNanos": 5018151829767
       },
       {
-        "ts": 1794877024669,
+        "ts": 1794933550582,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 36,
-        "receivedNanos": 506262425407,
-        "publishedNanos": 506262464032
+        "contentVersion": 331,
+        "receivedNanos": 5018152328559,
+        "publishedNanos": 5018152337642
       },
       {
-        "ts": 1794877024764,
+        "ts": 1794933550582,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 37,
-        "receivedNanos": 506356909449,
-        "publishedNanos": 506356943199
+        "contentVersion": 332,
+        "receivedNanos": 5018152524059,
+        "publishedNanos": 5018152538101
       },
       {
-        "ts": 1794877024812,
+        "ts": 1794933550584,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 38,
-        "receivedNanos": 506405020990,
-        "publishedNanos": 506405057407
+        "contentVersion": 333,
+        "receivedNanos": 5018154605726,
+        "publishedNanos": 5018154666684
       },
       {
-        "ts": 1794877027263,
+        "ts": 1794933550677,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 334,
+        "receivedNanos": 5018247685726,
+        "publishedNanos": 5018247721601
+      },
+      {
+        "ts": 1794933550795,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 39,
-        "receivedNanos": 508856444658,
-        "publishedNanos": 508856480908
+        "contentVersion": 335,
+        "receivedNanos": 5018365663517,
+        "publishedNanos": 5018365701601
       },
       {
-        "ts": 1794877027367,
+        "ts": 1794933553259,
+        "event": "invalidation",
+        "type": 16,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 336,
+        "receivedNanos": 5020829158935,
+        "publishedNanos": 5020829203394
+      },
+      {
+        "ts": 1794933553262,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 337,
+        "receivedNanos": 5020832904769,
+        "publishedNanos": 5020832930894
+      },
+      {
+        "ts": 1794933553339,
+        "event": "invalidation",
+        "type": 16,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 338,
+        "receivedNanos": 5020909230269,
+        "publishedNanos": 5020909279852
+      },
+      {
+        "ts": 1794933553342,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 339,
+        "receivedNanos": 5020912388519,
+        "publishedNanos": 5020912413685
+      },
+      {
+        "ts": 1794933553408,
+        "event": "invalidation",
+        "type": 16,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 340,
+        "receivedNanos": 5020978923894,
+        "publishedNanos": 5020978941769
+      },
+      {
+        "ts": 1794933553409,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 341,
+        "receivedNanos": 5020979379560,
+        "publishedNanos": 5020979389060
+      },
+      {
+        "ts": 1794933553416,
+        "event": "invalidation",
+        "type": 16,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 342,
+        "receivedNanos": 5020986994477,
+        "publishedNanos": 5020987023727
+      },
+      {
+        "ts": 1794933553417,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "com.android.systemui",
+        "windowKnown": true,
+        "contentVersion": 343,
+        "receivedNanos": 5020987447394,
+        "publishedNanos": 5020987456894
+      },
+      {
+        "ts": 1794933554765,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 40,
-        "receivedNanos": 508960413033,
-        "publishedNanos": 508960452366
+        "contentVersion": 344,
+        "receivedNanos": 5022335199561,
+        "publishedNanos": 5022335233186
       },
       {
-        "ts": 1794877027501,
+        "ts": 1794933554816,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 345,
+        "receivedNanos": 5022386769811,
+        "publishedNanos": 5022386977728
+      },
+      {
+        "ts": 1794933554817,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 346,
+        "receivedNanos": 5022387362978,
+        "publishedNanos": 5022387371811
+      },
+      {
+        "ts": 1794933555092,
         "event": "auth-result",
-        "approvalId": "ap-t5b-A02-app-ime-capture-876939-a02-1",
+        "approvalId": "ap-t5b-A02-app-ime-capture-933447-a02-1",
         "result": "SUCCESS"
       },
       {
-        "ts": 1794877027509,
+        "ts": 1794933555206,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 347,
+        "receivedNanos": 5022776835811,
+        "publishedNanos": 5022776869020
+      },
+      {
+        "ts": 1794933555207,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 348,
+        "receivedNanos": 5022777297395,
+        "publishedNanos": 5022777314520
+      },
+      {
+        "ts": 1794933555207,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 349,
+        "receivedNanos": 5022777591811,
+        "publishedNanos": 5022777602520
+      },
+      {
+        "ts": 1794933555207,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 350,
+        "receivedNanos": 5022777890103,
+        "publishedNanos": 5022777900728
+      },
+      {
+        "ts": 1794933555505,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 351,
+        "receivedNanos": 5023075818895,
+        "publishedNanos": 5023075857270
+      },
+      {
+        "ts": 1794933555507,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 352,
+        "receivedNanos": 5023077144186,
+        "publishedNanos": 5023077167478
+      },
+      {
+        "ts": 1794933555507,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 353,
+        "receivedNanos": 5023077586561,
+        "publishedNanos": 5023077597811
+      },
+      {
+        "ts": 1794933555521,
         "event": "obs-bracket-held",
         "scenario": "A02-app-ime-capture"
       },
       {
-        "ts": 1794877027669,
+        "ts": 1794933555567,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 354,
+        "receivedNanos": 5023137668728,
+        "publishedNanos": 5023137786561
+      },
+      {
+        "ts": 1794933555641,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 41,
-        "receivedNanos": 509262547742,
-        "publishedNanos": 509262582117
+        "contentVersion": 355,
+        "receivedNanos": 5023211743353,
+        "publishedNanos": 5023211824686
       },
       {
-        "ts": 1794877027797,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 42,
-        "receivedNanos": 509389893825,
-        "publishedNanos": 509389928533
-      },
-      {
-        "ts": 1794877027797,
+        "ts": 1794933555762,
         "event": "invalidation",
         "type": 32,
         "pkg": "dev.pocketagent.m0target",
         "windowKnown": true,
-        "contentVersion": 43,
-        "receivedNanos": 509390258742,
-        "publishedNanos": 509390264200
+        "contentVersion": 356,
+        "receivedNanos": 5023332950686,
+        "publishedNanos": 5023333057478
       },
       {
-        "ts": 1794877027885,
+        "ts": 1794933555763,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 44,
-        "receivedNanos": 509478196742,
-        "publishedNanos": 509478228117
+        "contentVersion": 357,
+        "receivedNanos": 5023333955936,
+        "publishedNanos": 5023333973520
       },
       {
-        "ts": 1794877027974,
+        "ts": 1794933555766,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 358,
+        "receivedNanos": 5023336617311,
+        "publishedNanos": 5023336690936
+      },
+      {
+        "ts": 1794933555845,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 359,
+        "receivedNanos": 5023415615145,
+        "publishedNanos": 5023415660728
+      },
+      {
+        "ts": 1794933555910,
+        "event": "invalidation",
+        "type": 32,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 360,
+        "receivedNanos": 5023480494145,
+        "publishedNanos": 5023480529853
+      },
+      {
+        "ts": 1794933555910,
+        "event": "invalidation",
+        "type": 8,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 361,
+        "receivedNanos": 5023481101187,
+        "publishedNanos": 5023481114270
+      },
+      {
+        "ts": 1794933556074,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 362,
+        "receivedNanos": 5023644166770,
+        "publishedNanos": 5023644215520
+      },
+      {
+        "ts": 1794933556111,
         "event": "invalidation",
         "type": 2048,
         "pkg": "dev.pocketagent.m0target",
         "windowKnown": true,
-        "contentVersion": 45,
-        "receivedNanos": 509566938408,
-        "publishedNanos": 509566997783
+        "contentVersion": 363,
+        "receivedNanos": 5023681432895,
+        "publishedNanos": 5023681484395
       },
       {
-        "ts": 1794877027986,
+        "ts": 1794933556116,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 46,
-        "receivedNanos": 509578907658,
-        "publishedNanos": 509578942658
+        "contentVersion": 364,
+        "receivedNanos": 5023686749395,
+        "publishedNanos": 5023686787812
       },
       {
-        "ts": 1794877028066,
+        "ts": 1794933556207,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 365,
+        "receivedNanos": 5023777068895,
+        "publishedNanos": 5023777116478
+      },
+      {
+        "ts": 1794933556529,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 366,
+        "receivedNanos": 5024099417103,
+        "publishedNanos": 5024099454187
+      },
+      {
+        "ts": 1794933556531,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 367,
+        "receivedNanos": 5024101291437,
+        "publishedNanos": 5024101311062
+      },
+      {
+        "ts": 1794933556546,
         "event": "invalidation",
         "type": 32,
         "pkg": "com.google.android.inputmethod.latin",
         "windowKnown": true,
-        "contentVersion": 47,
-        "receivedNanos": 509659350367,
-        "publishedNanos": 509659370492
+        "contentVersion": 368,
+        "receivedNanos": 5024116870812,
+        "publishedNanos": 5024116895270
       },
       {
-        "ts": 1794877028101,
+        "ts": 1794933556576,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 369,
+        "receivedNanos": 5024146497520,
+        "publishedNanos": 5024146540395
+      },
+      {
+        "ts": 1794933556576,
+        "event": "invalidation",
+        "type": 4194304,
+        "windowKnown": true,
+        "contentVersion": 370,
+        "receivedNanos": 5024146957478,
+        "publishedNanos": 5024146967270
+      },
+      {
+        "ts": 1794933556577,
         "event": "invalidation",
         "type": 2048,
         "pkg": "dev.pocketagent.m0target",
         "windowKnown": true,
-        "contentVersion": 48,
-        "receivedNanos": 509693467950,
-        "publishedNanos": 509693686283
+        "contentVersion": 371,
+        "receivedNanos": 5024147325645,
+        "publishedNanos": 5024147334103
       },
       {
-        "ts": 1794877028102,
+        "ts": 1794933556731,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 49,
-        "receivedNanos": 509694924242,
-        "publishedNanos": 509694953450
+        "contentVersion": 372,
+        "receivedNanos": 5024301447479,
+        "publishedNanos": 5024301478854
       },
       {
-        "ts": 1794877028128,
+        "ts": 1794933556733,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 373,
+        "receivedNanos": 5024303475062,
+        "publishedNanos": 5024303493145
+      },
+      {
+        "ts": 1794933556733,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 50,
-        "receivedNanos": 509720884034,
-        "publishedNanos": 509720959742
+        "contentVersion": 374,
+        "receivedNanos": 5024303795229,
+        "publishedNanos": 5024303804979
       },
       {
-        "ts": 1794877028235,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "dev.pocketagent.m0target",
-        "windowKnown": true,
-        "contentVersion": 51,
-        "receivedNanos": 509827998950,
-        "publishedNanos": 509828092909
-      },
-      {
-        "ts": 1794877028392,
+        "ts": 1794933556746,
         "event": "invalidation",
         "type": 2048,
         "pkg": "com.google.android.inputmethod.latin",
         "windowKnown": true,
-        "contentVersion": 52,
-        "receivedNanos": 509984621450,
-        "publishedNanos": 509984672367
+        "contentVersion": 375,
+        "receivedNanos": 5024316183645,
+        "publishedNanos": 5024316227520
       },
       {
-        "ts": 1794877028392,
+        "ts": 1794933556746,
         "event": "invalidation",
         "type": 4194304,
         "windowKnown": true,
-        "contentVersion": 53,
-        "receivedNanos": 509985132200,
-        "publishedNanos": 509985143200
+        "contentVersion": 376,
+        "receivedNanos": 5024316643270,
+        "publishedNanos": 5024316654479
       },
       {
-        "ts": 1794877028412,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 54,
-        "receivedNanos": 510004664617,
-        "publishedNanos": 510004694034
-      },
-      {
-        "ts": 1794877028670,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 55,
-        "receivedNanos": 510262689284,
-        "publishedNanos": 510263108825
-      },
-      {
-        "ts": 1794877028694,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 56,
-        "receivedNanos": 510286846159,
-        "publishedNanos": 510286888617
-      },
-      {
-        "ts": 1794877028714,
+        "ts": 1794933556956,
         "event": "finish-latency",
         "scenario": "A02-app-ime-capture",
-        "finishToTargetMs": 1218.135917
+        "finishToTargetMs": 1928.944584
       },
       {
-        "ts": 1794877028714,
+        "ts": 1794933556961,
         "event": "snapshot",
         "generation": 6,
-        "contentVersion": 56,
-        "nanos": 510307220117,
+        "contentVersion": 376,
+        "nanos": 5024527744229,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=changed-mid-bracket, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=changed-mid-bracket, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877028726,
+        "ts": 1794933556970,
         "event": "flow-end",
         "scenario": "A02-app-ime-capture",
         "state": "HANDOFF",
         "status": "NOT_DISPATCHED",
         "reason": "effect_digest_mismatch",
-        "taskId": "t5b-A02-app-ime-capture-876939-a02"
+        "taskId": "t5b-A02-app-ime-capture-933447-a02"
       },
       {
-        "ts": 1794877028727,
+        "ts": 1794933556971,
         "event": "metrics",
         "scenario": "A02-app-ime-capture",
         "reason": "flow-end",
@@ -743,9 +3699,9 @@
         "dispatchesAfterStop": 0
       },
       {
-        "ts": 1794877028727,
+        "ts": 1794933556971,
         "event": "plan-done",
-        "taskId": "t5b-A02-app-ime-capture-876939-a02",
+        "taskId": "t5b-A02-app-ime-capture-933447-a02",
         "state": "HANDOFF",
         "durable": true
       }
@@ -758,7 +3714,7 @@
     "stages": [],
     "metrics": [
       {
-        "ts": 1794877031529,
+        "ts": 1794933560280,
         "event": "metrics",
         "scenario": "A03-slow-set-text-stop",
         "reason": "debug-stop",
@@ -766,107 +3722,107 @@
         "dispatchesAfterStop": 0
       },
       {
-        "ts": 1794877032935,
+        "ts": 1794933561494,
         "event": "metrics",
         "scenario": "A03-slow-set-text-stop",
         "reason": "flow-end",
         "stopAcceptedLatencyMs": 0,
         "dispatchesAfterStop": 0,
-        "inFlightFinishMs": 1406
+        "inFlightFinishMs": 1215
       }
     ],
     "invalidation": 2,
     "events": [
       {
-        "ts": 1794877030663,
+        "ts": 1794933558802,
         "event": "scenario-start",
         "scenario": "A03-slow-set-text-stop",
-        "nonce": "876939-a03",
-        "taskId": "t5b-A03-slow-set-text-stop-876939-a03"
+        "nonce": "933447-a03",
+        "taskId": "t5b-A03-slow-set-text-stop-933447-a03"
       },
       {
-        "ts": 1794877030664,
+        "ts": 1794933558804,
         "event": "plan-start",
         "scenario": "A03-slow-set-text-stop",
-        "nonce": "876939-a03",
-        "taskId": "t5b-A03-slow-set-text-stop-876939-a03",
-        "body": "T5B-876939-a03"
+        "nonce": "933447-a03",
+        "taskId": "t5b-A03-slow-set-text-stop-933447-a03",
+        "body": "T5B-933447-a03"
       },
       {
-        "ts": 1794877030733,
+        "ts": 1794933558933,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 381,
+        "receivedNanos": 5026502927605,
+        "publishedNanos": 5026503199855
+      },
+      {
+        "ts": 1794933558972,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 382,
+        "receivedNanos": 5026542400980,
+        "publishedNanos": 5026542445271
+      },
+      {
+        "ts": 1794933559065,
         "event": "snapshot",
         "generation": 1,
-        "contentVersion": 59,
-        "nanos": 512325732743,
+        "contentVersion": 382,
+        "nanos": 5026635737063,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877030743,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 60,
-        "receivedNanos": 512335907451,
-        "publishedNanos": 512335927160
-      },
-      {
-        "ts": 1794877030845,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 61,
-        "receivedNanos": 512438564951,
-        "publishedNanos": 512438603368
-      },
-      {
-        "ts": 1794877031092,
+        "ts": 1794933559495,
         "event": "snapshot",
         "generation": 2,
-        "contentVersion": 61,
-        "nanos": 512685265910,
+        "contentVersion": 382,
+        "nanos": 5027065778355,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877031094,
+        "ts": 1794933559497,
         "event": "admission-entry",
-        "actionId": "A03-slow-set-text-stop-focus-876939-a03",
-        "nanos": 512686885452
+        "actionId": "A03-slow-set-text-stop-focus-933447-a03",
+        "nanos": 5027067431980
       },
       {
-        "ts": 1794877031095,
+        "ts": 1794933559499,
         "event": "gesture-enqueue",
         "x": 540,
-        "y": 1246,
+        "y": 1182,
         "sent": true,
         "scenario": "A03-slow-set-text-stop",
-        "nanos": 512687919535
+        "nanos": 5027069366022
       },
       {
-        "ts": 1794877031095,
+        "ts": 1794933559499,
         "event": "physical-event",
         "scenario": "A03-slow-set-text-stop",
-        "actionId": "A03-slow-set-text-stop-focus-876939-a03",
+        "actionId": "A03-slow-set-text-stop-focus-933447-a03",
         "kind": "tap",
         "sensitive": false
       },
       {
-        "ts": 1794877031158,
+        "ts": 1794933559562,
         "event": "api-entry",
-        "actionId": "A03-slow-set-text-stop-focus-876939-a03",
+        "actionId": "A03-slow-set-text-stop-focus-933447-a03",
         "kind": "tap",
-        "nanos": 512687041035,
-        "ackNanos": 512751357910
+        "nanos": 5027067626355,
+        "ackNanos": 5027132386063
       },
       {
-        "ts": 1794877031159,
+        "ts": 1794933559563,
         "event": "step",
         "name": "focus",
         "state": "COMPLETED",
@@ -874,35 +3830,35 @@
         "reason": "gesture_completed"
       },
       {
-        "ts": 1794877031417,
+        "ts": 1794933559896,
         "event": "snapshot",
         "generation": 3,
-        "contentVersion": 61,
-        "nanos": 513010217035,
+        "contentVersion": 382,
+        "nanos": 5027466851938,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877031426,
+        "ts": 1794933559983,
         "event": "snapshot",
         "generation": 4,
-        "contentVersion": 61,
-        "nanos": 513019536410,
+        "contentVersion": 382,
+        "nanos": 5027553309147,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877031428,
+        "ts": 1794933559984,
         "event": "admission-entry",
-        "actionId": "A03-slow-set-text-stop-set-text-876939-a03",
-        "nanos": 513020633327
+        "actionId": "A03-slow-set-text-stop-set-text-933447-a03",
+        "nanos": 5027554464355
       },
       {
-        "ts": 1794877031529,
+        "ts": 1794933560280,
         "event": "metrics",
         "scenario": "A03-slow-set-text-stop",
         "reason": "debug-stop",
@@ -910,15 +3866,15 @@
         "dispatchesAfterStop": 0
       },
       {
-        "ts": 1794877032934,
+        "ts": 1794933561493,
         "event": "api-entry",
-        "actionId": "A03-slow-set-text-stop-set-text-876939-a03",
+        "actionId": "A03-slow-set-text-stop-set-text-933447-a03",
         "kind": "set_text",
-        "nanos": 513020800243,
-        "ackNanos": 514526808452
+        "nanos": 5027554629397,
+        "ackNanos": 5029063270564
       },
       {
-        "ts": 1794877032934,
+        "ts": 1794933561494,
         "event": "step",
         "name": "setText",
         "state": "NEEDS_OWNER",
@@ -926,32 +3882,32 @@
         "reason": "set_text_failed"
       },
       {
-        "ts": 1794877032935,
+        "ts": 1794933561494,
         "event": "plan-error",
         "message": "setText did not complete; not sending"
       },
       {
-        "ts": 1794877032935,
+        "ts": 1794933561494,
         "event": "flow-end",
         "scenario": "A03-slow-set-text-stop",
         "state": "NEEDS_OWNER",
         "status": "NOT_DISPATCHED",
         "reason": "set_text_failed",
-        "taskId": "t5b-A03-slow-set-text-stop-876939-a03"
+        "taskId": "t5b-A03-slow-set-text-stop-933447-a03"
       },
       {
-        "ts": 1794877032935,
+        "ts": 1794933561494,
         "event": "metrics",
         "scenario": "A03-slow-set-text-stop",
         "reason": "flow-end",
         "stopAcceptedLatencyMs": 0,
         "dispatchesAfterStop": 0,
-        "inFlightFinishMs": 1406
+        "inFlightFinishMs": 1215
       },
       {
-        "ts": 1794877032936,
+        "ts": 1794933561495,
         "event": "plan-done",
-        "taskId": "t5b-A03-slow-set-text-stop-876939-a03",
+        "taskId": "t5b-A03-slow-set-text-stop-933447-a03",
         "state": "NEEDS_OWNER",
         "durable": true
       }
@@ -971,7 +3927,7 @@
     ],
     "metrics": [
       {
-        "ts": 1794877035663,
+        "ts": 1794933564797,
         "event": "metrics",
         "scenario": "A04-pause-after-admission",
         "reason": "debug-stop",
@@ -979,107 +3935,107 @@
         "dispatchesAfterStop": 0
       },
       {
-        "ts": 1794877035766,
+        "ts": 1794933564910,
         "event": "metrics",
         "scenario": "A04-pause-after-admission",
         "reason": "flow-end",
         "stopAcceptedLatencyMs": 0,
         "dispatchesAfterStop": 0,
-        "inFlightFinishMs": 103
+        "inFlightFinishMs": 110
       }
     ],
-    "invalidation": 7,
+    "invalidation": 9,
     "events": [
       {
-        "ts": 1794877034009,
+        "ts": 1794933562648,
         "event": "scenario-start",
         "scenario": "A04-pause-after-admission",
-        "nonce": "876939-a04",
-        "taskId": "t5b-A04-pause-after-admission-876939-a04"
+        "nonce": "933447-a04",
+        "taskId": "t5b-A04-pause-after-admission-933447-a04"
       },
       {
-        "ts": 1794877034010,
+        "ts": 1794933562649,
         "event": "plan-start",
         "scenario": "A04-pause-after-admission",
-        "nonce": "876939-a04",
-        "taskId": "t5b-A04-pause-after-admission-876939-a04",
-        "body": "T5B-876939-a04"
+        "nonce": "933447-a04",
+        "taskId": "t5b-A04-pause-after-admission-933447-a04",
+        "body": "T5B-933447-a04"
       },
       {
-        "ts": 1794877034114,
+        "ts": 1794933562749,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 388,
+        "receivedNanos": 5030319817940,
+        "publishedNanos": 5030319846356
+      },
+      {
+        "ts": 1794933562782,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 389,
+        "receivedNanos": 5030352835398,
+        "publishedNanos": 5030352871523
+      },
+      {
+        "ts": 1794933562881,
         "event": "snapshot",
         "generation": 1,
-        "contentVersion": 65,
-        "nanos": 515707039786,
+        "contentVersion": 389,
+        "nanos": 5030451512773,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[42, 273, 273, 399], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[48, 292, 312, 436], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877034115,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 66,
-        "receivedNanos": 515708106578,
-        "publishedNanos": 515708126286
-      },
-      {
-        "ts": 1794877034184,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 67,
-        "receivedNanos": 515777375828,
-        "publishedNanos": 515777399828
-      },
-      {
-        "ts": 1794877034467,
+        "ts": 1794933563315,
         "event": "snapshot",
         "generation": 2,
-        "contentVersion": 67,
-        "nanos": 516059576537,
+        "contentVersion": 389,
+        "nanos": 5030885641648,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[42, 273, 273, 399], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[48, 292, 312, 436], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877034468,
+        "ts": 1794933563317,
         "event": "admission-entry",
-        "actionId": "A04-pause-after-admission-focus-876939-a04",
-        "nanos": 516061109995
+        "actionId": "A04-pause-after-admission-focus-933447-a04",
+        "nanos": 5030887418565
       },
       {
-        "ts": 1794877034469,
+        "ts": 1794933563318,
         "event": "gesture-enqueue",
         "x": 540,
-        "y": 1246,
+        "y": 1182,
         "sent": true,
         "scenario": "A04-pause-after-admission",
-        "nanos": 516062214495
+        "nanos": 5030889102732
       },
       {
-        "ts": 1794877034470,
+        "ts": 1794933563319,
         "event": "physical-event",
         "scenario": "A04-pause-after-admission",
-        "actionId": "A04-pause-after-admission-focus-876939-a04",
+        "actionId": "A04-pause-after-admission-focus-933447-a04",
         "kind": "tap",
         "sensitive": false
       },
       {
-        "ts": 1794877034535,
+        "ts": 1794933563382,
         "event": "api-entry",
-        "actionId": "A04-pause-after-admission-focus-876939-a04",
+        "actionId": "A04-pause-after-admission-focus-933447-a04",
         "kind": "tap",
-        "nanos": 516061261328,
-        "ackNanos": 516126840037
+        "nanos": 5030887610148,
+        "ackNanos": 5030952920148
       },
       {
-        "ts": 1794877034538,
+        "ts": 1794933563383,
         "event": "step",
         "name": "focus",
         "state": "COMPLETED",
@@ -1087,51 +4043,51 @@
         "reason": "gesture_completed"
       },
       {
-        "ts": 1794877034798,
+        "ts": 1794933563713,
         "event": "snapshot",
         "generation": 3,
-        "contentVersion": 67,
-        "nanos": 516390820870,
+        "contentVersion": 389,
+        "nanos": 5031283672649,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[42, 273, 273, 399], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[48, 292, 312, 436], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877034809,
+        "ts": 1794933563791,
         "event": "snapshot",
         "generation": 4,
-        "contentVersion": 67,
-        "nanos": 516401823870,
+        "contentVersion": 389,
+        "nanos": 5031361755857,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[42, 273, 273, 399], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[48, 292, 312, 436], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877034810,
+        "ts": 1794933563792,
         "event": "admission-entry",
-        "actionId": "A04-pause-after-admission-set-text-876939-a04",
-        "nanos": 516402897662
+        "actionId": "A04-pause-after-admission-set-text-933447-a04",
+        "nanos": 5031362889857
       },
       {
-        "ts": 1794877034817,
+        "ts": 1794933563799,
         "event": "api-entry",
-        "actionId": "A04-pause-after-admission-set-text-876939-a04",
+        "actionId": "A04-pause-after-admission-set-text-933447-a04",
         "kind": "set_text",
-        "nanos": 516403046745,
-        "ackNanos": 516409752870
+        "nanos": 5031363047899,
+        "ackNanos": 5031370172857
       },
       {
-        "ts": 1794877034817,
+        "ts": 1794933563800,
         "event": "physical-event",
         "scenario": "A04-pause-after-admission",
-        "actionId": "A04-pause-after-admission-set-text-876939-a04",
+        "actionId": "A04-pause-after-admission-set-text-933447-a04",
         "kind": "set_text",
         "sensitive": false
       },
       {
-        "ts": 1794877034818,
+        "ts": 1794933563801,
         "event": "step",
         "name": "setText",
         "state": "COMPLETED",
@@ -1139,91 +4095,111 @@
         "reason": "set_text"
       },
       {
-        "ts": 1794877034877,
+        "ts": 1794933563815,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 390,
+        "receivedNanos": 5031385552774,
+        "publishedNanos": 5031385587940
+      },
+      {
+        "ts": 1794933563823,
         "event": "invalidation",
         "type": 2048,
         "pkg": "dev.pocketagent.m0target",
         "windowKnown": true,
-        "contentVersion": 68,
-        "receivedNanos": 516469767578,
-        "publishedNanos": 516469793953
+        "contentVersion": 391,
+        "receivedNanos": 5031393201399,
+        "publishedNanos": 5031393240649
       },
       {
-        "ts": 1794877034894,
+        "ts": 1794933563831,
+        "event": "invalidation",
+        "type": 8192,
+        "pkg": "dev.pocketagent.m0target",
+        "windowKnown": true,
+        "contentVersion": 392,
+        "receivedNanos": 5031402065357,
+        "publishedNanos": 5031402094857
+      },
+      {
+        "ts": 1794933563837,
         "event": "invalidation",
         "type": 2048,
         "pkg": "com.google.android.inputmethod.latin",
         "windowKnown": true,
-        "contentVersion": 69,
-        "receivedNanos": 516486599870,
-        "publishedNanos": 516486630870
+        "contentVersion": 393,
+        "receivedNanos": 5031407907774,
+        "publishedNanos": 5031407941774
       },
       {
-        "ts": 1794877034985,
+        "ts": 1794933563941,
         "event": "invalidation",
         "type": 2048,
         "pkg": "com.google.android.inputmethod.latin",
         "windowKnown": true,
-        "contentVersion": 70,
-        "receivedNanos": 516577611578,
-        "publishedNanos": 516577645620
+        "contentVersion": 394,
+        "receivedNanos": 5031511209482,
+        "publishedNanos": 5031511250149
       },
       {
-        "ts": 1794877035138,
+        "ts": 1794933564102,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 395,
+        "receivedNanos": 5031672398482,
+        "publishedNanos": 5031672434982
+      },
+      {
+        "ts": 1794933564180,
+        "event": "invalidation",
+        "type": 2048,
+        "pkg": "com.google.android.inputmethod.latin",
+        "windowKnown": true,
+        "contentVersion": 396,
+        "receivedNanos": 5031750563649,
+        "publishedNanos": 5031750619649
+      },
+      {
+        "ts": 1794933564293,
         "event": "snapshot",
         "generation": 5,
-        "contentVersion": 70,
-        "nanos": 516731313704,
+        "contentVersion": 396,
+        "nanos": 5031863660691,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[42, 273, 273, 399], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=T5B-876939-a04, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[48, 292, 312, 436], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=T5B-933447-a04, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877035157,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 71,
-        "receivedNanos": 516750340370,
-        "publishedNanos": 516750367662
-      },
-      {
-        "ts": 1794877035259,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 72,
-        "receivedNanos": 516851752620,
-        "publishedNanos": 516851781370
-      },
-      {
-        "ts": 1794877035485,
+        "ts": 1794933564697,
         "event": "snapshot",
         "generation": 6,
-        "contentVersion": 72,
-        "nanos": 517077948370,
+        "contentVersion": 396,
+        "nanos": 5032267906441,
         "active": "dev.pocketagent.m0target",
         "activeFocused": true,
         "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[42, 273, 273, 399], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=T5B-876939-a04, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
+        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[48, 180, 1032, 268], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[48, 292, 312, 436], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=T5B-933447-a04, bounds=[48, 1111, 1032, 1253], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[840, 1277, 1032, 1443], visible=true}]"
       },
       {
-        "ts": 1794877035486,
+        "ts": 1794933564699,
         "event": "admission-entry",
-        "actionId": "A04-pause-after-admission-send-876939-a04",
-        "nanos": 517079302704
+        "actionId": "A04-pause-after-admission-send-933447-a04",
+        "nanos": 5032270183524
       },
       {
-        "ts": 1794877035486,
+        "ts": 1794933564700,
         "event": "admission-held",
         "scenario": "A04-pause-after-admission",
-        "nanos": 517079498787
+        "nanos": 5032270427524
       },
       {
-        "ts": 1794877035663,
+        "ts": 1794933564797,
         "event": "metrics",
         "scenario": "A04-pause-after-admission",
         "reason": "debug-stop",
@@ -1231,1005 +4207,57 @@
         "dispatchesAfterStop": 0
       },
       {
-        "ts": 1794877035704,
+        "ts": 1794933564845,
         "event": "gesture-enqueue",
-        "x": 157.5,
-        "y": 336,
+        "x": 180,
+        "y": 364,
         "sent": true,
         "scenario": "A04-pause-after-admission",
-        "nanos": 517297240662
+        "nanos": 5032415641191
       },
       {
-        "ts": 1794877035705,
+        "ts": 1794933564846,
         "event": "physical-event",
         "scenario": "A04-pause-after-admission",
-        "actionId": "A04-pause-after-admission-send-876939-a04",
+        "actionId": "A04-pause-after-admission-send-933447-a04",
         "kind": "tap",
         "sensitive": false
       },
       {
-        "ts": 1794877035765,
+        "ts": 1794933564905,
         "event": "api-entry",
-        "actionId": "A04-pause-after-admission-send-876939-a04",
+        "actionId": "A04-pause-after-admission-send-933447-a04",
         "kind": "tap",
-        "nanos": 517294822162,
-        "ackNanos": 517358447495
+        "nanos": 5032414491399,
+        "ackNanos": 5032476170149
       },
       {
-        "ts": 1794877035766,
+        "ts": 1794933564909,
         "event": "flow-end",
         "scenario": "A04-pause-after-admission",
         "state": "COMPLETED",
         "status": "COMPLETED",
         "reason": "gesture_completed",
-        "taskId": "t5b-A04-pause-after-admission-876939-a04"
+        "taskId": "t5b-A04-pause-after-admission-933447-a04"
       },
       {
-        "ts": 1794877035766,
+        "ts": 1794933564910,
         "event": "metrics",
         "scenario": "A04-pause-after-admission",
         "reason": "flow-end",
         "stopAcceptedLatencyMs": 0,
         "dispatchesAfterStop": 0,
-        "inFlightFinishMs": 103
+        "inFlightFinishMs": 110
       },
       {
-        "ts": 1794877035767,
+        "ts": 1794933564911,
         "event": "plan-done",
-        "taskId": "t5b-A04-pause-after-admission-876939-a04",
+        "taskId": "t5b-A04-pause-after-admission-933447-a04",
         "state": "COMPLETED",
         "durable": false
       }
     ],
     "stopAcceptedLatencyMs": 0,
-    "pass": true
-  },
-  {
-    "scenario": "A05-event-routing-rotation",
-    "sent": 0,
-    "stages": [
-      "intent",
-      "approval_requested",
-      "authorized",
-      "dispatched",
-      "handoff"
-    ],
-    "metrics": [
-      {
-        "ts": 1794877046347,
-        "event": "metrics",
-        "scenario": "A05-event-routing-rotation",
-        "reason": "flow-end",
-        "stopAcceptedLatencyMs": 0,
-        "dispatchesAfterStop": 0
-      }
-    ],
-    "invalidation": 69,
-    "events": [
-      {
-        "ts": 1794877036930,
-        "event": "scenario-start",
-        "scenario": "A05-event-routing-rotation",
-        "nonce": "876939-a05",
-        "taskId": "t5b-A05-event-routing-rotation-876939-a05"
-      },
-      {
-        "ts": 1794877036931,
-        "event": "plan-start",
-        "scenario": "A05-event-routing-rotation",
-        "nonce": "876939-a05",
-        "taskId": "t5b-A05-event-routing-rotation-876939-a05",
-        "body": "T5B-876939-a05"
-      },
-      {
-        "ts": 1794877037005,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 75,
-        "receivedNanos": 518597723329,
-        "publishedNanos": 518597745038
-      },
-      {
-        "ts": 1794877037110,
-        "event": "snapshot",
-        "generation": 1,
-        "contentVersion": 75,
-        "nanos": 518703142538,
-        "active": "dev.pocketagent.m0target",
-        "activeFocused": true,
-        "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[42, 273, 273, 399], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
-      },
-      {
-        "ts": 1794877037111,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 76,
-        "receivedNanos": 518704533704,
-        "publishedNanos": 518704560329
-      },
-      {
-        "ts": 1794877037449,
-        "event": "snapshot",
-        "generation": 2,
-        "contentVersion": 76,
-        "nanos": 519042522913,
-        "active": "dev.pocketagent.m0target",
-        "activeFocused": true,
-        "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[42, 273, 273, 399], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
-      },
-      {
-        "ts": 1794877037451,
-        "event": "admission-entry",
-        "actionId": "A05-event-routing-rotation-focus-876939-a05",
-        "nanos": 519044493413
-      },
-      {
-        "ts": 1794877037452,
-        "event": "gesture-enqueue",
-        "x": 540,
-        "y": 1246,
-        "sent": true,
-        "scenario": "A05-event-routing-rotation",
-        "nanos": 519045512705
-      },
-      {
-        "ts": 1794877037453,
-        "event": "physical-event",
-        "scenario": "A05-event-routing-rotation",
-        "actionId": "A05-event-routing-rotation-focus-876939-a05",
-        "kind": "tap",
-        "sensitive": false
-      },
-      {
-        "ts": 1794877037513,
-        "event": "api-entry",
-        "actionId": "A05-event-routing-rotation-focus-876939-a05",
-        "kind": "tap",
-        "nanos": 519044704705,
-        "ackNanos": 519106146288
-      },
-      {
-        "ts": 1794877037516,
-        "event": "step",
-        "name": "focus",
-        "state": "COMPLETED",
-        "status": "COMPLETED",
-        "reason": "gesture_completed"
-      },
-      {
-        "ts": 1794877037776,
-        "event": "snapshot",
-        "generation": 3,
-        "contentVersion": 76,
-        "nanos": 519369540121,
-        "active": "dev.pocketagent.m0target",
-        "activeFocused": true,
-        "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[42, 273, 273, 399], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
-      },
-      {
-        "ts": 1794877037809,
-        "event": "snapshot",
-        "generation": 4,
-        "contentVersion": 76,
-        "nanos": 519402349038,
-        "active": "dev.pocketagent.m0target",
-        "activeFocused": true,
-        "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[42, 273, 273, 399], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=输入消息, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
-      },
-      {
-        "ts": 1794877037810,
-        "event": "admission-entry",
-        "actionId": "A05-event-routing-rotation-set-text-876939-a05",
-        "nanos": 519403376080
-      },
-      {
-        "ts": 1794877037818,
-        "event": "api-entry",
-        "actionId": "A05-event-routing-rotation-set-text-876939-a05",
-        "kind": "set_text",
-        "nanos": 519403522621,
-        "ackNanos": 519410663788
-      },
-      {
-        "ts": 1794877037818,
-        "event": "physical-event",
-        "scenario": "A05-event-routing-rotation",
-        "actionId": "A05-event-routing-rotation-set-text-876939-a05",
-        "kind": "set_text",
-        "sensitive": false
-      },
-      {
-        "ts": 1794877037818,
-        "event": "step",
-        "name": "setText",
-        "state": "COMPLETED",
-        "status": "COMPLETED",
-        "reason": "set_text"
-      },
-      {
-        "ts": 1794877037871,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "dev.pocketagent.m0target",
-        "windowKnown": true,
-        "contentVersion": 77,
-        "receivedNanos": 519464565705,
-        "publishedNanos": 519464590455
-      },
-      {
-        "ts": 1794877037887,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 78,
-        "receivedNanos": 519479699580,
-        "publishedNanos": 519479758038
-      },
-      {
-        "ts": 1794877037991,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 79,
-        "receivedNanos": 519584425330,
-        "publishedNanos": 519584458705
-      },
-      {
-        "ts": 1794877038124,
-        "event": "snapshot",
-        "generation": 5,
-        "contentVersion": 79,
-        "nanos": 519716717247,
-        "active": "dev.pocketagent.m0target",
-        "activeFocused": true,
-        "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[42, 273, 273, 399], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=T5B-876939-a05, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
-      },
-      {
-        "ts": 1794877038275,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 80,
-        "receivedNanos": 519868519663,
-        "publishedNanos": 519868555872
-      },
-      {
-        "ts": 1794877038370,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 81,
-        "receivedNanos": 519963487455,
-        "publishedNanos": 519963518372
-      },
-      {
-        "ts": 1794877038390,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 82,
-        "receivedNanos": 519982797288,
-        "publishedNanos": 519982821038
-      },
-      {
-        "ts": 1794877038479,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 83,
-        "receivedNanos": 520071610372,
-        "publishedNanos": 520071633413
-      },
-      {
-        "ts": 1794877038555,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 84,
-        "receivedNanos": 520147904455,
-        "publishedNanos": 520147940830
-      },
-      {
-        "ts": 1794877038556,
-        "event": "ui-capsule",
-        "scenario": "A05-event-routing-rotation",
-        "approvalId": "ap-t5b-A05-event-routing-rotation-876939-a05-1",
-        "recipient": "测试收件人",
-        "body": "T5B-876939-a05",
-        "allowXY": [
-          819,
-          1261
-        ],
-        "denyXY": [
-          441,
-          1261
-        ],
-        "stopXY": [
-          975,
-          712
-        ]
-      },
-      {
-        "ts": 1794877038556,
-        "event": "capsule-coords",
-        "allowXY": [
-          819,
-          1261
-        ],
-        "denyXY": [
-          441,
-          1261
-        ],
-        "stopXY": [
-          975,
-          712
-        ]
-      },
-      {
-        "ts": 1794877038686,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 85,
-        "receivedNanos": 520279383164,
-        "publishedNanos": 520279421789
-      },
-      {
-        "ts": 1794877038687,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 86,
-        "receivedNanos": 520279814539,
-        "publishedNanos": 520279821789
-      },
-      {
-        "ts": 1794877038844,
-        "event": "capsule-tap",
-        "action": "allow",
-        "scenario": "A05-event-routing-rotation"
-      },
-      {
-        "ts": 1794877039277,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 87,
-        "receivedNanos": 520870301080,
-        "publishedNanos": 520870331039
-      },
-      {
-        "ts": 1794877039278,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "dev.pocketagent.m0c",
-        "windowKnown": true,
-        "contentVersion": 88,
-        "receivedNanos": 520870706789,
-        "publishedNanos": 520870713664
-      },
-      {
-        "ts": 1794877039352,
-        "event": "bio-prompt",
-        "approvalId": "ap-t5b-A05-event-routing-rotation-876939-a05-1"
-      },
-      {
-        "ts": 1794877039418,
-        "event": "invalidation",
-        "type": 32,
-        "pkg": "dev.pocketagent.m0c",
-        "windowKnown": true,
-        "contentVersion": 89,
-        "receivedNanos": 521010707747,
-        "publishedNanos": 521010737414
-      },
-      {
-        "ts": 1794877039419,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 90,
-        "receivedNanos": 521011903206,
-        "publishedNanos": 521011925581
-      },
-      {
-        "ts": 1794877039478,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 91,
-        "receivedNanos": 521071307956,
-        "publishedNanos": 521071344706
-      },
-      {
-        "ts": 1794877039573,
-        "event": "invalidation",
-        "type": 32,
-        "pkg": "dev.pocketagent.m0c",
-        "windowKnown": true,
-        "contentVersion": 92,
-        "receivedNanos": 521166232039,
-        "publishedNanos": 521166254497
-      },
-      {
-        "ts": 1794877039628,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 93,
-        "receivedNanos": 521221489039,
-        "publishedNanos": 521221515622
-      },
-      {
-        "ts": 1794877039757,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 94,
-        "receivedNanos": 521349633497,
-        "publishedNanos": 521349668456
-      },
-      {
-        "ts": 1794877039893,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.android.systemui",
-        "windowKnown": true,
-        "contentVersion": 95,
-        "receivedNanos": 521486052247,
-        "publishedNanos": 521486087372
-      },
-      {
-        "ts": 1794877039895,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 96,
-        "receivedNanos": 521487858997,
-        "publishedNanos": 521487875706
-      },
-      {
-        "ts": 1794877039990,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 97,
-        "receivedNanos": 521582789872,
-        "publishedNanos": 521582829997
-      },
-      {
-        "ts": 1794877040373,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.android.systemui",
-        "windowKnown": true,
-        "contentVersion": 98,
-        "receivedNanos": 521966299373,
-        "publishedNanos": 521966366039
-      },
-      {
-        "ts": 1794877040374,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.android.systemui",
-        "windowKnown": true,
-        "contentVersion": 99,
-        "receivedNanos": 521966771123,
-        "publishedNanos": 521966779998
-      },
-      {
-        "ts": 1794877040374,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.android.systemui",
-        "windowKnown": true,
-        "contentVersion": 100,
-        "receivedNanos": 521966981956,
-        "publishedNanos": 521966987789
-      },
-      {
-        "ts": 1794877040807,
-        "event": "invalidation",
-        "type": 32,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 101,
-        "receivedNanos": 522400483456,
-        "publishedNanos": 522400515665
-      },
-      {
-        "ts": 1794877040821,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 102,
-        "receivedNanos": 522413644498,
-        "publishedNanos": 522413675831
-      },
-      {
-        "ts": 1794877040870,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 103,
-        "receivedNanos": 522462626206,
-        "publishedNanos": 522462652790
-      },
-      {
-        "ts": 1794877040988,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 104,
-        "receivedNanos": 522580976998,
-        "publishedNanos": 522581019790
-      },
-      {
-        "ts": 1794877041049,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 105,
-        "receivedNanos": 522641781873,
-        "publishedNanos": 522641858040
-      },
-      {
-        "ts": 1794877043358,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 106,
-        "receivedNanos": 524951379416,
-        "publishedNanos": 524951400374
-      },
-      {
-        "ts": 1794877043409,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 107,
-        "receivedNanos": 525002392666,
-        "publishedNanos": 525002419457
-      },
-      {
-        "ts": 1794877043475,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 108,
-        "receivedNanos": 525067789291,
-        "publishedNanos": 525067826416
-      },
-      {
-        "ts": 1794877043522,
-        "event": "auth-result",
-        "approvalId": "ap-t5b-A05-event-routing-rotation-876939-a05-1",
-        "result": "SUCCESS"
-      },
-      {
-        "ts": 1794877043829,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 109,
-        "receivedNanos": 525421601708,
-        "publishedNanos": 525421630958
-      },
-      {
-        "ts": 1794877043837,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "dev.pocketagent.m0target",
-        "windowKnown": true,
-        "contentVersion": 110,
-        "receivedNanos": 525429873541,
-        "publishedNanos": 525429896874
-      },
-      {
-        "ts": 1794877043838,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 111,
-        "receivedNanos": 525431197916,
-        "publishedNanos": 525431213416
-      },
-      {
-        "ts": 1794877044095,
-        "event": "invalidation",
-        "type": 32,
-        "pkg": "dev.pocketagent.m0target",
-        "windowKnown": true,
-        "contentVersion": 112,
-        "receivedNanos": 525687777874,
-        "publishedNanos": 525687793958
-      },
-      {
-        "ts": 1794877044096,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 113,
-        "receivedNanos": 525689084333,
-        "publishedNanos": 525689101124
-      },
-      {
-        "ts": 1794877044097,
-        "event": "invalidation",
-        "type": 32,
-        "pkg": "dev.pocketagent.m0target",
-        "windowKnown": true,
-        "contentVersion": 114,
-        "receivedNanos": 525689355541,
-        "publishedNanos": 525689361833
-      },
-      {
-        "ts": 1794877044127,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 115,
-        "receivedNanos": 525719742708,
-        "publishedNanos": 525719773166
-      },
-      {
-        "ts": 1794877044195,
-        "event": "finish-latency",
-        "scenario": "A05-event-routing-rotation",
-        "finishToTargetMs": 681.858708
-      },
-      {
-        "ts": 1794877044200,
-        "event": "snapshot",
-        "generation": 6,
-        "contentVersion": 115,
-        "nanos": 525793187958,
-        "active": "dev.pocketagent.m0target",
-        "activeFocused": true,
-        "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[-4, 174, 991, 252], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[-4, 273, 226, 399], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=T5B-876939-a05, bounds=[-4, 2004, 991, 2128], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[823, 2149, 991, 2295], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[823, 2149, 991, 2295], visible=true}]"
-      },
-      {
-        "ts": 1794877044269,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 116,
-        "receivedNanos": 525862174041,
-        "publishedNanos": 525862200708
-      },
-      {
-        "ts": 1794877044330,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "dev.pocketagent.m0target",
-        "windowKnown": true,
-        "contentVersion": 117,
-        "receivedNanos": 525923309750,
-        "publishedNanos": 525923327250
-      },
-      {
-        "ts": 1794877044494,
-        "event": "invalidation",
-        "type": 32,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 118,
-        "receivedNanos": 526087470500,
-        "publishedNanos": 526087483541
-      },
-      {
-        "ts": 1794877044495,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 119,
-        "receivedNanos": 526087919250,
-        "publishedNanos": 526087928625
-      },
-      {
-        "ts": 1794877044529,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 120,
-        "receivedNanos": 526122236625,
-        "publishedNanos": 526122263583
-      },
-      {
-        "ts": 1794877044530,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "dev.pocketagent.m0target",
-        "windowKnown": true,
-        "contentVersion": 121,
-        "receivedNanos": 526122727583,
-        "publishedNanos": 526122744666
-      },
-      {
-        "ts": 1794877044530,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 122,
-        "receivedNanos": 526122999416,
-        "publishedNanos": 526123006416
-      },
-      {
-        "ts": 1794877044530,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 123,
-        "receivedNanos": 526123204375,
-        "publishedNanos": 526123212000
-      },
-      {
-        "ts": 1794877044828,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 124,
-        "receivedNanos": 526421280500,
-        "publishedNanos": 526421322416
-      },
-      {
-        "ts": 1794877044829,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 125,
-        "receivedNanos": 526421876750,
-        "publishedNanos": 526421886458
-      },
-      {
-        "ts": 1794877045030,
-        "event": "snapshot",
-        "generation": 7,
-        "contentVersion": 125,
-        "nanos": 526622590000,
-        "active": "dev.pocketagent.m0target",
-        "activeFocused": true,
-        "stabilityMs": 0,
-        "elements": "[{ref=dev.pocketagent.m0target:id/title, label=测试收件人, bounds=[42, 174, 1038, 252], visible=true}, {ref=dev.pocketagent.m0target:id/safe_send, label=继续, bounds=[42, 273, 273, 399], visible=true}, {ref=dev.pocketagent.m0target:id/input, label=T5B-876939-a05, bounds=[42, 1184, 1038, 1308], visible=true}, {ref=dev.pocketagent.m0target:id/send_area, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}, {ref=dev.pocketagent.m0target:id/send, label=发送, bounds=[870, 1329, 1038, 1475], visible=true}]"
-      },
-      {
-        "ts": 1794877045034,
-        "event": "after-final-held",
-        "scenario": "A05-event-routing-rotation",
-        "nanos": 526627027667
-      },
-      {
-        "ts": 1794877045873,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 127,
-        "receivedNanos": 527466245750,
-        "publishedNanos": 527466298542
-      },
-      {
-        "ts": 1794877045874,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 128,
-        "receivedNanos": 527466780375,
-        "publishedNanos": 527466797542
-      },
-      {
-        "ts": 1794877045929,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 129,
-        "receivedNanos": 527521766167,
-        "publishedNanos": 527521803500
-      },
-      {
-        "ts": 1794877045929,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "dev.pocketagent.m0target",
-        "windowKnown": true,
-        "contentVersion": 130,
-        "receivedNanos": 527522150750,
-        "publishedNanos": 527522158334
-      },
-      {
-        "ts": 1794877046011,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.android.systemui",
-        "windowKnown": true,
-        "contentVersion": 131,
-        "receivedNanos": 527603775792,
-        "publishedNanos": 527603809375
-      },
-      {
-        "ts": 1794877046120,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 132,
-        "receivedNanos": 527712666500,
-        "publishedNanos": 527712707792
-      },
-      {
-        "ts": 1794877046193,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.android.systemui",
-        "windowKnown": true,
-        "contentVersion": 133,
-        "receivedNanos": 527786531000,
-        "publishedNanos": 527786574209
-      },
-      {
-        "ts": 1794877046322,
-        "event": "semantic-rebind",
-        "actionId": "A05-event-routing-rotation-send-876939-a05",
-        "prepared": "Bounds(left=823, top=1329, right=991, bottom=1475)",
-        "target": "Bounds(left=870, top=1329, right=1038, bottom=1475)",
-        "duplicate": false
-      },
-      {
-        "ts": 1794877046322,
-        "event": "admission-entry",
-        "actionId": "A05-event-routing-rotation-send-876939-a05",
-        "nanos": 527915368959
-      },
-      {
-        "ts": 1794877046342,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "com.google.android.inputmethod.latin",
-        "windowKnown": true,
-        "contentVersion": 134,
-        "receivedNanos": 527935217626,
-        "publishedNanos": 527935253417
-      },
-      {
-        "ts": 1794877046346,
-        "event": "flow-end",
-        "scenario": "A05-event-routing-rotation",
-        "state": "HANDOFF",
-        "status": "NOT_DISPATCHED",
-        "reason": "enqueue_rejected",
-        "taskId": "t5b-A05-event-routing-rotation-876939-a05"
-      },
-      {
-        "ts": 1794877046347,
-        "event": "metrics",
-        "scenario": "A05-event-routing-rotation",
-        "reason": "flow-end",
-        "stopAcceptedLatencyMs": 0,
-        "dispatchesAfterStop": 0
-      },
-      {
-        "ts": 1794877046351,
-        "event": "plan-done",
-        "taskId": "t5b-A05-event-routing-rotation-876939-a05",
-        "state": "HANDOFF",
-        "durable": true
-      },
-      {
-        "ts": 1794877046384,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "dev.pocketagent.m0target",
-        "windowKnown": true,
-        "contentVersion": 135,
-        "receivedNanos": 527976628251,
-        "publishedNanos": 527976667251
-      },
-      {
-        "ts": 1794877046434,
-        "event": "invalidation",
-        "type": 32,
-        "pkg": "dev.pocketagent.m0target",
-        "windowKnown": true,
-        "contentVersion": 136,
-        "receivedNanos": 528026659167,
-        "publishedNanos": 528026681542
-      },
-      {
-        "ts": 1794877046486,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "dev.pocketagent.m0target",
-        "windowKnown": true,
-        "contentVersion": 137,
-        "receivedNanos": 528078620834,
-        "publishedNanos": 528078660376
-      },
-      {
-        "ts": 1794877046497,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 138,
-        "receivedNanos": 528090556376,
-        "publishedNanos": 528090575792
-      },
-      {
-        "ts": 1794877046575,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 139,
-        "receivedNanos": 528168452834,
-        "publishedNanos": 528168492042
-      },
-      {
-        "ts": 1794877046594,
-        "event": "invalidation",
-        "type": 32,
-        "pkg": "dev.pocketagent.m0target",
-        "windowKnown": true,
-        "contentVersion": 140,
-        "receivedNanos": 528186923792,
-        "publishedNanos": 528186947751
-      },
-      {
-        "ts": 1794877046666,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 141,
-        "receivedNanos": 528259175584,
-        "publishedNanos": 528259210834
-      },
-      {
-        "ts": 1794877046742,
-        "event": "invalidation",
-        "type": 4194304,
-        "windowKnown": true,
-        "contentVersion": 142,
-        "receivedNanos": 528335309042,
-        "publishedNanos": 528335336667
-      },
-      {
-        "ts": 1794877046743,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "dev.pocketagent.m0target",
-        "windowKnown": true,
-        "contentVersion": 143,
-        "receivedNanos": 528335670001,
-        "publishedNanos": 528335677959
-      },
-      {
-        "ts": 1794877046887,
-        "event": "invalidation",
-        "type": 2048,
-        "pkg": "dev.pocketagent.m0target",
-        "windowKnown": true,
-        "contentVersion": 145,
-        "receivedNanos": 528479683209,
-        "publishedNanos": 528479704292
-      }
-    ],
     "pass": true
   },
   {

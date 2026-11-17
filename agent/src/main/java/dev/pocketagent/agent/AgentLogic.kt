@@ -1,7 +1,18 @@
 package dev.pocketagent.agent
 
 /** Pure state/event decisions shared by EngineSession and unit tests. */
+enum class PlannerFailureKind { UNCONFIGURED, NETWORK, AUTH, PARSE }
+
 object AgentLogic {
+    fun supportsPackage(pkg: String): Boolean = pkg == "dev.pocketagent.m0target"
+
+    fun plannerFailureKind(t: Throwable): PlannerFailureKind = when {
+        t is dev.pocketagent.llm.LlmError.Http && (t.code == 401 || t.code == 403) -> PlannerFailureKind.AUTH
+        t is dev.pocketagent.llm.LlmError.Timeout || t is java.io.IOException -> PlannerFailureKind.NETWORK
+        t is PlannerUnavailable && t.message?.contains("configured") == true -> PlannerFailureKind.UNCONFIGURED
+        else -> PlannerFailureKind.PARSE
+    }
+
     fun acceptsRun(activeRunId: String?, incomingRunId: String): Boolean =
         activeRunId != null && incomingRunId.isNotBlank() && incomingRunId == activeRunId
 
@@ -15,6 +26,9 @@ object AgentLogic {
 
     fun terminalState(engineState: String, status: String = "", reason: String = ""): TaskState {
         if (reason == "body_equals_hint" && status == "NOT_DISPATCHED") return TaskState.Failed
+        if (status == "NOT_DISPATCHED" && (reason == "auth_cancel" || reason == "denied" || engineState == "IDLE")) {
+            return TaskState.Stopped
+        }
         return when (engineState) {
         "COMPLETED" -> TaskState.Done
         "STOPPED" -> TaskState.Stopped

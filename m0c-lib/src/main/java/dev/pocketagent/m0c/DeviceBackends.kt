@@ -51,7 +51,7 @@ class DeviceObservationBackend(
     private val service: M0cService,
     private val targetPkg: String,
     private val waitForTarget: Boolean = true,
-    private val timeoutMillis: Long = 5000L,
+    private val timeoutMillis: Long = 8000L,
 ) : ObservationBackend {
     private val incarnation = UUID.randomUUID().toString()
 
@@ -424,7 +424,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         val input = service.resolveNode(request.target) ?: return failed("node_missing")
         if (!service.isEditable(input)) return failed("editor_target_not_editable")
         if (!service.settleBeforeCommit(cancelled)) return failed("cancelled_before_commit")
-        val deadline = SystemClock.uptimeMillis() + 2200L
+        val deadline = SystemClock.uptimeMillis() + 6000L
         while (SystemClock.uptimeMillis() <= deadline) {
             if (cancelled()) return failed("cancelled_before_commit")
             val key = service.findImeActionNode()

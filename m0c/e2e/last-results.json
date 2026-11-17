@@ -1,6 +1,6 @@
 {
   "serial": "emulator-5554",
-  "run_id": "877241",
+  "run_id": "934536",
   "results": [
     {
       "id": "E1-happy-button",
@@ -17,7 +17,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877199245,
+          "ts": 1794934558911,
           "event": "metrics",
           "scenario": "E1-happy-button",
           "reason": "flow-end",
@@ -27,14 +27,14 @@
       ],
       "latency": [
         {
-          "ts": 1794877198316,
+          "ts": 1794934556655,
           "event": "finish-latency",
           "scenario": "E1-happy-button",
-          "finishToTargetMs": 421.963875
+          "finishToTargetMs": 1535.604792
         }
       ],
       "physical": 1,
-      "nonce": "877241-e1"
+      "nonce": "934536-e1"
     },
     {
       "id": "E2-happy-ime-send",
@@ -51,7 +51,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877221762,
+          "ts": 1794934599192,
           "event": "metrics",
           "scenario": "E2-happy-ime-send",
           "reason": "flow-end",
@@ -61,14 +61,14 @@
       ],
       "latency": [
         {
-          "ts": 1794877220298,
+          "ts": 1794934596225,
           "event": "finish-latency",
           "scenario": "E2-happy-ime-send",
-          "finishToTargetMs": 459.006375
+          "finishToTargetMs": 4430.521836
         }
       ],
       "physical": 1,
-      "nonce": "877241-e2"
+      "nonce": "934536-e2"
     },
     {
       "id": "E3-deny",
@@ -82,7 +82,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877237858,
+          "ts": 1794934627911,
           "event": "metrics",
           "scenario": "E3-deny",
           "reason": "flow-end",
@@ -92,7 +92,7 @@
       ],
       "latency": [],
       "physical": 0,
-      "nonce": "877241-e3"
+      "nonce": "934536-e3"
     },
     {
       "id": "E4-auth-cancel",
@@ -106,7 +106,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877256761,
+          "ts": 1794934653635,
           "event": "metrics",
           "scenario": "E4-auth-cancel",
           "reason": "flow-end",
@@ -116,7 +116,7 @@
       ],
       "latency": [],
       "physical": 0,
-      "nonce": "877241-e4"
+      "nonce": "934536-e4"
     },
     {
       "id": "E5-tamper-body-during-auth",
@@ -131,7 +131,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877279354,
+          "ts": 1794934701693,
           "event": "metrics",
           "scenario": "E5-tamper-body-during-auth",
           "reason": "flow-end",
@@ -139,16 +139,9 @@
           "dispatchesAfterStop": 0
         }
       ],
-      "latency": [
-        {
-          "ts": 1794877279348,
-          "event": "finish-latency",
-          "scenario": "E5-tamper-body-during-auth",
-          "finishToTargetMs": 497.748291
-        }
-      ],
+      "latency": [],
       "physical": 0,
-      "nonce": "877241-e5"
+      "nonce": "934536-e5"
     },
     {
       "id": "E6-tamper-recipient-during-auth",
@@ -163,7 +156,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877300924,
+          "ts": 1794934739771,
           "event": "metrics",
           "scenario": "E6-tamper-recipient-during-auth",
           "reason": "flow-end",
@@ -173,14 +166,20 @@
       ],
       "latency": [
         {
-          "ts": 1794877300917,
+          "ts": 1794934720151,
           "event": "finish-latency",
           "scenario": "E6-tamper-recipient-during-auth",
-          "finishToTargetMs": 643.324375
+          "finishToTargetMs": 24267.90147
+        },
+        {
+          "ts": 1794934739758,
+          "event": "finish-latency",
+          "scenario": "E6-tamper-recipient-during-auth",
+          "finishToTargetMs": 3893.503877
         }
       ],
       "physical": 0,
-      "nonce": "877241-e6"
+      "nonce": "934536-e6"
     },
     {
       "id": "E7-stop-during-auth",
@@ -194,7 +193,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877317511,
+          "ts": 1794934799603,
           "event": "metrics",
           "scenario": "E7-stop-during-auth",
           "reason": "debug-stop",
@@ -202,7 +201,7 @@
           "dispatchesAfterStop": 0
         },
         {
-          "ts": 1794877317667,
+          "ts": 1794934799882,
           "event": "metrics",
           "scenario": "E7-stop-during-auth",
           "reason": "flow-end",
@@ -212,48 +211,156 @@
       ],
       "latency": [],
       "physical": 0,
-      "nonce": "877241-e7"
+      "nonce": "934536-e7"
     },
     {
       "id": "E8-crash-after-authorized",
-      "pass": true,
-      "errors": [],
-      "sent": 0,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "authorized",
-        "needs_reconcile"
+      "pass": false,
+      "errors": [
+        "exception: accessibility service did not connect"
       ],
+      "sent": 0,
+      "stages": [],
+      "attemptEvidence": {
+        "journal": [],
+        "sent": []
+      },
       "metrics": [],
-      "latency": [],
-      "physical": 0,
-      "nonce": "877241-e8"
+      "latency": []
     },
     {
       "id": "E9-crash-after-dispatched",
-      "pass": true,
-      "errors": [],
-      "sent": 1,
+      "pass": false,
+      "errors": [
+        "exception: E9-crash-after-dispatched: capsule did not appear"
+      ],
+      "sent": 0,
       "stages": [
         "intent",
-        "approval_requested",
-        "authorized",
         "dispatched",
-        "needs_reconcile",
-        "completed"
+        "completed",
+        "reported",
+        "intent",
+        "dispatched",
+        "completed",
+        "reported",
+        "intent",
+        "handoff"
       ],
+      "attemptEvidence": {
+        "journal": [
+          {
+            "at": 1794934877940,
+            "taskId": "t5b-E9-crash-after-dispatched-934536-e9",
+            "actionId": "E9-crash-after-dispatched-focus-934536-e9",
+            "stage": "intent",
+            "detail": {
+              "kind": "tap",
+              "targetPkg": "dev.pocketagent.m0target",
+              "targetRef": "dev.pocketagent.m0target:id/input",
+              "toolCallId": "tool-e6807eb5-6f45-4f6f-ac59-633a05b85e6c"
+            }
+          },
+          {
+            "at": 1794934880985,
+            "taskId": "t5b-E9-crash-after-dispatched-934536-e9",
+            "actionId": "E9-crash-after-dispatched-focus-934536-e9",
+            "stage": "dispatched",
+            "detail": {
+              "approvalId": "none",
+              "targetPkg": "dev.pocketagent.m0target",
+              "targetRef": "dev.pocketagent.m0target:id/input",
+              "windowId": "0",
+              "preBubbleCount": "0",
+              "observedGeneration": "1",
+              "incarnation": "41accff7-7c7a-4dd9-8220-eca40f8b774c"
+            }
+          },
+          {
+            "at": 1794934883152,
+            "taskId": "t5b-E9-crash-after-dispatched-934536-e9",
+            "actionId": "E9-crash-after-dispatched-focus-934536-e9",
+            "stage": "completed",
+            "detail": {
+              "reason": "non_sensitive"
+            }
+          },
+          {
+            "at": 1794934883153,
+            "taskId": "t5b-E9-crash-after-dispatched-934536-e9",
+            "actionId": "E9-crash-after-dispatched-focus-934536-e9",
+            "stage": "reported",
+            "detail": {}
+          },
+          {
+            "at": 1794934883536,
+            "taskId": "t5b-E9-crash-after-dispatched-934536-e9",
+            "actionId": "E9-crash-after-dispatched-set-text-934536-e9",
+            "stage": "intent",
+            "detail": {
+              "kind": "set_text",
+              "targetPkg": "dev.pocketagent.m0target",
+              "targetRef": "dev.pocketagent.m0target:id/input",
+              "toolCallId": "tool-faf7fefe-0a32-49f1-bd91-ba2196940202"
+            }
+          },
+          {
+            "at": 1794934883875,
+            "taskId": "t5b-E9-crash-after-dispatched-934536-e9",
+            "actionId": "E9-crash-after-dispatched-set-text-934536-e9",
+            "stage": "dispatched",
+            "detail": {
+              "approvalId": "none",
+              "targetPkg": "dev.pocketagent.m0target",
+              "targetRef": "dev.pocketagent.m0target:id/input",
+              "windowId": "0",
+              "preBubbleCount": "0",
+              "observedGeneration": "3",
+              "incarnation": "41accff7-7c7a-4dd9-8220-eca40f8b774c"
+            }
+          },
+          {
+            "at": 1794934885434,
+            "taskId": "t5b-E9-crash-after-dispatched-934536-e9",
+            "actionId": "E9-crash-after-dispatched-set-text-934536-e9",
+            "stage": "completed",
+            "detail": {
+              "reason": "non_sensitive"
+            }
+          },
+          {
+            "at": 1794934885436,
+            "taskId": "t5b-E9-crash-after-dispatched-934536-e9",
+            "actionId": "E9-crash-after-dispatched-set-text-934536-e9",
+            "stage": "reported",
+            "detail": {}
+          },
+          {
+            "at": 1794934886028,
+            "taskId": "t5b-E9-crash-after-dispatched-934536-e9",
+            "actionId": "E9-crash-after-dispatched-send-934536-e9",
+            "stage": "intent",
+            "detail": {
+              "kind": "tap",
+              "targetPkg": "dev.pocketagent.m0target",
+              "targetRef": "dev.pocketagent.m0target:id/send",
+              "toolCallId": "tool-0d717bd8-ba43-43f3-bc47-8525ec29dc6b"
+            }
+          },
+          {
+            "at": 1794934891145,
+            "taskId": "t5b-E9-crash-after-dispatched-934536-e9",
+            "actionId": "E9-crash-after-dispatched-send-934536-e9",
+            "stage": "handoff",
+            "detail": {
+              "reason": "target_unobservable"
+            }
+          }
+        ],
+        "sent": []
+      },
       "metrics": [],
-      "latency": [
-        {
-          "ts": 1794877349646,
-          "event": "finish-latency",
-          "scenario": "E9-crash-after-dispatched",
-          "finishToTargetMs": 234.295
-        }
-      ],
-      "physical": 1,
-      "nonce": "877241-e9"
+      "latency": []
     },
     {
       "id": "E11-own-ui-not-observable",
@@ -264,10 +371,19 @@
         "intent",
         "rejected"
       ],
-      "metrics": [],
+      "metrics": [
+        {
+          "ts": 1794934906397,
+          "event": "metrics",
+          "scenario": "E11-own-ui-not-observable",
+          "reason": "debug-stop",
+          "stopAcceptedLatencyMs": 0,
+          "dispatchesAfterStop": 0
+        }
+      ],
       "latency": [],
       "physical": 0,
-      "nonce": "877241-e11"
+      "nonce": "934536-e11"
     },
     {
       "id": "E12-unlabeled-parent-send",
@@ -281,7 +397,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877365047,
+          "ts": 1794934926837,
           "event": "metrics",
           "scenario": "E12-unlabeled-parent-send",
           "reason": "flow-end",
@@ -291,7 +407,7 @@
       ],
       "latency": [],
       "physical": 0,
-      "nonce": "877241-e12"
+      "nonce": "934536-e12"
     },
     {
       "id": "E13-reinject-guard",
@@ -308,7 +424,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877389150,
+          "ts": 1794934952478,
           "event": "metrics",
           "scenario": "E13-reinject-guard",
           "reason": "flow-end",
@@ -318,14 +434,14 @@
       ],
       "latency": [
         {
-          "ts": 1794877388710,
+          "ts": 1794934951734,
           "event": "finish-latency",
           "scenario": "E13-reinject-guard",
-          "finishToTargetMs": 986.137167
+          "finishToTargetMs": 938.331667
         }
       ],
       "physical": 1,
-      "nonce": "877241-e13"
+      "nonce": "934536-e13"
     },
     {
       "id": "E14-change-after-claim",
@@ -341,7 +457,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877410680,
+          "ts": 1794934974714,
           "event": "metrics",
           "scenario": "E14-change-after-claim",
           "reason": "flow-end",
@@ -351,14 +467,14 @@
       ],
       "latency": [
         {
-          "ts": 1794877410012,
+          "ts": 1794934973826,
           "event": "finish-latency",
           "scenario": "E14-change-after-claim",
-          "finishToTargetMs": 605.719209
+          "finishToTargetMs": 479.941334
         }
       ],
       "physical": 0,
-      "nonce": "877241-e14"
+      "nonce": "934536-e14"
     },
     {
       "id": "E15-icon-only-send",
@@ -372,7 +488,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877427001,
+          "ts": 1794934991221,
           "event": "metrics",
           "scenario": "E15-icon-only-send",
           "reason": "flow-end",
@@ -382,7 +498,7 @@
       ],
       "latency": [],
       "physical": 0,
-      "nonce": "877241-e15"
+      "nonce": "934536-e15"
     },
     {
       "id": "E16-change-during-prep",
@@ -398,7 +514,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877448755,
+          "ts": 1794935015032,
           "event": "metrics",
           "scenario": "E16-change-during-prep",
           "reason": "flow-end",
@@ -408,14 +524,14 @@
       ],
       "latency": [
         {
-          "ts": 1794877447912,
+          "ts": 1794935014166,
           "event": "finish-latency",
           "scenario": "E16-change-during-prep",
-          "finishToTargetMs": 297.5325
+          "finishToTargetMs": 565.354959
         }
       ],
       "physical": 0,
-      "nonce": "877241-e16"
+      "nonce": "934536-e16"
     },
     {
       "id": "E17-safe-becomes-send",
@@ -429,7 +545,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877465030,
+          "ts": 1794935031611,
           "event": "metrics",
           "scenario": "E17-safe-becomes-send",
           "reason": "flow-end",
@@ -439,7 +555,7 @@
       ],
       "latency": [],
       "physical": 0,
-      "nonce": "877241-e17"
+      "nonce": "934536-e17"
     },
     {
       "id": "E18-send-moved",
@@ -455,7 +571,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877487080,
+          "ts": 1794935054497,
           "event": "metrics",
           "scenario": "E18-send-moved",
           "reason": "flow-end",
@@ -465,14 +581,14 @@
       ],
       "latency": [
         {
-          "ts": 1794877486356,
+          "ts": 1794935053919,
           "event": "finish-latency",
           "scenario": "E18-send-moved",
-          "finishToTargetMs": 1048.384709
+          "finishToTargetMs": 770.367167
         }
       ],
       "physical": 0,
-      "nonce": "877241-e18"
+      "nonce": "934536-e18"
     },
     {
       "id": "E19-stop-on-main-during-commit",
@@ -488,7 +604,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877508578,
+          "ts": 1794935077716,
           "event": "metrics",
           "scenario": "E19-stop-on-main-during-commit",
           "reason": "debug-stop",
@@ -496,25 +612,25 @@
           "dispatchesAfterStop": 0
         },
         {
-          "ts": 1794877508960,
+          "ts": 1794935078125,
           "event": "metrics",
           "scenario": "E19-stop-on-main-during-commit",
           "reason": "flow-end",
           "stopAcceptedLatencyMs": 0,
           "dispatchesAfterStop": 0,
-          "inFlightFinishMs": 381
+          "inFlightFinishMs": 408
         }
       ],
       "latency": [
         {
-          "ts": 1794877508352,
+          "ts": 1794935077531,
           "event": "finish-latency",
           "scenario": "E19-stop-on-main-during-commit",
-          "finishToTargetMs": 593.077417
+          "finishToTargetMs": 1028.481792
         }
       ],
       "physical": 0,
-      "nonce": "877241-e19"
+      "nonce": "934536-e19"
     },
     {
       "id": "E10-no-secure-lock",
@@ -528,7 +644,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794877527696,
+          "ts": 1794935106606,
           "event": "metrics",
           "scenario": "E10-no-secure-lock",
           "reason": "flow-end",
@@ -538,24 +654,22 @@
       ],
       "latency": [],
       "physical": 0,
-      "nonce": "877241-e10"
+      "nonce": "934536-e10"
     }
   ],
   "latency": {
-    "E1-happy-button": 421.963875,
-    "E2-happy-ime-send": 459.006375,
-    "E5-tamper-body-during-auth": 497.748291,
-    "E6-tamper-recipient-during-auth": 643.324375,
-    "E9-crash-after-dispatched": 234.295,
-    "E13-reinject-guard": 986.137167,
-    "E14-change-after-claim": 605.719209,
-    "E16-change-during-prep": 297.5325,
-    "E18-send-moved": 1048.384709,
-    "E19-stop-on-main-during-commit": 593.077417
+    "E1-happy-button": 1535.604792,
+    "E2-happy-ime-send": 4430.521836,
+    "E6-tamper-recipient-during-auth": 3893.503877,
+    "E13-reinject-guard": 938.331667,
+    "E14-change-after-claim": 479.941334,
+    "E16-change-during-prep": 565.354959,
+    "E18-send-moved": 770.367167,
+    "E19-stop-on-main-during-commit": 1028.481792
   },
   "stop_metrics": [
     {
-      "ts": 1794877317511,
+      "ts": 1794934799603,
       "event": "metrics",
       "scenario": "E7-stop-during-auth",
       "reason": "debug-stop",
@@ -563,7 +677,7 @@
       "dispatchesAfterStop": 0
     },
     {
-      "ts": 1794877317667,
+      "ts": 1794934799882,
       "event": "metrics",
       "scenario": "E7-stop-during-auth",
       "reason": "flow-end",

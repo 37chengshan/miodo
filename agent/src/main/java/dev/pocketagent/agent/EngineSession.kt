@@ -97,7 +97,7 @@ class EngineSession(
         plannerJob = scope.launch {
             val result = runCatching { withContext(Dispatchers.IO) { planner.plan(text, PlanContext()) } }
             result.onSuccess { p ->
-                if (p.pkg != "dev.pocketagent.m0target") {
+                if (!AgentLogic.supportsPackage(p.pkg)) {
                     mutable.update {
                         it.copy(thinking = false, mood = Mood.Tripped,
                             rows = it.rows + Row.Assistant(++seq, context.getString(R.string.agent_unsupported_pkg, p.pkg)))
@@ -127,11 +127,11 @@ class EngineSession(
         }
     }
 
-    private fun plannerMessage(t: Throwable): String = when {
-        t is dev.pocketagent.llm.LlmError.Http && (t.code == 401 || t.code == 403) -> context.getString(R.string.agent_planner_auth)
-        t is dev.pocketagent.llm.LlmError.Timeout || t is java.io.IOException -> context.getString(R.string.agent_planner_network)
-        t is PlannerUnavailable && t.message?.contains("configured") == true -> context.getString(R.string.agent_planner_unconfigured)
-        else -> context.getString(R.string.agent_planner_parse)
+    private fun plannerMessage(t: Throwable): String = when (AgentLogic.plannerFailureKind(t)) {
+        PlannerFailureKind.AUTH -> context.getString(R.string.agent_planner_auth)
+        PlannerFailureKind.NETWORK -> context.getString(R.string.agent_planner_network)
+        PlannerFailureKind.UNCONFIGURED -> context.getString(R.string.agent_planner_unconfigured)
+        PlannerFailureKind.PARSE -> context.getString(R.string.agent_planner_parse)
     }
 
     private fun startEngine(userText: String, p: AgentPlan) {

@@ -315,6 +315,8 @@ def setup_device(adb: Adb):
     adb.shell("settings", "put", "global", "transition_animation_scale", animation_scale)
     adb.shell("settings", "put", "global", "animator_duration_scale", animation_scale)
     adb.shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
+    # AdbKeyboard has no IME action key; use the normal Gboard for IME-send scenarios.
+    adb.shell("ime", "set", "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME")
     set_pin(adb)
     enable_service(adb)
     if not service_ready(adb, timeout=8):

@@ -56,9 +56,28 @@ class AgentLogicTest {
         assertTrue(AgentLogic.receiptMayApply("r", "r", false))
         assertEquals(TaskState.Done, AgentLogic.terminalState("COMPLETED"))
         assertEquals(TaskState.Stopped, AgentLogic.terminalState("STOPPED"))
+        assertEquals(TaskState.Stopped, AgentLogic.terminalState("IDLE", "NOT_DISPATCHED", "auth_cancel"))
         assertEquals(TaskState.NeedsYou, AgentLogic.terminalState("NEEDS_OWNER"))
         assertEquals(TaskState.NeedsYou, AgentLogic.terminalState("NEEDS_OWNER", "NOT_DISPATCHED", "no_secure_lock"))
         assertEquals(TaskState.Failed, AgentLogic.terminalState("SOMETHING"))
+    }
+
+    @Test fun plannerFailureClassesAndPackage() {
+        assertFalse(AgentLogic.supportsPackage("com.example.other"))
+        assertTrue(AgentLogic.supportsPackage("dev.pocketagent.m0target"))
+        assertEquals(PlannerFailureKind.UNCONFIGURED, AgentLogic.plannerFailureKind(PlannerUnavailable("LLM not configured")))
+        assertEquals(PlannerFailureKind.NETWORK, AgentLogic.plannerFailureKind(dev.pocketagent.llm.LlmError.Timeout()))
+        assertEquals(PlannerFailureKind.NETWORK, AgentLogic.plannerFailureKind(java.io.IOException("net")))
+        assertEquals(PlannerFailureKind.AUTH, AgentLogic.plannerFailureKind(dev.pocketagent.llm.LlmError.Http(401, "", 1)))
+        assertEquals(PlannerFailureKind.PARSE, AgentLogic.plannerFailureKind(PlannerUnavailable("bad json")))
+    }
+
+    @Test fun unsupportedPackageMessageUsesLocalizedResources() {
+        val zh = java.io.File("src/main/res/values/strings.xml").readText()
+        val en = java.io.File("src/main/res/values-en/strings.xml").readText()
+        assertTrue(zh.contains("name=\"agent_unsupported_pkg\""))
+        assertTrue(en.contains("name=\"agent_unsupported_pkg\""))
+        assertFalse(zh == en)
     }
 
     @Test fun plannerValidation() {

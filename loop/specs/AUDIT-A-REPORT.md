@@ -29,3 +29,24 @@
 - No device evidence for merged app; emulator 5554 was not leased (no emu lease used).
 
 No push.
+
+## Follow-up attempts
+
+- Successfully ran once on 5554 after merge:
+  - `m1_e2e.sh` appui-only: 2× default PASS, deny PASS, plan_running PASS.
+  - Earlier batches: `run_e2e.py` 3× green (2 normal + anim), `r5_android.py` 3× green after
+    `:m0c:assembleRelease`.
+- Fixed E2 on 5554: default IME was AdbKeyboard (no action key); setup now switches to Gboard.
+- `m1_e2e.py` waits for a real auth window (dumpsys mCurrentFocus) before PIN; appui service
+  enable retries; appui private e2e/journal/probe paths are used.
+- Additional reruns were flaky:
+  - M1 n2: A/B `WAITING=Approve` not reached.
+  - M1 anim: capsule allow tap did not register.
+  - E n1 after the latest timeout change: E8/E9 failed (E8 empty stages, E9 stale journal).
+  These are not claimed green; the acceptance “each suite 2 consecutive + anim” is not met on
+  the final working tree.
+- New agent tests: planner failure classes, unsupported package/resource presence; agent 11/11.
+- Extra product changes since the green batch: observation timeout 5000->8000ms to reduce
+  post-auth target_unobservable flakiness on 5554.
+
+Still missing: final 2+1 green runs for all three suites on the final tree, and 5554 lease release.
