@@ -127,4 +127,16 @@
     <string name="status_working">Working</string>
     <string name="status_waiting">Waiting for you</string>
     <string name="status_not_ready">Not ready yet</string>
+    <string name="need_network">Network</string>
+    <string name="issue_network">You’re offline, so I can’t do tasks right now</string>
+    <string name="issue_fixed">Done, it’s on now</string>
+    <string name="copy">Copy</string>
+    <string name="jump_bottom">Jump to latest</string>
+    <string name="jump_new">New</string>
+    <string name="model_test">Test connection</string>
+    <string name="model_testing">Testing…</string>
+    <string name="model_test_ok">Connected</string>
+    <string name="model_test_bad_key">Key rejected</string>
+    <string name="model_test_fail">Can’t connect; check the address and network</string>
+    <string name="model_test_need_key">Save a key first</string>
 </resources>

@@ -44,13 +44,19 @@ import kotlinx.coroutines.launch
  */
 
 /** What must be in place, most important first. The order is the order the chat notice picks from. */
-enum class Need { Accessibility, Model, Unlock, Notifications }
+enum class Need { Network, Accessibility, Model, Unlock, Notifications }
+
+/** The needs the checklist shows (being offline is told in the chat, not fixed in a list). */
+val checklist = listOf(Need.Accessibility, Need.Model, Need.Unlock, Need.Notifications)
 
 /** Reads the phone's settings. Cheap enough to poll once a second while a page that shows it is open. */
 object Readiness {
     private const val ENGINE = "dev.pocketagent.m0c/"
 
     fun ok(ctx: Context, need: Need): Boolean = when (need) {
+        Need.Network -> ctx.getSystemService(android.net.ConnectivityManager::class.java)?.let { cm ->
+            cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        } ?: true
         Need.Accessibility -> Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty().contains(ENGINE)
         Need.Model -> ModelPrefs(ctx).hasKey
         // A screen lock is what the approval page falls back to; fingerprint is optional on top of it.
@@ -81,27 +87,28 @@ fun rememberFixer(openModel: () -> Unit): (Need) -> Unit {
             Need.Unlock -> ctx.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             Need.Notifications -> if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
             Need.Model -> openModel()
+            Need.Network -> ctx.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 }
 
 @Composable
 private fun needTitle(n: Need) = stringResource(when (n) {
-    Need.Accessibility -> R.string.need_access; Need.Model -> R.string.need_model; Need.Unlock -> R.string.need_unlock; Need.Notifications -> R.string.need_notify
+    Need.Accessibility -> R.string.need_access; Need.Model -> R.string.need_model; Need.Unlock -> R.string.need_unlock; Need.Notifications -> R.string.need_notify; Need.Network -> R.string.need_network
 })
 
 @Composable
 private fun needWhy(n: Need) = stringResource(when (n) {
-    Need.Accessibility -> R.string.need_access_why; Need.Model -> R.string.need_model_why; Need.Unlock -> R.string.need_unlock_why; Need.Notifications -> R.string.need_notify_why
+    Need.Accessibility -> R.string.need_access_why; Need.Model -> R.string.need_model_why; Need.Unlock -> R.string.need_unlock_why; Need.Notifications -> R.string.need_notify_why; Need.Network -> R.string.need_network
 })
 
 /** The checklist rows; each row says why, shows done or a button, and opens the fix. */
 @Composable
 fun NeedRows(missing: List<Need>, fix: (Need) -> Unit) {
     val t = tint
-    Need.entries.forEachIndexed { i, n ->
+    checklist.forEachIndexed { i, n ->
         val ok = n !in missing
-        SettingRow(needTitle(n), sub = needWhy(n), last = i == Need.entries.lastIndex, chevron = false,
+        SettingRow(needTitle(n), sub = needWhy(n), last = i == checklist.lastIndex, chevron = false,
             leading = { StatusMark(ok) },
             trailing = {
                 if (!ok) BasicText(stringResource(R.string.need_fix), Modifier.padding(start = 8.dp).clip(CircleShape).background(t.blueSoft)
@@ -117,28 +124,50 @@ fun SetupPage(onBack: () -> Unit, openModel: () -> Unit) {
     val missing = rememberMissing()
     val fix = rememberFixer(openModel)
     GroupedPage(stringResource(R.string.setup_title), onBack) {
-        Section(footer = stringResource(if (missing.isEmpty()) R.string.setup_all_ok else R.string.setup_footer)) { NeedRows(missing, fix) }
+        Section(footer = stringResource(if (missing.none { it in checklist }) R.string.setup_all_ok else R.string.setup_footer)) { NeedRows(missing, fix) }
     }
 }
 
+/** The needs that stop a task, in the order the chat notice picks from. Notifications never block one. */
+fun blocking(missing: List<Need>) = missing.filter { it != Need.Notifications }
+
 /**
- * The chat's one-line notice: only the most important missing need, with its fix. Amber, under the bar.
- * Notifications are left to the settings page: not having them does not stop a task.
+ * The chat's one-line notice: only the most important blocking need, with its fix, amber under the bar.
+ * It slides down when something is missing; when that thing gets fixed it turns green and says so for a
+ * moment before it folds away, so the owner sees their trip to system settings worked.
  */
 @Composable
 fun IssueNotice(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Modifier) {
     val t = tint
-    val top = missing.firstOrNull { it != Need.Notifications } ?: return
-    Row(
-        modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(t.amberSoft)
-            .clickable(role = Role.Button) { fix(top) }.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(t.amber))
-        Spacer(Modifier.width(10.dp))
-        BasicText(stringResource(when (top) { Need.Accessibility -> R.string.issue_access; Need.Model -> R.string.issue_model; else -> R.string.issue_unlock }),
-            Modifier.weight(1f), style = TextStyle(color = t.amberInk, fontSize = IosType.subheadline, lineHeight = 18.sp))
-        BasicText(stringResource(R.string.need_fix), Modifier.padding(start = 8.dp), style = TextStyle(color = t.amberInk, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val top = blocking(missing).firstOrNull()
+    var shown by remember { mutableStateOf(top) }
+    var fixed by remember { mutableStateOf(false) }
+    LaunchedEffect(top) {
+        val was = shown
+        if (top == null && was != null) {
+            fixed = true; haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
+            delay(1400); fixed = false; shown = null
+        } else { fixed = false; shown = top }
+    }
+    androidx.compose.animation.AnimatedVisibility(shown != null, modifier,
+        enter = androidx.compose.animation.expandVertically(spring(0.9f, 400f)) + androidx.compose.animation.fadeIn(tween(200)),
+        exit = androidx.compose.animation.shrinkVertically(tween(260)) + androidx.compose.animation.fadeOut(tween(180))) {
+        val need = shown ?: return@AnimatedVisibility
+        val fill by androidx.compose.animation.animateColorAsState(if (fixed) t.green.copy(alpha = .16f) else t.amberSoft, tween(260), label = "fill")
+        val ink = if (fixed) t.green else t.amberInk
+        Row(
+            Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(fill)
+                .clickable(enabled = !fixed, role = Role.Button) { fix(need) }.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (fixed) GlyphIcon(Glyph.Check, t.green, size = 14.dp, weight = 2.2.dp) else Box(Modifier.size(8.dp).clip(CircleShape).background(t.amber))
+            Spacer(Modifier.width(10.dp))
+            BasicText(stringResource(if (fixed) R.string.issue_fixed else when (need) {
+                Need.Network -> R.string.issue_network; Need.Accessibility -> R.string.issue_access; Need.Model -> R.string.issue_model; else -> R.string.issue_unlock }),
+                Modifier.weight(1f), style = TextStyle(color = ink, fontSize = IosType.subheadline, lineHeight = 18.sp))
+            if (!fixed) BasicText(stringResource(R.string.need_fix), Modifier.padding(start = 8.dp), style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+        }
     }
 }
 
@@ -162,6 +191,8 @@ fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
     val missing = rememberMissing()
     val fix = rememberFixer(openModel)
     val last = pager.currentPage == pages.size
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    LaunchedEffect(pager.currentPage) { if (pager.currentPage > 0) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick) }
     Column(Modifier.fillMaxSize().background(t.page).statusBarsPadding().navigationBarsPadding()) {
         Box(Modifier.fillMaxWidth().height(52.dp)) {
             if (!last) BasicText(stringResource(R.string.names_skip), Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).clip(CircleShape)
@@ -199,7 +230,7 @@ fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
             }
         }
         MainButton(stringResource(if (last) R.string.welcome_start else R.string.welcome_next), Modifier.padding(horizontal = 24.dp).padding(bottom = 12.dp)) {
-            if (last) onDone() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1, animationSpec = tween(380)) }
+            if (last) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); onDone() } else scope.launch { pager.animateScrollToPage(pager.currentPage + 1, animationSpec = tween(380)) }
         }
     }
 }

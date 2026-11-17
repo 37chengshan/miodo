@@ -127,4 +127,16 @@
     <string name="status_working">正在做</string>
     <string name="status_waiting">等你确认</string>
     <string name="status_not_ready">还没准备好</string>
+    <string name="need_network">网络</string>
+    <string name="issue_network">没有网络，现在没法办事</string>
+    <string name="issue_fixed">好了，已经开启</string>
+    <string name="copy">复制</string>
+    <string name="jump_bottom">回到最新</string>
+    <string name="jump_new">新消息</string>
+    <string name="model_test">测试连接</string>
+    <string name="model_testing">正在测试…</string>
+    <string name="model_test_ok">连接成功</string>
+    <string name="model_test_bad_key">密钥无效</string>
+    <string name="model_test_fail">连不上，检查地址和网络</string>
+    <string name="model_test_need_key">先填并保存密钥</string>
 </resources>

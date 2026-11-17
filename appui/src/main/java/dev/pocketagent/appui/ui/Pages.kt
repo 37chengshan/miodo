@@ -10,6 +10,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,7 +79,11 @@ fun SettingRow(
     onClick: (() -> Unit)? = null,
 ) {
     val t = tint
-    Column(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)) {
+    val src = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    // The row darkens while held (a list row has no room to shrink); fades back on release.
+    val veil by androidx.compose.animation.animateColorAsState(if (pressed) t.tertiaryFill else Color.Transparent, androidx.compose.animation.core.tween(if (pressed) 60 else 220), label = "row")
+    Column(Modifier.fillMaxWidth().background(veil).then(if (onClick != null) Modifier.clickable(src, null, role = Role.Button, onClick = onClick) else Modifier)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (leading != null) { leading(); Spacer(Modifier.width(12.dp)) }
@@ -99,10 +105,11 @@ fun SettingRow(
 fun MainButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     val t = tint
     val src = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Box(
         modifier.fillMaxWidth().heightIn(min = 50.dp).pressableScale(src, shape = CircleShape).clip(CircleShape)
             .background(if (enabled) t.solid else t.tertiaryFill)
-            .clickable(src, null, enabled = enabled, role = Role.Button, onClick = onClick),
+            .clickable(src, null, enabled = enabled, role = Role.Button) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); onClick() },
         contentAlignment = Alignment.Center,
     ) { BasicText(label, style = TextStyle(color = if (enabled) t.onSolid else t.secondaryLabel, fontSize = IosType.body, fontWeight = FontWeight.SemiBold)) }
 }

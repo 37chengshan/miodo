@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.mascot.MascotState
+import kotlinx.coroutines.launch
 
 /*
  * Settings (merged spec #14, #16, #18; M1 keeps the minimum): who it is, what the phone allows,
@@ -50,6 +51,17 @@ class ModelPrefs(context: Context) {
     }
 
     fun forgetKey() = prefs.edit().remove("api_key").apply()
+
+    /** GET {base}/models with the saved key: 200 ok, 401/403 bad key, anything else unreachable. The key never leaves this call. */
+    suspend fun test(): Int = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val key = prefs.getString("api_key", null) ?: return@withContext -1
+        runCatching {
+            val c = java.net.URL(baseUrl.trimEnd('/') + "/models").openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 8000; c.readTimeout = 8000
+            c.setRequestProperty("Authorization", "Bearer $key")
+            try { c.responseCode } finally { c.disconnect() }
+        }.getOrDefault(0)
+    }
 
     companion object {
         const val DEFAULT_URL = "https://api.deepseek.com"
@@ -97,8 +109,8 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
         }
         Section(stringResource(R.string.settings_ready)) {
             SettingRow(stringResource(R.string.setup_title),
-                value = if (missing.isEmpty()) stringResource(R.string.settings_all_set) else stringResource(R.string.settings_missing, missing.size),
-                valueColor = if (missing.isEmpty()) t.green else t.amberInk, onClick = { go(SettingsPage.Setup) })
+                value = missing.count { it in checklist }.let { n -> if (n == 0) stringResource(R.string.settings_all_set) else stringResource(R.string.settings_missing, n) },
+                valueColor = if (missing.none { it in checklist }) t.green else t.amberInk, onClick = { go(SettingsPage.Setup) })
             SettingRow(stringResource(R.string.settings_model), value = if (llm.hasKey) llm.model else stringResource(R.string.settings_no_key),
                 valueColor = if (llm.hasKey) null else t.amberInk, onClick = { go(SettingsPage.Model) })
             SettingRow(stringResource(R.string.settings_approval), value = stringResource(R.string.approval_every), last = true, onClick = { go(SettingsPage.Approval) })
@@ -162,9 +174,19 @@ private fun ModelPage(onBack: () -> Unit) {
         if (hasKey) Section {
             SettingRow(stringResource(R.string.model_forget), valueColor = t.red, chevron = false, last = true, onClick = { llm.forgetKey(); hasKey = false; saved = false })
         }
+        var testing by remember { mutableStateOf(false) }
+        var result by remember { mutableStateOf<Int?>(null) }
+        val scope = rememberCoroutineScope()
+        Section {
+            SettingRow(stringResource(R.string.model_test), chevron = false, last = true,
+                value = when { testing -> stringResource(R.string.model_testing); result == null -> null; result == -1 -> stringResource(R.string.model_test_need_key)
+                    result == 200 -> stringResource(R.string.model_test_ok); result == 401 || result == 403 -> stringResource(R.string.model_test_bad_key); else -> stringResource(R.string.model_test_fail) },
+                valueColor = when (result) { 200 -> t.green; null -> null; else -> t.red },
+                onClick = if (testing) null else ({ testing = true; result = null; scope.launch { result = llm.test(); testing = false } }))
+        }
         Spacer(Modifier.height(24.dp))
         MainButton(stringResource(if (saved) R.string.model_saved else R.string.save), enabled = !saved) {
-            llm.save(url, model, key.ifBlank { null }); if (key.isNotBlank()) hasKey = true; key = ""; saved = true
+            llm.save(url, model, key.ifBlank { null }); if (key.isNotBlank()) hasKey = true; key = ""; saved = true; result = null
         }
     }
 }

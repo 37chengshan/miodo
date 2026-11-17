@@ -1,5 +1,11 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.derivedStateOf
+import kotlinx.coroutines.launch
+import androidx.compose.animation.core.animateFloatAsState
+
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -150,13 +156,13 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
 
         // The status card's words: what it is doing, the model, how sending is approved.
         val ctxStatus = androidx.compose.ui.platform.LocalContext.current
-        val statusWord = stringResource(when (mood) { Mood.Thinking, Mood.Working -> R.string.status_working; Mood.Waiting -> R.string.status_waiting; else -> if (missing.any { it != Need.Notifications }) R.string.status_not_ready else R.string.status_ready })
-        val statusColor = when (mood) { Mood.Thinking, Mood.Working -> t.blue; Mood.Waiting -> t.amber; else -> if (missing.any { it != Need.Notifications }) t.amber else t.green }
+        val statusWord = stringResource(when (mood) { Mood.Thinking, Mood.Working -> R.string.status_working; Mood.Waiting -> R.string.status_waiting; else -> if (blocking(missing).isNotEmpty()) R.string.status_not_ready else R.string.status_ready })
+        val statusColor = when (mood) { Mood.Thinking, Mood.Working -> t.blue; Mood.Waiting -> t.amber; else -> if (blocking(missing).isNotEmpty()) t.amber else t.green }
         val statusSub = "${remember(missing) { ModelPrefs(ctxStatus).model }} · ${stringResource(R.string.approval_every)}"
         TopBar(home, session.busy, backdrop, onNew = { onNew(); draft = "" }, onRename = { renameAsk++ },
             topPlace = { topPlace = it }, bottom = { barBottom = it }, onMenu = onMenu, status = Triple(statusWord, statusColor, statusSub))
         IssueNotice(missing, fix, Modifier.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height })
-        if (missing.none { it != Need.Notifications } && noticeH != 0) noticeH = 0
+        if (blocking(missing).isEmpty() && noticeH != 0) noticeH = 0
 
         // The one picture of the agent: over the greeting at 80, in the bar at 56; one view all the way.
         if (homePlace.isSpecified && topPlace.isSpecified) {
@@ -248,7 +254,18 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
 private fun Conversation(session: FakeSession, topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp) {
     val list = rememberLazyListState()
     val rows = session.rows
-    LaunchedEffect(rows.size, session.thinking) { if (rows.isNotEmpty()) list.animateScrollToItem(rows.size + 1) }
+    val scope = rememberCoroutineScope()
+    // Follow new rows only while you are at the bottom or just sent something; reading back keeps its place
+    // and a "new message" button appears instead.
+    val atBottom by remember { derivedStateOf { !list.canScrollForward } }
+    var unseen by remember { mutableStateOf(false) }
+    var wasAtBottom by remember { mutableStateOf(true) }
+    LaunchedEffect(atBottom) { if (atBottom) { unseen = false }; wasAtBottom = atBottom }
+    LaunchedEffect(rows.size, session.thinking) {
+        if (rows.isEmpty()) return@LaunchedEffect
+        if (wasAtBottom || rows.last() is Row.User) list.animateScrollToItem(rows.size + 1) else unseen = true
+    }
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 16.dp, end = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(rows, key = { it.id }) { row ->
@@ -259,6 +276,25 @@ private fun Conversation(session: FakeSession, topPad: androidx.compose.ui.unit.
             }
         }
         item(key = "thinking") { AnimatedVisibility(session.thinking, enter = fadeIn(tween(200, 150)), exit = fadeOut(tween(120))) { TypingDots() } }
+    }
+    JumpToBottom(visible = !atBottom && rows.isNotEmpty(), unseen = unseen, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomPad + 4.dp)) {
+        scope.launch { list.animateScrollToItem(rows.size + 1) }
+    }
+    }
+}
+
+/** A small round button over the field when you have scrolled up; a blue dot when something new arrived below. */
+@Composable
+private fun JumpToBottom(visible: Boolean, unseen: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val t = tint
+    AnimatedVisibility(visible, modifier, enter = fadeIn(tween(160)) + androidx.compose.animation.scaleIn(spring(0.7f, 600f), initialScale = .6f),
+        exit = fadeOut(tween(120)) + androidx.compose.animation.scaleOut(tween(120), targetScale = .6f)) {
+        Row(Modifier.shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f)).clip(CircleShape).background(t.card)
+            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.jump_bottom), onClick = onClick).padding(horizontal = if (unseen) 14.dp else 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            GlyphIcon(Glyph.ArrowUp, t.label, Modifier.graphicsLayer { rotationZ = 180f }, size = 18.dp)
+            if (unseen) { Spacer(Modifier.width(6.dp)); BasicText(stringResource(R.string.jump_new), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold)) }
+        }
     }
 }
 
@@ -276,13 +312,28 @@ private fun Rising(id: Long, fresh: Boolean, content: @Composable () -> Unit) {
 private fun Bubble(text: String, outgoing: Boolean) {
     val t = tint
     val shape = if (outgoing) RoundedCornerShape(19.dp, 19.dp, 6.dp, 19.dp) else RoundedCornerShape(19.dp, 19.dp, 19.dp, 6.dp)
+    val haptics = LocalHapticFeedback.current
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    var menu by remember { mutableStateOf(false) }
+    // Held: the bubble sinks a little; let go after the long press and a Copy menu sits over it.
+    val sink by animateFloatAsState(if (menu) 0.96f else 1f, spring(0.6f, 700f), label = "sink")
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start) {
         if (outgoing) Spacer(Modifier.width(60.dp))
+        Box {
+        if (menu) androidx.compose.ui.window.Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, with(LocalDensity.current) { -52.dp.roundToPx() }),
+            onDismissRequest = { menu = false }) {
+            BasicText(stringResource(R.string.copy), Modifier.shadow(12.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White)
+                .clickable(role = Role.Button) { clip.setText(androidx.compose.ui.text.AnnotatedString(text)); haptics.performHapticFeedback(HapticFeedbackType.Confirm); menu = false }
+                .padding(horizontal = 18.dp, vertical = 10.dp), style = TextStyle(color = t.label, fontSize = IosType.body))
+        }
         BasicText(text,
-            Modifier.widthIn(max = if (outgoing) 320.dp else 600.dp)
+            Modifier.graphicsLayer { scaleX = sink; scaleY = sink }
+                .combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }) { }
+                .widthIn(max = if (outgoing) 320.dp else 600.dp)
                 .then(if (outgoing) Modifier.clip(shape).background(t.blue) else Modifier.solidCard(shape))
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             style = TextStyle(color = if (outgoing) Color.White else t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.3f))
+        }
         if (!outgoing) Spacer(Modifier.width(60.dp))
     }
 }

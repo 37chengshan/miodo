@@ -3,6 +3,7 @@ package dev.pocketagent.appui.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -130,12 +131,12 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
         } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
             grouped.forEach { (day, items) ->
                 item(key = "h-$day") {
-                    BasicText(day, Modifier.padding(start = 10.dp, top = 14.dp, bottom = 6.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
+                    BasicText(day, Modifier.animateItem().padding(start = 10.dp, top = 14.dp, bottom = 6.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
                 }
                 items(items, key = { it.id }) { c ->
                     var menu by remember { mutableStateOf(false) }
                     val on = c.id == chats.current
-                    Box {
+                    Box(Modifier.animateItem(fadeInSpec = tween(200), placementSpec = spring(0.9f, 500f), fadeOutSpec = tween(160))) {
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) t.fill else Color.Transparent)
                                 .combinedClickable(onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }) { onPick(c) }
@@ -148,7 +149,7 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                         }
                         if (menu) androidx.compose.ui.window.Popup(onDismissRequest = { menu = false }, alignment = Alignment.CenterEnd) {
                             BasicText(stringResource(R.string.drawer_delete), Modifier.shadow(12.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(t.card)
-                                .clickable(role = Role.Button) { menu = false; onDelete(c) }.padding(horizontal = 18.dp, vertical = 12.dp),
+                                .clickable(role = Role.Button) { menu = false; haptics.performHapticFeedback(HapticFeedbackType.Confirm); onDelete(c) }.padding(horizontal = 18.dp, vertical = 12.dp),
                                 style = TextStyle(color = t.red, fontSize = IosType.body))
                         }
                     }
