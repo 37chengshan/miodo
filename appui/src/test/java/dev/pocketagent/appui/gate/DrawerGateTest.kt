@@ -2,12 +2,15 @@ package dev.pocketagent.appui.gate
 
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import dev.pocketagent.appui.R
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -29,10 +32,19 @@ class DrawerGateTest {
         gate.launch("skipWelcome" to true, "page" to "drawer")
         val title = gate.context.getString(R.string.settings)
         val before = compose.onAllNodesWithText(title).fetchSemanticsNodes().size
-        val agent = gate.context.getString(R.string.agent_name)
-        compose.onNode(hasClickAction() and hasAnyDescendant(hasText(agent)), useUnmergedTree = true).performClick()
+        compose.onAllNodes(hasClickAction() and hasContentDescription(title)).onLast().performClick()
         gate.settle(1_500)
         assertTrue("settings title should appear after tapping the drawer's settings entry",
             compose.onAllNodesWithText(title).fetchSemanticsNodes().size > before)
+    }
+
+    /** AUDIT B2: the gear and the picture open settings; the name between them is not a button. */
+    @Test fun onlyThePictureAndTheGearAreButtons() {
+        gate.launch("skipWelcome" to true, "page" to "drawer")
+        val title = gate.context.getString(R.string.settings)
+        val agent = gate.context.getString(R.string.agent_name)
+        assertEquals("picture + gear", 2, compose.onAllNodes(hasClickAction() and hasContentDescription(title)).fetchSemanticsNodes().size)
+        assertEquals("the name row is not one big button", 0,
+            compose.onAllNodes(hasClickAction() and hasAnyDescendant(hasText(agent)), useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 }
