@@ -23,3 +23,7 @@ include(":m0c")
 
 // T10: main-app UI prototype (fake state, no engine wiring until M0-C passes).
 include(":appui")
+
+// M1: UI-facing agent session, fake, and real engine bridge.
+include(":agent")
+include(":agentdemo")

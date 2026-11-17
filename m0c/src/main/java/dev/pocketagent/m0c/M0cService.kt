@@ -70,6 +70,8 @@ class M0cService : AccessibilityService() {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var agentPackage: String? = null
     private val contentVersions = ContentVersionTracker()
     @Volatile
     private var foregroundStateChangedNanos: Long = 0L
@@ -744,12 +746,18 @@ class M0cService : AccessibilityService() {
         pauseAdmission: Boolean = false,
         pauseObsAt: Int = 0,
         pauseObsAfterAuth: Boolean = false,
+        plannedBody: String? = null,
+        agentPackageName: String? = null,
+        requestedRunId: String? = null,
     ) {
         if (planThread?.isAlive == true) {
             recorder.record("command-rejected", mapOf("reason" to "plan_running"))
+            agentPackage = agentPackageName
+            agentEvent("rejected", mapOf("reason" to "plan_running"))
             return
         }
         FaultHooks.clear()
+        agentPackage = agentPackageName
         synchronized(this) {
             obsPauseAt = pauseObsAt
             obsCallCount = 0
@@ -765,7 +773,7 @@ class M0cService : AccessibilityService() {
         paths.truncateE2e()
         recorder.reset()
         e11FlowRecorded = false
-        val taskId = "t5b-$scenario-$nonce"
+        val taskId = requestedRunId ?: "t5b-$scenario-$nonce"
         val barrierAction = if (scenario.contains("ime")) {
             "$scenario-ime-$nonce"
         } else {
@@ -800,7 +808,8 @@ class M0cService : AccessibilityService() {
         )
         val engine = newEngine(taskId)
         currentEngine = engine
-        val plan = ScriptedPlan(this, engine, scenario, nonce, taskId)
+        agentEvent("scenario-start", mapOf("scenario" to scenario, "taskId" to taskId))
+        val plan = ScriptedPlan(this, engine, scenario, nonce, taskId, plannedBody)
         planThread = Thread({ plan.run() }, "m0c-plan-$scenario").apply { start() }
         Log.i(TAG, "scenario-started $scenario nonce=$nonce fault=$fault")
     }
@@ -1023,6 +1032,18 @@ class M0cService : AccessibilityService() {
         ApprovalActivity.finishCurrent()
     }
 
+    fun agentEvent(event: String, fields: Map<String, Any?>) {
+        val pkg = agentPackage ?: return
+        val payload = org.json.JSONObject()
+        payload.put("runId", currentTaskId ?: "")
+        fields.forEach { (k, v) -> payload.put(k, v) }
+        val intent = Intent("dev.pocketagent.m0c.AGENT_EVENT")
+            .setPackage(pkg)
+            .putExtra("event", event)
+            .putExtra("payload", payload.toString())
+        sendBroadcast(intent, "dev.pocketagent.agent.permission.AGENT_EVENT")
+    }
+
     fun handleDebugCommand(command: String?, intent: Intent) {
         when (command) {
             "start" -> startScenario(
@@ -1036,6 +1057,9 @@ class M0cService : AccessibilityService() {
                 pauseAdmission = intent.getStringExtra("pauseAdmission") == "true",
                 pauseObsAt = intent.getStringExtra("pauseObsAt")?.toIntOrNull() ?: 0,
                 pauseObsAfterAuth = intent.getStringExtra("pauseObsAfterAuth") == "true",
+                plannedBody = intent.getStringExtra("body"),
+                agentPackageName = intent.getStringExtra("agentPackage"),
+                requestedRunId = intent.getStringExtra("runId"),
             )
 
             "stop" -> debugStop()
