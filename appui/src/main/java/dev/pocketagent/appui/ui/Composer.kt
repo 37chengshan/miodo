@@ -284,15 +284,17 @@ fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolea
         val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.8.dp.toPx())
         // The soft glow just inside the edge is the 12 dp stroke's area intersected with the capsule, worked out
         // once per size: it used to be a clipPath (a stencil clip and its clear) on every frame.
-        val innerPath = androidx.compose.ui.graphics.Path()
-        run {
-            val src = path.asAndroidPath()
-            val stroked = android.graphics.Path()
+        //
+        // The intersection is an annulus — a 6 dp band just inside the outline — so it only reads as a band when the
+        // hole is honoured when filling. The result is kept as the path Path.op() handed back (its fill type is
+        // already the one that keeps the hole) and pinned to EvenOdd for a single annulus: copying the contours into
+        // a fresh Compose Path lost that, and the NonZero default filled the whole capsule with the gradient.
+        val innerPath = android.graphics.Path().also { ring ->
             android.graphics.Paint().apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = 12.dp.toPx() }
-                .getFillPath(src, stroked)
-            stroked.op(src, android.graphics.Path.Op.INTERSECT)
-            innerPath.addPath(stroked.asComposePath())
-        }
+                .getFillPath(path.asAndroidPath(), ring)
+            ring.op(path.asAndroidPath(), android.graphics.Path.Op.INTERSECT)
+            ring.fillType = android.graphics.Path.FillType.EVEN_ODD
+        }.asComposePath()
         onDrawWithContent {
             drawContent()
             if (run > 0f) {
