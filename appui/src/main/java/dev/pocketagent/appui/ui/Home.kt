@@ -40,7 +40,6 @@ import androidx.core.graphics.drawable.toBitmap
 import com.kyant.backdrop.Backdrop
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.glass.liquidGlass
-import dev.pocketagent.appui.glass.pressableScale
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import dev.pocketagent.appui.mascot.Mascot
 import dev.pocketagent.appui.mascot.MascotState
@@ -160,7 +159,7 @@ private fun ShortcutPill(s: Shortcut, backdrop: Backdrop?, pick: (String) -> Uni
     Box {
     Row(
         Modifier.height(38.dp)
-            .liquidGlass(backdrop, RoundedCornerShape(50), film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .38f), innerRim = Color.White.copy(alpha = if (t.dark) .06f else .25f), highlight = null, lensHeight = 10.dp, lensAmount = 12.dp)
+            .liquidGlass(backdrop, RoundedCornerShape(50), film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .38f), innerRim = Color.White.copy(alpha = if (t.dark) .06f else .25f), highlight = null, lensHeight = 10.dp, lensAmount = 12.dp, swell = 1.05f)
             .combinedClickable(source, indication = null, role = Role.Button,
                 onLongClick = if (act != null) ({ haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true; onMenu(true) }) else null) { pick(s.prompt) }
             .padding(start = 9.dp, end = 14.dp)

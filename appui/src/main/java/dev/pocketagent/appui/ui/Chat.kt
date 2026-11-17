@@ -55,7 +55,6 @@ import dev.pocketagent.appui.R
 import dev.pocketagent.appui.glass.Chrome
 import dev.pocketagent.appui.glass.Chrome.chromeEdge
 import dev.pocketagent.appui.glass.liquidGlass
-import dev.pocketagent.appui.glass.pressableScale
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import dev.pocketagent.appui.mascot.MascotState
 import dev.pocketagent.agent.AgentSession
@@ -232,7 +231,8 @@ private fun RoundGlassButton(glyph: Glyph, label: String, backdrop: Backdrop, di
     val t = tint
     val source = remember { MutableInteractionSource() }
     Box(
-        Modifier.size(HomeMotion.button).liquidGlass(backdrop, CircleShape, film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null)
+        // iOS 26 glass buttons swell under the finger rather than sink (the glass's own press; a scale layer over it loses the lens).
+        Modifier.size(HomeMotion.button).liquidGlass(backdrop, CircleShape, film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, swell = 1.1f)
             .chromeEdge(CircleShape)
             .clickable(source, null, enabled = !dim, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
