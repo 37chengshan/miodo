@@ -114,8 +114,15 @@ fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -
                     scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { p.snapTo(held) }
                 }
             }
+        // The panel is composed even while it is closed (it has to be there to be dragged in), so tell everything
+        // inside it that it is off screen: its pictures then hold one frame instead of decoding, and its glass
+        // stops watching for a finger. Progress is a draw-time value here, never read while composing the panel.
+        val panelShowing by remember(open) { derivedStateOf { open || p.value > 0.001f } }
+        val coveredAbove = dev.pocketagent.appui.glass.LocalCovered.current
         // The panel follows too: pushing it left closes it.
-        Box(Modifier.fillMaxSize().then(drag).graphicsLayer { alpha = p.value.coerceIn(0f, 1f); translationX = -(1f - p.value) * 24.dp.toPx() }) { panel() }
+        Box(Modifier.fillMaxSize().then(drag).graphicsLayer { alpha = p.value.coerceIn(0f, 1f); translationX = -(1f - p.value) * 24.dp.toPx() }) {
+            CompositionLocalProvider(dev.pocketagent.appui.glass.LocalCovered provides (coveredAbove || !panelShowing)) { panel() }
+        }
         Box(
             Modifier.fillMaxSize()
                 .graphicsLayer {
@@ -131,8 +138,10 @@ fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -
                 .then(drag),
         ) {
             content()
-            // While open the chat is a handle: tap or drag it back.
-            if (open || p.value > 0.01f) Box(
+            // While open the chat is a handle: tap or drag it back. A derived flag, so a drag does not recompose
+            // the whole chat page on every frame it moves (the position itself is only read while drawing).
+            val handle by remember(open) { derivedStateOf { open || p.value > 0.01f } }
+            if (handle) Box(
                 Modifier.fillMaxSize()
                     .clickable(remember { MutableInteractionSource() }, null) { onOpen(false) },
             )
@@ -191,7 +200,7 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
         }
         Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(0.5.dp).background(t.line))
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onSettings).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(36.dp).clip(CircleShape).background(t.portrait)) { PocketPicture(MascotState.Idle, 36.dp) }
+            Box(Modifier.size(36.dp).clip(CircleShape).background(t.portrait)) { PocketPicture(MascotState.Idle, 36.dp, still = true) }
             Spacer(Modifier.width(10.dp))
             BasicText(agentName(), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.Medium))
             GlyphIcon(Glyph.Gear, t.secondaryLabel, size = 22.dp, weight = 1.8.dp)

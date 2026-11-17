@@ -30,9 +30,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
@@ -248,13 +249,23 @@ fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolea
     // The loops tick only while their light shows; an unlit edge asks for no frames at all.
     val spinning by remember { androidx.compose.runtime.derivedStateOf { runState.value > 0f } }
     val flickering by remember { androidx.compose.runtime.derivedStateOf { glowState.value > 0f } }
-    val turnAnim = remember { androidx.compose.animation.core.Animatable(0f) }
-    val clockAnim = remember { androidx.compose.animation.core.Animatable(0f) }
-    androidx.compose.runtime.LaunchedEffect(spinning, reduce) {
-        if (spinning && !reduce) while (true) { turnAnim.snapTo(turnAnim.value % 360f); turnAnim.animateTo(turnAnim.value + 360f, tween(6000, easing = LinearEasing)) }
-    }
-    androidx.compose.runtime.LaunchedEffect(flickering, reduce) {
-        if (flickering && !reduce) while (true) clockAnim.animateTo(clockAnim.value + 60f, tween(60_000, easing = LinearEasing))
+    // One clock for both lights, ticked 30 times a second instead of once per frame: the arc turns 60° a second,
+    // the flicker's clock runs a second a second, each continuing from where it stopped. An unlit edge asks for
+    // no frames at all.
+    var turn by androidx.compose.runtime.mutableFloatStateOf(0f)
+    var clock by androidx.compose.runtime.mutableFloatStateOf(0f)
+    androidx.compose.runtime.LaunchedEffect(spinning, flickering, reduce) {
+        if (reduce || (!spinning && !flickering)) return@LaunchedEffect
+        var last = 0L
+        while (true) withFrameNanos { now ->
+            if (last == 0L) last = now
+            if (now - last >= 33_000_000L) {
+                val dt = (now - last) / 1e9f
+                if (spinning) turn = (turn + dt * 60f) % 360f
+                if (flickering) clock += dt
+                last = now
+            }
+        }
     }
     val a = if (dark) 0.75f else 0.85f
     fun argb(c: Color, k: Float = 1f) = c.copy(alpha = a * k).toArgb()
@@ -271,20 +282,29 @@ fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolea
         val arcBrush = androidx.compose.ui.graphics.ShaderBrush(arcShader)
         val ringBrush = androidx.compose.ui.graphics.ShaderBrush(ringShader)
         val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.8.dp.toPx())
-        val inner = androidx.compose.ui.graphics.drawscope.Stroke(12.dp.toPx())
+        // The soft glow just inside the edge is the 12 dp stroke's area intersected with the capsule, worked out
+        // once per size: it used to be a clipPath (a stencil clip and its clear) on every frame.
+        val innerPath = androidx.compose.ui.graphics.Path()
+        run {
+            val src = path.asAndroidPath()
+            val stroked = android.graphics.Path()
+            android.graphics.Paint().apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = 12.dp.toPx() }
+                .getFillPath(src, stroked)
+            stroked.op(src, android.graphics.Path.Op.INTERSECT)
+            innerPath.addPath(stroked.asComposePath())
+        }
         onDrawWithContent {
             drawContent()
             if (run > 0f) {
-                matrix.setRotate((if (reduce) 0f else turnAnim.value) + 200f, cx, cy)
+                matrix.setRotate((if (reduce) 0f else turn) + 200f, cx, cy)
                 arcShader.setLocalMatrix(matrix)
-                clipPath(path) { drawPath(path, arcBrush, alpha = 0.32f * run, style = inner) }
+                drawPath(innerPath, arcBrush, alpha = 0.32f * run)
                 drawPath(path, arcBrush, alpha = run, style = stroke)
             }
             if (glow > 0f) {
                 // Two slow waves of different speeds: bright, dim, a quick flicker, bright again.
-                val clock = clockAnim.value
                 val w = if (reduce) .8f else (.5f + .3f * kotlin.math.sin(clock * 3.1f) + .2f * kotlin.math.sin(clock * 7.3f + 1f)).coerceIn(.15f, 1f)
-                clipPath(path) { drawPath(path, ringBrush, alpha = 0.30f * glow * w, style = inner) }
+                drawPath(innerPath, ringBrush, alpha = 0.30f * glow * w)
                 drawPath(path, ringBrush, alpha = glow * (.35f + .65f * w), style = stroke)
             }
         }

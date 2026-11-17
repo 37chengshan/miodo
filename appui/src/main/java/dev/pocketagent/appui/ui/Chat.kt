@@ -129,8 +129,14 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val okLine = stringResource(R.string.onboard_ok)
     LaunchedEffect(names.asked) { if (!names.asked && !session.state.value.started) session.say(askLine) }
     val reduce = rememberReducedMotion()
-    val flight by animateFloatAsState(if (home) 0f else 1f, if (reduce) tween(200) else HomeMotion.flight(), label = "flight")
-    val pills by animateFloatAsState(if (home) 1f else 0f, HomeMotion.pills(home), label = "pills")
+    // Kept as State, not unwrapped here: every use below reads them inside a draw or placement lambda, so the
+    // flight and the pill fade never recompose this page. Only the two crossings that change what is composed
+    // (are the pills there yet) are read while composing, through a derived flag.
+    val flight = animateFloatAsState(if (home) 0f else 1f, if (reduce) tween(200) else HomeMotion.flight(), label = "flight")
+    val pills = animateFloatAsState(if (home) 1f else 0f, HomeMotion.pills(home), label = "pills")
+    val pillsShown by remember { derivedStateOf { pills.value > 0.01f } }
+    // The burst lives for 1.3 s and only while someone pokes the cat: a two-valued size keeps it out of the flight.
+    val burstSide by remember { derivedStateOf { if (flight.value > .5f) HomeMotion.avatar else HomeMotion.homeAvatar } }
     val mood = ui.mood
     val working = mood == Mood.Working || mood == Mood.Thinking
 
@@ -147,15 +153,17 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             val inset = (maxHeight.value * 0.29f - 72f).coerceIn(24f, 112f).dp
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Column(
-                    Modifier.padding(top = inset, start = 24.dp, end = 24.dp)
-                        .graphicsLayer { alpha = 1f - flight; translationY = if (reduce) 0f else -rise * flight },
+                    Modifier.padding(top = inset, start = 24.dp, end = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    // The measuring box stays outside the moved layer: a position read through the layer that this
+                    // same read decides (rise -> translationY) settles into a two-value flip that recomposed this
+                    // whole page on every frame, for as long as the chat was open.
                     Box(Modifier.padding(bottom = 4.dp).size(HomeMotion.homeAvatar).onGloballyPositioned { homePlace = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f) })
-                    HomeGreeting()
+                    Box(Modifier.graphicsLayer { val k = flight.value; alpha = 1f - k; translationY = if (reduce) 0f else -rise * k }) { HomeGreeting() }
                 }
                 Spacer(Modifier.weight(1f))
-                if (pills > 0.01f) Box(Modifier.graphicsLayer { alpha = pills; translationY = if (reduce) 0f else (1f - pills) * 14.dp.toPx() }) {
+                if (pillsShown) Box(Modifier.graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }) {
                     ShortcutRows(remember(lang, shortcutsVersion) { store.rank(shortcuts(lang), knownApps) }, backdrop, running = home && !reduce && editing == null, pick = { draft = it },
                         act = { s, edit -> if (edit) editing = s else { store.forget(s.key); shortcutsVersion++ } })
                 }
@@ -174,16 +182,32 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         if (blocking(missing).isEmpty() && noticeH != 0) noticeH = 0
 
         // The one picture of the agent: over the greeting at 80, in the bar at 56; one view all the way.
+        // Laid out at its largest and scaled while drawing: the flight reads `flight` inside offset{} and
+        // graphicsLayer{}, so the page (and the mascot's frame lookup) is composed once, not once per frame.
         if (homePlace.isSpecified && topPlace.isSpecified) {
-            val side = lerp(HomeMotion.homeAvatar.value, HomeMotion.avatar.value, flight).dp
-            val c = Offset(lerp(homePlace.x, topPlace.x, flight), lerp(homePlace.y, topPlace.y, flight))
-            val half = with(density) { side.toPx() / 2f }
-            PocketPicture(pokeFace ?: mood.mascot(), side, Modifier.offset { IntOffset((c.x - half).roundToInt(), (c.y - half).roundToInt()) }
-                .pokeable(feel, reduce) { p ->
-                    pokes++
-                    when (p) { Poke.Tap -> if (!working) pokeFace = MascotState.Wave; Poke.Burst -> { hearts++; pokeFace = MascotState.Wave }; Poke.Hold -> { pokeFace = MascotState.Sleep; hearts++ } }
-                })
-            HeartBurst(hearts, side, Modifier.offset { val h = with(density) { (side * 2.4f).toPx() / 2f }; IntOffset((c.x - h).roundToInt(), (c.y - h).roundToInt()) })
+            val big = HomeMotion.homeAvatar
+            val half = with(density) { big.toPx() / 2f }
+            val from = homePlace
+            val to = topPlace
+            PocketPicture(pokeFace ?: mood.mascot(), big,
+                Modifier
+                    .offset {
+                        val k = flight.value
+                        IntOffset((lerp(from.x, to.x, k) - half).roundToInt(), (lerp(from.y, to.y, k) - half).roundToInt())
+                    }
+                    .graphicsLayer {
+                        val s = lerp(HomeMotion.homeAvatar.value, HomeMotion.avatar.value, flight.value) / HomeMotion.homeAvatar.value
+                        scaleX = s; scaleY = s
+                    }
+                    .pokeable(feel, reduce) { p ->
+                        pokes++
+                        when (p) { Poke.Tap -> if (!working) pokeFace = MascotState.Wave; Poke.Burst -> { hearts++; pokeFace = MascotState.Wave }; Poke.Hold -> { pokeFace = MascotState.Sleep; hearts++ } }
+                    })
+            HeartBurst(hearts, burstSide, Modifier.offset {
+                val k = flight.value
+                val h = with(density) { (burstSide * 2.4f).toPx() / 2f }
+                IntOffset((lerp(from.x, to.x, k) - h).roundToInt(), (lerp(from.y, to.y, k) - h).roundToInt())
+            })
         }
 
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding().onGloballyPositioned { composerH = it.size.height }) {
@@ -246,7 +270,9 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
     onMenu: () -> Unit, status: Triple<String, Color, String>) {
     val t = tint
     val haptics = LocalHapticFeedback.current
-    val landing by animateFloatAsState(if (home) 0f else 1f, HomeMotion.landing(home), label = "landing")
+    val landing = animateFloatAsState(if (home) 0f else 1f, HomeMotion.landing(home), label = "landing")
+    // Composed as soon as it starts arriving; the fade and scale are read while drawing.
+    val landed by remember { derivedStateOf { landing.value > 0.01f } }
     Box(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp)
         .onGloballyPositioned { bottom(it.positionInRoot().y + it.size.height) }) {
         Row(Modifier.fillMaxWidth().padding(top = (HomeMotion.avatar - HomeMotion.button) / 2)) {
@@ -259,9 +285,9 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
         Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(HomeMotion.avatar).onGloballyPositioned { topPlace(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)) })
             var menu by remember { mutableStateOf(false) }
-            Box(Modifier.heightIn(min = 24.dp).graphicsLayer { alpha = landing; scaleX = 0.9f + 0.1f * landing; scaleY = scaleX }) {
+            Box(Modifier.heightIn(min = 24.dp).graphicsLayer { val k = landing.value; alpha = k; scaleX = 0.9f + 0.1f * k; scaleY = scaleX }) {
                 if (menu) NameMenu(status, onDismiss = { menu = false }, rename = { menu = false; onRename() })
-                if (landing > 0.01f) BasicText(agentName(),
+                if (landed) BasicText(agentName(),
                     Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); menu = !menu }.liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     style = TextStyle(color = t.label, fontSize = IosType.caption, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)

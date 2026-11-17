@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.*
@@ -48,6 +49,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.res.stringResource
 import java.time.LocalTime
+import kotlin.math.ceil
 
 /*
  * Home page and the flight into the conversation, ported from Poki iOS `Chat/HomeView.swift` (AGPL-3.0):
@@ -72,9 +74,9 @@ object HomeMotion {
     const val bottomSpeed = -18f
 }
 
-/** The round picture: our character on the pale portrait ground, cut at the chest like the bear. */
+/** The round picture: our character on the pale portrait ground, cut at the chest like the bear. [still] = first frame only. */
 @Composable
-fun PocketPicture(state: MascotState, side: Dp, modifier: Modifier = Modifier) {
+fun PocketPicture(state: MascotState, side: Dp, modifier: Modifier = Modifier, still: Boolean = false) {
     val t = tint
     Box(
         modifier.size(side)
@@ -82,14 +84,14 @@ fun PocketPicture(state: MascotState, side: Dp, modifier: Modifier = Modifier) {
             .clip(CircleShape).background(t.portrait),
         contentAlignment = Alignment.TopCenter,
     ) {
-        MascotBust(state, side)
+        MascotBust(state, side, still)
     }
 }
 
 /** The character drawn at 1.7x the frame and pushed down so a round frame cuts it at the chest (as the bear is cut). */
 @Composable
-fun MascotBust(state: MascotState, side: Dp) {
-    Mascot(state, Modifier.requiredSize(side * 1.7f).offset(y = side * 0.41f), description = "")
+fun MascotBust(state: MascotState, side: Dp, still: Boolean = false) {
+    Mascot(state, Modifier.requiredSize(side * 1.7f).offset(y = side * 0.41f), description = "", still = still)
 }
 
 /** The greeting for the time of day (iOS HomeGreeting: morning from 5, afternoon from 11, evening from 18, late from 23). */
@@ -159,7 +161,7 @@ private fun ShortcutPill(s: Shortcut, backdrop: Backdrop?, pick: (String) -> Uni
     Box {
     Row(
         Modifier.height(38.dp)
-            .liquidGlass(backdrop, RoundedCornerShape(50), film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .38f), innerRim = Color.White.copy(alpha = if (t.dark) .06f else .25f), highlight = null, lensHeight = 10.dp, lensAmount = 12.dp, swell = 1.05f)
+            .liquidGlass(backdrop, RoundedCornerShape(50), film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .38f), innerRim = Color.White.copy(alpha = if (t.dark) .06f else .25f), highlight = null, lensHeight = 10.dp, lensAmount = 12.dp, interactive = false)
             .combinedClickable(source, indication = null, role = Role.Button,
                 onLongClick = if (act != null) ({ haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true; onMenu(true) }) else null) { pick(s.prompt) }
             .padding(start = 9.dp, end = 14.dp)
@@ -224,9 +226,13 @@ private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composa
         }
     }
     val fade = with(density) { 32.dp.toPx() }
+    // Copies sit side by side and the position wraps by one copy width, so the row needs ceil(viewport / copy) + 1
+    // of them to cover the viewport at every wrap offset — two on a phone, not a fixed three. A copy's width is only
+    // known after measuring, so the count starts at two and is corrected from the measure pass (once per width).
+    var copies by remember { mutableIntStateOf(2) }
     Layout(
-        content = { repeat(3) { Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(end = 8.dp)) { content() } } },
-        modifier = Modifier.fillMaxWidth().height(38.dp)
+        content = { repeat(copies) { Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(end = 8.dp)) { content() } } },
+        modifier = Modifier.fillMaxWidth().height(38.dp).clipToBounds()
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); held = true
@@ -242,7 +248,12 @@ private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composa
             },
     ) { measurables, constraints ->
         val ps = measurables.map { it.measure(constraints.copy(minWidth = 0, maxWidth = Int.MAX_VALUE)) }
-        width = ps.first().width.toFloat()
+        val w = ps.first().width
+        width = w.toFloat()
+        if (w > 0) {
+            val need = (ceil(constraints.maxWidth.toFloat() / w).toInt() + 1).coerceAtLeast(2)
+            if (need != copies) copies = need
+        }
         layout(constraints.maxWidth, ps.first().height) {
             val x0 = -offset
             ps.forEachIndexed { i, p -> p.place((x0 + i * width).toInt(), 0) }

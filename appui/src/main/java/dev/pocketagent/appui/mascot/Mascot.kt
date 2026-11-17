@@ -6,6 +6,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -47,10 +49,13 @@ private object ClipCache {
 /**
  * Plays a frame sequence at its native fps (no frames dropped). One-shot states hold their last
  * frame and call [onFinished]. Changing [state] switches clip on the next frame; reduce-motion
- * users get the first frame only (animator duration scale 0).
+ * users get the first frame only (animator duration scale 0). A mascot that cannot be seen — another
+ * page over it, its drawer closed, or it pushed off the screen (the drawer moves the chat away) —
+ * holds its first frame and decodes nothing. [still] draws the first frame only, for a picture that
+ * is never expected to move (the drawer's small avatar).
  */
 @Composable
-fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: String, onFinished: () -> Unit = {}) {
+fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: String, still: Boolean = false, onFinished: () -> Unit = {}) {
     val ctx = LocalContext.current
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     val reduceMotion = remember {
@@ -58,10 +63,14 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
     }
     val finished by rememberUpdatedState(onFinished)
     val covered = dev.pocketagent.appui.glass.LocalCovered.current
-    LaunchedEffect(state, covered) {
+    // Whether any of this picture is on the screen at all. Bounds are read after each placement (a page that
+    // slides the chat off screen moves this node's root bounds with it), and the flag only changes at a crossing.
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    var onScreen by remember { mutableStateOf(true) }
+    LaunchedEffect(state, covered, still, onScreen) {
         val c = ClipCache.get(ctx, state) ?: return@LaunchedEffect
         frame = withContext(Dispatchers.Default) { ClipCache.decode(ctx, c, 0) }
-        if (reduceMotion || covered) return@LaunchedEffect
+        if (reduceMotion || covered || still || !onScreen) return@LaunchedEffect
         val frameNanos = 1_000_000_000L / c.fps
         val n = c.names.size
         var shown = 0
@@ -79,7 +88,13 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
             if (!c.loop && shown == n - 1) { finished(); break }
         }
     }
-    Box(modifier.semantics { contentDescription = description }) {
+    Box(modifier
+        .onGloballyPositioned { c ->
+            val b = c.boundsInRoot()
+            val visible = b.right > 0f && b.left < window.width && b.bottom > 0f && b.top < window.height
+            if (visible != onScreen) onScreen = visible
+        }
+        .semantics { contentDescription = description }) {
         frame?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
     }
 }
