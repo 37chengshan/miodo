@@ -37,6 +37,9 @@ class EngineSession(
     private var activeRunId: String? = null
     private var accepted = false
     private var receiptJob: Job? = null
+    @Volatile
+    var lastRejectedRunId: String? = null
+        private set
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -122,6 +125,7 @@ class EngineSession(
         activeRunId = runId
         accepted = false
         receiptJob?.cancel()
+        AgentRunService.start(context)
         command(
             mapOf(
                 "cmd" to "start",
@@ -133,7 +137,12 @@ class EngineSession(
         )
         receiptJob = scope.launch {
             kotlinx.coroutines.delay(6_000)
-            if (AgentLogic.startTimedOut(accepted, 6_000) && activeRunId == runId) {
+            if (AgentLogic.startTimedOut(accepted, 6_000) &&
+                AgentLogic.receiptMayApply(activeRunId, runId, accepted)
+            ) {
+                receiptJob?.cancel()
+                activeRunId = null
+                AgentRunService.stop(context)
                 updateTask(TaskState.Failed, ended = true)
                 mutable.update {
                     it.copy(mood = Mood.Tripped, thinking = false,
@@ -145,11 +154,15 @@ class EngineSession(
 
     private fun onEngineEvent(event: String, payload: JSONObject) {
         val runId = payload.optString("runId")
+        if (event == "rejected") lastRejectedRunId = runId
         if (!AgentLogic.acceptsRun(activeRunId, runId)) return
         when (event) {
             "scenario-start" -> { accepted = true; receiptJob?.cancel() }
             "rejected" -> {
                 accepted = true
+                receiptJob?.cancel()
+                activeRunId = null
+                AgentRunService.stop(context)
                 updateTask(TaskState.Failed, ended = true)
                 mutable.update { it.copy(thinking = false, mood = Mood.Tripped,
                     rows = it.rows + Row.Assistant(++seq, "引擎拒绝了这个任务：${payload.optString("reason")}")) }
@@ -179,25 +192,26 @@ class EngineSession(
                 mutable.update { it.copy(waiting = null) }
                 val status = payload.optString("status")
                 val reason = payload.optString("reason")
-                when (engineState) {
-                    "COMPLETED" -> { updateTask(TaskState.Done, ended = true); mutable.update { it.copy(mood = Mood.Done) }; say("已经发给${plan?.to ?: "收件人"}了。") }
-                    "STOPPED" -> { updateTask(TaskState.Stopped, ended = true); mutable.update { it.copy(mood = Mood.Ready) }
-                        say(if (status == "NOT_DISPATCHED") "已停止，这条消息没有发出去。" else "已停止；是否已经发出需要人工确认。") }
-                    "NEEDS_OWNER", "HANDOFF" -> {
-                        if (payload.optString("reason") == "body_equals_hint" && status == "NOT_DISPATCHED") {
-                            updateTask(TaskState.Failed, ended = true)
-                            mutable.update { it.copy(mood = Mood.Tripped) }
-                            say("正文与输入框提示相同，无法安全区分提示和真实内容，已拒绝发送。")
-                        } else {
-                            updateTask(TaskState.NeedsYou); mutable.update { it.copy(waiting = Waiting.Handoff, mood = Mood.Waiting) }
-                            say("需要人工确认这条消息是否已经发出。")
-                        }
-                    }
-                    else -> { updateTask(TaskState.Failed, ended = true); mutable.update { it.copy(mood = Mood.Tripped) }
-                        say(if (status == "NOT_DISPATCHED") "任务失败，这条消息没有发出去。" else "任务状态未知，请人工确认这条消息是否已经发出。") }
+                val taskState = AgentLogic.terminalState(engineState, status, reason)
+                updateTask(taskState, ended = taskState != TaskState.NeedsYou)
+                mutable.update { ui ->
+                    ui.copy(
+                        mood = when (taskState) {
+                            TaskState.Done -> Mood.Done
+                            TaskState.NeedsYou -> Mood.Waiting
+                            TaskState.Stopped -> Mood.Ready
+                            else -> Mood.Tripped
+                        },
+                        waiting = if (taskState == TaskState.NeedsYou) Waiting.Handoff else null,
+                    )
                 }
+                say(AgentLogic.terminalMessage(engineState, status, reason))
                 if (waiting is Waiting.Approve && engineState == "STOPPED" && status == "NOT_DISPATCHED") {
                     say("这条消息没有发出去。")
+                }
+                if (AgentLogic.shouldStopRunService(engineState, activeRunId, runId)) {
+                    activeRunId = null
+                    AgentRunService.stop(context)
                 }
             }
         }
@@ -230,7 +244,18 @@ class EngineSession(
 
     override fun stop() {
         plannerJob?.cancel()
+        receiptJob?.cancel()
+        // Keep activeRunId: the engine's terminal agent-flow for this run must
+        // still pass the strict run filter so UNKNOWN/NOT_DISPATCHED wording is shown.
         command(mapOf("cmd" to "stop"))
+        val runId = activeRunId
+        scope.launch {
+            kotlinx.coroutines.delay(15_000)
+            if (activeRunId == runId) {
+                AgentRunService.stop(context)
+                activeRunId = null
+            }
+        }
         val t = state.value.rows.lastOrNull { it is Row.Task } as? Row.Task
         if (t != null && t.state !in setOf(TaskState.Done, TaskState.Stopped, TaskState.Failed)) {
             updateTask(TaskState.Stopped, ended = true)
@@ -240,13 +265,17 @@ class EngineSession(
 
     override fun reset() {
         plannerJob?.cancel()
+        receiptJob?.cancel()
+        activeRunId = null
         command(mapOf("cmd" to "stop"))
+        AgentRunService.stop(context)
         mutable.value = AgentUiState()
         plan = null
         seq = 0
     }
 
     override fun close() {
+        AgentRunService.stop(context)
         runCatching { context.unregisterReceiver(receiver) }
         scope.cancel()
     }

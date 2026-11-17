@@ -63,10 +63,6 @@ class ScriptedPlan(
                 ),
             )?.hintText?.toString() }.getOrNull()
             if (plannedBody != null && plannedHint != null && plannedBody == plannedHint) {
-                service.agentEvent(
-                    "agent-flow",
-                    mapOf("state" to "NEEDS_OWNER", "status" to "NOT_DISPATCHED", "reason" to "body_equals_hint"),
-                )
                 service.recorder.record("plan-rejected", mapOf("reason" to "body_equals_hint"))
                 recordEnd(FlowResult(dev.pocketagent.engine.TaskState.NEEDS_OWNER,
                     dev.pocketagent.contracts.ActionResult(dev.pocketagent.contracts.ActionStatus.NOT_DISPATCHED, "body_equals_hint")))

@@ -752,8 +752,15 @@ class M0cService : AccessibilityService() {
     ) {
         if (planThread?.isAlive == true) {
             recorder.record("command-rejected", mapOf("reason" to "plan_running"))
-            agentPackage = agentPackageName
-            agentEvent("rejected", mapOf("reason" to "plan_running"))
+            Log.i(TAG, "agent-rejected runId=$requestedRunId reason=plan_running")
+            if (agentPackageName != null) {
+                agentEvent(
+                    "rejected",
+                    mapOf("reason" to "plan_running"),
+                    pkg = agentPackageName,
+                    runId = requestedRunId ?: "",
+                )
+            }
             return
         }
         FaultHooks.clear()
@@ -1032,13 +1039,18 @@ class M0cService : AccessibilityService() {
         ApprovalActivity.finishCurrent()
     }
 
-    fun agentEvent(event: String, fields: Map<String, Any?>) {
-        val pkg = agentPackage ?: return
+    fun agentEvent(
+        event: String,
+        fields: Map<String, Any?>,
+        pkg: String? = null,
+        runId: String? = null,
+    ) {
+        val targetPackage = pkg ?: agentPackage ?: return
         val payload = org.json.JSONObject()
-        payload.put("runId", currentTaskId ?: "")
+        payload.put("runId", runId ?: currentTaskId ?: "")
         fields.forEach { (k, v) -> payload.put(k, v) }
         val intent = Intent("dev.pocketagent.m0c.AGENT_EVENT")
-            .setPackage(pkg)
+            .setPackage(targetPackage)
             .putExtra("event", event)
             .putExtra("payload", payload.toString())
         sendBroadcast(intent, "dev.pocketagent.agent.permission.AGENT_EVENT")
