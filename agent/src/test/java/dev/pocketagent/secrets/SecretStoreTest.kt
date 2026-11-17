@@ -236,4 +236,19 @@ class SecretStoreTest {
         prefs.put("secret." + SecretStore.ASR, "v1.AAAA.BBBB")
         assertFalse(store.has(SecretStore.ASR))
     }
+
+    @Test
+    fun aRefusedWriteRestoresTheCiphertextEvenWhenTheCommitClearedMemory() {
+        val losing = LosingStore()
+        val storeOnLosing = SecretStore(losing, crypto)
+        storeOnLosing.put(SecretStore.LLM, "sk-test-must-survive")
+        val saved = losing.values.getValue("secret." + SecretStore.LLM)
+
+        losing.failPuts = true
+        assertThrows(SecretStoreException::class.java) { storeOnLosing.put(SecretStore.LLM, "sk-test-new") }
+        losing.failPuts = false
+
+        assertEquals("the previous ciphertext is put back", saved, losing.values.getValue("secret." + SecretStore.LLM))
+        assertEquals("sk-test-must-survive", storeOnLosing.get(SecretStore.LLM))
+    }
 }

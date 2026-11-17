@@ -318,3 +318,78 @@ probe.testConnection(provider, rawUrl, model, key)      // TestResult
 ### 12.6 仍保留的限制
 
 §9.3（keystore 实现需真机验证）、§9.4（非流式）、§9.5（Gemini tool 结果需同请求内有对应 call）、§9.7、§9.8 不变；新增一条：OpenAI 客户端的脱敏只覆盖它自己的错误文本，`RequestJson`/`StrictJson` 的「不合法 JSON」消息本身不含原始 payload（`StrictJson` 只报字符位置），所以那条路径不会回显 key——需要 `JSONObject` 拒绝时才引用 payload（已有测试覆盖）。
+
+---
+
+## 13. F-fix4（OCR 第二轮 18 条）+ 合并 audit/f-ui-agent
+
+验收（`--rerun-tasks`）：`:agent:testDebugUnitTest :appui:testDebugUnitTest :m0c-core:test :appui:assembleDebug` → **BUILD SUCCESSFUL**；**agent 224 全绿**、appui 4、m0c-core 99；OpenAI oracle **60/60**（两份 `OkHttpChatClient.kt` 与 `StrictJson.kt` 仍逐字节相同）。
+
+### 13.1 脱敏（第 1–3 条）
+
+| 改动 | 位置 |
+|---|---|
+| `redactSecret`：先对**完整文本**替换（明文、JSON 转义 `\\`/`\/`/`\uXXXX`、以及任意位置的 ≥8 字符 key 前缀），再处理被上限截断的**结尾**前缀（≥6 字符） | `agent/src/main/java/dev/pocketagent/llm/http/WireProtocol.kt:26-98` |
+| 各诊断一律「先脱敏、后 `abbreviate`/`take`」：`rejectErrorObject(root, redact)`、协议里的 `abbreviate(redact(payload))`、`StrictJson.requireDocument/Object(..., redact)`（重复键名先脱敏再 `take(40)`） | `…/llm/http/JsonFields.kt:104-110`；`AnthropicChatClient.kt:87,93,132`；`GeminiChatClient.kt:85,91,126,205`；`okhttp/StrictJson.kt:18-35,75` |
+| 两份 OpenAI client 的重复 helper 同改（含 JSON 转义与前缀），`SSE data`/`response body`/tool 参数都传 `::redactSecret` | `agent/.../okhttp/OkHttpChatClient.kt:197-199,411-419,529-533,615`，镜像 `m0/llm/jvm/okhttp/...` |
+| probe：listModels 先脱敏再 `take(4000)`；传输异常在边界换成**同族**安全异常（`SocketTimeoutException`/`InterruptedIOException`/`SSLException`/`IOException`），不带原消息、不带 cause | `…/llm/probe/ModelProbe.kt:96-110,126-136` |
+
+测试：新增 `RedactionTest`（7 个：明文、`\\`/`\/` 转义、任意位置 10 字符前缀、≤5 字符不误伤、幂等、尾部前缀）、`AnthropicChatClientTest.aKeyStraddlingTheAbbreviateBoundaryIsStillGone` / `aKeyCutByTheByteCapIsRedactedAsATail`、`GeminiChatClientTest.aKeyStraddlingTheErrorMessageBoundaryIsStillGone`、`ModelProbeTest.anEchoStraddlingTheDisplayLimitKeepsNoKeyPrefix` / `aStatusLineThatEchoesTheKeyIsNotSurfaced`（裸 ServerSocket 回 `HTTP/1.1 999 <key>`，断言同族类型、无 key、无 cause）。
+
+### 13.2 合同一致性（第 4–6 条）
+
+| 改动 | 位置 |
+|---|---|
+| Gemini thinking 按型号家族：2.5 flash/flash-lite → `thinkingBudget 0`；2.5 pro → **128**（Pro 不能关闭思考、拒绝 0）；2.0/3.x 不发该字段 | `…/llm/gemini/GeminiChatClient.kt:164-183,287` |
+| `thought` 对**每个** part 严格布尔校验（含 functionCall part） | `:109-113` |
+| probe 2xx 结构校验到嵌套：OpenAI 需要 `choices[0].message` 对象且 content 为字符串/null；Anthropic `content` 为非空对象数组；Gemini `candidates[0].content.parts` 数组；token 截断的正常回复仍算 Ok | `…/llm/probe/ModelProbe.kt:265-286` |
+
+测试：`GeminiChatClientTest.theThinkingBudgetFollowsTheModelFamily`（flash 0 / flash-lite 0 / **pro 128** / 2.0 无 / 3-pro 无）、`aThoughtFieldOnAFunctionCallPartIsValidatedToo`、`ModelProbeTest.nestedEnvelopesAreCheckedNotJustTheirPresence`、`aTokenLimitedReplyIsStillOk`。
+
+### 13.3 配对与写入（第 7–9 条 + 追加的 origin 守卫）
+
+| 改动 | 位置 |
+|---|---|
+| `KeyValueStore.putAll` 单事务；配置三项一次 commit，绝不半写 | `…/secrets/KeyValueStore.kt:19-24,44-50`；`…/model/ModelConfigStore.kt:67-80` |
+| `ModelSaver`：只回滚**本次真正写过**的 key；空白 key 的配置保存失败绝不 remove/重写密钥；拒绝路径改用 `SaveProblem` 枚举（合并 audit/f-ui-agent） | `…/model/ModelSaver.kt:44-104` |
+| origin 守卫：换 origin 且没带新 key → `Rejected(NewAddressNeedsKey)`；守卫判断**条目存在**（`SecretState != Absent`，含 Unreadable），不是「能解密」；`keyForProbe` 只把已存 key 给同 origin | `…/model/ModelSaver.kt:63-68,118-130` |
+| 已存地址非法 → `ModelSettings.invalid`，`ModelPair.state` 返回 `NeedsRepair`，规划器报「model settings need repair」，**绝不回落到 provider 默认地址** | `…/model/ModelConfigStore.kt:44-60`；`…/model/ModelPair.kt:13-54`；`agent/LlmPlanner.kt:33-40` |
+
+测试：`ModelConfigStoreTest.anUnusableStoredAddressIsMarkedInsteadOfReplaced` / `aRefusedWriteReturnsNullAndLeavesTheOldValues`、`ModelSaverTest.aConfigOnlySaveNeverRollsBackTheKey` / `aRefusedKeyWriteRestoresThePreviousKey` / `anUnreadableStoredKeyStillBlocksMovingToAnotherOrigin`（**解密失败一次的 crypto 桩**）/ `aSameOriginMoveNeedsNoNewKey` / `movingToAnotherOriginWithANewKeyIsAllowed` / `keyForProbeOnlySharesTheStoredKeyWithItsOwnOrigin`、`ModelPairTest.anUnusableStoredAddressNeedsRepair` / `anUnreadableStoredKeyNeedsRepair`、`LlmPlannerTest.anUnusableAddressRefusesToPlanInsteadOfUsingADefault` / `anUnreadableKeyRefusesToPlan`。
+
+### 13.4 密钥状态与迁移（第 10–11 条）
+
+| 改动 | 位置 |
+|---|---|
+| `SecretState`（Absent/Unreadable/Readable，`toString` 不含值）；`state()` 只读不删；`put` 被拒时**在同一把锁里**把旧密文写回（`commit(false)` 可能已清掉内存值）；只有 `AEADBadTagException`/`KeyPermanentlyInvalidatedException`/`UnrecoverableKeyException`/格式损坏才删，`KeyStoreException` 在链上一律保留 | `…/secrets/SecretStore.kt:11-30,47-83,100-125,163-183` |
+| 迁移持 `ModelPair.LOCK`；地址/名称取**key 所在记录**；两文件地址不同 → 不合并、两份都保留；裸 key 不写默认地址（永不被首次失败卡死）；已存 key 为 Unreadable 时推迟迁移 | `…/model/LegacyModelMigration.kt:52-120` |
+
+测试：`SecretStoreTest.stateDistinguishesAbsentUnreadableAndReadable` / `aGenericInvalidKeyExceptionKeepsTheCiphertext` / `aRefusedReplacementKeepsThePreviousCiphertext` / `aRefusedWriteRestoresTheCiphertextEvenWhenTheCommitClearedMemory`（真实的 `commit(false)` 语义桩）/ `aRefusedWriteNeverDeletesAnotherInstancesValue`、`AndroidKeystoreCryptoTest.aTransientDecryptionFailureKeepsTheCiphertext`、`LegacyModelMigrationTest.addressesFromDifferentFilesAreNotCombined` / `theSameAddressInBothFilesCanBeCombined` / `aKeyOnlyRecordDoesNotWedgeTheNextRun` / `anUnreadableStoredKeyDefersTheMigration`。
+
+### 13.5 地址（第 12 条）
+
+| 改动 | 位置 |
+|---|---|
+| 私网推断的 host 取自 `HttpUrl`（临时 https），query/fragment/userinfo 不再影响协议；IPv4 八位组只认 ASCII `'0'..'9'` | `…/model/Providers.kt:242-252,270-280` |
+
+测试：`ProvidersTest.queryAndUserinfoCannotMakeAPublicHostLookPrivate`（`?next=@10.0.0.1` 仍 https、路径里的 `@` 保留、真 `10.0.0.1` 才 http）、`nonAsciiDigitsAreNotAnIpv4Literal`（阿拉伯-印度数字被 IDNA 成 `xn--…`，保持 https）。
+
+### 13.6 变异（6 个，全部变红后已还原）
+
+| # | 变异 | 结果 |
+|---|---|---|
+| 1 | `SecretStore.put` 失败时无条件 remove（不写回旧密文） | `SecretStoreTest` **1 failed**：`aRefusedWriteRestoresTheCiphertextEvenWhenTheCommitClearedMemory` |
+| 2 | 迁移不检查两文件地址冲突 | `LegacyModelMigrationTest` **1 failed**：`addressesFromDifferentFilesAreNotCombined` |
+| 3 | probe 先 `take(4000)` 再脱敏 | `ModelProbeTest` **1 failed**：`anEchoStraddlingTheDisplayLimitKeepsNoKeyPrefix` |
+| 4 | 把普通 `InvalidKeyException` 当永久损坏删掉 | 3 failed：`aGenericInvalidKeyExceptionKeepsTheCiphertext`、`anInvalidatedKeyIsReportedUnreadableInsteadOfCrashing`、`aTransientDecryptionFailureKeepsTheCiphertext` |
+| 5 | `ModelPair.state` 忽略 `invalid` | 2 failed：`anUnusableStoredAddressNeedsRepair`、`anUnusableAddressRefusesToPlanInsteadOfUsingADefault` |
+| 6 | 2xx 只判数组存在（旧的浅校验） | `ModelProbeTest` **1 failed**：`nestedEnvelopesAreCheckedNotJustTheirPresence` |
+
+### 13.7 合并 audit/f-ui-agent（1dd00ad）
+
+保留双方语义：`SaveProblem` 枚举 + `ApiKey.Problem` + `Providers.previewOrNull`/`sameOrigin` + `ModelSaver.keyForProbe` 来自 UI 分支；只回滚真正写过的 key、`putAll` 单事务、`NeedsRepair` 失败关闭、迁移规则来自本单。冲突只有 `ModelSaver.kt` 与 `ProvidersTest.kt`，两边测试集合都保留。
+
+### 13.8 记债（按主控指示不改）
+
+- `KeyValueStore` 用 `commit()`（同步磁盘 I/O）：设置页保存由 F-UI 挪到 IO；迁移一次性，暂留。
+- `Settings.kt` 的保存回调由 F-UI 重写（本次未动 UI 层）。

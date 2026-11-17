@@ -104,3 +104,19 @@ class FailingCrypto(private val reason: String = "keystore unavailable") : Secre
 
     override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray = throw GeneralSecurityException(reason)
 }
+
+/**
+ * What `SharedPreferences.commit() == false` really does: the in-memory map has already changed, the
+ * disk write failed, and a later remove() works. The failed writer must put the old value back.
+ */
+class LosingStore : MemoryKeyValueStore() {
+    @Volatile
+    var failPuts = false
+
+    override fun put(key: String, value: String): Boolean {
+        values[key] = value
+        return !failPuts
+    }
+
+    override fun remove(key: String): Boolean = values.remove(key) != null
+}

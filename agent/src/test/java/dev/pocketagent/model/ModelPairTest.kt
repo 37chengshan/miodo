@@ -2,7 +2,9 @@ package dev.pocketagent.model
 
 import dev.pocketagent.secrets.AesGcmCrypto
 import dev.pocketagent.secrets.MemoryKeyValueStore
+import dev.pocketagent.secrets.SecretState
 import dev.pocketagent.secrets.SecretStore
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -39,6 +41,8 @@ class ModelPairTest {
     }
 
     private val store = SlowStore()
+    private val configPrefs = store
+    private val secretPrefs = store
     private val config = ModelConfigStore(store)
     private val secrets = SecretStore(store, AesGcmCrypto())
     private val saver = ModelSaver(config, secrets)
@@ -88,5 +92,31 @@ class ModelPairTest {
         val pair = ModelPair.read(config, secrets)!!
         assertFalse(pair.toString().contains("sk-test-hidden"))
         assertTrue(pair.toString().contains("deepseek-chat"))
+    }
+
+    /** A present but unusable address must fail closed: the key never goes to a provider default. */
+    @Test
+    fun anUnusableStoredAddressNeedsRepair() {
+        configPrefs.put(ModelConfigStore.KEY_BASE_URL, "ftp://nope")
+        secrets.put(SecretStore.LLM, "sk-test-would-leak")
+        assertEquals(ModelPairState.NeedsRepair, ModelPair.state(config, secrets))
+        assertNull(ModelPair.read(config, secrets))
+    }
+
+    @Test
+    fun anUnreadableStoredKeyNeedsRepair() {
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        secrets.put(SecretStore.LLM, "sk-test-temporarily-unreadable")
+        val unreadable = SecretStore(secretPrefs, AesGcmCrypto())
+        assertEquals(ModelPairState.NeedsRepair, ModelPair.state(config, unreadable))
+        assertNull(ModelPair.read(config, unreadable))
+    }
+
+    @Test
+    fun anUnsetAddressIsReadyWithTheDefault() {
+        secrets.put(SecretStore.LLM, "sk-test-ready")
+        val state = ModelPair.state(config, secrets)
+        assertTrue(state is ModelPairState.Ready)
+        assertEquals("https://api.deepseek.com/v1", (state as ModelPairState.Ready).pair.settings.baseUrl)
     }
 }

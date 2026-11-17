@@ -20,8 +20,10 @@ import org.junit.Test
 
 class LlmPlannerTest {
 
-    private val config = ModelConfigStore(MemoryKeyValueStore())
-    private val secrets = SecretStore(MemoryKeyValueStore(), AesGcmCrypto())
+    private val configPrefs = MemoryKeyValueStore()
+    private val config = ModelConfigStore(configPrefs)
+    private val secretPrefs = MemoryKeyValueStore()
+    private val secrets = SecretStore(secretPrefs, AesGcmCrypto())
     private val seenKeys = ArrayList<String>()
     private val seenSettings = ArrayList<ModelSettings>()
     private val requests = ArrayList<ChatRequest>()
@@ -126,5 +128,23 @@ class LlmPlannerTest {
         secrets.remove(SecretStore.LLM)
         assertThrows(PlannerUnavailable::class.java) { planner.plan("b", PlanContext()) }
         assertEquals(listOf("sk-test-old"), seenKeys)
+    }
+
+    @Test
+    fun anUnusableAddressRefusesToPlanInsteadOfUsingADefault() {
+        secrets.put(SecretStore.LLM, "sk-test-key")
+        configPrefs.put(ModelConfigStore.KEY_BASE_URL, "ftp://nope")
+        val error = assertThrows(PlannerUnavailable::class.java) { planner().plan("x", PlanContext()) }
+        assertTrue(error.message!!.contains("repair"))
+        assertTrue("no client may be built", seenKeys.isEmpty())
+    }
+
+    @Test
+    fun anUnreadableKeyRefusesToPlan() {
+        secrets.put(SecretStore.LLM, "sk-test-key")
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        val unreadable = SecretStore(secretPrefs, dev.pocketagent.secrets.AesGcmCrypto())
+        val unavailable = LlmPlanner(config, unreadable)
+        assertThrows(PlannerUnavailable::class.java) { unavailable.plan("x", PlanContext()) }
     }
 }

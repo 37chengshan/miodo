@@ -169,4 +169,81 @@ class ModelSaverTest {
         assertNull(saver.keyForProbe("custom", "ftp://x", null))
         assertEquals("sk-test-typed", saver.keyForProbe("custom", "https://other.example", " sk-test-typed "))
     }
+
+    /**
+     * The origin guard must ask "is there a key entry", not "does it decrypt right now": a key that
+     * is momentarily unreadable is still the user's, and would be paired with the new address on the
+     * next successful read.
+     */
+    @Test
+    fun anUnreadableStoredKeyStillBlocksMovingToAnotherOrigin() {
+        val flaky = FlakyOnceCrypto()
+        secrets.put(SecretStore.LLM, "sk-test-flaky")
+        val failingStore = SecretStore(secretPrefs, flaky)
+        val guard = ModelSaver(config, failingStore)
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+
+        // First read fails: get() returns null, but the entry is still there.
+        assertNull(failingStore.get(SecretStore.LLM))
+        assertEquals(dev.pocketagent.secrets.SecretState.Unreadable, failingStore.state(SecretStore.LLM))
+
+        val result = guard.save("openai", "https://api.openai.com", "gpt-4o-mini", null)
+
+        assertEquals(ModelSaveResult.Rejected(SaveProblem.NewAddressNeedsKey), result)
+        assertEquals("the address must not move", "https://api.deepseek.com/v1", config.read().baseUrl)
+        // And once the keystore recovers, the key is still the one saved for the old origin.
+        assertEquals("sk-test-flaky", secrets.get(SecretStore.LLM))
+    }
+
+    @Test
+    fun aSameOriginMoveNeedsNoNewKey() {
+        secrets.put(SecretStore.LLM, "sk-test-same-origin")
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+
+        val result = saver.save("deepseek", "https://api.deepseek.com/v1/chat/completions", "deepseek-reasoner", null)
+
+        assertEquals(ModelSaveResult.Saved, result)
+        assertEquals("sk-test-same-origin", secrets.get(SecretStore.LLM))
+        assertEquals("deepseek-reasoner", config.read().model)
+    }
+
+    @Test
+    fun movingToAnotherOriginWithANewKeyIsAllowed() {
+        secrets.put(SecretStore.LLM, "sk-test-old-origin")
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+
+        assertEquals(
+            ModelSaveResult.Saved,
+            saver.save("openai", "https://api.openai.com", "gpt-4o-mini", "sk-test-new-origin"),
+        )
+        assertEquals("sk-test-new-origin", secrets.get(SecretStore.LLM))
+        assertEquals("https://api.openai.com/v1", config.read().baseUrl)
+    }
+
+    @Test
+    fun keyForProbeOnlySharesTheStoredKeyWithItsOwnOrigin() {
+        secrets.put(SecretStore.LLM, "sk-test-probe")
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+
+        assertEquals("sk-test-probe", saver.keyForProbe("deepseek", "https://api.deepseek.com/v1", null))
+        assertNull(saver.keyForProbe("openai", "https://api.openai.com", null))
+        assertEquals("sk-test-typed", saver.keyForProbe("openai", "https://api.openai.com", "sk-test-typed"))
+        assertNull(saver.keyForProbe("deepseek", "ftp://nope", null))
+    }
+
+    /** Fails decryption once, then works: a keystore hiccup, not a lost key. */
+    private class FlakyOnceCrypto : dev.pocketagent.secrets.SecretCrypto {
+        private val real = AesGcmCrypto()
+        private var remaining = 1
+
+        override fun encrypt(plain: ByteArray): dev.pocketagent.secrets.CipherBlob = real.encrypt(plain)
+
+        override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray {
+            if (remaining > 0) {
+                remaining--
+                throw java.security.InvalidKeyException("keystore busy")
+            }
+            return real.decrypt(iv, ciphertext)
+        }
+    }
 }
