@@ -248,7 +248,7 @@ cd /tmp/pa-e-perf && python3 ab.py <before.apk> <after.apk> home 5
 #   场景：home | chat（--es step 4）| drawer（--es page drawer）| typing（点输入框后 input text hi）
 ```
 
-对照包：before = `3a7d9a6`（本 spec 的基线），after = `2ead2e2`。
+对照包：before = `3a7d9a6`（本 spec 的基线），after = `b83d1fd`（E1–E6 + 重组修复 + 离屏不解码，含之后的 docs commit）。
 
 ---
 
