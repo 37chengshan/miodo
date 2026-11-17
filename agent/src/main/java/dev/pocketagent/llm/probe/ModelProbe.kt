@@ -1,0 +1,366 @@
+package dev.pocketagent.llm.probe
+
+import dev.pocketagent.llm.ChatRequest
+import dev.pocketagent.llm.LlmError
+import dev.pocketagent.llm.Message
+import dev.pocketagent.llm.Part
+import dev.pocketagent.llm.ProviderClients
+import dev.pocketagent.llm.http.WireRequestSpec
+import dev.pocketagent.llm.http.isTlsFailure
+import dev.pocketagent.llm.http.redactSecret
+import dev.pocketagent.model.ApiFlavor
+import dev.pocketagent.model.ProviderSpec
+import dev.pocketagent.model.Providers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okio.Buffer
+import org.json.JSONObject
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/** Outcome of one real round-trip with the values currently typed into the settings form. */
+sealed interface TestResult {
+    /** The provider answered; [latencyMs] is the whole round-trip. */
+    data class Ok(val latencyMs: Long) : TestResult
+
+    /** 401/403, or a provider that reports a bad key with 400. */
+    data object BadKey : TestResult
+
+    /** Wrong base URL or unknown model (404, or a 400 that is not about the key). */
+    data object NotFound : TestResult
+
+    data object RateLimited : TestResult
+    data object Network : TestResult
+    data object Timeout : TestResult
+    data object Tls : TestResult
+
+    /** Everything else, including 5xx: show the code, never the body. */
+    data class Unexpected(val code: Int) : TestResult
+}
+
+/**
+ * The two calls the settings page makes: list the provider's models, and prove that
+ * provider + base URL + model + key actually work by sending one minimal conversation.
+ *
+ * Both use the caller's values, never the saved ones, and both are plain suspend functions with no
+ * Compose dependency. Nothing here logs or returns the key; [LlmError.Http.body] is provider text
+ * and may be shown trimmed, but never contains our key (it travels in a request header).
+ */
+class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
+
+    /**
+     * The caller may inject its own client (timeouts, interceptors); redirects are still refused, so
+     * a 3xx can never turn a probe into a request to another host, and prove nothing about the URL
+     * the user typed.
+     */
+    private val http: OkHttpClient = http.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
+    /**
+     * `GET /v1/models` (OpenAI-compatible and Anthropic) or `GET /v1beta/models` (Gemini). A non-2xx
+     * becomes a failed [Result] holding [LlmError.Http]; a bad body, [LlmError.Malformed].
+     */
+    suspend fun listModels(provider: String, baseUrl: String, key: String): Result<List<String>> = try {
+        if (!Providers.isUsable(baseUrl)) throw LlmError.Malformed("the base URL is not a usable http(s) address")
+        val spec = Providers.spec(provider)
+        val base = Providers.normalize(spec, baseUrl)
+        val protocol = ProviderClients.requestSpec(spec, key)
+        val ids = LinkedHashSet<String>()
+        var token: String? = null
+        var pages = 0
+        while (true) {
+            val request = try {
+                val builder = Request.Builder().url(pageUrl(spec, base, token)).get()
+                protocol.applyHeaders(builder)
+                builder.build()
+            } catch (e: IllegalArgumentException) {
+                // A header value OkHttp refuses (a key with a newline or non-ASCII bytes) throws with
+                // the value inside the message; convert it here so the key can never surface.
+                throw LlmError.Malformed("the request headers are not valid")
+            }
+            val reply = try {
+                roundTrip(request)
+            } catch (e: IOException) {
+                // OkHttp messages can quote a server's status line, which may echo the key. Keep the
+                // type (the settings page classifies by it) but not the text or the cause.
+                throw sanitized(e)
+            }
+            if (reply.status !in 200..299) {
+                // Redact the *whole* body first: shortening first would keep a key prefix that no
+                // exact replacement can find.
+                throw LlmError.Http(reply.status, redactSecret(reply.body, key).take(4000), 1)
+            }
+            val page = parseModelPage(spec, reply.body)
+            ids.addAll(page.ids)
+            token = page.nextToken
+            pages++
+            // Anthropic pages with has_more/last_id, Gemini with nextPageToken; a missing, repeated or
+            // endless token stops the loop instead of hammering the provider.
+            if (token == null || pages >= MAX_PAGES) break
+        }
+        Result.success(ids.toList())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    /**
+     * A transport failure with the same family (the settings page branches on it) but none of the
+     * original text or cause, which can quote the key back.
+     */
+    private fun sanitized(error: IOException): IOException = when (error) {
+        is java.net.SocketTimeoutException -> java.net.SocketTimeoutException("model list timed out")
+        is InterruptedIOException -> InterruptedIOException("model list timed out")
+        is javax.net.ssl.SSLException -> javax.net.ssl.SSLException("model list tls failure")
+        else -> IOException("model list network failure")
+    }
+
+    /** One page: its ids and the token that asks for the next one (null when this was the last). */
+    private class ModelPage(val ids: List<String>, val nextToken: String?)
+
+    private fun pageUrl(spec: ProviderSpec, base: String, token: String?): HttpUrl {
+        val path = when (spec.flavor) {
+            ApiFlavor.OpenAi -> "models"
+            ApiFlavor.Anthropic -> "v1/models"
+            ApiFlavor.Gemini -> "v1beta/models"
+        }
+        val builder = "${if (base.endsWith('/')) base else "$base/"}$path".toHttpUrl().newBuilder()
+        if (token != null) {
+            builder.addQueryParameter(if (spec.flavor == ApiFlavor.Gemini) "pageToken" else "after_id", token)
+        }
+        return builder.build()
+    }
+
+    /** Sends one minimal non-stream chat with the form's values and classifies the outcome. */
+    suspend fun testConnection(provider: String, baseUrl: String, model: String, key: String): TestResult {
+        if (!Providers.isUsable(baseUrl)) return TestResult.NotFound
+        val spec = Providers.spec(provider)
+        val normalizedBase = Providers.normalize(spec, baseUrl)
+        val normalizedModel = Providers.normalizeModel(spec, model)
+        val protocol = ProviderClients.requestSpec(spec, key)
+        val probe = ChatRequest(
+            model = normalizedModel,
+            messages = listOf(
+                Message.System("You are a connectivity check. Reply with one word."),
+                Message.User(listOf(Part.Text("ping"))),
+            ),
+            tools = emptyList(),
+            stream = false,
+            timeoutMs = PROBE_TIMEOUT_MS,
+        )
+        val url = runCatching {
+            "${if (normalizedBase.endsWith('/')) normalizedBase else "$normalizedBase/"}" +
+                protocol.endpointPath(normalizedModel)
+        }.getOrNull()?.let { runCatching { it.toHttpUrl() }.getOrNull() } ?: return TestResult.NotFound
+        val first = try {
+            request(url, protocol, probe)
+        } catch (e: IllegalArgumentException) {
+            // Same reason as listModels: never let a refused header carry the key outwards.
+            return TestResult.Unexpected(0)
+        }
+        return try {
+            var reply = roundTrip(first)
+            if (spec.flavor == ApiFlavor.OpenAi && needsCompletionTokenRetry(reply)) {
+                // Reasoning models (o-series, gpt-5) reject `max_tokens` with a 400 that names
+                // `max_completion_tokens`. That 400 is about our own parameter, not the URL or the
+                // model, so send the same minimal conversation again with the field they accept.
+                val retry = ProviderClients.requestSpec(
+                    spec,
+                    key,
+                    tokenLimitParam = ProviderClients.MAX_COMPLETION_TOKENS,
+                )
+                reply = roundTrip(request(url, retry, probe))
+            }
+            classify(reply, spec)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            when {
+                e is InterruptedIOException -> TestResult.Timeout
+                isTlsFailure(e) -> TestResult.Tls
+                else -> TestResult.Network
+            }
+        } catch (e: IllegalArgumentException) {
+            // The retry rebuilds the request; a refused header must not escape with the key in it.
+            TestResult.Unexpected(0)
+        }
+    }
+
+    private fun request(url: HttpUrl, protocol: WireRequestSpec, body: ChatRequest): Request {
+        val builder = Request.Builder().url(url).post(protocol.encode(body).toRequestBody(JSON))
+        protocol.applyHeaders(builder)
+        return builder.build()
+    }
+
+    /** The 400 OpenAI returns for `max_tokens` on a model that only takes `max_completion_tokens`. */
+    private fun needsCompletionTokenRetry(reply: Reply): Boolean {
+        if (reply.status != 400) return false
+        val body = reply.body.lowercase()
+        return "max_tokens" in body || "max_completion_tokens" in body
+    }
+
+    private fun classify(reply: Reply, spec: ProviderSpec): TestResult = when {
+        // A 2xx only proves the endpoint works when the body is the shape we asked for: an HTML
+        // landing page, a 204, or a 200 carrying an "error" object is a working HTTP connection
+        // that this provider/model/key cannot use.
+        reply.status in 200..299 ->
+            if (validReply(spec, reply.body)) TestResult.Ok(reply.latencyMs) else TestResult.Unexpected(reply.status)
+        reply.status == 401 || reply.status == 403 -> TestResult.BadKey
+        reply.status == 429 -> TestResult.RateLimited
+        reply.status == 404 -> TestResult.NotFound
+        reply.status == 400 -> if (looksLikeBadKey(reply.body)) TestResult.BadKey else TestResult.NotFound
+        else -> TestResult.Unexpected(reply.status)
+    }
+
+    /** Gemini reports an invalid key as 400 `API_KEY_INVALID`; some proxies do the same. */
+    private fun looksLikeBadKey(body: String): Boolean {
+        val lower = body.lowercase()
+        return "api_key_invalid" in lower || "api key not valid" in lower || "invalid api key" in lower ||
+            "incorrect api key" in lower
+    }
+
+    private fun parseModelPage(spec: ProviderSpec, body: String): ModelPage {
+        val root = try {
+            JSONObject(body)
+        } catch (e: Exception) {
+            throw LlmError.Malformed("model list is not a JSON object")
+        }
+        val ids = ArrayList<String>()
+        val list = root.optJSONArray(if (spec.flavor == ApiFlavor.Gemini) "models" else "data")
+        if (list != null) {
+            for (index in 0 until list.length()) {
+                val item = list.optJSONObject(index) ?: continue
+                when (spec.flavor) {
+                    ApiFlavor.Gemini -> {
+                        val name = item.optString("name").removePrefix("models/")
+                        if (name.isEmpty()) continue
+                        val methods = item.optJSONArray("supportedGenerationMethods")
+                        val canGenerate = methods == null ||
+                            (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                        if (canGenerate) ids.add(name)
+                    }
+
+                    else -> {
+                        val id = item.optString("id")
+                        if (id.isNotEmpty()) ids.add(id)
+                    }
+                }
+            }
+        }
+        return ModelPage(ids, nextToken(spec, root))
+    }
+
+    private fun nextToken(spec: ProviderSpec, root: JSONObject): String? = when (spec.flavor) {
+        ApiFlavor.Gemini -> root.optString("nextPageToken").takeIf { it.isNotEmpty() }
+        ApiFlavor.Anthropic -> if (root.optBoolean("has_more", false)) {
+            root.optString("last_id").takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+
+        ApiFlavor.OpenAi -> null
+    }
+
+    /** The 2xx envelope each flavor must produce for the probe to call the setup working. */
+    private fun validReply(spec: ProviderSpec, body: String): Boolean {
+        val root = try {
+            JSONObject(body)
+        } catch (e: Exception) {
+            return false
+        }
+        if (root.has("error") && !root.isNull("error")) return false
+        return when (spec.flavor) {
+            ApiFlavor.OpenAi -> {
+                // A token-limited reply is fine (content may be ""), but the envelope must be usable.
+                val choice = root.optJSONArray("choices")?.optJSONObject(0) ?: return false
+                val message = choice.optJSONObject("message") ?: return false
+                message.opt("content") == null || message.opt("content") is String
+            }
+
+            ApiFlavor.Anthropic -> {
+                val blocks = root.optJSONArray("content") ?: return false
+                blocks.length() > 0 && (0 until blocks.length()).all { blocks.optJSONObject(it) != null }
+            }
+
+            ApiFlavor.Gemini -> {
+                val candidate = root.optJSONArray("candidates")?.optJSONObject(0) ?: return false
+                val content = candidate.optJSONObject("content") ?: return false
+                content.optJSONArray("parts") != null
+            }
+        }
+    }
+
+    private class Reply(val status: Int, val body: String, val latencyMs: Long)
+
+    private suspend fun roundTrip(request: Request): Reply = suspendCancellableCoroutine { continuation ->
+        val call = http.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        val started = System.nanoTime()
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                continuation.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val reply = try {
+                    response.use {
+                        Reply(it.code, readCapped(it), (System.nanoTime() - started) / 1_000_000)
+                    }
+                } catch (e: Exception) {
+                    continuation.resumeWithException(if (e is IOException) e else IOException(e))
+                    return
+                }
+                continuation.resume(reply)
+            }
+        })
+    }
+
+    /** Model lists are small; the cap keeps a hostile or broken server from filling memory. */
+    private fun readCapped(response: Response): String {
+        val body = response.body ?: return ""
+        val source = body.source()
+        val sink = Buffer()
+        var total = 0L
+        while (total < MAX_PROBE_BODY_BYTES) {
+            val read = source.read(sink, MAX_PROBE_BODY_BYTES - total)
+            if (read == -1L) break
+            total += read
+        }
+        return sink.readUtf8()
+    }
+
+    private companion object {
+        /** Anthropic/Gemini page through model lists; this bounds a misbehaving server. */
+        const val MAX_PAGES = 10
+
+        const val MAX_PROBE_BODY_BYTES = 2L * 1024 * 1024
+        const val PROBE_TIMEOUT_MS = 20_000L
+        val JSON = "application/json".toMediaType()
+    }
+}
+
+/** A settings-screen probe never needs the whole-call budget a plan gets. */
+private val DEFAULT_PROBE_CLIENT: OkHttpClient = OkHttpClient.Builder()
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(false)
+    .connectTimeout(10, TimeUnit.SECONDS)
+    .readTimeout(20, TimeUnit.SECONDS)
+    .writeTimeout(20, TimeUnit.SECONDS)
+    .callTimeout(25, TimeUnit.SECONDS)
+    .build()

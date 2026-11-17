@@ -1,0 +1,150 @@
+package dev.pocketagent.agent
+
+import dev.pocketagent.llm.ChatClient
+import dev.pocketagent.llm.ChatRequest
+import dev.pocketagent.llm.Message
+import dev.pocketagent.llm.Part
+import dev.pocketagent.llm.PendingTurn
+import dev.pocketagent.llm.StopReason
+import dev.pocketagent.llm.Turn
+import dev.pocketagent.llm.Usage
+import dev.pocketagent.model.ModelConfigStore
+import dev.pocketagent.model.ModelSettings
+import dev.pocketagent.secrets.AesGcmCrypto
+import dev.pocketagent.secrets.MemoryKeyValueStore
+import dev.pocketagent.secrets.SecretStore
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LlmPlannerTest {
+
+    private val configPrefs = MemoryKeyValueStore()
+    private val config = ModelConfigStore(configPrefs)
+    private val secretPrefs = MemoryKeyValueStore()
+    private val secrets = SecretStore(secretPrefs, AesGcmCrypto())
+    private val seenKeys = ArrayList<String>()
+    private val seenSettings = ArrayList<ModelSettings>()
+    private val requests = ArrayList<ChatRequest>()
+
+    private val planJson = """
+        {"title":"发消息","app":"M0 Inbox","pkg":"dev.pocketagent.m0target","to":"测试收件人",
+         "body":"你好","steps":["打开 M0 Inbox","填写正文","发送"]}
+    """.trimIndent()
+
+    private fun planner(stop: StopReason = StopReason.EndTurn, text: String? = planJson): LlmPlanner =
+        LlmPlanner(config, secrets) { settings, key ->
+            seenSettings.add(settings)
+            seenKeys.add(key)
+            fakeClient(text, stop)
+        }
+
+    private fun fakeClient(text: String?, stop: StopReason): ChatClient = object : ChatClient {
+        override fun start(request: ChatRequest): PendingTurn {
+            requests.add(request)
+            return object : PendingTurn {
+                override fun await(): Turn = Turn(text, null, emptyList(), stop, Usage(1, 1, 0, 0), 1)
+                override fun cancel() {}
+            }
+        }
+    }
+
+    @Test
+    fun readsTheKeyAndSettingsOnEveryPlan() {
+        secrets.put(SecretStore.LLM, "sk-test-first")
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        val planner = planner()
+
+        planner.plan("first", PlanContext())
+        secrets.put(SecretStore.LLM, "sk-test-second")
+        config.save("anthropic", "https://api.anthropic.com", "claude-sonnet-4-5")
+        planner.plan("second", PlanContext())
+
+        assertEquals(listOf("sk-test-first", "sk-test-second"), seenKeys)
+        assertEquals(listOf("deepseek", "anthropic"), seenSettings.map { it.provider })
+        assertEquals(listOf("deepseek-chat", "claude-sonnet-4-5"), seenSettings.map { it.model })
+        assertEquals("https://api.anthropic.com", seenSettings[1].baseUrl)
+    }
+
+    @Test
+    fun withoutAKeyItIsUnavailable() {
+        val error = assertThrows(PlannerUnavailable::class.java) { planner().plan("hi", PlanContext()) }
+        assertTrue(error.message!!.contains("not configured"))
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun sendsThePlannerPromptAndAOneTurnRequest() {
+        secrets.put(SecretStore.LLM, "sk-test-key")
+        config.save("openai", "https://api.openai.com", "gpt-4o-mini")
+        planner().plan("给妈妈发晚安", PlanContext())
+
+        val request = requests.single()
+        assertEquals("gpt-4o-mini", request.model)
+        assertEquals(false, request.stream)
+        assertTrue(request.tools.isEmpty())
+        val system = request.messages.first() as Message.System
+        assertTrue(system.text.contains("Reply with one JSON object only"))
+        val user = request.messages[1] as Message.User
+        assertEquals("给妈妈发晚安", (user.parts.single() as Part.Text).text)
+        assertEquals(20_000, request.timeoutMs)
+    }
+
+    @Test
+    fun parsesThePlan() {
+        secrets.put(SecretStore.LLM, "sk-test-key")
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        val plan = planner().plan("发消息", PlanContext())
+        assertEquals("发消息", plan.title)
+        assertEquals("M0 Inbox", plan.app)
+        assertEquals("dev.pocketagent.m0target", plan.pkg)
+        assertEquals("测试收件人", plan.to)
+        assertEquals("你好", plan.body)
+        assertEquals(3, plan.steps.size)
+    }
+
+    @Test
+    fun unfinishedOrBrokenRepliesAreUnavailable() {
+        secrets.put(SecretStore.LLM, "sk-test-key")
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        assertThrows(PlannerUnavailable::class.java) {
+            planner(stop = StopReason.MaxTokens).plan("x", PlanContext())
+        }.also { assertTrue(it.message!!.contains("finish")) }
+        assertThrows(PlannerUnavailable::class.java) {
+            planner(text = "not json at all").plan("x", PlanContext())
+        }
+        assertThrows(PlannerUnavailable::class.java) {
+            planner(text = null).plan("x", PlanContext())
+        }
+    }
+
+    @Test
+    fun aRotatedKeyIsNotRetriedFromAnOldCopy() {
+        secrets.put(SecretStore.LLM, "sk-test-old")
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        val planner = planner()
+        planner.plan("a", PlanContext())
+        secrets.remove(SecretStore.LLM)
+        assertThrows(PlannerUnavailable::class.java) { planner.plan("b", PlanContext()) }
+        assertEquals(listOf("sk-test-old"), seenKeys)
+    }
+
+    @Test
+    fun anUnusableAddressRefusesToPlanInsteadOfUsingADefault() {
+        secrets.put(SecretStore.LLM, "sk-test-key")
+        configPrefs.put(ModelConfigStore.KEY_BASE_URL, "ftp://nope")
+        val error = assertThrows(PlannerUnavailable::class.java) { planner().plan("x", PlanContext()) }
+        assertTrue(error.message!!.contains("repair"))
+        assertTrue("no client may be built", seenKeys.isEmpty())
+    }
+
+    @Test
+    fun anUnreadableKeyRefusesToPlan() {
+        secrets.put(SecretStore.LLM, "sk-test-key")
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        val unreadable = SecretStore(secretPrefs, dev.pocketagent.secrets.AesGcmCrypto())
+        val unavailable = LlmPlanner(config, unreadable)
+        assertThrows(PlannerUnavailable::class.java) { unavailable.plan("x", PlanContext()) }
+    }
+}

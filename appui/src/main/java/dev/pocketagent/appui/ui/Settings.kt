@@ -38,45 +38,70 @@ import kotlinx.coroutines.launch
  * Full screen on a phone; pages inside slide in from the end and back out.
  */
 
-/** The real planner, configured from [ModelPrefs] at the moment it plans (the agent library never learns where the key lives). */
+/** The real planner; settings and the key are read from their stores at the moment it plans. */
 class PrefsPlanner(context: Context) : dev.pocketagent.agent.Planner {
     private val app = context.applicationContext
     override fun plan(userText: String, context: dev.pocketagent.agent.PlanContext) =
-        dev.pocketagent.agent.LlmPlanner(app, ModelPrefs(app).config()).plan(userText, context)
+        dev.pocketagent.agent.LlmPlanner(app).plan(userText, context)
 }
 
-/** Model settings, on this phone only. The key is never shown again once saved, and never logged. */
+/**
+ * Model settings, on this phone only: provider/base URL/model in the agent's config store, the key
+ * encrypted (AndroidKeyStore, AES-GCM) in the agent's secret store. The key is never shown again
+ * once saved, and never logged.
+ */
 class ModelPrefs(context: Context) {
-    private val prefs = context.getSharedPreferences("llm", Context.MODE_PRIVATE)
-    val baseUrl: String get() = prefs.getString("base_url", null) ?: DEFAULT_URL
-    val model: String get() = prefs.getString("model", null) ?: DEFAULT_MODEL
-    val hasKey: Boolean get() = !prefs.getString("api_key", null).isNullOrBlank()
+    private val app = context.applicationContext
+    private val config = dev.pocketagent.model.ModelStorage.config(app)
+    private val secrets = dev.pocketagent.model.ModelStorage.secrets(app)
+    private val saver = dev.pocketagent.model.ModelSaver(config, secrets)
+    private val probe = dev.pocketagent.llm.probe.ModelProbe()
 
-    fun save(baseUrl: String, model: String, key: String?) {
-        prefs.edit().putString("base_url", baseUrl.trim().ifBlank { DEFAULT_URL }).putString("model", model.trim().ifBlank { DEFAULT_MODEL })
-            .apply { if (key != null) putString("api_key", key.trim()) }.apply()
+    val settings: dev.pocketagent.model.ModelSettings get() = config.read()
+    val provider: String get() = settings.provider
+    val baseUrl: String get() = settings.baseUrl
+    val model: String get() = settings.model
+    val hasKey: Boolean get() = secrets.has(dev.pocketagent.secrets.SecretStore.LLM)
+
+    /** Saves what the form shows; a blank [key] keeps the stored one. A known URL host picks its provider. */
+    fun save(baseUrl: String, model: String, key: String?): dev.pocketagent.model.ModelSaveResult =
+        save(dev.pocketagent.model.Providers.providerFor(baseUrl, provider), baseUrl, model, key)
+
+    /** Key and address land as one pair (see [dev.pocketagent.model.ModelSaver]); failures are shown, not thrown. */
+    fun save(provider: String?, baseUrl: String?, model: String?, key: String?): dev.pocketagent.model.ModelSaveResult =
+        saver.save(provider ?: this.provider, baseUrl, model, key)
+
+    fun forgetKey() {
+        secrets.remove(dev.pocketagent.secrets.SecretStore.LLM)
     }
 
-    fun forgetKey() = prefs.edit().remove("api_key").apply()
+    /** The URL a request will hit for these values, for the settings page to show. */
+    fun preview(provider: String = this.provider, baseUrl: String = this.baseUrl, model: String = this.model) =
+        dev.pocketagent.model.Providers.preview(provider, baseUrl, model)
 
-    /** What the planner uses; null until a key is saved. Read fresh for every plan, so a key saved later counts at once. */
-    fun config(): dev.pocketagent.agent.LlmConfig? =
-        prefs.getString("api_key", null)?.takeIf { it.isNotBlank() }?.let { dev.pocketagent.agent.LlmConfig(baseUrl, it, model) }
+    /** The provider's model ids for the saved key. */
+    suspend fun models(): Result<List<String>> =
+        probe.listModels(provider, baseUrl, secrets.get(dev.pocketagent.secrets.SecretStore.LLM).orEmpty())
 
-    /** GET {base}/models with the saved key: 200 ok, 401/403 bad key, anything else unreachable. The key never leaves this call. */
-    suspend fun test(): Int = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val key = prefs.getString("api_key", null) ?: return@withContext -1
-        runCatching {
-            val c = java.net.URL(baseUrl.trimEnd('/') + "/models").openConnection() as java.net.HttpURLConnection
-            c.connectTimeout = 8000; c.readTimeout = 8000
-            c.setRequestProperty("Authorization", "Bearer $key")
-            try { c.responseCode } finally { c.disconnect() }
-        }.getOrDefault(0)
+    /**
+     * One real minimal request with the saved values: 200 ok, 401/403 bad key, 404 address or model
+     * wrong, 429 rate limited, 0 for network/TLS/other, -1 when no key is stored.
+     */
+    suspend fun test(): Int {
+        val key = secrets.get(dev.pocketagent.secrets.SecretStore.LLM)
+        if (key.isNullOrBlank()) return -1
+        return when (probe.testConnection(provider, baseUrl, model, key)) {
+            is dev.pocketagent.llm.probe.TestResult.Ok -> 200
+            dev.pocketagent.llm.probe.TestResult.BadKey -> 401
+            dev.pocketagent.llm.probe.TestResult.NotFound -> 404
+            dev.pocketagent.llm.probe.TestResult.RateLimited -> 429
+            else -> 0
+        }
     }
 
     companion object {
-        const val DEFAULT_URL = "https://api.deepseek.com"
-        const val DEFAULT_MODEL = "deepseek-chat"
+        val DEFAULT_URL get() = dev.pocketagent.model.Providers.default.defaultBaseUrl
+        val DEFAULT_MODEL get() = dev.pocketagent.model.Providers.default.defaultModel
     }
 }
 
