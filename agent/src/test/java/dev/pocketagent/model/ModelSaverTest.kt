@@ -43,8 +43,7 @@ class ModelSaverTest {
     fun anInvalidKeyIsRejectedBeforeAnythingIsWritten() {
         val result = saver.save("deepseek", "https://api.deepseek.com", "deepseek-chat", "sk-test-bad\nkey")
         assertTrue(result is ModelSaveResult.Rejected)
-        val message = (result as ModelSaveResult.Rejected).message
-        assertFalse(message.contains("sk-test"))
+        assertEquals(SaveProblem.KeyBadCharacters, (result as ModelSaveResult.Rejected).reason)
         assertTrue(configPrefs.writes.isEmpty())
         assertTrue(secretPrefs.values.isEmpty())
         assertFalse(config.hasSaved())
@@ -98,5 +97,40 @@ class ModelSaverTest {
         assertEquals("anthropic", settings.provider)
         assertEquals("https://api.anthropic.com", settings.baseUrl)
         assertEquals("sk-test-pair", secrets.get(SecretStore.LLM))
+    }
+
+    @Test
+    fun aNewOriginWithoutANewKeyIsRejectedAndNothingMoves() {
+        saver.save("deepseek", "https://api.deepseek.com", "deepseek-chat", "sk-test-ds")
+        val before = configPrefs.values.toMap()
+        val result = saver.save("custom", "https://proxy.example", "deepseek-chat", null)
+        assertEquals(ModelSaveResult.Rejected(SaveProblem.NewAddressNeedsKey), result)
+        assertEquals(before, configPrefs.values)
+        assertEquals("sk-test-ds", secrets.get(SecretStore.LLM))
+    }
+
+    @Test
+    fun theSameOriginWithAnotherPathOrModelKeepsTheKey() {
+        saver.save("openai", "https://api.openai.com", "gpt-4o-mini", "sk-test-oa")
+        assertEquals(ModelSaveResult.Saved, saver.save("custom", "https://api.openai.com/v1/", "gpt-4.1", null))
+        assertEquals("sk-test-oa", secrets.get(SecretStore.LLM))
+    }
+
+    @Test
+    fun aNewOriginWithItsOwnKeyIsFine() {
+        saver.save("deepseek", "https://api.deepseek.com", "deepseek-chat", "sk-test-ds")
+        assertEquals(ModelSaveResult.Saved, saver.save("custom", "https://proxy.example", "m", "sk-test-proxy"))
+        assertEquals("sk-test-proxy", secrets.get(SecretStore.LLM))
+    }
+
+    @Test
+    fun aProbeOnlyGetsTheStoredKeyForItsOwnOrigin() {
+        saver.save("deepseek", "https://api.deepseek.com", "deepseek-chat", "sk-test-ds")
+        assertEquals("sk-test-ds", saver.keyForProbe("deepseek", "api.deepseek.com/v1/chat/completions", null))
+        assertNull(saver.keyForProbe("custom", "https://api.deepseek.com.evil.example", null))
+        assertNull(saver.keyForProbe("custom", "http://api.deepseek.com", null))
+        assertNull(saver.keyForProbe("custom", "https://api.deepseek.com:8443", null))
+        assertNull(saver.keyForProbe("custom", "ftp://x", null))
+        assertEquals("sk-test-typed", saver.keyForProbe("custom", "https://other.example", " sk-test-typed "))
     }
 }

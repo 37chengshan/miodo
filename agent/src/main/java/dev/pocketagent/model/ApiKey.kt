@@ -12,12 +12,14 @@ object ApiKey {
 
     const val MAX_LENGTH = 4_096
 
-    /** null when [key] is acceptable; otherwise a message that never contains the key. */
-    fun problem(key: String): String? = when {
-        key.isEmpty() -> "密钥不能为空"
-        key.length > MAX_LENGTH -> "密钥太长"
-        key.any { it.code < 0x21 || it.code > 0x7E } ->
-            "密钥里有空格、换行或非 ASCII 字符（常见的复制粘贴问题），请重新粘贴"
+    /** Why a key cannot be stored; the UI turns it into words, so nothing here can quote the key. */
+    enum class Problem { Empty, TooLong, BadCharacters }
+
+    /** null when [key] is acceptable. */
+    fun problem(key: String): Problem? = when {
+        key.isEmpty() -> Problem.Empty
+        key.length > MAX_LENGTH -> Problem.TooLong
+        key.any { it.code < 0x21 || it.code > 0x7E } -> Problem.BadCharacters
         else -> null
     }
 }

@@ -3,10 +3,25 @@ package dev.pocketagent.model
 import dev.pocketagent.secrets.SecretStore
 import dev.pocketagent.secrets.SecretStoreException
 
-/** Outcome of a settings save; [Rejected.message] is safe to show and never contains the key. */
+/** Outcome of a settings save; a rejection is a reason, never text that could carry the key. */
 sealed interface ModelSaveResult {
     data object Saved : ModelSaveResult
-    data class Rejected(val message: String) : ModelSaveResult
+    data class Rejected(val reason: SaveProblem) : ModelSaveResult
+}
+
+enum class SaveProblem {
+    KeyEmpty, KeyTooLong, KeyBadCharacters,
+    BadAddress,
+
+    /** The address moved to another origin and no key came with it: the stored key never follows. */
+    NewAddressNeedsKey,
+    KeyNotSaved, ConfigNotSaved,
+}
+
+internal fun ApiKey.Problem.asSaveProblem() = when (this) {
+    ApiKey.Problem.Empty -> SaveProblem.KeyEmpty
+    ApiKey.Problem.TooLong -> SaveProblem.KeyTooLong
+    ApiKey.Problem.BadCharacters -> SaveProblem.KeyBadCharacters
 }
 
 /**
@@ -29,19 +44,22 @@ class ModelSaver(
 
     private fun saveLocked(provider: String?, baseUrl: String?, model: String?, key: String?): ModelSaveResult {
         val keyToStore = key?.trim()?.takeIf { it.isNotEmpty() }
-        keyToStore?.let { ApiKey.problem(it) }?.let { return ModelSaveResult.Rejected(it) }
+        keyToStore?.let { ApiKey.problem(it) }?.let { return ModelSaveResult.Rejected(it.asSaveProblem()) }
         val target = Providers.spec(provider)
         val normalized = try {
             Providers.normalize(target, baseUrl)
         } catch (e: ProviderUrlException) {
-            return ModelSaveResult.Rejected("地址不对，应该是 http(s):// 开头的地址")
+            return ModelSaveResult.Rejected(SaveProblem.BadAddress)
         }
         val previousKey = secrets.get(SecretStore.LLM)
+        if (keyToStore == null && previousKey != null && !Providers.sameOrigin(config.read().baseUrl, normalized)) {
+            return ModelSaveResult.Rejected(SaveProblem.NewAddressNeedsKey)
+        }
         if (keyToStore != null) {
             try {
                 secrets.put(SecretStore.LLM, keyToStore)
             } catch (e: SecretStoreException) {
-                return ModelSaveResult.Rejected("密钥没能保存，请重试")
+                return ModelSaveResult.Rejected(SaveProblem.KeyNotSaved)
             }
         }
         val saved = config.save(target.id, normalized, model)
@@ -50,8 +68,25 @@ class ModelSaver(
                 if (previousKey == null) secrets.remove(SecretStore.LLM)
                 else secrets.put(SecretStore.LLM, previousKey)
             }
-            return ModelSaveResult.Rejected("设置没能保存，请重试")
+            return ModelSaveResult.Rejected(SaveProblem.ConfigNotSaved)
         }
         return ModelSaveResult.Saved
+    }
+
+    /**
+     * The key a settings-page probe (test / list models) may send to [baseUrl] for [provider]:
+     * the one just typed, or else the stored one — but only while the form still points at the
+     * origin it was saved with. null means "ask for a key"; [typedKey] is not validated here.
+     */
+    fun keyForProbe(provider: String?, baseUrl: String?, typedKey: String?): String? {
+        typedKey?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val target = try {
+            Providers.normalize(Providers.spec(provider), baseUrl)
+        } catch (e: ProviderUrlException) {
+            return null
+        }
+        return synchronized(ModelPair.LOCK) {
+            if (Providers.sameOrigin(config.read().baseUrl, target)) secrets.get(SecretStore.LLM) else null
+        }
     }
 }
