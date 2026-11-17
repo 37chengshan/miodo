@@ -1,0 +1,10 @@
+<resources>
+    <string name="agent_unsupported_pkg">I can only do this in the test app for now; %1$s is not supported yet.</string>
+    <string name="agent_busy">I am still working on the previous task. Wait for it or tap stop.</string>
+    <string name="agent_planner_unconfigured">No model is configured yet. Add one in settings and try again.</string>
+    <string name="agent_planner_network">I cannot reach the model service. Check the network and try again.</string>
+    <string name="agent_planner_auth">The model key is invalid. Save it again.</string>
+    <string name="agent_planner_parse">I could not understand the model reply. Please try again.</string>
+    <string name="agent_engine_unreachable">The engine is not responding. Check that accessibility and the engine are enabled.</string>
+    <string name="agent_rejected">The engine rejected this task: %1$s</string>
+</resources>

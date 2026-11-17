@@ -66,13 +66,13 @@ val checklist = listOf(Need.Accessibility, Need.Model, Need.Unlock, Need.Notific
  * coming back from system settings, a permission dialog or the lock screen is picked up.
  */
 object Readiness {
-    private const val ENGINE = "dev.pocketagent.m0c/"
+    private fun engine(ctx: Context) = "${ctx.packageName}/dev.pocketagent.m0c.M0cService"
 
     fun ok(ctx: Context, need: Need): Boolean = when (need) {
         Need.Network -> ctx.getSystemService(android.net.ConnectivityManager::class.java)?.let { cm ->
             cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         } ?: true
-        Need.Accessibility -> Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty().contains(ENGINE)
+        Need.Accessibility -> Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty().contains(engine(ctx))
         Need.Model -> ModelPrefs(ctx).hasKey
         // A screen lock is what the approval page falls back to; fingerprint is optional on top of it.
         Need.Unlock -> ctx.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true

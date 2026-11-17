@@ -62,11 +62,18 @@ class EngineSession(
 
     private fun command(extras: Map<String, String?>) {
         val intent = Intent("dev.pocketagent.m0c.CMD").apply {
-            setClassName("dev.pocketagent.m0c", "dev.pocketagent.m0c.CommandReceiver")
             putExtra("agentPackage", context.packageName)
             extras.forEach { (k, v) -> if (v != null) putExtra(k, v) }
         }
-        context.sendBroadcast(intent)
+        // In the merged Miodo APK the service is in this process: call it directly.
+        val local = dev.pocketagent.m0c.M0cService.instance
+        if (local != null) {
+            local.handleDebugCommand(extras["cmd"], intent)
+        } else {
+            // Test shells (m0c / agentdemo) still use the debug command receiver.
+            intent.setClassName("dev.pocketagent.m0c", "dev.pocketagent.m0c.CommandReceiver")
+            context.sendBroadcast(intent)
+        }
     }
 
     override fun say(text: String) {
@@ -80,7 +87,7 @@ class EngineSession(
     override fun send(text: String) {
         if (text.isBlank()) return
         if (AgentLogic.rejectsSend(state.value)) {
-            say("我还在处理上一条任务，先等它完成或点停止。")
+            say(context.getString(R.string.agent_busy))
             return
         }
         mutable.update {
@@ -93,7 +100,7 @@ class EngineSession(
                 if (p.pkg != "dev.pocketagent.m0target") {
                     mutable.update {
                         it.copy(thinking = false, mood = Mood.Tripped,
-                            rows = it.rows + Row.Assistant(++seq, "M1 只支持目标应用 M0 Inbox，计划目标是 ${p.pkg}。"))
+                            rows = it.rows + Row.Assistant(++seq, context.getString(R.string.agent_unsupported_pkg, p.pkg)))
                     }
                     return@onSuccess
                 }
@@ -113,11 +120,18 @@ class EngineSession(
                 mutable.update {
                     it.copy(
                         thinking = false, mood = Mood.Tripped,
-                        rows = it.rows + Row.Assistant(++seq, "我现在没法规划这个任务：${t.message ?: "未知错误"}"),
+                        rows = it.rows + Row.Assistant(++seq, plannerMessage(t)),
                     )
                 }
             }
         }
+    }
+
+    private fun plannerMessage(t: Throwable): String = when {
+        t is dev.pocketagent.llm.LlmError.Http && (t.code == 401 || t.code == 403) -> context.getString(R.string.agent_planner_auth)
+        t is dev.pocketagent.llm.LlmError.Timeout || t is java.io.IOException -> context.getString(R.string.agent_planner_network)
+        t is PlannerUnavailable && t.message?.contains("configured") == true -> context.getString(R.string.agent_planner_unconfigured)
+        else -> context.getString(R.string.agent_planner_parse)
     }
 
     private fun startEngine(userText: String, p: AgentPlan) {
@@ -146,7 +160,7 @@ class EngineSession(
                 updateTask(TaskState.Failed, ended = true)
                 mutable.update {
                     it.copy(mood = Mood.Tripped, thinking = false,
-                        rows = it.rows + Row.Assistant(++seq, "引擎没有响应；请确认无障碍服务和引擎已开启。"))
+                        rows = it.rows + Row.Assistant(++seq, context.getString(R.string.agent_engine_unreachable)))
                 }
             }
         }
@@ -165,7 +179,7 @@ class EngineSession(
                 AgentRunService.stop(context)
                 updateTask(TaskState.Failed, ended = true)
                 mutable.update { it.copy(thinking = false, mood = Mood.Tripped,
-                    rows = it.rows + Row.Assistant(++seq, "引擎拒绝了这个任务：${payload.optString("reason")}")) }
+                    rows = it.rows + Row.Assistant(++seq, context.getString(R.string.agent_rejected, payload.optString("reason")))) }
             }
             "agent-step" -> {
                 val name = payload.optString("step")

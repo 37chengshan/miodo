@@ -19,6 +19,7 @@ include(":m0host")
 // M0-C: pure-JVM approval/stop/journal engine and its on-device test target app.
 include(":m0c-core")
 include(":m0target")
+include(":m0c-lib")
 include(":m0c")
 
 // T10: main-app UI prototype (fake state, no engine wiring until M0-C passes).

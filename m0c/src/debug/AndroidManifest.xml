@@ -2,12 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application>
-        <activity android:name=".UiGalleryActivity" android:exported="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity android:name="dev.pocketagent.m0c.UiGalleryActivity" android:exported="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <!-- Debug-only E2E command surface; release builds have no receiver. -->
         <receiver
-            android:name=".CommandReceiver"
-            android:exported="true"
-            android:permission="dev.pocketagent.m0c.permission.AGENT">
+            android:name="dev.pocketagent.m0c.CommandReceiver"
+            android:exported="true">
             <intent-filter>
                 <action android:name="dev.pocketagent.m0c.CMD" />
             </intent-filter>

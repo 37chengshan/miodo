@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="capsule_review_title">Check before sending</string>
+    <string name="capsule_stop">Stop</string>
+    <string name="capsule_allow">Allow</string>
+    <string name="capsule_deny">Deny</string>
+    <string name="capsule_fact_app">App</string>
+    <string name="capsule_fact_recipient">To</string>
+    <string name="capsule_fact_body">Message</string>
+    <string name="capsule_unverified">Couldn\'t verify on screen</string>
+    <string name="capsule_cannot_verify">Something couldn\'t be verified, so I won\'t send it for you.</string>
+    <string name="capsule_auth_hint">Allow asks for your fingerprint or PIN</string>
+    <string name="capsule_cd_verified">Verified</string>
+    <string name="capsule_cd_unverified">Not verified</string>
+    <string name="capsule_cd_ball">pocket-agent bubble</string>
+</resources>
