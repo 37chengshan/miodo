@@ -179,23 +179,20 @@ class EngineSession(
                 mutable.update { it.copy(waiting = null) }
                 val status = payload.optString("status")
                 val reason = payload.optString("reason")
-                when (engineState) {
-                    "COMPLETED" -> { updateTask(TaskState.Done, ended = true); mutable.update { it.copy(mood = Mood.Done) }; say("已经发给${plan?.to ?: "收件人"}了。") }
-                    "STOPPED" -> { updateTask(TaskState.Stopped, ended = true); mutable.update { it.copy(mood = Mood.Ready) }
-                        say(if (status == "NOT_DISPATCHED") "已停止，这条消息没有发出去。" else "已停止；是否已经发出需要人工确认。") }
-                    "NEEDS_OWNER", "HANDOFF" -> {
-                        if (payload.optString("reason") == "body_equals_hint" && status == "NOT_DISPATCHED") {
-                            updateTask(TaskState.Failed, ended = true)
-                            mutable.update { it.copy(mood = Mood.Tripped) }
-                            say("正文与输入框提示相同，无法安全区分提示和真实内容，已拒绝发送。")
-                        } else {
-                            updateTask(TaskState.NeedsYou); mutable.update { it.copy(waiting = Waiting.Handoff, mood = Mood.Waiting) }
-                            say("需要人工确认这条消息是否已经发出。")
-                        }
-                    }
-                    else -> { updateTask(TaskState.Failed, ended = true); mutable.update { it.copy(mood = Mood.Tripped) }
-                        say(if (status == "NOT_DISPATCHED") "任务失败，这条消息没有发出去。" else "任务状态未知，请人工确认这条消息是否已经发出。") }
+                val taskState = AgentLogic.terminalState(engineState, status, reason)
+                updateTask(taskState, ended = taskState != TaskState.NeedsYou)
+                mutable.update { ui ->
+                    ui.copy(
+                        mood = when (taskState) {
+                            TaskState.Done -> Mood.Done
+                            TaskState.NeedsYou -> Mood.Waiting
+                            TaskState.Stopped -> Mood.Ready
+                            else -> Mood.Tripped
+                        },
+                        waiting = if (taskState == TaskState.NeedsYou) Waiting.Handoff else null,
+                    )
                 }
+                say(AgentLogic.terminalMessage(engineState, status, reason))
                 if (waiting is Waiting.Approve && engineState == "STOPPED" && status == "NOT_DISPATCHED") {
                     say("这条消息没有发出去。")
                 }
@@ -230,6 +227,8 @@ class EngineSession(
 
     override fun stop() {
         plannerJob?.cancel()
+        receiptJob?.cancel()
+        activeRunId = null
         command(mapOf("cmd" to "stop"))
         val t = state.value.rows.lastOrNull { it is Row.Task } as? Row.Task
         if (t != null && t.state !in setOf(TaskState.Done, TaskState.Stopped, TaskState.Failed)) {
@@ -240,6 +239,8 @@ class EngineSession(
 
     override fun reset() {
         plannerJob?.cancel()
+        receiptJob?.cancel()
+        activeRunId = null
         command(mapOf("cmd" to "stop"))
         mutable.value = AgentUiState()
         plan = null

@@ -3,17 +3,20 @@ package dev.pocketagent.agent
 /** Pure state/event decisions shared by EngineSession and unit tests. */
 object AgentLogic {
     fun acceptsRun(activeRunId: String?, incomingRunId: String): Boolean =
-        activeRunId == null || incomingRunId.isBlank() || incomingRunId == activeRunId
+        activeRunId != null && incomingRunId.isNotBlank() && incomingRunId == activeRunId
 
     fun rejectsSend(state: AgentUiState): Boolean = state.busy
 
     fun startTimedOut(accepted: Boolean, elapsedMs: Long): Boolean = !accepted && elapsedMs >= 6_000
 
-    fun terminalState(engineState: String): TaskState = when (engineState) {
+    fun terminalState(engineState: String, status: String = "", reason: String = ""): TaskState {
+        if (reason == "body_equals_hint" && status == "NOT_DISPATCHED") return TaskState.Failed
+        return when (engineState) {
         "COMPLETED" -> TaskState.Done
         "STOPPED" -> TaskState.Stopped
         "NEEDS_OWNER", "HANDOFF" -> TaskState.NeedsYou
         else -> TaskState.Failed
+        }
     }
 
     fun terminalMessage(engineState: String, status: String, reason: String): String = when {
@@ -22,6 +25,8 @@ object AgentLogic {
         engineState == "COMPLETED" -> "已发送。"
         engineState == "STOPPED" && status == "NOT_DISPATCHED" -> "已停止，这条消息没有发出去。"
         engineState == "STOPPED" -> "已停止；是否已经发出需要人工确认。"
+        (engineState == "NEEDS_OWNER" || engineState == "HANDOFF") && status == "NOT_DISPATCHED" ->
+            "这条消息没有发出去。"
         engineState == "NEEDS_OWNER" || engineState == "HANDOFF" -> "需要人工确认这条消息是否已经发出。"
         status == "NOT_DISPATCHED" -> "任务失败，这条消息没有发出去。"
         else -> "任务状态未知，请人工确认这条消息是否已经发出。"

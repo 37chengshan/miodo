@@ -11,7 +11,8 @@ class AgentLogicTest {
     @Test fun runIdFilter() {
         assertTrue(AgentLogic.acceptsRun("r1", "r1"))
         assertFalse(AgentLogic.acceptsRun("r1", "r2"))
-        assertTrue(AgentLogic.acceptsRun(null, "r2"))
+        assertFalse(AgentLogic.acceptsRun(null, "r2"))
+        assertFalse(AgentLogic.acceptsRun("r1", ""))
     }
 
     @Test fun busySendRejected() {
@@ -23,6 +24,8 @@ class AgentLogicTest {
     @Test fun terminalWording() {
         assertEquals("已停止，这条消息没有发出去。", AgentLogic.terminalMessage("STOPPED", "NOT_DISPATCHED", ""))
         assertTrue(AgentLogic.terminalMessage("NEEDS_OWNER", "UNKNOWN", "").contains("人工确认"))
+        assertEquals("这条消息没有发出去。", AgentLogic.terminalMessage("NEEDS_OWNER", "NOT_DISPATCHED", "no_secure_lock"))
+        assertEquals(TaskState.Failed, AgentLogic.terminalState("NEEDS_OWNER", "NOT_DISPATCHED", "body_equals_hint"))
         assertTrue(AgentLogic.terminalMessage("FAILED", "UNKNOWN", "").contains("人工确认"))
         assertTrue(AgentLogic.terminalMessage("NEEDS_OWNER", "NOT_DISPATCHED", "body_equals_hint").contains("拒绝"))
     }
@@ -40,6 +43,7 @@ class AgentLogicTest {
         assertEquals(TaskState.Done, AgentLogic.terminalState("COMPLETED"))
         assertEquals(TaskState.Stopped, AgentLogic.terminalState("STOPPED"))
         assertEquals(TaskState.NeedsYou, AgentLogic.terminalState("NEEDS_OWNER"))
+        assertEquals(TaskState.NeedsYou, AgentLogic.terminalState("NEEDS_OWNER", "NOT_DISPATCHED", "no_secure_lock"))
         assertEquals(TaskState.Failed, AgentLogic.terminalState("SOMETHING"))
     }
 
