@@ -118,7 +118,6 @@ fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -
         Box(Modifier.fillMaxSize().then(drag).graphicsLayer { alpha = p.value.coerceIn(0f, 1f); translationX = -(1f - p.value) * 24.dp.toPx() }) { panel() }
         Box(
             Modifier.fillMaxSize()
-                .then(drag)
                 .graphicsLayer {
                     val k = p.value
                     translationX = reach * k
@@ -126,7 +125,10 @@ fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                     shape = RoundedCornerShape((28 * k.coerceAtLeast(0f)).dp); clip = k > 0f
                     shadowElevation = 24.dp.toPx() * k.coerceAtLeast(0f)
-                },
+                }
+                // Inside the layer, so its touch area moves with the chat: outside it covered the whole screen
+                // and swallowed every tap meant for the panel underneath.
+                .then(drag),
         ) {
             content()
             // While open the chat is a handle: tap or drag it back.

@@ -2,10 +2,10 @@
 <resources>
     <string name="app_name">喵办</string>
     <string name="agent_name">喵办</string>
-    <string name="hello_morning">早上好，</string>
-    <string name="hello_afternoon">下午好，</string>
-    <string name="hello_evening">晚上好，</string>
-    <string name="hello_late">夜深了，</string>
+    <string name="hello_morning">早上好</string>
+    <string name="hello_afternoon">下午好</string>
+    <string name="hello_evening">晚上好</string>
+    <string name="hello_late">夜深了</string>
     <string name="home_ask">需要%1$s做什么？</string>
     <string name="composer_hint">给%1$s发消息</string>
     <string name="cd_conversations">对话</string>
