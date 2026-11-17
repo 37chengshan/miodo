@@ -14,6 +14,8 @@ import dev.pocketagent.contracts.ObservationBackend
 import dev.pocketagent.contracts.TargetDigests
 import dev.pocketagent.engine.ApprovalEngine
 import dev.pocketagent.engine.ApprovalTokenStore
+import dev.pocketagent.engine.GestureCompletionRegistry
+import dev.pocketagent.engine.ObservationStability
 import dev.pocketagent.engine.SemanticClickPolicy
 import dev.pocketagent.engine.SemanticIdentity
 import dev.pocketagent.engine.SensitivityRules
@@ -304,6 +306,45 @@ class R5ContractTest {
     fun k15_perform_action_false_is_unknown_and_never_retried() {
         assertEquals(ActionStatus.UNKNOWN, SemanticClickPolicy.resultFor(false))
         assertEquals(ActionStatus.COMPLETED, SemanticClickPolicy.resultFor(true))
+    }
+
+    @Test
+    fun k16_commit_exception_releases_service_flight_slot() {
+        val world = ScenarioWorld("K16")
+        var thrown = false
+        world.inputBackend.onCommit = { thrown = true; throw IllegalStateException("commit boom") }
+        runCatching { world.engine.submit(world.sendTap()) }
+        assertTrue(thrown, "commit was not reached")
+        assertTrue(
+            world.serviceFlight.activePermit() == null,
+            "flight slot leaked after commit exception",
+        )
+        world.inputBackend.onCommit = null
+        val second = world.engine.submit(world.sendTap())
+        assertTrue(second.action.status != ActionStatus.NOT_DISPATCHED || second.state != TaskState.STOPPED)
+    }
+
+    @Test
+    fun k17_moving_geometry_is_not_admitted_until_three_identical_signatures() {
+        val guard = ObservationStability(3)
+        assertFalse(guard.observe("A", 10, true), "first signature must not be admitted")
+        assertFalse(guard.observe("B", 10, true), "changed geometry must reset")
+        assertFalse(guard.observe("B", 10, true), "two samples are not enough")
+        assertFalse(guard.observe("C", 10, true), "third distinct frame must reset")
+        assertFalse(guard.observe("C", 10, true))
+        assertTrue(guard.observe("C", 10, true), "three identical signatures must admit")
+        assertFalse(guard.observe("C", 11, true), "changed live version must reset")
+    }
+
+    @Test
+    fun k18_old_gesture_completion_cannot_satisfy_new_gesture() {
+        val registry = GestureCompletionRegistry()
+        val a = registry.begin()
+        val b = registry.begin()
+        registry.completed(a)
+        assertFalse(registry.await(b, 10), "old completion must not complete B")
+        registry.completed(b)
+        assertTrue(registry.await(b, 10), "B own completion must satisfy")
     }
 
 }

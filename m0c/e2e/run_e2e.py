@@ -734,6 +734,20 @@ def result_auth_calls(events: list[dict]) -> int:
     return sum(1 for event in events if event.get("event") == "auth-result")
 
 
+def exception_result(scenario: str, exc: Exception, journal: list[dict], sent: list[dict]) -> dict:
+    """An exception must not erase evidence that the attempt already acted."""
+    return {
+        "id": scenario,
+        "pass": False,
+        "errors": [f"exception: {exc}"],
+        "sent": len(sent),
+        "stages": [event.get("stage") for event in journal],
+        "attemptEvidence": {"journal": journal, "sent": sent},
+        "metrics": [],
+        "latency": [],
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--serial", default="emulator-5554")
@@ -762,41 +776,16 @@ def main() -> int:
     selected = args.only or ORDER
     run_id = str(int(time.time()))[-6:]
     results = []
-    env_retry_markers = (
-        "capsule did not appear",
-        "biometric prompt did not appear",
-        "preparation barrier was not reached",
-        "scenario did not start",
-        "no recovery after process kill",
-    )
     for scenario in selected:
         print(f"=== {scenario}", flush=True)
-        result = None
-        for attempt in range(2):
-            try:
-                result = run_scenario(adb, scenario, run_id)
-            except Exception as exc:  # keep running the remaining scenarios
-                result = {
-                    "id": scenario,
-                    "pass": False,
-                    "errors": [f"exception: {exc}"],
-                    "sent": 0,
-                    "stages": [],
-                    "metrics": [],
-                    "latency": [],
-                }
-            retryable = (
-                attempt == 0
-                and not result.get("pass")
-                and not result.get("stages")
-                and any(marker in " ".join(result.get("errors", [])) for marker in env_retry_markers)
-            )
-            if not retryable:
-                break
-            print(f"retrying {scenario} after environment error", flush=True)
-            adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "stop"})
-            enable_service(adb)
-            ensure_service_alive(adb)
+        try:
+            result = run_scenario(adb, scenario, run_id)
+        except Exception as exc:
+            # Preserve what the attempt actually did; an exception never proves
+            # that no admission/effect happened.
+            attempt_journal = adb.journal()
+            attempt_sent = adb.sent()
+            result = exception_result(scenario, exc, attempt_journal, attempt_sent)
         results.append(result)
         if args.capture_log:
             log_path = ROOT / "m0c" / "e2e" / f"logcat-{scenario}.txt"
@@ -836,6 +825,7 @@ def main() -> int:
     out_path = ROOT / "m0c" / "e2e" / "last-results.json"
     out_path.write_text(json.dumps(output, ensure_ascii=False, indent=2))
 
+    print("retries=0")
     print("\n=== SUMMARY ===")
     for result in results:
         print(f"{'PASS' if result['pass'] else 'FAIL'} {result['id']} sent={result['sent']} stages={result['stages']}")

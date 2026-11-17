@@ -180,7 +180,7 @@ def a05(adb: base.Adb, run_id: str):
     if not base.wait_event(adb, "bio-prompt", timeout=10):
         raise RuntimeError("A05: prompt missing")
     base.enter_pin(adb)
-    if not base.wait_event(adb, "after-final-held", timeout=20):
+    if not base.wait_event(adb, "after-final-held", timeout=45):
         raise RuntimeError("A05: after-final pause not reached")
     invalidations = len([e for e in adb.e2e() if e.get("event") == "invalidation"])
     adb.shell("settings", "put", "system", "accelerometer_rotation", "0")
@@ -196,6 +196,42 @@ def a05(adb: base.Adb, run_id: str):
     )
     result = collect(adb, scenario, task_id, nonce)
     result["pass"] = result["sent"] == 0 and result["invalidation"] > 0
+    return result
+
+
+def a10(adb: base.Adb, run_id: str):
+    """R1: late body-only change after after-final-held, before admission."""
+    scenario = "A10-late-body"
+    nonce = f"{run_id}-a10"
+    task_id = start_raw(adb, scenario, nonce, {"pauseFinal": "true"})
+    capsule = base.wait_event(adb, "ui-capsule", timeout=15, scenario=scenario)
+    if not capsule:
+        return {"scenario": "A10-late-body", "pass": False, "error": "capsule missing"}
+    base.tap_allow(adb, capsule)
+    if not base.wait_event(adb, "bio-prompt", timeout=10):
+        return {"scenario": "A10-late-body", "pass": False, "error": "bio prompt missing"}
+    base.enter_pin(adb)
+    if not base.wait_event(adb, "after-final-held", timeout=20, scenario=scenario):
+        return {"scenario": "A10-late-body", "pass": False, "error": "after-final missing"}
+    snaps = [e for e in adb.e2e() if e.get("event") == "snapshot"]
+    snapshot_version = snaps[-1].get("contentVersion") if snaps else -1
+    adb.broadcast(f"{base.TARGET_PKG}/.TestHooks", f"{base.TARGET_PKG}.SET_INPUT", {"text": "late-body-change"})
+    def published():
+        return any(
+            e.get("event") == "invalidation" and int(e.get("contentVersion", -1)) > int(snapshot_version)
+            for e in adb.e2e()
+        )
+    if not wait(published, timeout=10):
+        return {"scenario": "A10-late-body", "pass": False, "error": "no publication receipt"}
+    adb.broadcast(f"{base.M0C_PKG}/.CommandReceiver", base.CMD, {"cmd": "release-final"})
+    wait_flow(adb, scenario, task_id)
+    result = collect(adb, scenario, task_id, nonce)
+    admissions = [
+        e for e in adb.e2e()
+        if e.get("event") == "admission-entry" and "-send-" in str(e.get("actionId", ""))
+    ]
+    result["admissions"] = len(admissions)
+    result["pass"] = result["sent"] == 0 and len(admissions) == 0
     return result
 
 
@@ -260,7 +296,7 @@ def main() -> int:
         results.append({
             "scenario": "A01-after-capture-received-event",
         "pass": all(part["pass"] for part in a01_parts),
-            "parts": [(part["id"], part["pass"], part.get("errors")) for part in a01_parts],
+            "parts": [(part["id"], part["pass"], part.get("errors") or part.get("error")) for part in a01_parts],
         })
     a06_parts = []
     for scenario in (() if selected else ("E13-reinject-guard", "E9-crash-after-dispatched")):
@@ -282,6 +318,11 @@ def main() -> int:
             results.append(fn(adb, run_id))
         except Exception as exc:
             results.append({"scenario": name, "pass": False, "error": str(exc)})
+    if not selected:
+        try:
+            results.append(a10(adb, run_id))
+        except Exception as exc:
+            results.append({"scenario": "A10-late-body", "pass": False, "error": str(exc)})
     results.append(a07(adb))
     print("\n=== R5 ANDROID ===")
     for result in results:

@@ -23,6 +23,7 @@ import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationBackend
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.engine.ObservationStability
 import dev.pocketagent.engine.SemanticClickPolicy
 import dev.pocketagent.engine.SemanticIdentity
 import dev.pocketagent.engine.TapPrimitive
@@ -76,9 +77,7 @@ class DeviceObservationBackend(
     override fun observe(taskId: String, epoch: Long): Observation {
         val deadline = SystemClock.uptimeMillis() + timeoutMillis
         var captured: List<CapturedWindow> = emptyList()
-        var previousGeometry: String? = null
-        var stableGeometrySamples = 0
-        var stableGeometrySinceNanos = 0L
+        val stability = ObservationStability()
         var lastContentVersion = service.currentContentVersion()
         while (true) {
             val versionBefore = service.currentContentVersion()
@@ -90,11 +89,18 @@ class DeviceObservationBackend(
             val versionAfter = service.currentContentVersion()
             if (versionBefore == versionAfter) {
                 lastContentVersion = versionAfter
-                if (active != null && (!waitForTarget || active.pkg == targetPkg)) {
+                val rootOnScreen = active != null &&
+                    active.rootLeft >= 0 && active.rootTop >= 0 &&
+                    active.rootRight <= service.displayWidth() &&
+                    active.rootBottom <= service.displayHeight()
+                val stable = stability.observe(
+                    geometrySignature(captured, imeKey), versionAfter, rootOnScreen,
+                )
+                if (stable && active != null && (!waitForTarget || active.pkg == targetPkg)) {
                     if (active.pkg == targetPkg) service.noteTargetObservable()
                     return observation(taskId, epoch, captured, active, imeKey, lastContentVersion)
                 }
-                if (!waitForTarget || SystemClock.uptimeMillis() >= deadline) {
+                if (stable && (!waitForTarget || SystemClock.uptimeMillis() >= deadline)) {
                     return observation(taskId, epoch, captured, null, imeKey, lastContentVersion)
                 }
             }
@@ -107,7 +113,7 @@ class DeviceObservationBackend(
 
     override fun latestGeneration(): Long? = generation
 
-    override fun latestContentVersion(): Long? = contentVersion
+    override fun latestContentVersion(): Long? = service.currentContentVersion()
 
     private fun observation(
         taskId: String,
@@ -127,6 +133,7 @@ class DeviceObservationBackend(
                 "nanos" to android.os.SystemClock.elapsedRealtimeNanos(),
                 "active" to (active?.pkg ?: ""),
                 "activeFocused" to (active?.focused ?: false),
+
                 "stabilityMs" to service.observationStabilityMillis(),
                 "elements" to active?.elements.orEmpty().map { element ->
                     mapOf(

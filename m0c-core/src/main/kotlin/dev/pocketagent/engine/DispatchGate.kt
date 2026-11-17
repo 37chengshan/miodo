@@ -330,7 +330,26 @@ internal class DispatchGate(
                                         (approval.taskId == live.taskId && approval.epoch == live.epoch)
                                 }))
                 }
-                FinalOutcome.Commit(inputBackend.commit(preparation, policy, physicalGuard))
+                try {
+                    FinalOutcome.Commit(inputBackend.commit(preparation, policy, physicalGuard))
+                } catch (t: Throwable) {
+                    // A backend exception before/inside native entry must not wedge
+                    // the service-wide flight slot; the outcome is unknown.
+                    if (permitHeld) {
+                        serviceFlight.release(permitId)
+                        permitHeld = false
+                    }
+                    FinalOutcome.Refuse(
+                        GateOutcome(
+                            ActionResult(ActionStatus.UNKNOWN, "commit_exception"),
+                            dispatched = false,
+                            refusal = GateRefusal(
+                                ActionResult(ActionStatus.UNKNOWN, "commit_exception"),
+                                Stage.NEEDS_RECONCILE,
+                            ),
+                        ),
+                    )
+                }
             }
             val commit = when (finalOutcome) {
                 is FinalOutcome.Refuse -> {

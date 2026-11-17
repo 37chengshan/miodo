@@ -23,6 +23,7 @@ import dev.pocketagent.engine.EngineHooks
 import dev.pocketagent.engine.FlowResult
 import dev.pocketagent.engine.Mutations
 import dev.pocketagent.engine.ObservationFacts
+import dev.pocketagent.engine.ServiceFlight
 import dev.pocketagent.engine.StopMetrics
 import dev.pocketagent.engine.TaskState
 import dev.pocketagent.engine.TokenDecision
@@ -74,6 +75,7 @@ class ScenarioWorld(
     var stopElapsedMs: Long = -1L
 
     val observationBackend = FakeObservationBackend { onObserve() }
+    val serviceFlight = ServiceFlight()
     val inputBackend = FakeInputBackend { onDispatch(it) }
     val authenticator = FakeAuthenticator { onAuth(it) }
 
@@ -102,6 +104,7 @@ class ScenarioWorld(
             mutations,
             hooks,
             dev.pocketagent.engine.AdmissionHooks { _, _ -> onAfterFinalObservation?.invoke() },
+            serviceFlight = serviceFlight,
         )
 
     fun restartProcess() {

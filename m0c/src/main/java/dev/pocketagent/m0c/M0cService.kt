@@ -129,6 +129,17 @@ class M0cService : AccessibilityService() {
                 "canRetrieve=${serviceInfo?.canRetrieveWindowContent} flags=${serviceInfo?.flags}",
         )
         contentVersions.onReceivedEvent("SERVICE_CONNECTED", null, windowKnown = false)
+        // Subscribe the frozen K04 event families at runtime as well as in XML;
+        // the platform config is authoritative but this keeps the two in sync.
+        serviceInfo = serviceInfo?.apply {
+            eventTypes = eventTypes or
+                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or
+                AccessibilityEvent.TYPE_VIEW_FOCUSED or
+                AccessibilityEvent.TYPE_VIEW_SELECTED or
+                AccessibilityEvent.TYPE_VIEW_SCROLLED or
+                AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED or
+                AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+        }
         recorder.record("svc-connected", mapOf("pid" to android.os.Process.myPid()))
         Thread({ recoverIfNeeded() }, "m0c-recovery").start()
     }
@@ -178,8 +189,18 @@ class M0cService : AccessibilityService() {
      * the approval activity -> target slide transition; it is an observation
      * requirement, not a fixed delay before dispatch.
      */
-    fun displayWidth(): Int = resources.displayMetrics.widthPixels
-    fun displayHeight(): Int = resources.displayMetrics.heightPixels
+    fun displayWidth(): Int = realDisplaySize().first
+
+    fun displayHeight(): Int = realDisplaySize().second
+
+    private fun realDisplaySize(): Pair<Int, Int> {
+        val metrics = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        (getSystemService(WINDOW_SERVICE) as android.view.WindowManager)
+            .defaultDisplay
+            .getRealMetrics(metrics)
+        return metrics.widthPixels to metrics.heightPixels
+    }
 
     fun observationStabilityMillis(): Long = 0L
 
@@ -506,17 +527,11 @@ class M0cService : AccessibilityService() {
         return null
     }
 
-    private val gestureLock = Any()
-    private var gestureLatch: CountDownLatch? = null
-    private val gestureCompleted = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val gestureCompletion = dev.pocketagent.engine.GestureCompletionRegistry()
 
     /** Enqueues exactly one physical gesture; no waits or retries. */
     fun dispatchGestureAt(x: Float, y: Float): Boolean {
-        val latch = CountDownLatch(1)
-        synchronized(gestureLock) {
-            gestureLatch = latch
-            gestureCompleted.set(false)
-        }
+        val gestureId = gestureCompletion.begin()
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
@@ -527,18 +542,14 @@ class M0cService : AccessibilityService() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     val delay = FaultHooks.gestureCallbackDelayMs
                     if (delay > 0L) {
-                        mainHandler.postDelayed({
-                            gestureCompleted.set(true)
-                            latch.countDown()
-                        }, delay)
+                        mainHandler.postDelayed({ gestureCompletion.completed(gestureId) }, delay)
                     } else {
-                        gestureCompleted.set(true)
-                        latch.countDown()
+                        gestureCompletion.completed(gestureId)
                     }
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
-                    latch.countDown()
+                    gestureCompletion.cancelled()
                 }
             },
             mainHandler,
@@ -554,18 +565,13 @@ class M0cService : AccessibilityService() {
             ),
         )
         Log.i(TAG, "gesture-enqueue x=$x y=$y sent=$sent")
-        if (!sent) {
-            synchronized(gestureLock) { gestureLatch = null }
-            latch.countDown()
-        }
+        if (!sent) gestureCompletion.cancelled()
         return sent
     }
 
     fun awaitGesture(kind: String): Boolean {
-        val latch = synchronized(gestureLock) { gestureLatch }
-        latch?.await(2500, TimeUnit.MILLISECONDS)
-        val completed = gestureCompleted.get()
-        synchronized(gestureLock) { gestureLatch = null }
+        val id = gestureCompletion.currentId()
+        val completed = gestureCompletion.await(id, 2500)
         Log.i(TAG, "gesture-await kind=$kind completed=$completed")
         return completed
     }

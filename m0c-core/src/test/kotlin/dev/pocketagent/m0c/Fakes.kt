@@ -78,6 +78,7 @@ class FakeInputBackend(
     var onPrepare: ((ActionRequest) -> Unit)? = null
     var prepareFailure: ((ActionRequest) -> ActionResult?)? = null
     var onRebind: ((FakePreparation, Observation) -> InputPreparationResult?)? = null
+    var onCommit: (() -> Unit)? = null
     var awaitGate: CountDownLatch? = null
     var awaitingLatch: CountDownLatch? = null
     var wrongControlOnCommit: Boolean = false
@@ -113,6 +114,7 @@ class FakeInputBackend(
         guard: () -> Boolean,
     ): InputCommit {
         val fake = preparation as FakePreparation
+        onCommit?.invoke()
         if (!guard()) {
             disallowedEnqueues++
             return FakeInputCommit(null, null) {
