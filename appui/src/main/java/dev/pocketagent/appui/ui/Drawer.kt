@@ -78,13 +78,47 @@ fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -
     val p = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val reduce = dev.pocketagent.appui.glass.rememberReducedMotion()
-    LaunchedEffect(open) { p.animateTo(if (open) 1f else 0f, if (reduce) spring(1f, 1500f) else spring(0.86f, 380f)) }
+    // A flick hands its speed to the spring that finishes it (progress units per second).
+    var flingV by remember { mutableFloatStateOf(0f) }
+    val settle = if (reduce) spring(1f, 1500f) else spring(0.86f, 380f, visibilityThreshold = 0.0005f)
+    LaunchedEffect(open) { val v = flingV; flingV = 0f; p.animateTo(if (open) 1f else 0f, settle, v) }
     if (open) BackHandler { onOpen(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val reach = constraints.maxWidth * 0.82f
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = p.value.coerceIn(0f, 1f); translationX = -(1f - p.value) * 24.dp.toPx() }) { panel() }
+        val tracker = remember { androidx.compose.ui.input.pointer.util.VelocityTracker() }
+        var travelled by remember { mutableFloatStateOf(0f) }
+        // Where the finger has put it, kept here because snapTo lands a frame later than the next event.
+        var held by remember { mutableFloatStateOf(0f) }
+        // The gesture outlives recompositions: read the latest open state, not the one it started with.
+        val isOpen by rememberUpdatedState(open)
+        val setOpen by rememberUpdatedState(onOpen)
+        fun release() {
+            // Positions inside this layer move with it, so the speed is taken from the summed drag, not from x.
+            val v = tracker.calculateVelocity().x / reach
+            val target = when { v > 1.4f -> true; v < -1.4f -> false; else -> held > 0.5f }
+            if (target == isOpen) scope.launch { p.animateTo(if (target) 1f else 0f, settle, v) } else { flingV = v; setOpen(target) }
+        }
+        val drag = Modifier
+            // Pull the chat right from anywhere to open, left to close; grabbing it mid-spring catches it.
+            // Lists and the shortcut marquee take their own drags first.
+            .pointerInput(reach) {
+                detectHorizontalDragGestures(
+                    onDragStart = { tracker.resetTracking(); travelled = 0f; held = p.value },
+                    onDragEnd = { release() },
+                    onDragCancel = { release() },
+                ) { ch, dx ->
+                    ch.consume(); travelled += dx
+                    tracker.addPosition(ch.uptimeMillis, androidx.compose.ui.geometry.Offset(travelled, 0f))
+                    held = (held + dx / reach).coerceIn(0f, 1f)
+                    // Undispatched: the snap lands now, so it can never arrive after (and cancel) the release spring.
+                    scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { p.snapTo(held) }
+                }
+            }
+        // The panel follows too: pushing it left closes it.
+        Box(Modifier.fillMaxSize().then(drag).graphicsLayer { alpha = p.value.coerceIn(0f, 1f); translationX = -(1f - p.value) * 24.dp.toPx() }) { panel() }
         Box(
             Modifier.fillMaxSize()
+                .then(drag)
                 .graphicsLayer {
                     val k = p.value
                     translationX = reach * k
@@ -98,12 +132,7 @@ fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -
             // While open the chat is a handle: tap or drag it back.
             if (open || p.value > 0.01f) Box(
                 Modifier.fillMaxSize()
-                    .clickable(remember { MutableInteractionSource() }, null) { onOpen(false) }
-                    .pointerInput(reach) {
-                        detectHorizontalDragGestures(
-                            onDragEnd = { val shut = p.value < 0.7f; scope.launch { p.animateTo(if (shut) 0f else 1f, spring(0.86f, 380f)) }; onOpen(!shut) },
-                        ) { ch, dx -> ch.consume(); scope.launch { p.snapTo((p.value + dx / reach).coerceIn(0f, 1f)) } }
-                    },
+                    .clickable(remember { MutableInteractionSource() }, null) { onOpen(false) },
             )
         }
     }
