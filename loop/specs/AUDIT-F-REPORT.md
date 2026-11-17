@@ -9,7 +9,7 @@
 |---|---|
 | `ANDROID_HOME=… ./gradlew :agent:testDebugUnitTest :m0c-core:test :appui:assembleDebug --offline` | **BUILD SUCCESSFUL**，退出码 0（15s，热缓存） |
 | `./gradlew -p m0/llm/jvm/okhttp test --offline`（原有 OpenAI oracle） | **60 tests, 0 failed, 0 skipped**（`m0/llm/jvm/okhttp/build/test-results/test/TEST-…xml` = `tests="60" failures="0" errors="0"`） |
-| `:agent` 单测总数 | **119 全绿**：原有 9（AgentLogicTest 7 + FakeAgentSessionTest 2）+ **新增 110** |
+| `:agent` 单测总数 | **119 全绿**：原有 9（AgentLogicTest 7 + FakeAgentSessionTest 2）+ **新增 110**（F-fix1 后为 **129**，见 §10.3） |
 | 变异测试 | 4 个，**4/4 被测试抓住**（§8） |
 
 OpenAI 路径零改动：`agent/.../llm/okhttp/OkHttpChatClient.kt`、`StrictJson.kt`、`llm/ChatClient.kt` 全部 **未修改**（`git status` 无这两文件的 M 记录），所以 60 个 oracle case 的语义没有变。
@@ -142,3 +142,50 @@ probe.testConnection(provider, rawUrl, model, key)      // TestResult
 7. **`ModelPrefs.hasKey` 会真解密**（AndroidKeyStore binder 调用，约毫秒级），好处是 keystore 被清后 UI 立刻显示「未配置」并顺手删掉坏数据；调用点是 `Readiness`（已在 `Dispatchers.Default` 上每秒轮询）。如果主控觉得主线程调用有风险，可以加 1 秒缓存。
 8. **没有跑**：真机/instrumented 测试、`appui:assembleRelease`（R8）、`m0/llm/apk-size` 的 replay。验收命令要求的 debug 构建已过。
 9. `appui` 里 `ModelPrefs.test()` 仍返回旧的 `Int`（200/401/404/429/0/-1），因为**不改界面**；新界面可以直接用 `TestResult` 做更细的文案（Network/Timeout/Tls 现在是同一个 0）。
+
+---
+
+## 10. F-fix1（主控裁决后：probe 要修 + keystore 自愈）
+
+### 10.1 AndroidKeystoreCrypto：key 失效时的自愈
+
+问题确认：`KeyPermanentlyInvalidatedException` / `InvalidKeyException` 是在 **`Cipher.init`** 抛出的，不是 `getEntry`，所以原来的 `key()` 里那段 catch 永远不会触发，`put` 会一直失败。
+
+| 改动 | 位置 |
+|---|---|
+| `encrypt` 的 init 捕获 `InvalidKeyException`（含子类 `KeyPermanentlyInvalidatedException`）→ `invalidateKey()`（真实现 = `deleteEntry(ALIAS)`）→ 重新 init **一次** | `agent/src/main/java/dev/pocketagent/secrets/AndroidKeystoreCrypto.kt:36-47` |
+| 判定函数（只认这两种，其它 `GeneralSecurityException` 原样抛，不重试） | `…/secrets/AndroidKeystoreCrypto.kt:66-67` |
+| `decrypt` 行为不变：同样抛出，交给 `SecretStore` 删掉读不了的密文 | `…/secrets/AndroidKeystoreCrypto.kt:48-54` |
+| 可注入 seam：`KeystoreSession`（`cipher(mode, iv)` + `invalidateKey()`） | `…/secrets/AndroidKeystoreCrypto.kt:70-79` |
+| 真实现：每次一个新 `KeyStore` 句柄；没有 key 就生成；`invalidateKey` 删除别名，下一次 `cipher` 自动生成新 key | `…/secrets/AndroidKeystoreCrypto.kt:82-135`（`invalidateKey :97`，`key() :102`） |
+| 公开构造保持不变（`AndroidKeystoreCrypto()`），测试用 `internal` 构造注入 fake session | `…/secrets/AndroidKeystoreCrypto.kt:28-32` |
+
+测试（`agent/src/test/java/dev/pocketagent/secrets/AndroidKeystoreCryptoTest.kt`，6 个全绿）：
+`anInvalidatedKeyIsDeletedAndTheWriteSucceeds`（旧 key 失效 → put 成功、alias 删除 1 次、key 变了、能读回）、`theRetryHappensOnlyOnce`（一直失效 → 只重建 1 次，最终 `SecretStoreException`，磁盘无写入）、`otherKeystoreFailuresAreNotRetried`（`GeneralSecurityException` 不触发重建）、`decryptionKeepsThrowingSoTheStoreDropsTheCiphertext`（解密照样抛 → `get` 返回 null 且密文被删、不重建 key）、`aWrongIvLengthIsRejectedBeforeTheKeystore`（IV 长度校验在碰 keystore 之前）、`aSecondWriteAfterHealingUsesOneKey`（自愈后连续两次写用一个新 key）。
+
+**变异**：删掉自愈（`encrypt` 直接 `session.cipher(...)`，不 catch）→ `--tests '*AndroidKeystoreCryptoTest*'` **3 failed**：`theRetryHappensOnlyOnce`、`aSecondWriteAfterHealingUsesOneKey`、`anInvalidatedKeyIsDeletedAndTheWriteSucceeds`。
+
+### 10.2 ModelProbe：`max_tokens` 被推理模型拒绝时改用 `max_completion_tokens` 重试一次
+
+| 改动 | 位置 |
+|---|---|
+| `testConnection`：仅 OpenAI 系、仅 400、且 body 提到 `max_tokens` 或 `max_completion_tokens` → 用 `max_completion_tokens` 原样再发一次（同一个 URL/模型/最小对话），然后才分类 | `agent/src/main/java/dev/pocketagent/llm/probe/ModelProbe.kt:109-121` |
+| 判定 + 请求构造抽成两个小函数 | `…/probe/ModelProbe.kt:133-144` |
+| `ProviderClients.requestSpec` 增加 `tokenLimitParam`（默认 `max_tokens`；Anthropic/Gemini 忽略） | `agent/src/main/java/dev/pocketagent/llm/ProviderClients.kt:43-58`、`:66-79` |
+
+语义：重试**只发生一次**；第二次仍 400 → 走原分类（通常 `NotFound`）；非 OpenAI flavor 不会因为 body 里出现这些词而重发；`BadKey`（400 且是 key 文案）优先于重试判定（先看 key 文案的是 `classify`，重试前只判断 token 文案，两者不冲突：key 的 400 body 不含 `max_tokens`）。
+
+测试（`agent/src/test/java/dev/pocketagent/llm/probe/ModelProbeTest.kt`，新增 4 个，该类共 18 个）：
+`aReasoningModelRejectionRetriesWithMaxCompletionTokens`（第一次 body 有 `max_tokens:16` 无 `max_completion_tokens`，第二次反之，结果 `Ok`，2 个请求）、`theTokenRetryHappensOnlyOnce`（两次 400 → `NotFound`，共 2 个请求）、`aFourHundredAboutSomethingElseIsNotRetried`（"unknown model" → 只 1 个请求）、`onlyOpenAiFlavorRetriesTheTokenParameter`（Anthropic 400 提到 max_tokens → 不重发）。
+
+**变异**：让 `needsCompletionTokenRetry` 恒 false → `--tests '*ModelProbeTest*'` **2 failed**：`aReasoningModelRejectionRetriesWithMaxCompletionTokens`、`theTokenRetryHappensOnlyOnce`。
+
+### 10.3 复跑结果
+
+| 命令 | 结果 |
+|---|---|
+| `ANDROID_HOME=… ./gradlew :agent:testDebugUnitTest :m0c-core:test :appui:assembleDebug --offline` | **BUILD SUCCESSFUL**（退出码 0） |
+| `:agent` 测试 | **129 全绿**（原 119 + 6 keystore + 4 probe），`AgentLogicTest 7 / FakeAgentSessionTest 2 / LlmPlannerTest 6 / AnthropicChatClientTest 16 / GeminiChatClientTest 17 / WireClientTest 15 / ModelProbeTest 18 / LegacyModelMigrationTest 7 / ModelConfigStoreTest 6 / ProvidersTest 15 / AndroidKeystoreCryptoTest 6 / SecretStoreTest 14` |
+| `./gradlew -p m0/llm/jvm/okhttp test --offline` | 仍 **60/0**（OpenAI 路径零改动，任务 up-to-date） |
+
+裁决落实：①OpenAI 传输层重复保留为技术债（§9.1 不变，本次未动）；②TLS 分类单测保留（§9.2 不变）；③probe 已修（§10.2）。仍保留的限制：§9.3（keystore 实现本身仍需真机验证——本次只把「失效后重建」的逻辑变成本可测的 seam，`AndroidKeystoreSession` 里的真 `KeyStore/KeyGenerator` 调用仍只做编译验证）、§9.4、§9.5、§9.7、§9.8。

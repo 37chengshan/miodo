@@ -37,19 +37,35 @@ object ProviderClients {
         }
     }
 
-    /** The request-shaping half of the same protocol, for one-off requests that need a status code. */
-    fun requestSpec(spec: ProviderSpec, apiKey: String, maxTokens: Int = PROBE_MAX_TOKENS): WireRequestSpec =
-        when (spec.flavor) {
-            ApiFlavor.OpenAi -> OpenAiRequest(apiKey, maxTokens)
-            ApiFlavor.Anthropic -> AnthropicProtocol(apiKey, maxTokens)
-            ApiFlavor.Gemini -> GeminiProtocol(apiKey, maxTokens)
-        }
+    /**
+     * The request-shaping half of the same protocol, for one-off requests that need a status code.
+     * [tokenLimitParam] names the OpenAI field that caps the completion: `max_tokens` for the
+     * classic shape, `max_completion_tokens` for reasoning models that reject the former. The other
+     * flavors have one fixed field and ignore it.
+     */
+    fun requestSpec(
+        spec: ProviderSpec,
+        apiKey: String,
+        maxTokens: Int = PROBE_MAX_TOKENS,
+        tokenLimitParam: String = MAX_TOKENS,
+    ): WireRequestSpec = when (spec.flavor) {
+        ApiFlavor.OpenAi -> OpenAiRequest(apiKey, maxTokens, tokenLimitParam)
+        ApiFlavor.Anthropic -> AnthropicProtocol(apiKey, maxTokens)
+        ApiFlavor.Gemini -> GeminiProtocol(apiKey, maxTokens)
+    }
+
+    const val MAX_TOKENS = "max_tokens"
+    const val MAX_COMPLETION_TOKENS = "max_completion_tokens"
 
     /**
      * The OpenAI shape, reusing the OpenAI adapter's encoder so a probe sends what a plan sends,
      * plus the small completion cap a probe wants (the planner's request has no cap of its own).
      */
-    private class OpenAiRequest(private val apiKey: String, private val maxTokens: Int) : WireRequestSpec {
+    private class OpenAiRequest(
+        private val apiKey: String,
+        private val maxTokens: Int,
+        private val tokenLimitParam: String,
+    ) : WireRequestSpec {
         override fun endpointPath(model: String): String = "chat/completions"
 
         override fun applyHeaders(builder: Request.Builder) {
@@ -59,7 +75,7 @@ object ProviderClients {
 
         override fun encode(request: ChatRequest): String {
             val json = org.json.JSONObject(RequestJson.encode(request))
-            if (maxTokens > 0) json.put("max_tokens", maxTokens)
+            if (maxTokens > 0) json.put(tokenLimitParam, maxTokens)
             return json.toString()
         }
     }

@@ -7,6 +7,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -84,6 +85,62 @@ class ModelProbeTest {
         assertEquals("/v1beta/models/gemini-2.5-flash:generateContent", recorded.path)
         assertEquals(key, recorded.getHeader("x-goog-api-key"))
         assertEquals(16, JSONObject(recorded.body.readUtf8()).getJSONObject("generationConfig").getInt("maxOutputTokens"))
+    }
+
+    @Test
+    fun aReasoningModelRejectionRetriesWithMaxCompletionTokens() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(400).setBody(
+                """{"error":{"message":"Unsupported parameter: 'max_tokens' is not supported with this model. """ +
+                    """Use 'max_completion_tokens' instead.","type":"invalid_request_error"}}""",
+            ),
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody(chatReply()))
+
+        val result = probe().testConnection("custom", base(), "o4-mini", key)
+
+        assertTrue("expected Ok after the retry, got $result", result is TestResult.Ok)
+        assertEquals(2, server.requestCount)
+        val first = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals(16, first.getInt("max_tokens"))
+        assertFalse(first.has("max_completion_tokens"))
+        val second = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals(16, second.getInt("max_completion_tokens"))
+        assertFalse("the rejected parameter must be gone", second.has("max_tokens"))
+        assertEquals("o4-mini", second.getString("model"))
+    }
+
+    @Test
+    fun theTokenRetryHappensOnlyOnce() = runBlocking {
+        repeat(2) {
+            server.enqueue(
+                MockResponse().setResponseCode(400)
+                    .setBody("""{"error":{"message":"Unsupported parameter: 'max_tokens'"}}"""),
+            )
+        }
+        val result = probe().testConnection("custom", base(), "o4-mini", key)
+        assertEquals(TestResult.NotFound, result)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun aFourHundredAboutSomethingElseIsNotRetried() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"unknown model"}"""))
+        assertEquals(TestResult.NotFound, probe().testConnection("custom", base(), "nope", key))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun onlyOpenAiFlavorRetriesTheTokenParameter() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(400)
+                .setBody("""{"error":{"message":"max_tokens or max_completion_tokens: nope"}}"""),
+        )
+        assertEquals(
+            TestResult.NotFound,
+            probe().testConnection("anthropic", base(), "claude-sonnet-4-5", key),
+        )
+        assertEquals("Anthropic has one fixed field and must not re-send", 1, server.requestCount)
     }
 
     @Test

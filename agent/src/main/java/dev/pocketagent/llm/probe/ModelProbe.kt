@@ -5,6 +5,7 @@ import dev.pocketagent.llm.LlmError
 import dev.pocketagent.llm.Message
 import dev.pocketagent.llm.Part
 import dev.pocketagent.llm.ProviderClients
+import dev.pocketagent.llm.http.WireRequestSpec
 import dev.pocketagent.llm.http.isTlsFailure
 import dev.pocketagent.model.ApiFlavor
 import dev.pocketagent.model.ProviderSpec
@@ -13,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -103,10 +105,20 @@ class ModelProbe(private val http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
             "${if (normalizedBase.endsWith('/')) normalizedBase else "$normalizedBase/"}" +
                 protocol.endpointPath(normalizedModel)
         }.getOrNull()?.let { runCatching { it.toHttpUrl() }.getOrNull() } ?: return TestResult.NotFound
-        val builder = Request.Builder().url(url).post(protocol.encode(probe).toRequestBody(JSON))
-        protocol.applyHeaders(builder)
         return try {
-            classify(roundTrip(builder.build()))
+            var reply = roundTrip(request(url, protocol, probe))
+            if (spec.flavor == ApiFlavor.OpenAi && needsCompletionTokenRetry(reply)) {
+                // Reasoning models (o-series, gpt-5) reject `max_tokens` with a 400 that names
+                // `max_completion_tokens`. That 400 is about our own parameter, not the URL or the
+                // model, so send the same minimal conversation again with the field they accept.
+                val retry = ProviderClients.requestSpec(
+                    spec,
+                    key,
+                    tokenLimitParam = ProviderClients.MAX_COMPLETION_TOKENS,
+                )
+                reply = roundTrip(request(url, retry, probe))
+            }
+            classify(reply)
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
@@ -116,6 +128,19 @@ class ModelProbe(private val http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
                 else -> TestResult.Network
             }
         }
+    }
+
+    private fun request(url: HttpUrl, protocol: WireRequestSpec, body: ChatRequest): Request {
+        val builder = Request.Builder().url(url).post(protocol.encode(body).toRequestBody(JSON))
+        protocol.applyHeaders(builder)
+        return builder.build()
+    }
+
+    /** The 400 OpenAI returns for `max_tokens` on a model that only takes `max_completion_tokens`. */
+    private fun needsCompletionTokenRetry(reply: Reply): Boolean {
+        if (reply.status != 400) return false
+        val body = reply.body.lowercase()
+        return "max_tokens" in body || "max_completion_tokens" in body
     }
 
     private fun classify(reply: Reply): TestResult = when {
