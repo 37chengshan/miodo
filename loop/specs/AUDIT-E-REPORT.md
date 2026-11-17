@@ -128,12 +128,12 @@
 
 **改了什么**
 - `appui/.../ui/Chat.kt:135-139`：`flight`/`pills` 不再 `by` 解包，只保留 `State`；组合阶段只读两个 `derivedStateOf` 的布尔/两值（`pillsShown`、`burstSide`）。
-- `appui/.../ui/Chat.kt:157,166,288`：飞行的透明度、胶囊淡出、名字胶囊的落地，全部改成在 `graphicsLayer { }` 里读。
-- `appui/.../ui/Chat.kt:190-208`：飞行头像固定按 80 dp 布点，位置在 `offset { }`、缩放在 `graphicsLayer { }` 里读 `flight`；
+- `appui/.../ui/Chat.kt:163,166,288`：飞行的透明度、胶囊淡出、名字胶囊的落地，全部改成在 `graphicsLayer { }` 里读。
+- `appui/.../ui/Chat.kt:185-209`：飞行头像固定按 80 dp 布点，位置在 `offset { }`、缩放在 `graphicsLayer { }` 里读 `flight`；
   爱心爆发的尺寸用两值 `burstSide`，位置在 `offset { }` 里算。
 - `appui/.../ui/Drawer.kt:143`：抽屉把手（盖在会话上的点击层）从「组合阶段读 `p.value`」改成 `derivedStateOf`。
 - `appui/.../ui/HomeBackdrop.kt:132,181`：`sink`/`shown`/`drift` 都在 `graphicsLayer`/`drawBehind` 里读。
-- **`appui/.../ui/Chat.kt:157-164`（额外的那条 bug 修复）**：问候语的测量盒子从「被移动的图层里」挪到图层外，只让 `HomeGreeting` 跟着飞。
+- **`appui/.../ui/Chat.kt:156-164`（额外的那条 bug 修复）**：问候语的测量盒子从「被移动的图层里」挪到图层外，只让 `HomeGreeting` 跟着飞。
 
 **前后**
 - 组件计数（临时打点）：对话页静止 2 s，`ChatPage` 重组 **123 → 0**；飞行窗口内也从每帧一次降到「参数变化才重组」（`TopBar` 0 次）。
