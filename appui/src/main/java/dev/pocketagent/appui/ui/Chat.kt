@@ -58,7 +58,11 @@ import dev.pocketagent.appui.glass.liquidGlass
 import dev.pocketagent.appui.glass.pressableScale
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import dev.pocketagent.appui.mascot.MascotState
-import dev.pocketagent.appui.proto.*
+import dev.pocketagent.agent.AgentSession
+import dev.pocketagent.agent.AgentUiState
+import dev.pocketagent.agent.Mood
+import dev.pocketagent.agent.Row
+import dev.pocketagent.agent.Waiting
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -77,10 +81,14 @@ private fun Mood.mascot() = when (this) {
 }
 
 @Composable
-fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, initialDraft: String = "",
+fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, initialDraft: String = "",
     onMenu: () -> Unit = {}, onNew: () -> Unit = { session.reset() }, missing: List<Need> = emptyList(), fix: (Need) -> Unit = {}) {
     val t = tint
-    val home = !session.started
+    // Compose observes the flow, not the getters on AgentSession: every read below goes through [ui].
+    val ui by session.state.collectAsState()
+    val home = !ui.started
+    // Photo thumbnails are display-only (the M1 planner never sees them), kept by the id of the row they went with.
+    val pics = remember { mutableStateMapOf<Long, List<androidx.compose.ui.graphics.ImageBitmap>>() }
     val backdrop = rememberLayerBackdrop()
     // The light alone, for glass cards inside the conversation (they cannot sample the layer they are drawn in).
     val ground = rememberLayerBackdrop()
@@ -103,9 +111,9 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
     val renameEmpty = stringResource(R.string.rename_empty)
     val userRenamedLine = stringResource(R.string.rename_user_ok)
     // What you feel: an answer arriving, a task needing your yes (once), a task done.
-    LaunchedEffect(session.rows.size) { if (session.rows.lastOrNull() is Row.Assistant && session.rows.size > 1) feel.received() }
-    LaunchedEffect(session.waiting) { if (session.waiting is Waiting.Approve) feel.needsYou() }
-    LaunchedEffect(session.mood) { if (session.mood == Mood.Done) feel.done() }
+    LaunchedEffect(ui.rows.size) { if (ui.rows.lastOrNull() is Row.Assistant && ui.rows.size > 1) feel.received() }
+    LaunchedEffect(ui.waiting) { if (ui.waiting is Waiting.Approve) feel.needsYou() }
+    LaunchedEffect(ui.mood) { if (ui.mood == Mood.Done) feel.done() }
     // The cat's answer to a poke: a wave for a while, hearts for five quick pokes, sleepy eyes while held.
     var pokeFace by remember { mutableStateOf<MascotState?>(null) }
     var hearts by remember { mutableIntStateOf(0) }
@@ -118,18 +126,18 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
     // First launch: the assistant's first line asks what to call the owner; the reply is saved as the name.
     val askLine = stringResource(R.string.onboard_ask, agentName())
     val okLine = stringResource(R.string.onboard_ok)
-    LaunchedEffect(names.asked) { if (!names.asked && !session.started) session.say(askLine) }
+    LaunchedEffect(names.asked) { if (!names.asked && !session.state.value.started) session.say(askLine) }
     val reduce = rememberReducedMotion()
     val flight by animateFloatAsState(if (home) 0f else 1f, if (reduce) tween(200) else HomeMotion.flight(), label = "flight")
     val pills by animateFloatAsState(if (home) 1f else 0f, HomeMotion.pills(home), label = "pills")
-    val mood = session.mood
+    val mood = ui.mood
     val working = mood == Mood.Working || mood == Mood.Thinking
 
     Box(Modifier.fillMaxSize()) {
         // Everything glass may sample: the light and the conversation. Glass controls are siblings of this layer.
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = home, working = working, dark = t.dark) }
-            CompositionLocalProvider(LocalCardBackdrop provides ground) { Conversation(session, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { composerH.toDp() } + 16.dp) }
+            CompositionLocalProvider(LocalCardBackdrop provides ground) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { composerH.toDp() } + 16.dp) }
         }
 
         // Home page: greeting under the picture, pills over the message field.
@@ -159,7 +167,7 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
         val statusWord = stringResource(when (mood) { Mood.Thinking, Mood.Working -> R.string.status_working; Mood.Waiting -> R.string.status_waiting; else -> if (blocking(missing).isNotEmpty()) R.string.status_not_ready else R.string.status_ready })
         val statusColor = when (mood) { Mood.Thinking, Mood.Working -> t.blue; Mood.Waiting -> t.amber; else -> if (blocking(missing).isNotEmpty()) t.amber else t.green }
         val statusSub = "${remember(missing) { ModelPrefs(ctxStatus).model }} · ${stringResource(R.string.approval_every)}"
-        TopBar(home, session.busy, backdrop, onNew = { onNew(); draft = "" }, onRename = { renameAsk++ },
+        TopBar(home, ui.busy, backdrop, onNew = { onNew(); draft = "" }, onRename = { renameAsk++ },
             topPlace = { topPlace = it }, bottom = { barBottom = it }, onMenu = onMenu, status = Triple(statusWord, statusColor, statusSub))
         IssueNotice(missing, fix, Modifier.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height })
         if (blocking(missing).isEmpty() && noticeH != 0) noticeH = 0
@@ -178,10 +186,10 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
         }
 
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding().onGloballyPositioned { composerH = it.size.height }) {
-            AnimatedVisibility(session.waiting != null, enter = fadeIn(tween(200)) + slideInVertically(spring(0.85f, 400f)) { it / 3 }, exit = fadeOut(tween(160))) {
-                (session.waiting as? Waiting.Approve)?.let { CompositionLocalProvider(LocalCardBackdrop provides backdrop) { ApprovalCard(it, session::deny, session::allow) } }
+            AnimatedVisibility(ui.waiting != null, enter = fadeIn(tween(200)) + slideInVertically(spring(0.85f, 400f)) { it / 3 }, exit = fadeOut(tween(160))) {
+                (ui.waiting as? Waiting.Approve)?.let { CompositionLocalProvider(LocalCardBackdrop provides backdrop) { ApprovalCard(it, session::deny, session::allow) } }
             }
-            Composer(draft, { draft = it }, busy = session.busy, backdrop = backdrop,
+            Composer(draft, { draft = it }, busy = ui.busy, backdrop = backdrop,
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
                 focus = focus, send = { feel.sent(); if (!names.asked && draft.isNotBlank()) {
                     val said = draft.trim(); draft = ""
@@ -197,7 +205,8 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
                 } else if (attachments.isEmpty() && easterEgg(draft, zh) != null) {
                     val said = draft.trim(); draft = ""
                     session.answer(said, easterEgg(said, zh)!!); pokeFace = MascotState.Wave; pokes++
-                } else if (draft.isNotBlank() || attachments.isNotEmpty()) { store.record(draft); shortcutsVersion++; session.send(draft.trim(), attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }); draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
+                } else if (draft.isNotBlank() || attachments.isNotEmpty()) { store.record(draft); shortcutsVersion++; val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }; session.send(draft.trim())
+                    session.state.value.rows.lastOrNull()?.let { r -> if (r is Row.User && thumbs.isNotEmpty()) pics[r.id] = thumbs }; draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
             if (onGalleryNext != null) {
                 BasicText(stringResource(R.string.gallery_next), Modifier.align(Alignment.CenterHorizontally).clickable { onGalleryNext() }.padding(8.dp),
                     style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
@@ -251,9 +260,9 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
 }
 
 @Composable
-private fun Conversation(session: FakeSession, topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp) {
+private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose.ui.graphics.ImageBitmap>>, topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp) {
     val list = rememberLazyListState()
-    val rows = session.rows
+    val rows = ui.rows
     val scope = rememberCoroutineScope()
     // Follow new rows only while you are at the bottom or just sent something; reading back keeps its place
     // and a "new message" button appears instead.
@@ -261,7 +270,7 @@ private fun Conversation(session: FakeSession, topPad: androidx.compose.ui.unit.
     var unseen by remember { mutableStateOf(false) }
     var wasAtBottom by remember { mutableStateOf(true) }
     LaunchedEffect(atBottom) { if (atBottom) { unseen = false }; wasAtBottom = atBottom }
-    LaunchedEffect(rows.size, session.thinking) {
+    LaunchedEffect(rows.size, ui.thinking) {
         if (rows.isEmpty()) return@LaunchedEffect
         if (wasAtBottom || rows.last() is Row.User) list.animateScrollToItem(rows.size + 1) else unseen = true
     }
@@ -270,12 +279,12 @@ private fun Conversation(session: FakeSession, topPad: androidx.compose.ui.unit.
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(rows, key = { it.id }) { row ->
             when (row) {
-                is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) { if (row.pics.isNotEmpty()) Pictures(row.pics); if (row.text.isNotBlank()) Bubble(row.text, outgoing = true) } }
+                is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) { pics[row.id]?.let { Pictures(it) }; if (row.text.isNotBlank()) Bubble(row.text, outgoing = true) } }
                 is Row.Assistant -> Bubble(row.text, outgoing = false)
                 is Row.Task -> TaskCard(row)
             }
         }
-        item(key = "thinking") { AnimatedVisibility(session.thinking, enter = fadeIn(tween(200, 150)), exit = fadeOut(tween(120))) { TypingDots() } }
+        item(key = "thinking") { AnimatedVisibility(ui.thinking, enter = fadeIn(tween(200, 150)), exit = fadeOut(tween(120))) { TypingDots() } }
     }
     JumpToBottom(visible = !atBottom && rows.isNotEmpty(), unseen = unseen, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomPad + 4.dp)) {
         scope.launch { list.animateScrollToItem(rows.size + 1) }

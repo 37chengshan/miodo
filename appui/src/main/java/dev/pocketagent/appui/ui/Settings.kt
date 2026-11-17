@@ -38,6 +38,13 @@ import kotlinx.coroutines.launch
  * Full screen on a phone; pages inside slide in from the end and back out.
  */
 
+/** The real planner, configured from [ModelPrefs] at the moment it plans (the agent library never learns where the key lives). */
+class PrefsPlanner(context: Context) : dev.pocketagent.agent.Planner {
+    private val app = context.applicationContext
+    override fun plan(userText: String, context: dev.pocketagent.agent.PlanContext) =
+        dev.pocketagent.agent.LlmPlanner(app, ModelPrefs(app).config()).plan(userText, context)
+}
+
 /** Model settings, on this phone only. The key is never shown again once saved, and never logged. */
 class ModelPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("llm", Context.MODE_PRIVATE)
@@ -51,6 +58,10 @@ class ModelPrefs(context: Context) {
     }
 
     fun forgetKey() = prefs.edit().remove("api_key").apply()
+
+    /** What the planner uses; null until a key is saved. Read fresh for every plan, so a key saved later counts at once. */
+    fun config(): dev.pocketagent.agent.LlmConfig? =
+        prefs.getString("api_key", null)?.takeIf { it.isNotBlank() }?.let { dev.pocketagent.agent.LlmConfig(baseUrl, it, model) }
 
     /** GET {base}/models with the saved key: 200 ok, 401/403 bad key, anything else unreachable. The key never leaves this call. */
     suspend fun test(): Int = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

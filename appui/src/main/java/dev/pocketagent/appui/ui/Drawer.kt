@@ -34,8 +34,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.mascot.MascotState
+import dev.pocketagent.agent.AgentSession
+import dev.pocketagent.agent.Row
 import dev.pocketagent.appui.proto.FakeSession
-import dev.pocketagent.appui.proto.Row
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -54,7 +55,7 @@ class Chats {
     var current by mutableLongStateOf(System.currentTimeMillis()); private set
 
     /** Keeps the open conversation in the list (only once something was said in it). */
-    fun keep(session: FakeSession) {
+    fun keep(session: AgentSession) {
         if (!session.started) return
         val rows = session.rows.toList()
         val title = rows.firstNotNullOfOrNull { (it as? Row.User)?.text?.takeIf(String::isNotBlank) }
@@ -65,9 +66,10 @@ class Chats {
         list.add(0, saved)
     }
 
-    fun startNew(session: FakeSession) { keep(session); session.reset(); current = System.currentTimeMillis() }
-    fun open(session: FakeSession, chat: SavedChat) { if (chat.id == current) return; keep(session); session.restore(chat.rows); current = chat.id }
-    fun delete(session: FakeSession, chat: SavedChat) { list.removeAll { it.id == chat.id }; if (chat.id == current) { session.reset(); current = System.currentTimeMillis() } }
+    fun startNew(session: AgentSession) { keep(session); session.reset(); current = System.currentTimeMillis() }
+    // The engine session cannot take a conversation back yet (restore lands with M1-fix2); until then only the gallery reopens one.
+    fun open(session: AgentSession, chat: SavedChat) { if (chat.id == current) return; val fake = session as? FakeSession ?: return; keep(session); fake.restore(chat.rows); current = chat.id }
+    fun delete(session: AgentSession, chat: SavedChat) { list.removeAll { it.id == chat.id }; if (chat.id == current) { session.reset(); current = System.currentTimeMillis() } }
 }
 
 /** Drawer progress 0..1 lives in an Animatable so a drag can hold it anywhere and let go into a spring. */
@@ -88,8 +90,8 @@ fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -
                     translationX = reach * k
                     val s = 1f - 0.06f * k; scaleX = s; scaleY = s
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-                    shape = RoundedCornerShape((28 * k).dp); clip = k > 0f
-                    shadowElevation = 24.dp.toPx() * k
+                    shape = RoundedCornerShape((28 * k.coerceAtLeast(0f)).dp); clip = k > 0f
+                    shadowElevation = 24.dp.toPx() * k.coerceAtLeast(0f)
                 },
         ) {
             content()

@@ -1,29 +1,19 @@
 package dev.pocketagent.appui.proto
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import dev.pocketagent.agent.AgentSession
+import dev.pocketagent.agent.AgentUiState
+import dev.pocketagent.agent.Mood
+import dev.pocketagent.agent.Row
+import dev.pocketagent.agent.Step
+import dev.pocketagent.agent.StepState
+import dev.pocketagent.agent.TaskState
+import dev.pocketagent.agent.Waiting
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
-/** UI model for the prototype. M1 replaces FakeSession with the real engine; the UI only reads these types. */
-sealed interface Row {
-    val id: Long
-    data class User(override val id: Long, val text: String, val at: Long = System.currentTimeMillis(), val pics: List<androidx.compose.ui.graphics.ImageBitmap> = emptyList()) : Row
-    data class Assistant(override val id: Long, val text: String) : Row
-    data class Task(override val id: Long, val title: String, val app: String, val pkg: String, val steps: List<Step>, val upcoming: List<String>, val state: TaskState, val startedAt: Long, val endedAt: Long? = null) : Row
-}
-enum class StepState { Done, Current, Waiting, Failed }
-data class Step(val text: String, val state: StepState)
-/** Ported from iOS TaskCardState: blue while it has the phone, amber while it waits for you, a result row once over. */
-enum class TaskState { Running, NeedsYou, YourTurn, Done, Failed, Stopped }
-
-sealed interface Waiting {
-    data class Approve(val app: String, val to: String, val body: String) : Waiting
-    data object Handoff : Waiting
-}
-
-enum class Mood { Ready, Thinking, Working, Waiting, Done, Tripped }
-
+/** Scripted stand-in for the engine, for the gallery and screenshots (`--ez fake true`). Same state path as EngineSession. */
 data class Script(val ask: String, val plan: String, val title: String, val steps: List<String>, val app: String, val pkg: String, val to: String, val body: String, val done: String, val denied: String) {
     companion object {
         val zh = Script("用微信告诉妈妈我今晚晚点回家", "好的，我打开微信，把这条消息发给「妈妈」。", "给妈妈发微信",
@@ -34,42 +24,47 @@ data class Script(val ask: String, val plan: String, val title: String, val step
     }
 }
 
-class FakeSession(private val sc: Script = Script.zh, private val clock: () -> Long = System::currentTimeMillis) {
-    val rows = mutableStateListOf<Row>()
-    var waiting by mutableStateOf<Waiting?>(null); private set
-    var thinking by mutableStateOf(false); private set
-    var mood by mutableStateOf(Mood.Ready); private set
-    val started get() = rows.isNotEmpty()
-    val busy get() = thinking || waiting != null || (rows.lastOrNull { it is Row.Task } as? Row.Task)?.state.let { it == TaskState.Running || it == TaskState.NeedsYou || it == TaskState.YourTurn }
+class FakeSession(private val sc: Script = Script.zh, private val clock: () -> Long = System::currentTimeMillis) : AgentSession {
+    private val mutable = MutableStateFlow(AgentUiState())
+    override val state: StateFlow<AgentUiState> = mutable.asStateFlow()
     private var seq = 0L
     private var stage = 0
     private var startedAt = 0L
 
+    private fun add(vararg rows: Row) = mutable.update { it.copy(rows = it.rows + rows) }
+
     /** A line from the assistant on its own, e.g. its first question on first launch. */
-    fun say(text: String) { rows.add(Row.Assistant(++seq, text)) }
+    override fun say(text: String) = add(Row.Assistant(++seq, text))
     /** The owner's reply answered at once, without starting a task. */
-    fun answer(text: String, reply: String) { rows.add(Row.User(++seq, text)); rows.add(Row.Assistant(++seq, reply)) }
-    fun send(text: String, pics: List<androidx.compose.ui.graphics.ImageBitmap> = emptyList()) { rows.add(Row.User(++seq, text, pics = pics)); stage = 1; thinking = true; mood = Mood.Thinking }
+    override fun answer(text: String, reply: String) = add(Row.User(++seq, text), Row.Assistant(++seq, reply))
+    override fun send(text: String) { add(Row.User(++seq, text)); stage = 1; mutable.update { it.copy(thinking = true, mood = Mood.Thinking) } }
 
     /** Advance the scripted flow by one visible state (gallery button / screenshots). */
     fun next() {
         when (stage) {
             0 -> send(sc.ask)
-            1 -> { thinking = false; rows.add(Row.Assistant(++seq, sc.plan)); startedAt = clock(); task(0, TaskState.Running); mood = Mood.Working; stage = 2 }
+            1 -> { add(Row.Assistant(++seq, sc.plan)); startedAt = clock(); task(0, TaskState.Running); mutable.update { it.copy(thinking = false, mood = Mood.Working) }; stage = 2 }
             2 -> { task(1, TaskState.Running); stage = 3 }
             3 -> { task(2, TaskState.Running); stage = 4 }
-            4 -> { task(3, TaskState.NeedsYou, waitingAt = 3); waiting = Waiting.Approve(sc.app, sc.to, sc.body); mood = Mood.Waiting; stage = 5 }
+            4 -> { task(3, TaskState.NeedsYou, waitingAt = 3); mutable.update { it.copy(waiting = Waiting.Approve(sc.app, sc.to, sc.body), mood = Mood.Waiting) }; stage = 5 }
             5 -> allow()
             else -> reset()
         }
     }
 
-    fun allow() { if (waiting !is Waiting.Approve) return; waiting = null; task(4, TaskState.Done); rows.add(Row.Assistant(++seq, sc.done)); mood = Mood.Done; stage = 6 }
-    fun deny() { waiting = null; task(3, TaskState.Stopped); rows.add(Row.Assistant(++seq, sc.denied)); mood = Mood.Ready; stage = 6 }
-    fun stop() { thinking = false; waiting = null; (rows.lastOrNull { it is Row.Task } as? Row.Task)?.let { t -> task(t.steps.count { it.state == StepState.Done }, TaskState.Stopped) }; mood = Mood.Ready; stage = 6 }
-    fun reset() { rows.clear(); waiting = null; thinking = false; mood = Mood.Ready; stage = 0 }
+    override fun allow() {
+        if (state.value.waiting !is Waiting.Approve) return
+        task(4, TaskState.Done); add(Row.Assistant(++seq, sc.done)); mutable.update { it.copy(waiting = null, mood = Mood.Done) }; stage = 6
+    }
+    override fun deny() { task(3, TaskState.Stopped); add(Row.Assistant(++seq, sc.denied)); mutable.update { it.copy(waiting = null, mood = Mood.Ready) }; stage = 6 }
+    override fun stop() {
+        (state.value.rows.lastOrNull { it is Row.Task } as? Row.Task)?.let { t -> task(t.steps.count { it.state == StepState.Done }, TaskState.Stopped) }
+        mutable.update { it.copy(thinking = false, waiting = null, mood = Mood.Ready) }; stage = 6
+    }
+    override fun reset() { mutable.value = AgentUiState(); stage = 0 }
+    override fun close() {}
     /** Puts back a conversation picked from the drawer (finished; nothing is running in it). */
-    fun restore(saved: List<Row>) { reset(); rows.addAll(saved); seq = saved.maxOfOrNull { it.id } ?: 0L; stage = 6 }
+    fun restore(saved: List<Row>) { mutable.value = AgentUiState(rows = saved); seq = saved.maxOfOrNull { it.id } ?: 0L; stage = 6 }
 
     private fun task(done: Int, state: TaskState, waitingAt: Int = -1) {
         val over = state == TaskState.Done || state == TaskState.Stopped || state == TaskState.Failed
@@ -77,7 +72,9 @@ class FakeSession(private val sc: Script = Script.zh, private val clock: () -> L
             Step(s, when { i < done -> StepState.Done; i == waitingAt -> StepState.Waiting; else -> StepState.Current })
         }
         val t = Row.Task(-1, sc.title, sc.app, sc.pkg, shown, if (over) emptyList() else sc.steps.drop(shown.size), state, startedAt, if (over) clock() else null)
-        val i = rows.indexOfFirst { it is Row.Task }
-        if (i >= 0) rows[i] = t.copy(id = rows[i].id) else rows.add(t.copy(id = ++seq))
+        mutable.update { ui ->
+            val i = ui.rows.indexOfFirst { it is Row.Task }
+            ui.copy(rows = if (i >= 0) ui.rows.toMutableList().also { it[i] = t.copy(id = ui.rows[i].id) } else ui.rows + t.copy(id = ++seq))
+        }
     }
 }

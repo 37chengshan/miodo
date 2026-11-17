@@ -32,7 +32,11 @@ import dev.pocketagent.appui.glass.pressableScale
 import dev.pocketagent.appui.glass.liquidGlass
 import dev.pocketagent.appui.mascot.Mascot
 import dev.pocketagent.appui.mascot.MascotState
-import dev.pocketagent.appui.proto.*
+import dev.pocketagent.agent.Row
+import dev.pocketagent.agent.Step
+import dev.pocketagent.agent.StepState
+import dev.pocketagent.agent.TaskState
+import dev.pocketagent.agent.Waiting
 import kotlinx.coroutines.delay
 
 /*

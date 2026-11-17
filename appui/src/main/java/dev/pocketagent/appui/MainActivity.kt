@@ -26,6 +26,8 @@ import androidx.compose.ui.Modifier
 import dev.pocketagent.appui.ui.*
 import dev.pocketagent.appui.glass.GlassPalette
 import dev.pocketagent.appui.glass.LocalGlassPalette
+import dev.pocketagent.agent.AgentSession
+import dev.pocketagent.agent.EngineSession
 import dev.pocketagent.appui.proto.FakeSession
 import dev.pocketagent.appui.proto.Script
 import dev.pocketagent.appui.ui.ChatPage
@@ -34,17 +36,29 @@ import dev.pocketagent.appui.ui.LocalTint
 import dev.pocketagent.appui.ui.rememberNames
 import dev.pocketagent.appui.ui.Tint
 
-/** Prototype host. `--es step N` advances the scripted flow N times (screenshots); the gallery link does the same by hand. */
+/** Holds the session across rotation / theme changes: the engine's receiver and a running task must outlive the Activity. */
+class SessionHolder(app: android.app.Application) : androidx.lifecycle.AndroidViewModel(app) {
+    var session: AgentSession? = null
+    override fun onCleared() { session?.close() }
+}
+
+/**
+ * Host. The real engine by default; `--ez fake true` runs the scripted gallery instead (screenshots), where
+ * `--es step N` advances the script N times and the "next state" link does the same by hand.
+ */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val steps = intent.getStringExtra("step")?.toIntOrNull() ?: 0
-        val gallery = intent.getBooleanExtra("gallery", true)
+        val fake = intent.getBooleanExtra("fake", false)
+        val holder = androidx.lifecycle.ViewModelProvider(this)[SessionHolder::class.java]
+        val session = holder.session ?: (if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language)).also { s -> repeat(steps) { s.next() } }
+            else EngineSession(applicationContext, PrefsPlanner(applicationContext))).also { holder.session = it }
+        val gallery = session is FakeSession && intent.getBooleanExtra("gallery", true)
         val draft = intent.getStringExtra("draft").orEmpty()
         setContent {
             val lang = resources.configuration.locales[0].language
-            val session = remember { FakeSession(Script.forLanguage(lang)).also { s -> repeat(steps) { s.next() } } }
             val dark = isSystemInDarkTheme()
             val t = Tint(dark)
             val names = rememberNames()
@@ -70,7 +84,7 @@ class MainActivity : ComponentActivity() {
                         panel = { DrawerPanel(chats, onPick = { chats.open(session, it); drawer = false }, onNew = { chats.startNew(session); drawer = false },
                             onDelete = { chats.delete(session, it) }, onSettings = { settings = true }) },
                     ) {
-                        CompositionLocalProvider(LocalCovered provides covered) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ session.next() }) else null, initialDraft = draft,
+                        CompositionLocalProvider(LocalCovered provides covered) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ (session as FakeSession).next() }) else null, initialDraft = draft,
                             onMenu = { chats.keep(session); drawer = true }, onNew = { chats.startNew(session) }, missing = missing, fix = fix) }
                     }
                     AnimatedVisibility(settings, enter = slideInHorizontally(tween(340)) { it } + fadeIn(tween(200)), exit = slideOutHorizontally(tween(280)) { it } + fadeOut(tween(200))) {
