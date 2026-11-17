@@ -14,12 +14,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /** Scripted stand-in for the engine, for the gallery and screenshots (`--ez fake true`). Same state path as EngineSession. */
-data class Script(val ask: String, val plan: String, val title: String, val steps: List<String>, val app: String, val pkg: String, val to: String, val body: String, val done: String, val denied: String) {
+data class Script(val ask: String, val plan: String, val title: String, val steps: List<String>, val app: String, val pkg: String, val to: String, val body: String, val done: String, val denied: String, val handoff: String) {
     companion object {
         val zh = Script("用微信告诉妈妈我今晚晚点回家", "好的，我打开微信，把这条消息发给「妈妈」。", "给妈妈发微信",
-            listOf("打开微信", "找到「妈妈」", "输入消息", "发送"), "微信", "com.tencent.mm", "妈妈", "我今晚晚点回家，不用等我吃饭～", "已经发给妈妈了。", "好，这条消息没有发出去。")
+            listOf("打开微信", "找到「妈妈」", "输入消息", "发送"), "微信", "com.tencent.mm", "妈妈", "我今晚晚点回家，不用等我吃饭～", "已经发给妈妈了。", "好，这条消息没有发出去。", "这一步要你自己来：我没法确定消息有没有发出去，去微信看一眼吧。")
         val en = Script("Tell Mom on WeChat I'll be home late tonight", "Sure. I'll open WeChat and send this to “Mom”.", "Message Mom on WeChat",
-            listOf("Open WeChat", "Find “Mom”", "Type the message", "Send"), "WeChat", "com.tencent.mm", "Mom", "I'll be home late tonight, don't wait for me for dinner~", "Sent to Mom.", "OK, that message was not sent.")
+            listOf("Open WeChat", "Find “Mom”", "Type the message", "Send"), "WeChat", "com.tencent.mm", "Mom", "I'll be home late tonight, don't wait for me for dinner~", "Sent to Mom.", "OK, that message was not sent.", "This one's yours: I can't tell whether it went out, so take a look in WeChat.")
         fun forLanguage(lang: String) = if (lang.startsWith("zh")) zh else en
     }
 }
@@ -63,6 +63,15 @@ class FakeSession(private val sc: Script = Script.zh, private val clock: () -> L
     }
     override fun reset() { mutable.value = AgentUiState(); stage = 0 }
     override fun close() {}
+    override fun dismissHandoff() { if (state.value.waiting == Waiting.Handoff) mutable.update { it.copy(waiting = null, mood = Mood.Ready) } }
+    /** Gallery: the engine hands the task back at the current step. */
+    fun handoff() {
+        val done = (state.value.rows.lastOrNull { it is Row.Task } as? Row.Task)?.steps?.count { it.state == StepState.Done } ?: 0
+        task(done, TaskState.NeedsYou, waitingAt = done); add(Row.Assistant(++seq, sc.handoff))
+        val now = clock()
+        mutable.update { ui -> ui.copy(rows = ui.rows.map { if (it is Row.Task) it.copy(endedAt = now, upcoming = emptyList()) else it }) }
+        mutable.update { it.copy(thinking = false, waiting = Waiting.Handoff, mood = Mood.Waiting) }; stage = 6
+    }
     /** Puts back a conversation picked from the drawer (finished; nothing is running in it). */
     fun restore(saved: List<Row>) { mutable.value = AgentUiState(rows = saved); seq = saved.maxOfOrNull { it.id } ?: 0L; stage = 6 }
 

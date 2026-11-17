@@ -151,4 +151,7 @@
     <string name="notif_done">Done</string>
     <string name="notif_stopped">Stopped</string>
     <string name="notif_failed">Didn’t finish</string>
+    <string name="handoff_title">Your turn</string>
+    <string name="handoff_reason">I’ve stepped back; this next bit is yours</string>
+    <string name="handoff_done">Got it</string>
 </resources>

@@ -40,9 +40,8 @@ data class AgentUiState(
     val started: Boolean get() = rows.isNotEmpty()
     val busy: Boolean
         get() = thinking || waiting != null ||
-            (rows.lastOrNull { it is Row.Task } as? Row.Task)?.state.let {
-                it == TaskState.Running || it == TaskState.NeedsYou || it == TaskState.YourTurn
-            }
+            // NeedsYou without a waiting card is a handoff the owner has dismissed: the engine is done, the field is free.
+            (rows.lastOrNull { it is Row.Task } as? Row.Task)?.state == TaskState.Running
 }
 
 /** One planned task, produced by the planner and executed by M0-C. */

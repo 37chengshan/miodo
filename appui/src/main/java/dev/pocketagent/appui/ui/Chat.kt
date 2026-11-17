@@ -188,8 +188,17 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         }
 
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding().onGloballyPositioned { composerH = it.size.height }) {
-            AnimatedVisibility(ui.waiting != null, enter = fadeIn(tween(200)) + slideInVertically(spring(0.85f, 400f)) { it / 3 }, exit = fadeOut(tween(160))) {
-                (ui.waiting as? Waiting.Approve)?.let { CompositionLocalProvider(LocalCardBackdrop provides backdrop) { ApprovalCard(it, session::deny, session::allow) } }
+            // The card keeps what it showed while it leaves (ui.waiting is already null by then).
+            var shownWaiting by remember { mutableStateOf<Waiting?>(null) }
+            if (ui.waiting != null) shownWaiting = ui.waiting
+            AnimatedVisibility(ui.waiting != null, enter = fadeIn(tween(200)) + slideInVertically(spring(0.85f, 400f)) { it / 3 }, exit = fadeOut(tween(160)) + slideOutVertically(spring(1f, 500f)) { it / 4 }) {
+                CompositionLocalProvider(LocalCardBackdrop provides backdrop) {
+                    when (val w = shownWaiting) {
+                        is Waiting.Approve -> ApprovalCard(w, session::deny, session::allow)
+                        Waiting.Handoff -> HandoffCard(session::dismissHandoff)
+                        null -> {}
+                    }
+                }
             }
             Composer(draft, { draft = it }, busy = ui.busy, backdrop = backdrop,
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },

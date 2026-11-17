@@ -227,6 +227,28 @@ fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit) {
     }
 }
 
+/** The engine stepped back (S6 handoff): one line on why, one button. No live preview to lock — we never mirror the screen. */
+@Composable
+fun HandoffCard(done: () -> Unit) {
+    val t = tint
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        Modifier.padding(horizontal = 16.dp).fillMaxWidth()
+            .glassCard(shape).border(1.dp, t.amberLine, shape).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 30.dp) }
+            Column(Modifier.weight(1f)) {
+                BasicText(stringResource(R.string.handoff_title), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                BasicText(stringResource(R.string.handoff_reason), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
+            }
+            TaskPill(stringResource(R.string.needs_you), t.amberInk, t.amberSoft)
+        }
+        CardButton(stringResource(R.string.handoff_done), t.solid, t.onSolid, Modifier.fillMaxWidth(), done)
+    }
+}
+
 @Composable
 private fun Fact(label: String, value: String) {
     val t = tint

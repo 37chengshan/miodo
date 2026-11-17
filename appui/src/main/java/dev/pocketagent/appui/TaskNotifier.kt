@@ -42,6 +42,7 @@ class TaskNotifier(context: Context) {
     fun update(ui: AgentUiState, foreground: Boolean) {
         val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
         if (task == null) { cancel(); return }
+        if (task.state == TaskState.NeedsYou && ui.waiting == null) { if (shownTask == task.id) { cancel(); shownTask = null }; return }  // handoff read
         val over = task.state == TaskState.Done || task.state == TaskState.Failed || task.state == TaskState.Stopped
         if (over) {
             if (shownTask != task.id) return          // ended before we ever showed it (or already resolved)

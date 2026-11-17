@@ -193,7 +193,8 @@ class EngineSession(
                 val status = payload.optString("status")
                 val reason = payload.optString("reason")
                 val taskState = AgentLogic.terminalState(engineState, status, reason)
-                updateTask(taskState, ended = taskState != TaskState.NeedsYou)
+                // agent-flow is the end of the engine's plan in every state, a handoff included: the clock stops here.
+                updateTask(taskState, ended = true)
                 mutable.update { ui ->
                     ui.copy(
                         mood = when (taskState) {
@@ -240,6 +241,11 @@ class EngineSession(
     override fun deny() {
         if (waiting !is Waiting.Approve) return
         command(mapOf("cmd" to "deny"))
+    }
+
+    override fun dismissHandoff() {
+        if (state.value.waiting != Waiting.Handoff) return
+        mutable.update { it.copy(waiting = null, mood = Mood.Ready) }
     }
 
     override fun stop() {

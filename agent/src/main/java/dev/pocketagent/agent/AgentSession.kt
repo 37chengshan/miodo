@@ -18,6 +18,8 @@ interface AgentSession {
     fun stop()
     fun allow()
     fun deny()
+    /** The owner read the handoff card: drop the card, keep the task marked as needing them (the engine already ended). */
+    fun dismissHandoff()
     fun reset()
     fun close()
 }

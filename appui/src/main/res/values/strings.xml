@@ -151,4 +151,7 @@
     <string name="notif_done">办好了</string>
     <string name="notif_stopped">已停止</string>
     <string name="notif_failed">没办成</string>
+    <string name="handoff_title">轮到你了</string>
+    <string name="handoff_reason">我已经停手，接下来这一步要你自己来</string>
+    <string name="handoff_done">知道了</string>
 </resources>
