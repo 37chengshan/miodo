@@ -28,3 +28,5 @@
 - 07:21 T5-fix6b 收到（harness 字段 bug，非产品竞态），主控 5554 复跑 R5 8/8；提交 da61a74；派 Codex 定向复核 R1–R6（ctx_12b7424e7c5f）。
 - 07:35 loop tick：收件箱空、Codex r6 未回；勾掉 T10-a/b/c、T5-fix6；做 T10-h 2 倍字号 EN/中文压测，通过。剩 T10-g（真机，需 tt 在场）、配色 A/B（等 tt）、可选麦克风。
 - 07:45 Codex r6 回：①–④ PASS，⑤⑥ 小收口未闭合；派 T5-fix6c 给 worker A（task_273f502c8d04）。
+- 08:30 T10-i：按 tt 真机反馈缩尺寸、AI 首句问称呼、加图标、release 包 → /Users/cc/Downloads/Miodo-t10-a4de58f-release.apk
+- 09:45 T5-fix6c 复核通过并提交 4c31fa4，派 Codex r6b 只看 ⑤⑥。worker A 旧 dispatch（T5-fix4）停在 idle，故意保留。
