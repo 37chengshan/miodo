@@ -10,22 +10,29 @@ import javax.crypto.spec.GCMParameterSpec
 open class MemoryKeyValueStore(initial: Map<String, String> = emptyMap()) : KeyValueStore {
     val values: MutableMap<String, String> = LinkedHashMap(initial)
 
-    /** Simulates a refused commit (disk full, prefs read-only). */
+    /** Simulates a refused commit (disk full, prefs read-only): memory is left unchanged. */
     @Volatile
     var refuseWrites = false
+
+    /**
+     * Simulates `SharedPreferences.commit() == false` as it really behaves: the in-memory map has
+     * already been updated, the disk write failed.
+     */
+    @Volatile
+    var failAfterApplying = false
 
     override fun get(key: String): String? = values[key]
 
     override fun put(key: String, value: String): Boolean {
         if (refuseWrites) return false
         values[key] = value
-        return true
+        return !failAfterApplying
     }
 
     override fun putAll(values: Map<String, String>): Boolean {
         if (refuseWrites) return false
         this.values.putAll(values)
-        return true
+        return !failAfterApplying
     }
 
     override fun remove(key: String): Boolean {
@@ -119,4 +126,17 @@ class LosingStore : MemoryKeyValueStore() {
     }
 
     override fun remove(key: String): Boolean = values.remove(key) != null
+}
+
+/**
+ * The OCR-F3 case: a transient failure typed as `UnrecoverableKeyException`, wrapping the JCA
+ * `KeyStoreException` (instantiable on the JVM; the Android one is not, see SecretStoreTest).
+ */
+class AndroidBackendCrypto(private val real: SecretCrypto = AesGcmCrypto()) : SecretCrypto {
+    override fun encrypt(plain: ByteArray): CipherBlob = real.encrypt(plain)
+
+    override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray =
+        throw java.security.UnrecoverableKeyException("keystore operation failed").apply {
+            initCause(java.security.KeyStoreException("backend busy"))
+        }
 }

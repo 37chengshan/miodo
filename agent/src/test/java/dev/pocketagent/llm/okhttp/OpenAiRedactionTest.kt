@@ -81,4 +81,16 @@ class OpenAiRedactionTest {
         assertFalse(error.toString().contains("sk-test-openai-secret"))
         assertEquals(0, server.requestCount)
     }
+
+    /** OCR-F3: the shipped OpenAI client has the same `\u` escape bypass and must drop the body. */
+    @Test
+    fun aUnicodeEscapedEchoDropsTheWholeBody() {
+        val escaped = "[\"\\u0073k" + key.removePrefix("sk") + "\"]"
+        server.enqueue(MockResponse().setResponseCode(200).setBody(escaped))
+
+        val error = assertThrows(LlmError.Malformed::class.java) { client().start(request()).await() }
+
+        assertFalse(error.message.orEmpty().contains(key.removePrefix("sk").take(8)))
+        assertTrue("the body is dropped, not quoted", error.message.orEmpty().contains("<provider body omitted>"))
+    }
 }

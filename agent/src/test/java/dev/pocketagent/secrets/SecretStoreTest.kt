@@ -251,4 +251,56 @@ class SecretStoreTest {
         assertEquals("the previous ciphertext is put back", saved, losing.values.getValue("secret." + SecretStore.LLM))
         assertEquals("sk-test-must-survive", storeOnLosing.get(SecretStore.LLM))
     }
+
+    /**
+     * OCR-F3 #4: an UnrecoverableKeyException wrapping the *Android* backend exception
+     * (`android.security.KeyStoreException`) is a transient failure, not corruption: the ciphertext
+     * must survive a read that could not decrypt it.
+     */
+    @Test
+    fun anAndroidBackendFailureWrappedInUnrecoverableKeepsTheCiphertext() {
+        store.put(SecretStore.LLM, "sk-test-backend")
+        val broken = SecretStore(prefs, AndroidBackendCrypto())
+
+        assertNull(broken.get(SecretStore.LLM))
+        assertEquals(SecretState.Unreadable, broken.state(SecretStore.LLM))
+        assertEquals("the backend failed, the record did not", "sk-test-backend", store.get(SecretStore.LLM))
+    }
+
+    @Test
+    fun snapshotAndRestoreRoundTripTheExactCiphertext() {
+        store.put(SecretStore.LLM, "sk-test-snapshot")
+        val raw = prefs.values.getValue("secret." + SecretStore.LLM)
+        val snapshot = store.snapshot(SecretStore.LLM)
+        store.put(SecretStore.LLM, "sk-test-replaced")
+        assertNotEquals(raw, prefs.values.getValue("secret." + SecretStore.LLM))
+
+        store.restore(SecretStore.LLM, snapshot)
+
+        assertEquals(raw, prefs.values.getValue("secret." + SecretStore.LLM))
+        assertEquals("sk-test-snapshot", store.get(SecretStore.LLM))
+    }
+
+    @Test
+    fun anAbsentSnapshotRemovesTheEntryOnRestore() {
+        val snapshot = store.snapshot(SecretStore.LLM)
+        assertEquals(SecretSnapshot.Absent, snapshot)
+        store.put(SecretStore.LLM, "sk-test-wrote")
+        store.restore(SecretStore.LLM, snapshot)
+        assertNull(store.get(SecretStore.LLM))
+        assertTrue(prefs.values.isEmpty())
+    }
+
+    /**
+     * OCR-F3 #4: the two classes named KeyStoreException are both "the backend failed right now".
+     * The Android one is matched by name (it only exists on device), so its spelling is asserted
+     * directly rather than by loading the class.
+     */
+    @Test
+    fun bothKeystoreExceptionClassesCountAsBackendFailures() {
+        assertTrue(SecretStore.isKeystoreBackendFailureName("java.security.KeyStoreException"))
+        assertTrue(SecretStore.isKeystoreBackendFailureName("android.security.KeyStoreException"))
+        assertFalse(SecretStore.isKeystoreBackendFailureName("java.security.UnrecoverableKeyException"))
+        assertFalse(SecretStore.isKeystoreBackendFailureName("javax.crypto.AEADBadTagException"))
+    }
 }

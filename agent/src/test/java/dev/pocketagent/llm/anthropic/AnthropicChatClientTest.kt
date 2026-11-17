@@ -350,4 +350,16 @@ class AnthropicChatClientTest {
         val error = assertThrows(LlmError.Http::class.java) { turn() }
         assertFalse(error.body.contains(key.substring(0, 6)))
     }
+
+    /** OCR-F3: a 200 body spelling the key with \u escapes must not survive in the Malformed text. */
+    @Test
+    fun aUnicodeEscapedKeyInA200BodyIsOmitted() {
+        // The key spelled as `s` + the rest: JSON's own spelling of the same characters.
+        val escaped = "[\"\\u0073k" + key.removePrefix("sk") + "\"]"
+        server.enqueue(ok(escaped))
+        val error = assertThrows(LlmError.Malformed::class.java) { turn() }
+        val message = error.message.orEmpty()
+        assertFalse(message.contains(key.removePrefix("sk").take(8)))
+        assertTrue("the body is dropped, not quoted", message.contains("<provider body omitted>"))
+    }
 }

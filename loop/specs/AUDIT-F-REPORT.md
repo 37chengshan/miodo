@@ -393,3 +393,59 @@ probe.testConnection(provider, rawUrl, model, key)      // TestResult
 
 - `KeyValueStore` 用 `commit()`（同步磁盘 I/O）：设置页保存由 F-UI 挪到 IO；迁移一次性，暂留。
 - `Settings.kt` 的保存回调由 F-UI 重写（本次未动 UI 层）。
+
+---
+
+## 14. F-fix5（OCR-F3 5 条，最后一轮）
+
+验收（`--rerun-tasks`）：`:agent:testDebugUnitTest :appui:testDebugUnitTest :m0c-core:test :appui:assembleDebug` → **BUILD SUCCESSFUL**；**agent 241 全绿**（+17）、appui 4、m0c-core 99；OpenAI oracle **60/60**（两份 `OkHttpChatClient.kt` 仍逐字节相同）。
+
+### 14.1 `\uXXXX` 转义绕过脱敏（第 1 条）
+
+| 改动 | 位置 |
+|---|---|
+| 文本替换后**再按 JSON 语义解码** `\uXXXX` 重新检查：解码后仍含 key 或 ≥8 字符 key 前缀 → 整段换成固定文案 `<provider body omitted>`（放弃诊断，而不是放弃安全） | `agent/src/main/java/dev/pocketagent/llm/http/WireProtocol.kt:30-84`（`OMITTED_BODY` `:38`、判定 `:56`、`containsAfterDecoding` `:60`、`decodeUnicodeEscapes` `:69`） |
+| 出口仍是同一个 `redact`：两份 OpenAI client 各自实现同步改（同样的解码+omit） | `agent/.../okhttp/OkHttpChatClient.kt:933-975`，镜像 `m0/llm/jvm/okhttp/...`（`diff` 为空） |
+| 2xx 的 `Malformed` 不携带原始 body：各协议 `abbreviate(redact(payload))`，脱敏判定为不安全时整段成 omit 文案 | `AnthropicChatClient.kt:91`、`GeminiChatClient.kt:89`、`okhttp/OkHttpChatClient.kt:415,533` |
+
+测试（按 OCR 的复现步骤）：`RedactionTest.aUnicodeEscapedEchoIsOmittedEntirely`（`["\u0073k-test-123456789"]` → `OMITTED_BODY`）、`aMixedLiteralAndEscapedEchoIsOmitted`（字面+转义混用）、`anEscapeFreeDiagnosticIsKept`、`anUnrelatedEscapeDoesNotTriggerOmission`（不误伤）、`AnthropicChatClientTest.aUnicodeEscapedKeyInA200BodyIsOmitted`（200 数组 body → Malformed 里没有 key、含 omit 文案）、`ModelProbeTest.aUnicodeEscapedKeyInAModelListErrorIsOmitted`（400 body → `LlmError.Http.body == <provider body omitted>`）、`OpenAiRedactionTest.aUnicodeEscapedEchoDropsTheWholeBody`。
+
+### 14.2 保存事务：快照密文 + Unreadable 拒绝（第 2 条）
+
+| 改动 | 位置 |
+|---|---|
+| `SecretStore.snapshot/restore` + `SecretSnapshot`（Absent / Unreadable / Stored(raw)）：快照的是**原始密文**，回滚时按字节写回，不做解密/再加密 | `agent/src/main/java/dev/pocketagent/secrets/SecretStore.kt:32-45,116-140` |
+| `snapshot` 在解密失败时返回 `Unreadable`（条目存在但此刻读不出） | `:116-133` |
+| `ModelSaver`：保存前取快照；快照为 `Unreadable` 时直接 `Rejected(KeyNotSaved)`（不盲替换）；写入失败与配置写入失败两条路径都用 `restore(快照)` | `agent/src/main/java/dev/pocketagent/model/ModelSaver.kt:66-92` |
+
+测试：`ModelSaverTest.aFailedConfigSaveKeepsTheCiphertextOfAnUnreadableKey`（OCR 序列：A 暂不可解 → 存 B → 配置写失败 → 密文逐字节不变）、`anUnreadableStoredKeyIsNeverReplacedBlindly`（暂不可读时拒绝保存）、`aFailedConfigWriteRestoresTheCiphertextWhenTheStoresAreSeparate`（两个 store，真实布局）、`SecretStoreTest.snapshotAndRestoreRoundTripTheExactCiphertext`、`anAbsentSnapshotRemovesTheEntryOnRestore`。
+
+### 14.3 `commit()` 失败但内存已改（第 3+5 条）
+
+| 改动 | 位置 |
+|---|---|
+| `ModelConfigStore.save` 先 `snapshot()` 三项，`putAll` 失败后 `restore(previous)`；`restore` 不看写入返回值，而是**读回三项**判断是否真的恢复 | `agent/src/main/java/dev/pocketagent/model/ModelConfigStore.kt:38-64,110-125` |
+| 恢复也失败 → `poisoned = true`，`read()` 返回 `invalid = true`，`ModelPair.state` → `NeedsRepair`，规划器拒绝发送（fail closed） | `:67-73`、`:71`；`ModelPair.kt:41-50`；`LlmPlanner.kt:35-39` |
+| 测试替身 `MemoryKeyValueStore.failAfterApplying`：**先写内存再返回 false**（真实 `commit(false)` 语义） | `agent/src/test/java/dev/pocketagent/secrets/TestSecrets.kt:14-37` |
+
+测试：`ModelConfigStoreTest.aCommitThatPublishedItsValuesIsRolledBack`（三项回到原值、read() 仍是旧地址）、`aRollbackThatAlsoFailsMarksThePairUnusable`（回滚拒绝且内存留着新地址 → `invalid`）、`ModelSaverTest.aCommitThatChangedMemoryIsRolledBack`（旧 key 不会配到新地址）。
+
+### 14.4 Android `KeyStoreException`（第 4 条）
+
+| 改动 | 位置 |
+|---|---|
+| 同时识别 `java.security.KeyStoreException` 与 `android.security.KeyStoreException`（**按类名**判断，Android 类只在 API 33+ 设备上存在，JVM 侧不可加载）；链上出现任一个即视为「后端此刻失败」→ 保留密文，即使外层是 `UnrecoverableKeyException` | `agent/src/main/java/dev/pocketagent/secrets/SecretStore.kt:170-240`（`isKeystoreBackendFailure` `:194`、按名判定 `:235`） |
+
+测试：`SecretStoreTest.anAndroidBackendFailureWrappedInUnrecoverableKeepsTheCiphertext`（`UnrecoverableKeyException -> KeyStoreException` 链，读失败后密文仍在、`state()` 为 Unreadable）、`bothKeystoreExceptionClassesCountAsBackendFailures`（同时覆盖 `android.security.KeyStoreException` 这个拼写）。测试替身 `AndroidBackendCrypto`（`TestSecrets.kt:134-143`）构造 OCR 描述的异常链。
+
+### 14.5 变异（5 个，全部变红后已还原）
+
+| # | 变异 | 结果 |
+|---|---|---|
+| 1 | `redactSecret` 不做转义解码（直接返回） | 4 failed：`RedactionTest` 两条、`Anthropic…aUnicodeEscapedKeyInA200BodyIsOmitted`、`ModelProbe…aUnicodeEscapedKeyInAModelListErrorIsOmitted` |
+| 2 | 只认 `java.security.KeyStoreException` | 2 failed：`anAndroidBackendFailureWrappedInUnrecoverableKeepsTheCiphertext`、`bothKeystoreExceptionClassesCountAsBackendFailures` |
+| 3 | 配置写失败不回滚 | 2 failed：`aCommitThatPublishedItsValuesIsRolledBack`、`aRollbackThatAlsoFailsMarksThePairUnusable` |
+| 4 | Unreadable 时仍替换 | 1 failed：`anUnreadableStoredKeyIsNeverReplacedBlindly` |
+| 5 | 配置失败时不回滚密文 | 1 failed：`aFailedConfigWriteRestoresTheCiphertextWhenTheStoresAreSeparate` |
+
+`grep -rn MUTATION agent/src/main` 为空；还原后 241 + 4 + 99 + 60 全绿。

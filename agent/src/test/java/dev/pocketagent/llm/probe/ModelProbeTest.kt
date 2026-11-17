@@ -432,4 +432,16 @@ class ModelProbeTest {
         )
         assertTrue(probe().testConnection("custom", base(), "m", key) is TestResult.Ok)
     }
+
+    /** OCR-F3: the same escape trick in a model-list error body. */
+    @Test
+    fun aUnicodeEscapedKeyInAModelListErrorIsOmitted() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(400)
+                .setBody("""{"error":"\u0073k-test-123456789 is not valid"}"""),
+        )
+        val error = probe().listModels("custom", base(), "sk-test-123456789").exceptionOrNull() as dev.pocketagent.llm.LlmError.Http
+        assertEquals("<provider body omitted>", error.body)
+        assertFalse(error.body.contains("123456789"))
+    }
 }

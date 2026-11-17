@@ -101,4 +101,48 @@ class ModelConfigStoreTest {
         assertFalse(store.hasSaved())
         assertEquals("deepseek", store.read().provider)
     }
+
+    /**
+     * OCR-F3 #3/#5: `commit()` returns false *after* publishing the values to memory, so a naive
+     * save leaves the new address behind while the caller believes nothing changed.
+     */
+    @Test
+    fun aCommitThatPublishedItsValuesIsRolledBack() {
+        store.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        val before = prefs.values.toMap()
+
+        prefs.failAfterApplying = true
+        assertNull(store.save("openai", "https://api.openai.com", "gpt-4o-mini"))
+        prefs.failAfterApplying = false
+
+        assertEquals("the previous settings must be restored", before, prefs.values)
+        assertEquals("https://api.deepseek.com/v1", store.read().baseUrl)
+        assertEquals("deepseek-chat", store.read().model)
+    }
+
+    @Test
+    fun aRollbackThatAlsoFailsMarksThePairUnusable() {
+        // Seed a valid pair directly, then: the first transaction publishes its values and reports
+        // failure, and the rollback refuses without applying anything — memory keeps the new address,
+        // so no consistent pair exists any more.
+        val stubborn = object : dev.pocketagent.secrets.MemoryKeyValueStore() {
+            var calls = 0
+            override fun putAll(values: Map<String, String>): Boolean {
+                calls++
+                if (calls == 1) {
+                    this.values.putAll(values)
+                    return false
+                }
+                return false
+            }
+        }
+        stubborn.values["provider"] = "deepseek"
+        stubborn.values["base_url"] = "https://api.deepseek.com/v1"
+        stubborn.values["model"] = "deepseek-chat"
+        val stubbornStore = ModelConfigStore(stubborn)
+
+        assertNull(stubbornStore.save("openai", "https://api.openai.com", "gpt-4o-mini"))
+
+        assertTrue("a half-written pair must not be trusted", stubbornStore.read().invalid)
+    }
 }

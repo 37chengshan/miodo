@@ -70,4 +70,38 @@ class RedactionTest {
         val redacted = redactSecret(text, key)
         assertEquals("full *** then tail ***", redacted)
     }
+
+    /**
+     * OCR-F3 repro: the same key spelled with `\uXXXX` escapes (mixed with literal characters)
+     * decodes to the key, so no textual replacement can be proven complete. The diagnostic is then
+     * dropped entirely rather than shipped.
+     */
+    @Test
+    fun aUnicodeEscapedEchoIsOmittedEntirely() {
+        val key = "sk-test-123456789"
+        val escaped = """["\u0073k-test-123456789"]"""
+        val redacted = redactSecret(escaped, key)
+        assertEquals("the whole diagnostic is dropped", OMITTED_BODY, redacted)
+        assertFalse(redacted.contains("123456789"))
+    }
+
+    @Test
+    fun aMixedLiteralAndEscapedEchoIsOmitted() {
+        val key = "sk-test-123456789"
+        val mixed = """failed for \u0073k-test-\u0031\u0032\u0033456789 (x-api-key)"""
+        assertEquals(OMITTED_BODY, redactSecret(mixed, key))
+    }
+
+    @Test
+    fun anEscapeFreeDiagnosticIsKept() {
+        // Nothing to hide: the omission must not fire on ordinary text.
+        val text = "invalid model 'gpt-4o-mini' for this base URL"
+        assertEquals(text, redactSecret(text, "sk-test-123456789"))
+    }
+
+    @Test
+    fun anUnrelatedEscapeDoesNotTriggerOmission() {
+        val text = """the word \u4e2d is Chinese"""
+        assertEquals(text, redactSecret(text, "sk-test-123456789"))
+    }
 }

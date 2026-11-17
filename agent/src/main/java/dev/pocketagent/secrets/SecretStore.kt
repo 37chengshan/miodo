@@ -1,7 +1,6 @@
 package dev.pocketagent.secrets
 
 import android.security.keystore.KeyPermanentlyInvalidatedException
-import java.security.KeyStoreException
 import java.security.UnrecoverableKeyException
 import java.util.Base64
 import javax.crypto.AEADBadTagException
@@ -22,6 +21,23 @@ sealed interface SecretState {
         override fun toString(): String = "Readable(***)"
         override fun equals(other: Any?): Boolean = other is Readable && other.value == value
         override fun hashCode(): Int = value.hashCode()
+    }
+}
+
+/**
+ * The raw state of a stored entry, for a transaction that must be able to put it back byte for byte.
+ * The plaintext is irrelevant here (it may not even be readable); [Unreadable] is a real state, not
+ * an error: "there is an entry, do not replace it blindly".
+ */
+sealed interface SecretSnapshot {
+    data object Absent : SecretSnapshot
+
+    /** Stored, but cannot be decrypted right now: a replacement must be refused, not committed. */
+    data object Unreadable : SecretSnapshot
+
+    /** The exact stored text (`v1.<iv>.<ciphertext>`), restorable without touching the keystore. */
+    class Stored internal constructor(internal val raw: String) : SecretSnapshot {
+        override fun toString(): String = "Stored(***)"
     }
 }
 
@@ -98,6 +114,33 @@ class SecretStore(
         synchronized(LOCK) { store.remove(key(id)) }
     }
 
+    /**
+     * The entry as it is stored right now. [SecretSnapshot.Unreadable] means "there is an entry this
+     * process cannot read at the moment" — replacing it blindly would destroy a key that may come
+     * back, so a transaction must refuse instead.
+     */
+    fun snapshot(id: String): SecretSnapshot = synchronized(LOCK) {
+        val raw = store.get(key(id)) ?: return SecretSnapshot.Absent
+        val blob = decode(raw) ?: return SecretSnapshot.Unreadable
+        try {
+            crypto.decrypt(blob.iv, blob.ciphertext)
+        } catch (e: Exception) {
+            return SecretSnapshot.Unreadable
+        }
+        SecretSnapshot.Stored(raw)
+    }
+
+    /** Puts a snapshot back exactly as it was. Only a snapshot of this same store may be used. */
+    fun restore(id: String, snapshot: SecretSnapshot?) {
+        synchronized(LOCK) {
+            when (snapshot) {
+                is SecretSnapshot.Stored -> store.put(key(id), snapshot.raw)
+                SecretSnapshot.Absent -> store.remove(key(id))
+                SecretSnapshot.Unreadable, null -> Unit
+            }
+        }
+    }
+
     private class Read(val raw: String?, val plain: String?, val failure: Throwable?)
 
     private fun read(id: String): Read {
@@ -122,8 +165,13 @@ class SecretStore(
     }
 
     /**
-     * Positively identified permanent failures only. A `KeyStoreException` anywhere in the chain
-     * means the keystore itself failed (aborted/expired operation), so the ciphertext is kept.
+     * Positively identified permanent failures only.
+     *
+     * Two distinct classes share the name `KeyStoreException`: `java.security.KeyStoreException` (the
+     * JCA one) and `android.security.KeyStoreException` (the keystore backend's own). Either one in
+     * the chain — including a `KeyStoreException` wrapped by `UnrecoverableKeyException` — means the
+     * backend failed right now (aborted/expired operation), not that the record is dead, so the
+     * ciphertext is kept. Both are matched by name because the Android one only exists on device.
      */
     private fun corrupt(error: Throwable): Boolean {
         if (error === MalformedEntry) return true
@@ -131,8 +179,8 @@ class SecretStore(
         var depth = 0
         var permanent = false
         while (cause != null && depth++ < 8) {
+            if (isKeystoreBackendFailure(cause) || isKeystoreBackendFailureName(cause.javaClass.name)) return false
             when (cause) {
-                is KeyStoreException -> return false
                 is AEADBadTagException,        // wrong key / tampered bytes: the record is dead
                 is KeyPermanentlyInvalidatedException,
                 is UnrecoverableKeyException -> permanent = true
@@ -141,6 +189,16 @@ class SecretStore(
             cause = cause.cause
         }
         return permanent
+    }
+
+    private fun isKeystoreBackendFailure(error: Throwable): Boolean {
+        var type: Class<*>? = error.javaClass
+        var depth = 0
+        while (type != null && depth++ < 8) {
+            if (isKeystoreBackendFailureName(type.name)) return true
+            type = type.superclass
+        }
+        return false
     }
 
     private fun key(id: String) = PREFIX + id
@@ -168,6 +226,14 @@ class SecretStore(
         const val ASR = "asr"
 
         const val PREFS = "pocket_agent_secrets"
+
+        /**
+         * The two classes that share the name `KeyStoreException`: the JCA one and the Android
+         * backend's own (`android.security.KeyStoreException`, API 33+). Matched by name because the
+         * Android class is not loadable off-device.
+         */
+        internal fun isKeystoreBackendFailureName(name: String): Boolean =
+            name == "java.security.KeyStoreException" || name == "android.security.KeyStoreException"
 
         /** Not a JVM/platform type: marks "the stored text is not our format". */
         private val MalformedEntry = IllegalArgumentException("malformed secret entry")

@@ -246,4 +246,95 @@ class ModelSaverTest {
             return real.decrypt(iv, ciphertext)
         }
     }
+
+    /**
+     * OCR-F3 repro: key A is saved but *temporarily unreadable*; the user saves key B and the config
+     * write fails. The old code removed the entry, losing A forever. The ciphertext of A must survive.
+     */
+    @Test
+    fun aFailedConfigSaveKeepsTheCiphertextOfAnUnreadableKey() {
+        val flaky = FlakyOnceCrypto()
+        secrets.put(SecretStore.LLM, "sk-test-key-A")
+        val flakyStore = SecretStore(secretPrefs, flaky)
+        val saverOnFlaky = ModelSaver(config, flakyStore)
+        val ciphertextOfA = secretPrefs.values.getValue("secret." + SecretStore.LLM)
+
+        configPrefs.failAfterApplying = true
+        val result = saverOnFlaky.save("deepseek", "https://api.deepseek.com", "deepseek-chat", "sk-test-key-B")
+        configPrefs.failAfterApplying = false
+
+        assertTrue(result is ModelSaveResult.Rejected)
+        assertEquals(
+            "key A must be byte-for-byte what it was",
+            ciphertextOfA,
+            secretPrefs.values.getValue("secret." + SecretStore.LLM),
+        )
+        assertEquals("sk-test-key-A", secrets.get(SecretStore.LLM))
+    }
+
+    @Test
+    fun anUnreadableStoredKeyIsNeverReplacedBlindly() {
+        val flaky = FlakyOnceCrypto()
+        secrets.put(SecretStore.LLM, "sk-test-original")
+        val ciphertext = secretPrefs.values.getValue("secret." + SecretStore.LLM)
+        val saverOnFlaky = ModelSaver(config, SecretStore(secretPrefs, flaky))
+
+        val result = saverOnFlaky.save("deepseek", "https://api.deepseek.com", "deepseek-chat", "sk-test-replacement")
+
+        assertEquals(ModelSaveResult.Rejected(SaveProblem.KeyNotSaved), result)
+        assertEquals("the unreadable entry is left alone", ciphertext, secretPrefs.values.getValue("secret." + SecretStore.LLM))
+        assertEquals("sk-test-original", secrets.get(SecretStore.LLM))
+    }
+
+    /** A refused commit that already changed memory must not leave the old key on the new address. */
+    @Test
+    fun aCommitThatChangedMemoryIsRolledBack() {
+        secrets.put(SecretStore.LLM, "sk-test-key-A")
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+
+        configPrefs.failAfterApplying = true
+        val result = saver.save("openai", "https://api.openai.com", "gpt-4o-mini", "sk-test-key-B")
+        configPrefs.failAfterApplying = false
+
+        assertTrue(result is ModelSaveResult.Rejected)
+        assertEquals("sk-test-key-A", secrets.get(SecretStore.LLM))
+        assertEquals("https://api.deepseek.com/v1", config.read().baseUrl)
+        assertEquals("deepseek-chat", config.read().model)
+        assertFalse(config.read().invalid)
+    }
+
+    /**
+     * Separate stores (the real app has two prefs files): the key write succeeds, the configuration
+     * write fails after publishing its values. The key must go back to the ciphertext it had.
+     */
+    @Test
+    fun aFailedConfigWriteRestoresTheCiphertextWhenTheStoresAreSeparate() {
+        val secretsPrefs = MemoryKeyValueStore()
+        val secretsStore = SecretStore(secretsPrefs, AesGcmCrypto())
+        val configPrefs = ModelConfigStorePrefs()
+        val configOnly = ModelConfigStore(configPrefs)
+        val saver = ModelSaver(configOnly, secretsStore)
+        secretsStore.put(SecretStore.LLM, "sk-test-key-A")
+        configOnly.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        val ciphertextOfA = secretsPrefs.values.getValue("secret." + SecretStore.LLM)
+
+        configPrefs.failConfig = true
+        val result = saver.save("openai", "https://api.openai.com", "gpt-4o-mini", "sk-test-key-B")
+        configPrefs.failConfig = false
+
+        assertTrue(result is ModelSaveResult.Rejected)
+        assertEquals(ciphertextOfA, secretsPrefs.values.getValue("secret." + SecretStore.LLM))
+        assertEquals("sk-test-key-A", secretsStore.get(SecretStore.LLM))
+    }
+
+    private class ModelConfigStorePrefs : MemoryKeyValueStore() {
+        @Volatile
+        var failConfig = false
+
+        override fun putAll(values: Map<String, String>): Boolean {
+            if (!failConfig) return super.putAll(values)
+            this.values.putAll(values)
+            return false
+        }
+    }
 }

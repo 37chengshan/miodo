@@ -1,5 +1,6 @@
 package dev.pocketagent.model
 
+import dev.pocketagent.secrets.SecretSnapshot
 import dev.pocketagent.secrets.SecretState
 import dev.pocketagent.secrets.SecretStore
 import dev.pocketagent.secrets.SecretStoreException
@@ -64,29 +65,30 @@ class ModelSaver(
             return ModelSaveResult.Rejected(SaveProblem.NewAddressNeedsKey)
         }
 
-        // Only a save that actually writes a key can need a rollback.
-        val previousKey = if (keyToStore != null) secrets.get(SecretStore.LLM) else null
-        var keyWritten = false
+        // Only a save that actually writes a key can need a rollback, and the rollback restores the
+        // *ciphertext*: the plaintext is not always readable (an entry can be temporarily unreadable)
+        // and a decrypt/encrypt round trip is not the same bytes.
+        val snapshot = if (keyToStore != null) secrets.snapshot(SecretStore.LLM) else null
+        if (snapshot is SecretSnapshot.Unreadable) {
+            // Replacing it now would destroy a key that may simply be unreadable this minute.
+            return ModelSaveResult.Rejected(SaveProblem.KeyNotSaved)
+        }
         if (keyToStore != null) {
             try {
                 secrets.put(SecretStore.LLM, keyToStore)
-                keyWritten = true
             } catch (e: SecretStoreException) {
-                // The store restores its previous ciphertext on a refused write; restore the plaintext
-                // too if it had been readable, so the saved pair is exactly what it was.
-                if (previousKey != null) runCatching { secrets.put(SecretStore.LLM, previousKey) }
+                // The store already put its own previous ciphertext back; do it once more from the
+                // snapshot so a store that lost it (unexpected failure) cannot lose the key either.
+                runCatching { secrets.restore(SecretStore.LLM, snapshot) }
                 return ModelSaveResult.Rejected(SaveProblem.KeyNotSaved)
             }
         }
 
         val saved = config.save(target.id, normalized, model)
         if (saved == null) {
-            if (keyWritten) {
-                runCatching {
-                    if (previousKey == null) secrets.remove(SecretStore.LLM)
-                    else secrets.put(SecretStore.LLM, previousKey)
-                }
-            }
+            // The configuration write failed; its own store restored (or failed to restore) the
+            // previous values. Put the key snapshot back so the pair is never "new address, old key".
+            if (keyToStore != null) runCatching { secrets.restore(SecretStore.LLM, snapshot) }
             return ModelSaveResult.Rejected(SaveProblem.ConfigNotSaved)
         }
         return ModelSaveResult.Saved

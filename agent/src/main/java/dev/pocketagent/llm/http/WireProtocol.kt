@@ -32,6 +32,12 @@ private const val MIN_PARTIAL_SECRET = 6
 private const val MIN_ANYWHERE_SECRET = 8
 
 /**
+ * What a provider body is replaced with when redaction cannot be proven complete. Losing the
+ * diagnostic is always better than shipping a decodable copy of the key.
+ */
+const val OMITTED_BODY = "<provider body omitted>"
+
+/**
  * Removes [secret] from [text] wherever it appears — plain, JSON-escaped (`\\`, `\/`, `\uXXXX`),
  * or as a prefix left behind when a byte cap or a display limit cut it in half. Callers redact the
  * *complete* diagnostic first and only then shorten it for display; truncating first leaves a
@@ -43,7 +49,40 @@ fun redactSecret(text: String, secret: String?): String {
     for (variant in secretVariants(secret)) {
         if (out.contains(variant)) out = out.replace(variant, REDACTED)
     }
-    return redactTruncatedTail(redactPartialAnywhere(out, secret), secret)
+    out = redactTruncatedTail(redactPartialAnywhere(out, secret), secret)
+    // A JSON document can spell the same character as a `\uXXXX` escape, mixed freely with literal
+    // ones. Replacing escapes cannot be exhaustive, so the check is: decode the escapes, and if the
+    // decoded text still holds the key (or a fragment of it), the whole diagnostic is dropped.
+    return if (containsAfterDecoding(out, secret)) OMITTED_BODY else out
+}
+
+/** True when [text], with every `\uXXXX` escape decoded, still holds the key or a long fragment. */
+private fun containsAfterDecoding(text: String, secret: String): Boolean {
+    val decoded = decodeUnicodeEscapes(text)
+    if (decoded.contains(secret)) return true
+    for (length in (secret.length - 1) downTo MIN_ANYWHERE_SECRET) {
+        if (decoded.contains(secret.substring(0, length))) return true
+    }
+    return false
+}
+
+private fun decodeUnicodeEscapes(text: String): String {
+    if (!text.contains("\\u")) return text
+    val out = StringBuilder(text.length)
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        if (c == '\\' && i + 5 < text.length && text[i + 1] == 'u' &&
+            text.substring(i + 2, i + 6).all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+        ) {
+            out.append(text.substring(i + 2, i + 6).toInt(16).toChar())
+            i += 6
+        } else {
+            out.append(c)
+            i++
+        }
+    }
+    return out.toString()
 }
 
 /** The forms a key can take in a JSON document. Longest first, so `\\` is tried before `\`. */

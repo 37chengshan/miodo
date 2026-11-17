@@ -1021,6 +1021,9 @@ private const val MIN_PARTIAL_SECRET = 6
 /** A fragment this long found anywhere is a truncated echo of the key, not chance. */
 private const val MIN_ANYWHERE_SECRET = 8
 
+/** What a body is replaced with when redaction cannot be proven complete. */
+private const val OMITTED_BODY = "<provider body omitted>"
+
 /**
  * Removes [secret] from [text] wherever it appears — plain, JSON-escaped (`\\`, `\/`, `\uXXXX`),
  * or as a prefix left behind by a byte or display cap. Diagnostics are redacted in full *before*
@@ -1040,7 +1043,37 @@ private fun redactSecretValue(text: String, secret: String): String {
         val prefix = secret.substring(0, length)
         if (out.contains(prefix)) out = out.replace(prefix, REDACTED_SECRET)
     }
-    return out
+    // Escapes cannot be enumerated: decode every `\uXXXX` and drop the diagnostic if the key (or a
+    // long fragment of it) is still there once JSON decoding is applied.
+    return if (containsAfterDecoding(out, secret)) OMITTED_BODY else out
+}
+
+private fun containsAfterDecoding(text: String, secret: String): Boolean {
+    val decoded = decodeUnicodeEscapes(text)
+    if (decoded.contains(secret)) return true
+    for (length in (secret.length - 1) downTo MIN_ANYWHERE_SECRET) {
+        if (decoded.contains(secret.substring(0, length))) return true
+    }
+    return false
+}
+
+private fun decodeUnicodeEscapes(text: String): String {
+    if (!text.contains("\\u")) return text
+    val out = StringBuilder(text.length)
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        if (c == '\\' && i + 5 < text.length && text[i + 1] == 'u' &&
+            text.substring(i + 2, i + 6).all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+        ) {
+            out.append(text.substring(i + 2, i + 6).toInt(16).toChar())
+            i += 6
+        } else {
+            out.append(c)
+            i++
+        }
+    }
+    return out.toString()
 }
 
 private fun secretVariants(secret: String): List<String> =

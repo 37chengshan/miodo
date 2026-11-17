@@ -34,7 +34,41 @@ data class ModelSettings(
  */
 class ModelConfigStore(private val store: KeyValueStore) {
 
+    /** The three stored strings, exactly as they are (a transaction needs them to roll back). */
+    fun snapshot(): Map<String, String> = synchronized(ModelPair.LOCK) {
+        buildMap {
+            store.get(KEY_PROVIDER)?.let { put(KEY_PROVIDER, it) }
+            store.get(KEY_BASE_URL)?.let { put(KEY_BASE_URL, it) }
+            store.get(KEY_MODEL)?.let { put(KEY_MODEL, it) }
+        }
+    }
+
+    /**
+     * Puts a snapshot back. A refused commit can still have published its values, so the result is
+     * decided by reading the three fields back, not by the write's return value: the pair is
+     * restored exactly when the store now holds exactly the snapshot.
+     */
+    fun restore(snapshot: Map<String, String>): Boolean = synchronized(ModelPair.LOCK) {
+        store.putAll(
+            snapshot + mapOf(
+                // Keys that were absent must become absent again; remove() them after the write.
+                KEY_PROVIDER to (snapshot[KEY_PROVIDER] ?: ""),
+                KEY_BASE_URL to (snapshot[KEY_BASE_URL] ?: ""),
+                KEY_MODEL to (snapshot[KEY_MODEL] ?: ""),
+            ),
+        )
+        for (missing in listOf(KEY_PROVIDER, KEY_BASE_URL, KEY_MODEL).filterNot { snapshot.containsKey(it) }) {
+            store.remove(missing)
+        }
+        KEYS.all { store.get(it) == snapshot[it] }
+    }
+
+    /** Set when a failed write could not be rolled back: a pair read now must not be trusted. */
+    @Volatile
+    private var poisoned = false
+
     fun read(): ModelSettings {
+        if (poisoned) return ModelSettings("deepseek", "repair", "repair", invalid = true)
         val spec = Providers.spec(store.get(KEY_PROVIDER))
         val stored = store.get(KEY_BASE_URL)?.takeIf { it.isNotBlank() }
         val model = store.get(KEY_MODEL)?.takeIf { it.isNotBlank() } ?: spec.defaultModel
@@ -69,7 +103,9 @@ class ModelConfigStore(private val store: KeyValueStore) {
             model = Providers.normalizeModel(spec, model?.takeIf { it.isNotBlank() } ?: spec.defaultModel),
         )
         // One transaction: the three fields are never observed half-updated (which would pair a new
-        // address with the previous key).
+        // address with the previous key). SharedPreferences still publishes a failed commit to its
+        // in-memory map, so the previous values are captured first and put back on refusal.
+        val previous = snapshot()
         val written = store.putAll(
             mapOf(
                 KEY_PROVIDER to settings.provider,
@@ -77,7 +113,14 @@ class ModelConfigStore(private val store: KeyValueStore) {
                 KEY_MODEL to settings.model,
             ),
         )
-        return if (written) settings else null
+        if (written) {
+            poisoned = false
+            return settings
+        }
+        // If even the restore fails, the stored bytes are not the previous pair; mark it unusable so
+        // the planner refuses rather than sending an old key to a half-written address.
+        if (!restore(previous)) poisoned = true
+        return null
     }
 
     /** True when anything was ever saved (the legacy migration must not overwrite a newer choice). */
@@ -87,6 +130,7 @@ class ModelConfigStore(private val store: KeyValueStore) {
 
     companion object {
         const val PREFS = "pocket_agent_model"
+        internal val KEYS = listOf(KEY_PROVIDER, KEY_BASE_URL, KEY_MODEL)
         const val KEY_PROVIDER = "provider"
         const val KEY_BASE_URL = "base_url"
         const val KEY_MODEL = "model"
