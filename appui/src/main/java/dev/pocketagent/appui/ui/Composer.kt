@@ -126,27 +126,27 @@ fun Composer(
                 attachments.forEach { a -> AttachmentTile(a) { onRemove(a) } }
             }
         }
-        val radius = 28.dp // (44 + 2 x 6) / 2: a pill on one line
+        val radius = 24.dp // (40 + 2 x 4) / 2: a pill on one line
         val sheet = RoundedCornerShape(radius)
         Row(
             Modifier.fillMaxWidth()
                 .liquidGlass(backdrop, sheet, film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .55f), rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
-                .chromeEdge(sheet).flowingEdge(sheet, t.dark, t.blue, when { busy -> EdgeLight.Run; typing -> EdgeLight.Breathe; else -> EdgeLight.Off }).padding(6.dp),
+                .chromeEdge(sheet).flowingEdge(sheet, t.dark, t.blue, when { busy -> EdgeLight.Run; typing -> EdgeLight.Breathe; else -> EdgeLight.Off }).padding(4.dp),
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Plus: a plain fill (label at 12 % / 16 % dark), no glass on glass.
             Box {
-                Box(Modifier.size(44.dp).clip(CircleShape).background(t.label.copy(alpha = if (t.dark) .16f else .12f))
+                Box(Modifier.size(40.dp).clip(CircleShape).background(t.label.copy(alpha = if (t.dark) .16f else .12f))
                     .clickable(enabled = attachments.size < MOST, role = Role.Button) { menu = true }
                     .semantics { contentDescription = ctx.getString(R.string.cd_add) }, contentAlignment = Alignment.Center) {
-                    GlyphIcon(Glyph.Plus, t.label, size = 20.dp)
+                    GlyphIcon(Glyph.Plus, t.label, size = 18.dp)
                 }
                 if (menu) PlusMenu(onDismiss = { menu = false },
                     photos = { menu = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     camera = { menu = false; cameraOpen = true },
                     files = { menu = false; files.launch(arrayOf("image/*", "application/pdf", "text/plain", "text/markdown", "application/json")) })
             }
-            Box(Modifier.weight(1f).heightIn(min = 44.dp).padding(vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.weight(1f).heightIn(min = 40.dp).padding(vertical = 9.dp), contentAlignment = Alignment.CenterStart) {
                 if (draft.isEmpty()) BasicText(if (attachments.isEmpty()) stringResource(R.string.composer_hint, agentName()) else stringResource(R.string.composer_hint_add), maxLines = 1,
                     style = TextStyle(color = t.homePlaceholder, fontSize = IosType.body))
                 BasicTextField(draft, onDraft, Modifier.fillMaxWidth().heightIn(max = 140.dp).onFocusChanged { typing = it.isFocused }, maxLines = 6,
@@ -156,12 +156,12 @@ fun Composer(
             val mode = when { busy -> 2; canSend -> 1; else -> 0 }
             val source = remember { MutableInteractionSource() }
             val ground by animateColorAsState(if (mode == 2) t.solid else t.blue, tween(180), label = "btn")
-            Box(Modifier.size(44.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground)
+            Box(Modifier.size(40.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground)
                 .clickable(source, null, role = Role.Button) { when (mode) { 1 -> { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); send() }; 2 -> stop(); else -> talk() } }
                 .semantics { contentDescription = ctx.getString(when (mode) { 2 -> R.string.cd_stop; 1 -> R.string.cd_send; else -> R.string.cd_talk }) },
                 contentAlignment = Alignment.Center) {
                 AnimatedContent(mode, transitionSpec = { (fadeIn(tween(120)) + scaleIn(spring(0.7f, 600f), 0.6f)) togetherWith fadeOut(tween(90)) }, label = "glyph") { m ->
-                    when (m) { 2 -> GlyphIcon(Glyph.Stop, t.onSolid, size = 20.dp); 1 -> GlyphIcon(Glyph.ArrowUp, Color.White, size = 18.dp, weight = 2.5.dp); else -> GlyphIcon(Glyph.Wave, Color.White, size = 20.dp) }
+                    when (m) { 2 -> GlyphIcon(Glyph.Stop, t.onSolid, size = 17.dp); 1 -> GlyphIcon(Glyph.ArrowUp, Color.White, size = 16.dp, weight = 2.3.dp); else -> GlyphIcon(Glyph.Wave, Color.White, size = 18.dp) }
                 }
             }
         }
@@ -194,7 +194,7 @@ private fun PlusMenu(onDismiss: () -> Unit, photos: () -> Unit, camera: () -> Un
     }, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         Column(Modifier.width(220.dp).clip(RoundedCornerShape(22.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 6.dp)) {
             listOf(R.string.plus_photos to photos, R.string.plus_camera to camera, R.string.plus_files to files).forEach { (label, go) ->
-                BasicText(stringResource(label), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = go).padding(horizontal = 18.dp, vertical = 13.dp),
+                BasicText(stringResource(label), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = go).padding(horizontal = 18.dp, vertical = 11.dp),
                     style = TextStyle(color = t.label, fontSize = IosType.body))
             }
         }

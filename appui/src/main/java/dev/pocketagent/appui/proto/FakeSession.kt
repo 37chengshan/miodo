@@ -45,6 +45,10 @@ class FakeSession(private val sc: Script = Script.zh, private val clock: () -> L
     private var stage = 0
     private var startedAt = 0L
 
+    /** A line from the assistant on its own, e.g. its first question on first launch. */
+    fun say(text: String) { rows.add(Row.Assistant(++seq, text)) }
+    /** The owner's reply answered at once, without starting a task. */
+    fun answer(text: String, reply: String) { rows.add(Row.User(++seq, text)); rows.add(Row.Assistant(++seq, reply)) }
     fun send(text: String) { rows.add(Row.User(++seq, text)); stage = 1; thinking = true; mood = Mood.Thinking }
 
     /** Advance the scripted flow by one visible state (gallery button / screenshots). */

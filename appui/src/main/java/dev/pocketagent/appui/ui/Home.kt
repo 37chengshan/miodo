@@ -60,7 +60,7 @@ import java.time.LocalTime
 object HomeMotion {
     val avatar = 56.dp
     val homeAvatar = 80.dp
-    val button = 48.dp
+    val button = 44.dp
     /** SwiftUI .smooth(duration: 0.35): a critically damped spring with that response. */
     fun <T> flight(): AnimationSpec<T> = spring(dampingRatio = 1f, stiffness = 322f)
     val easeInOut = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
@@ -159,16 +159,16 @@ private fun ShortcutPill(s: Shortcut, backdrop: Backdrop?, pick: (String) -> Uni
     var menu by remember { mutableStateOf(false) }
     Box {
     Row(
-        Modifier.height(48.dp)
+        Modifier.height(38.dp)
             .liquidGlass(backdrop, RoundedCornerShape(50), film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .38f), innerRim = Color.White.copy(alpha = if (t.dark) .06f else .25f), highlight = null, lensHeight = 10.dp, lensAmount = 12.dp)
             .combinedClickable(source, indication = null, role = Role.Button,
                 onLongClick = if (act != null) ({ haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true; onMenu(true) }) else null) { pick(s.prompt) }
-            .padding(start = 12.dp, end = 18.dp)
+            .padding(start = 9.dp, end = 14.dp)
             .semantics { contentDescription = s.app + ", " + s.action },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (s.pkg.isEmpty()) PocketPicture(MascotState.Idle, 24.dp) else AppIcon(s.pkg, s.app, s.brand, 24.dp)
+        if (s.pkg.isEmpty()) PocketPicture(MascotState.Idle, 20.dp) else AppIcon(s.pkg, s.app, s.brand, 20.dp)
         Row(Modifier.widthIn(max = 260.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             if (s.app.isNotEmpty()) BasicText(s.app, maxLines = 1, style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
             BasicText(s.action, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.label.copy(alpha = .7f), fontSize = IosType.subheadline))
@@ -227,7 +227,7 @@ private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composa
     val fade = with(density) { 32.dp.toPx() }
     Layout(
         content = { repeat(3) { Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(end = 8.dp)) { content() } } },
-        modifier = Modifier.fillMaxWidth().height(48.dp)
+        modifier = Modifier.fillMaxWidth().height(38.dp)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); held = true

@@ -83,7 +83,7 @@ fun TaskCard(task: Row.Task) {
     val tone = if (blue) Tone.Blue else if (waits) Tone.Amber else Tone.Plain
     val ink = t.label
     val soft = t.secondaryLabel
-    val shape = RoundedCornerShape(if (over) 20.dp else 26.dp)
+    val shape = RoundedCornerShape(if (over) 18.dp else 22.dp)
     val total = task.steps.size + task.upcoming.size
     val finished = task.steps.count { it.state == StepState.Done }
     val now by produceState(System.currentTimeMillis(), task.state) { while (blue || waits) { value = System.currentTimeMillis(); delay(1000) } }
@@ -94,16 +94,16 @@ fun TaskCard(task: Row.Task) {
             .then(if (waits) Modifier.border(1.dp, t.amberLine, shape) else Modifier)
             .then(if (over) Modifier.clickable(role = Role.Button) { open = !isOpen } else Modifier)
             .animateContentSize(spring(1f, 500f))
-            .padding(horizontal = if (over) 14.dp else 16.dp, vertical = if (over) 12.dp else 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(horizontal = if (over) 12.dp else 14.dp, vertical = if (over) 10.dp else 13.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         // Header row
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (over) 12.dp else 10.dp)) {
             when {
-                blue || waits -> Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(if (blue) t.blueSoft else t.amberSoft), contentAlignment = Alignment.TopCenter) {
-                    MascotBust(if (blue) MascotState.PhoneUse else MascotState.Idle, 34.dp)
+                blue || waits -> Box(Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(if (blue) t.blueSoft else t.amberSoft), contentAlignment = Alignment.TopCenter) {
+                    MascotBust(if (blue) MascotState.PhoneUse else MascotState.Idle, 30.dp)
                 }
-                else -> AppIcon(task.pkg, task.app, 0xFF07C160, 32.dp)
+                else -> AppIcon(task.pkg, task.app, 0xFF07C160, 28.dp)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (over) 2.dp else 1.dp)) {
                 BasicText(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
@@ -123,7 +123,7 @@ fun TaskCard(task: Row.Task) {
             if (over) EndMark(task.state)
         }
         if (isOpen) {
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 task.steps.forEachIndexed { i, s -> key(i) { Entering { StepRow(s.text, s.state, tone) } } }
                 task.upcoming.forEach { StepRow(it, null, tone) }
             }
@@ -199,14 +199,14 @@ private fun StepRow(text: String, state: StepState?, tone: Tone) {
 @Composable
 fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit) {
     val t = tint
-    val shape = RoundedCornerShape(26.dp)
+    val shape = RoundedCornerShape(22.dp)
     Column(
         Modifier.padding(horizontal = 16.dp).fillMaxWidth()
             .glassCard(shape).border(1.dp, t.amberLine, shape).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 34.dp) }
+            Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 30.dp) }
             Column(Modifier.weight(1f)) {
                 BasicText(stringResource(R.string.approve_title), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 BasicText(stringResource(R.string.approve_reason), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
@@ -236,7 +236,7 @@ private fun Fact(label: String, value: String) {
 @Composable
 private fun CardButton(text: String, ground: Color, ink: Color, modifier: Modifier, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
-    Box(modifier.height(48.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground).clickable(source, null, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(modifier.height(42.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground).clickable(source, null, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
         BasicText(text, style = TextStyle(color = ink, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
     }
 }

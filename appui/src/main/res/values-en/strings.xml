@@ -56,4 +56,6 @@
     <string name="shortcut_sentence">A tap fills in this sentence</string>
     <string name="shortcut_app">App</string>
     <string name="shortcut_no_app">None</string>
+    <string name="onboard_ask">Hi, I\'m %1$s 🐱 What should I call you?</string>
+    <string name="onboard_ok">Nice to meet you, %1$s! Tap my name up top if you\'d like to rename me.</string>
 </resources>

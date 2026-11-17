@@ -90,6 +90,10 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
     val store = remember { ShortcutStore(ctx.applicationContext) }
     var shortcutsVersion by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Shortcut?>(null) }
+    // First launch: the assistant's first line asks what to call the owner; the reply is saved as the name.
+    val askLine = stringResource(R.string.onboard_ask, agentName())
+    val okLine = stringResource(R.string.onboard_ok)
+    LaunchedEffect(names.asked) { if (!names.asked && !session.started) session.say(askLine) }
     val reduce = rememberReducedMotion()
     val flight by animateFloatAsState(if (home) 0f else 1f, if (reduce) tween(200) else HomeMotion.flight(), label = "flight")
     val pills by animateFloatAsState(if (home) 1f else 0f, HomeMotion.pills(home), label = "pills")
@@ -142,14 +146,18 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
             }
             Composer(draft, { draft = it }, busy = session.busy, backdrop = backdrop,
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
-                send = { if (draft.isNotBlank() || attachments.isNotEmpty()) { store.record(draft); shortcutsVersion++; session.send(draft.trim()); draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
+                send = { if (!names.asked && draft.isNotBlank()) {
+                    val said = draft.trim(); draft = ""
+                    val name = callName(said)
+                    if (name != null) { names.save(names.agent, name); session.answer(said, okLine.format(name)) } else { names.skip(); session.send(said) }
+                } else if (draft.isNotBlank() || attachments.isNotEmpty()) { store.record(draft); shortcutsVersion++; session.send(draft.trim()); draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
             if (onGalleryNext != null) {
                 BasicText(stringResource(R.string.gallery_next), Modifier.align(Alignment.CenterHorizontally).clickable { onGalleryNext() }.padding(8.dp),
                     style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
             }
         }
         editing?.let { s -> ShortcutEditor(s, (shortcuts(lang) + knownApps).distinctBy { it.pkg }, lang.startsWith("zh"), backdrop, onSave = { sentence, pkg -> store.edit(s.key, sentence, pkg); shortcutsVersion++ }, onClose = { editing = null }) }
-        if (namesOpen || !names.asked) NamesCard(first = !names.asked, backdrop = backdrop) { namesOpen = false }
+        if (namesOpen) NamesCard(first = false, backdrop = backdrop) { namesOpen = false }
     }
 }
 
@@ -163,7 +171,7 @@ private fun RoundGlassButton(glyph: Glyph, label: String, backdrop: Backdrop, di
             .clickable(source, null, enabled = !dim, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) { GlyphIcon(glyph, t.label.copy(alpha = if (dim) .35f else 1f), size = 22.dp) }
+    ) { GlyphIcon(glyph, t.label.copy(alpha = if (dim) .35f else 1f), size = 20.dp) }
 }
 
 /** iOS ChatTopBar: two round glass buttons at the sides, the picture and the name in a glass capsule between them. */
@@ -199,7 +207,7 @@ private fun Conversation(session: FakeSession, topPad: androidx.compose.ui.unit.
     val rows = session.rows
     LaunchedEffect(rows.size, session.thinking) { if (rows.isNotEmpty()) list.animateScrollToItem(rows.size + 1) }
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 16.dp, end = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(rows, key = { it.id }) { row ->
             when (row) {
                 is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) { Bubble(row.text, outgoing = true) }
@@ -224,13 +232,13 @@ private fun Rising(id: Long, fresh: Boolean, content: @Composable () -> Unit) {
 @Composable
 private fun Bubble(text: String, outgoing: Boolean) {
     val t = tint
-    val shape = if (outgoing) RoundedCornerShape(22.dp, 22.dp, 7.dp, 22.dp) else RoundedCornerShape(22.dp, 22.dp, 22.dp, 7.dp)
+    val shape = if (outgoing) RoundedCornerShape(19.dp, 19.dp, 6.dp, 19.dp) else RoundedCornerShape(19.dp, 19.dp, 19.dp, 6.dp)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start) {
         if (outgoing) Spacer(Modifier.width(60.dp))
         BasicText(text,
             Modifier.widthIn(max = if (outgoing) 320.dp else 600.dp)
                 .then(if (outgoing) Modifier.clip(shape).background(t.blue) else Modifier.solidCard(shape))
-                .padding(horizontal = 18.dp, vertical = 13.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             style = TextStyle(color = if (outgoing) Color.White else t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.3f))
         if (!outgoing) Spacer(Modifier.width(60.dp))
     }
@@ -246,4 +254,13 @@ private fun TypingDots() {
             Box(Modifier.size(7.dp).graphicsLayer { alpha = 0.35f + 0.65f * k; translationY = -2.dp.toPx() * k }.clip(CircleShape).background(t.secondaryLabel))
         }
     }
+}
+
+/** The name in a reply to "what should I call you": "叫我 tt" / "我是tt" / "Call me tt" / "tt". Null when it reads like a request instead. */
+internal fun callName(reply: String): String? {
+    var s = reply.trim().trimEnd('。', '.', '!', '！', '~', '～')
+    listOf("你可以叫我", "可以叫我", "就叫我", "叫我", "我叫", "我是", "call me ", "i'm ", "i am ", "it's ", "my name is ").firstOrNull { s.lowercase().startsWith(it) }?.let { s = s.drop(it.length).trim() }
+    s = s.trimEnd('就', '吧', '好', '了').trim()
+    val task = listOf("帮", "给", "打开", "去", "在", "用", "请", "please", "open", "send", "text", "book", "order", "in ").any { s.lowercase().startsWith(it) }
+    return s.takeIf { it.isNotEmpty() && !task && it.length <= 12 && it.count { c -> c.isWhitespace() } <= 2 }
 }

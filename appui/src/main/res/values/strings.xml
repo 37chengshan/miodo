@@ -56,4 +56,6 @@
     <string name="shortcut_sentence">点一下会填入这句话</string>
     <string name="shortcut_app">App</string>
     <string name="shortcut_no_app">不指定</string>
+    <string name="onboard_ask">嗨，我是%1$s 🐱 第一次见面，我该怎么称呼你？</string>
+    <string name="onboard_ok">好的，%1$s！以后就这么叫你。想给我改名字，点顶上我的名字就行。</string>
 </resources>

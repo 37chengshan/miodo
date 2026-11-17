@@ -53,10 +53,10 @@ val tint: Tint @Composable get() = LocalTint.current
 
 /** iOS Dynamic Type at the default size, in sp. */
 object IosType {
-    val body = 17.sp
-    val subheadline = 15.sp
-    val footnote = 13.sp
-    val caption = 12.sp
-    val caption2 = 11.sp
-    val greeting = 28.sp
+    val body = 15.sp
+    val subheadline = 14.sp
+    val footnote = 12.sp
+    val caption = 11.sp
+    val caption2 = 10.sp
+    val greeting = 24.sp
 }
