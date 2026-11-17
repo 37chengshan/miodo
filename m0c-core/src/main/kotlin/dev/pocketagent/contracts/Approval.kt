@@ -36,6 +36,7 @@ data class Approval(
     val effectDigest: EffectDigest,
     val authResult: AuthResult? = null,
     val consumed: Boolean = false,
+    val serviceSessionId: String = "default",
     /** Generation of the observation the approval was derived from. */
     val observedGeneration: Long = 1L,
     /** Incarnation of that observation backend. */
@@ -46,5 +47,5 @@ data class Approval(
     val ttlElapsed: Long = Long.MAX_VALUE,
 ) {
     /** True when the monotonic TTL has elapsed at [nowElapsed]. */
-    fun isExpired(nowElapsed: Long): Boolean = nowElapsed > ttlElapsed
+    fun isExpired(nowElapsed: Long): Boolean = nowElapsed >= ttlElapsed
 }

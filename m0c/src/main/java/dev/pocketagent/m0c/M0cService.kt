@@ -33,8 +33,11 @@ import dev.pocketagent.contracts.ObservationBackend
 import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.engine.ApprovalEngine
 import dev.pocketagent.engine.EngineConfig
+import dev.pocketagent.engine.AdmissionHooks
+import dev.pocketagent.engine.ContentVersionTracker
 import dev.pocketagent.engine.EngineHooks
 import dev.pocketagent.engine.Mutations
+import dev.pocketagent.engine.ServiceFlight
 import dev.pocketagent.engine.TaskState
 import dev.pocketagent.journal.JsonlJournalStore
 import org.json.JSONArray
@@ -67,6 +70,13 @@ class M0cService : AccessibilityService() {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val contentVersions = ContentVersionTracker()
+    @Volatile
+    private var foregroundStateChangedNanos: Long = 0L
+    @Volatile
+    private var authReturnedNanos: Long = 0L
+    val serviceSessionId: String = java.util.UUID.randomUUID().toString()
+    val serviceFlight = ServiceFlight()
     lateinit var paths: M0Paths
         private set
     lateinit var recorder: E2eRecorder
@@ -96,6 +106,11 @@ class M0cService : AccessibilityService() {
     private var planThread: Thread? = null
     @Volatile
     private var e11FlowRecorded = false
+    private var obsPauseAt = 0
+    private var obsCallCount = 0
+    private var obsPauseAfterAuthArmed = false
+    private var authReturnedForPause = false
+    private var obsPauseLatch: java.util.concurrent.CountDownLatch? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -113,19 +128,81 @@ class M0cService : AccessibilityService() {
             "svc-connected pkg=$packageName pid=${android.os.Process.myPid()} " +
                 "canRetrieve=${serviceInfo?.canRetrieveWindowContent} flags=${serviceInfo?.flags}",
         )
+        contentVersions.onReceivedEvent("SERVICE_CONNECTED", null, windowKnown = false)
         recorder.record("svc-connected", mapOf("pid" to android.os.Process.myPid()))
         Thread({ recoverIfNeeded() }, "m0c-recovery").start()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val event = event ?: return
+        val receivedNanos = android.os.SystemClock.elapsedRealtimeNanos()
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            foregroundStateChangedNanos = receivedNanos
+        }
+        val version = contentVersions.onReceivedEvent(
+            type = event.eventType.toString(),
+            packageName = event.packageName?.toString(),
+            windowKnown = event.windowId >= 0,
+        )
+        recorder.record(
+            "invalidation",
+            mapOf(
+                "type" to event.eventType,
+                "pkg" to event.packageName?.toString(),
+                "windowKnown" to (event.windowId >= 0),
+                "contentVersion" to version,
+                "receivedNanos" to receivedNanos,
+                "publishedNanos" to android.os.SystemClock.elapsedRealtimeNanos(),
+            ),
+        )
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             Log.i(TAG, "fg-event pkg=${event.packageName} cls=${event.className}")
         }
     }
 
     override fun onInterrupt() {
+        contentVersions.onReceivedEvent("INTERRUPT", null, windowKnown = false)
         Log.i(TAG, "svc-interrupt")
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        contentVersions.onReceivedEvent("CONFIGURATION", null, windowKnown = false)
+        super.onConfigurationChanged(newConfig)
+    }
+
+    fun currentContentVersion(): Long = contentVersions.current()
+
+    /**
+     * After a foreground window transition, require observed geometry to remain
+     * unchanged for a short stability window before admitting it. This covers
+     * the approval activity -> target slide transition; it is an observation
+     * requirement, not a fixed delay before dispatch.
+     */
+    fun displayWidth(): Int = resources.displayMetrics.widthPixels
+    fun displayHeight(): Int = resources.displayMetrics.heightPixels
+
+    fun observationStabilityMillis(): Long = 0L
+
+    fun noteAuthReturned() {
+        synchronized(this) { authReturnedForPause = true }
+    }
+
+    fun pauseBetweenAppAndIme() {
+        val shouldPause: Boolean
+        synchronized(this) {
+            obsCallCount++
+            shouldPause = (obsPauseAfterAuthArmed && authReturnedForPause) ||
+                (obsPauseAt > 0 && obsCallCount == obsPauseAt)
+            if (shouldPause) {
+                obsPauseAfterAuthArmed = false
+                authReturnedForPause = false
+            }
+        }
+        if (shouldPause) {
+            recorder.record("obs-bracket-held", mapOf("scenario" to currentScenario))
+            Log.i(TAG, "observation-bracket-held call=$obsCallCount")
+            synchronized(this) { obsPauseLatch }?.await(20, java.util.concurrent.TimeUnit.SECONDS)
+        }
     }
 
     override fun onDestroy() {
@@ -171,11 +248,18 @@ class M0cService : AccessibilityService() {
                 val root = runCatching { window.root }.getOrNull() ?: continue
                 val pkg = root.packageName?.toString() ?: continue
                 if (pkg == packageName) continue
+                val rootBounds = android.graphics.Rect()
+                root.getBoundsInScreen(rootBounds)
                 result += CapturedWindow(
                     pkg = pkg,
                     windowId = window.id,
                     layer = window.layer,
                     active = window.isActive || window.isFocused,
+                    focused = window.isFocused,
+                    rootLeft = rootBounds.left,
+                    rootTop = rootBounds.top,
+                    rootRight = rootBounds.right,
+                    rootBottom = rootBounds.bottom,
                     elements = collectElements(root, window.id, pkg),
                 )
             }
@@ -253,6 +337,14 @@ class M0cService : AccessibilityService() {
         return parts.joinToString(" ").takeIf { it.isNotEmpty() }
     }
 
+    fun roleOfNode(node: AccessibilityNodeInfo): ElementRole = roleOf(node)
+
+    fun labelOfNode(node: AccessibilityNodeInfo): String? {
+        val hint = node.hintText?.toString()?.takeIf { it.isNotEmpty() }
+        val raw = node.text?.toString()?.takeIf { it.isNotEmpty() && it != hint }
+        return raw ?: node.contentDescription?.toString()?.takeIf { it.isNotEmpty() }
+    }
+
     private fun roleOf(node: AccessibilityNodeInfo): ElementRole {
         val cls = node.className?.toString().orEmpty()
         return when {
@@ -273,6 +365,8 @@ class M0cService : AccessibilityService() {
                 val root = runCatching { window.root }.getOrNull() ?: continue
                 val pkg = root.packageName?.toString() ?: continue
                 if (pkg == packageName) continue
+                val rootBounds = android.graphics.Rect()
+                root.getBoundsInScreen(rootBounds)
                 if (pkg != target.pkg) continue
                 if (target.windowId > 0 && window.id != target.windowId) continue
                 if (target.ref.startsWith("path:")) {
@@ -323,6 +417,29 @@ class M0cService : AccessibilityService() {
 
     fun isPointOnScreen(x: Int, y: Int): Boolean = isOnScreen(Rect(x, y, x + 1, y + 1))
 
+    /**
+     * Debug crash tests need the target to have persisted its effect before the
+     * process is killed. Poll the observed editor until the app cleared it (the
+     * send handler ran), instead of extending a fixed sleep.
+     */
+    fun awaitInputCleared(ref: String, timeoutMillis: Long): Boolean {
+        val deadline = android.os.SystemClock.uptimeMillis() + timeoutMillis
+        while (android.os.SystemClock.uptimeMillis() <= deadline) {
+            val node = resolveNode(
+                dev.pocketagent.contracts.ActionTarget(
+                    ref = ref,
+                    pkg = TARGET_PKG,
+                    windowId = 0,
+                    windowType = dev.pocketagent.contracts.WindowType.APPLICATION,
+                ),
+            )
+            val text = node?.text?.toString().orEmpty()
+            if (node == null || text.isEmpty()) return true
+            Thread.sleep(20)
+        }
+        return false
+    }
+
     fun isEditable(node: AccessibilityNodeInfo): Boolean =
         node.isEditable || node.className?.toString().orEmpty().contains("EditText")
 
@@ -343,12 +460,7 @@ class M0cService : AccessibilityService() {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        var ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        if (!ok) {
-            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        }
-        return ok
+        return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     fun captureImeKeyElement(): Element? = onMain {
@@ -431,6 +543,16 @@ class M0cService : AccessibilityService() {
             },
             mainHandler,
         )
+        recorder.record(
+            "gesture-enqueue",
+            mapOf(
+                "x" to x,
+                "y" to y,
+                "sent" to sent,
+                "scenario" to currentScenario,
+                "nanos" to android.os.SystemClock.elapsedRealtimeNanos(),
+            ),
+        )
         Log.i(TAG, "gesture-enqueue x=$x y=$y sent=$sent")
         if (!sent) {
             synchronized(gestureLock) { gestureLatch = null }
@@ -458,6 +580,7 @@ class M0cService : AccessibilityService() {
             epoch = 1L,
             approvalTtlMillis = 120_000L,
             recipientRef = "$TARGET_PKG:id/title",
+            serviceSessionId = serviceSessionId,
         )
         val store: JournalStore = HookedJournalStore(JsonlJournalStore(paths.journal))
         return ApprovalEngine(
@@ -468,6 +591,8 @@ class M0cService : AccessibilityService() {
             clock = WallClock,
             store = store,
             hooks = EngineHooks { _, actionId -> FaultHooks.afterPreparation(actionId) },
+            admissionHooks = AdmissionHooks { _, actionId -> FaultHooks.afterFinalObservation(actionId) },
+            serviceFlight = serviceFlight,
         )
     }
 
@@ -560,6 +685,7 @@ class M0cService : AccessibilityService() {
                 epoch = 1L,
                 approvalTtlMillis = 120_000L,
                 recipientRef = "$TARGET_PKG:id/title",
+                serviceSessionId = serviceSessionId,
             ),
             observationBackend = DeviceObservationBackend(this, TARGET_PKG, waitForTarget = true),
             inputBackend = DeviceInputBackend(this),
@@ -567,6 +693,7 @@ class M0cService : AccessibilityService() {
             clock = WallClock,
             store = HookedJournalStore(JsonlJournalStore(paths.journal)),
             hooks = EngineHooks.NONE,
+            serviceFlight = serviceFlight,
         )
         val outcome = runCatching { engine.recover() }
         outcome.onSuccess { recovered ->
@@ -608,12 +735,27 @@ class M0cService : AccessibilityService() {
         fault: String?,
         barrier: Boolean = false,
         delayGestureMs: Long = 0L,
+        pauseFinal: Boolean = false,
+        pauseAdmission: Boolean = false,
+        pauseObsAt: Int = 0,
+        pauseObsAfterAuth: Boolean = false,
     ) {
         if (planThread?.isAlive == true) {
             recorder.record("command-rejected", mapOf("reason" to "plan_running"))
             return
         }
         FaultHooks.clear()
+        synchronized(this) {
+            obsPauseAt = pauseObsAt
+            obsCallCount = 0
+            obsPauseAfterAuthArmed = pauseObsAfterAuth
+            authReturnedForPause = false
+            obsPauseLatch = if (pauseObsAt > 0 || pauseObsAfterAuth) {
+                java.util.concurrent.CountDownLatch(1)
+            } else {
+                null
+            }
+        }
         paths.truncateJournal()
         paths.truncateE2e()
         recorder.reset()
@@ -624,9 +766,22 @@ class M0cService : AccessibilityService() {
         } else {
             "$scenario-send-$nonce"
         }
-        FaultHooks.configure(fault, barrier, delayGestureMs, barrierAction)
+        FaultHooks.configure(
+            fault,
+            barrier,
+            delayGestureMs,
+            barrierAction,
+            pauseFinal = pauseFinal,
+            pauseAdmission = pauseAdmission,
+        )
         FaultHooks.onBarrier = {
             recorder.record("claim-held", mapOf("scenario" to scenario))
+        }
+        FaultHooks.onPause = { stage ->
+            recorder.record(
+                if (stage == "admission") "admission-held" else "after-final-held",
+                mapOf("scenario" to scenario, "nanos" to android.os.SystemClock.elapsedRealtimeNanos()),
+            )
         }
         ApprovalActivity.finishCurrent()
         capsuleUi.hide()
@@ -845,6 +1000,13 @@ class M0cService : AccessibilityService() {
 
     fun debugClear() {
         FaultHooks.clear()
+        synchronized(this) {
+            obsPauseAt = 0
+            obsCallCount = 0
+            obsPauseAfterAuthArmed = false
+            authReturnedForPause = false
+            obsPauseLatch = null
+        }
         paths.truncateJournal()
         paths.truncateE2e()
         paths.clearActiveTask()
@@ -865,10 +1027,34 @@ class M0cService : AccessibilityService() {
                 barrier = intent.getBooleanExtra("barrier", false) ||
                     intent.getStringExtra("barrier") == "dispatched",
                 delayGestureMs = intent.getStringExtra("delayGesture")?.toLongOrNull() ?: 0L,
+                pauseFinal = intent.getStringExtra("pauseFinal") == "true",
+                pauseAdmission = intent.getStringExtra("pauseAdmission") == "true",
+                pauseObsAt = intent.getStringExtra("pauseObsAt")?.toIntOrNull() ?: 0,
+                pauseObsAfterAuth = intent.getStringExtra("pauseObsAfterAuth") == "true",
             )
 
             "stop" -> debugStop()
             "release" -> FaultHooks.releaseBarrier()
+            "release-final" -> FaultHooks.releaseFinalObservation()
+            "release-admission" -> FaultHooks.releaseAdmission()
+            "mark-c3" -> recorder.record("c3-mark", mapOf("nanos" to android.os.SystemClock.elapsedRealtimeNanos()))
+            "busy-main" -> {
+                val duration = intent.getStringExtra("ms")?.toLongOrNull()?.coerceIn(1L, 5000L) ?: 200L
+                recorder.record("busy-main-request", mapOf("ms" to duration))
+                mainHandler.post {
+                    val until = android.os.SystemClock.uptimeMillis() + duration
+                    while (android.os.SystemClock.uptimeMillis() < until) {
+                        // deliberate main-looper load for C3 measurements
+                    }
+                    recorder.record("busy-main-done", mapOf("ms" to duration))
+                }
+            }
+            "release-observe" -> {
+                synchronized(this) {
+                    obsPauseLatch?.countDown()
+                    obsPauseLatch = null
+                }
+            }
             "observe" -> debugObserve()
             "windows" -> debugWindows()
             "ownui" -> debugOwnUi()

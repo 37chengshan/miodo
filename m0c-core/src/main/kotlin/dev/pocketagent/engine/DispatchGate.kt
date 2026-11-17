@@ -14,6 +14,7 @@ import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.Stage
 import dev.pocketagent.contracts.TargetDigest
 import dev.pocketagent.contracts.WindowType
+import java.util.concurrent.atomic.AtomicLong
 
 data class TaskOwnership(val taskId: String, val epoch: Long)
 
@@ -53,7 +54,12 @@ internal class DispatchGate(
     private val mutations: Mutations,
     private val hooks: EngineHooks,
     private val inputBackend: InputBackend,
+    private val admissionHooks: AdmissionHooks = AdmissionHooks.NONE,
+    private val latestContentVersion: () -> Long? = { null },
+    private val serviceSession: () -> String = { "default" },
+    private val serviceFlight: ServiceFlight = ServiceFlight(),
 ) {
+    private val permitCounter = AtomicLong(0L)
     fun isOwnUi(request: ActionRequest): Boolean {
         val target = request.target
         return target.pkg == config.ownPackage ||
@@ -176,7 +182,21 @@ internal class DispatchGate(
                 }
             }
 
+            admissionHooks.afterFinalObservation(capturedOwner.taskId, request.actionId)
+            val permitId = "${serviceSession()}:${capturedOwner.taskId}:${capturedOwner.epoch}:" +
+                "${request.actionId}:${permitCounter.incrementAndGet()}"
+            var permitHeld = false
             val finalOutcome = stopController.withCommitLock {
+                if (!serviceFlight.tryAcquire(permitId)) {
+                    return@withCommitLock FinalOutcome.Refuse(
+                        GateOutcome(
+                            ActionResult(ActionStatus.NOT_DISPATCHED, "single_flight_busy"),
+                            false,
+                            GateRefusal(ActionResult(ActionStatus.NOT_DISPATCHED, "single_flight_busy"), Stage.NEEDS_RECONCILE),
+                        ),
+                    )
+                }
+                permitHeld = true
                 if (!bypassValidation) {
                     if (!mutations.skipRecheck && stopBlocks()) {
                         return@withCommitLock FinalOutcome.Refuse(
@@ -188,13 +208,13 @@ internal class DispatchGate(
                         )
                     }
                     if (approval != null && !mutations.wallClockExpiry &&
-                        approval.isExpired(clock.elapsedRealtime())
+                        (clock.elapsedRealtime() >= approval.ttlElapsed)
                     ) {
                         return@withCommitLock FinalOutcome.Refuse(
                             GateOutcome(refuse("expired"), false, GateRefusal(refuse("expired"), Stage.EXPIRED)),
                         )
                     }
-                    if (approval != null && mutations.wallClockExpiry && clock.now() > approval.ttl) {
+                    if (approval != null && mutations.wallClockExpiry && clock.now() >= approval.ttl) {
                         return@withCommitLock FinalOutcome.Refuse(
                             GateOutcome(refuse("expired"), false, GateRefusal(refuse("expired"), Stage.EXPIRED)),
                         )
@@ -227,6 +247,40 @@ internal class DispatchGate(
                             ),
                         )
                     }
+                    val latestContent = latestContentVersion()
+                    if (latestContent != null && latestContent != validationObservation.contentVersion) {
+                        return@withCommitLock FinalOutcome.Refuse(
+                            GateOutcome(
+                                ActionResult(ActionStatus.UNKNOWN, "content_version_changed"),
+                                false,
+                                GateRefusal(
+                                    ActionResult(ActionStatus.UNKNOWN, "content_version_changed"),
+                                    Stage.NEEDS_RECONCILE,
+                                ),
+                            ),
+                        )
+                    }
+                    if (approval != null && serviceSession() != approval.serviceSessionId) {
+                        return@withCommitLock FinalOutcome.Refuse(
+                            GateOutcome(
+                                ActionResult(ActionStatus.UNKNOWN, "prior_session_ticket"),
+                                false,
+                                GateRefusal(ActionResult(ActionStatus.UNKNOWN, "prior_session_ticket"), Stage.REJECTED),
+                            ),
+                        )
+                    }
+                    if (!mutations.capturedEpoch) {
+                        val live = liveOwner()
+                        if (live.epoch < capturedOwner.epoch) {
+                            return@withCommitLock FinalOutcome.Refuse(
+                                GateOutcome(
+                                    ActionResult(ActionStatus.NOT_DISPATCHED, "epoch_regressed"),
+                                    false,
+                                    GateRefusal(ActionResult(ActionStatus.NOT_DISPATCHED, "epoch_regressed"), Stage.REJECTED),
+                                ),
+                            )
+                        }
+                    }
                     if (finalCheck != null && !mutations.validateBeforePreparation) {
                         when (val verdict = finalCheck(validationObservation)) {
                             is EnqueueRevalidation.Cancel -> {
@@ -236,9 +290,7 @@ internal class DispatchGate(
                         }
                     }
                     if (!mutations.cachedPrepCoordinates) {
-                        val rebound = inputBackend.rebind(preparation, validationObservation) {
-                            !mutations.skipEnqueueRevalidate && stopBlocks()
-                        }
+                        val rebound = inputBackend.rebind(preparation, validationObservation)
                         if (rebound is InputPreparationResult.Failed) {
                             val stage = if (stopBlocks()) Stage.STOPPED else Stage.NEEDS_RECONCILE
                             val refusal = GateRefusal(rebound.result, stage)
@@ -248,11 +300,30 @@ internal class DispatchGate(
                         }
                         preparation = (rebound as InputPreparationResult.Ready).preparation
                     }
+                    // K01: a publisher during pure rebind must fence this attempt.
+                    val postRebindGeneration = latestGeneration()
+                    val postRebindContent = latestContentVersion()
+                    if ((postRebindGeneration != null &&
+                            postRebindGeneration != validationObservation.generation) ||
+                        (postRebindContent != null &&
+                            postRebindContent != validationObservation.contentVersion)
+                    ) {
+                        return@withCommitLock FinalOutcome.Refuse(
+                            GateOutcome(
+                                ActionResult(ActionStatus.UNKNOWN, "observation_published_during_rebind"),
+                                false,
+                                GateRefusal(
+                                    ActionResult(ActionStatus.UNKNOWN, "observation_published_during_rebind"),
+                                    Stage.NEEDS_RECONCILE,
+                                ),
+                            ),
+                        )
+                    }
                 }
                 val physicalGuard = {
                     bypassValidation ||
                         (!stopBlocks() &&
-                            (approval == null || !approval.isExpired(clock.elapsedRealtime())) &&
+                            (approval == null || !(clock.elapsedRealtime() >= approval.ttlElapsed)) &&
                             (mutations.capturedEpoch ||
                                 liveOwner().let { live ->
                                     approval == null ||
@@ -262,16 +333,33 @@ internal class DispatchGate(
                 FinalOutcome.Commit(inputBackend.commit(preparation, policy, physicalGuard))
             }
             val commit = when (finalOutcome) {
-                is FinalOutcome.Refuse -> return finalOutcome.outcome
+                is FinalOutcome.Refuse -> {
+                    if (permitHeld) serviceFlight.release(permitId)
+                    return finalOutcome.outcome
+                }
                 is FinalOutcome.Commit -> finalOutcome.commit
             }
 
-            val result = commit.awaitResult()
-            return GateOutcome(
-                result = result,
-                dispatched = result.status != ActionStatus.NOT_DISPATCHED,
-                physicalEventAttempted = result.status != ActionStatus.NOT_DISPATCHED,
-            )
+            try {
+                val result = commit.awaitResult()
+                val live = liveOwner()
+                val sameOwner = capturedOwner.taskId == live.taskId && capturedOwner.epoch == live.epoch
+                val sameSession = serviceSession() == (approval?.serviceSessionId ?: serviceSession())
+                val decided = if (sameOwner && sameSession) {
+                    result
+                } else if (result.status == ActionStatus.COMPLETED || result.status == ActionStatus.DISPATCHED) {
+                    ActionResult(ActionStatus.UNKNOWN, "late_result_owner_changed")
+                } else {
+                    result
+                }
+                return GateOutcome(
+                    result = decided,
+                    dispatched = decided.status != ActionStatus.NOT_DISPATCHED,
+                    physicalEventAttempted = decided.status != ActionStatus.NOT_DISPATCHED,
+                )
+            } finally {
+                if (permitHeld) serviceFlight.release(permitId)
+            }
         } finally {
             stopController.endDispatch()
         }

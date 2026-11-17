@@ -70,6 +70,7 @@ class ScenarioWorld(
     }
     var onAuth: (Approval) -> AuthResult = { AuthResult.SUCCESS }
     var onBeforeEnqueue: (() -> Unit)? = null
+    var onAfterFinalObservation: (() -> Unit)? = null
     var stopElapsedMs: Long = -1L
 
     val observationBackend = FakeObservationBackend { onObserve() }
@@ -91,7 +92,17 @@ class ScenarioWorld(
         private set
 
     fun buildEngine(): ApprovalEngine =
-        ApprovalEngine(config, observationBackend, inputBackend, authenticator, clock, store, mutations, hooks)
+        ApprovalEngine(
+            config,
+            observationBackend,
+            inputBackend,
+            authenticator,
+            clock,
+            store,
+            mutations,
+            hooks,
+            dev.pocketagent.engine.AdmissionHooks { _, _ -> onAfterFinalObservation?.invoke() },
+        )
 
     fun restartProcess() {
         engine = buildEngine()
@@ -108,6 +119,7 @@ class ScenarioWorld(
         sentBody: String? = null,
         foregroundPkg: String = TARGET_PKG,
         generation: Long = 1L,
+        contentVersion: Long = 1L,
         banner: String? = null,
         missingInput: Boolean = false,
         extraElements: List<Element> = emptyList(),
@@ -135,6 +147,7 @@ class ScenarioWorld(
             epoch = epoch,
             capturedAt = capturedAt,
             generation = generation,
+            contentVersion = contentVersion,
             incarnation = incarnation,
             windows = listOf(Window(foregroundPkg, WindowType.APPLICATION, false)) + extraWindows,
             elements = elements,
@@ -209,6 +222,7 @@ class ScenarioWorld(
             epoch = 1L,
             capturedAt = clock.now(),
             generation = 1L,
+            contentVersion = 1L,
             incarnation = "inc-default",
             windows = listOf(Window(TARGET_PKG, WindowType.APPLICATION, false)),
             elements = listOf(

@@ -101,12 +101,7 @@ class FakeInputBackend(
     override fun rebind(
         preparation: InputPreparation,
         finalObservation: Observation,
-        cancelled: () -> Boolean,
     ): InputPreparationResult {
-        if (cancelled()) {
-            disallowedEnqueues++
-            return InputPreparationResult.Failed(ActionResult(ActionStatus.NOT_DISPATCHED, "cancelled_before_rebind"))
-        }
         val fake = preparation as FakePreparation
         onRebind?.invoke(fake, finalObservation)?.let { return it }
         return InputPreparationResult.Ready(fake.copy(boundToFinal = true))
@@ -138,13 +133,20 @@ class FakeObservationBackend(
     var calls: Int = 0
     @Volatile
     private var latest: Long = 0L
+    @Volatile
+    private var latestContent: Long = 0L
 
     override fun observe(taskId: String, epoch: Long): Observation {
         calls++
-        return behavior().also { latest = it.generation }
+        return behavior().also {
+            latest = it.generation
+            latestContent = it.contentVersion
+        }
     }
 
     override fun latestGeneration(): Long? = latest
+
+    override fun latestContentVersion(): Long? = latestContent
 }
 
 class SimulatedCrash(message: String) : RuntimeException(message)
