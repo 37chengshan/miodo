@@ -71,7 +71,8 @@ private fun Mood.mascot() = when (this) {
 }
 
 @Composable
-fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, initialDraft: String = "") {
+fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, initialDraft: String = "",
+    onMenu: () -> Unit = {}, onNew: () -> Unit = { session.reset() }, missing: List<Need> = emptyList(), fix: (Need) -> Unit = {}) {
     val t = tint
     val home = !session.started
     val backdrop = rememberLayerBackdrop()
@@ -82,6 +83,7 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
     var topPlace by remember { mutableStateOf(Offset.Unspecified) }
     var barBottom by remember { mutableFloatStateOf(0f) }
     var composerH by remember { mutableIntStateOf(0) }
+    var noticeH by remember { mutableIntStateOf(0) }
     var draft by remember { mutableStateOf(initialDraft) }
     val attachments = remember { mutableStateListOf<Attachment>() }
     val names = LocalNames.current
@@ -121,7 +123,7 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
         // Everything glass may sample: the light and the conversation. Glass controls are siblings of this layer.
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = home, working = working, dark = t.dark) }
-            CompositionLocalProvider(LocalCardBackdrop provides ground) { Conversation(session, topPad = with(density) { barBottom.toDp() } + 8.dp, bottomPad = with(density) { composerH.toDp() } + 16.dp) }
+            CompositionLocalProvider(LocalCardBackdrop provides ground) { Conversation(session, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { composerH.toDp() } + 16.dp) }
         }
 
         // Home page: greeting under the picture, pills over the message field.
@@ -146,8 +148,15 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
             }
         }
 
-        TopBar(home, session.busy, backdrop, onNew = { session.reset(); draft = "" }, onRename = { renameAsk++ },
-            topPlace = { topPlace = it }, bottom = { barBottom = it })
+        // The status card's words: what it is doing, the model, how sending is approved.
+        val ctxStatus = androidx.compose.ui.platform.LocalContext.current
+        val statusWord = stringResource(when (mood) { Mood.Thinking, Mood.Working -> R.string.status_working; Mood.Waiting -> R.string.status_waiting; else -> if (missing.any { it != Need.Notifications }) R.string.status_not_ready else R.string.status_ready })
+        val statusColor = when (mood) { Mood.Thinking, Mood.Working -> t.blue; Mood.Waiting -> t.amber; else -> if (missing.any { it != Need.Notifications }) t.amber else t.green }
+        val statusSub = "${remember(missing) { ModelPrefs(ctxStatus).model }} · ${stringResource(R.string.approval_every)}"
+        TopBar(home, session.busy, backdrop, onNew = { onNew(); draft = "" }, onRename = { renameAsk++ },
+            topPlace = { topPlace = it }, bottom = { barBottom = it }, onMenu = onMenu, status = Triple(statusWord, statusColor, statusSub))
+        IssueNotice(missing, fix, Modifier.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height })
+        if (missing.none { it != Need.Notifications } && noticeH != 0) noticeH = 0
 
         // The one picture of the agent: over the greeting at 80, in the bar at 56; one view all the way.
         if (homePlace.isSpecified && topPlace.isSpecified) {
@@ -207,14 +216,15 @@ private fun RoundGlassButton(glyph: Glyph, label: String, backdrop: Backdrop, di
 
 /** iOS ChatTopBar: two round glass buttons at the sides, the picture and the name in a glass capsule between them. */
 @Composable
-private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -> Unit, onRename: () -> Unit, topPlace: (Offset) -> Unit, bottom: (Float) -> Unit) {
+private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -> Unit, onRename: () -> Unit, topPlace: (Offset) -> Unit, bottom: (Float) -> Unit,
+    onMenu: () -> Unit, status: Triple<String, Color, String>) {
     val t = tint
     val haptics = LocalHapticFeedback.current
     val landing by animateFloatAsState(if (home) 0f else 1f, HomeMotion.landing(home), label = "landing")
     Box(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp)
         .onGloballyPositioned { bottom(it.positionInRoot().y + it.size.height) }) {
         Row(Modifier.fillMaxWidth().padding(top = (HomeMotion.avatar - HomeMotion.button) / 2)) {
-            RoundGlassButton(Glyph.Menu, stringResource(R.string.cd_conversations), backdrop) { }
+            RoundGlassButton(Glyph.Menu, stringResource(R.string.cd_conversations), backdrop) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onMenu() }
             Spacer(Modifier.weight(1f))
             RoundGlassButton(Glyph.Compose, stringResource(R.string.new_chat), backdrop, dim = busy) {
                 if (home) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onNew()
@@ -224,7 +234,7 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
             Box(Modifier.size(HomeMotion.avatar).onGloballyPositioned { topPlace(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)) })
             var menu by remember { mutableStateOf(false) }
             Box(Modifier.heightIn(min = 24.dp).graphicsLayer { alpha = landing; scaleX = 0.9f + 0.1f * landing; scaleY = scaleX }) {
-                if (menu) NameMenu(onDismiss = { menu = false }, rename = { menu = false; onRename() })
+                if (menu) NameMenu(status, onDismiss = { menu = false }, rename = { menu = false; onRename() })
                 if (landing > 0.01f) BasicText(agentName(),
                     Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); menu = !menu }.liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
                         .padding(horizontal = 12.dp, vertical = 4.dp),
@@ -312,7 +322,7 @@ private fun Pictures(pics: List<androidx.compose.ui.graphics.ImageBitmap>) {
 
 /** Tapping the name: Edit Name (asks in the message field), Change Look (later). */
 @Composable
-private fun NameMenu(onDismiss: () -> Unit, rename: () -> Unit) {
+private fun NameMenu(status: Triple<String, Color, String>, onDismiss: () -> Unit, rename: () -> Unit) {
     val t = tint
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     androidx.compose.ui.window.Popup(popupPositionProvider = object : androidx.compose.ui.window.PopupPositionProvider {
@@ -321,10 +331,20 @@ private fun NameMenu(onDismiss: () -> Unit, rename: () -> Unit) {
     }, onDismissRequest = onDismiss, properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
         val k = remember { Animatable(0f) }
         LaunchedEffect(Unit) { k.animateTo(1f, spring(.72f, 520f)) }
-        Column(Modifier.width(200.dp)
+        Column(Modifier.width(220.dp)
             .graphicsLayer { transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f); scaleX = .6f + .4f * k.value; scaleY = .4f + .6f * k.value; alpha = (k.value * 1.6f).coerceAtMost(1f) }
             .shadow(18.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
             .clip(RoundedCornerShape(20.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 5.dp)) {
+            // Status card (merged spec #13): the state word, the model, how sending is approved. Nothing to tap.
+            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(status.second))
+                    Spacer(Modifier.width(8.dp))
+                    BasicText(status.first, style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
+                }
+                BasicText(status.third, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+            }
+            Box(Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(0.5.dp).background(t.line))
             BasicText(stringResource(R.string.name_edit), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = rename).padding(horizontal = 18.dp, vertical = 11.dp),
                 style = TextStyle(color = t.label, fontSize = IosType.body))
             Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {

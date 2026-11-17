@@ -1,0 +1,205 @@
+package dev.pocketagent.appui.ui
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.pocketagent.appui.R
+import dev.pocketagent.appui.mascot.MascotState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/*
+ * Getting ready (merged spec #15, #28, #29, #30, #42; Android only keeps what Android needs):
+ * the welcome pages on first launch, the checklist of what the phone must allow, and the one-line
+ * notice in the chat that names the most important thing still missing.
+ */
+
+/** What must be in place, most important first. The order is the order the chat notice picks from. */
+enum class Need { Accessibility, Model, Unlock, Notifications }
+
+/** Reads the phone's settings. Cheap enough to poll once a second while a page that shows it is open. */
+object Readiness {
+    private const val ENGINE = "dev.pocketagent.m0c/"
+
+    fun ok(ctx: Context, need: Need): Boolean = when (need) {
+        Need.Accessibility -> Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty().contains(ENGINE)
+        Need.Model -> ModelPrefs(ctx).hasKey
+        // A screen lock is what the approval page falls back to; fingerprint is optional on top of it.
+        Need.Unlock -> ctx.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
+        Need.Notifications -> Build.VERSION.SDK_INT < 33 || ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun missing(ctx: Context) = Need.entries.filterNot { ok(ctx, it) }
+}
+
+/** The set of needs still missing, refreshed every second (coming back from system settings updates it). */
+@Composable
+fun rememberMissing(): List<Need> {
+    val ctx = LocalContext.current
+    var missing by remember { mutableStateOf(Readiness.missing(ctx)) }
+    LaunchedEffect(Unit) { while (true) { delay(1000); missing = Readiness.missing(ctx) } }
+    return missing
+}
+
+/** Opens the place that fixes a need. Notifications ask in place; the model opens our own page. */
+@Composable
+fun rememberFixer(openModel: () -> Unit): (Need) -> Unit {
+    val ctx = LocalContext.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    return { need ->
+        when (need) {
+            Need.Accessibility -> ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Need.Unlock -> ctx.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Need.Notifications -> if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+            Need.Model -> openModel()
+        }
+    }
+}
+
+@Composable
+private fun needTitle(n: Need) = stringResource(when (n) {
+    Need.Accessibility -> R.string.need_access; Need.Model -> R.string.need_model; Need.Unlock -> R.string.need_unlock; Need.Notifications -> R.string.need_notify
+})
+
+@Composable
+private fun needWhy(n: Need) = stringResource(when (n) {
+    Need.Accessibility -> R.string.need_access_why; Need.Model -> R.string.need_model_why; Need.Unlock -> R.string.need_unlock_why; Need.Notifications -> R.string.need_notify_why
+})
+
+/** The checklist rows; each row says why, shows done or a button, and opens the fix. */
+@Composable
+fun NeedRows(missing: List<Need>, fix: (Need) -> Unit) {
+    val t = tint
+    Need.entries.forEachIndexed { i, n ->
+        val ok = n !in missing
+        SettingRow(needTitle(n), sub = needWhy(n), last = i == Need.entries.lastIndex, chevron = false,
+            leading = { StatusMark(ok) },
+            trailing = {
+                if (!ok) BasicText(stringResource(R.string.need_fix), Modifier.padding(start = 8.dp).clip(CircleShape).background(t.blueSoft)
+                    .padding(horizontal = 12.dp, vertical = 6.dp), style = TextStyle(color = t.blueText, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+            },
+            onClick = if (ok) null else ({ fix(n) }))
+    }
+}
+
+/** Settings → 连接与权限: the same checklist as the last welcome page. */
+@Composable
+fun SetupPage(onBack: () -> Unit, openModel: () -> Unit) {
+    val missing = rememberMissing()
+    val fix = rememberFixer(openModel)
+    GroupedPage(stringResource(R.string.setup_title), onBack) {
+        Section(footer = stringResource(if (missing.isEmpty()) R.string.setup_all_ok else R.string.setup_footer)) { NeedRows(missing, fix) }
+    }
+}
+
+/**
+ * The chat's one-line notice: only the most important missing need, with its fix. Amber, under the bar.
+ * Notifications are left to the settings page: not having them does not stop a task.
+ */
+@Composable
+fun IssueNotice(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Modifier) {
+    val t = tint
+    val top = missing.firstOrNull { it != Need.Notifications } ?: return
+    Row(
+        modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(t.amberSoft)
+            .clickable(role = Role.Button) { fix(top) }.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(t.amber))
+        Spacer(Modifier.width(10.dp))
+        BasicText(stringResource(when (top) { Need.Accessibility -> R.string.issue_access; Need.Model -> R.string.issue_model; else -> R.string.issue_unlock }),
+            Modifier.weight(1f), style = TextStyle(color = t.amberInk, fontSize = IosType.subheadline, lineHeight = 18.sp))
+        BasicText(stringResource(R.string.need_fix), Modifier.padding(start = 8.dp), style = TextStyle(color = t.amberInk, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+    }
+}
+
+private data class WelcomePage(val face: MascotState, val title: Int, val body: Int)
+
+/**
+ * First launch: what it does → what it needs → the line it never crosses → the checklist.
+ * Skip leaves for the app at once (the chat notice keeps asking for what is missing); shown once,
+ * and again from Settings.
+ */
+@Composable
+fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
+    val t = tint
+    val pages = listOf(
+        WelcomePage(MascotState.Wave, R.string.welcome_1_title, R.string.welcome_1_body),
+        WelcomePage(MascotState.PhoneUse, R.string.welcome_2_title, R.string.welcome_2_body),
+        WelcomePage(MascotState.Idle, R.string.welcome_3_title, R.string.welcome_3_body),
+    )
+    val pager = rememberPagerState { pages.size + 1 }
+    val scope = rememberCoroutineScope()
+    val missing = rememberMissing()
+    val fix = rememberFixer(openModel)
+    val last = pager.currentPage == pages.size
+    Column(Modifier.fillMaxSize().background(t.page).statusBarsPadding().navigationBarsPadding()) {
+        Box(Modifier.fillMaxWidth().height(52.dp)) {
+            if (!last) BasicText(stringResource(R.string.names_skip), Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onDone).padding(horizontal = 12.dp, vertical = 10.dp),
+                style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body))
+        }
+        HorizontalPager(pager, Modifier.weight(1f)) { i ->
+            if (i < pages.size) {
+                val p = pages[i]
+                // Each page settles in as it arrives: the picture lifts a little, the words follow.
+                val near = 1f - kotlin.math.abs(pager.currentPage - i + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
+                Column(Modifier.fillMaxSize().padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    PocketPicture(p.face, 148.dp, Modifier.graphicsLayer { translationY = (1f - near) * 24.dp.toPx(); alpha = .4f + .6f * near })
+                    Spacer(Modifier.height(28.dp))
+                    BasicText(stringResource(p.title, agentName()), style = TextStyle(color = t.label, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
+                    Spacer(Modifier.height(10.dp))
+                    BasicText(stringResource(p.body), Modifier.graphicsLayer { alpha = near },
+                        style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body, lineHeight = 22.sp, textAlign = TextAlign.Center))
+                }
+            } else {
+                Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.Center) {
+                    BasicText(stringResource(R.string.welcome_4_title), Modifier.padding(horizontal = 16.dp),
+                        style = TextStyle(color = t.label, fontSize = 22.sp, fontWeight = FontWeight.SemiBold))
+                    Spacer(Modifier.height(6.dp))
+                    BasicText(stringResource(R.string.welcome_4_body), Modifier.padding(horizontal = 16.dp),
+                        style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body, lineHeight = 21.sp))
+                    Section { NeedRows(missing, fix) }
+                }
+            }
+        }
+        Row(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            repeat(pages.size + 1) { i ->
+                val on by animateFloatAsState(if (pager.currentPage == i) 1f else 0f, spring(1f, 500f), label = "dot")
+                Box(Modifier.height(7.dp).width((7 + 11 * on).dp).clip(CircleShape).background(if (on > .5f) t.label else t.tertiaryLabel))
+            }
+        }
+        MainButton(stringResource(if (last) R.string.welcome_start else R.string.welcome_next), Modifier.padding(horizontal = 24.dp).padding(bottom = 12.dp)) {
+            if (last) onDone() else scope.launch { pager.animateScrollToPage(pager.currentPage + 1, animationSpec = tween(380)) }
+        }
+    }
+}

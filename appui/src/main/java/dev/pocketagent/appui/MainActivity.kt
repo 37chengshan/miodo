@@ -8,6 +8,20 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import dev.pocketagent.appui.ui.*
 import dev.pocketagent.appui.glass.GlassPalette
 import dev.pocketagent.appui.glass.LocalGlassPalette
 import dev.pocketagent.appui.proto.FakeSession
@@ -37,7 +51,30 @@ class MainActivity : ComponentActivity() {
                 LocalNames provides names,
                 LocalGlassPalette provides GlassPalette(isDark = dark, card = t.card, ink = t.label, canvasGrouped = t.page, accent = t.blue, highlight = t.amber, tint = t.blueSoft),
             ) {
-                ChatPage(session, lang, onGalleryNext = if (gallery) ({ session.next() }) else null, initialDraft = draft)
+                val prefs = remember { getSharedPreferences("app", MODE_PRIVATE) }
+                var welcomed by remember { mutableStateOf(prefs.getBoolean("welcomed", false) || intent.getBooleanExtra("skipWelcome", false)) }
+                var settings by remember { mutableStateOf(intent.getStringExtra("page") == "settings") }
+                var drawer by remember { mutableStateOf(intent.getStringExtra("page") == "drawer") }
+                var modelFromWelcome by remember { mutableStateOf(false) }
+                val chats = remember { Chats() }
+                val missing = rememberMissing()
+                val fix = rememberFixer(openModel = { settings = true })
+                Box(Modifier.fillMaxSize()) {
+                    DrawerHost(drawer, { drawer = it },
+                        panel = { DrawerPanel(chats, onPick = { chats.open(session, it); drawer = false }, onNew = { chats.startNew(session); drawer = false },
+                            onDelete = { chats.delete(session, it) }, onSettings = { settings = true }) },
+                    ) {
+                        ChatPage(session, lang, onGalleryNext = if (gallery) ({ session.next() }) else null, initialDraft = draft,
+                            onMenu = { chats.keep(session); drawer = true }, onNew = { chats.startNew(session) }, missing = missing, fix = fix)
+                    }
+                    AnimatedVisibility(settings, enter = slideInHorizontally(tween(340)) { it } + fadeIn(tween(200)), exit = slideOutHorizontally(tween(280)) { it } + fadeOut(tween(200))) {
+                        SettingsScreen(onClose = { settings = false }, onWelcome = { settings = false; drawer = false; welcomed = false })
+                    }
+                    AnimatedVisibility(!welcomed, enter = fadeIn(tween(240)), exit = fadeOut(tween(300)) + scaleOut(tween(300), targetScale = 1.04f)) {
+                        if (modelFromWelcome) SettingsScreen(onClose = { modelFromWelcome = false }, onWelcome = { modelFromWelcome = false })
+                        else Welcome(onDone = { prefs.edit().putBoolean("welcomed", true).apply(); welcomed = true }, openModel = { modelFromWelcome = true })
+                    }
+                }
             }
         }
     }

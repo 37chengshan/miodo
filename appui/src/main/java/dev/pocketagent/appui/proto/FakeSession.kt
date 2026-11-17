@@ -68,6 +68,8 @@ class FakeSession(private val sc: Script = Script.zh, private val clock: () -> L
     fun deny() { waiting = null; task(3, TaskState.Stopped); rows.add(Row.Assistant(++seq, sc.denied)); mood = Mood.Ready; stage = 6 }
     fun stop() { thinking = false; waiting = null; (rows.lastOrNull { it is Row.Task } as? Row.Task)?.let { t -> task(t.steps.count { it.state == StepState.Done }, TaskState.Stopped) }; mood = Mood.Ready; stage = 6 }
     fun reset() { rows.clear(); waiting = null; thinking = false; mood = Mood.Ready; stage = 0 }
+    /** Puts back a conversation picked from the drawer (finished; nothing is running in it). */
+    fun restore(saved: List<Row>) { reset(); rows.addAll(saved); seq = saved.maxOfOrNull { it.id } ?: 0L; stage = 6 }
 
     private fun task(done: Int, state: TaskState, waitingAt: Int = -1) {
         val over = state == TaskState.Done || state == TaskState.Stopped || state == TaskState.Failed

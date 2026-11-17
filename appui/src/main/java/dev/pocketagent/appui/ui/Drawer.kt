@@ -1,0 +1,174 @@
+package dev.pocketagent.appui.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.pocketagent.appui.R
+import dev.pocketagent.appui.mascot.MascotState
+import dev.pocketagent.appui.proto.FakeSession
+import dev.pocketagent.appui.proto.Row
+import kotlinx.coroutines.launch
+import java.util.Calendar
+
+/*
+ * The conversations drawer (merged spec #9, written from the behaviour, not ported): the list lies under
+ * the chat; opening slides the chat away to the end and lets it shrink a little, so the list shows beside
+ * it. Grouped by day, newest first; long press for Delete (no swipe inside the drawer). Settings live at
+ * the bottom. Tap or drag the chat back to close.
+ */
+
+data class SavedChat(val id: Long, val title: String, val at: Long, val rows: List<Row>)
+
+/** Conversations of this run (prototype: kept in memory; M1 stores them with the engine's sessions). */
+class Chats {
+    val list = mutableStateListOf<SavedChat>()
+    var current by mutableLongStateOf(System.currentTimeMillis()); private set
+
+    /** Keeps the open conversation in the list (only once something was said in it). */
+    fun keep(session: FakeSession) {
+        if (!session.started) return
+        val rows = session.rows.toList()
+        val title = rows.firstNotNullOfOrNull { (it as? Row.User)?.text?.takeIf(String::isNotBlank) }
+            ?: rows.firstNotNullOfOrNull { (it as? Row.Assistant)?.text } ?: return
+        val saved = SavedChat(current, title.lines().first().take(60), System.currentTimeMillis(), rows)
+        val i = list.indexOfFirst { it.id == current }
+        if (i >= 0) list.removeAt(i)
+        list.add(0, saved)
+    }
+
+    fun startNew(session: FakeSession) { keep(session); session.reset(); current = System.currentTimeMillis() }
+    fun open(session: FakeSession, chat: SavedChat) { if (chat.id == current) return; keep(session); session.restore(chat.rows); current = chat.id }
+    fun delete(session: FakeSession, chat: SavedChat) { list.removeAll { it.id == chat.id }; if (chat.id == current) { session.reset(); current = System.currentTimeMillis() } }
+}
+
+/** Drawer progress 0..1 lives in an Animatable so a drag can hold it anywhere and let go into a spring. */
+@Composable
+fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -> Unit, content: @Composable () -> Unit) {
+    val p = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val reduce = dev.pocketagent.appui.glass.rememberReducedMotion()
+    LaunchedEffect(open) { p.animateTo(if (open) 1f else 0f, if (reduce) spring(1f, 1500f) else spring(0.86f, 380f)) }
+    if (open) BackHandler { onOpen(false) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val reach = constraints.maxWidth * 0.82f
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = p.value.coerceIn(0f, 1f); translationX = -(1f - p.value) * 24.dp.toPx() }) { panel() }
+        Box(
+            Modifier.fillMaxSize()
+                .graphicsLayer {
+                    val k = p.value
+                    translationX = reach * k
+                    val s = 1f - 0.06f * k; scaleX = s; scaleY = s
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                    shape = RoundedCornerShape((28 * k).dp); clip = k > 0f
+                    shadowElevation = 24.dp.toPx() * k
+                },
+        ) {
+            content()
+            // While open the chat is a handle: tap or drag it back.
+            if (open || p.value > 0.01f) Box(
+                Modifier.fillMaxSize()
+                    .clickable(remember { MutableInteractionSource() }, null) { onOpen(false) }
+                    .pointerInput(reach) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = { val shut = p.value < 0.7f; scope.launch { p.animateTo(if (shut) 0f else 1f, spring(0.86f, 380f)) }; onOpen(!shut) },
+                        ) { ch, dx -> ch.consume(); scope.launch { p.snapTo((p.value + dx / reach).coerceIn(0f, 1f)) } }
+                    },
+            )
+        }
+    }
+}
+
+@Composable
+fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, onDelete: (SavedChat) -> Unit, onSettings: () -> Unit) {
+    val t = tint
+    val haptics = LocalHapticFeedback.current
+    val today = stringResource(R.string.drawer_today); val yesterday = stringResource(R.string.drawer_yesterday); val earlier = stringResource(R.string.drawer_earlier)
+    val grouped = remember(chats.list.toList()) { chats.list.groupBy { dayLabel(it.at, today, yesterday, earlier) } }
+    Column(Modifier.fillMaxHeight().fillMaxWidth(0.82f).background(t.page).statusBarsPadding().navigationBarsPadding()) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            BasicText(stringResource(R.string.cd_conversations), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = 22.sp, fontWeight = FontWeight.Bold))
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onNew), contentAlignment = Alignment.Center) {
+                GlyphIcon(Glyph.Compose, t.label, size = 20.dp)
+            }
+        }
+        if (chats.list.isEmpty()) {
+            // First empty: say it is normal and what makes one appear.
+            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                PocketPicture(MascotState.Sleep, 88.dp)
+                Spacer(Modifier.height(12.dp))
+                BasicText(stringResource(R.string.drawer_empty), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, lineHeight = 20.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+            }
+        } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+            grouped.forEach { (day, items) ->
+                item(key = "h-$day") {
+                    BasicText(day, Modifier.padding(start = 10.dp, top = 14.dp, bottom = 6.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
+                }
+                items(items, key = { it.id }) { c ->
+                    var menu by remember { mutableStateOf(false) }
+                    val on = c.id == chats.current
+                    Box {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) t.fill else Color.Transparent)
+                                .combinedClickable(onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }) { onPick(c) }
+                                .padding(horizontal = 10.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BasicText(c.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal))
+                            BasicText(clock(c.at), Modifier.padding(start = 8.dp), style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.footnote))
+                        }
+                        if (menu) androidx.compose.ui.window.Popup(onDismissRequest = { menu = false }, alignment = Alignment.CenterEnd) {
+                            BasicText(stringResource(R.string.drawer_delete), Modifier.shadow(12.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(t.card)
+                                .clickable(role = Role.Button) { menu = false; onDelete(c) }.padding(horizontal = 18.dp, vertical = 12.dp),
+                                style = TextStyle(color = t.red, fontSize = IosType.body))
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(0.5.dp).background(t.line))
+        Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onSettings).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp).clip(CircleShape).background(t.portrait)) { PocketPicture(MascotState.Idle, 36.dp) }
+            Spacer(Modifier.width(10.dp))
+            BasicText(agentName(), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.Medium))
+            GlyphIcon(Glyph.Gear, t.secondaryLabel, size = 22.dp, weight = 1.8.dp)
+        }
+    }
+}
+
+private fun clock(at: Long): String = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(at))
+
+private fun dayLabel(at: Long, today: String, yesterday: String, earlier: String): String {
+    fun day(ms: Long) = Calendar.getInstance().apply { timeInMillis = ms }.let { it.get(Calendar.YEAR) * 400 + it.get(Calendar.DAY_OF_YEAR) }
+    val d = day(System.currentTimeMillis()) - day(at)
+    return when (d) { 0 -> today; 1 -> yesterday; else -> earlier }
+}

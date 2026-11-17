@@ -1,0 +1,118 @@
+package dev.pocketagent.appui.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.pocketagent.appui.glass.pressableScale
+
+/*
+ * The grouped-list kit every settings and setup page is made of (iOS inset grouped style): a compact bar
+ * with a back chevron and a centred title, white cards on the page colour, 48dp rows, hairlines inset to
+ * the text. One radius (16), one row height, two text colours.
+ */
+
+@Composable
+fun GroupedPage(title: String, onBack: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
+    val t = tint
+    if (onBack != null) BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize().background(t.page).statusBarsPadding()) {
+        Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp)) {
+            if (onBack != null) Box(
+                Modifier.align(Alignment.CenterStart).size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) { GlyphIcon(Glyph.Back, t.blueText, size = 20.dp, weight = 2.2.dp) }
+            BasicText(title, Modifier.align(Alignment.Center).padding(horizontal = 56.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = t.label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
+        }
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 32.dp),
+            content = content,
+        )
+    }
+}
+
+/** A titled card of rows; the footer is the one place for a sentence of explanation. */
+@Composable
+fun Section(header: String? = null, footer: String? = null, rows: @Composable ColumnScope.() -> Unit) {
+    val t = tint
+    Spacer(Modifier.height(if (header != null) 20.dp else 12.dp))
+    if (header != null) BasicText(header, Modifier.padding(start = 16.dp, bottom = 6.dp),
+        style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(t.card), content = rows)
+    if (footer != null) BasicText(footer, Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
+        style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 17.sp))
+}
+
+/**
+ * One row: title (and an optional line under it) on the left, a value or [trailing] on the right,
+ * a chevron when it opens something. [last] drops the hairline.
+ */
+@Composable
+fun SettingRow(
+    title: String,
+    value: String? = null,
+    sub: String? = null,
+    valueColor: Color? = null,
+    last: Boolean = false,
+    chevron: Boolean = true,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+) {
+    val t = tint
+    Column(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (leading != null) { leading(); Spacer(Modifier.width(12.dp)) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                BasicText(title, style = TextStyle(color = t.label, fontSize = IosType.body))
+                if (sub != null) BasicText(sub, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 16.sp))
+            }
+            if (value != null) BasicText(value, Modifier.padding(start = 12.dp).widthIn(max = 180.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = valueColor ?: t.secondaryLabel, fontSize = IosType.body))
+            trailing?.invoke()
+            if (chevron && onClick != null) GlyphIcon(Glyph.Chevron, t.tertiaryLabel, Modifier.padding(start = 4.dp), size = 16.dp, weight = 2.dp)
+        }
+        if (!last) Box(Modifier.padding(start = if (leading != null) 60.dp else 16.dp).fillMaxWidth().height(0.5.dp).background(t.line))
+    }
+}
+
+/** A filled capsule for the one main action of a page. */
+@Composable
+fun MainButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val t = tint
+    val src = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Box(
+        modifier.fillMaxWidth().heightIn(min = 50.dp).pressableScale(src, shape = CircleShape).clip(CircleShape)
+            .background(if (enabled) t.solid else t.tertiaryFill)
+            .clickable(src, null, enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { BasicText(label, style = TextStyle(color = if (enabled) t.onSolid else t.secondaryLabel, fontSize = IosType.body, fontWeight = FontWeight.SemiBold)) }
+}
+
+/** A small round status mark: green tick when done, amber dot when it still needs you. */
+@Composable
+fun StatusMark(ok: Boolean) {
+    val t = tint
+    Box(Modifier.size(22.dp).clip(CircleShape).background(if (ok) t.green else t.amberSoft), contentAlignment = Alignment.Center) {
+        if (ok) GlyphIcon(Glyph.Check, Color.White, size = 14.dp, weight = 2.2.dp)
+        else Box(Modifier.size(8.dp).clip(CircleShape).background(t.amber))
+    }
+}

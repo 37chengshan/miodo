@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Small line glyphs standing in for the SF Symbols the iOS app uses (no icon font dependency). */
-enum class Glyph { Menu, Compose, Plus, ArrowUp, Stop, Wave, Check, Cross }
+enum class Glyph { Menu, Compose, Plus, ArrowUp, Stop, Wave, Check, Cross, Back, Chevron, Gear }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: Dp = 20.dp, weight: Dp = 2.dp) {
@@ -36,6 +36,16 @@ fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: D
             Glyph.Stop -> drawRoundRect(color, Offset(w * .25f, w * .25f), Size(w * .5f, w * .5f), CornerRadius(w * .08f))
             Glyph.Wave -> listOf(.3f, .6f, .9f, .6f, .3f).forEachIndexed { i, h -> val x = w * (.18f + i * .16f); drawLine(color, Offset(x, w * (.5f - h * .35f)), Offset(x, w * (.5f + h * .35f)), s, StrokeCap.Round) }
             Glyph.Check -> drawPath(Path().apply { moveTo(w * .2f, w * .52f); lineTo(w * .42f, w * .74f); lineTo(w * .8f, w * .28f) }, color, style = stroke)
+            Glyph.Back -> drawPath(Path().apply { moveTo(w * .62f, w * .18f); lineTo(w * .3f, w * .5f); lineTo(w * .62f, w * .82f) }, color, style = stroke)
+            Glyph.Chevron -> drawPath(Path().apply { moveTo(w * .4f, w * .22f); lineTo(w * .66f, w * .5f); lineTo(w * .4f, w * .78f) }, color, style = stroke)
+            Glyph.Gear -> {
+                drawCircle(color, w * .17f, Offset(w / 2, w / 2), style = stroke)
+                for (i in 0 until 8) {
+                    val a = Math.toRadians(i * 45.0); val c = kotlin.math.cos(a).toFloat(); val sn = kotlin.math.sin(a).toFloat()
+                    drawLine(color, Offset(w / 2 + c * w * .3f, w / 2 + sn * w * .3f), Offset(w / 2 + c * w * .42f, w / 2 + sn * w * .42f), s * 1.4f, StrokeCap.Round)
+                }
+                drawCircle(color, w * .3f, Offset(w / 2, w / 2), style = stroke)
+            }
             Glyph.Cross -> { drawLine(color, Offset(w * .25f, w * .25f), Offset(w * .75f, w * .75f), s, StrokeCap.Round); drawLine(color, Offset(w * .75f, w * .25f), Offset(w * .25f, w * .75f), s, StrokeCap.Round) }
         }
     }
