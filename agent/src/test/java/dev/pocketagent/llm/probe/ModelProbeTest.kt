@@ -269,4 +269,97 @@ class ModelProbeTest {
         assertEquals(TestResult.NotFound, probe().testConnection("deepseek", "ftp://nope", "m", key))
         assertEquals(0, server.requestCount)
     }
+
+    @Test
+    fun anInjectedClientCannotTurnOnRedirects() = runBlocking {
+        // OkHttp's default client follows redirects; the probe refuses them regardless.
+        val following = OkHttpClient.Builder().followRedirects(true).build()
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/elsewhere"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(chatReply()))
+        val result = ModelProbe(following).testConnection("custom", base(), "m", key)
+        assertEquals(TestResult.Unexpected(302), result)
+        assertEquals("a 3xx must not be followed to another host", 1, server.requestCount)
+    }
+
+    @Test
+    fun aTwoHundredMustHaveTheReplyShapeToBeOk() = runBlocking {
+        // An HTML landing page answered with 200 and the right content type is not a working setup.
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setHeader("Content-Type", "text/html")
+                .setBody("<html><body>Welcome to the proxy</body></html>"),
+        )
+        assertEquals(TestResult.Unexpected(200), probe().testConnection("custom", base(), "m", key))
+
+        server.enqueue(MockResponse().setResponseCode(204))
+        assertEquals(TestResult.Unexpected(204), probe().testConnection("custom", base(), "m", key))
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"error":{"message":"nope"}}"""))
+        assertEquals(TestResult.Unexpected(200), probe().testConnection("custom", base(), "m", key))
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"choices":[]}"""))
+        assertEquals(TestResult.Unexpected(200), probe().testConnection("custom", base(), "m", key))
+    }
+
+    @Test
+    fun aTwoHundredWithTheRightShapeIsOkForEveryFlavor() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody(chatReply()))
+        assertTrue(probe().testConnection("custom", base(), "m", key) is TestResult.Ok)
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"content":[{"type":"text","text":"pong"}]}"""))
+        assertTrue(probe().testConnection("anthropic", base(), "m", key) is TestResult.Ok)
+
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("""{"candidates":[{"content":{"parts":[{"text":"pong"}]},"finishReason":"STOP"}]}"""),
+        )
+        assertTrue(probe().testConnection("gemini", base(), "m", key) is TestResult.Ok)
+    }
+
+    @Test
+    fun anthropicModelListsFollowLastIdPages() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("""{"data":[{"id":"claude-a"}],"has_more":true,"last_id":"claude-a"}"""),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("""{"data":[{"id":"claude-b"}],"has_more":false}"""),
+        )
+        val ids = probe().listModels("anthropic", base(), key).getOrThrow()
+        assertEquals(listOf("claude-a", "claude-b"), ids)
+        assertEquals("/v1/models", server.takeRequest().path)
+        assertEquals("/v1/models?after_id=claude-a", server.takeRequest().path)
+    }
+
+    @Test
+    fun geminiModelListsFollowNextPageToken() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody(
+                    """{"models":[{"name":"models/gemini-2.5-flash"}],"nextPageToken":"page2"}""",
+                ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("""{"models":[{"name":"models/gemini-2.5-pro"}]}"""),
+        )
+        val ids = probe().listModels("gemini", base(), key).getOrThrow()
+        assertEquals(listOf("gemini-2.5-flash", "gemini-2.5-pro"), ids)
+        assertEquals("/v1beta/models", server.takeRequest().path)
+        assertEquals("/v1beta/models?pageToken=page2", server.takeRequest().path)
+    }
+
+    @Test
+    fun aRepeatingPageTokenDoesNotLoopForever() = runBlocking {
+        repeat(12) {
+            server.enqueue(
+                MockResponse().setResponseCode(200)
+                    .setBody("""{"models":[{"name":"models/gemini-2.5-flash"}],"nextPageToken":"same"}"""),
+            )
+        }
+        val ids = probe().listModels("gemini", base(), key).getOrThrow()
+        assertEquals(listOf("gemini-2.5-flash"), ids)
+        assertEquals("bounded by the page cap", 10, server.requestCount)
+    }
 }

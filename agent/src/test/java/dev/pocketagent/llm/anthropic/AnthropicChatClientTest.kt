@@ -13,6 +13,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -87,7 +88,8 @@ class AnthropicChatClientTest {
         val reply = turn()
         assertEquals("hello", reply.text)
         assertEquals(StopReason.EndTurn, reply.stop)
-        assertEquals(12, reply.usage!!.inputTokens)
+        // input_tokens + cache_read_input_tokens (4): every prompt token counts once.
+        assertEquals(12 + 4, reply.usage!!.inputTokens)
         assertEquals(3, reply.usage!!.outputTokens)
         assertEquals(4, reply.usage!!.cachedInputTokens)
         assertEquals(1, reply.attempts)
@@ -250,5 +252,80 @@ class AnthropicChatClientTest {
         val last = body.getJSONArray("messages").getJSONObject(body.getJSONArray("messages").length() - 1)
         assertEquals("user", last.getString("role"))
         assertEquals("tool_result", last.getJSONArray("content").getJSONObject(0).getString("type"))
+    }
+
+    @Test
+    fun aServerThatEchoesTheKeyCannotLeakIt() {
+        server.enqueue(
+            MockResponse().setResponseCode(400)
+                .setBody("""{"error":"invalid key $key (from header x-api-key: $key)"}"""),
+        )
+        val error = assertThrows(LlmError.Http::class.java) { turn() }
+        assertNoLeak(error)
+
+        server.enqueue(ok("""{"type":"error","error":{"message":"echo $key"}}"""))
+        val malformed = assertThrows(LlmError.Malformed::class.java) { turn() }
+        assertNoLeak(malformed)
+    }
+
+    @Test
+    fun aKeyOkHttpRefusesIsAFixedProtocolError() {
+        val badKey = "sk-test-anthropic-key\nINJECTED"
+        val client = AnthropicChatClient(server.url("/").toString().trimEnd('/'), badKey, 128)
+        val error = assertThrows(LlmError.Malformed::class.java) { client.start(request()).await() }
+        assertTrue("fixed wording, no copied exception text: ${error.message}",
+            error.message.orEmpty().contains("the request headers are not valid"))
+        assertFalse(error.message.orEmpty().contains("malformed: malformed:"))
+        assertFalse(error.toString().contains("sk-test-anthropic-key"))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun toolArgumentsAreCappedAtSixtyFourKiB() {
+        fun toolReply(pad: Int) = ok(
+            """
+            {"content":[{"type":"tool_use","id":"tu_1","name":"send","input":{"blob":"${"x".repeat(pad)}"}}],
+             "stop_reason":"tool_use"}
+            """.trimIndent(),
+        )
+        // Just under 64 KiB of arguments is allowed; far beyond it is a protocol violation.
+        server.enqueue(toolReply(pad = 64 * 1024 - 32))
+        assertEquals(1, turn().toolCalls.size)
+
+        server.enqueue(toolReply(pad = 64 * 1024 + 4096))
+        val error = assertThrows(LlmError.Malformed::class.java) { turn() }
+        assertTrue(error.message!!.contains("64 KiB"))
+    }
+
+    @Test
+    fun usageCountsEveryInputToken() {
+        server.enqueue(
+            ok(
+                """
+                {"content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn",
+                 "usage":{"input_tokens":10,"cache_read_input_tokens":5,"cache_creation_input_tokens":3,
+                          "output_tokens":7}}
+                """.trimIndent(),
+            ),
+        )
+        val usage = turn().usage!!
+        assertEquals(10 + 5 + 3, usage.inputTokens)
+        assertEquals(5, usage.cachedInputTokens)
+        assertEquals(7, usage.outputTokens)
+    }
+
+    /** No fragment of the key may appear in the message, the body, or the cause chain. */
+    private fun assertNoLeak(error: Throwable) {
+        assertFalse("message leaks the key", error.message.orEmpty().contains(key))
+        assertFalse("toString leaks the key", error.toString().contains(key))
+        if (error is LlmError.Http) {
+            assertFalse("body leaks the key", error.body.contains(key))
+            assertTrue("the secret must be replaced, not truncated away", error.body.contains("***"))
+        }
+        var cause = error.cause
+        while (cause != null) {
+            assertFalse("cause leaks the key", cause.message.orEmpty().contains(key))
+            cause = cause.cause
+        }
     }
 }

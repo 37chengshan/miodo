@@ -161,16 +161,37 @@ class OkHttpChatClient(
             } catch (e: LlmError) {
                 // Contract: once cancel() happened, every await observes Cancelled, never an error
                 // that the cancellation itself produced.
-                publishedFailure = if (cancelled.get()) LlmError.Cancelled() else e
+                publishedFailure = if (cancelled.get()) LlmError.Cancelled() else redact(e)
             } catch (e: InterruptedException) {
                 publishedFailure = LlmError.Cancelled()
             } catch (e: Exception) {
-                // await() must only ever throw LlmError; surface internal bugs as Malformed.
-                publishedFailure = LlmError.Malformed("internal ${e.javaClass.simpleName}: ${e.message}")
+                // await() must only ever throw LlmError; surface internal bugs as Malformed, with no
+                // copied message (a header value — the key — can be inside one).
+                publishedFailure = LlmError.Malformed("internal ${e.javaClass.simpleName}")
             } finally {
                 done.countDown()
             }
         }
+
+        /**
+         * The key may sit in a server's error body or in a rejected 200 envelope; every outward error
+         * text is rewritten so it cannot travel. Substitution, not truncation.
+         */
+        private fun redact(error: LlmError): LlmError = when (error) {
+            is LlmError.Http -> LlmError.Http(error.code, redactSecret(error.body), error.attempts)
+            is LlmError.Malformed -> LlmError.Malformed(redactSecret(detail(error, "malformed: ")))
+            is LlmError.Truncated -> LlmError.Truncated(redactSecret(detail(error, "truncated: ")))
+            is LlmError.Tls -> LlmError.Tls(redactSecret(detail(error, "tls: ")))
+            else -> error
+        }
+
+        /** The LlmError constructors already prefix their detail; do not stack a second one. */
+        private fun detail(error: LlmError, prefix: String): String =
+            error.message.orEmpty().removePrefix(prefix)
+
+        /** OkHttp refuses a header value with control/non-ASCII bytes and quotes the value in its error. */
+        private fun redactSecret(text: String): String =
+            if (!text.contains(apiKey) || apiKey.isEmpty()) text else text.replace(apiKey, "***")
 
         private fun execute(): Turn {
             val payload = RequestJson.encode(request)
@@ -197,11 +218,16 @@ class OkHttpChatClient(
                 if (cancelled.get()) throw LlmError.Cancelled()
                 val remainingMs = remainingMillis(deadlineAt)
                 if (remainingMs <= 0L) throw LlmError.Timeout()
-                val outgoing = Request.Builder()
-                    .url(endpoint)
-                    .header("Authorization", "Bearer $apiKey")
-                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
-                    .build()
+                val outgoing = try {
+                    Request.Builder()
+                        .url(endpoint)
+                        .header("Authorization", "Bearer $apiKey")
+                        .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                        .build()
+                } catch (e: IllegalArgumentException) {
+                    // Never copy the message: OkHttp's header validation quotes the value (the key).
+                    throw LlmError.Malformed("the request headers are not valid")
+                }
                 val call = client.newCall(outgoing)
                 activeCall = call
                 if (remainingMs != NO_DEADLINE) {

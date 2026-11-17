@@ -157,11 +157,11 @@ object Providers {
      */
     fun normalize(spec: ProviderSpec, rawUrl: String?): String {
         val parts = split(spec, rawUrl)
-        var path = parts.path
+        // Trailing slashes first: a pasted model endpoint often ends with one.
+        var path = trim(parts.path)
         // A pasted model endpoint (/v1beta/models/gemini-2.5-flash:generateContent, Gemini) has no
-        // fixed suffix to match, so cut it off by shape first.
-        path = MODEL_ACTION.replace(path, "")
-        path = trim(path)
+        // fixed suffix to match, so cut it off by shape next.
+        path = trim(MODEL_ACTION.replace(path, ""))
         var strips = 0
         while (strips++ < MAX_TAIL_STRIPS) {
             val tail = tails(spec).firstOrNull { path.endsWith(it, ignoreCase = true) } ?: break

@@ -253,3 +253,68 @@ probe.testConnection(provider, rawUrl, model, key)      // TestResult
 | 4 | `ModelSaver` 先存地址后存 key | `ModelSaverTest` **1 failed**：`theKeyIsStoredBeforeTheAddress` |
 
 `grep -rn MUTATION` 已确认为空；还原后 156 + 4 全绿。
+
+---
+
+## 12. F-fix3（OCR 协议 11 条）
+
+验收（复跑，`--rerun-tasks`）：`:agent:testDebugUnitTest :appui:testDebugUnitTest :m0c-core:test :appui:assembleDebug` → **BUILD SUCCESSFUL**；**agent 180 全绿**（原 156 + 24）、**appui 4**、**m0c-core 99**。OpenAI oracle：`./gradlew -p m0/llm/jvm/okhttp test` **60/60**（含脱敏改动；两份 `OkHttpChatClient.kt` 仍逐字节相同，见下）；说明见 §12.5 的时序用例。
+
+### 12.1 key 泄漏（第 1–3 条）
+
+| 改动 | 位置 |
+|---|---|
+| `WireRequestSpec.redact(text)` + `redactSecret(text, secret)`（把 key **替换**成 `***`，不是截断） | `agent/src/main/java/dev/pocketagent/llm/http/WireProtocol.kt:18-30` |
+| `WireClient` 在**唯一出口** `executeSafely` 对每个 `LlmError` 做脱敏：`Http.body`、`Malformed`、`Truncated`、`Tls` 的 detail 全部替换；重试后的二次构造也包在同一个 try 里；内部异常不再拷贝 `e.message` | `…/llm/http/WireClient.kt:104-155`、`:136-146`（脱敏与 detail 去重前缀） |
+| 三个协议实现 `redact`：Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，OpenAI 请求用 `Authorization` | `…/llm/anthropic/AnthropicChatClient.kt:67`、`…/llm/gemini/GeminiChatClient.kt:68`、`…/llm/ProviderClients.kt:54` |
+| `ModelProbe` 的错误边界：`LlmError.Http.body` 脱敏；构造请求的 `IllegalArgumentException` 转成固定文案 | `…/llm/probe/ModelProbe.kt:90-94`、`:80-86` |
+| 请求头构造失败 → 固定文案（不拷贝 OkHttp 的异常文本，它的消息里有 header 值） | `WireClient.kt:145-155`；`…/llm/okhttp/OkHttpChatClient.kt:193-219`（`redact` + 固定文案），同一份改动同步到 `m0/llm/jvm/okhttp/src/main/kotlin/…/OkHttpChatClient.kt`，两份仍 `diff` 为空 |
+
+测试：`AnthropicChatClientTest.aServerThatEchoesTheKeyCannotLeakIt`（400 body 回显 key → `Http.body` 无 key 且有 `***`；200 里的 error 对象 → `Malformed` 无 key）、`GeminiChatClientTest.aServerThatEchoesTheKeyCannotLeakIt`、`OpenAiRedactionTest`（3 个：400 body 回显、200 非对象 body 回显、坏 key 固定文案）、`AnthropicChatClientTest.aKeyOkHttpRefusesIsAFixedProtocolError`、`GeminiChatClientTest.aKeyOkHttpRefusesIsAFixedProtocolError`、`OpenAiRedactionTest.aKeyOkHttpRefusesIsAFixedProtocolError`（都断言 message/toString/cause 链无 key，且没有 `malformed: malformed:` 双前缀）。
+
+### 12.2 快照与地址（第 4、11 条）
+
+| 改动 | 位置 |
+|---|---|
+| `ModelPair`：配置 + key 的一次读，`ModelSaver` 的整次写都走同一把 `ModelPair.LOCK`，规划器读不到「A 的地址 + B 的 key」；`toString` 不含 key | `agent/src/main/java/dev/pocketagent/model/ModelPair.kt:12-30`；写侧 `…/model/ModelSaver.kt:27-29`；读侧 `agent/src/main/java/dev/pocketagent/agent/LlmPlanner.kt:31-35` |
+| `Providers.normalize`：先 trim 路径再匹配 `MODEL_ACTION`（粘贴的 Gemini 完整 endpoint 末尾带 `/` 也能剥掉）；非法端口由 `HttpUrl` 拒绝 | `…/model/Providers.kt:160-165` |
+
+测试：`ModelPairTest`（3 个：`aReaderNeverSeesTheNewAddressWithTheOldKey`（每次 store 调用 sleep 2ms 放大窗口，20 轮双写 + 并发读，任何「地址与 key 不配套」都算失败）、`noKeyMeansNoPair`、`thePairNeverPrintsItsKey`）；`ProvidersTest.aModelEndpointWithATrailingSlashStillStripsToTheBase`；端口用例在 §11.1（`https://api.example.com:abc/v1`、`:99999`）。
+
+### 12.3 合同一致性（第 5–8 条）
+
+| 改动 | 位置 |
+|---|---|
+| Gemini `finishReason=STOP` 且带 functionCall → `StopReason.ToolUse` | `…/llm/gemini/GeminiChatClient.kt:135-142` |
+| Gemini `functionCall.args` 缺失 → `{}` | `:124` |
+| Gemini `thought` 严格布尔（字符串 → `Malformed`） | `:111`；读取器 `…/llm/http/JsonFields.kt:44-51` |
+| Anthropic/Gemini 单个 tool call 参数 > 64 KiB → `Malformed`（与 OpenAI 同一规则） | `JsonFields.kt:57-64`（`requireToolArguments`，含 UTF-8 计数）；调用点 `AnthropicChatClient.kt:132`、`GeminiChatClient.kt:126` |
+| Anthropic usage：`inputTokens = input + cache_read + cache_creation`，`cachedInputTokens = cache_read` | `AnthropicChatClient.kt:152-166` |
+| Gemini 2.5+ 规划请求关闭 thinking（`thinkingBudget: 0`），2.0 等不支持该字段的模型不发送 | `GeminiChatClient.kt:164-170`、`:267-273`（`gemini-2.5`/`gemini-3` 才发） |
+
+测试：`GeminiChatClientTest` 新增 `stopWithAFunctionCallIsToolUse`、`aFunctionCallWithoutArgsGetsAnEmptyObject`、`thoughtMustBeABoolean`、`toolArgumentsAreCappedAtSixtyFourKiB`、`thinkingIsDisabledOnlyWhereTheModelSupportsIt`（2.5 → 有、3.0 → 有、2.0 → 无）；`AnthropicChatClientTest` 新增 `toolArgumentsAreCappedAtSixtyFourKiB`、`usageCountsEveryInputToken`（10+5+3=18）、并把 `parsesTextStopReasonAndUsage` 的期望改成「input + cache_read」。
+
+### 12.4 probe 与地址（第 9–10 条）
+
+| 改动 | 位置 |
+|---|---|
+| 注入的 `OkHttpClient` 也派生一个**关闭重定向**的副本（`followRedirects`/`followSslRedirects` 都关），3xx 不跟 | `…/llm/probe/ModelProbe.kt:61-72` |
+| 2xx 必须结构正确才算 `Ok`：按 flavor 校验（OpenAI `choices[0].message`、Anthropic `content` 数组、Gemini `candidates` 非空），且 200 里带 `error` 对象不算 Ok；HTML/204 解析失败也不算 | `:200-206`、`:249-270` |
+| 模型列表分页：Gemini `nextPageToken`（`?pageToken=`）、Anthropic `has_more`+`last_id`（`?after_id=`），最多 10 页 | `:96-121`、`:219-247` |
+
+测试：`ModelProbeTest` 新增 `anInjectedClientCannotTurnOnRedirects`（注入一个默认会跟随重定向的 client → 302 判 `Unexpected(302)`、只有 1 个请求）、`aTwoHundredMustHaveTheReplyShapeToBeOk`（HTML/204/error 对象/空 choices 都不是 Ok）、`aTwoHundredWithTheRightShapeIsOkForEveryFlavor`、`anthropicModelListsFollowLastIdPages`（断言第二个请求 `/v1/models?after_id=claude-a`）、`geminiModelListsFollowNextPageToken`（`/v1beta/models?pageToken=page2`）、`aRepeatingPageTokenDoesNotLoopForever`（10 页上限）。
+
+### 12.5 变异测试（4 个，全部变红后已还原）
+
+| # | 变异 | 结果 |
+|---|---|---|
+| 1 | `redactSecret` 退化成恒等（不脱敏） | Anthropic/Gemini **2 failed**：`aServerThatEchoesTheKeyCannotLeakIt` |
+| 2 | 删掉「STOP + 有 toolCall → ToolUse」分支 | `GeminiChatClientTest` **1 failed**：`stopWithAFunctionCallIsToolUse` |
+| 3 | probe 任何 2xx 都判 Ok（去掉结构校验） | `ModelProbeTest` **1 failed**：`aTwoHundredMustHaveTheReplyShapeToBeOk` |
+| 4 | 去掉 64 KiB 参数上限 | Anthropic/Gemini **2 failed**：`toolArgumentsAreCappedAtSixtyFourKiB` |
+
+**oracle 的时序用例**：`v3-cancel-races-completion` 在机器负载高时偶发失败（message 是「0ms after cancel started」，即探针的两个时间戳几乎同时）。我做了对照测量：同一台机器交替跑「未改动的基线副本」和「本单改动」各 3 次，**基线也失败过 1 次**，我的改动 3 次全过（此前高负载下失败过 2 次）。该失败点只读 `await()` 的返回时间，而本单没有改 `await()`/发布路径（diff 只有错误文本格式化、请求构造包装、以及协议解析）：`m0/llm/jvm/okhttp/NOTES.md` §13 已记录这个测量窗口残差。其余 59 个 case 每次都过。
+
+### 12.6 仍保留的限制
+
+§9.3（keystore 实现需真机验证）、§9.4（非流式）、§9.5（Gemini tool 结果需同请求内有对应 call）、§9.7、§9.8 不变；新增一条：OpenAI 客户端的脱敏只覆盖它自己的错误文本，`RequestJson`/`StrictJson` 的「不合法 JSON」消息本身不含原始 payload（`StrictJson` 只报字符位置），所以那条路径不会回显 key——需要 `JSONObject` 拒绝时才引用 payload（已有测试覆盖）。

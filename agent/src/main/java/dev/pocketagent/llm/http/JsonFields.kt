@@ -1,6 +1,7 @@
 package dev.pocketagent.llm.http
 
 import dev.pocketagent.llm.LlmError
+import dev.pocketagent.llm.okhttp.StrictJson
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -49,6 +50,48 @@ internal fun intOrNull(source: JSONObject, key: String, path: String): Int? {
     }
     return asDouble.toInt()
 }
+
+internal fun booleanOrNull(source: JSONObject, key: String, path: String): Boolean? {
+    if (!source.has(key)) return null
+    return when (val value = source.opt(key)) {
+        null, JSONObject.NULL -> null
+        is Boolean -> value
+        else -> throw LlmError.Malformed("$path.$key must be a boolean")
+    }
+}
+
+/**
+ * One tool call's arguments must be exactly one JSON object of at most 64 KiB — the same rule the
+ * OpenAI adapter enforces, so a Turn means the same thing whichever provider produced it.
+ */
+internal fun requireToolArguments(toolCallId: String, arguments: String) {
+    if (utf8ByteLength(arguments) > MAX_TOOL_ARGUMENT_BYTES) {
+        throw LlmError.Malformed("tool call $toolCallId arguments exceed 64 KiB")
+    }
+    StrictJson.requireObject(arguments, "tool call $toolCallId arguments")
+}
+
+/** Exact UTF-8 byte length. */
+internal fun utf8ByteLength(text: CharSequence): Long {
+    var bytes = 0L
+    var index = 0
+    while (index < text.length) {
+        val c = text[index]
+        bytes += when {
+            c.code < 0x80 -> 1
+            c.code < 0x800 -> 2
+            Character.isHighSurrogate(c) && index + 1 < text.length && Character.isLowSurrogate(text[index + 1]) -> {
+                index++
+                4
+            }
+            else -> 3
+        }
+        index++
+    }
+    return bytes
+}
+
+private const val MAX_TOOL_ARGUMENT_BYTES = 64L * 1024
 
 /** `[0]`-style path element for error messages. */
 internal fun at(path: String, index: Int) = "$path[$index]"

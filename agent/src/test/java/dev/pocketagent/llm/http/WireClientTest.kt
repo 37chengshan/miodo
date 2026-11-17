@@ -54,6 +54,8 @@ class WireClientTest {
 
         override fun encode(request: ChatRequest): String = """{"model":"${request.model}","stream":false}"""
 
+        override fun redact(text: String): String = text
+
         override fun parse(payload: String, attempts: Int): Turn = Turn(
             text = payload,
             reasoning = null,

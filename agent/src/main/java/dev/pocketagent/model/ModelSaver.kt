@@ -24,7 +24,10 @@ class ModelSaver(
     private val config: ModelConfigStore,
     private val secrets: SecretStore,
 ) {
-    fun save(provider: String?, baseUrl: String?, model: String?, key: String?): ModelSaveResult {
+    fun save(provider: String?, baseUrl: String?, model: String?, key: String?): ModelSaveResult =
+        synchronized(ModelPair.LOCK) { saveLocked(provider, baseUrl, model, key) }
+
+    private fun saveLocked(provider: String?, baseUrl: String?, model: String?, key: String?): ModelSaveResult {
         val keyToStore = key?.trim()?.takeIf { it.isNotEmpty() }
         keyToStore?.let { ApiKey.problem(it) }?.let { return ModelSaveResult.Rejected(it) }
         val target = Providers.spec(provider)

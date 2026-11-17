@@ -86,6 +86,21 @@ class ProvidersTest {
     }
 
     @Test
+    fun aModelEndpointWithATrailingSlashStillStripsToTheBase() {
+        assertEquals(
+            "https://generativelanguage.googleapis.com",
+            Providers.normalize(
+                "gemini",
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent/",
+            ),
+        )
+        assertEquals(
+            "https://api.deepseek.com/v1",
+            Providers.normalize("deepseek", "https://api.deepseek.com/v1/chat/completions//"),
+        )
+    }
+
+    @Test
     fun toleratesSpacesCaseAndQueryTails() {
         assertEquals(
             "https://api.deepseek.com/v1",

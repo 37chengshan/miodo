@@ -12,6 +12,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -246,5 +247,118 @@ class GeminiChatClientTest {
         val declaration = body.getJSONArray("tools").getJSONObject(0).getJSONArray("functionDeclarations").getJSONObject(0)
         assertEquals("send", declaration.getString("name"))
         assertTrue(declaration.getJSONObject("parameters").has("properties"))
+    }
+
+    @Test
+    fun aServerThatEchoesTheKeyCannotLeakIt() {
+        server.enqueue(
+            MockResponse().setResponseCode(403)
+                .setBody("""{"error":{"message":"bad x-goog-api-key: $key"}}"""),
+        )
+        val error = assertThrows(LlmError.Http::class.java) { turn() }
+        assertFalse(error.body.contains(key))
+        assertTrue(error.body.contains("***"))
+        assertFalse(error.toString().contains(key))
+
+        server.enqueue(ok("""{"error":{"message":"echo $key"}}"""))
+        val malformed = assertThrows(LlmError.Malformed::class.java) { turn() }
+        assertFalse(malformed.message.orEmpty().contains(key))
+    }
+
+    @Test
+    fun aKeyOkHttpRefusesIsAFixedProtocolError() {
+        val badKey = "sk-test-gemini-key\nINJECTED"
+        val client = GeminiChatClient(server.url("/").toString().trimEnd('/'), badKey, 128)
+        val error = assertThrows(LlmError.Malformed::class.java) { client.start(request()).await() }
+        assertTrue("fixed wording, no copied exception text: ${error.message}",
+            error.message.orEmpty().contains("the request headers are not valid"))
+        assertFalse(error.message.orEmpty().contains("malformed: malformed:"))
+        assertFalse(error.toString().contains("sk-test-gemini-key"))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun stopWithAFunctionCallIsToolUse() {
+        server.enqueue(
+            ok(
+                """
+                {"candidates":[{"content":{"parts":[{"functionCall":{"name":"send","args":{"to":"a"}}}]},
+                  "finishReason":"STOP"}]}
+                """.trimIndent(),
+            ),
+        )
+        val reply = turn()
+        assertEquals(StopReason.ToolUse, reply.stop)
+        assertEquals("send", reply.toolCalls.single().name)
+    }
+
+    @Test
+    fun aFunctionCallWithoutArgsGetsAnEmptyObject() {
+        server.enqueue(
+            ok(
+                """
+                {"candidates":[{"content":{"parts":[{"functionCall":{"name":"now"}}]},"finishReason":"STOP"}]}
+                """.trimIndent(),
+            ),
+        )
+        val args = turn().toolCalls.single().argumentsJson
+        assertEquals("{}", args)
+    }
+
+    @Test
+    fun thoughtMustBeABoolean() {
+        server.enqueue(
+            ok(
+                """
+                {"candidates":[{"content":{"parts":[{"text":"hmm","thought":"yes"},{"text":"answer"}]},
+                  "finishReason":"STOP"}]}
+                """.trimIndent(),
+            ),
+        )
+        val error = assertThrows(LlmError.Malformed::class.java) { turn() }
+        assertTrue(error.message!!.contains("thought"))
+    }
+
+    @Test
+    fun toolArgumentsAreCappedAtSixtyFourKiB() {
+        fun callReply(pad: Int) = ok(
+            """
+            {"candidates":[{"content":{"parts":[{"functionCall":{"name":"send","args":{"blob":"${"x".repeat(pad)}"}}}]},
+              "finishReason":"STOP"}]}
+            """.trimIndent(),
+        )
+        server.enqueue(callReply(pad = 64 * 1024 - 32))
+        assertEquals(1, turn().toolCalls.size)
+
+        server.enqueue(callReply(pad = 64 * 1024 + 4096))
+        val error = assertThrows(LlmError.Malformed::class.java) { turn() }
+        assertTrue(error.message!!.contains("64 KiB"))
+    }
+
+    @Test
+    fun thinkingIsDisabledOnlyWhereTheModelSupportsIt() {
+        server.enqueue(ok(textReply))
+        turn(model = "gemini-2.5-flash")
+        val budget = JSONObject(server.takeRequest().body.readUtf8())
+            .getJSONObject("generationConfig")
+            .getJSONObject("thinkingConfig")
+            .getInt("thinkingBudget")
+        assertEquals(0, budget)
+
+        server.enqueue(ok(textReply))
+        turn(model = "gemini-3-pro")
+        assertTrue(
+            JSONObject(server.takeRequest().body.readUtf8())
+                .getJSONObject("generationConfig")
+                .has("thinkingConfig"),
+        )
+
+        server.enqueue(ok(textReply))
+        turn(model = "gemini-2.0-flash")
+        assertFalse(
+            JSONObject(server.takeRequest().body.readUtf8())
+                .getJSONObject("generationConfig")
+                .has("thinkingConfig"),
+        )
     }
 }

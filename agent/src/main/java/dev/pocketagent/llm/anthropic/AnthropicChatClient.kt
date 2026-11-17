@@ -20,6 +20,8 @@ import dev.pocketagent.llm.http.at
 import dev.pocketagent.llm.http.intOrNull
 import dev.pocketagent.llm.http.objectOrNull
 import dev.pocketagent.llm.http.rejectErrorObject
+import dev.pocketagent.llm.http.redactSecret
+import dev.pocketagent.llm.http.requireToolArguments
 import dev.pocketagent.llm.http.stringOrNull
 import dev.pocketagent.llm.okhttp.StrictJson
 import okhttp3.OkHttpClient
@@ -61,6 +63,8 @@ internal class AnthropicProtocol(
     }
 
     override fun endpointPath(model: String): String = "v1/messages"
+
+    override fun redact(text: String): String = redactSecret(text, apiKey)
 
     override fun applyHeaders(builder: Request.Builder) {
         if (apiKey.isNotBlank()) builder.header("x-api-key", apiKey)
@@ -125,7 +129,7 @@ internal class AnthropicProtocol(
                     val input = objectOrNull(block, "input", path)
                         ?: throw LlmError.Malformed("$path has no input object")
                     val arguments = input.toString()
-                    StrictJson.requireObject(arguments, "tool call $id input")
+                    requireToolArguments(id, arguments)
                     toolCalls.add(ToolCall(id, name, arguments))
                 }
 
@@ -149,10 +153,14 @@ internal class AnthropicProtocol(
         val raw = stringOrNull(root, "stop_reason", "response")
         val stop = if (raw.isNullOrEmpty()) StopReason.Unknown("") else stopReason(raw)
         val usage = objectOrNull(root, "usage", "response")?.let {
+            val cached = intOrNull(it, "cache_read_input_tokens", "usage") ?: 0
+            val created = intOrNull(it, "cache_creation_input_tokens", "usage") ?: 0
+            // Anthropic reports the uncached part separately; the Turn contract counts every input
+            // token, so the prompt total is input + cache read + cache created.
             Usage(
-                inputTokens = intOrNull(it, "input_tokens", "usage") ?: 0,
+                inputTokens = (intOrNull(it, "input_tokens", "usage") ?: 0) + cached + created,
                 outputTokens = intOrNull(it, "output_tokens", "usage") ?: 0,
-                cachedInputTokens = intOrNull(it, "cache_read_input_tokens", "usage") ?: 0,
+                cachedInputTokens = cached,
                 reasoningTokens = 0,
             )
         }

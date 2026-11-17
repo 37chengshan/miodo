@@ -66,6 +66,8 @@ object ProviderClients {
         private val maxTokens: Int,
         private val tokenLimitParam: String,
     ) : WireRequestSpec {
+        override fun redact(text: String): String = dev.pocketagent.llm.http.redactSecret(text, apiKey)
+
         override fun endpointPath(model: String): String = "chat/completions"
 
         override fun applyHeaders(builder: Request.Builder) {

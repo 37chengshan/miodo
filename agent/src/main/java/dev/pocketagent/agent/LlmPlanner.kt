@@ -8,6 +8,7 @@ import dev.pocketagent.llm.Part
 import dev.pocketagent.llm.ProviderClients
 import dev.pocketagent.llm.StopReason
 import dev.pocketagent.model.ModelConfigStore
+import dev.pocketagent.model.ModelPair
 import dev.pocketagent.model.ModelSettings
 import dev.pocketagent.model.ModelStorage
 import dev.pocketagent.secrets.SecretStore
@@ -28,9 +29,10 @@ class LlmPlanner(
     constructor(context: Context) : this(ModelStorage.config(context), ModelStorage.secrets(context))
 
     override fun plan(userText: String, context: PlanContext): AgentPlan {
-        val settings = config.read()
-        val key = secrets.get(SecretStore.LLM) ?: throw PlannerUnavailable("LLM not configured")
-        val client = createClient(settings, key)
+        // Settings and key are one snapshot: never the new address with the previous key.
+        val pair = ModelPair.read(config, secrets) ?: throw PlannerUnavailable("LLM not configured")
+        val settings = pair.settings
+        val client = createClient(settings, pair.key)
         val request = ChatRequest(
             model = settings.model,
             messages = listOf(

@@ -15,11 +15,14 @@ import dev.pocketagent.llm.http.DEFAULT_WIRE_CLIENT
 import dev.pocketagent.llm.http.WireClient
 import dev.pocketagent.llm.http.WireProtocol
 import dev.pocketagent.llm.http.abbreviate
+import dev.pocketagent.llm.http.booleanOrNull
 import dev.pocketagent.llm.http.arrayOrNull
 import dev.pocketagent.llm.http.at
 import dev.pocketagent.llm.http.intOrNull
 import dev.pocketagent.llm.http.objectOrNull
+import dev.pocketagent.llm.http.redactSecret
 import dev.pocketagent.llm.http.rejectErrorObject
+import dev.pocketagent.llm.http.requireToolArguments
 import dev.pocketagent.llm.http.stringOrNull
 import dev.pocketagent.llm.okhttp.StrictJson
 import okhttp3.OkHttpClient
@@ -62,6 +65,8 @@ internal class GeminiProtocol(
 
     override fun endpointPath(model: String): String = "v1beta/models/${model.removePrefix("models/")}:generateContent"
 
+    override fun redact(text: String): String = redactSecret(text, apiKey)
+
     override fun applyHeaders(builder: Request.Builder) {
         if (apiKey.isNotBlank()) builder.header("x-goog-api-key", apiKey)
     }
@@ -71,7 +76,7 @@ internal class GeminiProtocol(
         val system = request.messages.filterIsInstance<Message.System>().joinToString("\n\n") { it.text }
         if (system.isNotEmpty()) body.put("systemInstruction", JSONObject().put("parts", JSONArray().put(text(system))))
         body.put("contents", encodeContents(request.messages))
-        body.put("generationConfig", JSONObject().put("maxOutputTokens", maxTokens))
+        body.put("generationConfig", generationConfig(request.model))
         if (request.tools.isNotEmpty()) body.put("tools", encodeTools(request.tools))
         return body.toString()
     }
@@ -103,7 +108,7 @@ internal class GeminiProtocol(
                     ?: throw LlmError.Malformed("$path is not an object")
                 val piece = stringOrNull(part, "text", path)
                 if (!piece.isNullOrEmpty()) {
-                    if (part.optBoolean("thought", false)) {
+                    if (booleanOrNull(part, "thought", path) == true) {
                         reasoning.append(piece)
                         reasoningSeen = true
                     } else {
@@ -115,16 +120,25 @@ internal class GeminiProtocol(
                 if (call != null) {
                     val name = stringOrNull(call, "name", "$path.functionCall")?.takeIf { it.isNotEmpty() }
                         ?: throw LlmError.Malformed("$path.functionCall has no name")
-                    val args = objectOrNull(call, "args", "$path.functionCall").toString()
+                    // No args means "no parameters"; the Turn contract wants a JSON object either way.
+                    val args = (objectOrNull(call, "args", "$path.functionCall") ?: JSONObject()).toString()
+                    val id = "gemini-call-$index"
+                    requireToolArguments(id, args)
                     // Gemini sends no call id; ids are only ever echoed back to the model we generate them for.
-                    toolCalls.add(ToolCall("gemini-call-$index", name, args))
+                    toolCalls.add(ToolCall(id, name, args))
                 }
             }
         }
 
         if (!textSeen && !reasoningSeen && toolCalls.isEmpty()) throw LlmError.Empty()
         val raw = stringOrNull(candidate, "finishReason", "response.candidates[0]")
-        val stop = if (raw.isNullOrEmpty()) StopReason.Unknown("") else stopReason(raw)
+        val stop = when {
+            raw.isNullOrEmpty() -> StopReason.Unknown("")
+            // Gemini reports STOP even when the reply is a function call; the Turn contract says a
+            // reply carrying tool calls is ToolUse, so the caller does not treat it as a final answer.
+            raw == "STOP" && toolCalls.isNotEmpty() -> StopReason.ToolUse
+            else -> stopReason(raw)
+        }
         val usage = objectOrNull(root, "usageMetadata", "response")?.let {
             Usage(
                 inputTokens = intOrNull(it, "promptTokenCount", "usageMetadata") ?: 0,
@@ -141,6 +155,19 @@ internal class GeminiProtocol(
             usage = usage,
             attempts = attempts,
         )
+    }
+
+    /**
+     * Gemini 2.5+ spends output tokens on thinking before answering; with `maxOutputTokens` at the
+     * planner's 1024 that can come back as an Empty reply. Planning needs the JSON, not reasoning,
+     * so thinking is switched off where the model supports the switch (2.0 models reject it).
+     */
+    private fun generationConfig(model: String): JSONObject {
+        val config = JSONObject().put("maxOutputTokens", maxTokens)
+        if (supportsThinkingBudget(model)) {
+            config.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+        }
+        return config
     }
 
     private fun encodeContents(messages: List<Message>): JSONArray {
@@ -237,10 +264,22 @@ internal class GeminiProtocol(
 
     private fun text(value: String) = JSONObject().put("text", value)
 
+    private fun supportsThinkingBudget(model: String): Boolean {
+        val match = THINKING_MODEL.find(model.removePrefix("models/")) ?: return false
+        val major = match.groupValues[1].toIntOrNull() ?: return false
+        val minor = match.groupValues[2].toIntOrNull() ?: 0
+        return major > 2 || (major == 2 && minor >= 5)
+    }
+
     private fun stopReason(raw: String): StopReason = when (raw) {
         "STOP" -> StopReason.EndTurn
         "MAX_TOKENS" -> StopReason.MaxTokens
         "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII" -> StopReason.ContentFilter
         else -> StopReason.Unknown(raw)
+    }
+
+    private companion object {
+        /** "gemini-2.5-flash" -> 2, 5; "gemini-3-pro" -> 3, 0. */
+        val THINKING_MODEL = Regex("""gemini-(\d+)(?:\.(\d+))?""")
     }
 }

@@ -118,14 +118,40 @@ internal class WireClient(
             try {
                 publishedTurn = execute()
             } catch (e: LlmError) {
-                publishedFailure = if (cancelled.get()) LlmError.Cancelled() else e
+                publishedFailure = if (cancelled.get()) LlmError.Cancelled() else redact(e)
             } catch (e: InterruptedException) {
                 publishedFailure = LlmError.Cancelled()
             } catch (e: Exception) {
-                publishedFailure = LlmError.Malformed("internal ${e.javaClass.simpleName}: ${e.message}")
+                // Never copy an arbitrary exception message: it can carry a header value (the key).
+                publishedFailure = LlmError.Malformed("internal ${e.javaClass.simpleName}")
             } finally {
                 done.countDown()
             }
+        }
+
+        /**
+         * The key may appear in a server's error body, in a 200 envelope we reject, or in a parse
+         * detail; every outward error text passes through here. Substitution, not truncation.
+         */
+        private fun redact(error: LlmError): LlmError = when (error) {
+            is LlmError.Http -> LlmError.Http(error.code, protocol.redact(error.body), error.attempts)
+            is LlmError.Malformed -> LlmError.Malformed(detail(error, "malformed: ").let(protocol::redact))
+            is LlmError.Truncated -> LlmError.Truncated(detail(error, "truncated: ").let(protocol::redact))
+            is LlmError.Tls -> LlmError.Tls(detail(error, "tls: ").let(protocol::redact))
+            else -> error
+        }
+
+        /** The LlmError constructors already prefix their detail; do not stack a second one. */
+        private fun detail(error: LlmError, prefix: String): String =
+            error.message.orEmpty().removePrefix(prefix)
+
+        /** Request construction is the one place OkHttp throws with the header value in the message. */
+        private fun buildRequest(endpoint: HttpUrl, payload: String): Request = try {
+            val builder = Request.Builder().url(endpoint).post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            protocol.applyHeaders(builder)
+            builder.build()
+        } catch (e: IllegalArgumentException) {
+            throw LlmError.Malformed("the request headers are not valid")
         }
 
         private fun execute(): Turn {
@@ -150,9 +176,7 @@ internal class WireClient(
                 if (cancelled.get()) throw LlmError.Cancelled()
                 val remainingMs = remainingMillis(deadlineAt)
                 if (remainingMs <= 0L) throw LlmError.Timeout()
-                val builder = Request.Builder().url(endpoint).post(payload.toRequestBody(JSON_MEDIA_TYPE))
-                protocol.applyHeaders(builder)
-                val call = client.newCall(builder.build())
+                val call = client.newCall(buildRequest(endpoint, payload))
                 activeCall = call
                 if (remainingMs != NO_DEADLINE) {
                     call.timeout().timeout(remainingMs, TimeUnit.MILLISECONDS)
@@ -181,7 +205,9 @@ internal class WireClient(
                         }
                         return@use
                     }
-                    if (code !in 200..299) throw LlmError.Http(code, readErrorBody(received), attempt)
+                    if (code !in 200..299) {
+                        throw LlmError.Http(code, protocol.redact(readErrorBody(received)), attempt)
+                    }
                     val payloadText = decodeUtf8Strict(readBodyCapped(received.body ?: throw LlmError.Empty()), "response body")
                     val turn = protocol.parse(payloadText, attempt)
                     if (remainingMillis(deadlineAt) <= 0L) throw LlmError.Timeout()
