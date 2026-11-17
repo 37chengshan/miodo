@@ -258,3 +258,57 @@ cd /tmp/pa-e-perf && python3 ab.py <before.apk> <after.apk> home 5
 - `loop/specs/AUDIT-E.md` 是未跟踪文件（spec 自己），没进 commit。
 - 猫猫素材是本地生成的（gitignore），没有提交；主控如果要复测帧数据，需要自己跑一次 `export_assets.sh`。
 - 真机（vivo，120 Hz，GPU 预算 8.3 ms）没测：spec 只给了 5556。
+
+---
+
+## 7. 复验回归修复：Composer 内侧光晕铺满胶囊（2026-11-17，主控报）
+
+**症状**（主控在 t10/integrate 上的截图）：输入框边光的「工作中」状态，改前只有细边框 + 内侧一圈 12 dp 柔光、胶囊内部是白的；
+改后渐变铺满整个胶囊，连停止按钮都被染成深紫。
+
+**根因**（主控的判断，已验证成立）：`innerPath` 是把 `android.graphics.Path.op(INTERSECT)` 的结果**逐轮廓复制**进一个新建的
+Compose `Path`（原代码 `innerPath.addPath(stroked.asComposePath())`）。新 Path 默认 `FillType.NonZero`，而 op 结果是一个
+**环形**（外轮廓 + 内轮廓、方向相反）：NonZero 下洞的绕数被抵消，洞就被填上了 —— 于是 12 dp 的环变成了整个胶囊。
+
+**修法**（`appui/.../ui/Composer.kt:292-297`）：直接用 op 返回的那个 `android.graphics.Path`（它自己的 fill type 就保留洞），
+再钉一次 `FillType.EVEN_ODD`（单个环形下 EVEN_ODD 是精确的、不依赖方向），然后 `asComposePath()`。
+
+**成本**：仍是每尺寸算一次、每帧两次 `drawPath`，没有新增绘制；性能数据不用重测。
+
+**验证方法**（emulator-5560，主控确认空闲后 `emu.sh lease 5560 W2`，跑完已 release）：
+
+- 参照包 = `t10/integrate`（`1a91f7c`），修复包 = `audit/e-perf` + 本修复；**两个包带同一份猫猫素材**（`art/tools/export_assets.sh`）。
+- 脚本 `/tmp/pa-e-perf/edge_shots.py`：`settings put global animator_duration_scale 1` → `cmd uimode night no|yes` →
+  启动 `--es step 4`（工作中的 Run 态）→ 等 7 s（run 淡入 420 ms 已满）→ 每 200 ms 连拍一张，亮/暗各 6 张 → 裁输入框 `(0,1930,1080,2250)`。
+- 逐张对比脚本 `/tmp/pa-e-perf/compare_edge.py`，输出在 `/tmp/pa-e-perf/sheets/`：
+  `compare-ref-fixed-prefix-light.png`、`compare-ref-fixed-prefix-dark.png`（每行一个相位，列 = 参照 / 修复 / 未修）、
+  `zoom-light.png`、`zoom-dark.png`（右半边的 2× 放大，能看清停止按钮的染色）。
+
+**数据**（6 个相位，phase-independent —— 只看「内部是否被渐变铺满」，与弧线转到哪儿无关）：
+
+| 指标 | 参照 integrate | 修复后 | **未修的 audit/e-perf** |
+|---|---|---|---|
+| 亮色 胶囊内部色相摆幅（沿胶囊中线，度） | 9.5（6 帧全同） | **9.5** | 9.6 / 23.7 / 41.7 / 95.2 / 99.3 / 99.7 |
+| 暗色 同上 | 4.3–4.6 | **4.3–4.6** | 4.7 / 11.2 / 15.8 / 17.1 / 18.2 / 18.9 |
+| 亮色 与参照的逐像素平均差（/255） | — | **0.27–0.93** | 3.64–6.54 |
+| 暗色 同上 | — | **0.16–1.08** | 3.48–5.11 |
+| 亮色 内部平均饱和度（RGB→HSV，避开文字和按钮） | 0.068 | **0.068** | 0.099–0.145 |
+| 暗色 同上 | 0.900 | **0.900** | 0.764–0.849 |
+| 亮色 沿一条干净竖线的「被点亮」段（px，density 2.625） | 上 16 + 下 16 | **上 16 + 下 16** | 上 127（整段被填） |
+
+也就是：修复后与 integrate 的差别只剩抗锯齿的亚像素级（平均 0.3–1.1/255，最大单像素差出现在弧形端点的软边），
+而未修的包在同样 6 个相位里明显整块染色。
+
+**结论**：主控的判断正确；修复后外观回到 integrate，成本未变，性能结论继续有效。
+
+**证据文件**（不在 git 里 —— 截图按 `loop/LOOP.md` 的规定不进 commit；下面这些在 `/tmp/pa-e-perf/`，本机还在）：
+
+| 文件 | 是什么 |
+|---|---|
+| `sheets/compare-ref-fixed-prefix-light.png` / `-dark.png` | 6 行 × 3 列：参照 integrate / 修复后 / 未修，逐相位对齐 |
+| `sheets/zoom-light.png` / `-dark.png` | 右半边 2× 放大（2 个相位 × 3 个版本），能看清停止按钮有没有被染色 |
+| `sheets/ref-*.png`、`sheets/fixed-*.png`、`sheets/prefix-*.png` | 三个版本各自的 6 张竖排原始板 |
+| `shots/{ref,fixed,prefix}-{light,dark}-{1..6}.png` | 1080×2400 原图 |
+| `shots/{ref,fixed,prefix}-{light,dark}-{1..6}-crop.png` | 裁出的输入框区域（对比用） |
+
+重跑：`cd /tmp/pa-e-perf && EMU_SERIAL=emulator-5560 python3 edge_shots.py <apk> <label> 6 && python3 compare_edge.py ref fixed <label>`。
