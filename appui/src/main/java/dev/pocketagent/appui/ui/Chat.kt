@@ -132,7 +132,12 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // Kept as State, not unwrapped here: every use below reads them inside a draw or placement lambda, so the
     // flight and the pill fade never recompose this page. Only the two crossings that change what is composed
     // (are the pills there yet) are read while composing, through a derived flag.
-    val flight = animateFloatAsState(if (home) 0f else 1f, if (reduce) tween(200) else HomeMotion.flight(), label = "flight")
+    // AUDIT C9: with the keyboard up on home the greeting gives way (the picture takes its seat in the bar, as when
+    // a chat starts) and the pills stay over the field, where a tap fills the draft. Derived, so the keyboard's own
+    // slide does not recompose the page every frame.
+    val ime = WindowInsets.ime
+    val imeUp by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
+    val flight = animateFloatAsState(if (home && !imeUp) 0f else 1f, if (reduce) tween(200) else HomeMotion.flight(), label = "flight")
     val pills = animateFloatAsState(if (home) 1f else 0f, HomeMotion.pills(home), label = "pills")
     val pillsShown by remember { derivedStateOf { pills.value > 0.01f } }
     // The burst lives for 1.3 s and only while someone pokes the cat: a two-valued size keeps it out of the flight.
@@ -151,9 +156,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         val rise = if (homePlace.isSpecified && topPlace.isSpecified) homePlace.y - topPlace.y else 0f
         BoxWithConstraints(Modifier.fillMaxSize().padding(top = with(density) { barBottom.toDp() }, bottom = with(density) { composerH.toDp() })) {
             val inset = (maxHeight.value * 0.29f - 72f).coerceIn(24f, 112f).dp
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.fillMaxSize()) {
                 Column(
-                    Modifier.padding(top = inset, start = 24.dp, end = 24.dp),
+                    Modifier.align(Alignment.TopCenter).padding(top = inset, start = 24.dp, end = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     // The measuring box stays outside the moved layer: a position read through the layer that this
@@ -162,12 +167,13 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     Box(Modifier.padding(bottom = 4.dp).size(HomeMotion.homeAvatar).onGloballyPositioned { homePlace = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f) })
                     Box(Modifier.graphicsLayer { val k = flight.value; alpha = 1f - k; translationY = if (reduce) 0f else -rise * k }) { HomeGreeting() }
                 }
-                Spacer(Modifier.weight(1f))
-                if (pillsShown) Box(Modifier.graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }) {
+                // Anchored to the bottom, not pushed down by the greeting: with the keyboard up there is no room for both.
+                // composerH is the field alone; with the keyboard up the field rides on it, so the pills do too. Only the
+                // pills: padding the whole page would move the greeting (and the picture's start) as the keyboard opens.
+                if (pillsShown) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars)).padding(bottom = 26.dp).graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }) {
                     ShortcutRows(remember(lang, shortcutsVersion) { store.rank(shortcuts(lang), knownApps) }, backdrop, running = home && !reduce && editing == null, pick = { draft = it },
                         act = { s, edit -> if (edit) editing = s else { store.forget(s.key); shortcutsVersion++ } })
                 }
-                Spacer(Modifier.height(26.dp))
             }
         }
 
