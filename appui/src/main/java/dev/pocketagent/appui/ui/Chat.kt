@@ -154,7 +154,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
 
         // Home page: greeting under the picture, pills over the message field.
         val rise = if (homePlace.isSpecified && topPlace.isSpecified) homePlace.y - topPlace.y else 0f
-        BoxWithConstraints(Modifier.fillMaxSize().padding(top = with(density) { barBottom.toDp() }, bottom = with(density) { composerH.toDp() })) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(top = with(density) { (barBottom + noticeH).toDp() }, bottom = with(density) { composerH.toDp() })) {
             val inset = (maxHeight.value * 0.29f - 72f).coerceIn(24f, 112f).dp
             Box(Modifier.fillMaxSize()) {
                 Column(
