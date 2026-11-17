@@ -14,25 +14,33 @@ class VoiceSettings(private val store: KeyValueStore) {
 
     var mode: VoiceMode
         get() = runCatching { VoiceMode.valueOf(store.get(KEY_MODE) ?: "") }.getOrDefault(VoiceMode.Auto)
-        set(value) = store.put(KEY_MODE, value.name)
+        set(value) {
+            store.put(KEY_MODE, value.name)
+        }
 
     var provider: String
         get() = AsrProviders.spec(store.get(KEY_PROVIDER)).id
-        set(value) = store.put(KEY_PROVIDER, AsrProviders.spec(value).id)
+        set(value) {
+            store.put(KEY_PROVIDER, AsrProviders.spec(value).id)
+        }
 
     var baseUrl: String
         get() {
             val spec = AsrProviders.spec(provider)
             return AsrProviders.normalize(spec, store.get(KEY_BASE_URL) ?: spec.defaultBaseUrl)
         }
-        set(value) = store.put(KEY_BASE_URL, AsrProviders.normalize(AsrProviders.spec(provider), value))
+        set(value) {
+            store.put(KEY_BASE_URL, AsrProviders.normalize(AsrProviders.spec(provider), value))
+        }
 
     var model: String
         get() {
             val spec = AsrProviders.spec(provider)
             return store.get(KEY_MODEL)?.takeIf { it.isNotBlank() } ?: spec.defaultModel.orEmpty()
         }
-        set(value) = store.put(KEY_MODEL, value.trim())
+        set(value) {
+            store.put(KEY_MODEL, value.trim())
+        }
 
     fun endpoint(): String = AsrProviders.endpoint(AsrProviders.spec(provider), baseUrl)
 
