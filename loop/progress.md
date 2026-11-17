@@ -27,3 +27,4 @@
 - 07:12 T10-d/e 完成 (307a746, t10/ui-proto)：ShortcutStore 本地记录发送、≥2 次且点名 App 的请求变胶囊、长按 编辑/不再显示、编辑卡；流光按 tt 要求改三态。模拟器上长按/编辑卡延迟大，记 T10-g 真机验。T5-fix6b 等 worker A 报告。
 - 07:21 T5-fix6b 收到（harness 字段 bug，非产品竞态），主控 5554 复跑 R5 8/8；提交 da61a74；派 Codex 定向复核 R1–R6（ctx_12b7424e7c5f）。
 - 07:35 loop tick：收件箱空、Codex r6 未回；勾掉 T10-a/b/c、T5-fix6；做 T10-h 2 倍字号 EN/中文压测，通过。剩 T10-g（真机，需 tt 在场）、配色 A/B（等 tt）、可选麦克风。
+- 07:45 Codex r6 回：①–④ PASS，⑤⑥ 小收口未闭合；派 T5-fix6c 给 worker A（task_273f502c8d04）。
