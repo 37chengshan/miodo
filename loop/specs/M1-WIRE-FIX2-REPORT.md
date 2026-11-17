@@ -48,3 +48,15 @@ Agent tests now 8/8; core 99/99.
   `agent-rejected runId=... reason=plan_running` for manual verification).
 - Clean probe Done assertion after default send.
 - No red-first test run recorded for items 1-7; tests exist only for reducer.
+
+## Final attempt (repeatable script)
+
+Added `m0c/e2e/m1_e2e.sh` + `m1_e2e.py` with fixed constants
+(CAPSULE_TIMEOUT=60, BIO_SETTLE=2.0, PIN_SETTLE=2.0, FLOW_TIMEOUT=60), two default runs,
+then plan_running A/B with journal/logcat/probe assertions.
+
+Result: the first default run failed at the probe `WAITING=Approve` assertion:
+`STATE=Running / WAITING=none`; m0c log stops after `setText`/observation gen5 with no
+approval request, so this is another intermittent engine/run hang, not auth timing.
+No default run passed in this script and plan_running A/B was not reached. Script is
+committed for reproducibility, but the task is still not complete.
