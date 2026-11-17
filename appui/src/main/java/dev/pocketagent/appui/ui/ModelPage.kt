@@ -222,6 +222,8 @@ private fun ModelForm(
     // The stored key only ever travels with the origin it was saved for; say so before Save refuses.
     val moved = hasKey && key.isBlank() && base != null && !Providers.sameOrigin(savedBase, base)
     var forgetArmed by remember { mutableStateOf(false) }
+    // Test and Save act on what is typed; drop the keyboard so the answer (and Save) are not hidden under it.
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     GroupedPage(stringResource(R.string.settings_model), onBack) {
         Section {
             SettingRow(stringResource(R.string.mdl_provider), value = providerName(spec), last = true, onClick = openProvider)
@@ -240,13 +242,13 @@ private fun ModelForm(
         }
         if (moved) Footer(stringResource(R.string.mdl_key_new_address), t.amberInk)
         else Footer(stringResource(R.string.mdl_key_footer))
-        Section { TestRow(testing, outcome, onTest) }
+        Section { TestRow(testing, outcome) { focus.clearFocus(); onTest() } }
         Spacer(Modifier.height(24.dp))
         if (problem != null) {
             BasicText(problemText(problem), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                 style = TextStyle(color = t.red, fontSize = IosType.footnote, lineHeight = 17.sp))
         }
-        MainButton(stringResource(if (saved) R.string.model_saved else R.string.save), enabled = !saved && preview != null, onClick = onSave)
+        MainButton(stringResource(if (saved) R.string.model_saved else R.string.save), enabled = !saved && preview != null) { focus.clearFocus(); onSave() }
         if (hasKey) Section {
             SettingRow(stringResource(if (forgetArmed) R.string.mdl_forget_confirm else R.string.model_forget), titleColor = t.red,
                 chevron = false, last = true, onClick = { if (forgetArmed) { forgetArmed = false; onForget() } else forgetArmed = true })

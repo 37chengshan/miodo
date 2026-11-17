@@ -44,7 +44,7 @@ fun GroupedPage(title: String, onBack: (() -> Unit)?, content: @Composable Colum
                 style = TextStyle(color = t.label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
         }
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 32.dp),
+            Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 32.dp),
             content = content,
         )
     }
