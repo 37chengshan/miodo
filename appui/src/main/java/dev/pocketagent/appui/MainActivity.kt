@@ -87,12 +87,14 @@ class MainActivity : ComponentActivity() {
             ) {
                 val prefs = remember { getSharedPreferences("app", MODE_PRIVATE) }
                 var welcomed by remember { mutableStateOf(prefs.getBoolean("welcomed", false) || intent.getBooleanExtra("skipWelcome", false)) }
-                var settings by remember { mutableStateOf(intent.getStringExtra("page") == "settings") }
+                var settings by remember { mutableStateOf(intent.getStringExtra("page") in setOf("settings", "model")) }
+                // Settings opened to fix the model (or by the debug deep link) starts on the model page.
+                var settingsAtModel by remember { mutableStateOf(intent.getStringExtra("page") == "model") }
                 var drawer by remember { mutableStateOf(intent.getStringExtra("page") == "drawer") }
                 var modelFromWelcome by remember { mutableStateOf(false) }
                 val chats = remember { Chats() }
                 val missing = rememberMissing()
-                val fix = rememberFixer(openModel = { settings = true })
+                val fix = rememberFixer(openModel = { settingsAtModel = true; settings = true })
                 // The chat stays composed under settings / welcome; once they have fully slid in, its motion stops.
                 var settingsCover by remember { mutableStateOf(false) }
                 var welcomeCover by remember { mutableStateOf(false) }
@@ -101,16 +103,16 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize()) {
                     DrawerHost(drawer, { drawer = it },
                         panel = { DrawerPanel(chats, onPick = { chats.open(session, it); drawer = false }, onNew = { chats.startNew(session); drawer = false },
-                            onDelete = { chats.delete(session, it) }, onSettings = { settings = true }) },
+                            onDelete = { chats.delete(session, it) }, onSettings = { settingsAtModel = false; settings = true }) },
                     ) {
                         CompositionLocalProvider(LocalCovered provides covered) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ (session as FakeSession).next() }) else null, initialDraft = draft,
                             onMenu = { chats.keep(session); drawer = true }, onNew = { chats.startNew(session) }, missing = missing, fix = fix) }
                     }
                     RisingSheet(settings, onDismiss = { settings = false }, onSettled = { settingsCover = it }) {
-                        SettingsScreen(onClose = { settings = false }, onWelcome = { settings = false; drawer = false; welcomed = false })
+                        androidx.compose.runtime.key(settingsAtModel) { SettingsScreen(onClose = { settings = false }, onWelcome = { settings = false; drawer = false; welcomed = false }, startAtModel = settingsAtModel) }
                     }
                     AnimatedVisibility(!welcomed, enter = fadeIn(tween(240)), exit = fadeOut(tween(300)) + scaleOut(tween(300), targetScale = 1.04f)) {
-                        if (modelFromWelcome) SettingsScreen(onClose = { modelFromWelcome = false }, onWelcome = { modelFromWelcome = false })
+                        if (modelFromWelcome) SettingsScreen(onClose = { modelFromWelcome = false }, onWelcome = { modelFromWelcome = false }, startAtModel = true)
                         else Welcome(onDone = { prefs.edit().putBoolean("welcomed", true).apply(); welcomed = true }, openModel = { modelFromWelcome = true })
                     }
                 }
