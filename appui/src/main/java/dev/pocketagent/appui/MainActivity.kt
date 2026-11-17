@@ -16,8 +16,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
@@ -94,9 +92,10 @@ class MainActivity : ComponentActivity() {
                 val missing = rememberMissing()
                 val fix = rememberFixer(openModel = { settings = true })
                 // The chat stays composed under settings / welcome; once they have fully slid in, its motion stops.
-                val over = settings || !welcomed
-                var covered by remember { mutableStateOf(false) }
-                LaunchedEffect(over) { if (over) kotlinx.coroutines.delay(400); covered = over }
+                var settingsCover by remember { mutableStateOf(false) }
+                var welcomeCover by remember { mutableStateOf(false) }
+                LaunchedEffect(welcomed) { if (!welcomed) kotlinx.coroutines.delay(400); welcomeCover = !welcomed }
+                val covered = settingsCover || welcomeCover
                 Box(Modifier.fillMaxSize()) {
                     DrawerHost(drawer, { drawer = it },
                         panel = { DrawerPanel(chats, onPick = { chats.open(session, it); drawer = false }, onNew = { chats.startNew(session); drawer = false },
@@ -105,7 +104,7 @@ class MainActivity : ComponentActivity() {
                         CompositionLocalProvider(LocalCovered provides covered) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ (session as FakeSession).next() }) else null, initialDraft = draft,
                             onMenu = { chats.keep(session); drawer = true }, onNew = { chats.startNew(session) }, missing = missing, fix = fix) }
                     }
-                    AnimatedVisibility(settings, enter = slideInHorizontally(tween(340)) { it } + fadeIn(tween(200)), exit = slideOutHorizontally(tween(280)) { it } + fadeOut(tween(200))) {
+                    RisingSheet(settings, onDismiss = { settings = false }, onSettled = { settingsCover = it }) {
                         SettingsScreen(onClose = { settings = false }, onWelcome = { settings = false; drawer = false; welcomed = false })
                     }
                     AnimatedVisibility(!welcomed, enter = fadeIn(tween(240)), exit = fadeOut(tween(300)) + scaleOut(tween(300), targetScale = 1.04f)) {
