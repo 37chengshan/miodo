@@ -1,38 +1,38 @@
 package dev.pocketagent.agent
 
 import android.content.Context
-import android.content.SharedPreferences
+import dev.pocketagent.llm.ChatClient
 import dev.pocketagent.llm.ChatRequest
 import dev.pocketagent.llm.Message
-import dev.pocketagent.llm.StopReason
 import dev.pocketagent.llm.Part
-import dev.pocketagent.llm.okhttp.OkHttpChatClient
+import dev.pocketagent.llm.ProviderClients
+import dev.pocketagent.llm.StopReason
+import dev.pocketagent.model.ModelConfigStore
+import dev.pocketagent.model.ModelSettings
+import dev.pocketagent.model.ModelStorage
+import dev.pocketagent.secrets.SecretStore
+import org.json.JSONException
 import org.json.JSONObject
 
-/** LLM configuration is read from app-private prefs; never logged, never bundled. */
-data class LlmConfig(val baseUrl: String, val apiKey: String, val model: String) {
-    companion object {
-        const val PREFS = "pocket_agent_llm"
-        const val KEY_BASE_URL = "base_url"
-        const val KEY_API_KEY = "api_key"
-        const val KEY_MODEL = "model"
-        fun fromPrefs(context: Context): LlmConfig? {
-            val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val base = p.getString(KEY_BASE_URL, null) ?: return null
-            val key = p.getString(KEY_API_KEY, null) ?: return null
-            val model = p.getString(KEY_MODEL, null) ?: return null
-            return LlmConfig(base, key, model)
-        }
-    }
-}
+/**
+ * The real planner. Settings and the key are read from their stores on **every** plan, so saving a
+ * new key, model or provider takes effect for the next message without restarting anything. The key
+ * is handed straight to the adapter's header and appears in no log, message or `toString`.
+ */
+class LlmPlanner(
+    private val config: ModelConfigStore,
+    private val secrets: SecretStore,
+    private val createClient: (ModelSettings, String) -> ChatClient = { settings, key -> ProviderClients.create(settings, key) },
+) : Planner {
 
-/** OpenAI-compatible planner using the T4 OkHttp client. */
-class LlmPlanner(context: Context, private val config: LlmConfig? = LlmConfig.fromPrefs(context)) : Planner {
+    constructor(context: Context) : this(ModelStorage.config(context), ModelStorage.secrets(context))
+
     override fun plan(userText: String, context: PlanContext): AgentPlan {
-        val cfg = config ?: throw PlannerUnavailable("LLM not configured")
-        val client = OkHttpChatClient(cfg.baseUrl, cfg.apiKey)
+        val settings = config.read()
+        val key = secrets.get(SecretStore.LLM) ?: throw PlannerUnavailable("LLM not configured")
+        val client = createClient(settings, key)
         val request = ChatRequest(
-            model = cfg.model,
+            model = settings.model,
             messages = listOf(
                 Message.System(
                     "You plan one Android task. Reply with one JSON object only: " +
@@ -45,8 +45,7 @@ class LlmPlanner(context: Context, private val config: LlmConfig? = LlmConfig.fr
             timeoutMs = 20_000,
         )
         val turn = client.start(request).await()
-        val text = turn.text
-        return PlannerJson.parse(text, turn.stop, context)
+        return PlannerJson.parse(turn.text, turn.stop, context)
     }
 }
 
@@ -65,7 +64,11 @@ object PlannerJson {
     fun parse(text: String?, stop: StopReason, context: PlanContext): AgentPlan {
         if (stop != StopReason.EndTurn) throw PlannerUnavailable("planner did not finish normally")
         if (text == null) throw PlannerUnavailable("empty planner response")
-        val json = JSONObject(text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
+        val json = try {
+            JSONObject(text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
+        } catch (e: JSONException) {
+            throw PlannerUnavailable("planner sent invalid JSON")
+        }
         fun required(name: String): String {
             val value = json.opt(name)
             if (value !is String || value.isBlank()) throw PlannerUnavailable("planner missing $name")

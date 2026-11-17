@@ -1,0 +1,64 @@
+package dev.pocketagent.model
+
+import dev.pocketagent.secrets.MemoryKeyValueStore
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ModelConfigStoreTest {
+
+    private val prefs = MemoryKeyValueStore()
+    private val store = ModelConfigStore(prefs)
+
+    @Test
+    fun emptyStoreYieldsTheDefaultProvider() {
+        val settings = store.read()
+        assertEquals("deepseek", settings.provider)
+        assertEquals("https://api.deepseek.com/v1", settings.baseUrl)
+        assertEquals("deepseek-chat", settings.model)
+        assertFalse(store.hasSaved())
+    }
+
+    @Test
+    fun saveNormalizesWhatTheUserTyped() {
+        val saved = store.save("deepseek", "https://api.deepseek.com/chat/completions/", "deepseek-chat")
+        assertEquals("https://api.deepseek.com/v1", saved.baseUrl)
+        assertEquals(saved, store.read())
+        assertTrue(store.hasSaved())
+    }
+
+    @Test
+    fun blankFieldsFallBackToTheProviderDefaults() {
+        val saved = store.save("anthropic", "  ", " ")
+        assertEquals("anthropic", saved.provider)
+        assertEquals("https://api.anthropic.com", saved.baseUrl)
+        assertEquals("claude-sonnet-4-5", saved.model)
+    }
+
+    @Test
+    fun unknownProviderIdBecomesTheDefault() {
+        val saved = store.save("gemini-pro-max", "https://x.example", "m")
+        assertEquals("deepseek", saved.provider)
+    }
+
+    @Test
+    fun readRepairsHandEditedValues() {
+        prefs.put(ModelConfigStore.KEY_PROVIDER, "anthropic")
+        prefs.put(ModelConfigStore.KEY_BASE_URL, "  api.anthropic.com/v1/messages  ")
+        prefs.put(ModelConfigStore.KEY_MODEL, " models/claude-sonnet-4-5 ")
+        val settings = store.read()
+        assertEquals("https://api.anthropic.com", settings.baseUrl)
+        // normalizeModel only strips the Gemini prefix; Anthropic keeps the id as typed.
+        assertEquals("models/claude-sonnet-4-5", settings.model)
+    }
+
+    @Test
+    fun forgetClearsEverything() {
+        store.save("openai", "https://api.openai.com", "gpt-4o-mini")
+        assertTrue(store.hasSaved())
+        store.forget()
+        assertFalse(store.hasSaved())
+        assertEquals("deepseek", store.read().provider)
+    }
+}

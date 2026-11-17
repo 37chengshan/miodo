@@ -1,0 +1,246 @@
+package dev.pocketagent.llm.gemini
+
+import dev.pocketagent.llm.ChatClient
+import dev.pocketagent.llm.ChatRequest
+import dev.pocketagent.llm.LlmError
+import dev.pocketagent.llm.Message
+import dev.pocketagent.llm.Part
+import dev.pocketagent.llm.PendingTurn
+import dev.pocketagent.llm.StopReason
+import dev.pocketagent.llm.ToolCall
+import dev.pocketagent.llm.ToolSpec
+import dev.pocketagent.llm.Turn
+import dev.pocketagent.llm.Usage
+import dev.pocketagent.llm.http.DEFAULT_WIRE_CLIENT
+import dev.pocketagent.llm.http.WireClient
+import dev.pocketagent.llm.http.WireProtocol
+import dev.pocketagent.llm.http.abbreviate
+import dev.pocketagent.llm.http.arrayOrNull
+import dev.pocketagent.llm.http.at
+import dev.pocketagent.llm.http.intOrNull
+import dev.pocketagent.llm.http.objectOrNull
+import dev.pocketagent.llm.http.rejectErrorObject
+import dev.pocketagent.llm.http.stringOrNull
+import dev.pocketagent.llm.okhttp.StrictJson
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.util.Base64
+
+/**
+ * Google Gemini adapter: `POST {base}/v1beta/models/{model}:generateContent`, `x-goog-api-key`.
+ * The request maps the contract's messages to `contents` + `systemInstruction` +
+ * `generationConfig.maxOutputTokens`; the reply maps to the same [Turn], [StopReason] and
+ * [LlmError] the OpenAI adapter produces, over the shared [WireClient] transport.
+ *
+ * Non-stream only: the planner needs one plain-text reply.
+ */
+class GeminiChatClient(
+    baseUrl: String,
+    apiKey: String,
+    maxTokens: Int = GEMINI_DEFAULT_MAX_TOKENS,
+    http: OkHttpClient = DEFAULT_WIRE_CLIENT,
+) : ChatClient {
+
+    private val inner = WireClient(baseUrl, GeminiProtocol(apiKey, maxTokens), http)
+
+    override fun start(request: ChatRequest): PendingTurn = inner.start(request)
+}
+
+const val GEMINI_DEFAULT_MAX_TOKENS = 1024
+
+internal class GeminiProtocol(
+    private val apiKey: String,
+    private val maxTokens: Int = GEMINI_DEFAULT_MAX_TOKENS,
+) : WireProtocol {
+
+    init {
+        require(maxTokens > 0) { "maxTokens must be positive" }
+    }
+
+    override fun endpointPath(model: String): String = "v1beta/models/${model.removePrefix("models/")}:generateContent"
+
+    override fun applyHeaders(builder: Request.Builder) {
+        if (apiKey.isNotBlank()) builder.header("x-goog-api-key", apiKey)
+    }
+
+    override fun encode(request: ChatRequest): String {
+        val body = JSONObject()
+        val system = request.messages.filterIsInstance<Message.System>().joinToString("\n\n") { it.text }
+        if (system.isNotEmpty()) body.put("systemInstruction", JSONObject().put("parts", JSONArray().put(text(system))))
+        body.put("contents", encodeContents(request.messages))
+        body.put("generationConfig", JSONObject().put("maxOutputTokens", maxTokens))
+        if (request.tools.isNotEmpty()) body.put("tools", encodeTools(request.tools))
+        return body.toString()
+    }
+
+    override fun parse(payload: String, attempts: Int): Turn {
+        StrictJson.requireDocument(payload, "response body")
+        val root = try {
+            JSONObject(payload)
+        } catch (e: JSONException) {
+            throw LlmError.Malformed("response body is not a JSON object: ${abbreviate(payload)}")
+        }
+        rejectErrorObject(root)
+        val candidates = arrayOrNull(root, "candidates", "response")
+        if (candidates == null || candidates.length() == 0) throw LlmError.Empty()
+        val candidate = candidates.opt(0) as? JSONObject
+            ?: throw LlmError.Malformed("response.candidates[0] is not an object")
+        val parts = objectOrNull(candidate, "content", "response.candidates[0]")
+            ?.let { arrayOrNull(it, "parts", "response.candidates[0].content") }
+
+        val text = StringBuilder()
+        var textSeen = false
+        val reasoning = StringBuilder()
+        var reasoningSeen = false
+        val toolCalls = ArrayList<ToolCall>()
+        if (parts != null) {
+            for (index in 0 until parts.length()) {
+                val path = at("response.candidates[0].content.parts", index)
+                val part = parts.opt(index) as? JSONObject
+                    ?: throw LlmError.Malformed("$path is not an object")
+                val piece = stringOrNull(part, "text", path)
+                if (!piece.isNullOrEmpty()) {
+                    if (part.optBoolean("thought", false)) {
+                        reasoning.append(piece)
+                        reasoningSeen = true
+                    } else {
+                        text.append(piece)
+                        textSeen = true
+                    }
+                }
+                val call = objectOrNull(part, "functionCall", path)
+                if (call != null) {
+                    val name = stringOrNull(call, "name", "$path.functionCall")?.takeIf { it.isNotEmpty() }
+                        ?: throw LlmError.Malformed("$path.functionCall has no name")
+                    val args = objectOrNull(call, "args", "$path.functionCall").toString()
+                    // Gemini sends no call id; ids are only ever echoed back to the model we generate them for.
+                    toolCalls.add(ToolCall("gemini-call-$index", name, args))
+                }
+            }
+        }
+
+        if (!textSeen && !reasoningSeen && toolCalls.isEmpty()) throw LlmError.Empty()
+        val raw = stringOrNull(candidate, "finishReason", "response.candidates[0]")
+        val stop = if (raw.isNullOrEmpty()) StopReason.Unknown("") else stopReason(raw)
+        val usage = objectOrNull(root, "usageMetadata", "response")?.let {
+            Usage(
+                inputTokens = intOrNull(it, "promptTokenCount", "usageMetadata") ?: 0,
+                outputTokens = intOrNull(it, "candidatesTokenCount", "usageMetadata") ?: 0,
+                cachedInputTokens = intOrNull(it, "cachedContentTokenCount", "usageMetadata") ?: 0,
+                reasoningTokens = intOrNull(it, "thoughtsTokenCount", "usageMetadata") ?: 0,
+            )
+        }
+        return Turn(
+            text = if (textSeen) text.toString() else null,
+            reasoning = if (reasoningSeen) reasoning.toString() else null,
+            toolCalls = toolCalls,
+            stop = stop,
+            usage = usage,
+            attempts = attempts,
+        )
+    }
+
+    private fun encodeContents(messages: List<Message>): JSONArray {
+        val out = JSONArray()
+        val callNames = HashMap<String, String>()
+        for (message in messages) {
+            val role: String
+            val parts: JSONArray
+            when (message) {
+                is Message.System -> continue
+
+                is Message.User -> {
+                    role = "user"
+                    parts = JSONArray()
+                    for (part in message.parts) {
+                        parts.put(
+                            when (part) {
+                                is Part.Text -> text(part.text)
+                                is Part.Image -> JSONObject().put(
+                                    "inline_data",
+                                    JSONObject()
+                                        .put("mime_type", part.mime)
+                                        .put("data", Base64.getEncoder().encodeToString(part.bytes)),
+                                )
+                            },
+                        )
+                    }
+                }
+
+                is Message.Assistant -> {
+                    role = "model"
+                    parts = JSONArray()
+                    if (!message.text.isNullOrEmpty()) parts.put(text(message.text))
+                    for (call in message.toolCalls) {
+                        StrictJson.requireObject(call.argumentsJson, "tool call ${call.id} arguments")
+                        callNames[call.id] = call.name
+                        parts.put(
+                            JSONObject().put(
+                                "functionCall",
+                                JSONObject().put("name", call.name).put("args", JSONObject(call.argumentsJson)),
+                            ),
+                        )
+                    }
+                }
+
+                is Message.ToolResult -> {
+                    role = "user"
+                    val name = callNames[message.toolCallId]
+                        ?: throw LlmError.Malformed(
+                            "tool result for '${message.toolCallId}' has no matching tool call in this request",
+                        )
+                    parts = JSONArray().put(
+                        JSONObject().put(
+                            "functionResponse",
+                            JSONObject()
+                                .put("name", name)
+                                .put("response", JSONObject().put("content", message.content)),
+                        ),
+                    )
+                }
+            }
+            if (parts.length() == 0) continue
+            val last = if (out.length() == 0) null else out.opt(out.length() - 1) as? JSONObject
+            if (last != null && last.optString("role") == role) {
+                val lastParts = last.getJSONArray("parts")
+                for (i in 0 until parts.length()) lastParts.put(parts.get(i))
+            } else {
+                out.put(JSONObject().put("role", role).put("parts", parts))
+            }
+        }
+        return out
+    }
+
+    private fun encodeTools(tools: List<ToolSpec>): JSONArray = JSONArray().put(
+        JSONObject().put("functionDeclarations", JSONArray().apply {
+            for (tool in tools) {
+                put(
+                    JSONObject()
+                        .put("name", tool.name)
+                        .put("description", tool.description)
+                        .put("parameters", schema(tool)),
+                )
+            }
+        }),
+    )
+
+    private fun schema(tool: ToolSpec): JSONObject = try {
+        JSONObject(tool.parametersJsonSchema)
+    } catch (e: JSONException) {
+        throw LlmError.Malformed(
+            "tool '${tool.name}' parametersJsonSchema is not a JSON object: ${abbreviate(tool.parametersJsonSchema)}",
+        )
+    }
+
+    private fun text(value: String) = JSONObject().put("text", value)
+
+    private fun stopReason(raw: String): StopReason = when (raw) {
+        "STOP" -> StopReason.EndTurn
+        "MAX_TOKENS" -> StopReason.MaxTokens
+        "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII" -> StopReason.ContentFilter
+        else -> StopReason.Unknown(raw)
+    }
+}

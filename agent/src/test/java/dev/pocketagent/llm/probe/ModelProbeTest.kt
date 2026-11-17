@@ -1,0 +1,198 @@
+package dev.pocketagent.llm.probe
+
+import dev.pocketagent.llm.LlmError
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertThrows
+import java.util.concurrent.TimeUnit
+
+class ModelProbeTest {
+
+    private lateinit var server: MockWebServer
+    private val key = "sk-test-probe-key"
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+    }
+
+    private fun probe(callTimeoutSeconds: Long = 5) = ModelProbe(
+        OkHttpClient.Builder()
+            .retryOnConnectionFailure(false)
+            .callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
+            .build(),
+    )
+
+    private fun base() = server.url("/").toString().trimEnd('/')
+
+    private fun chatReply() = """
+        {"choices":[{"message":{"content":"pong"},"finish_reason":"stop"}]}
+    """.trimIndent()
+
+    @Test
+    fun aTwoHundredIsOkAndSendsASmallRealRequest() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody(chatReply()))
+        val result = probe().testConnection("custom", base(), "llama3", key)
+        assertTrue("expected Ok, got $result", result is TestResult.Ok)
+        val recorded = server.takeRequest()
+        assertEquals("POST", recorded.method)
+        assertEquals("/v1/chat/completions", recorded.path)
+        assertEquals("Bearer $key", recorded.getHeader("Authorization"))
+        val body = JSONObject(recorded.body.readUtf8())
+        assertEquals(16, body.getInt("max_tokens"))
+        assertEquals("llama3", body.getString("model"))
+        assertEquals(false, body.getBoolean("stream"))
+        assertTrue(body.getJSONArray("messages").length() >= 2)
+    }
+
+    @Test
+    fun anthropicProbesUseTheMessagesEndpoint() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"content":[{"type":"text","text":"ok"}]}"""))
+        val result = probe().testConnection("anthropic", base(), "claude-sonnet-4-5", key)
+        assertTrue(result is TestResult.Ok)
+        val recorded = server.takeRequest()
+        assertEquals("/v1/messages", recorded.path)
+        assertEquals(key, recorded.getHeader("x-api-key"))
+        assertEquals("2023-06-01", recorded.getHeader("anthropic-version"))
+        assertEquals(16, JSONObject(recorded.body.readUtf8()).getInt("max_tokens"))
+    }
+
+    @Test
+    fun geminiProbesUseGenerateContent() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("""{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}"""),
+        )
+        val result = probe().testConnection("gemini", base(), "models/gemini-2.5-flash", key)
+        assertTrue(result is TestResult.Ok)
+        val recorded = server.takeRequest()
+        assertEquals("/v1beta/models/gemini-2.5-flash:generateContent", recorded.path)
+        assertEquals(key, recorded.getHeader("x-goog-api-key"))
+        assertEquals(16, JSONObject(recorded.body.readUtf8()).getJSONObject("generationConfig").getInt("maxOutputTokens"))
+    }
+
+    @Test
+    fun aBlankKeySendsNoAuthHeader() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody(chatReply()))
+        probe().testConnection("custom", "http://127.0.0.1:${server.port}", "llama3", "")
+        assertNull(server.takeRequest().getHeader("Authorization"))
+    }
+
+    @Test
+    fun badKeysAreBadKey() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"invalid key"}"""))
+        assertEquals(TestResult.BadKey, probe().testConnection("custom", base(), "m", key))
+        server.enqueue(MockResponse().setResponseCode(403).setBody("forbidden"))
+        assertEquals(TestResult.BadKey, probe().testConnection("openai", base(), "m", key))
+        // Gemini reports a bad key as 400 API_KEY_INVALID.
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"status":"API_KEY_INVALID"}}"""))
+        assertEquals(TestResult.BadKey, probe().testConnection("gemini", base(), "gemini-2.5-flash", key))
+    }
+
+    @Test
+    fun addressOrModelProblemsAreNotFound() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(404).setBody("not found"))
+        assertEquals(TestResult.NotFound, probe().testConnection("custom", base(), "nope", key))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"unknown model"}"""))
+        assertEquals(TestResult.NotFound, probe().testConnection("anthropic", base(), "nope", key))
+    }
+
+    @Test
+    fun rateLimitAndServerErrorsKeepTheirCode() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(429))
+        assertEquals(TestResult.RateLimited, probe().testConnection("custom", base(), "m", key))
+        server.enqueue(MockResponse().setResponseCode(500))
+        assertEquals(TestResult.Unexpected(500), probe().testConnection("custom", base(), "m", key))
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertEquals(TestResult.Unexpected(503), probe().testConnection("custom", base(), "m", key))
+    }
+
+    @Test
+    fun aSlowServerIsATimeout() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody(chatReply()).setBodyDelay(3, TimeUnit.SECONDS))
+        assertEquals(TestResult.Timeout, probe(callTimeoutSeconds = 1).testConnection("custom", base(), "m", key))
+    }
+
+    @Test
+    fun aClosedPortIsNetwork() = runBlocking {
+        val port = server.port
+        server.shutdown()
+        assertEquals(TestResult.Network, probe().testConnection("custom", "http://127.0.0.1:$port", "m", key))
+    }
+
+    @Test
+    fun listsOpenAiModelIds() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("""{"data":[{"id":"deepseek-chat"},{"id":"deepseek-reasoner"}]}"""),
+        )
+        val result = probe().listModels("deepseek", base(), key)
+        assertEquals(listOf("deepseek-chat", "deepseek-reasoner"), result.getOrThrow())
+        val recorded = server.takeRequest()
+        assertEquals("GET", recorded.method)
+        assertEquals("/v1/models", recorded.path)
+        assertEquals("Bearer $key", recorded.getHeader("Authorization"))
+    }
+
+    @Test
+    fun listsAnthropicModelIds() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"data":[{"id":"claude-sonnet-4-5"}]}"""))
+        assertEquals(listOf("claude-sonnet-4-5"), probe().listModels("anthropic", base(), key).getOrThrow())
+        val recorded = server.takeRequest()
+        assertEquals("/v1/models", recorded.path)
+        assertEquals(key, recorded.getHeader("x-api-key"))
+    }
+
+    @Test
+    fun listsGeminiModelsAndSkipsThoseWithoutGenerateContent() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {"models":[
+                  {"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent","countTokens"]},
+                  {"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]},
+                  {"name":"models/gemini-2.5-pro"}
+                ]}
+                """.trimIndent(),
+            ),
+        )
+        val result = probe().listModels("gemini", base(), key).getOrThrow()
+        assertEquals(listOf("gemini-2.5-flash", "gemini-2.5-pro"), result)
+        val recorded = server.takeRequest()
+        assertEquals("/v1beta/models", recorded.path)
+        assertEquals(key, recorded.getHeader("x-goog-api-key"))
+    }
+
+    @Test
+    fun modelListErrorsSurfaceAsFailures() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("nope"))
+        val badKey = probe().listModels("custom", base(), key)
+        assertTrue(badKey.isFailure)
+        assertEquals(401, (badKey.exceptionOrNull() as LlmError.Http).code)
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody("not json"))
+        val malformed = probe().listModels("custom", base(), key)
+        assertTrue(malformed.exceptionOrNull() is LlmError.Malformed)
+    }
+
+    @Test
+    fun aBadBaseUrlIsNotFoundWithoutARequest() = runBlocking {
+        assertEquals(TestResult.NotFound, probe().testConnection("deepseek", "ftp://nope", "m", key))
+        assertEquals(0, server.requestCount)
+    }
+}

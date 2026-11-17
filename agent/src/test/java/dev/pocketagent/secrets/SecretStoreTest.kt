@@ -1,0 +1,147 @@
+package dev.pocketagent.secrets
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SecretStoreTest {
+
+    private val prefs = MemoryKeyValueStore()
+    private val store = SecretStore(prefs, AesGcmCrypto())
+
+    @Test
+    fun roundTripsASecret() {
+        store.put(SecretStore.LLM, "sk-test-1234567890")
+        assertEquals("sk-test-1234567890", store.get(SecretStore.LLM))
+        assertTrue(store.has(SecretStore.LLM))
+    }
+
+    @Test
+    fun idsAreIndependent() {
+        store.put(SecretStore.LLM, "sk-test-llm")
+        store.put(SecretStore.ASR, "sk-test-asr")
+        assertEquals("sk-test-llm", store.get(SecretStore.LLM))
+        assertEquals("sk-test-asr", store.get(SecretStore.ASR))
+        store.remove(SecretStore.LLM)
+        assertNull(store.get(SecretStore.LLM))
+        assertEquals("sk-test-asr", store.get(SecretStore.ASR))
+    }
+
+    @Test
+    fun unknownIdIsAbsent() {
+        assertNull(store.get("nope"))
+        assertFalse(store.has("nope"))
+    }
+
+    @Test
+    fun removeDeletesTheEntry() {
+        store.put(SecretStore.LLM, "sk-test-1")
+        store.remove(SecretStore.LLM)
+        assertNull(store.get(SecretStore.LLM))
+        assertFalse(prefs.values.containsKey("secret." + SecretStore.LLM))
+        assertTrue(prefs.values.isEmpty())
+    }
+
+    @Test
+    fun blankSecretRemovesInsteadOfStoring() {
+        store.put(SecretStore.LLM, "sk-test-1")
+        store.put(SecretStore.LLM, "   ")
+        assertNull(store.get(SecretStore.LLM))
+        assertTrue(prefs.values.isEmpty())
+    }
+
+    @Test
+    fun diskNeverHoldsThePlaintext() {
+        val secret = "sk-test-plaintext-never-on-disk"
+        store.put(SecretStore.LLM, secret)
+        val raw = prefs.values.getValue("secret." + SecretStore.LLM)
+        assertFalse(raw.contains(secret))
+        assertFalse(raw.contains("sk-test"))
+        assertTrue(raw.startsWith("v1."))
+    }
+
+    @Test
+    fun sameSecretEncryptsDifferentlyEveryTime() {
+        store.put(SecretStore.LLM, "sk-test-same")
+        val first = prefs.values.getValue("secret." + SecretStore.LLM)
+        store.put(SecretStore.LLM, "sk-test-same")
+        val second = prefs.values.getValue("secret." + SecretStore.LLM)
+        assertNotEquals(first, second)
+    }
+
+    @Test
+    fun clearedKeystoreReturnsNullAndDropsTheEntry() {
+        store.put(SecretStore.LLM, "sk-test-lost")
+        // A restored device: same bytes, a different keystore key.
+        val afterRestore = SecretStore(prefs, AesGcmCrypto())
+        assertNull(afterRestore.get(SecretStore.LLM))
+        assertTrue(prefs.values.isEmpty())
+        assertFalse(afterRestore.has(SecretStore.LLM))
+    }
+
+    @Test
+    fun decryptFailureIsNotAnException() {
+        store.put(SecretStore.LLM, "sk-test-lost")
+        val rotated = SecretStore(prefs, RotatedCrypto())
+        assertNull(rotated.get(SecretStore.LLM))
+        assertTrue(prefs.values.isEmpty())
+    }
+
+    @Test
+    fun corruptCiphertextIsDropped() {
+        prefs.put("secret." + SecretStore.LLM, "v1.not-base64!!.also-not-base64!!")
+        assertNull(store.get(SecretStore.LLM))
+        assertTrue(prefs.values.isEmpty())
+    }
+
+    @Test
+    fun unknownFormatIsDropped() {
+        prefs.put("secret." + SecretStore.LLM, "v0.AAAA.BBBB")
+        assertNull(store.get(SecretStore.LLM))
+        assertTrue(prefs.values.isEmpty())
+        prefs.put("secret." + SecretStore.LLM, "just-a-string")
+        assertNull(store.get(SecretStore.LLM))
+        assertTrue(prefs.values.isEmpty())
+    }
+
+    @Test
+    fun encryptionFailureSurfacesWithoutTheSecret() {
+        val secret = "sk-test-very-secret-value"
+        val failing = SecretStore(MemoryKeyValueStore().also { it.put("x", "y") }, FailingCrypto())
+        val error = assertThrows(SecretStoreException::class.java) {
+            failing.put(SecretStore.LLM, secret)
+        }
+        assertFalse(error.message.orEmpty().contains(secret))
+        assertFalse(error.message.orEmpty().contains("sk-test"))
+        var cause = error.cause
+        while (cause != null) {
+            assertFalse(cause.message.orEmpty().contains(secret))
+            cause = cause.cause
+        }
+    }
+
+    @Test
+    fun toStringAndMessagesNeverCarryTheSecret() {
+        val secret = "sk-test-should-not-appear"
+        store.put(SecretStore.LLM, secret)
+        assertFalse(store.toString().contains(secret))
+        assertEquals("dev.pocketagent.secrets.SecretStore", store.javaClass.name)
+        // A failed save of a *bad* id must not echo the value either.
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            store.put("", secret)
+        }
+        assertFalse(error.message.orEmpty().contains(secret))
+    }
+
+    @Test
+    fun hasReflectsDecryptability() {
+        store.put(SecretStore.ASR, "sk-test-live")
+        assertTrue(store.has(SecretStore.ASR))
+        prefs.put("secret." + SecretStore.ASR, "v1.AAAA.BBBB")
+        assertFalse(store.has(SecretStore.ASR))
+    }
+}

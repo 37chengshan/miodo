@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ rules, for both cloud backup and device-to-device transfer: secrets stay put. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="pocket_agent_secrets.xml" />
+        <exclude domain="sharedpref" path="pocket_agent_model.xml" />
+        <exclude domain="sharedpref" path="llm.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="pocket_agent_secrets.xml" />
+        <exclude domain="sharedpref" path="pocket_agent_model.xml" />
+        <exclude domain="sharedpref" path="llm.xml" />
+    </device-transfer>
+</data-extraction-rules>

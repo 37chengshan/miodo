@@ -1,0 +1,257 @@
+package dev.pocketagent.model
+
+/**
+ * The wire family a provider speaks. [OpenAi] is anything speaking OpenAI Chat Completions
+ * (DeepSeek, OpenAI, OpenRouter, SiliconFlow, local servers); the other two are their own shapes.
+ */
+enum class ApiFlavor { OpenAi, Anthropic, Gemini }
+
+/** One selectable provider: its flavor, a sane base URL and model, and how to label it. */
+data class ProviderSpec(
+    val id: String,
+    val label: String,
+    val flavor: ApiFlavor,
+    val defaultBaseUrl: String,
+    val defaultModel: String,
+    val custom: Boolean = false,
+    /** Shown under the provider row in settings. */
+    val note: String = "",
+)
+
+/**
+ * The built-in provider table and the one place that turns what a user pasted into a base URL.
+ *
+ * `normalize` accepts the forms people actually paste (no scheme, trailing slash, the whole
+ * `/chat/completions` endpoint, an `http://` LAN address, stray spaces, a `?key=` tail) and returns
+ * the base URL an adapter can resolve its endpoint against. `preview` shows the exact final request
+ * URL for that base, model and provider, so the settings page can prove what will be called.
+ */
+object Providers {
+
+    const val DEEPSEEK = "deepseek"
+    const val OPENAI = "openai"
+    const val ANTHROPIC = "anthropic"
+    const val GEMINI = "gemini"
+    const val OPENROUTER = "openrouter"
+    const val SILICONFLOW = "siliconflow"
+    const val CUSTOM = "custom"
+
+    val deepSeek = ProviderSpec(
+        id = DEEPSEEK,
+        label = "DeepSeek",
+        flavor = ApiFlavor.OpenAi,
+        defaultBaseUrl = "https://api.deepseek.com",
+        defaultModel = "deepseek-chat",
+        note = "OpenAI 兼容 · 官方直连",
+    )
+
+    val openAi = ProviderSpec(
+        id = OPENAI,
+        label = "OpenAI",
+        flavor = ApiFlavor.OpenAi,
+        defaultBaseUrl = "https://api.openai.com",
+        defaultModel = "gpt-4o-mini",
+        note = "OpenAI 兼容",
+    )
+
+    val anthropic = ProviderSpec(
+        id = ANTHROPIC,
+        label = "Anthropic",
+        flavor = ApiFlavor.Anthropic,
+        defaultBaseUrl = "https://api.anthropic.com",
+        defaultModel = "claude-sonnet-4-5",
+        note = "Messages API",
+    )
+
+    val gemini = ProviderSpec(
+        id = GEMINI,
+        label = "Google Gemini",
+        flavor = ApiFlavor.Gemini,
+        defaultBaseUrl = "https://generativelanguage.googleapis.com",
+        defaultModel = "gemini-2.5-flash",
+        note = "generateContent",
+    )
+
+    val openRouter = ProviderSpec(
+        id = OPENROUTER,
+        label = "OpenRouter",
+        flavor = ApiFlavor.OpenAi,
+        defaultBaseUrl = "https://openrouter.ai/api",
+        defaultModel = "openai/gpt-4o-mini",
+        note = "OpenAI 兼容 · 多模型聚合",
+    )
+
+    val siliconFlow = ProviderSpec(
+        id = SILICONFLOW,
+        label = "SiliconFlow",
+        flavor = ApiFlavor.OpenAi,
+        defaultBaseUrl = "https://api.siliconflow.cn",
+        defaultModel = "Qwen/Qwen2.5-7B-Instruct",
+        note = "OpenAI 兼容 · 国内直连",
+    )
+
+    val custom = ProviderSpec(
+        id = CUSTOM,
+        label = "自定义",
+        flavor = ApiFlavor.OpenAi,
+        defaultBaseUrl = "https://api.openai.com",
+        defaultModel = "gpt-4o-mini",
+        custom = true,
+        note = "任意 OpenAI 兼容地址",
+    )
+
+    /** Display order; [custom] is last because it is the escape hatch. */
+    val all: List<ProviderSpec> = listOf(deepSeek, openAi, anthropic, gemini, openRouter, siliconFlow, custom)
+
+    val default: ProviderSpec = deepSeek
+
+    /** Unknown/blank ids fall back to [default]; callers never have to validate UI input. */
+    fun spec(id: String?): ProviderSpec = all.firstOrNull { it.id == id } ?: default
+
+    /**
+     * The provider a typed URL implies, for the legacy three-field form that has no provider picker:
+     * a known host switches provider (so an Anthropic URL is used as Anthropic), an unknown host
+     * keeps the current one (a custom proxy of the same flavor).
+     */
+    fun providerFor(typedUrl: String?, currentProvider: String?): String {
+        val detected = detect(typedUrl)
+        return if (detected.custom) spec(currentProvider).id else detected.id
+    }
+
+    /** Picks the provider a saved base URL most likely came from (legacy migration). */
+    fun detect(rawUrl: String?): ProviderSpec {
+        val host = hostOf(rawUrl) ?: return custom
+        return all.firstOrNull { !it.custom && hostOf(it.defaultBaseUrl) == host } ?: custom
+    }
+
+    fun normalize(provider: String?, rawUrl: String?): String = normalize(spec(provider), rawUrl)
+
+    /**
+     * Whether a typed base URL can be probed at all. Blank is usable (the provider default applies);
+     * a non-http scheme or an address with no host is not.
+     */
+    fun isUsable(rawUrl: String?): Boolean {
+        val cleaned = rawUrl.orEmpty().filterNot { it.isWhitespace() }
+        if (cleaned.isEmpty()) return true
+        val withScheme = if (cleaned.contains("://")) cleaned else "https://$cleaned"
+        val scheme = withScheme.substringBefore("://").lowercase()
+        if (scheme != "http" && scheme != "https") return false
+        return hostOf(withScheme) != null
+    }
+
+    /**
+     * The base URL to store for [spec]: scheme, authority and path only, duplicate and trailing
+     * slashes removed, the endpoint tail (`/chat/completions`, `/models`, `/v1beta/models/...`)
+     * removed, and the version segment placed where the flavor wants it:
+     * OpenAI-compatible keeps one `/v1`; Anthropic and Gemini carry no version (their adapters add
+     * `/v1/messages` and `/v1beta/models/{model}:generateContent`).
+     */
+    fun normalize(spec: ProviderSpec, rawUrl: String?): String {
+        val parts = split(spec, rawUrl)
+        var path = parts.path
+        // A pasted model endpoint (/v1beta/models/gemini-2.5-flash:generateContent, Gemini) has no
+        // fixed suffix to match, so cut it off by shape first.
+        path = MODEL_ACTION.replace(path, "")
+        path = trim(path)
+        var strips = 0
+        while (strips++ < MAX_TAIL_STRIPS) {
+            val tail = tails(spec).firstOrNull { path.endsWith(it, ignoreCase = true) } ?: break
+            path = trim(path.dropLast(tail.length))
+        }
+        path = when (spec.flavor) {
+            ApiFlavor.OpenAi -> if (VERSION_TAIL.containsMatchIn(path)) path else path + "/v1"
+            ApiFlavor.Anthropic, ApiFlavor.Gemini -> VERSION_TAIL.replace(path, "")
+        }
+        return parts.origin + trim(path)
+    }
+
+    /** The exact URL a request will hit; what the settings page shows under the fields. */
+    fun preview(provider: String?, rawUrl: String?, model: String?): String {
+        val spec = spec(provider)
+        val base = normalize(spec, rawUrl)
+        val id = normalizeModel(spec, model)
+        return when (spec.flavor) {
+            ApiFlavor.OpenAi -> "$base/chat/completions"
+            ApiFlavor.Anthropic -> "$base/v1/messages"
+            ApiFlavor.Gemini -> "$base/v1beta/models/$id:generateContent"
+        }
+    }
+
+    /** Gemini wants a bare id in the path; people (and the models list) often include `models/`. */
+    fun normalizeModel(spec: ProviderSpec, model: String?): String {
+        val raw = model?.trim().orEmpty()
+        if (raw.isEmpty()) return spec.defaultModel
+        return if (spec.flavor == ApiFlavor.Gemini) raw.removePrefix("models/") else raw
+    }
+
+    private class Parts(val origin: String, val path: String)
+
+    private fun split(spec: ProviderSpec, rawUrl: String?): Parts {
+        val cleaned = rawUrl.orEmpty().filterNot { it.isWhitespace() }
+        if (cleaned.isEmpty()) return originOf(spec.defaultBaseUrl)
+        val withScheme = if (cleaned.contains("://")) cleaned else "${schemeFor(cleaned)}://$cleaned"
+        val scheme = withScheme.substringBefore("://").lowercase()
+        if (scheme != "http" && scheme != "https") return originOf(spec.defaultBaseUrl)
+        var rest = withScheme.substringAfter("://")
+        rest = rest.substringBefore('?').substringBefore('#')
+        // Credentials in a pasted URL are dropped: the key belongs in the secret store.
+        rest = rest.substringAfterLast('@')
+        val authority = rest.substringBefore('/').lowercase()
+        val path = rest.substringAfter('/', "")
+        if (authority.isEmpty()) return originOf(spec.defaultBaseUrl)
+        return Parts("$scheme://$authority", "/" + path)
+    }
+
+    private fun originOf(url: String): Parts {
+        val scheme = url.substringBefore("://")
+        val rest = url.substringAfter("://")
+        return Parts("$scheme://${rest.substringBefore('/')}", "/" + rest.substringAfter('/', ""))
+    }
+
+    /** `/a//b//` -> `/a/b`; an empty path stays "". */
+    private fun trim(path: String): String {
+        var p = path.replace(MULTI_SLASH, "/")
+        while (p.endsWith("/")) p = p.dropLast(1)
+        return p
+    }
+
+    private fun tails(spec: ProviderSpec): List<String> = when (spec.flavor) {
+        ApiFlavor.OpenAi -> OPENAI_TAILS
+        ApiFlavor.Anthropic -> ANTHROPIC_TAILS
+        ApiFlavor.Gemini -> GEMINI_TAILS
+    }
+
+    private fun schemeFor(cleaned: String): String {
+        val authority = cleaned.substringBefore('/')
+        val host = if (authority.startsWith("[")) authority.substringBefore(']').trimStart('[')
+        else authority.substringBefore(':')
+        return if (isPrivateHost(host.lowercase())) "http" else "https"
+    }
+
+    private fun isPrivateHost(host: String): Boolean {
+        if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0") return true
+        if (host.startsWith("192.168.") || host.startsWith("10.")) return true
+        val second = host.removePrefix("172.").substringBefore('.').toIntOrNull() ?: return false
+        return host.startsWith("172.") && second in 16..31
+    }
+
+    private fun hostOf(rawUrl: String?): String? {
+        val cleaned = rawUrl.orEmpty().filterNot { it.isWhitespace() }
+        if (cleaned.isEmpty()) return null
+        val withScheme = if (cleaned.contains("://")) cleaned else "https://$cleaned"
+        val rest = withScheme.substringAfter("://").substringBefore('/')
+        val authority = rest.substringAfterLast('@').substringBefore('?').substringBefore('#')
+        val host = if (authority.startsWith("[")) authority.substringBefore(']').trimStart('[')
+        else authority.substringBefore(':')
+        return host.lowercase().ifEmpty { null }
+    }
+
+    private val MULTI_SLASH = Regex("/{2,}")
+    private val VERSION_TAIL = Regex("/v\\d+[a-z]*$", RegexOption.IGNORE_CASE)
+    private val MODEL_ACTION = Regex("/models/[^/]+:(generateContent|streamGenerateContent)$", RegexOption.IGNORE_CASE)
+    private const val MAX_TAIL_STRIPS = 4
+
+    private val OPENAI_TAILS = listOf("/chat/completions", "/completions", "/embeddings", "/models")
+    private val ANTHROPIC_TAILS = listOf("/v1/messages", "/v1/complete", "/messages", "/models")
+    private val GEMINI_TAILS = listOf("/v1beta/models", "/v1/models", "/models")
+}

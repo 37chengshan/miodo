@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pre-Android-12 backup rules: the API key (encrypted per device) and the model config never
+     leave this phone. allowBackup is false too; this is the belt to that suspender. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="pocket_agent_secrets.xml" />
+    <exclude domain="sharedpref" path="pocket_agent_model.xml" />
+    <exclude domain="sharedpref" path="llm.xml" />
+</full-backup-content>

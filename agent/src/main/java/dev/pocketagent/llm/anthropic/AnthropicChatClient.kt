@@ -1,0 +1,264 @@
+package dev.pocketagent.llm.anthropic
+
+import dev.pocketagent.llm.ChatClient
+import dev.pocketagent.llm.ChatRequest
+import dev.pocketagent.llm.LlmError
+import dev.pocketagent.llm.Message
+import dev.pocketagent.llm.Part
+import dev.pocketagent.llm.PendingTurn
+import dev.pocketagent.llm.StopReason
+import dev.pocketagent.llm.ToolCall
+import dev.pocketagent.llm.ToolSpec
+import dev.pocketagent.llm.Turn
+import dev.pocketagent.llm.Usage
+import dev.pocketagent.llm.http.DEFAULT_WIRE_CLIENT
+import dev.pocketagent.llm.http.WireClient
+import dev.pocketagent.llm.http.WireProtocol
+import dev.pocketagent.llm.http.abbreviate
+import dev.pocketagent.llm.http.arrayOrNull
+import dev.pocketagent.llm.http.at
+import dev.pocketagent.llm.http.intOrNull
+import dev.pocketagent.llm.http.objectOrNull
+import dev.pocketagent.llm.http.rejectErrorObject
+import dev.pocketagent.llm.http.stringOrNull
+import dev.pocketagent.llm.okhttp.StrictJson
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.util.Base64
+
+/**
+ * Anthropic Messages adapter: `POST {base}/v1/messages`, `x-api-key` + `anthropic-version`, a
+ * top-level `system` field and a mandatory `max_tokens`. Replies map to the same [Turn],
+ * [StopReason] and [LlmError] the OpenAI adapter produces, and the transport is the shared
+ * [WireClient] (same retry policy, deadline, cancellation and error mapping).
+ *
+ * Non-stream only: the planner needs one plain-text reply.
+ */
+class AnthropicChatClient(
+    baseUrl: String,
+    apiKey: String,
+    maxTokens: Int = DEFAULT_MAX_TOKENS,
+    http: OkHttpClient = DEFAULT_WIRE_CLIENT,
+) : ChatClient {
+
+    private val inner = WireClient(baseUrl, AnthropicProtocol(apiKey, maxTokens), http)
+
+    override fun start(request: ChatRequest): PendingTurn = inner.start(request)
+}
+
+const val DEFAULT_MAX_TOKENS = 1024
+
+internal class AnthropicProtocol(
+    private val apiKey: String,
+    private val maxTokens: Int = DEFAULT_MAX_TOKENS,
+) : WireProtocol {
+
+    init {
+        require(maxTokens > 0) { "maxTokens must be positive" }
+    }
+
+    override fun endpointPath(model: String): String = "v1/messages"
+
+    override fun applyHeaders(builder: Request.Builder) {
+        if (apiKey.isNotBlank()) builder.header("x-api-key", apiKey)
+        builder.header("anthropic-version", API_VERSION)
+    }
+
+    override fun encode(request: ChatRequest): String {
+        val body = JSONObject()
+        body.put("model", request.model)
+        body.put("max_tokens", maxTokens)
+        body.put("stream", false)
+        val (system, messages) = encodeMessages(request.messages)
+        if (system != null) body.put("system", system)
+        body.put("messages", messages)
+        if (request.tools.isNotEmpty()) body.put("tools", encodeTools(request.tools))
+        return body.toString()
+    }
+
+    override fun parse(payload: String, attempts: Int): Turn {
+        StrictJson.requireDocument(payload, "response body")
+        val root = try {
+            JSONObject(payload)
+        } catch (e: JSONException) {
+            throw LlmError.Malformed("response body is not a JSON object: ${abbreviate(payload)}")
+        }
+        rejectErrorObject(root)
+        val blocks = arrayOrNull(root, "content", "response") ?: return finish(root, null, null, emptyList(), attempts)
+
+        val text = StringBuilder()
+        var textSeen = false
+        val reasoning = StringBuilder()
+        var reasoningSeen = false
+        val toolCalls = ArrayList<ToolCall>()
+        val seenIds = HashSet<String>()
+        for (index in 0 until blocks.length()) {
+            val path = at("response.content", index)
+            val block = blocks.opt(index) as? JSONObject
+                ?: throw LlmError.Malformed("$path is not an object")
+            when (stringOrNull(block, "type", path)) {
+                "text" -> {
+                    val piece = stringOrNull(block, "text", path) ?: ""
+                    if (piece.isNotEmpty()) {
+                        text.append(piece)
+                        textSeen = true
+                    }
+                }
+
+                "thinking" -> {
+                    val piece = stringOrNull(block, "thinking", path) ?: ""
+                    if (piece.isNotEmpty()) {
+                        reasoning.append(piece)
+                        reasoningSeen = true
+                    }
+                }
+
+                "tool_use" -> {
+                    val id = stringOrNull(block, "id", path)?.takeIf { it.isNotEmpty() }
+                        ?: throw LlmError.Malformed("$path has no id")
+                    if (!seenIds.add(id)) throw LlmError.Malformed("duplicate tool call id '$id'")
+                    val name = stringOrNull(block, "name", path)?.takeIf { it.isNotEmpty() }
+                        ?: throw LlmError.Malformed("$path has no name")
+                    val input = objectOrNull(block, "input", path)
+                        ?: throw LlmError.Malformed("$path has no input object")
+                    val arguments = input.toString()
+                    StrictJson.requireObject(arguments, "tool call $id input")
+                    toolCalls.add(ToolCall(id, name, arguments))
+                }
+
+                null -> throw LlmError.Malformed("$path has no type")
+                // Unknown block types (server-side tool results, redacted thinking) carry nothing a
+                // Turn can use; they are skipped rather than guessed at.
+                else -> Unit
+            }
+        }
+        return finish(
+            root = root,
+            text = if (textSeen) text.toString() else null,
+            reasoning = if (reasoningSeen) reasoning.toString() else null,
+            toolCalls = toolCalls,
+            attempts = attempts,
+        )
+    }
+
+    private fun finish(root: JSONObject, text: String?, reasoning: String?, toolCalls: List<ToolCall>, attempts: Int): Turn {
+        if (text == null && reasoning == null && toolCalls.isEmpty()) throw LlmError.Empty()
+        val raw = stringOrNull(root, "stop_reason", "response")
+        val stop = if (raw.isNullOrEmpty()) StopReason.Unknown("") else stopReason(raw)
+        val usage = objectOrNull(root, "usage", "response")?.let {
+            Usage(
+                inputTokens = intOrNull(it, "input_tokens", "usage") ?: 0,
+                outputTokens = intOrNull(it, "output_tokens", "usage") ?: 0,
+                cachedInputTokens = intOrNull(it, "cache_read_input_tokens", "usage") ?: 0,
+                reasoningTokens = 0,
+            )
+        }
+        return Turn(text, reasoning, toolCalls, stop, usage, attempts)
+    }
+
+    private fun encodeMessages(messages: List<Message>): Pair<String?, JSONArray> {
+        var system: String? = null
+        val out = JSONArray()
+        for (message in messages) {
+            val role: String
+            val blocks: JSONArray
+            when (message) {
+                is Message.System -> {
+                    system = if (system == null) message.text else "$system\n\n${message.text}"
+                    continue
+                }
+
+                is Message.User -> {
+                    role = "user"
+                    blocks = JSONArray()
+                    for (part in message.parts) {
+                        blocks.put(
+                            when (part) {
+                                is Part.Text -> JSONObject().put("type", "text").put("text", part.text)
+                                is Part.Image -> JSONObject().put("type", "image").put(
+                                    "source",
+                                    JSONObject()
+                                        .put("type", "base64")
+                                        .put("media_type", part.mime)
+                                        .put("data", Base64.getEncoder().encodeToString(part.bytes)),
+                                )
+                            },
+                        )
+                    }
+                }
+
+                is Message.Assistant -> {
+                    role = "assistant"
+                    blocks = JSONArray()
+                    if (!message.text.isNullOrEmpty()) {
+                        blocks.put(JSONObject().put("type", "text").put("text", message.text))
+                    }
+                    for (call in message.toolCalls) {
+                        StrictJson.requireObject(call.argumentsJson, "tool call ${call.id} arguments")
+                        blocks.put(
+                            JSONObject()
+                                .put("type", "tool_use")
+                                .put("id", call.id)
+                                .put("name", call.name)
+                                .put("input", JSONObject(call.argumentsJson)),
+                        )
+                    }
+                }
+
+                is Message.ToolResult -> {
+                    role = "user"
+                    blocks = JSONArray().put(
+                        JSONObject()
+                            .put("type", "tool_result")
+                            .put("tool_use_id", message.toolCallId)
+                            .put("content", message.content),
+                    )
+                }
+            }
+            if (blocks.length() == 0) continue
+            // The API wants alternating roles; adjacent turns of one role are one message.
+            val last = if (out.length() == 0) null else out.opt(out.length() - 1) as? JSONObject
+            if (last != null && last.optString("role") == role) {
+                val content = last.getJSONArray("content")
+                for (i in 0 until blocks.length()) content.put(blocks.get(i))
+            } else {
+                out.put(JSONObject().put("role", role).put("content", blocks))
+            }
+        }
+        return system to out
+    }
+
+    private fun encodeTools(tools: List<ToolSpec>): JSONArray = JSONArray().apply {
+        for (tool in tools) {
+            put(
+                JSONObject()
+                    .put("name", tool.name)
+                    .put("description", tool.description)
+                    .put("input_schema", schema(tool)),
+            )
+        }
+    }
+
+    private fun schema(tool: ToolSpec): JSONObject = try {
+        JSONObject(tool.parametersJsonSchema)
+    } catch (e: JSONException) {
+        throw LlmError.Malformed(
+            "tool '${tool.name}' parametersJsonSchema is not a JSON object: ${abbreviate(tool.parametersJsonSchema)}",
+        )
+    }
+
+    private fun stopReason(raw: String): StopReason = when (raw) {
+        "end_turn", "stop_sequence" -> StopReason.EndTurn
+        "max_tokens" -> StopReason.MaxTokens
+        "tool_use" -> StopReason.ToolUse
+        "refusal" -> StopReason.ContentFilter
+        else -> StopReason.Unknown(raw)
+    }
+
+    private companion object {
+        const val API_VERSION = "2023-06-01"
+    }
+}
