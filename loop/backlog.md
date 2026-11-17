@@ -3,9 +3,9 @@
 ## Sessions（最多 5 个；2026-11-17 15:26 更新）
 | 名字 | dispatch（最新） | 终端 | 用途 | 状态 |
 |---|---|---|---|---|
-| A omp | ctx_0726ecd4021c（send msg_083ef6540bc9） | term_37aabf47-1f81-4e69-82f6-fbb3091d1f2c | m0c / agent / 安全闸门 | 在跑 AUDIT-A（/tmp/pa-a，audit/a-merge） |
-| W1 omp | ctx_3e6f465e80ad | term_4fa13217-9df4-48f0-965f-fe580560a391 | 客户端 / 协议 / 密钥 | 在跑 AUDIT-F（/tmp/pa-f，audit/f-model）；做完接 VOICE |
-| W2 omp | ctx_a5ac2f313299 | term_072cea1b-bd50-4f23-8b6e-c350c49362e3 | 渲染性能 | 在跑 AUDIT-E（/tmp/pa-e，audit/e-perf） |
+| A omp | ctx_0726ecd4021c（17:12 追加 msg_1c951bc62586） | term_37aabf47-1f81-4e69-82f6-fbb3091d1f2c | m0c / agent / 安全闸门 | AUDIT-A 收尾：E2E 不稳，查根因（PIN 竞态优先）（/tmp/pa-a，audit/a-merge 9a41e1b） |
+| W1 omp | ctx_651c9c5f78b9（前 ctx_3e6f465e80ad → ctx_c911e44b87c8） | term_4fa13217-9df4-48f0-965f-fe580560a391 | 客户端 / 协议 / 密钥 | F-fix4（OCR 第二轮 18 条 + 合并 audit/f-ui-agent）→ 再回 VOICE（/tmp/pa-v） |
+| W2 omp | ctx_805be275e0ed（前 ctx_a5ac2f313299） | term_072cea1b-bd50-4f23-8b6e-c350c49362e3 | 渲染性能 | AUDIT-E 修外观回归（输入框流光铺满）（/tmp/pa-e，audit/e-perf） |
 | Codex | ctx_bf17553b004c | term_5c74e701-… | 已退役（审查改用 OCR） | 保留，不再派活 |
 旧的 W1、W2 终端（term_0532…、term_b5b5…）已经退出。Orca run：`run_b96916f5d8d4`（新会话先 run-use）。
 
@@ -90,11 +90,11 @@
 |---|---|---|---|---|---|
 | LOOP-GPU | 模拟器换成 host GPU，加 emu.sh 和租约，run_e2e 改成 host | — | no | done | 3a7d9a6；28→293 帧/5s；M1 套件在 host GPU 下 1.2 分钟全过 |
 | AUDIT-A | m0c 合进喵办（A1–A4）+ **恢复 19/8 安全 E2E**（M1 合并后 adb 发不进 CommandReceiver，主控 15:19 实证） | — | no（5554） | doing（A） | spec loop/specs/AUDIT-A.md；走 OCR（安全闸门） |
-| AUDIT-F | SecretStore（Keystore）+ 统一配置 + Anthropic/Gemini + 预设、地址规范化、模型列表、测试连接 API | — | no | review（OCR 两路在跑） | 55917ce + F-fix1 3ab321f（audit/f-model）；主控复跑 agent 119/0、core 99/0；主控读码发现 key 失效后不会自愈 → 已修；W1 报 129 绿、oracle 60/0 |
-| AUDIT-E | 性能 E1–E6 | — | no（5556） | doing（W2） | spec AUDIT-E.md；主控核对前后截图 |
+| AUDIT-F | SecretStore（Keystore）+ 统一配置 + Anthropic/Gemini + 预设、地址规范化、模型列表、测试连接 API | — | no | doing（W1 F-fix4；之后最后一轮 OCR，只有可复现的高危泄漏才拦） | 55917ce + F-fix1 3ab321f（audit/f-model）；主控复跑 agent 119/0、core 99/0；主控读码发现 key 失效后不会自愈 → 已修；W1 报 129 绿、oracle 60/0 |
+| AUDIT-E | 性能 E1–E6 | — | no（5556） | doing（W2 修回归） | 性能复验通过；L2 发现 Composer 工作中流光铺满胶囊（innerPath 丢 fillType）；verify/e（/tmp/pa-ve）已解冲突 |
 | UI-GATE | L1 语义门 + L2 截图矩阵 | — | no | done | 1a91f7c（integrate）；`./gradlew :appui:testDebugUnitTest --tests 'dev.pocketagent.appui.gate.*'` 约 10 秒；变异（抽屉设置回调改成空）被抓到；shots.sh 40 张 3.5 分钟。坑：Robolectric 只能用 sdk 34（SDK 36 要 Java 21，本机只有 17）；AGSL 在 JVM 上编译不过，所以用 Shaders.enabled=false 降级 |
 | AUDIT-BCD | 死按钮、会话持久化、点击区和布局、动画（B2–B10、C1–C9、D1–D10）＋ **L2 新发现：2 倍字号下用户气泡被顶部提醒条盖住**；C5 大部分是误报（Compose 会自动把触控范围扩到 48dp，L1 实测除被遮住的抽屉背景外零违规） | UI-GATE、AUDIT-E 合入 | no | todo（主控） | |
-| AUDIT-F-UI | 模型设置页重做（服务商预设、最终地址预览、模型下拉、测试连接分类） | AUDIT-F | no | todo（主控） | |
+| AUDIT-F-UI | 模型设置页重做（服务商预设、最终地址预览、模型下拉、测试连接分类） | AUDIT-F | no | review（等 f-model 合入后 rebase） | audit/f-ui b91c952 + 键盘修复未提交；agent 层拆到 audit/f-ui-agent 973eb5b 交 W1 合；L1 7/7、变异 2/2；L2 8 格 + 压测；真实 DeepSeek 测试/列表通过 |
 | AUDIT-G | 快捷句设置 | AUDIT-BCD | no | todo（主控） | |
 | VOICE | 离线 SenseVoice + 云端 ASR（DeepSeek + OpenAI 兼容）+ 路由 + 模型下载 + debug 注入 | AUDIT-F（SecretStore） | no | todo（W1） | spec VOICE.md；DeepSeek ASR 已实测中英文都对，约 1 秒 |
 | VOICE-UI | Muse 式录音条（主控） | VOICE | no | todo | |

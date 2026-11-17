@@ -62,3 +62,18 @@
 - 2026-11-17 14:48 全面排查（tt 真机反馈 + 模拟器 + 3 个审计子代理 + Muse 录屏）→ loop/specs/AUDIT-2026-11-17.md；先汇总、一次性修复打包。已提交 65528da（抽屉点击回归 + 问候逗号）。
 - 2026-11-17 15:30 **loop v2**：模拟器换成 host GPU（swiftshader 28 帧、350ms → host 293 帧、25ms，5 秒窗口），加 emu.sh 和租约；发现 M1 合并后老的 19/8 安全 E2E 在 integrate 上跑不了（CommandReceiver 要求签名权限），写进 AUDIT-A。DeepSeek ASR 用 tt 给的 key 实测 2 次（中英文各一句、约 8 秒音频，都一字不差，约 1 秒返回）。派出：A=AUDIT-A，W1=AUDIT-F（新会话），W2=AUDIT-E（新会话）。VOICE spec 写好，等 F6。主控开始做 UI-GATE。
 - 2026-11-17 16:01 UI-GATE 完成（1a91f7c）：L1 Robolectric 语义门（48dp 棘轮 + 抽屉回归，变异测试被抓到），L2 shots.sh（40 张 3.5 分钟 + 联系表；加了预热，避免切配置后第一张拍到半成品）。L2 发现 2 倍字号下气泡被提醒条盖住 → 记进 BCD。AUDIT-F 和 F-fix1 交付，主控复跑通过，OCR 两路在审；W1 开始 VOICE（/tmp/pa-v）。A 补跑 E2E 中；W2 在测性能。
+- 2026-11-17 16:07 OCR F（密钥一路）13 条 → 主控核对 Providers 的 @ 改主机、私网判断、非法 scheme 换默认地址、apply 写入，全部成立 → F-fix2 共 11 项发给 W1（VOICE 停在检查点，修完 rebase 再继续）。协议一路的 OCR 还在跑（ocr-F-proto.txt），出来后发 F-fix3。
+- 2026-11-17 16:12 OCR F（协议一路）24 条，去重后 11 条 → F-fix3 已排在 F-fix2 后面（key 回显脱敏、probe 不跟随重定向、规划器快照一致、Gemini/Anthropic 合同对齐、分页）。
+
+- 16:42 W1 交 F-fix2+F-fix3（141bb53、d45b3cb）；我复跑 agent 180/core 99/assemble/oracle 全绿；定向 OCR 3ab321f..d45b3cb 进行中；W1 继续 VOICE。主控开 audit/f-ui（/Users/cc/code/pocket-agent-fui）做模型设置页。
+
+- 16:58 OCR-F2（3ab321f..d45b3cb）23 条：18 条转 F-fix4 给 W1（先于 VOICE），1 条 F-UI 已修，主线程 commit 记债。收敛规则：F-fix4 后再一轮 OCR，只有可复现的高危泄漏继续拦合并。主控 audit/f-ui 80ade29 + gate（L1 7/7，两处变异均被抓）。
+
+- 17:10 真实调用（主控）：DeepSeek chat 测试连接 1 次 + /models 1 次，模拟器 5560 F-UI 联调；测完 pm clear。
+
+- 17:12 F-UI 完成（audit/f-ui b91c952）：L1 7/7 + 2 个变异被抓；L2 模型页 8 格 + 英文 2 倍超长地址/模型 + 服务商页；真实调用 DeepSeek 测试连接 1 次（1829 ms）+ /models 1 次（2 个模型），之后 pm clear。shots.sh 加白屏重拍。待 f-model 收完 F-fix4 后 rebase 合并。
+- 17:12 A 交阶段状态 9a41e1b：构建绿，E2E 不稳；发现 PIN 输进目标 App 的竞态。已回复：先查根因，PIN 竞态优先，每个偶发都要有证据。
+
+- 17:22 真实调用（主控）：DeepSeek chat 用无效 key "abc" 测试连接 1 次（得到密钥无效），5560，之后 pm clear。
+
+- 17:33 W2 交 AUDIT-E（audit/e-perf）。复验：合并 integrate（verify/e，HomeBackdrop 冲突已解），L0/L1 绿；debug 静止对话页 p50 26→23ms p90 34→27ms；L2 矩阵对比基线：头像差异是 worktree 缺忽略的 mascot 素材（环境，非回归）；抽屉 2× 差异是过渡帧（重拍一致）；**真回归**：Composer 工作中流光铺满整个胶囊（innerPath 丢 fillType），退回 W2。

@@ -39,6 +39,9 @@
 | L3 | 动效录屏（screenrecord 后用 ffmpeg 抽帧拼图）+ gfxinfo 和基线对比 | 主控 | 要（5560） |
 | L4 | 真机清单（tt 在场时） | tt + 主控 | 真机 |
 UI 改动 = L0 + L1 + L2 必过；动效改动再加 L3。小 UI 改动不做 OCR。
+- L2 前后对比要在**同一套本地素材**下做：mascot 素材在 `appui/src/main/assets`（git 忽略），新 worktree 先从 pocket-agent-int 复制过来，否则头像会变空、误判回归。
+- 有持续动画的状态（工作中流光、mesh、跑马灯）单张截图分不清「相位不同」和「外观变了」：前后各连拍 ≥6 张、裁同一区域并排看（2026-11-17 用这招抓到 AUDIT-E 的流光铺满回归）。
+- 刚装的 debug 包首次冷启动可达 15 秒：拍矩阵前先 `cmd package compile -m speed -f`；shots.sh 已对白屏小图自动重拍；切主题后的第一张仍可能是过渡帧，异常格先单独重拍再下结论。
 
 ## 密钥卫生（v2）
 - tt 给的 DeepSeek key 放在仓库外面。它的路径和内容**永远不进** spec、brief、OCR 的 `-b`、测试夹具或任何 commit。
