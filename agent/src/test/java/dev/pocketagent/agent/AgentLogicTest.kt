@@ -39,14 +39,12 @@ class AgentLogicTest {
         assertEquals(StepState.Failed, states[1].state)
     }
 
-    @Test fun runServiceStopsOnlyForTerminalFlow() {
-        for (state in listOf("COMPLETED", "STOPPED", "NEEDS_OWNER", "HANDOFF", "FAILED")) {
-            assertTrue(state, AgentLogic.shouldStopRunService(state, "r1", "r1"))
-        }
-        assertTrue(AgentLogic.shouldStopRunService("NEEDS_OWNER", "r1", "r1"))
-        assertFalse(AgentLogic.shouldStopRunService("RUNNING", "r1", "r1"))
-        assertFalse(AgentLogic.shouldStopRunService("COMPLETED", "r1", "r2"))
-        assertFalse(AgentLogic.shouldStopRunService("COMPLETED", null, "r1"))
+    @Test fun runServiceStopsOnAnyFlowEndOfTheActiveRun() {
+        // agent-flow is only sent when a plan ends; IDLE is what a cancelled approval ends in (seen on 5560).
+        assertTrue(AgentLogic.shouldStopRunService("r1", "r1"))
+        assertFalse(AgentLogic.shouldStopRunService("r1", "r2"))
+        assertFalse(AgentLogic.shouldStopRunService(null, "r1"))
+        assertFalse(AgentLogic.shouldStopRunService("r1", ""))
     }
 
     @Test fun startupTimeoutAndTerminalState() {

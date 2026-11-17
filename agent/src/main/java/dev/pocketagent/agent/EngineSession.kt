@@ -209,7 +209,7 @@ class EngineSession(
                 if (waiting is Waiting.Approve && engineState == "STOPPED" && status == "NOT_DISPATCHED") {
                     say("这条消息没有发出去。")
                 }
-                if (AgentLogic.shouldStopRunService(engineState, activeRunId, runId)) {
+                if (AgentLogic.shouldStopRunService(activeRunId, runId)) {
                     activeRunId = null
                     AgentRunService.stop(context)
                 }

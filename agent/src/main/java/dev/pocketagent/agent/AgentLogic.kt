@@ -37,11 +37,9 @@ object AgentLogic {
     }
 
     /** Any terminal agent-flow ends the run; the engine plan is already over. */
-    fun shouldStopRunService(engineState: String, activeRunId: String?, incomingRunId: String): Boolean =
-        activeRunId != null && incomingRunId == activeRunId && when (engineState) {
-            "COMPLETED", "STOPPED", "NEEDS_OWNER", "HANDOFF", "FAILED" -> true
-            else -> false
-        }
+    /** Every agent-flow is the engine's last word on a run (its plan has ended, whatever the state — IDLE after a cancelled approval too). */
+    fun shouldStopRunService(activeRunId: String?, incomingRunId: String): Boolean =
+        activeRunId != null && incomingRunId == activeRunId
 
     fun steps(planSteps: List<String>, state: TaskState, current: Int, waiting: Boolean, doneCount: Int): List<Step> {
         val done = when {

@@ -1,7 +1,6 @@
 package dev.pocketagent.appui
 
 import android.os.Bundle
-import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -38,20 +37,23 @@ import dev.pocketagent.appui.ui.LocalTint
 import dev.pocketagent.appui.ui.rememberNames
 import dev.pocketagent.appui.ui.Tint
 
-/** Holds the session across rotation / theme changes: the engine's receiver and a running task must outlive the Activity. */
-class SessionHolder(app: android.app.Application) : androidx.lifecycle.AndroidViewModel(app) {
-    private val notifier = TaskNotifier(app)
+/**
+ * One session per process, not per Activity: a running task holds a foreground service and keeps going while our
+ * screen is gone, so a new Activity (notification tap, relaunch) must find the same session, not start a second.
+ */
+object SessionHolder {
+    private var notifier: TaskNotifier? = null
     /** Whether our screen is showing; a task that ends while it is shows no result notification. */
     @Volatile var foreground = false
     var session: AgentSession? = null
-        set(value) {
-            field = value
-            value?.let { s -> watch(s) }
-        }
-    private fun watch(s: AgentSession) {
-        viewModelScope.launch { s.state.collect { notifier.update(it, foreground) } }
+        private set
+
+    fun get(app: android.content.Context, create: () -> AgentSession): AgentSession = session ?: create().also { s ->
+        val n = TaskNotifier(app).also { notifier = it }
+        dev.pocketagent.agent.AgentRunService.notificationFactory = { n.foreground() }
+        session = s
+        kotlinx.coroutines.MainScope().launch { s.state.collect { n.update(it, foreground) } }
     }
-    override fun onCleared() { notifier.cancel(); session?.close() }
 }
 
 /**
@@ -59,9 +61,8 @@ class SessionHolder(app: android.app.Application) : androidx.lifecycle.AndroidVi
  * `--es step N` advances the script N times and the "next state" link does the same by hand.
  */
 class MainActivity : ComponentActivity() {
-    private lateinit var holder: SessionHolder
-    override fun onStart() { super.onStart(); holder.foreground = true }
-    override fun onStop() { holder.foreground = false; super.onStop() }
+    override fun onStart() { super.onStart(); SessionHolder.foreground = true }
+    override fun onStop() { SessionHolder.foreground = false; super.onStop() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,9 +71,8 @@ class MainActivity : ComponentActivity() {
         val fake = intent.getBooleanExtra("fake", false)
         // Debug builds only: plan every message as the fixed M0 Inbox test send (real-engine runs without a model key).
         val fixedPlanner = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && intent.getBooleanExtra("fixedPlanner", false)
-        holder = androidx.lifecycle.ViewModelProvider(this)[SessionHolder::class.java]
-        val session = holder.session ?: (if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language)).also { s -> repeat(steps) { s.next() } }
-            else EngineSession(applicationContext, if (fixedPlanner) dev.pocketagent.agent.FixedPlanner() else PrefsPlanner(applicationContext))).also { holder.session = it }
+        val session = SessionHolder.get(applicationContext) { if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language)).also { s -> repeat(steps) { s.next() } }
+            else EngineSession(applicationContext, if (fixedPlanner) dev.pocketagent.agent.FixedPlanner() else PrefsPlanner(applicationContext)) }
         val gallery = session is FakeSession && intent.getBooleanExtra("gallery", true)
         val draft = intent.getStringExtra("draft").orEmpty()
         setContent {

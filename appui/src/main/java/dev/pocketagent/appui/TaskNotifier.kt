@@ -24,6 +24,13 @@ class TaskNotifier(context: Context) {
     private val nm = ctx.getSystemService(NotificationManager::class.java)
     private var shownTask: Long? = null
     private var lastKey: String? = null
+    /** The current main notification; the run service shows it when it goes foreground (same id, so updates replace it). */
+    @Volatile private var lastMain: Notification? = null
+
+    /** For AgentRunService.notificationFactory: the id and what to show the moment the task starts. */
+    fun foreground(): Pair<Int, Notification> = ID_PROGRESS to (lastMain ?: base(PROGRESS)
+        .setContentTitle(ctx.getString(R.string.app_name)).setContentText(ctx.getString(R.string.notif_channel_progress))
+        .setOngoing(true).setOnlyAlertOnce(true).build())
 
     init {
         nm.createNotificationChannels(listOf(
@@ -60,21 +67,24 @@ class TaskNotifier(context: Context) {
                 ctx.getString(R.string.notif_step, step + 1, total, task.steps.getOrNull(step)?.text.orEmpty())
         }
         val publicText = if (needsYou) ctx.getString(R.string.notif_public_needs, task.app) else ctx.getString(R.string.notif_working, task.app)
-        val channel = if (alert) ATTENTION else PROGRESS
-        val public = base(channel).setContentTitle(ctx.getString(R.string.app_name)).setContentText(publicText).build()
-        val n = base(channel)
+        val public = base(PROGRESS).setContentTitle(ctx.getString(R.string.app_name)).setContentText(publicText).build()
+        // One main notification on one id (the run service holds it in the foreground, so it cannot be swapped out);
+        // a handoff also rings once through a short-lived heads-up on the "needs you" channel.
+        val n = base(PROGRESS)
             .setContentTitle(title).setContentText(text)
-            .setOngoing(true).setOnlyAlertOnce(!alert)
+            .setOngoing(true).setOnlyAlertOnce(true)
             .setWhen(task.startedAt).setUsesChronometer(!needsYou).setShowWhen(true)
             .setCategory(if (alert) Notification.CATEGORY_REMINDER else Notification.CATEGORY_PROGRESS)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public)
             .build()
-        // Moving between channels needs a new id, or Android keeps the first channel's importance.
-        nm.cancel(if (alert) ID_PROGRESS else ID_ATTENTION)
-        post(if (alert) ID_ATTENTION else ID_PROGRESS, n)
+        lastMain = n
+        post(ID_PROGRESS, n)
+        if (alert) post(ID_ATTENTION, base(ATTENTION).setContentTitle(title).setContentText(text).setAutoCancel(true)
+            .setTimeoutAfter(10_000).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public).build())
+        else nm.cancel(ID_ATTENTION)
     }
 
-    fun cancel() { nm.cancel(ID_PROGRESS); nm.cancel(ID_ATTENTION); lastKey = null }
+    fun cancel() { nm.cancel(ID_PROGRESS); nm.cancel(ID_ATTENTION); lastKey = null; lastMain = null }
 
     private fun notifyResult(task: Row.Task) {
         val title = ctx.getString(when (task.state) { TaskState.Done -> R.string.notif_done; TaskState.Stopped -> R.string.notif_stopped; else -> R.string.notif_failed })
