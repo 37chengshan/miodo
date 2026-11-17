@@ -121,11 +121,14 @@ class SecretStore(
      */
     fun snapshot(id: String): SecretSnapshot = synchronized(LOCK) {
         val raw = store.get(key(id)) ?: return SecretSnapshot.Absent
-        val blob = decode(raw) ?: return SecretSnapshot.Unreadable
+        // A record that is dead for good (not our format, wrong key, key invalidated — e.g. the app was
+        // restored onto a new phone) is not "unreadable this minute": refusing to replace it would make
+        // saving a new key impossible. It is still snapshotted as bytes, so a rollback puts it back.
+        val blob = decode(raw) ?: return SecretSnapshot.Stored(raw)
         try {
             crypto.decrypt(blob.iv, blob.ciphertext)
         } catch (e: Exception) {
-            return SecretSnapshot.Unreadable
+            return if (corrupt(e)) SecretSnapshot.Stored(raw) else SecretSnapshot.Unreadable
         }
         SecretSnapshot.Stored(raw)
     }

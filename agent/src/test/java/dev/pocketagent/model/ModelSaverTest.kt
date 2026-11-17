@@ -32,7 +32,8 @@ class ModelSaverTest {
     private val configPrefs = RecordingStore()
     private val secretPrefs = configPrefs
     private val config = ModelConfigStore(configPrefs)
-    private val secrets = SecretStore(secretPrefs, AesGcmCrypto())
+    private val crypto = AesGcmCrypto()
+    private val secrets = SecretStore(secretPrefs, crypto)
     private val saver = ModelSaver(config, secrets)
 
     @Test
@@ -232,18 +233,19 @@ class ModelSaverTest {
     }
 
     /** Fails decryption once, then works: a keystore hiccup, not a lost key. */
-    private class FlakyOnceCrypto : dev.pocketagent.secrets.SecretCrypto {
-        private val real = AesGcmCrypto()
-        private var remaining = 1
+    /**
+     * The keystore of the same key that wrote the entry, but busy for now: every read fails with a
+     * transient error until [down] is cleared. (It once had its own AES key, which made the entry
+     * dead for good rather than unreadable this minute.)
+     */
+    private inner class FlakyOnceCrypto : dev.pocketagent.secrets.SecretCrypto {
+        var down = true
 
-        override fun encrypt(plain: ByteArray): dev.pocketagent.secrets.CipherBlob = real.encrypt(plain)
+        override fun encrypt(plain: ByteArray): dev.pocketagent.secrets.CipherBlob = crypto.encrypt(plain)
 
         override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray {
-            if (remaining > 0) {
-                remaining--
-                throw java.security.InvalidKeyException("keystore busy")
-            }
-            return real.decrypt(iv, ciphertext)
+            if (down) throw java.security.InvalidKeyException("keystore busy")
+            return crypto.decrypt(iv, ciphertext)
         }
     }
 
@@ -284,6 +286,16 @@ class ModelSaverTest {
         assertEquals(ModelSaveResult.Rejected(SaveProblem.KeyNotSaved), result)
         assertEquals("the unreadable entry is left alone", ciphertext, secretPrefs.values.getValue("secret." + SecretStore.LLM))
         assertEquals("sk-test-original", secrets.get(SecretStore.LLM))
+    }
+
+    /** A record that is dead for good (here: a different keystore key, as after a restore to a new phone) can be replaced. */
+    @Test
+    fun aPermanentlyDeadKeyCanBeReplaced() {
+        secrets.put(SecretStore.LLM, "sk-test-original")
+        val onNewPhone = SecretStore(secretPrefs, AesGcmCrypto())
+        val result = ModelSaver(config, onNewPhone).save("deepseek", "https://api.deepseek.com", "deepseek-chat", "sk-test-replacement")
+        assertEquals(ModelSaveResult.Saved, result)
+        assertEquals("sk-test-replacement", onNewPhone.get(SecretStore.LLM))
     }
 
     /** A refused commit that already changed memory must not leave the old key on the new address. */
