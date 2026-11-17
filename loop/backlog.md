@@ -52,15 +52,16 @@ Orca run：`run_b96916f5d8d4`
 - 2026-11-17 09:55 **Codex 第 5 轮 FAIL**（loop/specs/codex-review-M0C-r5.md）。主控在源码里核实了三条：① 门卫读的是快照缓存的版本号（latestContentVersion 返回缓存值），审批后改正文发现不了，这是 C1' 的核心漏洞；② 无障碍事件只订了 3 类；③ A 声称已实现的「连续 3 次位置一致」检查根本没实现（报告与代码不符）。还有：测试工具的重试会吞掉第一次的失败证据；异常时 flight 槽位不释放；手势完成标志是全局共用的。决定（主控）：不按「有限制通过」收尾（因为第 1 条打穿核心承诺），派 T5-fix6，先写出能复现问题的 R1–R6 测试（在 63192bd 上必须红），再修。之后只请 Codex 针对这些问题做一次定向复核，不再开完整一轮。worker 汇报规则：每个机制都要给出 file:line 和对应测试，主控会对着源码核实。
 - 2026-11-17 11:17 T5-fix6 只完成了一部分：修复都写好了，主控对着源码核实（实时版本号、9 类事件、位置检查确实生效、去掉重试、flight 槽位在 finally 里释放），core 94/94，A10 正文被改的场景结果为 0 发送。缺的：在 63192bd 上先证明测试会红；R2/R3/R4/R6 的专门测试；最终版本的 3+3+1 验收。已退回 A 补齐。之后 Codex 只做定向复核。
 - 2026-11-17 13:30 **T10 v2 tt 反馈队列**（照 iOS 1:1，主控亲自做）：
-  - T10-a 深色下玻璃太重 → 以 iOS 模拟器实拍为准校准（iOS：Poki 气泡、结束的任务卡 = 实色 secondarySystemGroupedBackground；审批卡 = 玻璃 + amberSoft 色调；输入框/顶栏按钮 = Glass.regular）。iOS 模拟器构建在跑。
-  - T10-b 输入框多行：最多几行、增高方向、按钮贴底（iOS ComposerLayout：控件留在底边、编辑框向上长）。
-  - T10-c `+` 能上传什么（iOS Attachments.swift：图片、文本文件…）→ 照搬能力范围，Android 用 Photo Picker / SAF。
+  - [x] T10-a 深色下玻璃太重 → 以 iOS 模拟器实拍为准校准（iOS：Poki 气泡、结束的任务卡 = 实色 secondarySystemGroupedBackground；审批卡 = 玻璃 + amberSoft 色调；输入框/顶栏按钮 = Glass.regular）。iOS 模拟器构建在跑。
+  - [x] T10-b 输入框多行：最多几行、增高方向、按钮贴底（iOS ComposerLayout：控件留在底边、编辑框向上长）。
+  - [x] T10-c `+` 能上传什么（iOS Attachments.swift：图片、文本文件…）→ 照搬能力范围，Android 用 Photo Picker / SAF。
   - [x] T10-d 快捷词条怎么来、怎么设置（iOS HomeShortcuts：从你的历史会话和常用任务学；长按 编辑/忘掉；ShortcutEditor）。
   - [x] T10-e 提示词记录 + 一键发送（iOS 点词条只填进输入框、不直接发；记录来源 = HomeShortcutStore）。 — 307a746；流光改为 有任务时转、输入时原地呼吸、平时无（tt 07:00）
+  - [x] T10-h EN/中文 × 2 倍字号压测（07:34）：首页、对话页、任务卡、胶囊、输入框都不溢出；长句由胶囊 260dp 上限和卡片标题省略号截断，可接受。
   - T10-g 真机验：长按菜单/编辑卡在模拟器上 2–15s 才出现（swiftshader 主线程被动画占满，InputDispatcher 2.2s），真机确认手感与延迟。
 
 - [x] T10-f 自定义名字（2026-11-17 完成，见 t10/ui-proto）（tt '2026-11-17' 要求写入）：首次打开引导加一步「给它起个名字」（默认 喵办/MeowDo）+「它该怎么叫你？」，均可跳过；设置里可改。
   用到的地方：首页问候「晚上好，{用户名}」、顶部名字胶囊、输入框提示「给 {agent} 发消息」、任务/审批卡中的 agent 称呼。
   strings 改为带 placeholder，中英同做；超长名字（20 字 / 30 chars）+ 2x 字号截图验收。顺序：T10-a 玻璃校准之后。
 
-- [ ] T5-fix6 R5 安卓套件（主控 2026-11-17 在 5554 跑两次）：#1 6/8（A01/E16、A06/E13 失败），#2 7/8（A01/E16 仍失败，A06 过）。E16-change-during-prep 稳定复现失败 → 派 worker A 查（worker 报告在 5556 上 8/8，需对比环境/时序）；A06/E13 偶发，一并看。日志：主控 scratchpad r5-main.log / r5-main-2.log。
+- [x] T5-fix6 R5 安卓套件（da61a74，07:20 复跑 8/8）（主控 2026-11-17 在 5554 跑两次）：#1 6/8（A01/E16、A06/E13 失败），#2 7/8（A01/E16 仍失败，A06 过）。E16-change-during-prep 稳定复现失败 → 派 worker A 查（worker 报告在 5556 上 8/8，需对比环境/时序）；A06/E13 偶发，一并看。日志：主控 scratchpad r5-main.log / r5-main-2.log。
