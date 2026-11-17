@@ -1,5 +1,8 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
 import android.graphics.drawable.Drawable
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
@@ -42,6 +45,7 @@ import dev.pocketagent.appui.glass.rememberReducedMotion
 import dev.pocketagent.appui.mascot.Mascot
 import dev.pocketagent.appui.mascot.MascotState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.res.stringResource
 import java.time.LocalTime
@@ -107,7 +111,11 @@ fun HomeGreeting(modifier: Modifier = Modifier) {
 
 private fun Int.sp2() = androidx.compose.ui.unit.TextUnit(this.toFloat(), androidx.compose.ui.unit.TextUnitType.Sp)
 
-data class Shortcut(val pkg: String, val app: String, val action: String, val prompt: String, val brand: Long)
+data class Shortcut(val pkg: String, val app: String, val action: String, val prompt: String, val brand: Long,
+                    val key: String = ShortcutStore.normalize(prompt), val edited: Boolean = false)
+
+/** Every app a pill can name, both languages: the examples' apps. */
+val knownApps: List<Shortcut> by lazy { (shortcuts("zh") + shortcuts("en")).distinctBy { it.pkg } }
 
 fun shortcuts(lang: String): List<Shortcut> = if (lang.startsWith("zh")) listOf(
     Shortcut("com.tencent.mm", "微信", "发消息", "用微信发一条消息给", 0xFF07C160),
@@ -142,23 +150,48 @@ fun AppIcon(pkg: String, name: String, brand: Long, size: Dp, modifier: Modifier
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun ShortcutPill(s: Shortcut, backdrop: Backdrop?, pick: (String) -> Unit) {
+private fun ShortcutPill(s: Shortcut, backdrop: Backdrop?, pick: (String) -> Unit, act: ((Shortcut, Boolean) -> Unit)?, onMenu: (Boolean) -> Unit) {
     val t = tint
     val source = remember { MutableInteractionSource() }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    var menu by remember { mutableStateOf(false) }
+    Box {
     Row(
         Modifier.height(48.dp)
             .liquidGlass(backdrop, RoundedCornerShape(50), film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .38f), innerRim = Color.White.copy(alpha = if (t.dark) .06f else .25f), highlight = null, lensHeight = 10.dp, lensAmount = 12.dp)
-            .clickable(source, indication = null, role = Role.Button) { pick(s.prompt) }
+            .combinedClickable(source, indication = null, role = Role.Button,
+                onLongClick = if (act != null) ({ haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true; onMenu(true) }) else null) { pick(s.prompt) }
             .padding(start = 12.dp, end = 18.dp)
             .semantics { contentDescription = s.app + ", " + s.action },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        AppIcon(s.pkg, s.app, s.brand, 24.dp)
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            BasicText(s.app, maxLines = 1, style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+        if (s.pkg.isEmpty()) PocketPicture(MascotState.Idle, 24.dp) else AppIcon(s.pkg, s.app, s.brand, 24.dp)
+        Row(Modifier.widthIn(max = 260.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (s.app.isNotEmpty()) BasicText(s.app, maxLines = 1, style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
             BasicText(s.action, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.label.copy(alpha = .7f), fontSize = IosType.subheadline))
+        }
+    }
+    if (menu && act != null) PillMenu(onDismiss = { menu = false; onMenu(false) }, edit = { menu = false; act(s, true) }, forget = { menu = false; act(s, false) })
+    }
+}
+
+/** Long press on a pill: Edit, Forget — a small card above the pill. */
+@Composable
+private fun PillMenu(onDismiss: () -> Unit, edit: () -> Unit, forget: () -> Unit) {
+    val t = tint
+    val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+    androidx.compose.ui.window.Popup(popupPositionProvider = object : androidx.compose.ui.window.PopupPositionProvider {
+        override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize, layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize) =
+            androidx.compose.ui.unit.IntOffset(anchorBounds.left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)), (anchorBounds.top - popupContentSize.height - gap).coerceAtLeast(0))
+    }, onDismissRequest = onDismiss, properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
+        Column(Modifier.width(200.dp).clip(RoundedCornerShape(18.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 4.dp)) {
+            BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.shortcut_edit), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = edit).padding(horizontal = 18.dp, vertical = 12.dp),
+                style = TextStyle(color = t.label, fontSize = IosType.body))
+            BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.shortcut_forget), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = forget).padding(horizontal = 18.dp, vertical = 12.dp),
+                style = TextStyle(color = t.red, fontSize = IosType.body))
         }
     }
 }
@@ -174,6 +207,8 @@ private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composa
     var offset by remember { mutableFloatStateOf(with(density) { start.toPx() }) }
     var width by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
+    // A finger resting on a pill holds the row still, so a long press lands on the pill it began on.
+    var held by remember { mutableStateOf(false) }
     LaunchedEffect(running) {
         if (!running) return@LaunchedEffect
         var velocity = 0f
@@ -182,8 +217,8 @@ private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composa
         while (true) withFrameNanos { now ->
             if (last != 0L) {
                 val dt = ((now - last) / 1e9f).coerceAtMost(0.1f)
-                velocity += ((if (dragging) 0f else target) - velocity) * dt * 3f
-                if (!dragging) offset += velocity * dt
+                if (held) velocity = 0f else velocity += ((if (dragging) 0f else target) - velocity) * dt * 3f
+                if (!dragging && !held) offset += velocity * dt
                 if (width > 0f) offset = ((offset % width) + width) % width
             }
             last = now
@@ -193,6 +228,13 @@ private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composa
     Layout(
         content = { repeat(3) { Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(end = 8.dp)) { content() } } },
         modifier = Modifier.fillMaxWidth().height(48.dp)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); held = true
+                    do { val e = awaitPointerEvent(PointerEventPass.Initial) } while (e.changes.any { it.pressed })
+                    held = false
+                }
+            }
             .pointerInput(Unit) { detectHorizontalDragGestures(onDragStart = { dragging = true }, onDragEnd = { dragging = false }, onDragCancel = { dragging = false }) { _, dx -> offset -= dx } }
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
@@ -211,10 +253,14 @@ private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composa
 
 /** Two rows of glass pills over the message field: three on top (or the larger half), the rest under. */
 @Composable
-fun ShortcutRows(list: List<Shortcut>, backdrop: Backdrop?, running: Boolean, pick: (String) -> Unit) {
+fun ShortcutRows(list: List<Shortcut>, backdrop: Backdrop?, running: Boolean, pick: (String) -> Unit, act: ((Shortcut, Boolean) -> Unit)? = null) {
     val top = maxOf(3, (list.size + 1) / 2)
+    // The rows stand still while a pill's menu is open, so the menu stays over its pill.
+    var menuOpen by remember { mutableStateOf(false) }
+    val running = running && !menuOpen
+    val act = act?.let { a -> { s: Shortcut, edit: Boolean -> menuOpen = false; a(s, edit) } }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Marquee(HomeMotion.topSpeed, 64.dp, running) { list.take(top).forEach { ShortcutPill(it, backdrop, pick) } }
-        if (list.size > top) Marquee(HomeMotion.bottomSpeed, 0.dp, running) { list.drop(top).forEach { ShortcutPill(it, backdrop, pick) } }
+        Marquee(HomeMotion.topSpeed, 64.dp, running) { list.take(top).forEach { ShortcutPill(it, backdrop, pick, act) { menuOpen = it } } }
+        if (list.size > top) Marquee(HomeMotion.bottomSpeed, 0.dp, running) { list.drop(top).forEach { ShortcutPill(it, backdrop, pick, act) { menuOpen = it } } }
     }
 }

@@ -86,6 +86,10 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
     val attachments = remember { mutableStateListOf<Attachment>() }
     val names = LocalNames.current
     var namesOpen by remember { mutableStateOf(false) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val store = remember { ShortcutStore(ctx.applicationContext) }
+    var shortcutsVersion by remember { mutableIntStateOf(0) }
+    var editing by remember { mutableStateOf<Shortcut?>(null) }
     val reduce = rememberReducedMotion()
     val flight by animateFloatAsState(if (home) 0f else 1f, if (reduce) tween(200) else HomeMotion.flight(), label = "flight")
     val pills by animateFloatAsState(if (home) 1f else 0f, HomeMotion.pills(home), label = "pills")
@@ -114,7 +118,8 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
                 }
                 Spacer(Modifier.weight(1f))
                 if (pills > 0.01f) Box(Modifier.graphicsLayer { alpha = pills; translationY = if (reduce) 0f else (1f - pills) * 14.dp.toPx() }) {
-                    ShortcutRows(remember(lang) { shortcuts(lang) }, backdrop, running = home && !reduce) { draft = it }
+                    ShortcutRows(remember(lang, shortcutsVersion) { store.rank(shortcuts(lang), knownApps) }, backdrop, running = home && !reduce && editing == null, pick = { draft = it },
+                        act = { s, edit -> if (edit) editing = s else { store.forget(s.key); shortcutsVersion++ } })
                 }
                 Spacer(Modifier.height(26.dp))
             }
@@ -137,12 +142,13 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
             }
             Composer(draft, { draft = it }, busy = session.busy, backdrop = backdrop,
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
-                send = { if (draft.isNotBlank() || attachments.isNotEmpty()) { session.send(draft.trim()); draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
+                send = { if (draft.isNotBlank() || attachments.isNotEmpty()) { store.record(draft); shortcutsVersion++; session.send(draft.trim()); draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
             if (onGalleryNext != null) {
                 BasicText(stringResource(R.string.gallery_next), Modifier.align(Alignment.CenterHorizontally).clickable { onGalleryNext() }.padding(8.dp),
                     style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
             }
         }
+        editing?.let { s -> ShortcutEditor(s, (shortcuts(lang) + knownApps).distinctBy { it.pkg }, lang.startsWith("zh"), backdrop, onSave = { sentence, pkg -> store.edit(s.key, sentence, pkg); shortcutsVersion++ }, onClose = { editing = null }) }
         if (namesOpen || !names.asked) NamesCard(first = !names.asked, backdrop = backdrop) { namesOpen = false }
     }
 }

@@ -50,4 +50,10 @@
     <string name="hello_evening_named">Good evening, %1$s.</string>
     <string name="hello_late_named">Up late, %1$s.</string>
     <string name="cd_names">Change names</string>
+    <string name="shortcut_edit">Edit</string>
+    <string name="shortcut_forget">Forget</string>
+    <string name="shortcut_editor_title">Edit Shortcut</string>
+    <string name="shortcut_sentence">A tap fills in this sentence</string>
+    <string name="shortcut_app">App</string>
+    <string name="shortcut_no_app">None</string>
 </resources>

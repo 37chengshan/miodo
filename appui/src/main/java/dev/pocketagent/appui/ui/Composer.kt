@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.addOutline
@@ -114,6 +115,7 @@ fun Composer(
         onError = { problem = it })
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { pending = it.take(room) }
     var menu by remember { mutableStateOf(false) }
+    var typing by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         AnimatedVisibility(problem != null, enter = fadeIn(), exit = fadeOut()) {
@@ -129,7 +131,7 @@ fun Composer(
         Row(
             Modifier.fillMaxWidth()
                 .liquidGlass(backdrop, sheet, film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .55f), rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
-                .chromeEdge(sheet).flowingEdge(sheet, t.dark, t.blue).padding(6.dp),
+                .chromeEdge(sheet).flowingEdge(sheet, t.dark, t.blue, when { busy -> EdgeLight.Run; typing -> EdgeLight.Breathe; else -> EdgeLight.Off }).padding(6.dp),
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Plus: a plain fill (label at 12 % / 16 % dark), no glass on glass.
@@ -147,7 +149,7 @@ fun Composer(
             Box(Modifier.weight(1f).heightIn(min = 44.dp).padding(vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
                 if (draft.isEmpty()) BasicText(if (attachments.isEmpty()) stringResource(R.string.composer_hint, agentName()) else stringResource(R.string.composer_hint_add), maxLines = 1,
                     style = TextStyle(color = t.homePlaceholder, fontSize = IosType.body))
-                BasicTextField(draft, onDraft, Modifier.fillMaxWidth().heightIn(max = 140.dp), maxLines = 6,
+                BasicTextField(draft, onDraft, Modifier.fillMaxWidth().heightIn(max = 140.dp).onFocusChanged { typing = it.isFocused }, maxLines = 6,
                     textStyle = TextStyle(color = t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.25f), cursorBrush = SolidColor(t.blue))
             }
             val canSend = draft.isNotBlank() || attachments.isNotEmpty()
@@ -199,15 +201,25 @@ private fun PlusMenu(onDismiss: () -> Unit, photos: () -> Unit, camera: () -> Un
     }
 }
 
+/** What the field's edge light does: nothing, breathe in place (typing), or run round (a task at work). */
+enum class EdgeLight { Off, Breathe, Run }
+
 /**
- * A faint light that runs around the field's edge (tt 2026-11-17: 对话框有一层浅浅的流光): a soft arc of blue to white,
- * about a quarter of the way round, one turn every 7 s. Only the edge draws; the words under it stay still. With
- * reduced motion it holds still at the top left.
+ * A faint light on the field's edge (tt 2026-11-17): it runs round only while a task is at work (one turn every
+ * 7 s); while the owner is typing it holds still at the top left and breathes, brighter and dimmer; otherwise
+ * it is gone. A soft arc of blue to white about a quarter of the way round, with a softer glow inside the
+ * edge. It fades between states. With reduced motion it neither turns nor breathes.
  */
 @Composable
-fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolean, accent: Color): Modifier {
+fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolean, accent: Color, mode: EdgeLight): Modifier {
     val reduce = rememberReducedMotion()
-    val turn = if (reduce) null else rememberInfiniteTransition(label = "flow").animateFloat(0f, 360f, infiniteRepeatable(tween(7000, easing = LinearEasing)), label = "turn")
+    val shown by animateFloatAsState(if (mode == EdgeLight.Off) 0f else 1f, tween(if (mode == EdgeLight.Off) 260 else 360), label = "edgeShown")
+    val loop = rememberInfiniteTransition(label = "edge")
+    val turn by loop.animateFloat(0f, 360f, infiniteRepeatable(tween(7000, easing = LinearEasing)), label = "turn")
+    val breath by loop.animateFloat(0.35f, 1f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "breath")
+    // Where the light sits when it stops: the angle it had, so Run -> Breathe does not jump.
+    var rest by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(mode) { if (mode != EdgeLight.Run) rest = if (reduce) 0f else turn }
     val a = if (dark) 0.50f else 0.60f
     val colors = intArrayOf(
         android.graphics.Color.TRANSPARENT,
@@ -229,10 +241,13 @@ fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolea
         val glow = androidx.compose.ui.graphics.drawscope.Stroke(10.dp.toPx())
         onDrawWithContent {
             drawContent()
-            matrix.setRotate((turn?.value ?: 0f) + 200f, cx, cy)
+            if (shown <= 0f) return@onDrawWithContent
+            val angle = when { mode == EdgeLight.Run && !reduce -> turn; else -> rest } + 200f
+            val level = shown * if (mode == EdgeLight.Breathe && !reduce) breath else 1f
+            matrix.setRotate(angle, cx, cy)
             shader.setLocalMatrix(matrix)
-            clipPath(path) { drawPath(path, brush, alpha = 0.28f, style = glow) }
-            drawPath(path, brush, style = stroke)
+            clipPath(path) { drawPath(path, brush, alpha = 0.28f * level, style = glow) }
+            drawPath(path, brush, alpha = level, style = stroke)
         }
     }
 }

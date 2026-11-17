@@ -50,4 +50,10 @@
     <string name="hello_evening_named">晚上好，%1$s</string>
     <string name="hello_late_named">夜深了，%1$s</string>
     <string name="cd_names">改名字</string>
+    <string name="shortcut_edit">编辑</string>
+    <string name="shortcut_forget">不再显示</string>
+    <string name="shortcut_editor_title">编辑快捷指令</string>
+    <string name="shortcut_sentence">点一下会填入这句话</string>
+    <string name="shortcut_app">App</string>
+    <string name="shortcut_no_app">不指定</string>
 </resources>
