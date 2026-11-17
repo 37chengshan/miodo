@@ -271,4 +271,29 @@ class ProvidersTest {
             assertTrue("${spec.id} has a label", spec.label.isNotBlank())
         }
     }
+
+    @Test
+    fun queryAndUserinfoCannotMakeAPublicHostLookPrivate() {
+        // The scheme must come from the parsed host, never from text after '?' or '@'.
+        assertEquals("https://api.example.com/v1", Providers.normalize("custom", "api.example.com?next=@10.0.0.1"))
+        assertEquals("https://api.example.com/v1", Providers.normalize("custom", "user:pass@api.example.com"))
+        // An '@' after a '/' is path text: the host stays api.example.com and the path is kept.
+        assertEquals(
+            "https://api.example.com/path@10.0.0.1/v1",
+            Providers.normalize("custom", "api.example.com/path@10.0.0.1"),
+        )
+        // A real private literal still gets http.
+        assertEquals("http://10.0.0.1/v1", Providers.normalize("custom", "10.0.0.1"))
+    }
+
+    @Test
+    fun nonAsciiDigitsAreNotAnIpv4Literal() {
+        // Arabic-Indic digits pass Char.isDigit(); HttpUrl treats them as an IDNA hostname, so the
+        // host is public and must stay https.
+        // HttpUrl IDNA-encodes the labels, so it is a DNS name and keeps https.
+        assertEquals(
+            "https://xn--8hbb.xn--8hb.xn--8hb.xn--9hb/v1",
+            Providers.normalize("custom", "\u0661\u0660.\u0660.\u0660.\u0661"),
+        )
+    }
 }

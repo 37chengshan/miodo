@@ -9,6 +9,7 @@ import dev.pocketagent.llm.ProviderClients
 import dev.pocketagent.llm.StopReason
 import dev.pocketagent.model.ModelConfigStore
 import dev.pocketagent.model.ModelPair
+import dev.pocketagent.model.ModelPairState
 import dev.pocketagent.model.ModelSettings
 import dev.pocketagent.model.ModelStorage
 import dev.pocketagent.secrets.SecretStore
@@ -29,8 +30,13 @@ class LlmPlanner(
     constructor(context: Context) : this(ModelStorage.config(context), ModelStorage.secrets(context))
 
     override fun plan(userText: String, context: PlanContext): AgentPlan {
-        // Settings and key are one snapshot: never the new address with the previous key.
-        val pair = ModelPair.read(config, secrets) ?: throw PlannerUnavailable("LLM not configured")
+        // Settings and key are one snapshot: never the new address with the previous key. An
+        // unusable stored address or an unreadable key means "do not send", never "use a default".
+        val pair = when (val state = ModelPair.state(config, secrets)) {
+            is ModelPairState.Ready -> state.pair
+            ModelPairState.NoKey -> throw PlannerUnavailable("LLM not configured")
+            ModelPairState.NeedsRepair -> throw PlannerUnavailable("model settings need repair")
+        }
         val settings = pair.settings
         val client = createClient(settings, pair.key)
         val request = ChatRequest(

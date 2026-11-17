@@ -238,12 +238,14 @@ object Providers {
         ApiFlavor.Gemini -> GEMINI_TAILS
     }
 
-    /** A typed address without a scheme: LAN/loopback gets http, every DNS name gets https. */
+    /**
+     * A typed address without a scheme: LAN/loopback gets http, every DNS name gets https. The host
+     * is taken from OkHttp's parser (provisional https), so a userinfo, query or fragment can never
+     * make a public host look private — which would send the key over plaintext.
+     */
     private fun schemePrefix(cleaned: String): String {
-        val authority = cleaned.substringBefore('/').substringAfterLast('@')
-        val host = if (authority.startsWith("[")) authority.substringBefore(']').trimStart('[')
-        else authority.substringBefore(':')
-        return if (isPrivateHost(host.lowercase())) "http" else "https"
+        val parsed = "https://$cleaned".toHttpUrlOrNull() ?: return "https"
+        return if (isPrivateHost(parsed.host.lowercase())) "http" else "https"
     }
 
     /**
@@ -267,7 +269,9 @@ object Providers {
         val values = IntArray(4)
         for (index in 0 until 4) {
             val part = parts[index]
-            if (part.isEmpty() || part.length > 3 || !part.all { it.isDigit() }) return null
+            // ASCII digits only: `Char.isDigit()` also accepts Arabic-Indic numerals, which HttpUrl
+            // treats as an IDNA hostname rather than an IPv4 literal.
+            if (part.isEmpty() || part.length > 3 || !part.all { it in '0'..'9' }) return null
             values[index] = part.toInt()
             if (values[index] !in 0..255) return null
         }

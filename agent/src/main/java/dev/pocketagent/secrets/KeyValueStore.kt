@@ -12,6 +12,12 @@ interface KeyValueStore {
     /** True only when the value is durably stored; a secret must not be reported saved otherwise. */
     fun put(key: String, value: String): Boolean
 
+    /**
+     * Writes every entry in one transaction: either all values are durable or none is. Used for the
+     * three model-settings fields, which must never be observed half-updated.
+     */
+    fun putAll(values: Map<String, String>): Boolean
+
     fun remove(key: String): Boolean
 
     fun clear(): Boolean
@@ -26,6 +32,13 @@ class PrefsKeyValueStore(private val prefs: SharedPreferences) : KeyValueStore {
 
     override fun put(key: String, value: String): Boolean =
         prefs.edit().putString(key, value).commit()
+
+    override fun putAll(values: Map<String, String>): Boolean {
+        if (values.isEmpty()) return true
+        val editor = prefs.edit()
+        for ((key, value) in values) editor.putString(key, value)
+        return editor.commit()
+    }
 
     override fun remove(key: String): Boolean =
         prefs.edit().remove(key).commit()

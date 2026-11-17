@@ -14,9 +14,16 @@ class ModelSaverTest {
 
     private class RecordingStore : MemoryKeyValueStore() {
         val writes = ArrayList<String>()
+
         override fun put(key: String, value: String): Boolean {
             if (!super.put(key, value)) return false
             writes.add(key)
+            return true
+        }
+
+        override fun putAll(values: Map<String, String>): Boolean {
+            if (!super.putAll(values)) return false
+            writes.addAll(values.keys)
             return true
         }
     }
@@ -46,7 +53,6 @@ class ModelSaverTest {
         val message = (result as ModelSaveResult.Rejected).message
         assertFalse(message.contains("sk-test"))
         assertTrue(configPrefs.writes.isEmpty())
-        assertTrue(secretPrefs.values.isEmpty())
         assertFalse(config.hasSaved())
     }
 
@@ -55,7 +61,6 @@ class ModelSaverTest {
         val result = saver.save("deepseek", "ftp://api.deepseek.com", "deepseek-chat", "sk-test-unused")
         assertTrue(result is ModelSaveResult.Rejected)
         assertTrue(configPrefs.writes.isEmpty())
-        assertTrue(secretPrefs.values.isEmpty())
         assertFalse(config.hasSaved())
     }
 
@@ -71,6 +76,18 @@ class ModelSaverTest {
     }
 
     @Test
+    fun aRefusedKeyWriteRestoresThePreviousKey() {
+        secrets.put(SecretStore.LLM, "sk-test-previous")
+        secretPrefs.refuseWrites = true
+
+        val result = saver.save("deepseek", "https://api.deepseek.com", "deepseek-chat", "sk-test-new")
+
+        assertTrue(result is ModelSaveResult.Rejected)
+        secretPrefs.refuseWrites = false
+        assertEquals("the rejected save must not lose the saved key", "sk-test-previous", secrets.get(SecretStore.LLM))
+    }
+
+    @Test
     fun aRefusedConfigWriteRestoresThePreviousKey() {
         secrets.put(SecretStore.LLM, "sk-test-previous")
         config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
@@ -79,8 +96,26 @@ class ModelSaverTest {
         val result = saver.save("openai", "https://api.openai.com", "gpt-4o-mini", "sk-test-new")
 
         assertTrue(result is ModelSaveResult.Rejected)
+        configPrefs.refuseWrites = false
         assertEquals("the previous pair must survive", "sk-test-previous", secrets.get(SecretStore.LLM))
         assertEquals("https://api.deepseek.com/v1", config.read().baseUrl)
+    }
+
+    /** A blank key means "keep the saved one": a failed config write must not touch the secret at all. */
+    @Test
+    fun aConfigOnlySaveNeverRollsBackTheKey() {
+        secrets.put(SecretStore.LLM, "sk-test-untouched")
+        configPrefs.refuseWrites = true
+
+        val result = saver.save("openai", "https://api.openai.com", "gpt-4o-mini", "   ")
+
+        assertTrue(result is ModelSaveResult.Rejected)
+        configPrefs.refuseWrites = false
+        assertEquals("sk-test-untouched", secrets.get(SecretStore.LLM))
+        assertTrue(
+            "an untouched key is never deleted",
+            configPrefs.values.containsKey("secret." + SecretStore.LLM),
+        )
     }
 
     @Test
@@ -97,6 +132,7 @@ class ModelSaverTest {
         val settings = config.read()
         assertEquals("anthropic", settings.provider)
         assertEquals("https://api.anthropic.com", settings.baseUrl)
+        assertFalse(settings.invalid)
         assertEquals("sk-test-pair", secrets.get(SecretStore.LLM))
     }
 }

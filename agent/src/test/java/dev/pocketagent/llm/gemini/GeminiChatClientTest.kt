@@ -14,6 +14,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -336,29 +337,47 @@ class GeminiChatClientTest {
     }
 
     @Test
-    fun thinkingIsDisabledOnlyWhereTheModelSupportsIt() {
-        server.enqueue(ok(textReply))
-        turn(model = "gemini-2.5-flash")
-        val budget = JSONObject(server.takeRequest().body.readUtf8())
-            .getJSONObject("generationConfig")
-            .getJSONObject("thinkingConfig")
-            .getInt("thinkingBudget")
-        assertEquals(0, budget)
+    fun theThinkingBudgetFollowsTheModelFamily() {
+        fun budgetOf(model: String): Int? {
+            server.enqueue(ok(textReply))
+            turn(model = model)
+            val config = JSONObject(server.takeRequest().body.readUtf8()).getJSONObject("generationConfig")
+            if (!config.has("thinkingConfig")) return null
+            return config.getJSONObject("thinkingConfig").getInt("thinkingBudget")
+        }
 
-        server.enqueue(ok(textReply))
-        turn(model = "gemini-3-pro")
-        assertTrue(
-            JSONObject(server.takeRequest().body.readUtf8())
-                .getJSONObject("generationConfig")
-                .has("thinkingConfig"),
-        )
+        // Flash can switch thinking off; Pro cannot and rejects 0 (documented minimum is 128).
+        assertEquals(0, budgetOf("gemini-2.5-flash"))
+        assertEquals(0, budgetOf("gemini-2.5-flash-lite"))
+        assertEquals(128, budgetOf("gemini-2.5-pro"))
+        // No per-request budget field for these: 2.0 rejects it, 3.x uses thinkingLevel.
+        assertNull(budgetOf("gemini-2.0-flash"))
+        assertNull(budgetOf("gemini-3-pro-preview"))
+    }
 
-        server.enqueue(ok(textReply))
-        turn(model = "gemini-2.0-flash")
-        assertFalse(
-            JSONObject(server.takeRequest().body.readUtf8())
-                .getJSONObject("generationConfig")
-                .has("thinkingConfig"),
+    @Test
+    fun aThoughtFieldOnAFunctionCallPartIsValidatedToo() {
+        server.enqueue(
+            ok(
+                """
+                {"candidates":[{"content":{"parts":[{"functionCall":{"name":"send","args":{}},"thought":"yes"}]},
+                  "finishReason":"STOP"}]}
+                """.trimIndent(),
+            ),
         )
+        val error = assertThrows(LlmError.Malformed::class.java) { turn() }
+        assertTrue(error.message!!.contains("thought"))
+    }
+
+    @Test
+    fun aKeyStraddlingTheErrorMessageBoundaryIsStillGone() {
+        val padding = "y".repeat(150)
+        server.enqueue(
+            MockResponse().setResponseCode(400)
+                .setBody("""{"error":"$padding ${key.take(10)} more"}"""),
+        )
+        val error = assertThrows(LlmError.Http::class.java) { turn() }
+        assertFalse(error.body.contains(key.take(10)))
+        assertTrue(error.body.contains("***"))
     }
 }

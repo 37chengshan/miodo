@@ -362,4 +362,74 @@ class ModelProbeTest {
         assertEquals(listOf("gemini-2.5-flash"), ids)
         assertEquals("bounded by the page cap", 10, server.requestCount)
     }
+
+    @Test
+    fun anEchoStraddlingTheDisplayLimitKeepsNoKeyPrefix() = runBlocking {
+        // The key starts before the 4000-char display clip: clipping first would keep 20 characters
+        // of it, so the body must be redacted in full before it is shortened.
+        val body = "x".repeat(3_980) + key + "y".repeat(100)
+        server.enqueue(MockResponse().setResponseCode(400).setBody(body))
+        val result = probe().listModels("custom", base(), key)
+        val error = result.exceptionOrNull() as dev.pocketagent.llm.LlmError.Http
+        assertFalse(error.body.contains(key.substring(0, 6)))
+        assertTrue(error.body.contains("***"))
+    }
+
+    @Test
+    fun aStatusLineThatEchoesTheKeyIsNotSurfaced() = runBlocking {
+        // A raw socket answering with a status line containing the key: OkHttp puts that line in a
+        // ProtocolException. The probe must keep only the exception family.
+        val socket = java.net.ServerSocket(0)
+        val port = socket.localPort
+        val worker = Thread {
+            runCatching {
+                socket.accept().use { client ->
+                    client.getOutputStream().write("HTTP/1.1 999 $key\r\n\r\n".toByteArray())
+                    client.getOutputStream().flush()
+                }
+            }
+            runCatching { socket.close() }
+        }
+        worker.isDaemon = true
+        worker.start()
+        try {
+            val result = probe().listModels("custom", "http://127.0.0.1:$port", key)
+            val error = result.exceptionOrNull()!!
+            assertTrue("type family is kept: ${error.javaClass}", error is java.io.IOException)
+            assertFalse(error.message.orEmpty().contains(key))
+            assertFalse(error.toString().contains(key))
+            assertNull("no original cause may travel", error.cause)
+        } finally {
+            runCatching { socket.close() }
+        }
+    }
+
+    @Test
+    fun nestedEnvelopesAreCheckedNotJustTheirPresence() = runBlocking {
+        // message/candidate/content null are all unusable envelopes, even though the arrays exist.
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"choices":[{"message":null}]}"""))
+        assertEquals(TestResult.Unexpected(200), probe().testConnection("custom", base(), "m", key))
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"candidates":[null]}"""))
+        assertEquals(TestResult.Unexpected(200), probe().testConnection("gemini", base(), "gemini-2.5-flash", key))
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"content":[null]}"""))
+        assertEquals(TestResult.Unexpected(200), probe().testConnection("anthropic", base(), "claude-sonnet-4-5", key))
+
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("""{"candidates":[{"content":{"parts":null}}],"finishReason":"STOP"}"""),
+        )
+        assertEquals(TestResult.Unexpected(200), probe().testConnection("gemini", base(), "gemini-2.5-flash", key))
+    }
+
+    @Test
+    fun aTokenLimitedReplyIsStillOk() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"choices":[{"message":{"content":""},"finish_reason":"length"}]}""",
+            ),
+        )
+        assertTrue(probe().testConnection("custom", base(), "m", key) is TestResult.Ok)
+    }
 }

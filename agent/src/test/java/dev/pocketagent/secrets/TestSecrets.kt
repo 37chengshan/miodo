@@ -22,6 +22,12 @@ open class MemoryKeyValueStore(initial: Map<String, String> = emptyMap()) : KeyV
         return true
     }
 
+    override fun putAll(values: Map<String, String>): Boolean {
+        if (refuseWrites) return false
+        this.values.putAll(values)
+        return true
+    }
+
     override fun remove(key: String): Boolean {
         if (refuseWrites) return false
         values.remove(key)
@@ -68,6 +74,20 @@ class RotatedCrypto(private val real: SecretCrypto = AesGcmCrypto()) : SecretCry
 
     override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray =
         throw java.security.InvalidKeyException("key was invalidated")
+}
+
+/**
+ * A generic key failure: AndroidKeyStore wraps transient backend problems in `InvalidKeyException`,
+ * which is *not* proof of permanent loss, so the ciphertext must be kept.
+ */
+class TransientKeyCrypto(private val real: SecretCrypto = AesGcmCrypto()) : SecretCrypto {
+    override fun encrypt(plain: ByteArray): CipherBlob = real.encrypt(plain)
+
+    override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray =
+        throw java.security.InvalidKeyException("keystore operation failed (transient)")
+
+    /** The state()/get() distinction the store relies on. */
+    fun readable(): SecretCrypto = real
 }
 
 /** A provider that hiccups: not proof that the ciphertext is unreadable, so it must be kept. */

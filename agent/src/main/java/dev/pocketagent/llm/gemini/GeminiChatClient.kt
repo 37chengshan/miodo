@@ -82,13 +82,13 @@ internal class GeminiProtocol(
     }
 
     override fun parse(payload: String, attempts: Int): Turn {
-        StrictJson.requireDocument(payload, "response body")
+        StrictJson.requireDocument(payload, "response body", ::redact)
         val root = try {
             JSONObject(payload)
         } catch (e: JSONException) {
-            throw LlmError.Malformed("response body is not a JSON object: ${abbreviate(payload)}")
+            throw LlmError.Malformed("response body is not a JSON object: ${abbreviate(redact(payload))}")
         }
-        rejectErrorObject(root)
+        rejectErrorObject(root, ::redact)
         val candidates = arrayOrNull(root, "candidates", "response")
         if (candidates == null || candidates.length() == 0) throw LlmError.Empty()
         val candidate = candidates.opt(0) as? JSONObject
@@ -106,9 +106,12 @@ internal class GeminiProtocol(
                 val path = at("response.candidates[0].content.parts", index)
                 val part = parts.opt(index) as? JSONObject
                     ?: throw LlmError.Malformed("$path is not an object")
+                // Validated for every part, not only text parts: a functionCall with a non-boolean
+                // thought field is still a protocol violation.
+                val thought = booleanOrNull(part, "thought", path) == true
                 val piece = stringOrNull(part, "text", path)
                 if (!piece.isNullOrEmpty()) {
-                    if (booleanOrNull(part, "thought", path) == true) {
+                    if (thought) {
                         reasoning.append(piece)
                         reasoningSeen = true
                     } else {
@@ -123,7 +126,7 @@ internal class GeminiProtocol(
                     // No args means "no parameters"; the Turn contract wants a JSON object either way.
                     val args = (objectOrNull(call, "args", "$path.functionCall") ?: JSONObject()).toString()
                     val id = "gemini-call-$index"
-                    requireToolArguments(id, args)
+                    requireToolArguments(id, args, ::redact)
                     // Gemini sends no call id; ids are only ever echoed back to the model we generate them for.
                     toolCalls.add(ToolCall(id, name, args))
                 }
@@ -158,16 +161,27 @@ internal class GeminiProtocol(
     }
 
     /**
-     * Gemini 2.5+ spends output tokens on thinking before answering; with `maxOutputTokens` at the
-     * planner's 1024 that can come back as an Empty reply. Planning needs the JSON, not reasoning,
-     * so thinking is switched off where the model supports the switch (2.0 models reject it).
+     * Gemini 2.5 spends output tokens on thinking before answering; with `maxOutputTokens` at the
+     * planner's 1024 that can come back as an Empty reply, so a planning request sets a budget:
+     * Flash/Flash-Lite can switch thinking off (0), Pro cannot and rejects 0, so it gets the
+     * documented minimum (128). Models without a per-request budget (2.0, 3.x) get no field at all.
      */
     private fun generationConfig(model: String): JSONObject {
         val config = JSONObject().put("maxOutputTokens", maxTokens)
-        if (supportsThinkingBudget(model)) {
-            config.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+        thinkingBudget(model)?.let { budget ->
+            config.put("thinkingConfig", JSONObject().put("thinkingBudget", budget))
         }
         return config
+    }
+
+    private fun thinkingBudget(model: String): Int? {
+        val id = model.removePrefix("models/").lowercase()
+        if (!id.startsWith("gemini-2.5")) return null
+        return when {
+            id.contains("flash") -> 0
+            id.contains("pro") -> THINKING_MIN_FOR_PRO
+            else -> null
+        }
     }
 
     private fun encodeContents(messages: List<Message>): JSONArray {
@@ -202,7 +216,7 @@ internal class GeminiProtocol(
                     parts = JSONArray()
                     if (!message.text.isNullOrEmpty()) parts.put(text(message.text))
                     for (call in message.toolCalls) {
-                        StrictJson.requireObject(call.argumentsJson, "tool call ${call.id} arguments")
+                        StrictJson.requireObject(call.argumentsJson, "tool call ${call.id} arguments", ::redact)
                         callNames[call.id] = call.name
                         parts.put(
                             JSONObject().put(
@@ -258,18 +272,11 @@ internal class GeminiProtocol(
         JSONObject(tool.parametersJsonSchema)
     } catch (e: JSONException) {
         throw LlmError.Malformed(
-            "tool '${tool.name}' parametersJsonSchema is not a JSON object: ${abbreviate(tool.parametersJsonSchema)}",
+            "tool '${tool.name}' parametersJsonSchema is not a JSON object: ${abbreviate(redact(tool.parametersJsonSchema))}",
         )
     }
 
     private fun text(value: String) = JSONObject().put("text", value)
-
-    private fun supportsThinkingBudget(model: String): Boolean {
-        val match = THINKING_MODEL.find(model.removePrefix("models/")) ?: return false
-        val major = match.groupValues[1].toIntOrNull() ?: return false
-        val minor = match.groupValues[2].toIntOrNull() ?: 0
-        return major > 2 || (major == 2 && minor >= 5)
-    }
 
     private fun stopReason(raw: String): StopReason = when (raw) {
         "STOP" -> StopReason.EndTurn
@@ -279,7 +286,7 @@ internal class GeminiProtocol(
     }
 
     private companion object {
-        /** "gemini-2.5-flash" -> 2, 5; "gemini-3-pro" -> 3, 0. */
-        val THINKING_MODEL = Regex("""gemini-(\d+)(?:\.(\d+))?""")
+        /** Gemini 2.5 Pro cannot disable thinking; 128 is the documented minimum budget. */
+        const val THINKING_MIN_FOR_PRO = 128
     }
 }

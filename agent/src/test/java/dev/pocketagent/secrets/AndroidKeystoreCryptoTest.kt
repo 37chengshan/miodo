@@ -2,6 +2,7 @@ package dev.pocketagent.secrets
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -98,12 +99,15 @@ class AndroidKeystoreCryptoTest {
     }
 
     @Test
-    fun decryptionKeepsThrowingSoTheStoreDropsTheCiphertext() {
+    fun aTransientDecryptionFailureKeepsTheCiphertext() {
         store.put(SecretStore.LLM, "sk-test-then-rotated")
         session.deadForDecrypt = true
 
         assertNull(store.get(SecretStore.LLM))
-        assertTrue("the unreadable ciphertext must be deleted", prefs.values.isEmpty())
+        // A generic InvalidKeyException is also how AndroidKeyStore reports a busy backend, so the
+        // bytes stay until the failure is positively identified as permanent.
+        assertEquals(1, prefs.values.size)
+        assertEquals(SecretState.Unreadable, store.state(SecretStore.LLM))
         assertTrue("decrypt must not silently regenerate the key", session.invalidations == 0)
     }
 

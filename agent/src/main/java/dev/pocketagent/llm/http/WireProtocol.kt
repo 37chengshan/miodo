@@ -25,9 +25,74 @@ interface WireRequestSpec {
 /** Marker shown where a secret was removed. Truncation is not redaction; this is substitution. */
 const val REDACTED = "***"
 
-/** Removes [secret] from [text]; an empty secret changes nothing. */
-fun redactSecret(text: String, secret: String?): String =
-    if (secret.isNullOrEmpty() || !text.contains(secret)) text else text.replace(secret, REDACTED)
+/** A tail this long is a key prefix, not a coincidence: a capped body ends mid-secret. */
+private const val MIN_PARTIAL_SECRET = 6
+
+/** A fragment this long found anywhere is a key prefix (a truncated echo), not chance. */
+private const val MIN_ANYWHERE_SECRET = 8
+
+/**
+ * Removes [secret] from [text] wherever it appears — plain, JSON-escaped (`\\`, `\/`, `\uXXXX`),
+ * or as a prefix left behind when a byte cap or a display limit cut it in half. Callers redact the
+ * *complete* diagnostic first and only then shorten it for display; truncating first leaves a
+ * prefix that no exact match can find.
+ */
+fun redactSecret(text: String, secret: String?): String {
+    if (secret.isNullOrEmpty() || text.isEmpty()) return text
+    var out = text
+    for (variant in secretVariants(secret)) {
+        if (out.contains(variant)) out = out.replace(variant, REDACTED)
+    }
+    return redactTruncatedTail(redactPartialAnywhere(out, secret), secret)
+}
+
+/** The forms a key can take in a JSON document. Longest first, so `\\` is tried before `\`. */
+private fun secretVariants(secret: String): List<String> =
+    listOf(secret, jsonEscape(secret, escapeSlash = false), jsonEscape(secret, escapeSlash = true))
+        .distinct()
+        .sortedByDescending { it.length }
+
+private fun jsonEscape(text: String, escapeSlash: Boolean): String {
+    val out = StringBuilder(text.length + 8)
+    for (c in text) {
+        when {
+            c == '\\' -> out.append("\\\\")
+            c == '"' -> out.append("\\\"")
+            c == '/' && escapeSlash -> out.append("\\/")
+            c == '\n' -> out.append("\\n")
+            c == '\r' -> out.append("\\r")
+            c == '\t' -> out.append("\\t")
+            c < ' ' -> out.append("\\u%04x".format(c.code))
+            else -> out.append(c)
+        }
+    }
+    return out.toString()
+}
+
+/**
+ * A truncated *echo* keeps a key prefix in the middle of the text (a server clipped its own
+ * message, or a display limit cut inside the key). From 8 characters on, a match is not chance.
+ */
+private fun redactPartialAnywhere(text: String, secret: String): String {
+    var out = text
+    for (length in (secret.length - 1) downTo MIN_ANYWHERE_SECRET) {
+        val prefix = secret.substring(0, length)
+        if (out.contains(prefix)) out = out.replace(prefix, REDACTED)
+    }
+    return out
+}
+
+/**
+ * A capped read can end in the middle of the key; its remaining prefix (>= 6 chars) is still
+ * recoverable, so it is replaced like the whole key would be.
+ */
+private fun redactTruncatedTail(text: String, secret: String): String {
+    val max = minOf(secret.length - 1, text.length)
+    for (length in max downTo MIN_PARTIAL_SECRET) {
+        if (text.endsWith(secret.substring(0, length))) return text.dropLast(length) + REDACTED
+    }
+    return text
+}
 
 /** A full adapter protocol: request shape plus 2xx body -> [Turn] (same Turn the OpenAI adapter returns). */
 interface WireProtocol : WireRequestSpec {

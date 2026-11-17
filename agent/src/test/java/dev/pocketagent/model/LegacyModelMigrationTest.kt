@@ -36,8 +36,7 @@ class LegacyModelMigrationTest {
         assertEquals("anthropic", settings.provider)
         assertEquals("https://api.anthropic.com", settings.baseUrl)
         assertEquals("claude-sonnet-4-5", settings.model)
-        val stored = secretPrefs.values.getValue("secret." + SecretStore.LLM)
-        assertFalse(stored.contains("sk-test-legacy"))
+        assertFalse(secretPrefs.values.getValue("secret." + SecretStore.LLM).contains("sk-test-legacy"))
     }
 
     @Test
@@ -77,7 +76,6 @@ class LegacyModelMigrationTest {
 
         assertEquals("sk-test-retry-me", legacy.get(LegacyModelMigration.KEY_API_KEY))
         assertNull(brokenSecrets.get(SecretStore.LLM))
-        // The non-secret config still moved, so the next start only has the key left to do.
         assertEquals("deepseek", config.read().provider)
     }
 
@@ -106,18 +104,37 @@ class LegacyModelMigrationTest {
         assertTrue(pocketLlm.values.isEmpty())
     }
 
+    /**
+     * Two files naming two different servers are never combined: the key belongs to address B, so it
+     * must not be attached to address A (and both records stay for the user to resolve).
+     */
     @Test
-    fun theFirstLegacyFileWinsForTheAddress() {
+    fun addressesFromDifferentFilesAreNotCombined() {
         legacy.put(LegacyModelMigration.KEY_BASE_URL, "https://api.deepseek.com")
         legacy.put(LegacyModelMigration.KEY_MODEL, "deepseek-chat")
         pocketLlm.put(LegacyModelMigration.KEY_BASE_URL, "https://api.openai.com")
         pocketLlm.put(LegacyModelMigration.KEY_MODEL, "gpt-4o-mini")
-        pocketLlm.put(LegacyModelMigration.KEY_API_KEY, "sk-test-any")
+        pocketLlm.put(LegacyModelMigration.KEY_API_KEY, "sk-test-pocket")
+
+        assertFalse(migrate())
+
+        assertNull(secrets.get(SecretStore.LLM))
+        assertFalse("no half-chosen address may be written", config.hasSaved())
+        assertEquals("sk-test-pocket", pocketLlm.get(LegacyModelMigration.KEY_API_KEY))
+        assertEquals("https://api.deepseek.com", legacy.get(LegacyModelMigration.KEY_BASE_URL))
+    }
+
+    @Test
+    fun theSameAddressInBothFilesCanBeCombined() {
+        legacy.put(LegacyModelMigration.KEY_BASE_URL, "https://api.deepseek.com")
+        legacy.put(LegacyModelMigration.KEY_MODEL, "deepseek-chat")
+        pocketLlm.put(LegacyModelMigration.KEY_BASE_URL, "https://api.deepseek.com/v1")
+        pocketLlm.put(LegacyModelMigration.KEY_API_KEY, "sk-test-same")
 
         assertTrue(migrate())
 
-        assertEquals("deepseek", config.read().provider)
-        assertEquals("sk-test-any", secrets.get(SecretStore.LLM))
+        assertEquals("sk-test-same", secrets.get(SecretStore.LLM))
+        assertEquals("https://api.deepseek.com/v1", config.read().baseUrl)
         assertTrue(legacy.values.isEmpty())
         assertTrue(pocketLlm.values.isEmpty())
     }
@@ -137,6 +154,7 @@ class LegacyModelMigrationTest {
     @Test
     fun aNewerStoredKeyWinsOverTheLegacyOne() {
         secrets.put(SecretStore.LLM, "sk-test-new")
+        legacy.put(LegacyModelMigration.KEY_BASE_URL, "https://api.deepseek.com")
         legacy.put(LegacyModelMigration.KEY_API_KEY, "sk-test-old")
 
         assertTrue(migrate())
@@ -207,5 +225,36 @@ class LegacyModelMigrationTest {
 
         assertEquals("sk-test-no-address", legacy.get(LegacyModelMigration.KEY_API_KEY))
         assertEquals("https://api.openai.com/v1", config.read().baseUrl)
+    }
+
+    /** A key-only record must never write a defaulted configuration that then blocks every retry. */
+    @Test
+    fun aKeyOnlyRecordDoesNotWedgeTheNextRun() {
+        legacy.put(LegacyModelMigration.KEY_API_KEY, "sk-test-bare")
+
+        assertFalse(migrate())
+        assertFalse("no defaulted address may be written", config.hasSaved())
+        assertFalse(migrate())
+        assertEquals("sk-test-bare", legacy.get(LegacyModelMigration.KEY_API_KEY))
+    }
+
+    /** A temporarily unreadable stored key defers the migration: overwriting it would destroy it. */
+    @Test
+    fun anUnreadableStoredKeyDefersTheMigration() {
+        secrets.put(SecretStore.LLM, "sk-test-newer")
+        val savedCiphertext = secretPrefs.values.getValue("secret." + SecretStore.LLM)
+        // The same prefs seen through a different keystore key: unreadable, not necessarily gone.
+        val unreadable = SecretStore(secretPrefs, AesGcmCrypto())
+        legacy.put(LegacyModelMigration.KEY_BASE_URL, "https://api.deepseek.com")
+        legacy.put(LegacyModelMigration.KEY_API_KEY, "sk-test-legacy")
+
+        assertEquals(
+            dev.pocketagent.secrets.SecretState.Unreadable,
+            unreadable.state(SecretStore.LLM),
+        )
+        assertFalse(migrate(unreadable))
+
+        assertEquals("the ciphertext must not be replaced", savedCiphertext, secretPrefs.values.getValue("secret." + SecretStore.LLM))
+        assertEquals("the plaintext stays for a later attempt", "sk-test-legacy", legacy.get(LegacyModelMigration.KEY_API_KEY))
     }
 }

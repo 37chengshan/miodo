@@ -56,8 +56,18 @@ class ModelConfigStoreTest {
     }
 
     @Test
-    fun aCorruptStoredAddressFallsBackInsteadOfBreakingThePlanner() {
+    fun anUnusableStoredAddressIsMarkedInsteadOfReplaced() {
+        // Falling back to the provider default would send this configuration's key to a host the
+        // user did not choose; the settings page must be able to ask for a repair instead.
         prefs.put(ModelConfigStore.KEY_BASE_URL, "ftp://nope")
+        val settings = store.read()
+        assertTrue(settings.invalid)
+        assertEquals("ftp://nope", settings.baseUrl)
+    }
+
+    @Test
+    fun anUnsetAddressUsesTheDefaultAndStaysValid() {
+        assertFalse(store.read().invalid)
         assertEquals("https://api.deepseek.com/v1", store.read().baseUrl)
     }
 
@@ -75,9 +85,12 @@ class ModelConfigStoreTest {
     }
 
     @Test
-    fun aRefusedWriteReturnsNull() {
+    fun aRefusedWriteReturnsNullAndLeavesTheOldValues() {
+        store.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        val before = prefs.values.toMap()
         prefs.refuseWrites = true
-        assertNull(store.save("deepseek", "https://api.deepseek.com", "deepseek-chat"))
+        assertNull(store.save("openai", "https://api.openai.com", "gpt-4o-mini"))
+        assertEquals("all three fields move together or not at all", before, prefs.values)
     }
 
     @Test

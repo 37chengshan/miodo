@@ -328,4 +328,26 @@ class AnthropicChatClientTest {
             cause = cause.cause
         }
     }
+
+    @Test
+    fun aKeyStraddlingTheAbbreviateBoundaryIsStillGone() {
+        // The provider's error text is ~200 chars before the key, so the 200-char display clip lands
+        // inside the key: redaction must run on the full text first.
+        val padding = "x".repeat(150)
+        val struck = "$padding ${key.take(10)} rest"
+        server.enqueue(ok("""{"type":"error","error":{"message":"$struck"}}"""))
+        val error = assertThrows(LlmError.Malformed::class.java) { turn() }
+        val message = error.message.orEmpty()
+        assertFalse("a key prefix survived the display clip", message.contains(key.take(10)))
+        assertTrue(message.contains("***"))
+    }
+
+    @Test
+    fun aKeyCutByTheByteCapIsRedactedAsATail() {
+        // Server echoes the first 12 characters of the key and nothing else; that prefix is what a
+        // capped read would keep.
+        server.enqueue(MockResponse().setResponseCode(400).setBody("rejected: ${key.take(12)}"))
+        val error = assertThrows(LlmError.Http::class.java) { turn() }
+        assertFalse(error.body.contains(key.substring(0, 6)))
+    }
 }

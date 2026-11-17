@@ -7,6 +7,12 @@ data class ModelSettings(
     val provider: String,
     val baseUrl: String,
     val model: String,
+    /**
+     * True when an address is stored but unusable. The settings page must ask the user to fix it;
+     * the planner refuses to send anything, because falling back to the provider default would
+     * carry this configuration's key to a host the user did not choose.
+     */
+    val invalid: Boolean = false,
 ) {
     val spec: ProviderSpec get() = Providers.spec(provider)
 
@@ -30,15 +36,22 @@ class ModelConfigStore(private val store: KeyValueStore) {
 
     fun read(): ModelSettings {
         val spec = Providers.spec(store.get(KEY_PROVIDER))
-        val stored = store.get(KEY_BASE_URL)?.takeIf { it.isNotBlank() } ?: spec.defaultBaseUrl
-        // A hand-edited or half-written URL must not break the planner: fall back to the default.
-        val baseUrl = try {
-            Providers.normalize(spec, stored)
-        } catch (e: ProviderUrlException) {
-            Providers.normalize(spec, spec.defaultBaseUrl)
-        }
+        val stored = store.get(KEY_BASE_URL)?.takeIf { it.isNotBlank() }
         val model = store.get(KEY_MODEL)?.takeIf { it.isNotBlank() } ?: spec.defaultModel
-        return ModelSettings(spec.id, baseUrl, Providers.normalizeModel(spec, model))
+        // Genuinely unset: the provider default is the answer.
+        if (stored == null) {
+            return ModelSettings(
+                spec.id,
+                Providers.normalize(spec, spec.defaultBaseUrl),
+                Providers.normalizeModel(spec, model),
+            )
+        }
+        return try {
+            ModelSettings(spec.id, Providers.normalize(spec, stored), Providers.normalizeModel(spec, model))
+        } catch (e: ProviderUrlException) {
+            // Present but unusable: keep it, mark it, and let the planner refuse to send.
+            ModelSettings(spec.id, stored, Providers.normalizeModel(spec, model), invalid = true)
+        }
     }
 
     /**
@@ -55,10 +68,16 @@ class ModelConfigStore(private val store: KeyValueStore) {
             baseUrl = Providers.normalize(spec, baseUrl?.takeIf { it.isNotBlank() } ?: spec.defaultBaseUrl),
             model = Providers.normalizeModel(spec, model?.takeIf { it.isNotBlank() } ?: spec.defaultModel),
         )
-        val providerWritten = store.put(KEY_PROVIDER, settings.provider)
-        val baseWritten = store.put(KEY_BASE_URL, settings.baseUrl)
-        val modelWritten = store.put(KEY_MODEL, settings.model)
-        return if (providerWritten && baseWritten && modelWritten) settings else null
+        // One transaction: the three fields are never observed half-updated (which would pair a new
+        // address with the previous key).
+        val written = store.putAll(
+            mapOf(
+                KEY_PROVIDER to settings.provider,
+                KEY_BASE_URL to settings.baseUrl,
+                KEY_MODEL to settings.model,
+            ),
+        )
+        return if (written) settings else null
     }
 
     /** True when anything was ever saved (the legacy migration must not overwrite a newer choice). */

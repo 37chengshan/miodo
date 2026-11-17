@@ -84,13 +84,13 @@ internal class AnthropicProtocol(
     }
 
     override fun parse(payload: String, attempts: Int): Turn {
-        StrictJson.requireDocument(payload, "response body")
+        StrictJson.requireDocument(payload, "response body", ::redact)
         val root = try {
             JSONObject(payload)
         } catch (e: JSONException) {
-            throw LlmError.Malformed("response body is not a JSON object: ${abbreviate(payload)}")
+            throw LlmError.Malformed("response body is not a JSON object: ${abbreviate(redact(payload))}")
         }
-        rejectErrorObject(root)
+        rejectErrorObject(root, ::redact)
         val blocks = arrayOrNull(root, "content", "response") ?: return finish(root, null, null, emptyList(), attempts)
 
         val text = StringBuilder()
@@ -129,7 +129,7 @@ internal class AnthropicProtocol(
                     val input = objectOrNull(block, "input", path)
                         ?: throw LlmError.Malformed("$path has no input object")
                     val arguments = input.toString()
-                    requireToolArguments(id, arguments)
+                    requireToolArguments(id, arguments, ::redact)
                     toolCalls.add(ToolCall(id, name, arguments))
                 }
 
@@ -254,7 +254,7 @@ internal class AnthropicProtocol(
         JSONObject(tool.parametersJsonSchema)
     } catch (e: JSONException) {
         throw LlmError.Malformed(
-            "tool '${tool.name}' parametersJsonSchema is not a JSON object: ${abbreviate(tool.parametersJsonSchema)}",
+            "tool '${tool.name}' parametersJsonSchema is not a JSON object: ${abbreviate(redact(tool.parametersJsonSchema))}",
         )
     }
 

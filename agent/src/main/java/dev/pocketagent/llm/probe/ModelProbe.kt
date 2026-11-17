@@ -92,10 +92,17 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
                 // the value inside the message; convert it here so the key can never surface.
                 throw LlmError.Malformed("the request headers are not valid")
             }
-            val reply = roundTrip(request)
+            val reply = try {
+                roundTrip(request)
+            } catch (e: IOException) {
+                // OkHttp messages can quote a server's status line, which may echo the key. Keep the
+                // type (the settings page classifies by it) but not the text or the cause.
+                throw sanitized(e)
+            }
             if (reply.status !in 200..299) {
-                // A provider may echo the Authorization header in its error body; redact before it travels.
-                throw LlmError.Http(reply.status, redactSecret(reply.body.take(4000), key), 1)
+                // Redact the *whole* body first: shortening first would keep a key prefix that no
+                // exact replacement can find.
+                throw LlmError.Http(reply.status, redactSecret(reply.body, key).take(4000), 1)
             }
             val page = parseModelPage(spec, reply.body)
             ids.addAll(page.ids)
@@ -110,6 +117,17 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
         throw e
     } catch (e: Exception) {
         Result.failure(e)
+    }
+
+    /**
+     * A transport failure with the same family (the settings page branches on it) but none of the
+     * original text or cause, which can quote the key back.
+     */
+    private fun sanitized(error: IOException): IOException = when (error) {
+        is java.net.SocketTimeoutException -> java.net.SocketTimeoutException("model list timed out")
+        is InterruptedIOException -> InterruptedIOException("model list timed out")
+        is javax.net.ssl.SSLException -> javax.net.ssl.SSLException("model list tls failure")
+        else -> IOException("model list network failure")
     }
 
     /** One page: its ids and the token that asks for the next one (null when this was the last). */
@@ -268,14 +286,21 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
         if (root.has("error") && !root.isNull("error")) return false
         return when (spec.flavor) {
             ApiFlavor.OpenAi -> {
-                val choices = root.optJSONArray("choices")
-                choices != null && choices.length() > 0 && choices.optJSONObject(0)?.has("message") == true
+                // A token-limited reply is fine (content may be ""), but the envelope must be usable.
+                val choice = root.optJSONArray("choices")?.optJSONObject(0) ?: return false
+                val message = choice.optJSONObject("message") ?: return false
+                message.opt("content") == null || message.opt("content") is String
             }
 
-            ApiFlavor.Anthropic -> root.opt("content") is org.json.JSONArray
+            ApiFlavor.Anthropic -> {
+                val blocks = root.optJSONArray("content") ?: return false
+                blocks.length() > 0 && (0 until blocks.length()).all { blocks.optJSONObject(it) != null }
+            }
+
             ApiFlavor.Gemini -> {
-                val candidates = root.optJSONArray("candidates")
-                candidates != null && candidates.length() > 0
+                val candidate = root.optJSONArray("candidates")?.optJSONObject(0) ?: return false
+                val content = candidate.optJSONObject("content") ?: return false
+                content.optJSONArray("parts") != null
             }
         }
     }

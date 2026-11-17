@@ -3,6 +3,7 @@ package dev.pocketagent.model
 import android.content.Context
 import dev.pocketagent.secrets.KeyValueStore
 import dev.pocketagent.secrets.PrefsKeyValueStore
+import dev.pocketagent.secrets.SecretState
 import dev.pocketagent.secrets.SecretStore
 import dev.pocketagent.secrets.SecretStoreException
 
@@ -10,16 +11,19 @@ import dev.pocketagent.secrets.SecretStoreException
  * Moves the pre-1.0 plaintext key into [SecretStore], then deletes every legacy copy.
  *
  * Two legacy files exist: `llm` (the appui settings page of the prototype) and `pocket_agent_llm`
- * (the old `LlmConfig.fromPrefs`). The first one with content wins; a key found only in the second
- * is still migrated. Both are cleared once the key is safely stored.
+ * (the old `LlmConfig.fromPrefs`). Safety rules, all of them regression-tested:
  *
- * The key is only ever attached to the address it was saved with:
- * - no config yet → the legacy address/model are written first, then the key (same call, same pair);
- * - a newer config exists → its address must equal the legacy address, otherwise the plaintext key
- *   is left alone (attaching an old key to a new host would send it there).
- *
- * Two failures never lose data: an encryption failure or a refused prefs write keeps the plaintext
- * for the next start. Runs on every launch and is idempotent.
+ * - **A key travels only with its own address.** The address/model come from the very record that
+ *   holds the key. When the two files name different servers, everything is kept for the user to
+ *   resolve — records are never combined and never cleared.
+ * - **A bare key (no address) is never paired with a default host.** Nothing is written, so the
+ *   record stays retryable instead of being wedged behind a half-migrated default.
+ * - **A temporarily unreadable stored key defers the migration.** Overwriting it with the old key
+ *   would destroy the newer credential.
+ * - **Clear only after a durable write.** An encryption failure or a refused prefs write keeps the
+ *   plaintext for the next start.
+ * - **One lock.** Runs under [ModelPair.LOCK], so a concurrent settings save cannot interleave a
+ *   different address between the checks and the key write.
  */
 object LegacyModelMigration {
 
@@ -29,73 +33,102 @@ object LegacyModelMigration {
     const val KEY_API_KEY = "api_key"
     const val KEY_MODEL = "model"
 
-    private class Legacy(val baseUrl: String?, val model: String?, val key: String?)
+    private class Record(
+        val store: KeyValueStore,
+        val baseUrl: String?,
+        val model: String?,
+        val key: String?,
+    ) {
+        /** The stored address as the planner would see it, or null when it is missing/unusable. */
+        fun readableAddress(): String? =
+            baseUrl?.let { runCatching { Providers.normalize(Providers.detect(it), it) }.getOrNull() }
+    }
 
     /**
      * Returns true when a plaintext key was found and is no longer stored in plaintext (moved into
      * [secrets], or superseded by a newer key that was already there).
-     *
-     * @param legacyStores in priority order (the first non-empty one supplies the address/model;
-     * the first key found anywhere is the one migrated).
      */
-    fun migrate(legacyStores: List<KeyValueStore>, config: ModelConfigStore, secrets: SecretStore): Boolean {
-        val records = legacyStores.mapNotNull { store -> read(store)?.let { store to it } }
+    fun migrate(legacyStores: List<KeyValueStore>, config: ModelConfigStore, secrets: SecretStore): Boolean =
+        synchronized(ModelPair.LOCK) { migrateLocked(legacyStores, config, secrets) }
+
+    private fun migrateLocked(
+        legacyStores: List<KeyValueStore>,
+        config: ModelConfigStore,
+        secrets: SecretStore,
+    ): Boolean {
+        val records = legacyStores.mapNotNull { store -> read(store) }
         if (records.isEmpty()) return false
-        val (_, primary) = records.first()
-        val key = records.firstNotNullOfOrNull { it.second.key }
+        val stores = records.map { it.store }
+
+        val addresses = records.mapNotNull { it.readableAddress() }.distinct()
+        val conflictingAddresses = addresses.size > 1
+        val keyRecord = records.firstOrNull { it.key != null }
+
+        // Nothing secret: move the address/model, then drop the leftovers.
+        if (keyRecord == null) {
+            if (!config.hasSaved()) {
+                val record = records.firstOrNull { it.baseUrl != null } ?: return false
+                val spec = Providers.detect(record.baseUrl)
+                val written = try {
+                    config.save(spec.id, record.baseUrl, record.model ?: spec.defaultModel)
+                } catch (e: ProviderUrlException) {
+                    null
+                }
+                if (written == null) return false
+            }
+            clearAll(stores)
+            return false
+        }
+
+        // A key with no address cannot be paired with anything; keep it for the user (retryable).
+        val keyAddress = keyRecord.readableAddress() ?: return false
+        // Two legacy files, two servers: combining them would attach one key to the other's host.
+        if (conflictingAddresses) return false
 
         if (!config.hasSaved()) {
-            val spec = Providers.detect(primary.baseUrl)
+            val spec = Providers.detect(keyRecord.baseUrl)
             val written = try {
-                config.save(
-                    spec.id,
-                    primary.baseUrl ?: spec.defaultBaseUrl,
-                    primary.model ?: spec.defaultModel,
-                )
+                config.save(spec.id, keyRecord.baseUrl, keyRecord.model ?: spec.defaultModel)
             } catch (e: ProviderUrlException) {
                 null
             }
-            // An unusable old address or a refused write: touch nothing, migrate nothing.
             if (written == null) return false
-        } else {
-            // The saved config may be newer than the legacy record; the key only travels with its
-            // own address.
-            val saved = config.read()
-            val legacyAddress = primary.baseUrl?.let {
-                runCatching { Providers.normalize(Providers.detect(it), it) }.getOrNull()
-            } ?: return false
-            if (saved.baseUrl != legacyAddress) return false
-            if (key == null) {
-                clearAll(records.map { it.first })
-                return false
-            }
-        }
-
-        if (key == null) {
-            clearAll(records.map { it.first })
+        } else if (config.read().baseUrl != keyAddress) {
+            // The saved configuration points somewhere else: the old key stays where it is.
             return false
         }
-        if (secrets.get(SecretStore.LLM) != null) {
-            // A key saved by the new settings page is newer than this leftover.
-            clearAll(records.map { it.first })
-            return true
+
+        when (secrets.state(SecretStore.LLM)) {
+            is SecretState.Readable -> {
+                // A key saved by the new settings page is newer than this leftover.
+                clearAll(stores)
+                return true
+            }
+
+            SecretState.Unreadable -> {
+                // Present but unreadable right now: overwriting it would destroy the newer key.
+                return false
+            }
+
+            SecretState.Absent -> Unit
         }
+
         val moved = try {
-            secrets.put(SecretStore.LLM, key)
+            secrets.put(SecretStore.LLM, keyRecord.key!!)
             true
         } catch (e: SecretStoreException) {
-            // Keystore unavailable: the plaintext stays, the next start retries.
             false
         }
-        if (moved) clearAll(records.map { it.first })
+        if (moved) clearAll(stores)
         return moved
     }
 
-    private fun read(store: KeyValueStore): Legacy? {
+    private fun read(store: KeyValueStore): Record? {
         val base = store.get(KEY_BASE_URL)
         val model = store.get(KEY_MODEL)
         val key = store.get(KEY_API_KEY)?.takeIf { it.isNotBlank() }
-        return if (base == null && model == null && key == null) null else Legacy(base, model, key)
+        return if (base == null && model == null && key == null) null
+        else Record(store, base, model, key)
     }
 
     /** Only called after the key is durably stored; a refused clear just means "try again later". */

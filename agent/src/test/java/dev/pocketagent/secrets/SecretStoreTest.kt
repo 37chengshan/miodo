@@ -86,11 +86,61 @@ class SecretStoreTest {
     }
 
     @Test
-    fun decryptFailureIsNotAnException() {
+    fun anInvalidatedKeyIsReportedUnreadableInsteadOfCrashing() {
         store.put(SecretStore.LLM, "sk-test-lost")
         val rotated = SecretStore(prefs, RotatedCrypto())
         assertNull(rotated.get(SecretStore.LLM))
-        assertTrue(prefs.values.isEmpty())
+        assertEquals(SecretState.Unreadable, rotated.state(SecretStore.LLM))
+    }
+
+    @Test
+    fun aGenericInvalidKeyExceptionKeepsTheCiphertext() {
+        // AndroidKeyStore also wraps transient backend failures in InvalidKeyException; only a
+        // permanently invalidated key may be deleted, and that arrives as a different type.
+        store.put(SecretStore.LLM, "sk-test-keep-on-invalid-key")
+        val broken = SecretStore(prefs, TransientKeyCrypto())
+        assertNull(broken.get(SecretStore.LLM))
+        assertEquals("a transient failure is not proof of corruption", 1, prefs.values.size)
+        assertEquals("sk-test-keep-on-invalid-key", store.get(SecretStore.LLM))
+    }
+
+    @Test
+    fun stateDistinguishesAbsentUnreadableAndReadable() {
+        assertEquals(SecretState.Absent, store.state(SecretStore.LLM))
+        store.put(SecretStore.LLM, "sk-test-state")
+        assertEquals(SecretState.Readable("sk-test-state"), store.state(SecretStore.LLM))
+        prefs.put("secret." + SecretStore.LLM, "v1.AAAA.BBBB")
+        assertEquals(SecretState.Unreadable, store.state(SecretStore.LLM))
+        assertTrue("state() never deletes", prefs.values.containsKey("secret." + SecretStore.LLM))
+    }
+
+    @Test
+    fun readableNeverPrintsTheSecret() {
+        store.put(SecretStore.LLM, "sk-test-hidden")
+        val state = store.state(SecretStore.LLM)
+        assertFalse(state.toString().contains("sk-test-hidden"))
+    }
+
+    @Test
+    fun aRefusedReplacementKeepsThePreviousCiphertext() {
+        store.put(SecretStore.LLM, "sk-test-previous")
+        prefs.refuseWrites = true
+        assertThrows(SecretStoreException::class.java) { store.put(SecretStore.LLM, "sk-test-new") }
+        prefs.refuseWrites = false
+        assertEquals("the saved key must survive a refused overwrite", "sk-test-previous", store.get(SecretStore.LLM))
+    }
+
+    @Test
+    fun aRefusedWriteNeverDeletesAnotherInstancesValue() {
+        // Two stores on one prefs file; the failing writer must not remove what the other saved.
+        val first = SecretStore(prefs, crypto)
+        val second = SecretStore(prefs, crypto)
+        first.put(SecretStore.LLM, "sk-test-first")
+        second.put(SecretStore.LLM, "sk-test-second")
+        prefs.refuseWrites = true
+        assertThrows(SecretStoreException::class.java) { first.put(SecretStore.LLM, "sk-test-third") }
+        prefs.refuseWrites = false
+        assertEquals("sk-test-second", second.get(SecretStore.LLM))
     }
 
     @Test

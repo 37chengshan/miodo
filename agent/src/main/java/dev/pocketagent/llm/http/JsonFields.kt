@@ -64,11 +64,11 @@ internal fun booleanOrNull(source: JSONObject, key: String, path: String): Boole
  * One tool call's arguments must be exactly one JSON object of at most 64 KiB — the same rule the
  * OpenAI adapter enforces, so a Turn means the same thing whichever provider produced it.
  */
-internal fun requireToolArguments(toolCallId: String, arguments: String) {
+internal fun requireToolArguments(toolCallId: String, arguments: String, redact: (String) -> String = { it }) {
     if (utf8ByteLength(arguments) > MAX_TOOL_ARGUMENT_BYTES) {
         throw LlmError.Malformed("tool call $toolCallId arguments exceed 64 KiB")
     }
-    StrictJson.requireObject(arguments, "tool call $toolCallId arguments")
+    StrictJson.requireObject(arguments, "tool call $toolCallId arguments", redact)
 }
 
 /** Exact UTF-8 byte length. */
@@ -99,9 +99,13 @@ internal fun at(path: String, index: Int) = "$path[$index]"
 internal fun abbreviate(text: String, max: Int = 200): String =
     if (text.length <= max) text else text.take(max) + "\u2026"
 
-/** A 200 body carrying an `error` object is a protocol violation in every provider shape. */
-internal fun rejectErrorObject(root: JSONObject) {
+/**
+ * A 200 body carrying an `error` object is a protocol violation in every provider shape. The
+ * provider's text is redacted *before* it is shortened: abbreviating first would keep a key prefix
+ * that no exact replacement can find.
+ */
+internal fun rejectErrorObject(root: JSONObject, redact: (String) -> String) {
     if (root.has("error") && !root.isNull("error")) {
-        throw LlmError.Malformed("error object in a 200 response: ${abbreviate(root.opt("error")?.toString().orEmpty())}")
+        throw LlmError.Malformed("error object in a 200 response: ${abbreviate(redact(root.opt("error")?.toString().orEmpty()))}")
     }
 }
