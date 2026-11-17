@@ -1,0 +1,49 @@
+# 交接文档（主控 → 下一个上下文），2026-11-17 晚
+
+## 最新（15:30，loop v2）：先读这里
+- 正在做 AUDIT 包（loop/specs/AUDIT-2026-11-17.md，tt 定一次性打包）。三个 worker 在跑：A=AUDIT-A（/tmp/pa-a），W1=AUDIT-F（/tmp/pa-f），W2=AUDIT-E（/tmp/pa-e）。每个都在自己的 git worktree 上，从 t10/integrate 3a7d9a6 拉的分支。
+- 主控在做 UI-GATE（L1 语义门 + L2 截图矩阵），之后做 AUDIT-BCD（UI）。语音见 loop/specs/VOICE.md（等 F6）。
+- 新会话：先 `orca orchestration run-use --id run_b96916f5d8d4`，再 `orca orchestration check --run run_b96916f5d8d4`。
+- 模拟器都已换成 host GPU，用 loop/tools/emu.sh（在 int 工作区）。tt 给的 DeepSeek key 在仓库外（路径见主控记忆，不写进仓库）。
+
+
+tt 2026-11-17 授权：**这个项目全权由主控开发和规划**，要求全面完成；大决定也自己定，记录理由即可。真机测试只在 tt 在场时做（明天）。
+
+## 当前分支 / worktree
+| 用途 | 路径 | 分支 | 状态 |
+|---|---|---|---|
+| 集成（主战场） | /Users/cc/code/pocket-agent-int | t10/integrate | 5047e8f = UI + 悬浮窗 + 页面 + m1/wire；之后有未提交的打磨（见下） |
+| 引擎 worker A | /tmp/pa-m1 | m1/wire | 6338c78 完成（OCR fix1 全修，agent 8/8，core 99/99，E2E 5556 绿），worker 空闲保留 |
+| 旧 UI | /Users/cc/code/pocket-agent-t10 | t10/ui-proto | 已并入 integrate |
+| 旧悬浮窗 | /Users/cc/code/pocket-agent-cap | t10/capsule | 已并入 integrate |
+主 repo /Users/cc/code/pocket-agent（loop/ 文件在这里：LOOP.md、backlog.md、progress.md、specs/）。
+
+## 构建 / 验证
+- 新 worktree 没有 local.properties：用 `ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew ... --offline`（**不要读/复制 local.properties**，里面有 key）。
+- appui debug 包名 **dev.pocketagent.appui.proto**，启动：`adb -s emulator-5560 shell am start -S -n dev.pocketagent.appui.proto/dev.pocketagent.appui.MainActivity [--ez fake true] [--ez skipWelcome true] [--es page settings|drawer] [--es step N]`。
+- 我的截图模拟器只用 **emulator-5560**；5554/5556 归 worker/E2E。模拟器很慢：截图前等 10–14s，点击后等 ≥5s。
+- REPL 坑：变量 `S` 曾被覆盖成文案对象，设备序列号用 `DEV='emulator-5560'`。
+- 测试：`:m0c-core:test`（99）`:agent:testDebugUnitTest`（8）。
+
+## 正在做（打磨轮，未提交，在 integrate）
+已写完待编译验证：IssueNotice 动画 + 修好变绿 + 断网提示（Need.Network，checklist 不含它）；SettingRow 按压底色；MainButton 确认震动；欢迎页翻页震动；抽屉行 animateItem + 删除震动；气泡长按复制（Popup + 震动）；聊天往上翻时不强制滚到底 + JumpToBottom「新消息」按钮；manifest 加 INTERNET/ACCESS_NETWORK_STATE。
+还需：文案 need_network / issue_network / issue_fixed / copy / jump_bottom / jump_new（中英）；Chat.kt 补 import（combinedClickable、rememberCoroutineScope、derivedStateOf、kotlinx.coroutines.launch、animateFloatAsState 如缺）；模型页「测试连接」（GET {base}/models，Bearer key，不打日志）。
+
+## 接下来（按顺序）
+1. ~~编译打磨轮 → 截图 → commit~~ ✅ cfe9a0d（亮/暗、模型页「测试连接」无 key 提示已验）。
+2. ✅ 部分完成 fbdd120：Chat 被设置/欢迎页盖住 400ms 后 LocalCovered=true，所有自动动画停（gfxinfo 5s：118→0 帧）；flowingEdge 循环只在亮时跑；readiness 检查移出主线程；profileinstaller 1.4.0，release 包构建通过。**未做**：猫猫逐帧解码每帧新 Bitmap（可考虑 inBitmap 双缓冲，有渲染线程撕裂风险，留到真机看 GC 再定）；真机帧率。原文：加 androidx.profileinstaller；审 flowingEdge / HomeBackdrop / Marquee(withFrameNanos) / 猫猫逐帧解码 是否只在 draw 阶段读动画值、不触发重组；离屏时停动画；release 包验证。
+3. ✅ OCR 复审 M1 修复（2 路）→ 9 条全成立 → loop/specs/M1-wire-fix2.md 已派 A（msg_796f69152320，dispatch ctx_0726ecd4021c）。**等 A 交付 → 亲自重跑测试 → OCR 复审时带 `-B loop/specs/M1-wire-fix2.md`** → 合进 integrate。
+4. ✅ 前半（只改 appui）完成，见 git log "T10-engine"：默认 EngineSession，`--ez fake true` 用 FakeSession（截图/gallery 必须加！`--es step N` 只在 fake 下有效）；ViewModel 持有 session；PrefsPlanner 每次规划读 ModelPrefs；无 key 时真链路回「LLM not configured」已验。**后半（等 fix2 合入后才能改 agent/）**：AgentSession/EngineSession 加 restore(rows)（非 busy 才允许），抽屉 open 去掉 FakeSession 限制；EngineSession 文案 i18n（现在全中文）；装 post-fix2 的 m0c + appui 到 **5560** 跑 FixedPlanner 真任务。原文：（EngineSession；保留 FakeSession 做 gallery/截图模式）；ModelPrefs("llm") 与 EngineSession 读 key 的位置统一；装 m0c + appui 跑一次真任务（FixedPlanner 或真 key 由 tt 提供）。
+5. ✅ 进行中通知（T10-notify，见 git log；决策记在 T10-decisions.md）。未验：后台结束的结果通知 → 真任务时验。
+6. 让 advisor() 审一遍整体（UI + 交互 + 漏项 + 性能），处理意见。
+7. 明天叫 tt 真机：T10-g 手感、震动、悬浮窗拖动、模型页点进、帧率。
+   **构建搭配（13:36 验）**：真任务 = **debug appui + debug m0c**（m0c 的 CommandReceiver 只在 debug；fixedPlanner 只在 debug）；手感/帧率 = **release appui**（R8 已在 5560 冒烟：页面、通知、设置无崩溃）。**appui_real_*.py / run_e2e 只能对 emulator-*（Adb 已拒非模拟器）——真机只照清单手动做**，它们会改锁屏 PIN、清无障碍列表。
+   **真机清单补充（advisor 12:48）**：装 **release** 包（23 MB，mascot 素材已拷进 int 工作区但 git-ignore，别提交）；跑一次真任务时看 appui 在后台的 procstate（cached 就做 M1-fgs）；通知：运行中静默+计时、审批不弹横幅、后台结束有结果；vivo 是否延迟动态广播。
+6d. **M1-fix3 在 A 手里**（loop/specs/M1-fix3.md，OCR 5 条）。M1-fgs 已主控复验（E2E 3/3，FGS 实证）。交付后：复跑 m1_e2e.sh + 测试 → 若干净则合进 integrate（不再 OCR，除非改动面变大）。
+6c. （旧）M1-fgs（spec loop/specs/M1-fgs.md）：agent 进程在任务中被冻结（CAC）已实证 → 前台服务。A 交付后：我亲自跑 `sh m0c/e2e/m1_e2e.sh emulator-5556`（/tmp/pa-m1）两次 + 测试 → OCR 复审（-B M1-wire-fix2.md + M1-fgs.md）→ 合进 integrate → appui 的 TaskNotifier 接 AgentRunService.notificationFactory（同一个通知 id）。
+6b. ✅ advisor 整体审已做（12:48），已处理：stop 保留 runId（发给 A）、Engine 模式隐藏附件/清缩略图、审批通知不再提醒、fixedPlanner 调试开关、mascot 素材、release 构建。
+
+## 规则提醒
+- 审查用 OCR，只在里程碑/高风险改动（tt）；小 UI 改动不审。
+- 不 push、不发布、不花钱；推送前做 P0-push 隐私扫描。exam/ 永不碰；m0/out 不进 commit；角色素材 git-ignore 未定版权。
+- commit 结尾：Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

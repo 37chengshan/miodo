@@ -31,3 +31,33 @@
 - 08:30 T10-i：按 tt 真机反馈缩尺寸、AI 首句问称呼、加图标、release 包 → /Users/cc/Downloads/Miodo-t10-a4de58f-release.apk
 - 09:45 T5-fix6c 复核通过并提交 4c31fa4，派 Codex r6b 只看 ⑤⑥。worker A 旧 dispatch（T5-fix4）停在 idle，故意保留。
 - 10:31 Codex r6b PASS（⑤⑥ 闭合，harness 未放松）；M0-C 定向复核收尾。今天转主攻 T10 UI，等 tt 定 A（UI 完整/假数据）还是 B（接真引擎）。
+
+## 2026-11-17 晚
+- T10-j 已提交（t10/ui-proto 184779c）：三色流光、名字菜单+聊天改名、加号去底座+展开动画、照片气泡、猫猫互动/彩蛋、震动。
+- T10-cap 已提交（t10/capsule 89d9898，worktree pocket-agent-cap）：猫头悬浮球+三色转圈、审批琥珀呼吸+红点、完成/失败收尾气泡、步骤滑入+n/total、点球折叠、震动；5560 截图已验 4 态。待真机：手感、震动、拖动。
+- M1-wire 交付（m1/wire 1ce82b1，worker A）：core 99/99、E2E 5556 通过。OCR 两路审查中（m0c 侧 / agent 侧），结果在 scratchpad ocr-m1-*.txt。
+- 审查改用 OCR（tt 定），只在里程碑/高风险改动时审。
+- 下一步：OCR 结论处理 → 合并 t10/ui-proto + t10/capsule + m1/wire，appui 换 EngineSession → 明天叫 tt 真机。
+- OCR 结果：m0c 6 条、agent 21 条；核实 3 条最高危（approval 事件挂在未用的 CapsuleApprovalUi、hint==正文审批错配、AGENT_EVENT 接收器无发送方认证）。修复单 loop/specs/M1-wire-fix1.md 已发 worker A（11 条必修，T4 客户端 9 条记账）。
+- worker A 交 M1-wire-fix1 部分（m1/wire 0d2adad）：11 条代码已改；缺 hint E2E、红灯测试、WAITING=Approve 截获 → 已发续单（目标：hint 正文审批显示且发送一致）。
+- t10/integrate（worktree pocket-agent-int）= t10/ui-proto + t10/capsule，无冲突；appui/m0c 编译 + core 测试通过。等 m1/wire 收尾后再合入并把 appui 换成 EngineSession。
+- m1/wire 2ac504b：hint 根因 = isShowingHintText 在程序写入正文==hint 时仍报 hint → 改为发送前拒绝（NOT_DISPATCHED, body_equals_hint），已接受。剩：签名权限双方声明（安装顺序）、reducer 单测、WAITING=Approve 截获 → 续2 已发。
+- m1/wire 6338c78 收尾：签名权限双声明（两种安装顺序验证）、WAITING=Approve 在允许前截获、agent 8/8、core 99/99。OCR 复审修复区间在跑（ocr-m1-fix.txt）。
+- T10-pages（t10/integrate 90b0450）：会话抽屉、设置（名字/连接与权限/模型与密钥/审批只读/关于）、首次欢迎 3 页 + 准备清单、实时就绪检测 + 对话顶部问题提示、名字菜单里的状态卡；中英。5560 截图验：欢迎、设置、首页提示、抽屉空态与有记录。未验：模型页点进（模拟器点击延迟）。
+- t10/integrate 5047e8f = ui + capsule + pages + m1/wire，编译 + 测试全绿。下一步：appui 的 FakeSession 换成 AgentSession（EngineSession），装 m0c+appui 跑一次真任务。
+- 2026-11-17 12:12 T10-polish 验收：亮/暗截图、模型页测试连接（无 key→提示）；commit cfe9a0d（integrate）。
+- 2026-11-17 12:19 T10-perf：Chat 被盖住时 0 帧（gfxinfo 5s 设置页盖住：118→0）、flowingEdge 只在亮时跑、readiness 移出主线程、profileinstaller；release 构建过；commit fbdd120。
+- 2026-11-17 12:27 OCR 复审 M1 fix（2 路：engine / agent）→ 9 条全成立 → spec M1-wire-fix2.md 派 A（msg_796f69152320）。
+- 2026-11-17 12:38 T10-engine：appui 换 AgentSession（默认 Engine，--ez fake true 走 Fake），ViewModel 持有，PrefsPlanner；5560 验 fake step4 不变、engine 无 key→LLM not configured；修抽屉关闭回弹负圆角崩溃。
+- 2026-11-17 12:46 T10-notify：进行中通知（运行/需要你/结束）5560 fake 验：运行=静默+计时、审批=需要你渠道提醒、前台完成即撤；后台完成的结果通知未验（留到真任务）。补 POST_NOTIFICATIONS 声明（原来清单里的通知权限申请会被系统直接拒）。
+- 2026-11-17 12:54 advisor 整体审 → 处理：stop 保留 runId（派 A）、Engine 模式无附件 + 换会话清缩略图、审批通知静默、--ez fixedPlanner、mascot 素材拷入、release 23MB 构建通过；backlog 补 T10/M1 条目与真机清单。
+- 2026-11-17 12:57 M1 E2E「引擎卡住」查清：(a) 脚本胶囊→审批只等 6s（改 30s 后每次都到审批）；(b) 目标 app 在前台时 agent 进程 CAC 被冻结（5556 dumpsys 实证），终态事件不处理 → 真 App 同样会卡。spec M1-fgs.md（任务期间前台服务，放 :agent）派 A（msg_ee12a09debda）。
+- 2026-11-17 13:15 M1-fgs 主控复验：E2E 3/3 PASS，m0target 在前台时 agentdemo=FGS（32 次采样），测试 108/108。OCR 复审 fix2+fgs（2 路，带 -B 规格）5 条全成立 → M1-fix3.md 派 A。
+- 2026-11-17 13:32 M1-real ✅：fix3 主控复验（E2E 3/3、108 测试）→ 合入 integrate 021f831。appui 真链路 5560：允许=FGS、恰发 1 次、服务退出、后台结果通知；拒绝=未发、服务退出。修：IDLE 终态不停服务；session 改进程级 + singleTask。
+- 2026-11-17 13:28 动效审计（haiku）：28 行 M1 内 12 完成 / 10 部分 / 6 缺；最大缺口 MO12 按住允许、MO13 交回卡、MO4 助手消息入场、触感位置与规格不符、设置应底部升起、失败表情。
+- 2026-11-17 13:41 MO13 交回卡 ✅（原来是空玻璃框）+ dismissHandoff + busy 不再含无卡的 NeedsYou + 交回停表 + 等待卡退场保留内容；5560 fake 截图验。MO12 延后记入 decisions。release 在 5560 冒烟过。
+- 2026-11-17 13:44 MO4 回复整块落下（screenrecord 帧验）+ 触感对齐规格；下一步 MO19 设置底部升起 + 下滑关闭（LocalCovered 改按过渡结束）。
+- 2026-11-17 13:48 MO19 设置底部升起 + 下拉关闭（RisingSheet，nested scroll，可中途抓住）；5560 录屏验：小拉回弹、大拉关闭。注意：adb input swipe 末速度=0（注入间隔>40ms），甩动关闭只能真机验。
+- 2026-11-17 13:53 按压反馈：玻璃本身已有按压（光+膨胀+倾斜，审计误报）；在玻璃外再套 scale 层会丢 lens，已回退；改为调大 swell（圆按钮 1.1、快捷胶囊 1.05），5560 截图验。模拟器怪癖：冷启后第一下触摸会丢。
+- 2026-11-17 14:48 全面排查（tt 真机反馈 + 模拟器 + 3 个审计子代理 + Muse 录屏）→ loop/specs/AUDIT-2026-11-17.md；先汇总、一次性修复打包。已提交 65528da（抽屉点击回归 + 问候逗号）。
+- 2026-11-17 15:30 **loop v2**：模拟器换成 host GPU（swiftshader 28 帧、350ms → host 293 帧、25ms，5 秒窗口），加 emu.sh 和租约；发现 M1 合并后老的 19/8 安全 E2E 在 integrate 上跑不了（CommandReceiver 要求签名权限），写进 AUDIT-A。DeepSeek ASR 用 tt 给的 key 实测 2 次（中英文各一句、约 8 秒音频，都一字不差，约 1 秒返回）。派出：A=AUDIT-A，W1=AUDIT-F（新会话），W2=AUDIT-E（新会话）。VOICE spec 写好，等 F6。主控开始做 UI-GATE。

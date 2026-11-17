@@ -1,13 +1,13 @@
 # Backlog（主控维护）
 
-## Sessions（最多 5 个）
+## Sessions（最多 5 个；2026-11-17 15:26 更新）
 | 名字 | dispatch（最新） | 终端 | 用途 | 状态 |
 |---|---|---|---|---|
-| W1 omp | ctx_6e72e6aa286b | term_0532bd82-e174-4c6c-acc9-c0e2160afda7 | OkHttp 客户端 / APK 体积 | 空闲（T10-read 完成） |
-| W2 omp | ctx_9d80fc67e7ce | term_b5b50386-3375-45fc-8b08-421db48e957f | SDK 客户端 / 共享 runner | 在跑 T10-merge（交叉合并两份规格） |
-| A omp | undefined | term_37aabf47-1f81-4e69-82f6-fbb3091d1f2c | T5-A m0c-core + m0target（工作区 pocket-agent） | T5-fix4 补充：E1 在全套里第一个跑就失败（偶发可用性问题） |
-| Codex | ctx_bf17553b004c | term_5c74e701-b9cd-4875-a7d7-610a9c946fa3 | 交叉审查（gpt-6.1-sol xhigh，工作区 pocket-agent） | 已和主控对齐第 5 轮合同；等 T5-fix4 完成后审第 5 轮（最后一轮） |
-Orca run：`run_b96916f5d8d4`
+| A omp | ctx_0726ecd4021c（send msg_083ef6540bc9） | term_37aabf47-1f81-4e69-82f6-fbb3091d1f2c | m0c / agent / 安全闸门 | 在跑 AUDIT-A（/tmp/pa-a，audit/a-merge） |
+| W1 omp | ctx_3e6f465e80ad | term_4fa13217-9df4-48f0-965f-fe580560a391 | 客户端 / 协议 / 密钥 | 在跑 AUDIT-F（/tmp/pa-f，audit/f-model）；做完接 VOICE |
+| W2 omp | ctx_a5ac2f313299 | term_072cea1b-bd50-4f23-8b6e-c350c49362e3 | 渲染性能 | 在跑 AUDIT-E（/tmp/pa-e，audit/e-perf） |
+| Codex | ctx_bf17553b004c | term_5c74e701-… | 已退役（审查改用 OCR） | 保留，不再派活 |
+旧的 W1、W2 终端（term_0532…、term_b5b5…）已经退出。Orca run：`run_b96916f5d8d4`（新会话先 run-use）。
 
 ## 队列（状态：todo / doing / review / done / blocked）
 | id | 任务 | 依赖 | needs_device | 状态 | 验收证据 |
@@ -70,3 +70,33 @@ Orca run：`run_b96916f5d8d4`
   strings 改为带 placeholder，中英同做；超长名字（20 字 / 30 chars）+ 2x 字号截图验收。顺序：T10-a 玻璃校准之后。
 
 - [x] T5-fix6 R5 安卓套件（da61a74，07:20 复跑 8/8）（主控 2026-11-17 在 5554 跑两次）：#1 6/8（A01/E16、A06/E13 失败），#2 7/8（A01/E16 仍失败，A06 过）。E16-change-during-prep 稳定复现失败 → 派 worker A 查（worker 报告在 5556 上 8/8，需对比环境/时序）；A06/E13 偶发，一并看。日志：主控 scratchpad r5-main.log / r5-main-2.log。
+
+## 2026-11-17 晚（主控，integrate 分支）
+| id | 任务 | 依赖 | needs_device | 状态 | 验收证据 |
+|---|---|---|---|---|---|
+| T10-polish | 打磨轮（提示动画、按压、震动、复制、回到最新、测试连接） | — | no | done | cfe9a0d，5560 亮/暗截图 |
+| T10-perf | 被盖住时停动画、edge 只在亮时跑、readiness 出主线程、profileinstaller | — | no | done | fbdd120，gfxinfo 118→0 帧 |
+| T10-engine | appui 换 AgentSession（默认 Engine，--ez fake true 走 Fake），ViewModel，PrefsPlanner | — | no | done（前半） | b08d98b + 后续修补；无 key→LLM not configured |
+| T10-notify | 进行中通知 + 补 POST_NOTIFICATIONS | — | no | done | 6521b25；后台结束的结果通知未验 |
+| M1-fix2 | OCR 复审 9 条 + stop 保留 runId（主控复核加的） | — | no（5556） | doing（A） | 等 m1_e2e.sh 两次干净 + plan_running A/B |
+| M1-restore | AgentSession/EngineSession 加 restore(rows)（非 busy），抽屉 open 去掉 Fake 限制 | M1-fix2 合入 | no | todo | |
+| M1-i18n | EngineSession / AgentLogic 文案走资源（现在全中文） | M1-fix2 合入 | no | todo | |
+| M1-real | 5560 装 post-fix2 的 m0c + m0target + appui，`--ez fixedPlanner true` 跑真任务；验后台结果通知、appui 后台时进程状态（dumpsys activity processes） | M1-fix2 合入 | no（模拟器） | todo | |
+| M1-fgs | 若 appui 在目标 app 前台时被判 cached（事件/通知延迟）→ 任务期间前台服务；同时解决进程被杀后通知残留 | M1-real 结论 | 可能 yes | todo | |
+| D5 | 真机日（tt 在场）：见 HANDOFF「真机清单」 | 上面全部 | **yes** | todo | |
+
+## 2026-11-17 夜：AUDIT 包 + loop v2
+| id | 任务 | 依赖 | needs_device | 状态 | 验收证据 |
+|---|---|---|---|---|---|
+| LOOP-GPU | 模拟器换成 host GPU，加 emu.sh 和租约，run_e2e 改成 host | — | no | done | 3a7d9a6；28→293 帧/5s；M1 套件在 host GPU 下 1.2 分钟全过 |
+| AUDIT-A | m0c 合进喵办（A1–A4）+ **恢复 19/8 安全 E2E**（M1 合并后 adb 发不进 CommandReceiver，主控 15:19 实证） | — | no（5554） | doing（A） | spec loop/specs/AUDIT-A.md；走 OCR（安全闸门） |
+| AUDIT-F | SecretStore（Keystore）+ 统一配置 + Anthropic/Gemini + 预设、地址规范化、模型列表、测试连接 API | — | no | doing（W1） | spec AUDIT-F.md；走 OCR（密钥存储） |
+| AUDIT-E | 性能 E1–E6 | — | no（5556） | doing（W2） | spec AUDIT-E.md；主控核对前后截图 |
+| UI-GATE | L1 语义门（Robolectric：可点区域 ≥48dp、抽屉、输入框边缘、草稿）+ L2 截图矩阵脚本 | — | no | doing（主控） | |
+| AUDIT-BCD | 死按钮、会话持久化、点击区和布局、动画（B2–B10、C1–C9、D1–D10） | UI-GATE、AUDIT-E 合入 | no | todo（主控） | |
+| AUDIT-F-UI | 模型设置页重做（服务商预设、最终地址预览、模型下拉、测试连接分类） | AUDIT-F | no | todo（主控） | |
+| AUDIT-G | 快捷句设置 | AUDIT-BCD | no | todo（主控） | |
+| VOICE | 离线 SenseVoice + 云端 ASR（DeepSeek + OpenAI 兼容）+ 路由 + 模型下载 + debug 注入 | AUDIT-F（SecretStore） | no | todo（W1） | spec VOICE.md；DeepSeek ASR 已实测中英文都对，约 1 秒 |
+| VOICE-UI | Muse 式录音条（主控） | VOICE | no | todo | |
+| AUDIT-H | Muse 交互：长按回应条 + 菜单、引用回复、外观页 | AUDIT-BCD | no | todo（主控） | |
+| AUDIT-GATE | 整包一次 OCR → 真机回归清单 → 一个 APK 给 tt | 以上全部 | yes（最后） | todo | |
