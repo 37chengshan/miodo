@@ -200,7 +200,7 @@ def ensure_emulator(adb: Adb, avd: str, emulator_bin: Path):
             "-no-boot-anim",
             "-no-snapshot",
             "-gpu",
-            "swiftshader_indirect",
+            "host",
             "-port",
             adb.serial.split("-")[-1],
         ],
