@@ -61,10 +61,14 @@ object SessionHolder {
 class MainActivity : ComponentActivity() {
     override fun onStart() { super.onStart(); SessionHolder.foreground = true }
     override fun onStop() { SessionHolder.foreground = false; super.onStop() }
+    // Back from system settings, a permission dialog or the lock screen: that is when the phone's state may have
+    // changed without an event we can hear. One source reads it; nothing polls.
+    override fun onResume() { super.onResume(); dev.pocketagent.appui.ui.Readiness.refresh() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        dev.pocketagent.appui.ui.Readiness.start(applicationContext)
         val steps = intent.getStringExtra("step")?.toIntOrNull() ?: 0
         val fake = intent.getBooleanExtra("fake", false)
         // Debug builds only: plan every message as the fixed M0 Inbox test send (real-engine runs without a model key).

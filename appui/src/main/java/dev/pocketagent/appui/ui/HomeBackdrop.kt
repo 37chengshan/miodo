@@ -53,8 +53,7 @@ private class LightMesh(
     val rows: List<List<Float>>, val darkDrop: Float, val light: LongArray, val dark: LongArray,
     val period: Double, val motion: List<PointMotion>, val glow: Double = 0.0,
 ) {
-    fun points(t: Double, drift: Float, isDark: Boolean): FloatArray {
-        val out = FloatArray(40)
+    fun points(out: FloatArray, t: Double, drift: Float, isDark: Boolean) {
         for (r in 0 until 5) for (c in 0 until 4) {
             val drop = if (isDark && (r == 2 || r == 3)) darkDrop else 0f
             out[(r * 4 + c) * 2] = across[r][c]; out[(r * 4 + c) * 2 + 1] = rows[r][c] + drop
@@ -66,7 +65,6 @@ private class LightMesh(
                 out[m.index * 2 + (if (m.x) 0 else 1)] += v
             }
         }
-        return out
     }
     fun strength(t: Double, drift: Float) = (1 - drift * glow * (1 - cos(t * 2 * PI / period - PI / 2))).toFloat()
 
@@ -131,27 +129,33 @@ half4 main(float2 p) {
 """
 
 @Composable
-private fun MeshLayer(mesh: LightMesh, dark: Boolean, drift: Float, modifier: Modifier = Modifier) {
+private fun MeshLayer(mesh: LightMesh, dark: Boolean, drift: State<Float>, modifier: Modifier = Modifier) {
     val shader = remember { RuntimeShader(MESH_SHADER) }
     val colours = remember(dark) {
         FloatArray(60).also { a -> (if (dark) mesh.dark else mesh.light).forEachIndexed { i, c ->
             a[i * 3] = ((c shr 16) and 0xFF) / 255f; a[i * 3 + 1] = ((c shr 8) and 0xFF) / 255f; a[i * 3 + 2] = (c and 0xFF) / 255f } }
     }
     var t by remember { mutableDoubleStateOf(0.0) }
-    // The clock runs only while the mesh moves (~30 fps like iOS' TimelineView minimumInterval 1/30).
-    LaunchedEffect(drift > 0f) {
-        if (drift <= 0f) return@LaunchedEffect
+    // The clock runs only while the mesh moves (~15 fps like iOS' TimelineView minimumInterval 1/30).
+    val moving by remember { derivedStateOf { drift.value > 0f } }
+    LaunchedEffect(moving) {
+        if (!moving) return@LaunchedEffect
         var last = 0L
         while (true) {
-            withFrameNanos { now -> if (now - last >= 33_000_000L) { t = now / 1e9; last = now } }
+            withFrameNanos { now -> if (now - last >= 66_000_000L) { t = now / 1e9; last = now } }
         }
     }
+    // Reused every frame: the mesh ticks ~15 times a second and nothing in the loop may allocate.
+    val pts = remember { FloatArray(40) }
+    val brush = remember { ShaderBrush(shader) }
     Box(modifier.fillMaxSize().drawBehind {
+        val drift = drift.value
         shader.setFloatUniform("size", size.width, size.height)
-        shader.setFloatUniform("pts", mesh.points(t, drift, dark))
+        mesh.points(pts, t, drift, dark)
+        shader.setFloatUniform("pts", pts)
         shader.setFloatUniform("cols", colours)
         shader.setFloatUniform("alpha", mesh.strength(t, drift))
-        drawRect(ShaderBrush(shader))
+        drawRect(brush)
     })
 }
 
@@ -166,14 +170,15 @@ fun HomeBackdrop(home: Boolean, working: Boolean, dark: Boolean, modifier: Modif
     val reduce = rememberReducedMotion()
     // iOS HomeMotion.ground: easeInOut 0.45 s after 0.06 s.
     val ground = tween<Float>(450, delayMillis = 60, easing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f))
-    val sink by animateFloatAsState(if (home || reduce || dark) 0f else 1f, if (reduce) tween(200) else ground, label = "sink")
-    val shown by animateFloatAsState(if (home) 1f else if (dark) 0.45f else 0f, if (reduce) tween(200) else ground, label = "shown")
-    val chatDrift by animateFloatAsState(if (working && !home && !reduce) 1f else 0f, tween(600), label = "drift")
-    val homeDrift by animateFloatAsState(if (home && !reduce) 1f else 0f, tween(1000), label = "breath")
+    val sink = animateFloatAsState(if (home || reduce || dark) 0f else 1f, if (reduce) tween(200) else ground, label = "sink")
+    val shown = animateFloatAsState(if (home) 1f else if (dark) 0.45f else 0f, if (reduce) tween(200) else ground, label = "shown")
+    val chatDrift = animateFloatAsState(if (working && !home && !reduce) 1f else 0f, tween(600), label = "drift")
+    val homeDrift = animateFloatAsState(if (home && !reduce) 1f else 0f, tween(1000), label = "breath")
     val sinkPx = with(LocalDensity.current) { 260.dp.toPx() }
     Box(modifier.fillMaxSize().drawBehind { drawRect(t.page) }) {
         MeshLayer(LightMesh.chat, dark, chatDrift)
-        Box(Modifier.fillMaxSize().graphicsLayer { translationY = sink * sinkPx; alpha = shown }) {
+        // Sink and fade are read while drawing the layer: the page behind does not recompose while the light moves.
+        Box(Modifier.fillMaxSize().graphicsLayer { translationY = sink.value * sinkPx; alpha = shown.value }) {
             MeshLayer(LightMesh.home, dark, homeDrift)
             // EdgeLight: a flat ellipse of light, 332 x 33 about the middle of the bottom edge.
             Box(Modifier.fillMaxSize().drawBehind {

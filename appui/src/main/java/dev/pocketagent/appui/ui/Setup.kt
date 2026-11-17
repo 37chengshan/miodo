@@ -34,8 +34,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.mascot.MascotState
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 /*
  * Getting ready (merged spec #15, #28, #29, #30, #42; Android only keeps what Android needs):
@@ -49,7 +57,14 @@ enum class Need { Network, Accessibility, Model, Unlock, Notifications }
 /** The needs the checklist shows (being offline is told in the chat, not fixed in a list). */
 val checklist = listOf(Need.Accessibility, Need.Model, Need.Unlock, Need.Notifications)
 
-/** Reads the phone's settings. Cheap enough to poll once a second while a page that shows it is open. */
+/**
+ * Reads the phone's settings, in one place, for everything that shows them (the chat notice, the checklist, Settings).
+ *
+ * One reader, no polling: the values are read when the process starts and then only when something that can change
+ * them says so — our own preferences (the model key), the accessibility setting (a content observer), the network
+ * (a connectivity callback) — and when the screen comes back to the front ([refresh], from `onResume`), which is how
+ * coming back from system settings, a permission dialog or the lock screen is picked up.
+ */
 object Readiness {
     private const val ENGINE = "dev.pocketagent.m0c/"
 
@@ -64,17 +79,55 @@ object Readiness {
         Need.Notifications -> Build.VERSION.SDK_INT < 33 || ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     }
 
-    fun missing(ctx: Context) = Need.entries.filterNot { ok(ctx, it) }
+    /** What is missing right now. The app reads this, never the phone, once it is started. */
+    private val _missing = MutableStateFlow<List<Need>>(emptyList())
+    val missing: StateFlow<List<Need>> = _missing.asStateFlow()
+
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var started = false
+
+    /** Idempotent: observers and the one reader are set up on the first call, and the first read happens now. */
+    fun start(context: Context) {
+        if (started) return
+        started = true
+        val ctx = context.applicationContext
+        // One reader for everything that asks: a request only wakes it, so a burst of changes costs one read.
+        _missing.value = Need.entries.filterNot { ok(ctx, it) }
+        scope.launch {
+            for (ignored in wake) {
+                val m = withContext(Dispatchers.Default) { Need.entries.filterNot { ok(ctx, it) } }
+                if (m != _missing.value) _missing.value = m
+            }
+        }
+        runCatching {
+            ctx.contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), false,
+                object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+                    override fun onChange(selfChange: Boolean) { refresh() }
+                },
+            )
+        }
+        // The model key is ours, so it reaches us as a preference change rather than a system event.
+        ctx.getSharedPreferences("llm", Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener { _, _ -> refresh() }
+        runCatching {
+            ctx.getSystemService(android.net.ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
+                object : android.net.ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: android.net.Network) { refresh() }
+                    override fun onLost(network: android.net.Network) { refresh() }
+                    override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) { refresh() }
+                },
+            )
+        }
+    }
+
+    /** Asks the one reader for a fresh look (screen resumed, a system event). Cheap: it coalesces. */
+    fun refresh() { if (started) wake.trySend(Unit) }
 }
 
-/** The set of needs still missing, refreshed every second (coming back from system settings updates it). */
+/** What the app shows: the one shared answer, read where the screens already read state. */
 @Composable
-fun rememberMissing(): List<Need> {
-    val ctx = LocalContext.current
-    var missing by remember { mutableStateOf(Readiness.missing(ctx)) }
-    LaunchedEffect(Unit) { while (true) { delay(1000); missing = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Readiness.missing(ctx) } } }
-    return missing
-}
+fun rememberMissing(): List<Need> = Readiness.missing.collectAsState().value
 
 /** Opens the place that fixes a need. Notifications ask in place; the model opens our own page. */
 @Composable

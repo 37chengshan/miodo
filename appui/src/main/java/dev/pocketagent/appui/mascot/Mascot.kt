@@ -47,10 +47,12 @@ private object ClipCache {
 /**
  * Plays a frame sequence at its native fps (no frames dropped). One-shot states hold their last
  * frame and call [onFinished]. Changing [state] switches clip on the next frame; reduce-motion
- * users get the first frame only (animator duration scale 0).
+ * users get the first frame only (animator duration scale 0). A covered mascot (another page over
+ * it, or its drawer closed) holds its first frame and decodes nothing. [still] draws the first frame
+ * only, for a picture that is never expected to move (the drawer's small avatar).
  */
 @Composable
-fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: String, onFinished: () -> Unit = {}) {
+fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: String, still: Boolean = false, onFinished: () -> Unit = {}) {
     val ctx = LocalContext.current
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     val reduceMotion = remember {
@@ -58,10 +60,10 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
     }
     val finished by rememberUpdatedState(onFinished)
     val covered = dev.pocketagent.appui.glass.LocalCovered.current
-    LaunchedEffect(state, covered) {
+    LaunchedEffect(state, covered, still) {
         val c = ClipCache.get(ctx, state) ?: return@LaunchedEffect
         frame = withContext(Dispatchers.Default) { ClipCache.decode(ctx, c, 0) }
-        if (reduceMotion || covered) return@LaunchedEffect
+        if (reduceMotion || covered || still) return@LaunchedEffect
         val frameNanos = 1_000_000_000L / c.fps
         val n = c.names.size
         var shown = 0
