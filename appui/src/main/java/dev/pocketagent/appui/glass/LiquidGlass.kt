@@ -163,7 +163,7 @@ fun Modifier.liquidGlass(
 ): Modifier {
     // Below API 31 Kyant silently skips blur and lens, leaving a 10% film over raw content: unreadable. Draw the
     // opaque fallback instead (template addition — the source app had no SDK gate).
-    if (backdrop == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return this.clip(shape).background(fallback)
+    if (backdrop == null || !Shaders.enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return this.clip(shape).background(fallback)
     // API 31–32: blur works but there is no lens, so a clear pane is just a hole in the page. Frost it instead.
     val noLens = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
     val film = if (noLens) film.copy(alpha = maxOf(film.alpha, NoLensFilm)) else film

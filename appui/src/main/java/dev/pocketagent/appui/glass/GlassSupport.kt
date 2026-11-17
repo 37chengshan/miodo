@@ -53,6 +53,9 @@ val LocalGlassPalette = staticCompositionLocalOf {
 
 internal val glassPalette: GlassPalette @Composable get() = LocalGlassPalette.current
 
+/** False only in JVM UI-gate tests (Robolectric cannot compile our AGSL): glass draws its opaque fallback, the mesh light is skipped. */
+object Shaders { @Volatile var enabled = true }
+
 /**
  * True when the user turned system animations off (animator duration scale == 0). One process-wide observer, not
  * one per caller: a list of glass rows each registering its own observer was measurable jank.
