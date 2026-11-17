@@ -210,7 +210,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             })
         }
 
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding().onGloballyPositioned { composerH = it.size.height }) {
+        // AUDIT C2: a phone that hides its gesture bar reports no inset, which left 9 dp under the capsule; keep at least 12 + 8.
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets(bottom = 12.dp))).imePadding().onGloballyPositioned { composerH = it.size.height }) {
             // The card keeps what it showed while it leaves (ui.waiting is already null by then).
             var shownWaiting by remember { mutableStateOf<Waiting?>(null) }
             if (ui.waiting != null) shownWaiting = ui.waiting

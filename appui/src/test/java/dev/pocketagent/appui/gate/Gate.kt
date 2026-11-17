@@ -33,6 +33,9 @@ class Gate(private val compose: ComposeTestRule) {
         settle()
     }
 
+    /** Robolectric is not in touch mode, so Compose gives the first text field focus at start; a phone does not. */
+    fun dropFocus() { scenario?.onActivity { it.window.decorView.findFocus()?.clearFocus() }; compose.mainClock.advanceTimeBy(100) }
+
     fun settle(ms: Long = 2_000) = compose.mainClock.advanceTimeBy(ms)
 
     fun close() { scenario?.close(); scenario = null; SessionHolder.resetForTest() }

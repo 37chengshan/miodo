@@ -30,6 +30,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.asAndroidPath
@@ -124,6 +126,8 @@ fun Composer(
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { pending = it.take(room) }
     var menu by remember { mutableStateOf(false) }
     var typing by remember { mutableStateOf(false) }
+    val field = focus ?: remember { androidx.compose.ui.focus.FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         AnimatedVisibility(problem != null, enter = fadeIn(), exit = fadeOut()) {
@@ -139,7 +143,11 @@ fun Composer(
         Row(
             Modifier.fillMaxWidth()
                 .liquidGlass(backdrop, sheet, film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .55f), rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
-                .chromeEdge(sheet).flowingEdge(sheet, t.dark, when { busy -> EdgeLight.Run; typing -> EdgeLight.Glow; else -> EdgeLight.Off }).padding(4.dp),
+                .chromeEdge(sheet).flowingEdge(sheet, t.dark, when { busy -> EdgeLight.Run; typing -> EdgeLight.Glow; else -> EdgeLight.Off })
+                // AUDIT C1: the whole capsule is the text field's target. The plus and send consume their own taps,
+                // so only the rest of the glass gets here; a gesture, not a clickable, so no extra a11y node.
+                .pointerInput(Unit) { detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() } }
+                .padding(4.dp),
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Plus: a plain fill (label at 12 % / 16 % dark), no glass on glass.
@@ -164,7 +172,7 @@ fun Composer(
                 var value by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length))) }
                 if (value.text != draft) value = androidx.compose.ui.text.input.TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length))
                 BasicTextField(value, { value = it; if (it.text != draft) onDraft(it.text) }, Modifier.fillMaxWidth().heightIn(max = 140.dp).onFocusChanged { typing = it.isFocused }
-                    .then(if (focus != null) Modifier.focusRequester(focus) else Modifier), maxLines = 6,
+                    .focusRequester(field), maxLines = 6,
                     textStyle = TextStyle(color = t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.25f), cursorBrush = SolidColor(t.blue))
             }
             val canSend = draft.isNotBlank() || attachments.isNotEmpty()

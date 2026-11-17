@@ -1,0 +1,57 @@
+package dev.pocketagent.appui.gate
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
+import dev.pocketagent.appui.R
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * AUDIT C1: the whole glass capsule opens the keyboard, not only the text line. On the phone only the middle
+ * worked; the emulator probe missed at the left edge, next to the plus.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
+class ComposerGateTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val gate = Gate(compose)
+    @After fun tearDown() = gate.close()
+
+    private fun focused() = compose.onNode(hasSetTextAction()).fetchSemanticsNode().config.getOrElse(SemanticsProperties.Focused) { false }
+
+    private fun tapAndCheck(where: String, at: (field: androidx.compose.ui.geometry.Rect, plus: androidx.compose.ui.geometry.Rect, dp: Float) -> Offset) {
+        gate.launch("skipWelcome" to true)
+        gate.dropFocus()
+        val dp = gate.context.resources.displayMetrics.density
+        val field = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        val plus = compose.onNode(hasContentDescription(gate.context.getString(R.string.cd_add))).fetchSemanticsNode().boundsInRoot
+        assertEquals("starts unfocused", false, focused())
+        compose.onNode(isRoot()).performTouchInput { click(at(field, plus, dp)) }
+        gate.settle(500)
+        assertEquals("a tap $where should focus the composer", true, focused())
+        gate.close()
+    }
+
+    /** Control: the text line itself always worked; if this fails the taps are not landing. */
+    @Test fun theTextLineFocuses() = tapAndCheck("on the text line") { f, _, _ -> f.center }
+
+    /** 6 dp, not 4: the plus's own touch area reaches 4 dp past its 40 dp circle (the 48 dp minimum). */
+    @Test fun theGapNextToThePlusFocuses() = tapAndCheck("between the plus and the text") { f, p, dp -> Offset(p.right + 6 * dp, f.center.y) }
+
+    @Test fun theCapsuleAboveTheTextFocuses() = tapAndCheck("on the capsule above the text line") { f, _, dp -> Offset(f.left + 20 * dp, f.top - 6 * dp) }
+
+    @Test fun theCapsuleBelowTheTextFocuses() = tapAndCheck("on the capsule below the text line") { f, _, dp -> Offset(f.center.x, f.bottom + 6 * dp) }
+}
