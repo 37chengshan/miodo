@@ -57,6 +57,17 @@ def enable_app_engine(adb):
             time.sleep(0.4)
     raise AssertionError("appui accessibility service did not connect")
 
+def clear_app_evidence(adb):
+    adb.shell("am", "force-stop", APP_PKG)
+    for name in ("files/e2e.jsonl", "files/journal.jsonl", "files/probe.txt"):
+        adb.shell("run-as", APP_PKG, "sh", "-c", f"rm -f {name}")
+
+
+def assert_no_pin_in_target(adb, label):
+    bodies = [row.get("body") for row in adb.sent()]
+    assert "1234" not in bodies, f"{label}: PIN was typed into the target: {bodies}"
+
+
 def probe(adb):
     out = adb.shell("run-as", APP_PKG, "cat", "files/probe.txt")
     return out.stdout if out.returncode == 0 else ""
@@ -86,20 +97,28 @@ def tap_allow_app(adb, cap):
     raise AssertionError("capsule allow tap did not register")
 
 
+def current_focus(adb):
+    focus = ""
+    for line in adb.shell("dumpsys", "window").stdout.splitlines():
+        if "mCurrentFocus" in line:
+            focus = line.strip()
+    return focus
+
+
 def wait_auth_window(adb, timeout=30.0):
+    """Only the system biometric/credential window or our ApprovalActivity may receive PIN keys."""
     deadline = time.time() + timeout
     while time.time() < deadline:
-        out = adb.shell("dumpsys", "window").stdout
-        focus = ""
-        for line in out.splitlines():
-            if "mCurrentFocus" in line:
-                focus = line.strip()
-        if focus and not APP_PKG in focus and any(
-            marker in focus for marker in ("Biometric", "biometric", "systemui", "ApprovalActivity")
-        ):
+        focus = current_focus(adb)
+        allowed = (
+            "BiometricPrompt" in focus
+            or "com.android.systemui" in focus
+            or "ApprovalActivity" in focus
+        )
+        if focus and allowed:
             return focus
         time.sleep(0.25)
-    raise AssertionError("authentication window never took focus")
+    raise AssertionError(f"authentication window never took focus; last mCurrentFocus={current_focus(adb)!r}")
 
 
 def tap_deny_app(adb, cap):
@@ -125,7 +144,7 @@ def approve(adb, cap):
 
 
 def one_default(adb, run: str):
-    adb.shell("am", "force-stop", APP_PKG)
+    clear_app_evidence(adb)
     enable_app_engine(adb)
     base.clear_target(adb, f"m1e2e-{run}-{time.time_ns()}")
     adb.shell("am", "start", "-n", MAIN, "--ez", "fixedPlanner", "true",
@@ -139,13 +158,14 @@ def one_default(adb, run: str):
     assert wait_app_flow(adb, FLOW_TIMEOUT), f"{run}: no flow-end"
     done = wait_probe(adb, "STATE=Done")
     assert "STATE=Done" in done and "WAITING=none" in done, f"{run}: probe not Done: {done}"
+    assert_no_pin_in_target(adb, run)
     sent = adb.sent()
     assert len(sent) == 1, f"{run}: sent {len(sent)} != 1: {sent}"
     print(f"PASS default {run}: sent=1 probe=Done waiting=none")
 
 
 def one_deny(adb):
-    adb.shell("am", "force-stop", APP_PKG)
+    clear_app_evidence(adb)
     enable_app_engine(adb)
     base.clear_target(adb, f"m1e2e-deny-{time.time_ns()}")
     adb.shell("am", "start", "-n", MAIN, "--ez", "fixedPlanner", "true",
@@ -157,12 +177,13 @@ def one_deny(adb):
     assert wait_app_flow(adb, FLOW_TIMEOUT), "deny: no flow-end"
     done = wait_probe(adb, "STATE=Stopped")
     assert "STATE=Stopped" in done, f"deny: probe not Stopped: {done}"
+    assert_no_pin_in_target(adb, "deny")
     assert len(adb.sent()) == 0, f"deny: sent {len(adb.sent())}"
     print("PASS deny: sent=0 probe=Stopped")
 
 
 def plan_running(adb):
-    adb.shell("am", "force-stop", APP_PKG)
+    clear_app_evidence(adb)
     enable_app_engine(adb)
     base.clear_target(adb, f"m1e2e-ab-{time.time_ns()}")
     adb.run("logcat", "-c")

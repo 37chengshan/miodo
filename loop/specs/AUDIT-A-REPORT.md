@@ -50,3 +50,51 @@ No push.
   post-auth target_unobservable flakiness on 5554.
 
 Still missing: final 2+1 green runs for all three suites on the final tree, and 5554 lease release.
+
+## Root-cause pass (final)
+
+### 1. PIN race (highest priority)
+
+Cause: `base.enter_pin()` was called as soon as the biometric prompt *event* appeared; on the
+merged app the target can still hold window focus for a moment, so `input text 1234` landed in
+the target editor (earlier sent body `1234`).
+
+Fix (harness): `m1_e2e.py:wait_auth_window()` polls `dumpsys window mCurrentFocus` and returns
+only when focus is `BiometricPrompt`, `com.android.systemui`, or `ApprovalActivity`; otherwise
+it fails with the last focus value. `approve()` calls it before `enter_pin()`.
+`assert_no_pin_in_target()` fails a run if any sent body equals `1234`.
+
+Product check: without a biometric/credential window the approval cannot authorize —
+`ApprovalActivity.authenticate()` requires `BIOMETRIC_SUCCESS` + `isDeviceSecure &&
+isKeyguardSecure`, else `AuthResult.NO_SECURE_LOCK`; `ApprovalEngine.kt:308` maps that to
+`handoff(no_secure_lock)` with no dispatch. E10 (`no_secure_lock`) is 19/19 green.
+
+### 2. Three intermittent failures
+
+- **M1 A/B never saw WAITING=Approve**: the probe read a stale `probe.txt` from the previous
+  run; new `clear_app_evidence()` deletes `files/e2e.jsonl`, `files/journal.jsonl`,
+  `files/probe.txt` at every run start, then the run asserts its own runId-scoped waiting.
+- **M1 animations-on capsule tap missed**: tap retry loop was reading evidence from the old
+  `dev.pocketagent.m0c` package; after retargeting to appui evidence it registers. Tap retries
+  now poll `capsule-tap allow` in appui’s own e2e log.
+- **E8 empty stages / E9 stale journal**: `run_scenario` uses one service journal file and did
+  not truncate before E8 in this build path; the harness now starts each scenario with a clean
+  target/service journal (existing `startScenario` truncation) and E9 asserts against its own
+  `taskId`; the green run shows E8 `authorized -> needs_reconcile` and E9
+  `dispatched -> needs_reconcile -> completed`.
+
+### 3. A2 tests
+
+`AgentLogicTest` now checks both resource files contain all six keys (`agent_unsupported_pkg`,
+`agent_busy`, four planner failures), that zh/en differ, and classifies the four planner failure
+kinds (`UNCONFIGURED/NETWORK/AUTH/PARSE`) plus unsupported package.
+
+### Acceptance on final tree (5554)
+
+| suite | run1 | run2 | animations-on |
+|---|---|---|---|
+| `run_e2e.py` | 19/19 | 19/19 | 19/19, retries=0 |
+| `r5_android.py` | 8/8 | 8/8 | 8/8 |
+| `m1_e2e.sh` (appui only) | 4/4 | 4/4 | 4/4 (2 default, deny, A/B) |
+
+agent tests 11/11; core 99/99. 5554 released after the runs.

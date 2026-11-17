@@ -75,8 +75,17 @@ class AgentLogicTest {
     @Test fun unsupportedPackageMessageUsesLocalizedResources() {
         val zh = java.io.File("src/main/res/values/strings.xml").readText()
         val en = java.io.File("src/main/res/values-en/strings.xml").readText()
-        assertTrue(zh.contains("name=\"agent_unsupported_pkg\""))
-        assertTrue(en.contains("name=\"agent_unsupported_pkg\""))
+        val keys = listOf(
+            "agent_unsupported_pkg", "agent_busy",
+            "agent_planner_unconfigured", "agent_planner_network",
+            "agent_planner_auth", "agent_planner_parse",
+        )
+        for (key in keys) {
+            assertTrue("zh missing $key", zh.contains("name=\"$key\""))
+            assertTrue("en missing $key", en.contains("name=\"$key\""))
+        }
+        assertTrue(zh.contains("暂时只能"))
+        assertTrue(en.contains("not supported"))
         assertFalse(zh == en)
     }
 
