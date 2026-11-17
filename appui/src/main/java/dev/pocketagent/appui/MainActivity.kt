@@ -1,6 +1,8 @@
 package dev.pocketagent.appui
 
 import android.os.Bundle
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -38,8 +40,18 @@ import dev.pocketagent.appui.ui.Tint
 
 /** Holds the session across rotation / theme changes: the engine's receiver and a running task must outlive the Activity. */
 class SessionHolder(app: android.app.Application) : androidx.lifecycle.AndroidViewModel(app) {
+    private val notifier = TaskNotifier(app)
+    /** Whether our screen is showing; a task that ends while it is shows no result notification. */
+    @Volatile var foreground = false
     var session: AgentSession? = null
-    override fun onCleared() { session?.close() }
+        set(value) {
+            field = value
+            value?.let { s -> watch(s) }
+        }
+    private fun watch(s: AgentSession) {
+        viewModelScope.launch { s.state.collect { notifier.update(it, foreground) } }
+    }
+    override fun onCleared() { notifier.cancel(); session?.close() }
 }
 
 /**
@@ -47,12 +59,16 @@ class SessionHolder(app: android.app.Application) : androidx.lifecycle.AndroidVi
  * `--es step N` advances the script N times and the "next state" link does the same by hand.
  */
 class MainActivity : ComponentActivity() {
+    private lateinit var holder: SessionHolder
+    override fun onStart() { super.onStart(); holder.foreground = true }
+    override fun onStop() { holder.foreground = false; super.onStop() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val steps = intent.getStringExtra("step")?.toIntOrNull() ?: 0
         val fake = intent.getBooleanExtra("fake", false)
-        val holder = androidx.lifecycle.ViewModelProvider(this)[SessionHolder::class.java]
+        holder = androidx.lifecycle.ViewModelProvider(this)[SessionHolder::class.java]
         val session = holder.session ?: (if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language)).also { s -> repeat(steps) { s.next() } }
             else EngineSession(applicationContext, PrefsPlanner(applicationContext))).also { holder.session = it }
         val gallery = session is FakeSession && intent.getBooleanExtra("gallery", true)

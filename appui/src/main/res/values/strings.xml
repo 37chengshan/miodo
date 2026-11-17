@@ -139,4 +139,16 @@
     <string name="model_test_bad_key">密钥无效</string>
     <string name="model_test_fail">连不上，检查地址和网络</string>
     <string name="model_test_need_key">先填并保存密钥</string>
+    <string name="notif_channel_progress">任务进度</string>
+    <string name="notif_channel_attention">需要你</string>
+    <string name="notif_working">正在用%1$s</string>
+    <string name="notif_step">第 %1$d/%2$d 步 · %3$s</string>
+    <string name="notif_approve">等你确认</string>
+    <string name="notif_approve_text">发给「%1$s」之前需要你允许</string>
+    <string name="notif_handoff">轮到你了</string>
+    <string name="notif_handoff_text">打开看看需要你做什么</string>
+    <string name="notif_public_needs">%1$s 里有一步需要你</string>
+    <string name="notif_done">办好了</string>
+    <string name="notif_stopped">已停止</string>
+    <string name="notif_failed">没办成</string>
 </resources>

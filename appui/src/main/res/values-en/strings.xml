@@ -139,4 +139,16 @@
     <string name="model_test_bad_key">Key rejected</string>
     <string name="model_test_fail">Can’t connect; check the address and network</string>
     <string name="model_test_need_key">Save a key first</string>
+    <string name="notif_channel_progress">Task progress</string>
+    <string name="notif_channel_attention">Needs you</string>
+    <string name="notif_working">Using %1$s</string>
+    <string name="notif_step">Step %1$d of %2$d · %3$s</string>
+    <string name="notif_approve">Waiting for you</string>
+    <string name="notif_approve_text">Needs your OK before sending to “%1$s”</string>
+    <string name="notif_handoff">Your turn</string>
+    <string name="notif_handoff_text">Open to see what it needs from you</string>
+    <string name="notif_public_needs">A step in %1$s needs you</string>
+    <string name="notif_done">Done</string>
+    <string name="notif_stopped">Stopped</string>
+    <string name="notif_failed">Didn’t finish</string>
 </resources>
