@@ -89,6 +89,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val home = !ui.started
     // Photo thumbnails are display-only (the M1 planner never sees them), kept by the id of the row they went with.
     val pics = remember { mutableStateMapOf<Long, List<androidx.compose.ui.graphics.ImageBitmap>>() }
+    // A new conversation starts its row ids again, so old thumbnails must not carry over.
+    LaunchedEffect(ui.started) { if (!ui.started) pics.clear() }
     val backdrop = rememberLayerBackdrop()
     // The light alone, for glass cards inside the conversation (they cannot sample the layer they are drawn in).
     val ground = rememberLayerBackdrop()
@@ -191,7 +193,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             }
             Composer(draft, { draft = it }, busy = ui.busy, backdrop = backdrop,
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
-                focus = focus, send = { feel.sent(); if (!names.asked && draft.isNotBlank()) {
+                focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { feel.sent(); if (!names.asked && draft.isNotBlank()) {
                     val said = draft.trim(); draft = ""
                     val name = callName(said)
                     if (name != null) { names.save(names.agent, name); session.answer(said, okLine.format(name)) } else { names.skip(); session.send(said) }

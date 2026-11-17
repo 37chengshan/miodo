@@ -68,9 +68,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val steps = intent.getStringExtra("step")?.toIntOrNull() ?: 0
         val fake = intent.getBooleanExtra("fake", false)
+        // Debug builds only: plan every message as the fixed M0 Inbox test send (real-engine runs without a model key).
+        val fixedPlanner = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && intent.getBooleanExtra("fixedPlanner", false)
         holder = androidx.lifecycle.ViewModelProvider(this)[SessionHolder::class.java]
         val session = holder.session ?: (if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language)).also { s -> repeat(steps) { s.next() } }
-            else EngineSession(applicationContext, PrefsPlanner(applicationContext))).also { holder.session = it }
+            else EngineSession(applicationContext, if (fixedPlanner) dev.pocketagent.agent.FixedPlanner() else PrefsPlanner(applicationContext))).also { holder.session = it }
         val gallery = session is FakeSession && intent.getBooleanExtra("gallery", true)
         val draft = intent.getStringExtra("draft").orEmpty()
         setContent {

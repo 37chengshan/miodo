@@ -103,6 +103,8 @@ fun Composer(
     attachments: List<Attachment>, onAttach: (List<Attachment>) -> Unit, onRemove: (Attachment) -> Unit,
     send: () -> Unit, stop: () -> Unit, talk: () -> Unit,
     focus: androidx.compose.ui.focus.FocusRequester? = null,
+    /** False while the planner cannot use attachments (M1 engine): no plus, so nothing gets silently dropped. */
+    canAttach: Boolean = true,
 ) {
     val t = tint
     val ctx = LocalContext.current
@@ -140,7 +142,8 @@ fun Composer(
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Plus: a plain fill (label at 12 % / 16 % dark), no glass on glass.
-            Box {
+            if (!canAttach) Spacer(Modifier.width(4.dp))
+            if (canAttach) Box {
                 val plusSource = remember { MutableInteractionSource() }
                 val turn by animateFloatAsState(if (menu) 45f else 0f, spring(.6f, 500f), label = "plusTurn")
                 Box(Modifier.size(40.dp).pressableScale(plusSource, shape = CircleShape).clip(CircleShape)

@@ -14,8 +14,8 @@ import dev.pocketagent.agent.Waiting
 /*
  * The one notification a task keeps while it runs (merged spec S34/S36, Android M1 cut):
  * - running: "Using <app>" + "Step n of m · <step>", with a timer; step changes never alert;
- * - waiting for you (approval / handoff): moves to the "needs you" channel and alerts once;
- *   no actions on it — the M0-C approval page stays the only place that can allow a send;
+ * - approval: text changes, stays silent (M0-C is already asking); handoff: "needs you" channel, alerts once;
+ *   no actions on either — the M0-C approval page stays the only place that can allow a send;
  * - over: if the app is in the background, one quiet result line; in the foreground it just goes away.
  * The lock screen sees only the app and the state, never the recipient or the message.
  */
@@ -46,6 +46,9 @@ class TaskNotifier(context: Context) {
         val step = task.steps.indexOfLast { it.state != dev.pocketagent.agent.StepState.Done }.let { if (it < 0) task.steps.size - 1 else it }
         val total = task.steps.size + task.upcoming.size
         val needsYou = ui.waiting != null || task.state == TaskState.NeedsYou || task.state == TaskState.YourTurn
+        // Approval is already being asked by M0-C's ball and approval page (S36: alert only when nothing else asks),
+        // so it only changes the text; a handoff is the one state nothing else announces.
+        val alert = ui.waiting == Waiting.Handoff || task.state == TaskState.YourTurn
         val key = "${task.id}|$needsYou|$step|${ui.waiting?.javaClass?.simpleName}"
         if (key == lastKey) return
         lastKey = key
@@ -57,18 +60,18 @@ class TaskNotifier(context: Context) {
                 ctx.getString(R.string.notif_step, step + 1, total, task.steps.getOrNull(step)?.text.orEmpty())
         }
         val publicText = if (needsYou) ctx.getString(R.string.notif_public_needs, task.app) else ctx.getString(R.string.notif_working, task.app)
-        val channel = if (needsYou) ATTENTION else PROGRESS
+        val channel = if (alert) ATTENTION else PROGRESS
         val public = base(channel).setContentTitle(ctx.getString(R.string.app_name)).setContentText(publicText).build()
         val n = base(channel)
             .setContentTitle(title).setContentText(text)
-            .setOngoing(true).setOnlyAlertOnce(!needsYou)
+            .setOngoing(true).setOnlyAlertOnce(!alert)
             .setWhen(task.startedAt).setUsesChronometer(!needsYou).setShowWhen(true)
-            .setCategory(if (needsYou) Notification.CATEGORY_REMINDER else Notification.CATEGORY_PROGRESS)
+            .setCategory(if (alert) Notification.CATEGORY_REMINDER else Notification.CATEGORY_PROGRESS)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public)
             .build()
         // Moving between channels needs a new id, or Android keeps the first channel's importance.
-        nm.cancel(if (needsYou) ID_PROGRESS else ID_ATTENTION)
-        post(if (needsYou) ID_ATTENTION else ID_PROGRESS, n)
+        nm.cancel(if (alert) ID_PROGRESS else ID_ATTENTION)
+        post(if (alert) ID_ATTENTION else ID_PROGRESS, n)
     }
 
     fun cancel() { nm.cancel(ID_PROGRESS); nm.cancel(ID_ATTENTION); lastKey = null }
