@@ -26,4 +26,7 @@ include(":appui")
 
 // M1: UI-facing agent session, fake, and real engine bridge.
 include(":agent")
+
+// VOICE: offline (sherpa-onnx) and cloud speech-to-text, recorder, model downloader.
+include(":voice")
 include(":agentdemo")
