@@ -55,7 +55,7 @@ class WavTest {
         val right = shortArrayOf(300, 400, 500)
         val bytes = stereoWav(left, right, rate = 16_000)
         val decoded = Wav.decode(bytes)
-        assertEquals(1, decoded.pcm.size * 2 / 2)
+        assertEquals(3, decoded.pcm.size)
         assertArrayEquals(shortArrayOf(200, 300, 400), decoded.pcm)
     }
 

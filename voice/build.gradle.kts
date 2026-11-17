@@ -9,10 +9,8 @@ android {
     defaultConfig {
         minSdk = 34
         consumerProguardFiles("consumer-rules.pro")
-        // sherpa-onnx ships four ABIs; the app is arm64 only (about 31 MB of native code).
-        ndk {
-            abiFilters += "arm64-v8a"
-        }
+        // A library cannot restrict the app's APK: the arm64-only filter lives in appui's
+        // defaultConfig (see appui/build.gradle.kts).
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

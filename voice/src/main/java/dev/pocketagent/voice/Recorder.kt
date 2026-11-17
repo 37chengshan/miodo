@@ -1,6 +1,5 @@
 package dev.pocketagent.voice
 
-import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -311,9 +310,9 @@ object VoiceTestHook {
     var wavPath: String? = null
 }
 
-/** What the recording bar should use right now. */
+/** What the recording bar should use right now (the debug WAV hook wins over the microphone). */
 object Recorders {
-    fun create(context: Context): Recorder {
+    fun create(): Recorder {
         val override = VoiceTestHook.wavPath
         return if (override != null) WavFileRecorder(File(override)) else AudioRecordRecorder()
     }

@@ -69,6 +69,15 @@ class MainActivity : ComponentActivity() {
         val fake = intent.getBooleanExtra("fake", false)
         // Old builds kept the key in plaintext prefs (`llm`); move it into the keystore-backed store.
         dev.pocketagent.model.LegacyModelMigration.migrateFrom(applicationContext)
+        // Debug only: --es voiceWav <path> feeds a WAV file through the real recognition chain.
+        // The emulator runs with -no-audio, so this replaces the microphone (see VoiceSelfTest).
+        val wav = intent.getStringExtra("voiceWav")
+        if (wav != null && (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            dev.pocketagent.voice.VoiceTestHook.wavPath = wav
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                dev.pocketagent.voice.VoiceSelfTest.runAndLog(applicationContext, wav)
+            }
+        }
         // Debug builds only: plan every message as the fixed M0 Inbox test send (real-engine runs without a model key).
         val fixedPlanner = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && intent.getBooleanExtra("fixedPlanner", false)
         val session = SessionHolder.get(applicationContext) { if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language)).also { s -> repeat(steps) { s.next() }; if (intent.getBooleanExtra("handoff", false)) s.handoff() }

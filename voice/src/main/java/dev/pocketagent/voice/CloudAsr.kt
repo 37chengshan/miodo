@@ -73,11 +73,17 @@ class CloudAsr(
             multipart.addFormDataPart("model", model?.takeIf { it.isNotBlank() } ?: spec.defaultModel ?: "whisper-1")
             multipart.addFormDataPart("response_format", "json")
         }
-        return Request.Builder()
-            .url(endpoint)
-            .header("Authorization", "Bearer $apiKey")
-            .post(multipart.build())
-            .build()
+        return try {
+            Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer $apiKey")
+                .post(multipart.build())
+                .build()
+        } catch (e: IllegalArgumentException) {
+            // OkHttp refuses a header value with control/non-ASCII bytes and quotes the value; a key
+            // like that can only be a storage accident, so report it as "key rejected", never its text.
+            throw AsrError.BadKey
+        }
     }
 
     private fun retryable(code: Int): Boolean = code == 429 || code in 500..599
@@ -133,7 +139,13 @@ class CloudAsr(
                             Reply(it.code, readCapped(it), it.header("Retry-After"))
                         }
                     } catch (e: Exception) {
-                        if (continuation.isActive) continuation.resumeWithException(AsrError.Network)
+                        // The body was being read when it failed: a deadline shows up here, not in
+                        // onFailure, because the call had already answered with headers.
+                        if (continuation.isActive) {
+                            continuation.resumeWithException(
+                                if (e is InterruptedIOException) AsrError.Timeout else AsrError.Network,
+                            )
+                        }
                         return
                     }
                     if (continuation.isActive) continuation.resume(reply)
