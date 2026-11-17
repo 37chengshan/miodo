@@ -30,3 +30,4 @@
 - 07:45 Codex r6 回：①–④ PASS，⑤⑥ 小收口未闭合；派 T5-fix6c 给 worker A（task_273f502c8d04）。
 - 08:30 T10-i：按 tt 真机反馈缩尺寸、AI 首句问称呼、加图标、release 包 → /Users/cc/Downloads/Miodo-t10-a4de58f-release.apk
 - 09:45 T5-fix6c 复核通过并提交 4c31fa4，派 Codex r6b 只看 ⑤⑥。worker A 旧 dispatch（T5-fix4）停在 idle，故意保留。
+- 10:31 Codex r6b PASS（⑤⑥ 闭合，harness 未放松）；M0-C 定向复核收尾。今天转主攻 T10 UI，等 tt 定 A（UI 完整/假数据）还是 B（接真引擎）。

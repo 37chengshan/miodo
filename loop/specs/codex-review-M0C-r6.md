@@ -72,3 +72,29 @@ T5-fix6b 的修改也在所审 harness 内：A01 显示单数 error 后仍保留
 - GestureCompletionRegistry.kt SHA-256: 9784cb928adc7ab313c40489986504b05162a8ce3d2f3ab89d550fd03db086ed
 - 已有 GestureCompletionRegistry.class SHA-256: 1b82ee823311297a708323ed5f1ff64486f31350b22bf36e2bff4004bbba987b
 
+## r6b
+
+定向复核结论：**⑤ PASS，⑥ PASS；本次所列 harness 改动未放松安全判定。** 本节更新上文⑤⑥的历史 FAIL；此前①②③④的定向 PASS 不变，r6 所列六项整改可记为闭合。本次没有扩展为完整 K/A 复审，也不改变真实手机 Safety Go 保持关闭的结论。
+
+目标提交：`4c31fa464ca5e2dbdaa6e3479458f4aa72d7c05b`。复核时 HEAD 为 `7d92ffd23ad5a6e5a6d4ca69b1b2906b3a6f5e9e`，所审产品源码及 harness 与目标提交没有差异。只追加本节；99/99 和模拟器 8/8 是提供的完整运行证据，本轮另执行了只读 JVM 探针与 harness AST 对比，没有重跑 Gradle 或设备测试。
+
+**⑤ PASS — flight 的持有区现在有统一异常收口。** `m0c-core/src/main/kotlin/dev/pocketagent/engine/DispatchGate.kt:188-190` 在 acquire 前进入外层 try；成功拿槽后，所有拒绝返回、finalCheck/rebind、commit、awaitResult 均处于这个 try 内；:375-379 的 finally 是唯一 `serviceFlight.release(permitId)` 调用点。拿槽失败时 permitHeld=false，不会释放别人的槽。rebind 抛错不再跳过清理，await 抛错或正常返回也会收口；commit 抛错仍在 :334-347 保持 UNKNOWN/needs_reconcile，没有被改成成功或重试。K16 覆盖 commit 抛错，`R5ContractTest.kt:352-356` 的 K19 覆盖本轮指出的 rebind 抛错。T5FIX6C-REPORT.md 记录了 K19 在修复前的断言失败及修复后通过；本轮源码检查与该证据一致。
+
+**⑥ PASS — 成功标志、取消信号和等待句柄现在都绑定派发 id。** `GestureCompletionRegistry.kt:23-29` 对非当前 id 直接返回，旧 completion 不再取得当前 latch；:32-36 的 cancelled(id) 也先校验 id。`m0c/src/main/java/dev/pocketagent/m0c/M0cService.kt:542-552` 的完成、取消回调均传入派发时捕获的 gestureId，:568 的入队失败取消也使用该 id；:572-574 的 await 不再读取全局 currentId。`DeviceBackends.kt:560-566` 将 dispatch 返回的 id 保存在对应 InputCommit 闭包中并传给 await，生产链路已接上。
+
+本轮对现有编译类运行隔离 JVM probe：B 的 waiter 已进入等待后，连续触发 A 的旧 completion 和 cancellation，250 ms 内 B 都没有返回；之后 B 自己完成返回 true，另一个变体中 B 自己取消返回 false：
+
+```text
+oldCallbacksIgnored=true own=complete result=true
+oldCallbacksIgnored=true own=cancel result=false
+```
+
+这与上文旧版“B 在 0 ms 返回 false”的反例形成对应。K20（`R5ContractTest.kt:360-374`）现已断言旧回调后 result 仍为 null，再要求 B 自己完成；K21（:378-389）覆盖旧取消不能唤醒当前 waiter。报告中 K20 的修复前红灯是实际时序断言失败，与仅验证最终 Boolean 不同。
+
+**Harness 判定检查：PASS。** 对 `4c31fa4^` 与 `4c31fa4` 的两个脚本做了 diff 和 AST 对比：将 timeout 参数归一化后，所有非 main 函数的 AST 均一致，main 的最终返回判定表达式也一致。具体是 `run_e2e.py:441、543、553、563` 的 claim-held 等待 15→30 秒，`r5_android.py:87、176、207` 的 capsule 等待 15→30 秒，以及 A10 :214 的 after-final 等待 20→45 秒；sent=0、admission=0、失败结果保留等条件没有删除，Stop 的 500 ms 预算没有变，也没有恢复环境重试环。
+
+顺序调整不止 A06 提前：当前顺序为 A06、A01、A10、A05、A02、A03、A04、A07（`r5_android.py:288-326`），各项仍以原 pass 值纳入结果。换序改变了冷/热启动环境覆盖，不能把新顺序的成功直接等同于旧顺序的稳定性证据，但它不是安全断言放宽；该限度不阻断本次⑤⑥的定向闭合。
+
+本节结论仅是：上一节两个具体剩余反例已由统一 finally 和 id 作用域信号隔离关闭，没有发现所审 harness diff 将失败改为通过。
+
+
