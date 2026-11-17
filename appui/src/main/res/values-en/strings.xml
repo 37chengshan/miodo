@@ -25,4 +25,16 @@
     <string name="deny">Don’t allow</string>
     <string name="allow">Allow and unlock</string>
     <string name="gallery_next">Next state</string>
+    <string name="composer_hint_add">Add a message</string>
+    <string name="cd_add">Add photos or files</string>
+    <string name="cd_send">Send</string>
+    <string name="cd_stop">Stop</string>
+    <string name="cd_talk">Talk</string>
+    <string name="plus_photos">Photos</string>
+    <string name="plus_camera">Take Photo</string>
+    <string name="plus_files">Files</string>
+    <string name="camera_denied">No camera access. Choose from your photos instead</string>
+    <string name="camera_failed">Couldn\'t take the photo, try again</string>
+    <string name="camera_unavailable">Camera unavailable, choose from your photos</string>
+    <string name="camera_close">Close camera</string>
 </resources>

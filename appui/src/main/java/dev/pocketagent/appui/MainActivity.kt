@@ -23,6 +23,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val steps = intent.getStringExtra("step")?.toIntOrNull() ?: 0
         val gallery = intent.getBooleanExtra("gallery", true)
+        val draft = intent.getStringExtra("draft").orEmpty()
         setContent {
             val lang = resources.configuration.locales[0].language
             val session = remember { FakeSession(Script.forLanguage(lang)).also { s -> repeat(steps) { s.next() } } }
@@ -32,7 +33,7 @@ class MainActivity : ComponentActivity() {
                 LocalTint provides t,
                 LocalGlassPalette provides GlassPalette(isDark = dark, card = t.card, ink = t.label, canvasGrouped = t.page, accent = t.blue, highlight = t.amber, tint = t.blueSoft),
             ) {
-                ChatPage(session, lang, onGalleryNext = if (gallery) ({ session.next() }) else null)
+                ChatPage(session, lang, onGalleryNext = if (gallery) ({ session.next() }) else null, initialDraft = draft)
             }
         }
     }

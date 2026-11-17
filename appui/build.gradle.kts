@@ -39,4 +39,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     // Liquid glass (ui-37-design template): Kyant0/AndroidLiquidGlass, Apache-2.0.
     implementation("io.github.kyant0:backdrop:2.0.0")
+    // In-app camera, same version as xiaopiao's InAppCamera.
+    implementation("androidx.camera:camera-camera2:1.4.1")
+    implementation("androidx.camera:camera-lifecycle:1.4.1")
+    implementation("androidx.camera:camera-view:1.4.1")
 }

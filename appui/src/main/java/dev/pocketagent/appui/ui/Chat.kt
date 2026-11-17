@@ -71,7 +71,7 @@ private fun Mood.mascot() = when (this) {
 }
 
 @Composable
-fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?) {
+fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, initialDraft: String = "") {
     val t = tint
     val home = !session.started
     val backdrop = rememberLayerBackdrop()
@@ -82,7 +82,8 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?) {
     var topPlace by remember { mutableStateOf(Offset.Unspecified) }
     var barBottom by remember { mutableFloatStateOf(0f) }
     var composerH by remember { mutableIntStateOf(0) }
-    var draft by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf(initialDraft) }
+    val attachments = remember { mutableStateListOf<Attachment>() }
     val reduce = rememberReducedMotion()
     val flight by animateFloatAsState(if (home) 0f else 1f, if (reduce) tween(200) else HomeMotion.flight(), label = "flight")
     val pills by animateFloatAsState(if (home) 1f else 0f, HomeMotion.pills(home), label = "pills")
@@ -113,7 +114,7 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?) {
                 if (pills > 0.01f) Box(Modifier.graphicsLayer { alpha = pills; translationY = if (reduce) 0f else (1f - pills) * 14.dp.toPx() }) {
                     ShortcutRows(remember(lang) { shortcuts(lang) }, backdrop, running = home && !reduce) { draft = it }
                 }
-                Spacer(Modifier.height(34.dp - 16.dp))
+                Spacer(Modifier.height(26.dp))
             }
         }
 
@@ -133,7 +134,8 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?) {
                 (session.waiting as? Waiting.Approve)?.let { CompositionLocalProvider(LocalCardBackdrop provides backdrop) { ApprovalCard(it, session::deny, session::allow) } }
             }
             Composer(draft, { draft = it }, busy = session.busy, backdrop = backdrop,
-                send = { if (draft.isNotBlank()) { session.send(draft.trim()); draft = "" } }, stop = session::stop)
+                attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
+                send = { if (draft.isNotBlank() || attachments.isNotEmpty()) { session.send(draft.trim()); draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
             if (onGalleryNext != null) {
                 BasicText(stringResource(R.string.gallery_next), Modifier.align(Alignment.CenterHorizontally).clickable { onGalleryNext() }.padding(8.dp),
                     style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
@@ -177,44 +179,6 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
                     Modifier.liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     style = TextStyle(color = t.label, fontSize = IosType.caption, fontWeight = FontWeight.SemiBold))
-            }
-        }
-    }
-}
-
-/**
- * The message field (ours): one glass capsule with a + in front and the words; beside it one round button
- * that is Talk while empty, Send with words, and Stop while the agent works (iOS: "one button to speak").
- */
-@Composable
-private fun Composer(draft: String, onDraft: (String) -> Unit, busy: Boolean, backdrop: Backdrop, send: () -> Unit, stop: () -> Unit) {
-    val t = tint
-    val haptics = LocalHapticFeedback.current
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val field = RoundedCornerShape(24.dp)
-        Row(Modifier.weight(1f).heightIn(min = 48.dp)
-            .liquidGlass(backdrop, field, film = if (t.dark) Chrome.film else Color.White.copy(alpha = .72f), rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
-            .chromeEdge(field).padding(start = 6.dp, end = 16.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button) { }.semantics { contentDescription = "+" }, contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.Plus, t.secondaryLabel, size = 18.dp)
-            }
-            Spacer(Modifier.width(4.dp))
-            Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
-                if (draft.isEmpty()) BasicText(stringResource(R.string.composer_hint), style = TextStyle(color = t.homePlaceholder.copy(alpha = .8f), fontSize = IosType.body))
-                BasicTextField(draft, onDraft, Modifier.fillMaxWidth(), textStyle = TextStyle(color = t.label, fontSize = IosType.body), cursorBrush = SolidColor(t.blue), maxLines = 6)
-            }
-        }
-        val mode = when { busy -> 2; draft.isNotBlank() -> 1; else -> 0 }
-        val source = remember { MutableInteractionSource() }
-        val ground by animateColorAsState(if (mode == 2) t.solid else t.blue, tween(180), label = "btn")
-        Box(Modifier.size(48.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground)
-            .clickable(source, null, role = Role.Button) { when (mode) { 1 -> { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); send() }; 2 -> stop(); else -> {} } }
-            .semantics { contentDescription = if (mode == 2) "stop" else "send" },
-            contentAlignment = Alignment.Center) {
-            AnimatedContent(mode, transitionSpec = { (fadeIn(tween(120)) + scaleIn(spring(0.7f, 600f), 0.6f)) togetherWith fadeOut(tween(90)) }, label = "glyph") { m ->
-                when (m) { 2 -> GlyphIcon(Glyph.Stop, t.onSolid, size = 22.dp); 1 -> GlyphIcon(Glyph.ArrowUp, Color.White, size = 20.dp, weight = 2.5.dp); else -> GlyphIcon(Glyph.Wave, Color.White, size = 22.dp) }
             }
         }
     }

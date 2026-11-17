@@ -146,7 +146,7 @@ private fun ShortcutPill(s: Shortcut, backdrop: Backdrop?, pick: (String) -> Uni
     val source = remember { MutableInteractionSource() }
     Row(
         Modifier.height(48.dp)
-            .liquidGlass(backdrop, RoundedCornerShape(50), film = Color.White.copy(alpha = if (t.dark) 0.06f else 0.22f))
+            .liquidGlass(backdrop, RoundedCornerShape(50), film = if (t.dark) Color(0xFF1C1C1E).copy(alpha = .35f) else Color.White.copy(alpha = .38f), innerRim = Color.White.copy(alpha = if (t.dark) .06f else .25f), highlight = null, lensHeight = 10.dp, lensAmount = 12.dp)
             .clickable(source, indication = null, role = Role.Button) { pick(s.prompt) }
             .padding(start = 12.dp, end = 18.dp)
             .semantics { contentDescription = s.app + ", " + s.action },

@@ -25,4 +25,16 @@
     <string name="deny">不允许</string>
     <string name="allow">允许并解锁</string>
     <string name="gallery_next">下一状态</string>
+    <string name="composer_hint_add">添加一句话</string>
+    <string name="cd_add">添加照片或文件</string>
+    <string name="cd_send">发送</string>
+    <string name="cd_stop">停止</string>
+    <string name="cd_talk">说话</string>
+    <string name="plus_photos">照片</string>
+    <string name="plus_camera">拍照</string>
+    <string name="plus_files">文件</string>
+    <string name="camera_denied">没有相机权限，可以从相册选</string>
+    <string name="camera_failed">没拍成，再试一次</string>
+    <string name="camera_unavailable">相机不可用，可以从相册选</string>
+    <string name="camera_close">关闭相机</string>
 </resources>

@@ -103,6 +103,9 @@ private val GlassHighlight = Highlight(width = 1.dp, blurRadius = 0.5.dp, alpha 
  * grey pill with a hairline. At rest it is a plain control; the lens is what turns it into glass over content.
  */
 object Chrome {
+    /** Softer lens for the chat chrome (tt 2026-11-17: the field's glass read too strong, worse in dark). */
+    val softLensHeight = 10.dp
+    val softLensAmount = 12.dp
     /**
      * Thin on purpose — the glass must still read over content . The backdrop
      * grade no longer blows the grey page to white , so
@@ -110,14 +113,14 @@ object Chrome {
      */
     val film: Color @Composable get() = if (glassPalette.isDark) Color(0xFF2C2C2E).copy(alpha = 0.36f) else Color.White.copy(alpha = 0.30f)
     /** The lit inner edge every chrome capsule had before (invisible on white, reads as glass over content). */
-    val innerRim: Color @Composable get() = Color.White.copy(alpha = if (glassPalette.isDark) 0.22f else 0.55f)
+    val innerRim: Color @Composable get() = Color.White.copy(alpha = if (glassPalette.isDark) 0.08f else 0.30f)
     /** Ambient halo colour ([liquidGlass]'s rim) — light only; dark separates by its hairline instead. */
     val halo: Color @Composable get() = Color.Black.copy(alpha = if (glassPalette.isDark) 0f else 0.04f)
     val haloRadius: Dp @Composable get() = if (glassPalette.isDark) 0.dp else 14.dp
     /** Hairline: dark only. */
     @Composable
     fun Modifier.chromeEdge(shape: Shape): Modifier =
-        if (glassPalette.isDark) this.border(0.5.dp, Color.White.copy(alpha = 0.12f), shape) else this
+        if (glassPalette.isDark) this.border(0.5.dp, Color.White.copy(alpha = 0.07f), shape) else this
 }
 
 @Composable
