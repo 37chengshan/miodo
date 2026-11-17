@@ -113,8 +113,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val renameEmpty = stringResource(R.string.rename_empty)
     val userRenamedLine = stringResource(R.string.rename_user_ok)
     // What you feel: an answer arriving, a task needing your yes (once), a task done.
-    LaunchedEffect(ui.rows.size) { if (ui.rows.lastOrNull() is Row.Assistant && ui.rows.size > 1) feel.received() }
-    LaunchedEffect(ui.waiting) { if (ui.waiting is Waiting.Approve) feel.needsYou() }
+    // Spec MO4/MO5/MO11: a soft tick for new lines only while a task runs; ordinary chat and the approval card arriving are silent.
+    LaunchedEffect(ui.rows.size) { if (ui.busy && ui.rows.lastOrNull() is Row.Assistant && ui.rows.size > 1) feel.received() }
     LaunchedEffect(ui.mood) { if (ui.mood == Mood.Done) feel.done() }
     // The cat's answer to a poke: a wave for a while, hearts for five quick pokes, sleepy eyes while held.
     var pokeFace by remember { mutableStateOf<MascotState?>(null) }
@@ -253,7 +253,7 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
             RoundGlassButton(Glyph.Menu, stringResource(R.string.cd_conversations), backdrop) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onMenu() }
             Spacer(Modifier.weight(1f))
             RoundGlassButton(Glyph.Compose, stringResource(R.string.new_chat), backdrop, dim = busy) {
-                if (home) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onNew()
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); onNew()
             }
         }
         Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -274,6 +274,10 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
 private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose.ui.graphics.ImageBitmap>>, topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp) {
     val list = rememberLazyListState()
     val rows = ui.rows
+    // Rows that have had their entrance: a reply drops in once, not again when it scrolls back into view.
+    // A batch of new rows at once is a reopened chat, which is simply there.
+    val played = remember { HashSet<Long>().apply { rows.forEach { add(it.id) } } }
+    rows.count { it.id !in played }.let { n -> if (n > 2) rows.forEach { played += it.id } }
     val scope = rememberCoroutineScope()
     // Follow new rows only while you are at the bottom or just sent something; reading back keeps its place
     // and a "new message" button appears instead.
@@ -289,10 +293,11 @@ private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 16.dp, end = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(rows, key = { it.id }) { row ->
+            SideEffect { played += row.id }
             when (row) {
                 is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) { pics[row.id]?.let { Pictures(it) }; if (row.text.isNotBlank()) Bubble(row.text, outgoing = true) } }
-                is Row.Assistant -> Bubble(row.text, outgoing = false)
-                is Row.Task -> TaskCard(row)
+                is Row.Assistant -> Dropping(row.id, fresh = row.id !in played) { Bubble(row.text, outgoing = false) }
+                is Row.Task -> Dropping(row.id, fresh = row.id !in played) { TaskCard(row) }
             }
         }
         item(key = "thinking") { AnimatedVisibility(ui.thinking, enter = fadeIn(tween(200, 150)), exit = fadeOut(tween(120))) { TypingDots() } }
@@ -325,6 +330,14 @@ private fun Rising(id: Long, fresh: Boolean, content: @Composable () -> Unit) {
     val y = remember(id) { Animatable(if (fresh) 1f else 0f) }
     LaunchedEffect(id) { y.animateTo(0f, spring(0.85f, 195f)) }
     Box(Modifier.graphicsLayer { translationY = y.value * 120.dp.toPx(); alpha = 1f - y.value * 0.6f }) { content() }
+}
+
+/** A reply arrives as a block that settles into place (spec MO4: not typed out letter by letter). */
+@Composable
+private fun Dropping(id: Long, fresh: Boolean, content: @Composable () -> Unit) {
+    val k = remember(id) { Animatable(if (fresh) 1f else 0f) }
+    LaunchedEffect(id) { k.animateTo(0f, spring(0.9f, 260f)) }
+    Box(Modifier.graphicsLayer { translationY = -k.value * 14.dp.toPx(); alpha = 1f - k.value }) { content() }
 }
 
 /** MessageBubble: yours in the brand blue with the small corner bottom-right, the agent's in a white bubble with a soft shadow. */

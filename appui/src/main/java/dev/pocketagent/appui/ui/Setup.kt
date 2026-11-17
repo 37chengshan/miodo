@@ -192,7 +192,6 @@ fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
     val fix = rememberFixer(openModel)
     val last = pager.currentPage == pages.size
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    LaunchedEffect(pager.currentPage) { if (pager.currentPage > 0) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick) }
     Column(Modifier.fillMaxSize().background(t.page).statusBarsPadding().navigationBarsPadding()) {
         Box(Modifier.fillMaxWidth().height(52.dp)) {
             if (!last) BasicText(stringResource(R.string.names_skip), Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).clip(CircleShape)
