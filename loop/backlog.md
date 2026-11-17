@@ -90,10 +90,10 @@
 |---|---|---|---|---|---|
 | LOOP-GPU | 模拟器换成 host GPU，加 emu.sh 和租约，run_e2e 改成 host | — | no | done | 3a7d9a6；28→293 帧/5s；M1 套件在 host GPU 下 1.2 分钟全过 |
 | AUDIT-A | m0c 合进喵办（A1–A4）+ **恢复 19/8 安全 E2E**（M1 合并后 adb 发不进 CommandReceiver，主控 15:19 实证） | — | no（5554） | doing（A） | spec loop/specs/AUDIT-A.md；走 OCR（安全闸门） |
-| AUDIT-F | SecretStore（Keystore）+ 统一配置 + Anthropic/Gemini + 预设、地址规范化、模型列表、测试连接 API | — | no | doing（W1） | spec AUDIT-F.md；走 OCR（密钥存储） |
+| AUDIT-F | SecretStore（Keystore）+ 统一配置 + Anthropic/Gemini + 预设、地址规范化、模型列表、测试连接 API | — | no | review（OCR 两路在跑） | 55917ce + F-fix1 3ab321f（audit/f-model）；主控复跑 agent 119/0、core 99/0；主控读码发现 key 失效后不会自愈 → 已修；W1 报 129 绿、oracle 60/0 |
 | AUDIT-E | 性能 E1–E6 | — | no（5556） | doing（W2） | spec AUDIT-E.md；主控核对前后截图 |
-| UI-GATE | L1 语义门（Robolectric：可点区域 ≥48dp、抽屉、输入框边缘、草稿）+ L2 截图矩阵脚本 | — | no | doing（主控） | |
-| AUDIT-BCD | 死按钮、会话持久化、点击区和布局、动画（B2–B10、C1–C9、D1–D10） | UI-GATE、AUDIT-E 合入 | no | todo（主控） | |
+| UI-GATE | L1 语义门 + L2 截图矩阵 | — | no | done | 1a91f7c（integrate）；`./gradlew :appui:testDebugUnitTest --tests 'dev.pocketagent.appui.gate.*'` 约 10 秒；变异（抽屉设置回调改成空）被抓到；shots.sh 40 张 3.5 分钟。坑：Robolectric 只能用 sdk 34（SDK 36 要 Java 21，本机只有 17）；AGSL 在 JVM 上编译不过，所以用 Shaders.enabled=false 降级 |
+| AUDIT-BCD | 死按钮、会话持久化、点击区和布局、动画（B2–B10、C1–C9、D1–D10）＋ **L2 新发现：2 倍字号下用户气泡被顶部提醒条盖住**；C5 大部分是误报（Compose 会自动把触控范围扩到 48dp，L1 实测除被遮住的抽屉背景外零违规） | UI-GATE、AUDIT-E 合入 | no | todo（主控） | |
 | AUDIT-F-UI | 模型设置页重做（服务商预设、最终地址预览、模型下拉、测试连接分类） | AUDIT-F | no | todo（主控） | |
 | AUDIT-G | 快捷句设置 | AUDIT-BCD | no | todo（主控） | |
 | VOICE | 离线 SenseVoice + 云端 ASR（DeepSeek + OpenAI 兼容）+ 路由 + 模型下载 + debug 注入 | AUDIT-F（SecretStore） | no | todo（W1） | spec VOICE.md；DeepSeek ASR 已实测中英文都对，约 1 秒 |

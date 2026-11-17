@@ -61,3 +61,4 @@
 - 2026-11-17 13:53 按压反馈：玻璃本身已有按压（光+膨胀+倾斜，审计误报）；在玻璃外再套 scale 层会丢 lens，已回退；改为调大 swell（圆按钮 1.1、快捷胶囊 1.05），5560 截图验。模拟器怪癖：冷启后第一下触摸会丢。
 - 2026-11-17 14:48 全面排查（tt 真机反馈 + 模拟器 + 3 个审计子代理 + Muse 录屏）→ loop/specs/AUDIT-2026-11-17.md；先汇总、一次性修复打包。已提交 65528da（抽屉点击回归 + 问候逗号）。
 - 2026-11-17 15:30 **loop v2**：模拟器换成 host GPU（swiftshader 28 帧、350ms → host 293 帧、25ms，5 秒窗口），加 emu.sh 和租约；发现 M1 合并后老的 19/8 安全 E2E 在 integrate 上跑不了（CommandReceiver 要求签名权限），写进 AUDIT-A。DeepSeek ASR 用 tt 给的 key 实测 2 次（中英文各一句、约 8 秒音频，都一字不差，约 1 秒返回）。派出：A=AUDIT-A，W1=AUDIT-F（新会话），W2=AUDIT-E（新会话）。VOICE spec 写好，等 F6。主控开始做 UI-GATE。
+- 2026-11-17 16:01 UI-GATE 完成（1a91f7c）：L1 Robolectric 语义门（48dp 棘轮 + 抽屉回归，变异测试被抓到），L2 shots.sh（40 张 3.5 分钟 + 联系表；加了预热，避免切配置后第一张拍到半成品）。L2 发现 2 倍字号下气泡被提醒条盖住 → 记进 BCD。AUDIT-F 和 F-fix1 交付，主控复跑通过，OCR 两路在审；W1 开始 VOICE（/tmp/pa-v）。A 补跑 E2E 中；W2 在测性能。
