@@ -1,8 +1,13 @@
 package dev.pocketagent.secrets
 
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import java.security.InvalidKeyException
+import java.security.UnrecoverableKeyException
 import java.util.Base64
+import javax.crypto.AEADBadTagException
+import javax.crypto.IllegalBlockSizeException
 
-/** Thrown when a secret cannot be stored (keystore unavailable). Never carries the secret itself. */
+/** Thrown when a secret cannot be stored (keystore unavailable, prefs write refused). Never carries the secret itself. */
 class SecretStoreException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /**
@@ -12,9 +17,11 @@ class SecretStoreException(message: String, cause: Throwable? = null) : Exceptio
  * Plaintext never touches disk, never appears in an exception message or `toString`, and is not
  * logged anywhere in this class.
  *
- * A value that cannot be decrypted (keystore cleared, device restored, corrupt entry) is treated as
- * absent: it is deleted and [get] returns null instead of throwing, so a lost key means "ask the
- * user again", never a crash loop.
+ * [put] reports success only after the ciphertext is durably stored ([KeyValueStore.put] returns
+ * true); [get] deletes a stored value only when it is *provably* unreadable (bad tag, malformed
+ * entry, invalidated/unrecoverable key) and only if the entry is still the one it just read, so a
+ * concurrent save can never be deleted by a stale read. A keystore that merely hiccups keeps its
+ * ciphertext and reports null.
  */
 class SecretStore(
     private val store: KeyValueStore,
@@ -33,20 +40,24 @@ class SecretStore(
             // Deliberately no value, length or prefix of the secret in the message.
             throw SecretStoreException("could not encrypt secret '$id'", e)
         }
-        store.put(key(id), encode(blob))
+        val stored = synchronized(LOCK) { store.put(key(id), encode(blob)) }
+        if (!stored) {
+            // Never leave a half-written entry behind, and tell the caller the truth.
+            remove(id)
+            throw SecretStoreException("could not store secret '$id'")
+        }
     }
 
     fun get(id: String): String? {
-        val raw = store.get(key(id)) ?: return null
+        val raw = synchronized(LOCK) { store.get(key(id)) } ?: return null
         val blob = decode(raw) ?: run {
-            store.remove(key(id))
+            dropIfUnchanged(id, raw)
             return null
         }
         val plain = try {
             crypto.decrypt(blob.iv, blob.ciphertext)
         } catch (e: Exception) {
-            // Bad ciphertext or a rotated keystore key: drop it so the next write starts clean.
-            store.remove(key(id))
+            if (unreadable(e)) dropIfUnchanged(id, raw)
             return null
         }
         return String(plain, Charsets.UTF_8)
@@ -56,7 +67,37 @@ class SecretStore(
     fun has(id: String): Boolean = get(id) != null
 
     fun remove(id: String) {
-        store.remove(key(id))
+        synchronized(LOCK) { store.remove(key(id)) }
+    }
+
+    /**
+     * Only a value this read can prove unreadable is deleted, and only while it is still the stored
+     * value: another thread may have saved a fresh key between the read and this delete.
+     */
+    private fun dropIfUnchanged(id: String, raw: String) {
+        synchronized(LOCK) {
+            if (store.get(key(id)) == raw) store.remove(key(id))
+        }
+    }
+
+    /** Failures that mean "these bytes can never be read again", not "the keystore hiccuped". */
+    private fun unreadable(error: Throwable): Boolean {
+        var cause: Throwable? = error
+        var depth = 0
+        while (cause != null && depth++ < 8) {
+            when (cause) {
+                // Wrong key, tampered/truncated ciphertext, or a key the platform killed: unreadable.
+                is AEADBadTagException,
+                is KeyPermanentlyInvalidatedException,
+                is InvalidKeyException,          // KPI's superclass; also the JVM-test stand-in
+                is UnrecoverableKeyException,
+                is IllegalBlockSizeException -> return true
+                // Anything else (provider hiccup, engine busy) keeps the ciphertext for a retry.
+                else -> Unit
+            }
+            cause = cause.cause
+        }
+        return false
     }
 
     private fun key(id: String) = PREFIX + id
@@ -84,6 +125,9 @@ class SecretStore(
         const val ASR = "asr"
 
         const val PREFS = "pocket_agent_secrets"
+
+        /** One lock for every store instance on the same prefs file: read-check-delete is atomic. */
+        private val LOCK = Any()
 
         private const val PREFIX = "secret."
         private const val VERSION = "v1"

@@ -31,9 +31,7 @@ class AndroidKeystoreCrypto internal constructor(
 
     constructor() : this(AndroidKeystoreSession())
 
-    private val lock = Any()
-
-    override fun encrypt(plain: ByteArray): CipherBlob = synchronized(lock) {
+    override fun encrypt(plain: ByteArray): CipherBlob = synchronized(LOCK) {
         val cipher = try {
             session.cipher(Cipher.ENCRYPT_MODE, null)
         } catch (e: GeneralSecurityException) {
@@ -45,7 +43,7 @@ class AndroidKeystoreCrypto internal constructor(
         CipherBlob(cipher.iv, cipher.doFinal(plain))
     }
 
-    override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray = synchronized(lock) {
+    override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray = synchronized(LOCK) {
         require(iv.size == IV_BYTES) { "unexpected IV length" }
         // A dead key throws here on purpose: SecretStore deletes the unreadable ciphertext.
         val cipher = session.cipher(Cipher.DECRYPT_MODE, iv)
@@ -53,6 +51,12 @@ class AndroidKeystoreCrypto internal constructor(
     }
 
     private companion object {
+        /**
+         * One lock for every instance: the app builds the crypto per call site, and two instances
+         * must never generate (or delete) the same alias concurrently.
+         */
+        val LOCK = Any()
+
         const val TAG_BITS = 128
         const val IV_BYTES = 12
     }

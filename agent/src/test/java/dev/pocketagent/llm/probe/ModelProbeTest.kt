@@ -248,6 +248,23 @@ class ModelProbeTest {
     }
 
     @Test
+    fun aKeyOkHttpRefusesIsUnexpectedAndNeverAppears() = runBlocking {
+        // OkHttp throws IllegalArgumentException for a header value with a newline, and its message
+        // contains the whole value; the probe must turn that into a value, not an exception.
+        val badKey = "sk-test-very-secret\nMORE"
+        val result = probe().testConnection("custom", base(), "m", badKey)
+        assertEquals(TestResult.Unexpected(0), result)
+        assertEquals(0, server.requestCount)
+
+        val listed = probe().listModels("custom", base(), badKey)
+        assertTrue(listed.isFailure)
+        val error = listed.exceptionOrNull()!!
+        assertFalse(error.message.orEmpty().contains("sk-test"))
+        assertFalse(error.message.orEmpty().contains("very-secret"))
+        assertTrue(error is dev.pocketagent.llm.LlmError.Malformed)
+    }
+
+    @Test
     fun aBadBaseUrlIsNotFoundWithoutARequest() = runBlocking {
         assertEquals(TestResult.NotFound, probe().testConnection("deepseek", "ftp://nope", "m", key))
         assertEquals(0, server.requestCount)

@@ -7,11 +7,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.security.GeneralSecurityException
 
 class SecretStoreTest {
 
     private val prefs = MemoryKeyValueStore()
-    private val store = SecretStore(prefs, AesGcmCrypto())
+    private val crypto = AesGcmCrypto()
+    private val store = SecretStore(prefs, crypto)
 
     @Test
     fun roundTripsASecret() {
@@ -136,6 +138,46 @@ class SecretStoreTest {
         }
         assertFalse(error.message.orEmpty().contains(secret))
     }
+
+    @Test
+    fun aTransientProviderFailureKeepsTheCiphertext() {
+        store.put(SecretStore.LLM, "sk-test-keep-me")
+        val broken = SecretStore(prefs, BrokenProviderCrypto())
+        assertNull(broken.get(SecretStore.LLM))
+        assertEquals("a provider hiccup is not proof the bytes are unreadable", 1, prefs.values.size)
+        // And the real crypto still reads it afterwards.
+        assertEquals("sk-test-keep-me", store.get(SecretStore.LLM))
+    }
+
+    @Test
+    fun aRefusedWriteIsReportedAndLeavesNothingBehind() {
+        prefs.refuseWrites = true
+        val error = assertThrows(SecretStoreException::class.java) {
+            store.put(SecretStore.LLM, "sk-test-not-stored")
+        }
+        assertFalse(error.message.orEmpty().contains("sk-test"))
+        assertTrue(prefs.values.isEmpty())
+    }
+
+    @Test
+    fun aStaleReadNeverDeletesAKeySavedInTheMeantime() {
+        store.put(SecretStore.LLM, "sk-test-old")
+        // While the old value is being decrypted, another thread saves a new key (the real race).
+        val replacing = object : SecretCrypto {
+            private val real = crypto
+            override fun encrypt(plain: ByteArray): CipherBlob = real.encrypt(plain)
+            override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray {
+                val fresh = real.encrypt("sk-test-new".toByteArray())
+                prefs.put("secret." + SecretStore.LLM, "v1." + b64(fresh.iv) + "." + b64(fresh.ciphertext))
+                throw java.security.InvalidKeyException("old key invalidated")
+            }
+        }
+        assertNull(SecretStore(prefs, replacing).get(SecretStore.LLM))
+        assertEquals("the newer key must survive the stale delete", 1, prefs.values.size)
+        assertEquals("sk-test-new", store.get(SecretStore.LLM))
+    }
+
+    private fun b64(bytes: ByteArray): String = java.util.Base64.getEncoder().encodeToString(bytes)
 
     @Test
     fun hasReflectsDecryptability() {

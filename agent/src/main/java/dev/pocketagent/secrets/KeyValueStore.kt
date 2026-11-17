@@ -8,24 +8,28 @@ import android.content.SharedPreferences
  */
 interface KeyValueStore {
     fun get(key: String): String?
-    fun put(key: String, value: String)
-    fun remove(key: String)
-    fun clear()
+
+    /** True only when the value is durably stored; a secret must not be reported saved otherwise. */
+    fun put(key: String, value: String): Boolean
+
+    fun remove(key: String): Boolean
+
+    fun clear(): Boolean
 }
 
-/** Android implementation. `apply()` is memory-first, so a write is visible to the next read at once. */
+/**
+ * Android implementation. Writes use `commit()`: for a secret, "the phone has it" has to be true
+ * before the caller deletes the only other copy (the legacy plaintext), and `apply()` cannot say.
+ */
 class PrefsKeyValueStore(private val prefs: SharedPreferences) : KeyValueStore {
     override fun get(key: String): String? = prefs.getString(key, null)
 
-    override fun put(key: String, value: String) {
-        prefs.edit().putString(key, value).apply()
-    }
+    override fun put(key: String, value: String): Boolean =
+        prefs.edit().putString(key, value).commit()
 
-    override fun remove(key: String) {
-        prefs.edit().remove(key).apply()
-    }
+    override fun remove(key: String): Boolean =
+        prefs.edit().remove(key).commit()
 
-    override fun clear() {
-        prefs.edit().clear().apply()
-    }
+    override fun clear(): Boolean =
+        prefs.edit().clear().commit()
 }

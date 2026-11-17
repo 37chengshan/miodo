@@ -13,10 +13,14 @@ import org.junit.Test
 class LegacyModelMigrationTest {
 
     private val legacy = MemoryKeyValueStore()
+    private val pocketLlm = MemoryKeyValueStore()
     private val configPrefs = MemoryKeyValueStore()
     private val secretPrefs = MemoryKeyValueStore()
     private val config = ModelConfigStore(configPrefs)
     private val secrets = SecretStore(secretPrefs, AesGcmCrypto())
+
+    private fun migrate(secrets: SecretStore = this.secrets, legacyStores: List<MemoryKeyValueStore> = listOf(legacy, pocketLlm)) =
+        LegacyModelMigration.migrate(legacyStores, config, secrets)
 
     @Test
     fun movesThePlaintextKeyAndClearsTheOldFile() {
@@ -24,7 +28,7 @@ class LegacyModelMigrationTest {
         legacy.put(LegacyModelMigration.KEY_MODEL, "claude-sonnet-4-5")
         legacy.put(LegacyModelMigration.KEY_API_KEY, "sk-test-legacy")
 
-        assertTrue(LegacyModelMigration.migrate(legacy, config, secrets))
+        assertTrue(migrate())
 
         assertEquals("sk-test-legacy", secrets.get(SecretStore.LLM))
         assertTrue("the plaintext copy must be gone", legacy.values.isEmpty())
@@ -41,7 +45,7 @@ class LegacyModelMigrationTest {
         legacy.put(LegacyModelMigration.KEY_BASE_URL, "https://api.openai.com/v1")
         legacy.put(LegacyModelMigration.KEY_MODEL, "gpt-4o-mini")
 
-        assertFalse(LegacyModelMigration.migrate(legacy, config, secrets))
+        assertFalse(migrate())
 
         val settings = config.read()
         assertEquals("openai", settings.provider)
@@ -56,8 +60,8 @@ class LegacyModelMigrationTest {
         legacy.put(LegacyModelMigration.KEY_MODEL, "deepseek-chat")
         legacy.put(LegacyModelMigration.KEY_API_KEY, "sk-test-once")
 
-        assertTrue(LegacyModelMigration.migrate(legacy, config, secrets))
-        assertFalse(LegacyModelMigration.migrate(legacy, config, secrets))
+        assertTrue(migrate())
+        assertFalse(migrate())
         assertEquals("sk-test-once", secrets.get(SecretStore.LLM))
         assertTrue(legacy.values.isEmpty())
     }
@@ -69,15 +73,53 @@ class LegacyModelMigrationTest {
         legacy.put(LegacyModelMigration.KEY_MODEL, "deepseek-chat")
         legacy.put(LegacyModelMigration.KEY_API_KEY, "sk-test-retry-me")
 
-        assertFalse(LegacyModelMigration.migrate(legacy, config, brokenSecrets))
+        assertFalse(migrate(brokenSecrets))
 
-        assertEquals(
-            "sk-test-retry-me",
-            legacy.get(LegacyModelMigration.KEY_API_KEY),
-        )
+        assertEquals("sk-test-retry-me", legacy.get(LegacyModelMigration.KEY_API_KEY))
         assertNull(brokenSecrets.get(SecretStore.LLM))
         // The non-secret config still moved, so the next start only has the key left to do.
         assertEquals("deepseek", config.read().provider)
+    }
+
+    @Test
+    fun keepsThePlaintextWhenTheStoreRefusesTheWrite() {
+        secretPrefs.refuseWrites = true
+        legacy.put(LegacyModelMigration.KEY_BASE_URL, "https://api.deepseek.com")
+        legacy.put(LegacyModelMigration.KEY_MODEL, "deepseek-chat")
+        legacy.put(LegacyModelMigration.KEY_API_KEY, "sk-test-disk-full")
+
+        assertFalse(migrate())
+
+        assertEquals("sk-test-disk-full", legacy.get(LegacyModelMigration.KEY_API_KEY))
+    }
+
+    @Test
+    fun theSecondLegacyFileIsUsedWhenTheFirstIsEmpty() {
+        pocketLlm.put(LegacyModelMigration.KEY_BASE_URL, "https://api.openai.com")
+        pocketLlm.put(LegacyModelMigration.KEY_MODEL, "gpt-4o-mini")
+        pocketLlm.put(LegacyModelMigration.KEY_API_KEY, "sk-test-pocket")
+
+        assertTrue(migrate())
+
+        assertEquals("sk-test-pocket", secrets.get(SecretStore.LLM))
+        assertEquals("openai", config.read().provider)
+        assertTrue(pocketLlm.values.isEmpty())
+    }
+
+    @Test
+    fun theFirstLegacyFileWinsForTheAddress() {
+        legacy.put(LegacyModelMigration.KEY_BASE_URL, "https://api.deepseek.com")
+        legacy.put(LegacyModelMigration.KEY_MODEL, "deepseek-chat")
+        pocketLlm.put(LegacyModelMigration.KEY_BASE_URL, "https://api.openai.com")
+        pocketLlm.put(LegacyModelMigration.KEY_MODEL, "gpt-4o-mini")
+        pocketLlm.put(LegacyModelMigration.KEY_API_KEY, "sk-test-any")
+
+        assertTrue(migrate())
+
+        assertEquals("deepseek", config.read().provider)
+        assertEquals("sk-test-any", secrets.get(SecretStore.LLM))
+        assertTrue(legacy.values.isEmpty())
+        assertTrue(pocketLlm.values.isEmpty())
     }
 
     @Test
@@ -86,7 +128,7 @@ class LegacyModelMigrationTest {
         legacy.put(LegacyModelMigration.KEY_BASE_URL, "https://api.deepseek.com")
         legacy.put(LegacyModelMigration.KEY_MODEL, "deepseek-chat")
 
-        LegacyModelMigration.migrate(legacy, config, secrets)
+        migrate()
 
         assertEquals("gemini", config.read().provider)
         assertEquals("gemini-2.5-flash", config.read().model)
@@ -97,7 +139,7 @@ class LegacyModelMigrationTest {
         secrets.put(SecretStore.LLM, "sk-test-new")
         legacy.put(LegacyModelMigration.KEY_API_KEY, "sk-test-old")
 
-        assertTrue(LegacyModelMigration.migrate(legacy, config, secrets))
+        assertTrue(migrate())
 
         assertEquals("sk-test-new", secrets.get(SecretStore.LLM))
         assertTrue(legacy.values.isEmpty())
@@ -105,8 +147,65 @@ class LegacyModelMigrationTest {
 
     @Test
     fun emptyLegacyStoreDoesNothing() {
-        assertFalse(LegacyModelMigration.migrate(legacy, config, secrets))
+        assertFalse(migrate())
         assertFalse(config.hasSaved())
         assertTrue(secretPrefs.values.isEmpty())
+    }
+
+    @Test
+    fun anInvalidLegacyAddressIsNotMigrated() {
+        legacy.put(LegacyModelMigration.KEY_BASE_URL, "ftp://api.deepseek.com")
+        legacy.put(LegacyModelMigration.KEY_API_KEY, "sk-test-keep")
+
+        assertFalse(migrate())
+
+        assertFalse("nothing may be written from an unusable address", config.hasSaved())
+        assertEquals("sk-test-keep", legacy.get(LegacyModelMigration.KEY_API_KEY))
+        assertNull(secrets.get(SecretStore.LLM))
+    }
+
+    /**
+     * The OCR sequence: the new settings page saves address B with key B, and an old build left a
+     * plaintext key A next to address A. Key A must not be attached to address B (it would be sent
+     * there); it stays plaintext until the user resolves it, and address B stays untouched.
+     */
+    @Test
+    fun aKeyFromAnotherAddressIsNotAttachedToTheNewOne() {
+        config.save("openai", "https://api.openai.com", "gpt-4o-mini")
+        secrets.put(SecretStore.LLM, "sk-test-new-host-key")
+        legacy.put(LegacyModelMigration.KEY_BASE_URL, "https://api.deepseek.com")
+        legacy.put(LegacyModelMigration.KEY_MODEL, "deepseek-chat")
+        legacy.put(LegacyModelMigration.KEY_API_KEY, "sk-test-old-host-key")
+
+        assertFalse(migrate())
+
+        assertEquals("https://api.openai.com/v1", config.read().baseUrl)
+        assertEquals("sk-test-new-host-key", secrets.get(SecretStore.LLM))
+        assertEquals("the conflicting plaintext must stay for the user", "sk-test-old-host-key", legacy.get(LegacyModelMigration.KEY_API_KEY))
+    }
+
+    @Test
+    fun aKeyForTheSameAddressJoinsTheSavedConfig() {
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        legacy.put(LegacyModelMigration.KEY_BASE_URL, "https://api.deepseek.com/v1")
+        legacy.put(LegacyModelMigration.KEY_MODEL, "deepseek-chat")
+        legacy.put(LegacyModelMigration.KEY_API_KEY, "sk-test-same-host")
+
+        assertTrue(migrate())
+
+        assertEquals("sk-test-same-host", secrets.get(SecretStore.LLM))
+        assertTrue(legacy.values.isEmpty())
+        assertEquals("deepseek-chat", config.read().model)
+    }
+
+    @Test
+    fun aPlaintextKeyWithNoAddressIsLeftAlone() {
+        config.save("openai", "https://api.openai.com", "gpt-4o-mini")
+        legacy.put(LegacyModelMigration.KEY_API_KEY, "sk-test-no-address")
+
+        assertFalse(migrate())
+
+        assertEquals("sk-test-no-address", legacy.get(LegacyModelMigration.KEY_API_KEY))
+        assertEquals("https://api.openai.com/v1", config.read().baseUrl)
     }
 }

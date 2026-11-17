@@ -1,10 +1,20 @@
 package dev.pocketagent.model
 
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
 /**
  * The wire family a provider speaks. [OpenAi] is anything speaking OpenAI Chat Completions
  * (DeepSeek, OpenAI, OpenRouter, SiliconFlow, local servers); the other two are their own shapes.
  */
 enum class ApiFlavor { OpenAi, Anthropic, Gemini }
+
+/**
+ * A typed base URL that cannot be used. The message names the problem only — never a URL's
+ * credentials, and never a key.
+ */
+class ProviderUrlException(message: String) : IllegalArgumentException(message)
 
 /** One selectable provider: its flavor, a sane base URL and model, and how to label it. */
 data class ProviderSpec(
@@ -127,16 +137,15 @@ object Providers {
     fun normalize(provider: String?, rawUrl: String?): String = normalize(spec(provider), rawUrl)
 
     /**
-     * Whether a typed base URL can be probed at all. Blank is usable (the provider default applies);
-     * a non-http scheme or an address with no host is not.
+     * Whether a typed base URL can be used at all. Blank is usable (the provider default applies);
+     * a non-http scheme, a missing host or unparsable text is not.
      */
     fun isUsable(rawUrl: String?): Boolean {
         val cleaned = rawUrl.orEmpty().filterNot { it.isWhitespace() }
         if (cleaned.isEmpty()) return true
-        val withScheme = if (cleaned.contains("://")) cleaned else "https://$cleaned"
-        val scheme = withScheme.substringBefore("://").lowercase()
-        if (scheme != "http" && scheme != "https") return false
-        return hostOf(withScheme) != null
+        val withScheme = if (cleaned.contains("://")) cleaned else "${schemePrefix(cleaned)}://$cleaned"
+        val parsed = withScheme.toHttpUrlOrNull() ?: return false
+        return (parsed.scheme == "http" || parsed.scheme == "https") && parsed.host.isNotEmpty()
     }
 
     /**
@@ -186,26 +195,34 @@ object Providers {
 
     private class Parts(val origin: String, val path: String)
 
+    /**
+     * Parses with OkHttp's own URL parser, so the authority can never be influenced by path text:
+     * `https://proxy.example/team@other.example/` keeps `proxy.example` (a hand-rolled
+     * `substringAfterLast('@')` on the whole string would switch the host and send the key there).
+     * Only credentials *in the authority* are dropped.
+     */
     private fun split(spec: ProviderSpec, rawUrl: String?): Parts {
         val cleaned = rawUrl.orEmpty().filterNot { it.isWhitespace() }
         if (cleaned.isEmpty()) return originOf(spec.defaultBaseUrl)
-        val withScheme = if (cleaned.contains("://")) cleaned else "${schemeFor(cleaned)}://$cleaned"
-        val scheme = withScheme.substringBefore("://").lowercase()
-        if (scheme != "http" && scheme != "https") return originOf(spec.defaultBaseUrl)
-        var rest = withScheme.substringAfter("://")
-        rest = rest.substringBefore('?').substringBefore('#')
-        // Credentials in a pasted URL are dropped: the key belongs in the secret store.
-        rest = rest.substringAfterLast('@')
-        val authority = rest.substringBefore('/').lowercase()
-        val path = rest.substringAfter('/', "")
-        if (authority.isEmpty()) return originOf(spec.defaultBaseUrl)
-        return Parts("$scheme://$authority", "/" + path)
+        val withScheme = if (cleaned.contains("://")) cleaned else "${schemePrefix(cleaned)}://$cleaned"
+        val parsed = withScheme.toHttpUrlOrNull() ?: throw ProviderUrlException("地址格式不对")
+        if (parsed.scheme != "http" && parsed.scheme != "https") {
+            throw ProviderUrlException("只支持 http 或 https 地址")
+        }
+        if (parsed.host.isEmpty()) throw ProviderUrlException("地址缺少主机名")
+        val withoutCredentials = parsed.newBuilder().username("").password("").build()
+        return Parts(origin(withoutCredentials), withoutCredentials.encodedPath)
     }
 
     private fun originOf(url: String): Parts {
-        val scheme = url.substringBefore("://")
-        val rest = url.substringAfter("://")
-        return Parts("$scheme://${rest.substringBefore('/')}", "/" + rest.substringAfter('/', ""))
+        val parsed = url.toHttpUrl()
+        return Parts(origin(parsed), parsed.encodedPath)
+    }
+
+    /** `http://host:8080/` -> `http://host:8080`, IPv6 brackets and default ports handled by HttpUrl. */
+    private fun origin(url: HttpUrl): String {
+        val base = url.newBuilder().encodedPath("/").query(null).fragment(null).build().toString()
+        return base.trimEnd('/')
     }
 
     /** `/a//b//` -> `/a/b`; an empty path stays "". */
@@ -221,29 +238,47 @@ object Providers {
         ApiFlavor.Gemini -> GEMINI_TAILS
     }
 
-    private fun schemeFor(cleaned: String): String {
-        val authority = cleaned.substringBefore('/')
+    /** A typed address without a scheme: LAN/loopback gets http, every DNS name gets https. */
+    private fun schemePrefix(cleaned: String): String {
+        val authority = cleaned.substringBefore('/').substringAfterLast('@')
         val host = if (authority.startsWith("[")) authority.substringBefore(']').trimStart('[')
         else authority.substringBefore(':')
         return if (isPrivateHost(host.lowercase())) "http" else "https"
     }
 
+    /**
+     * Only literal addresses that cannot be public: loopback identifiers and private IPv4 literals
+     * (10/8, 172.16/12, 192.168/16, 127/8, 169.254/16, 100.64/10, 0/8). A DNS name that merely
+     * *starts* like one (`10.example.com`) stays on https.
+     */
     private fun isPrivateHost(host: String): Boolean {
-        if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0") return true
-        if (host.startsWith("192.168.") || host.startsWith("10.")) return true
-        val second = host.removePrefix("172.").substringBefore('.').toIntOrNull() ?: return false
-        return host.startsWith("172.") && second in 16..31
+        if (host == "localhost" || host == "::1" || host == "[::1]") return true
+        val octets = ipv4(host) ?: return false
+        val a = octets.first
+        val b = octets.second
+        return a == 10 || (a == 192 && b == 168) || (a == 172 && b in 16..31) ||
+            a == 127 || (a == 169 && b == 254) || (a == 100 && b in 64..127) || a == 0
+    }
+
+    /** [host] as four 0..255 decimal octets, or null (a DNS name is not an IP literal). */
+    private fun ipv4(host: String): Pair<Int, Int>? {
+        val parts = host.split('.')
+        if (parts.size != 4) return null
+        val values = IntArray(4)
+        for (index in 0 until 4) {
+            val part = parts[index]
+            if (part.isEmpty() || part.length > 3 || !part.all { it.isDigit() }) return null
+            values[index] = part.toInt()
+            if (values[index] !in 0..255) return null
+        }
+        return values[0] to values[1]
     }
 
     private fun hostOf(rawUrl: String?): String? {
         val cleaned = rawUrl.orEmpty().filterNot { it.isWhitespace() }
         if (cleaned.isEmpty()) return null
         val withScheme = if (cleaned.contains("://")) cleaned else "https://$cleaned"
-        val rest = withScheme.substringAfter("://").substringBefore('/')
-        val authority = rest.substringAfterLast('@').substringBefore('?').substringBefore('#')
-        val host = if (authority.startsWith("[")) authority.substringBefore(']').trimStart('[')
-        else authority.substringBefore(':')
-        return host.lowercase().ifEmpty { null }
+        return withScheme.toHttpUrlOrNull()?.host?.lowercase()?.ifEmpty { null }
     }
 
     private val MULTI_SLASH = Regex("/{2,}")

@@ -189,3 +189,67 @@ probe.testConnection(provider, rawUrl, model, key)      // TestResult
 | `./gradlew -p m0/llm/jvm/okhttp test --offline` | 仍 **60/0**（OpenAI 路径零改动，任务 up-to-date） |
 
 裁决落实：①OpenAI 传输层重复保留为技术债（§9.1 不变，本次未动）；②TLS 分类单测保留（§9.2 不变）；③probe 已修（§10.2）。仍保留的限制：§9.3（keystore 实现本身仍需真机验证——本次只把「失效后重建」的逻辑变成本可测的 seam，`AndroidKeystoreSession` 里的真 `KeyStore/KeyGenerator` 调用仍只做编译验证）、§9.4、§9.5、§9.7、§9.8。
+
+---
+
+## 11. F-fix2（OCR 密钥/迁移/设置页 11 条）
+
+验收（复跑）：`:agent:testDebugUnitTest :appui:testDebugUnitTest :m0c-core:test :appui:assembleDebug` → **BUILD SUCCESSFUL**；`:agent` **156** 全绿（原 129 + 27），`:appui` **4** 全绿（新增 `BackupRulesTest`）；oracle 未改（OpenAI 路径零改动）。
+
+### 11.1 地址解析（第 1–3 条，最高优先）
+
+| 改动 | 位置 |
+|---|---|
+| 用 OkHttp 的 `HttpUrl` 解析，只去掉 **authority 里的** userinfo；路径里的 `@` 不再影响 host | `agent/src/main/java/dev/pocketagent/model/Providers.kt:204-221`（`split`），`:223-227`（`origin` 用 `HttpUrl` 重建，IPv6/默认端口交给 OkHttp） |
+| 非 http(s) scheme、缺 host、端口非法 → `ProviderUrlException`（消息只描述问题，不含 URL 里的凭据）；**只有空输入**才回落到 provider 默认地址 | `:204-221`，异常类型 `Providers.kt:13-18` |
+| `isUsable` 同样走 `HttpUrl`，非法地址 probe 直接 `NotFound`，不再悄悄测默认服务商 | `:143-152` |
+| 私网判定只认完整 IPv4 字面量（四段 0–255）与 `localhost`/`::1`；DNS 名一律 https | `:242-275`（`schemePrefix`/`isPrivateHost`/`ipv4`） |
+| 已保存配置非法时 `read()` 回落到「归一化后的默认地址」，不抛给规划器；`save()` 先归一化再写，非法地址**一个字节都不写** | `agent/src/main/java/dev/pocketagent/model/ModelConfigStore.kt:31-49`、`:51-66` |
+
+测试（`ProvidersTest` 19 个，新增 5）：`anAtSignInThePathCannotChangeTheHost`（`https://proxy.example/team@other.example/` 的 host 必须仍是 proxy.example，且 preview 同主机）、`aNonHttpSchemeIsRejectedInsteadOfFallingBackToTheDefault`（ftp/file/`https://`/`:abc`/`:99999` 全部抛，空串仍走默认）、`aDnsNameThatLooksLikeAPrivateAddressKeepsHttps`（10.example.com、192.168.1.5.example.com、172.16.example.com、1.2.3.4、256.1.1.1 都是 https；10.1.2.3/172.16.5.4/172.31.255.254 才是 http）、`usableMirrorsTheParser`、`dropsCredentialsFromTheAuthority`。`ModelConfigStoreTest` 新增 `aCorruptStoredAddressFallsBackInsteadOfBreakingThePlanner`、`anInvalidAddressIsRejectedAndNothingIsWritten`。
+
+### 11.2 写入可靠性与迁移（第 4–7 条）
+
+| 改动 | 位置 |
+|---|---|
+| `KeyValueStore.put/remove/clear` 返回 Boolean；`PrefsKeyValueStore` 用 `commit()` 并返回结果 | `agent/src/main/java/dev/pocketagent/secrets/KeyValueStore.kt:11-35` |
+| `SecretStore.put` 只在确认写入成功后返回；失败先清掉半成品再抛 `SecretStoreException`（消息不含值） | `…/secrets/SecretStore.kt:31-49` |
+| 迁移同时读 `llm` 和 `pocket_agent_llm`（前者优先），成功后两个文件都清；**只有确认写成功**才清明文（加密失败/写入被拒都保留） | `…/model/LegacyModelMigration.kt:27`、`:41-100`、`:107-117` |
+| 配对规则：新设置页已保存配置时，旧 key 只在**地址一致**时挂上；冲突时旧明文保留、配置不动；无地址的裸 key 也不挂 | `…/model/LegacyModelMigration.kt:55-80` |
+| 配置文件保存失败返回 null（三个 key 有一个没写成功就算失败） | `…/model/ModelConfigStore.kt:51-66` |
+| 备份规则排除 5 个 store 的 `.xml` 和 `.xml.bak`（含 `pocket_agent_llm`），cloud-backup 与 device-transfer 两节 + `backup_rules.xml` + `allowBackup=false` | `appui/src/main/res/xml/backup_rules.xml`、`…/xml/data_extraction_rules.xml`、`appui/src/main/AndroidManifest.xml:11-13` |
+
+测试：`SecretStoreTest` 新增 `aRefusedWriteIsReportedAndLeavesNothingBehind`；`LegacyModelMigrationTest` 重写为 14 个，新增 `keepsThePlaintextWhenTheStoreRefusesTheWrite`、`theSecondLegacyFileIsUsedWhenTheFirstIsEmpty`、`theFirstLegacyFileWinsForTheAddress`、`anInvalidLegacyAddressIsNotMigrated`、**`aKeyFromAnotherAddressIsNotAttachedToTheNewOne`（OCR 给的序列：新页存 B 地址+新 key，旧文件 A 地址+旧 key → 旧 key 留在明文、B 地址不动）**、`aKeyForTheSameAddressJoinsTheSavedConfig`、`aPlaintextKeyWithNoAddressIsLeftAlone`；`ModelConfigStoreTest` 新增 `aRefusedWriteReturnsNull`；`appui/BackupRulesTest`（4 个：manifest 三个属性、每个 store 的 `.xml`/`.xml.bak`、cloud-backup 与 device-transfer 两节都排除、规则里没有值）。
+
+### 11.3 并发与误删（第 8–9 条）
+
+| 改动 | 位置 |
+|---|---|
+| `AndroidKeystoreCrypto` 的锁提升到伴生对象，所有实例共用（避免两个实例同时生成/删除同一 alias） | `agent/src/main/java/dev/pocketagent/secrets/AndroidKeystoreCrypto.kt:34`、`:46`、`:58` |
+| `SecretStore.get` 只在**确定读不出来**时删：`AEADBadTagException`/`KeyPermanentlyInvalidatedException`/`InvalidKeyException`/`UnrecoverableKeyException`/`IllegalBlockSizeException`（截断的 GCM 记录）或格式错误；其它异常（provider 临时出错）保留密文返回 null | `…/secrets/SecretStore.kt:51-67`、`:84-101` |
+| 删除走共享锁 + 比较：只有存储里仍是刚才读到的 `raw` 才删，避免删掉刚保存的新 key | `…/secrets/SecretStore.kt:77-82`、`:130` |
+
+测试：`SecretStoreTest` 新增 `aTransientProviderFailureKeepsTheCiphertext`（provider 故障后密文仍在，原 crypto 还能读回）、`aStaleReadNeverDeletesAKeySavedInTheMeantime`（解密过程中另一个线程写入新 key，旧值不得删除新值，新 key 仍可读）。
+
+### 11.4 设置页保存（第 10–11 条）
+
+| 改动 | 位置 |
+|---|---|
+| 保存顺序固定为「先 key，后地址」；任一失败回滚 key，界面拿到可显示的错误，不崩 | `agent/src/main/java/dev/pocketagent/model/ModelSaver.kt:23-64`（`Rejected` 文案固定，不含 key） |
+| 地址非法/密钥格式非法时**什么也不写**（地址与 key 成对生效） | `ModelSaver.kt:28-38` |
+| key 只能是可打印 ASCII（0x21–0x7E），保存前校验并给不带密钥的错误 | `agent/src/main/java/dev/pocketagent/model/ApiKey.kt:11-24` |
+| probe 里构造请求的异常转成 `Unexpected`，`listModels` 转成固定 `Malformed`（OkHttp 的 `IllegalArgumentException` 消息里带着整个 header 值 = key） | `agent/src/main/java/dev/pocketagent/llm/probe/ModelProbe.kt:80-86`、`:117-123`、`:143-146` |
+| appui 的 `ModelPrefs.save` 委托 `ModelSaver`，返回 `ModelSaveResult`（旧 UI 忽略返回值即可编译） | `appui/src/main/java/dev/pocketagent/appui/ui/Settings.kt:57,67-72` |
+
+测试：`ModelSaverTest`（7 个）：`theKeyIsStoredBeforeTheAddress`（写入顺序 `secret.llm` → provider → base_url → model）、`anInvalidKeyIsRejectedBeforeAnythingIsWritten`、`anInvalidAddressIsRejectedBeforeTheKeyIsWritten`、`aRefusedKeyWriteLeavesTheAddressAlone`、`aRefusedConfigWriteRestoresThePreviousKey`、`aBlankKeyKeepsTheStoredOne`、`aSavedPairReadsBackTogether`；`ApiKeyTest`（2 个，含「错误信息里不能出现 key 的任何片段」）；`ModelProbeTest.aKeyOkHttpRefusesIsUnexpectedAndNeverAppears`（带换行的 key → `Unexpected(0)`、0 个请求、`listModels` 的失败信息不含 key）。
+
+### 11.5 变异测试（4 个，全部变红后已还原）
+
+| # | 变异 | 结果 |
+|---|---|---|
+| 1 | `Providers.split` 回到「对整串 `substringAfterLast('@')`」→ 改动 host | `--tests '*ProvidersTest*'` **4 failed**，含 `anAtSignInThePathCannotChangeTheHost` |
+| 2 | `SecretStore.put` 忽略写入结果 | `SecretStoreTest` **1 failed**：`aRefusedWriteIsReportedAndLeavesNothingBehind` |
+| 3 | `SecretStore.get` 任何异常都删密文 | `SecretStoreTest` **1 failed**：`aTransientProviderFailureKeepsTheCiphertext` |
+| 4 | `ModelSaver` 先存地址后存 key | `ModelSaverTest` **1 failed**：`theKeyIsStoredBeforeTheAddress` |
+
+`grep -rn MUTATION` 已确认为空；还原后 156 + 4 全绿。

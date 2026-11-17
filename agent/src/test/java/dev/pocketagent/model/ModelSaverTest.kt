@@ -1,0 +1,102 @@
+package dev.pocketagent.model
+
+import dev.pocketagent.secrets.AesGcmCrypto
+import dev.pocketagent.secrets.MemoryKeyValueStore
+import dev.pocketagent.secrets.SecretStore
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The address/key pair, in the order it reaches disk, including what a failure leaves behind. */
+class ModelSaverTest {
+
+    private class RecordingStore : MemoryKeyValueStore() {
+        val writes = ArrayList<String>()
+        override fun put(key: String, value: String): Boolean {
+            if (!super.put(key, value)) return false
+            writes.add(key)
+            return true
+        }
+    }
+
+    // One store for both, so the order of every write is observable (the app uses two prefs files).
+    private val configPrefs = RecordingStore()
+    private val secretPrefs = configPrefs
+    private val config = ModelConfigStore(configPrefs)
+    private val secrets = SecretStore(secretPrefs, AesGcmCrypto())
+    private val saver = ModelSaver(config, secrets)
+
+    @Test
+    fun theKeyIsStoredBeforeTheAddress() {
+        assertEquals(ModelSaveResult.Saved, saver.save("deepseek", "https://api.deepseek.com", "deepseek-chat", "sk-test-order"))
+        assertEquals(
+            listOf("secret." + SecretStore.LLM, ModelConfigStore.KEY_PROVIDER, ModelConfigStore.KEY_BASE_URL, ModelConfigStore.KEY_MODEL),
+            configPrefs.writes,
+        )
+        assertEquals("sk-test-order", secrets.get(SecretStore.LLM))
+        assertEquals("https://api.deepseek.com/v1", config.read().baseUrl)
+    }
+
+    @Test
+    fun anInvalidKeyIsRejectedBeforeAnythingIsWritten() {
+        val result = saver.save("deepseek", "https://api.deepseek.com", "deepseek-chat", "sk-test-bad\nkey")
+        assertTrue(result is ModelSaveResult.Rejected)
+        val message = (result as ModelSaveResult.Rejected).message
+        assertFalse(message.contains("sk-test"))
+        assertTrue(configPrefs.writes.isEmpty())
+        assertTrue(secretPrefs.values.isEmpty())
+        assertFalse(config.hasSaved())
+    }
+
+    @Test
+    fun anInvalidAddressIsRejectedBeforeTheKeyIsWritten() {
+        val result = saver.save("deepseek", "ftp://api.deepseek.com", "deepseek-chat", "sk-test-unused")
+        assertTrue(result is ModelSaveResult.Rejected)
+        assertTrue(configPrefs.writes.isEmpty())
+        assertTrue(secretPrefs.values.isEmpty())
+        assertFalse(config.hasSaved())
+    }
+
+    @Test
+    fun aRefusedKeyWriteLeavesTheAddressAlone() {
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        val before = configPrefs.values.toMap()
+        secretPrefs.refuseWrites = true
+        val result = saver.save("openai", "https://api.openai.com", "gpt-4o-mini", "sk-test-new")
+        assertTrue(result is ModelSaveResult.Rejected)
+        assertEquals("the address must not move without its key", before, configPrefs.values)
+        assertNull(secrets.get(SecretStore.LLM))
+    }
+
+    @Test
+    fun aRefusedConfigWriteRestoresThePreviousKey() {
+        secrets.put(SecretStore.LLM, "sk-test-previous")
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        configPrefs.refuseWrites = true
+
+        val result = saver.save("openai", "https://api.openai.com", "gpt-4o-mini", "sk-test-new")
+
+        assertTrue(result is ModelSaveResult.Rejected)
+        assertEquals("the previous pair must survive", "sk-test-previous", secrets.get(SecretStore.LLM))
+        assertEquals("https://api.deepseek.com/v1", config.read().baseUrl)
+    }
+
+    @Test
+    fun aBlankKeyKeepsTheStoredOne() {
+        secrets.put(SecretStore.LLM, "sk-test-keep")
+        assertEquals(ModelSaveResult.Saved, saver.save("deepseek", "https://api.deepseek.com", "deepseek-chat", "  "))
+        assertEquals("sk-test-keep", secrets.get(SecretStore.LLM))
+        assertEquals("deepseek-chat", config.read().model)
+    }
+
+    @Test
+    fun aSavedPairReadsBackTogether() {
+        saver.save("anthropic", "https://api.anthropic.com/v1/messages", "claude-sonnet-4-5", "sk-test-pair")
+        val settings = config.read()
+        assertEquals("anthropic", settings.provider)
+        assertEquals("https://api.anthropic.com", settings.baseUrl)
+        assertEquals("sk-test-pair", secrets.get(SecretStore.LLM))
+    }
+}

@@ -1,6 +1,8 @@
 package dev.pocketagent.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -115,9 +117,69 @@ class ProvidersTest {
     }
 
     @Test
-    fun dropsCredentialsAndNonHttpSchemes() {
-        assertEquals("https://api.deepseek.com/v1", Providers.normalize("deepseek", "ftp://api.deepseek.com/v1"))
+    fun dropsCredentialsFromTheAuthority() {
         assertEquals("https://host.example/v1", Providers.normalize("custom", "https://user:pass@host.example/v1"))
+    }
+
+    @Test
+    fun anAtSignInThePathCannotChangeTheHost() {
+        // The regression: a hand-rolled substringAfterLast('@') moved the host to other.example and
+        // would have sent the key there.
+        assertEquals(
+            "https://proxy.example/team@other.example/v1",
+            Providers.normalize("custom", "https://proxy.example/team@other.example/"),
+        )
+        assertEquals(
+            "https://proxy.example/a@b/c@d/v1",
+            Providers.normalize("custom", "https://proxy.example/a@b/c@d/v1"),
+        )
+        assertEquals(
+            "https://proxy.example/team@other.example/v1/chat/completions",
+            Providers.preview("custom", "https://proxy.example/team@other.example", "m"),
+        )
+        assertEquals("custom", Providers.detect("https://proxy.example/team@other.example/").id)
+    }
+
+    @Test
+    fun aNonHttpSchemeIsRejectedInsteadOfFallingBackToTheDefault() {
+        val error = assertThrows(ProviderUrlException::class.java) {
+            Providers.normalize("deepseek", "ftp://api.deepseek.com/v1")
+        }
+        assertTrue(error.message!!.isNotBlank())
+        assertFalse("the message must not echo credentials", error.message!!.contains("@"))
+        assertThrows(ProviderUrlException::class.java) { Providers.normalize("deepseek", "file:///etc/passwd") }
+        assertThrows(ProviderUrlException::class.java) { Providers.normalize("deepseek", "https://") }
+        assertThrows(ProviderUrlException::class.java) { Providers.normalize("deepseek", "https://") }
+        // OkHttp validates the port for us: a non-numeric port is not an address.
+        assertThrows(ProviderUrlException::class.java) { Providers.normalize("deepseek", "https://api.example.com:abc/v1") }
+        assertThrows(ProviderUrlException::class.java) { Providers.normalize("deepseek", "https://api.example.com:99999/v1") }
+        // Only an empty address means "use the provider default".
+        assertEquals("https://api.deepseek.com/v1", Providers.normalize("deepseek", "   "))
+    }
+
+    @Test
+    fun aDnsNameThatLooksLikeAPrivateAddressKeepsHttps() {
+        assertEquals("https://10.example.com/v1", Providers.normalize("custom", "10.example.com"))
+        assertEquals("https://192.168.1.5.example.com/v1", Providers.normalize("custom", "192.168.1.5.example.com"))
+        assertEquals("https://172.16.example.com/v1", Providers.normalize("custom", "172.16.example.com"))
+        assertEquals("https://1.2.3.4/v1", Providers.normalize("custom", "1.2.3.4"))
+        // Real literals in private ranges still get http.
+        assertEquals("http://10.1.2.3/v1", Providers.normalize("custom", "10.1.2.3"))
+        assertEquals("http://172.16.5.4/v1", Providers.normalize("custom", "172.16.5.4"))
+        assertEquals("http://172.31.255.254/v1", Providers.normalize("custom", "172.31.255.254"))
+        assertEquals("https://172.32.5.4/v1", Providers.normalize("custom", "172.32.5.4"))
+        assertEquals("https://256.1.1.1/v1", Providers.normalize("custom", "256.1.1.1"))
+    }
+
+    @Test
+    fun usableMirrorsTheParser() {
+        assertTrue(Providers.isUsable(""))
+        assertTrue(Providers.isUsable("api.deepseek.com"))
+        assertTrue(Providers.isUsable("http://127.0.0.1:8080/v1"))
+        assertFalse(Providers.isUsable("ftp://nope"))
+        assertFalse(Providers.isUsable("https://"))
+        assertFalse(Providers.isUsable("https://"))
+        assertFalse(Providers.isUsable("https://api.example.com:abc/v1"))
     }
 
     @Test

@@ -7,21 +7,31 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** In-memory [KeyValueStore] so store tests never touch Android SharedPreferences. */
-class MemoryKeyValueStore(initial: Map<String, String> = emptyMap()) : KeyValueStore {
+open class MemoryKeyValueStore(initial: Map<String, String> = emptyMap()) : KeyValueStore {
     val values: MutableMap<String, String> = LinkedHashMap(initial)
+
+    /** Simulates a refused commit (disk full, prefs read-only). */
+    @Volatile
+    var refuseWrites = false
 
     override fun get(key: String): String? = values[key]
 
-    override fun put(key: String, value: String) {
+    override fun put(key: String, value: String): Boolean {
+        if (refuseWrites) return false
         values[key] = value
+        return true
     }
 
-    override fun remove(key: String) {
+    override fun remove(key: String): Boolean {
+        if (refuseWrites) return false
         values.remove(key)
+        return true
     }
 
-    override fun clear() {
+    override fun clear(): Boolean {
+        if (refuseWrites) return false
         values.clear()
+        return true
     }
 }
 
@@ -48,12 +58,24 @@ class AesGcmCrypto(private val key: SecretKey = generate()) : SecretCrypto {
     }
 }
 
-/** Encrypts fine, decrypts nothing: what a cleared/rotated AndroidKeyStore looks like. */
+/**
+ * Encrypts fine, decrypts nothing: what a cleared/rotated AndroidKeyStore looks like. The platform
+ * throws `KeyPermanentlyInvalidatedException`, a subclass of `InvalidKeyException`, which is what a
+ * JVM test can construct.
+ */
 class RotatedCrypto(private val real: SecretCrypto = AesGcmCrypto()) : SecretCrypto {
     override fun encrypt(plain: ByteArray): CipherBlob = real.encrypt(plain)
 
     override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray =
-        throw GeneralSecurityException("key was invalidated")
+        throw java.security.InvalidKeyException("key was invalidated")
+}
+
+/** A provider that hiccups: not proof that the ciphertext is unreadable, so it must be kept. */
+class BrokenProviderCrypto : SecretCrypto {
+    override fun encrypt(plain: ByteArray): CipherBlob = throw GeneralSecurityException("provider busy")
+
+    override fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray =
+        throw GeneralSecurityException("provider busy")
 }
 
 /** Encryption itself fails (keystore unavailable): nothing may be written. */

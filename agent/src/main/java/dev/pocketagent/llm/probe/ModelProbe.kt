@@ -73,9 +73,16 @@ class ModelProbe(private val http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
             ApiFlavor.Gemini -> "v1beta/models"
         }
         val url = "${if (base.endsWith('/')) base else "$base/"}$path".toHttpUrl()
-        val builder = Request.Builder().url(url).get()
-        ProviderClients.requestSpec(spec, key).applyHeaders(builder)
-        val reply = roundTrip(builder.build())
+        val request = try {
+            val builder = Request.Builder().url(url).get()
+            ProviderClients.requestSpec(spec, key).applyHeaders(builder)
+            builder.build()
+        } catch (e: IllegalArgumentException) {
+            // A header value OkHttp refuses (a key with a newline or non-ASCII bytes) throws with the
+            // value inside the message; convert it here so the key can never surface.
+            throw LlmError.Malformed("the request headers are not valid")
+        }
+        val reply = roundTrip(request)
         if (reply.status !in 200..299) throw LlmError.Http(reply.status, reply.body.take(2000), 1)
         Result.success(parseModelIds(spec, reply.body))
     } catch (e: CancellationException) {
@@ -105,8 +112,14 @@ class ModelProbe(private val http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
             "${if (normalizedBase.endsWith('/')) normalizedBase else "$normalizedBase/"}" +
                 protocol.endpointPath(normalizedModel)
         }.getOrNull()?.let { runCatching { it.toHttpUrl() }.getOrNull() } ?: return TestResult.NotFound
+        val first = try {
+            request(url, protocol, probe)
+        } catch (e: IllegalArgumentException) {
+            // Same reason as listModels: never let a refused header carry the key outwards.
+            return TestResult.Unexpected(0)
+        }
         return try {
-            var reply = roundTrip(request(url, protocol, probe))
+            var reply = roundTrip(first)
             if (spec.flavor == ApiFlavor.OpenAi && needsCompletionTokenRetry(reply)) {
                 // Reasoning models (o-series, gpt-5) reject `max_tokens` with a 400 that names
                 // `max_completion_tokens`. That 400 is about our own parameter, not the URL or the
@@ -127,6 +140,9 @@ class ModelProbe(private val http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
                 isTlsFailure(e) -> TestResult.Tls
                 else -> TestResult.Network
             }
+        } catch (e: IllegalArgumentException) {
+            // The retry rebuilds the request; a refused header must not escape with the key in it.
+            TestResult.Unexpected(0)
         }
     }
 

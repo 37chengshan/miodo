@@ -54,6 +54,7 @@ class ModelPrefs(context: Context) {
     private val app = context.applicationContext
     private val config = dev.pocketagent.model.ModelStorage.config(app)
     private val secrets = dev.pocketagent.model.ModelStorage.secrets(app)
+    private val saver = dev.pocketagent.model.ModelSaver(config, secrets)
     private val probe = dev.pocketagent.llm.probe.ModelProbe()
 
     val settings: dev.pocketagent.model.ModelSettings get() = config.read()
@@ -63,15 +64,16 @@ class ModelPrefs(context: Context) {
     val hasKey: Boolean get() = secrets.has(dev.pocketagent.secrets.SecretStore.LLM)
 
     /** Saves what the form shows; a blank [key] keeps the stored one. A known URL host picks its provider. */
-    fun save(baseUrl: String, model: String, key: String?) =
+    fun save(baseUrl: String, model: String, key: String?): dev.pocketagent.model.ModelSaveResult =
         save(dev.pocketagent.model.Providers.providerFor(baseUrl, provider), baseUrl, model, key)
 
-    fun save(provider: String?, baseUrl: String?, model: String?, key: String?) {
-        config.save(provider ?: this.provider, baseUrl, model)
-        if (!key.isNullOrBlank()) secrets.put(dev.pocketagent.secrets.SecretStore.LLM, key.trim())
-    }
+    /** Key and address land as one pair (see [dev.pocketagent.model.ModelSaver]); failures are shown, not thrown. */
+    fun save(provider: String?, baseUrl: String?, model: String?, key: String?): dev.pocketagent.model.ModelSaveResult =
+        saver.save(provider ?: this.provider, baseUrl, model, key)
 
-    fun forgetKey() = secrets.remove(dev.pocketagent.secrets.SecretStore.LLM)
+    fun forgetKey() {
+        secrets.remove(dev.pocketagent.secrets.SecretStore.LLM)
+    }
 
     /** The URL a request will hit for these values, for the settings page to show. */
     fun preview(provider: String = this.provider, baseUrl: String = this.baseUrl, model: String = this.model) =

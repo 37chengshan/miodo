@@ -30,29 +30,41 @@ class ModelConfigStore(private val store: KeyValueStore) {
 
     fun read(): ModelSettings {
         val spec = Providers.spec(store.get(KEY_PROVIDER))
-        val baseUrl = store.get(KEY_BASE_URL)?.takeIf { it.isNotBlank() } ?: spec.defaultBaseUrl
+        val stored = store.get(KEY_BASE_URL)?.takeIf { it.isNotBlank() } ?: spec.defaultBaseUrl
+        // A hand-edited or half-written URL must not break the planner: fall back to the default.
+        val baseUrl = try {
+            Providers.normalize(spec, stored)
+        } catch (e: ProviderUrlException) {
+            Providers.normalize(spec, spec.defaultBaseUrl)
+        }
         val model = store.get(KEY_MODEL)?.takeIf { it.isNotBlank() } ?: spec.defaultModel
-        return ModelSettings(spec.id, Providers.normalize(spec, baseUrl), Providers.normalizeModel(spec, model))
+        return ModelSettings(spec.id, baseUrl, Providers.normalizeModel(spec, model))
     }
 
-    /** Stores what the user entered, normalized; blanks fall back to the provider's defaults. */
-    fun save(provider: String?, baseUrl: String?, model: String?): ModelSettings {
+    /**
+     * Stores what the user entered, normalized; blanks fall back to the provider's defaults.
+     *
+     * @throws ProviderUrlException when the address is not a usable http(s) URL — nothing is written
+     * in that case, so the previously saved address stays in force.
+     * @return the stored settings, or null when a prefs write was refused.
+     */
+    fun save(provider: String?, baseUrl: String?, model: String?): ModelSettings? {
         val spec = Providers.spec(provider)
         val settings = ModelSettings(
             provider = spec.id,
             baseUrl = Providers.normalize(spec, baseUrl?.takeIf { it.isNotBlank() } ?: spec.defaultBaseUrl),
             model = Providers.normalizeModel(spec, model?.takeIf { it.isNotBlank() } ?: spec.defaultModel),
         )
-        store.put(KEY_PROVIDER, settings.provider)
-        store.put(KEY_BASE_URL, settings.baseUrl)
-        store.put(KEY_MODEL, settings.model)
-        return settings
+        val providerWritten = store.put(KEY_PROVIDER, settings.provider)
+        val baseWritten = store.put(KEY_BASE_URL, settings.baseUrl)
+        val modelWritten = store.put(KEY_MODEL, settings.model)
+        return if (providerWritten && baseWritten && modelWritten) settings else null
     }
 
     /** True when anything was ever saved (the legacy migration must not overwrite a newer choice). */
     fun hasSaved(): Boolean = store.get(KEY_PROVIDER) != null || store.get(KEY_BASE_URL) != null || store.get(KEY_MODEL) != null
 
-    fun forget() = store.clear()
+    fun forget(): Boolean = store.clear()
 
     companion object {
         const val PREFS = "pocket_agent_model"

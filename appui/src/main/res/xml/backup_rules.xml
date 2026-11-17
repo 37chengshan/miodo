@@ -1,8 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Pre-Android-12 backup rules: the API key (encrypted per device) and the model config never
-     leave this phone. allowBackup is false too; this is the belt to that suspender. -->
+     leave this phone. allowBackup is false too; this is the belt to that suspender.
+     `.xml.bak` files are the editor/commit leftovers Android keeps next to a prefs file, so they
+     must be named explicitly as well. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="pocket_agent_secrets.xml" />
+    <exclude domain="sharedpref" path="pocket_agent_secrets.xml.bak" />
     <exclude domain="sharedpref" path="pocket_agent_model.xml" />
+    <exclude domain="sharedpref" path="pocket_agent_model.xml.bak" />
+    <exclude domain="sharedpref" path="pocket_agent_voice.xml" />
+    <exclude domain="sharedpref" path="pocket_agent_voice.xml.bak" />
     <exclude domain="sharedpref" path="llm.xml" />
+    <exclude domain="sharedpref" path="llm.xml.bak" />
+    <exclude domain="sharedpref" path="pocket_agent_llm.xml" />
+    <exclude domain="sharedpref" path="pocket_agent_llm.xml.bak" />
 </full-backup-content>
