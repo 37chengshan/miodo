@@ -35,7 +35,9 @@ import dev.pocketagent.model.ProviderSpec
 import dev.pocketagent.model.Providers
 import dev.pocketagent.model.SaveProblem
 import dev.pocketagent.secrets.SecretStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -186,15 +188,21 @@ internal fun ModelPage(onBack: () -> Unit) {
                     }
                 },
                 onSave = {
-                    when (val r = llm.save(provider, url, model, key.ifBlank { null })) {
-                        ModelSaveResult.Saved -> {
-                            if (key.isNotBlank()) hasKey = true
-                            key = ""; saved = true; problem = null; savedBase = llm.baseUrl
+                    // Storage commits to disk (and may touch the keystore): off the main thread.
+                    scope.launch {
+                        val typed = key
+                        val r = withContext(Dispatchers.IO) { llm.save(provider, url, model, typed.ifBlank { null }) }
+                        when (r) {
+                            ModelSaveResult.Saved -> {
+                                if (typed.isNotBlank()) hasKey = true
+                                key = ""; saved = true; problem = null
+                                savedBase = withContext(Dispatchers.IO) { llm.baseUrl }
+                            }
+                            is ModelSaveResult.Rejected -> problem = r.reason
                         }
-                        is ModelSaveResult.Rejected -> problem = r.reason
                     }
                 },
-                onForget = { llm.forgetKey(); hasKey = false; changed() },
+                onForget = { scope.launch { withContext(Dispatchers.IO) { llm.forgetKey() }; hasKey = false; changed() } },
             )
         }
     }
@@ -284,7 +292,7 @@ private fun TestRow(testing: Boolean, outcome: ProbeOutcome?, onTest: () -> Unit
 private fun outcomeLine(o: ProbeOutcome): Pair<String, Color> {
     val t = tint
     return when (o) {
-        ProbeOutcome.NeedKey -> stringResource(R.string.model_test_need_key) to t.amber
+        ProbeOutcome.NeedKey -> stringResource(R.string.mdl_need_key) to t.amber
         ProbeOutcome.BadAddress -> stringResource(R.string.mdl_bad_address) to t.red
         is ProbeOutcome.KeyProblem -> keyProblemText(o.problem) to t.red
         is ProbeOutcome.Done -> when (val r = o.result) {

@@ -10,7 +10,7 @@ STATES=${*:-home chat drawer settings welcome}
 A="adb -s $S shell"
 extras() { case $1 in
   home) echo "--ez skipWelcome true";; chat) echo "--ez skipWelcome true --es step 4";;
-  drawer) echo "--ez skipWelcome true --es page drawer";; settings) echo "--ez skipWelcome true --es page settings";;
+  drawer) echo "--ez skipWelcome true --es page drawer";; settings) echo "--ez skipWelcome true --es page settings";; model) echo "--ez skipWelcome true --es page model";;
   welcome) echo "";; *) echo "--ez skipWelcome true $1";; esac; }
 n=0
 for theme in light dark; do
@@ -26,6 +26,8 @@ for theme in light dark; do
         $A am start -S -n $ACT --ez fake true $(extras $st) >/dev/null
         sleep 4
         adb -s $S exec-out screencap -p > "$f"
+        # A blank (half-launched) frame is a small PNG: wait and retake, at most 3 times.
+        k=0; while [ $(wc -c < "$f") -lt 40000 ] && [ $k -lt 3 ]; do k=$((k+1)); sleep 4; adb -s $S exec-out screencap -p > "$f"; done
       done
     done
   done

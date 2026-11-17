@@ -34,5 +34,6 @@
     <string name="mdl_models_empty">服务商没有返回模型，可以直接手填</string>
     <string name="mdl_models_filter">筛选</string>
     <string name="mdl_models_more">还有 %1$d 个，输入筛选</string>
+    <string name="mdl_need_key">先填密钥</string>
     <string name="mdl_retry">重试</string>
 </resources>

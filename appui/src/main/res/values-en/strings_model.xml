@@ -33,5 +33,6 @@
     <string name="mdl_models_empty">The provider listed no models; type one instead</string>
     <string name="mdl_models_filter">Filter</string>
     <string name="mdl_models_more">%1$d more; type to filter</string>
+    <string name="mdl_need_key">Enter a key first</string>
     <string name="mdl_retry">Try again</string>
 </resources>
