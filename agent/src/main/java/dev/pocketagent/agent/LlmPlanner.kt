@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import dev.pocketagent.llm.ChatRequest
 import dev.pocketagent.llm.Message
+import dev.pocketagent.llm.StopReason
 import dev.pocketagent.llm.Part
 import dev.pocketagent.llm.okhttp.OkHttpChatClient
 import org.json.JSONObject
@@ -44,18 +45,30 @@ class LlmPlanner(context: Context, private val config: LlmConfig? = LlmConfig.fr
             timeoutMs = 20_000,
         )
         val turn = client.start(request).await()
+        if (turn.stop != StopReason.EndTurn) throw PlannerUnavailable("planner did not finish normally")
         val text = turn.text ?: throw PlannerUnavailable("empty planner response")
         val json = JSONObject(text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
-        val steps = json.optJSONArray("steps")?.let { arr ->
-            (0 until arr.length()).map { arr.getString(it) }
-        } ?: emptyList()
+        fun required(name: String): String {
+            val value = json.opt(name)
+            if (value !is String || value.isBlank()) throw PlannerUnavailable("planner missing $name")
+            return value
+        }
+        val body = required("body")
+        val to = required("to")
+        val stepsArr = json.optJSONArray("steps") ?: throw PlannerUnavailable("planner missing steps")
+        if (stepsArr.length() == 0) throw PlannerUnavailable("planner has no steps")
+        val steps = (0 until stepsArr.length()).map {
+            val v = stepsArr.opt(it)
+            if (v !is String || v.isBlank()) throw PlannerUnavailable("planner bad step")
+            v
+        }
         return AgentPlan(
-            title = json.optString("title", "发送消息"),
-            app = json.optString("app", context.defaultApp),
-            pkg = json.optString("pkg", context.defaultPkg),
-            to = json.optString("to", context.defaultTo),
-            body = json.optString("body", userText),
-            steps = if (steps.isEmpty()) listOf("定位目标", "填写正文", "等待审批", "发送") else steps,
+            title = required("title"),
+            app = required("app"),
+            pkg = required("pkg"),
+            to = to,
+            body = body,
+            steps = steps,
         )
     }
 }

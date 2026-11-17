@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.io.File
 import dev.pocketagent.agent.EngineSession
 import dev.pocketagent.agent.FixedPlanner
 import dev.pocketagent.agent.Row
@@ -19,12 +20,14 @@ class ProbeActivity : Activity() {
         override fun run() {
             val s = session.state.value
             val task = s.rows.lastOrNull { it is Row.Task } as? Row.Task
-            status.text = buildString {
+            val text = buildString {
                 append("STATE=").append(task?.state ?: "none").append('\n')
                 append("WAITING=").append(s.waiting?.javaClass?.simpleName ?: "none").append('\n')
                 append("ROWS=").append(s.rows.size).append('\n')
                 task?.steps?.forEach { append(it.state).append(' ').append(it.text).append('\n') }
             }
+            status.text = text
+            runCatching { File(filesDir, "probe.txt").writeText(text) }
             handler.postDelayed(this, 200)
         }
     }
@@ -35,7 +38,8 @@ class ProbeActivity : Activity() {
         status = TextView(this).apply { textSize = 14f }
         setContentView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(status) })
         handler.post(tick)
-        handler.postDelayed({ session.send("给测试收件人发消息") }, 800)
+        val userText = intent.getStringExtra("text") ?: "给测试收件人发消息"
+        handler.postDelayed({ session.send(userText) }, 800)
     }
 
     override fun onDestroy() {

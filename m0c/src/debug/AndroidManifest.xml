@@ -6,7 +6,8 @@
         <!-- Debug-only E2E command surface; release builds have no receiver. -->
         <receiver
             android:name=".CommandReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:permission="dev.pocketagent.m0c.permission.AGENT">
             <intent-filter>
                 <action android:name="dev.pocketagent.m0c.CMD" />
             </intent-filter>

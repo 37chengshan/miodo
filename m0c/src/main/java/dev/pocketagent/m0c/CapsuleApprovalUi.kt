@@ -53,22 +53,6 @@ class CapsuleApprovalUi(private val service: M0cService) : ApprovalUi {
                 service.recorder.record("capsule-tap", mapOf("action" to "stop", "scenario" to service.currentScenarioName))
                 actions.stop()
             }
-            service.agentEvent(
-                "agent-approval",
-                mapOf(
-                    "app" to approval.action.target.pkg,
-                    "to" to approval.effectDigest.recipient,
-                    "body" to approval.effectDigest.body,
-                ),
-            )
-            service.agentEvent(
-                "agent-approval",
-                mapOf(
-                    "app" to approval.action.target.pkg,
-                    "to" to approval.effectDigest.recipient,
-                    "body" to approval.effectDigest.body,
-                ),
-            )
             row.visibility = View.VISIBLE
             row.post {
                 val allow = center(row.findViewById(1))

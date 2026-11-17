@@ -45,6 +45,14 @@ class AndroidAuthenticator(
         ApprovalSession.register(approval.approvalId) { result ->
             request.complete(result)
         }
+        service.agentEvent(
+            "agent-approval",
+            mapOf(
+                "app" to approval.action.target.pkg,
+                "to" to approval.effectDigest.recipient,
+                "body" to approval.effectDigest.body,
+            ),
+        )
         service.onMain { ui.showApproval(approval, this) }
         val result = request.await()
         service.noteAuthReturned()

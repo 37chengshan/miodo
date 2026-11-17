@@ -138,6 +138,10 @@ class ScriptedPlan(
             recordEnd(sendResult)
         } catch (t: Throwable) {
             Log.e(M0cService.TAG, "plan-failed scenario=$scenario", t)
+            service.agentEvent(
+                "agent-flow",
+                mapOf("state" to "NEEDS_OWNER", "status" to "UNKNOWN", "reason" to "plan_exception"),
+            )
             service.recorder.record(
                 "plan-error",
                 mapOf("scenario" to scenario, "message" to t.toString()),

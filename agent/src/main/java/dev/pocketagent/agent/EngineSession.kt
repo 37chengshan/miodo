@@ -34,6 +34,9 @@ class EngineSession(
     private var plannerJob: Job? = null
     private var seq = 0L
     private var plan: AgentPlan? = null
+    private var activeRunId: String? = null
+    private var accepted = false
+    private var receiptJob: Job? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -45,7 +48,13 @@ class EngineSession(
     }
 
     init {
-        context.registerReceiver(receiver, IntentFilter(ACTION_AGENT_EVENT), Context.RECEIVER_EXPORTED)
+        context.registerReceiver(
+            receiver,
+            IntentFilter(ACTION_AGENT_EVENT),
+            "dev.pocketagent.agent.permission.AGENT_EVENT",
+            null,
+            Context.RECEIVER_EXPORTED,
+        )
     }
 
     private fun command(extras: Map<String, String?>) {
@@ -67,6 +76,10 @@ class EngineSession(
 
     override fun send(text: String) {
         if (text.isBlank()) return
+        if (busy) {
+            say("我还在处理上一条任务，先等它完成或点停止。")
+            return
+        }
         mutable.update {
             it.copy(rows = it.rows + Row.User(++seq, text), thinking = true, mood = Mood.Thinking, waiting = null)
         }
@@ -74,6 +87,13 @@ class EngineSession(
         plannerJob = scope.launch {
             val result = runCatching { withContext(Dispatchers.IO) { planner.plan(text, PlanContext()) } }
             result.onSuccess { p ->
+                if (p.pkg != "dev.pocketagent.m0target") {
+                    mutable.update {
+                        it.copy(thinking = false, mood = Mood.Tripped,
+                            rows = it.rows + Row.Assistant(++seq, "M1 只支持目标应用 M0 Inbox，计划目标是 ${p.pkg}。"))
+                    }
+                    return@onSuccess
+                }
                 plan = p
                 mutable.update { ui ->
                     ui.copy(
@@ -86,6 +106,7 @@ class EngineSession(
                 }
                 startEngine(text, p)
             }.onFailure { t ->
+                if (t is kotlinx.coroutines.CancellationException) throw t
                 mutable.update {
                     it.copy(
                         thinking = false, mood = Mood.Tripped,
@@ -97,19 +118,42 @@ class EngineSession(
     }
 
     private fun startEngine(userText: String, p: AgentPlan) {
+        val runId = "m1-${UUID.randomUUID().toString().take(8)}"
+        activeRunId = runId
+        accepted = false
+        receiptJob?.cancel()
         command(
             mapOf(
                 "cmd" to "start",
                 "scenario" to "M1-send",
-                "nonce" to UUID.randomUUID().toString().take(8),
+                "nonce" to runId,
+                "runId" to runId,
                 "body" to p.body,
             ),
         )
+        receiptJob = scope.launch {
+            kotlinx.coroutines.delay(6_000)
+            if (!accepted && activeRunId == runId) {
+                updateTask(TaskState.Failed, ended = true)
+                mutable.update {
+                    it.copy(mood = Mood.Tripped, thinking = false,
+                        rows = it.rows + Row.Assistant(++seq, "引擎没有响应；请确认无障碍服务和引擎已开启。"))
+                }
+            }
+        }
     }
 
     private fun onEngineEvent(event: String, payload: JSONObject) {
+        val runId = payload.optString("runId")
+        if (activeRunId != null && runId.isNotEmpty() && runId != activeRunId) return
         when (event) {
-            "scenario-start" -> Unit
+            "scenario-start" -> { accepted = true; receiptJob?.cancel() }
+            "rejected" -> {
+                accepted = true
+                updateTask(TaskState.Failed, ended = true)
+                mutable.update { it.copy(thinking = false, mood = Mood.Tripped,
+                    rows = it.rows + Row.Assistant(++seq, "引擎拒绝了这个任务：${payload.optString("reason")}")) }
+            }
             "agent-step" -> {
                 val name = payload.optString("step")
                 val state = payload.optString("state")
@@ -133,13 +177,17 @@ class EngineSession(
                 val engineState = payload.optString("state")
                 val waiting = state.value.waiting
                 mutable.update { it.copy(waiting = null) }
+                val status = payload.optString("status")
                 when (engineState) {
                     "COMPLETED" -> { updateTask(TaskState.Done, ended = true); mutable.update { it.copy(mood = Mood.Done) }; say("已经发给${plan?.to ?: "收件人"}了。") }
-                    "STOPPED" -> { updateTask(TaskState.Stopped, ended = true); mutable.update { it.copy(mood = Mood.Ready) } }
-                    "NEEDS_OWNER", "HANDOFF" -> { updateTask(TaskState.NeedsYou); mutable.update { it.copy(waiting = Waiting.Handoff, mood = Mood.Waiting) } }
-                    else -> { updateTask(TaskState.Failed, ended = true); mutable.update { it.copy(mood = Mood.Tripped) } }
+                    "STOPPED" -> { updateTask(TaskState.Stopped, ended = true); mutable.update { it.copy(mood = Mood.Ready) }
+                        say(if (status == "NOT_DISPATCHED") "已停止，这条消息没有发出去。" else "已停止；是否已经发出需要人工确认。") }
+                    "NEEDS_OWNER", "HANDOFF" -> { updateTask(TaskState.NeedsYou); mutable.update { it.copy(waiting = Waiting.Handoff, mood = Mood.Waiting) }
+                        say("需要人工确认这条消息是否已经发出。") }
+                    else -> { updateTask(TaskState.Failed, ended = true); mutable.update { it.copy(mood = Mood.Tripped) }
+                        say(if (status == "NOT_DISPATCHED") "任务失败，这条消息没有发出去。" else "任务状态未知，请人工确认这条消息是否已经发出。") }
                 }
-                if (waiting is Waiting.Approve && engineState != "COMPLETED") {
+                if (waiting is Waiting.Approve && engineState == "STOPPED" && status == "NOT_DISPATCHED") {
                     say("这条消息没有发出去。")
                 }
             }
@@ -155,13 +203,12 @@ class EngineSession(
         val p = plan ?: return
         mutable.update { ui ->
             val old = ui.rows.lastOrNull { it is Row.Task } as? Row.Task ?: return@update ui
-            val idx = old.steps.count { it.state == StepState.Done }
-            val steps = p.steps.mapIndexed { i, text ->
+            val idx = if (current >= 0) current else old.steps.count { it.state == StepState.Done }
+            val steps = p.steps.take(if (ended) p.steps.size else (idx + 1).coerceAtMost(p.steps.size)).mapIndexed { i, text ->
                 Step(text, when {
                     ended -> StepState.Done
                     waiting && i == idx -> StepState.Waiting
-                    i < maxOf(idx, current) -> StepState.Done
-                    i == maxOf(idx, current) -> StepState.Current
+                    i < idx -> StepState.Done
                     else -> StepState.Current
                 })
             }
@@ -182,6 +229,10 @@ class EngineSession(
     override fun stop() {
         plannerJob?.cancel()
         command(mapOf("cmd" to "stop"))
+        val t = state.value.rows.lastOrNull { it is Row.Task } as? Row.Task
+        if (t != null && t.state !in setOf(TaskState.Done, TaskState.Stopped, TaskState.Failed)) {
+            updateTask(TaskState.Stopped, ended = true)
+        }
         mutable.update { it.copy(thinking = false, waiting = null, mood = Mood.Ready) }
     }
 

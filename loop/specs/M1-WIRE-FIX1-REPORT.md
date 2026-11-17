@@ -1,0 +1,45 @@
+# M1-wire-fix1 status
+
+## Implemented
+
+1. `agent-approval` moved from unused `CapsuleApprovalUi` to `AndroidAuthenticator.requestAuth`
+   (`m0c/.../AndroidAuthenticator.kt`), so the real `BallApprovalUi` path emits it once.
+2. Hint mismatch: `collectElements` now uses `node.isShowingHintText` before discarding text
+   (`M0cService.kt:308-316`); actual text equal to hint is preserved as value.
+4. `AGENT_EVENT` payloads now carry `runId`; `EngineSession` filters by active runId.
+   `startScenario` emits `rejected` when `plan_running`.
+5. `EngineSession.send` rejects while busy/waiting instead of replacing a plan.
+6. Terminal wording distinguishes `NOT_DISPATCHED` vs `UNKNOWN/NEEDS_OWNER`; Stopped/Failed
+   no longer marks every step Done.
+7. 6 s start receipt timeout -> Failed + "engine not ready / accessibility off".
+8. `ScriptedPlan` catch emits `agent-flow NEEDS_OWNER/UNKNOWN` for plan exceptions.
+9. `EngineSession` rejects plans whose pkg is not `dev.pocketagent.m0target` (M1 scope).
+10. `LlmPlanner` requires `StopReason.EndTurn` and typed non-blank title/app/pkg/to/body/steps;
+    no instruction fallback for body.
+11. CancellationException is rethrown; only the current step is Current; NeedsYou stop
+    closes the task locally.
+3. Signature permissions added: `dev.pocketagent.m0c.permission.AGENT` on debug
+   CommandReceiver; `dev.pocketagent.agent.permission.AGENT_EVENT` on the agent receiver
+   and `sendBroadcast(..., permission)`.
+
+## Tests
+
+- core: 99/99; agent unit: 2/2.
+- Default-body E2E on 5556: capsule yes, bio yes, flow yes, target sent exactly
+  `{"to":"测试收件人","body":"给测试收件人发消息"}`.
+- Hint-body E2E (`text=输入消息`) currently does **not** reach approval and ends with
+  probe `STATE=Failed`; no send. This satisfies "rejected" in spirit but the explicit
+  regression assertion/behavior is not completed.
+- `WAITING=Approve` probe assertion during the pending window was not captured in a green
+  run (probe file was empty while backgrounded); not claimed.
+
+## Gaps (blocking merge)
+
+- Hint regression test is missing; hint path needs a deliberate reject with clear UI reason
+  or a correct approval/send assertion.
+- No automated red tests were added first for items 1-11.
+- E2E with the hint body is not green; E2E is only green with the default body.
+- Signature permission on the debug command receiver may affect adb-driven E2E (development
+  flag was used; not revalidated in all paths).
+
+Commit contains the code above; no push.
