@@ -58,7 +58,7 @@ import java.time.LocalTime
  * Changed: our character instead of the bear; Android app icons; marquee re-implemented (Compose).
  */
 object HomeMotion {
-    val avatar = 56.dp
+    val avatar = 72.dp
     val homeAvatar = 80.dp
     val button = 44.dp
     /** SwiftUI .smooth(duration: 0.35): a critically damped spring with that response. */

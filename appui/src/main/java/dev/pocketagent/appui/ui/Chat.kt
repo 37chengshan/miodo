@@ -85,7 +85,24 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
     var draft by remember { mutableStateOf(initialDraft) }
     val attachments = remember { mutableStateListOf<Attachment>() }
     val names = LocalNames.current
-    var namesOpen by remember { mutableStateOf(false) }
+    var renameAsk by remember { mutableIntStateOf(0) }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val renamePrefix = stringResource(R.string.rename_prefix)
+    LaunchedEffect(renameAsk) { if (renameAsk > 0) { draft = renamePrefix; kotlinx.coroutines.delay(60); runCatching { focus.requestFocus() } } }
+    val feel = rememberFeel()
+    val zh = lang.startsWith("zh")
+    val renamedLine = stringResource(R.string.rename_ok)
+    val renameEmpty = stringResource(R.string.rename_empty)
+    val userRenamedLine = stringResource(R.string.rename_user_ok)
+    // What you feel: an answer arriving, a task needing your yes (once), a task done.
+    LaunchedEffect(session.rows.size) { if (session.rows.lastOrNull() is Row.Assistant && session.rows.size > 1) feel.received() }
+    LaunchedEffect(session.waiting) { if (session.waiting is Waiting.Approve) feel.needsYou() }
+    LaunchedEffect(session.mood) { if (session.mood == Mood.Done) feel.done() }
+    // The cat's answer to a poke: a wave for a while, hearts for five quick pokes, sleepy eyes while held.
+    var pokeFace by remember { mutableStateOf<MascotState?>(null) }
+    var hearts by remember { mutableIntStateOf(0) }
+    var pokes by remember { mutableIntStateOf(0) }
+    LaunchedEffect(pokes) { if (pokes > 0) { kotlinx.coroutines.delay(2200); pokeFace = null } }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val store = remember { ShortcutStore(ctx.applicationContext) }
     var shortcutsVersion by remember { mutableIntStateOf(0) }
@@ -129,7 +146,7 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
             }
         }
 
-        TopBar(home, session.busy, backdrop, onNew = { session.reset(); draft = "" }, onNames = { namesOpen = true },
+        TopBar(home, session.busy, backdrop, onNew = { session.reset(); draft = "" }, onRename = { renameAsk++ },
             topPlace = { topPlace = it }, bottom = { barBottom = it })
 
         // The one picture of the agent: over the greeting at 80, in the bar at 56; one view all the way.
@@ -137,7 +154,12 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
             val side = lerp(HomeMotion.homeAvatar.value, HomeMotion.avatar.value, flight).dp
             val c = Offset(lerp(homePlace.x, topPlace.x, flight), lerp(homePlace.y, topPlace.y, flight))
             val half = with(density) { side.toPx() / 2f }
-            PocketPicture(mood.mascot(), side, Modifier.offset { IntOffset((c.x - half).roundToInt(), (c.y - half).roundToInt()) })
+            PocketPicture(pokeFace ?: mood.mascot(), side, Modifier.offset { IntOffset((c.x - half).roundToInt(), (c.y - half).roundToInt()) }
+                .pokeable(feel, reduce) { p ->
+                    pokes++
+                    when (p) { Poke.Tap -> if (!working) pokeFace = MascotState.Wave; Poke.Burst -> { hearts++; pokeFace = MascotState.Wave }; Poke.Hold -> { pokeFace = MascotState.Sleep; hearts++ } }
+                })
+            HeartBurst(hearts, side, Modifier.offset { val h = with(density) { (side * 2.4f).toPx() / 2f }; IntOffset((c.x - h).roundToInt(), (c.y - h).roundToInt()) })
         }
 
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().imePadding().onGloballyPositioned { composerH = it.size.height }) {
@@ -146,18 +168,27 @@ fun ChatPage(session: FakeSession, lang: String, onGalleryNext: (() -> Unit)?, i
             }
             Composer(draft, { draft = it }, busy = session.busy, backdrop = backdrop,
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
-                send = { if (!names.asked && draft.isNotBlank()) {
+                focus = focus, send = { feel.sent(); if (!names.asked && draft.isNotBlank()) {
                     val said = draft.trim(); draft = ""
                     val name = callName(said)
                     if (name != null) { names.save(names.agent, name); session.answer(said, okLine.format(name)) } else { names.skip(); session.send(said) }
-                } else if (draft.isNotBlank() || attachments.isNotEmpty()) { store.record(draft); shortcutsVersion++; session.send(draft.trim()); draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
+                } else if (attachments.isEmpty() && renameReply(draft, zh) != null) {
+                    val said = draft.trim(); draft = ""
+                    when (val r = renameReply(said, zh)!!) {
+                        is Rename.Agent -> { names.save(r.name, names.user); session.answer(said, renamedLine.format(r.name)) }
+                        is Rename.User -> { names.save(names.agent, r.name); session.answer(said, userRenamedLine.format(r.name)) }
+                        Rename.Empty -> session.answer(said, renameEmpty)
+                    }
+                } else if (attachments.isEmpty() && easterEgg(draft, zh) != null) {
+                    val said = draft.trim(); draft = ""
+                    session.answer(said, easterEgg(said, zh)!!); pokeFace = MascotState.Wave; pokes++
+                } else if (draft.isNotBlank() || attachments.isNotEmpty()) { store.record(draft); shortcutsVersion++; session.send(draft.trim(), attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }); draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
             if (onGalleryNext != null) {
                 BasicText(stringResource(R.string.gallery_next), Modifier.align(Alignment.CenterHorizontally).clickable { onGalleryNext() }.padding(8.dp),
                     style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
             }
         }
         editing?.let { s -> ShortcutEditor(s, (shortcuts(lang) + knownApps).distinctBy { it.pkg }, lang.startsWith("zh"), backdrop, onSave = { sentence, pkg -> store.edit(s.key, sentence, pkg); shortcutsVersion++ }, onClose = { editing = null }) }
-        if (namesOpen) NamesCard(first = false, backdrop = backdrop) { namesOpen = false }
     }
 }
 
@@ -176,7 +207,7 @@ private fun RoundGlassButton(glyph: Glyph, label: String, backdrop: Backdrop, di
 
 /** iOS ChatTopBar: two round glass buttons at the sides, the picture and the name in a glass capsule between them. */
 @Composable
-private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -> Unit, onNames: () -> Unit, topPlace: (Offset) -> Unit, bottom: (Float) -> Unit) {
+private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -> Unit, onRename: () -> Unit, topPlace: (Offset) -> Unit, bottom: (Float) -> Unit) {
     val t = tint
     val haptics = LocalHapticFeedback.current
     val landing by animateFloatAsState(if (home) 0f else 1f, HomeMotion.landing(home), label = "landing")
@@ -191,9 +222,11 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
         }
         Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(HomeMotion.avatar).onGloballyPositioned { topPlace(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)) })
+            var menu by remember { mutableStateOf(false) }
             Box(Modifier.heightIn(min = 24.dp).graphicsLayer { alpha = landing; scaleX = 0.9f + 0.1f * landing; scaleY = scaleX }) {
+                if (menu) NameMenu(onDismiss = { menu = false }, rename = { menu = false; onRename() })
                 if (landing > 0.01f) BasicText(agentName(),
-                    Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names), onClick = onNames).liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
+                    Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); menu = !menu }.liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     style = TextStyle(color = t.label, fontSize = IosType.caption, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
@@ -210,7 +243,7 @@ private fun Conversation(session: FakeSession, topPad: androidx.compose.ui.unit.
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(rows, key = { it.id }) { row ->
             when (row) {
-                is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) { Bubble(row.text, outgoing = true) }
+                is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) { if (row.pics.isNotEmpty()) Pictures(row.pics); if (row.text.isNotBlank()) Bubble(row.text, outgoing = true) } }
                 is Row.Assistant -> Bubble(row.text, outgoing = false)
                 is Row.Task -> TaskCard(row)
             }
@@ -263,4 +296,54 @@ internal fun callName(reply: String): String? {
     s = s.trimEnd('就', '吧', '好', '了').trim()
     val task = listOf("帮", "给", "打开", "去", "在", "用", "请", "please", "open", "send", "text", "book", "order", "in ").any { s.lowercase().startsWith(it) }
     return s.takeIf { it.isNotEmpty() && !task && it.length <= 12 && it.count { c -> c.isWhitespace() } <= 2 }
+}
+
+/** Photos sent with a message, over its bubble on the right: one large, or a row of squares. */
+@Composable
+private fun Pictures(pics: List<androidx.compose.ui.graphics.ImageBitmap>) {
+    val shape = RoundedCornerShape(16.dp)
+    if (pics.size == 1) {
+        val p = pics[0]
+        androidx.compose.foundation.Image(p, null, Modifier.widthIn(max = 220.dp).heightIn(max = 280.dp).aspectRatio(p.width.toFloat() / p.height.coerceAtLeast(1)).clip(shape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+    } else Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        pics.take(4).forEach { androidx.compose.foundation.Image(it, null, Modifier.size(if (pics.size == 2) 120.dp else 76.dp).clip(shape), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+    }
+}
+
+/** Tapping the name: Edit Name (asks in the message field), Change Look (later). */
+@Composable
+private fun NameMenu(onDismiss: () -> Unit, rename: () -> Unit) {
+    val t = tint
+    val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+    androidx.compose.ui.window.Popup(popupPositionProvider = object : androidx.compose.ui.window.PopupPositionProvider {
+        override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize, layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize) =
+            IntOffset(anchorBounds.center.x - popupContentSize.width / 2, anchorBounds.bottom + gap)
+    }, onDismissRequest = onDismiss, properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
+        val k = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { k.animateTo(1f, spring(.72f, 520f)) }
+        Column(Modifier.width(200.dp)
+            .graphicsLayer { transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f); scaleX = .6f + .4f * k.value; scaleY = .4f + .6f * k.value; alpha = (k.value * 1.6f).coerceAtMost(1f) }
+            .shadow(18.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
+            .clip(RoundedCornerShape(20.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 5.dp)) {
+            BasicText(stringResource(R.string.name_edit), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = rename).padding(horizontal = 18.dp, vertical = 11.dp),
+                style = TextStyle(color = t.label, fontSize = IosType.body))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                BasicText(stringResource(R.string.name_look), Modifier.weight(1f), style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.body))
+                BasicText(stringResource(R.string.soon), Modifier.clip(CircleShape).background(t.fill).padding(horizontal = 7.dp, vertical = 2.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption2))
+            }
+        }
+    }
+}
+
+internal sealed interface Rename { data class Agent(val name: String) : Rename; data class User(val name: String) : Rename; data object Empty : Rename }
+
+/** "把你的名字改成X" / "你以后叫X" / "Change your name to X" renames the agent; "以后叫我X" / "call me X" renames you. */
+internal fun renameReply(text: String, zh: Boolean): Rename? {
+    val s = text.trim()
+    fun clean(x: String) = x.trim().trim('「', '」', '"', '“', '”', '\'').trimEnd('。', '.', '!', '！', '~', '～', '吧', '呀', '啦').trim().take(MAX_NAME)
+    val agent = Regex("^(把你的名字改成|你的名字改成|把名字改成|你改名叫|你改名为|改名叫|改名为|以后你就?叫|你以后就?叫|change your name to|rename yourself to|your name is now|your name is)\\s*(.*)$", RegexOption.IGNORE_CASE).find(s)
+    if (agent != null) return clean(agent.groupValues[2]).let { if (it.isEmpty()) Rename.Empty else Rename.Agent(it) }
+    val user = Regex("^(以后叫我|以后请叫我|from now on call me|please call me)\\s*(.*)$", RegexOption.IGNORE_CASE).find(s)
+    if (user != null) return clean(user.groupValues[2]).let { if (it.isEmpty()) Rename.Empty else Rename.User(it) }
+    return null
 }

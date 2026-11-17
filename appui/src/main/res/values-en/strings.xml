@@ -58,4 +58,11 @@
     <string name="shortcut_no_app">None</string>
     <string name="onboard_ask">Hi, I\'m %1$s 🐱 What should I call you?</string>
     <string name="onboard_ok">Nice to meet you, %1$s! Tap my name up top if you\'d like to rename me.</string>
+    <string name="rename_prefix">Change your name to </string>
+    <string name="rename_ok">Okay! From now on I\'m %1$s 🐱</string>
+    <string name="rename_user_ok">Got it, I\'ll call you %1$s~</string>
+    <string name="rename_empty">What should I be called? Just type it after that.</string>
+    <string name="name_edit">Edit Name</string>
+    <string name="name_look">Change Look</string>
+    <string name="soon">Soon</string>
 </resources>

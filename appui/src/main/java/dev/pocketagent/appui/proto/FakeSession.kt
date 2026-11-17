@@ -8,7 +8,7 @@ import androidx.compose.runtime.setValue
 /** UI model for the prototype. M1 replaces FakeSession with the real engine; the UI only reads these types. */
 sealed interface Row {
     val id: Long
-    data class User(override val id: Long, val text: String, val at: Long = System.currentTimeMillis()) : Row
+    data class User(override val id: Long, val text: String, val at: Long = System.currentTimeMillis(), val pics: List<androidx.compose.ui.graphics.ImageBitmap> = emptyList()) : Row
     data class Assistant(override val id: Long, val text: String) : Row
     data class Task(override val id: Long, val title: String, val app: String, val pkg: String, val steps: List<Step>, val upcoming: List<String>, val state: TaskState, val startedAt: Long, val endedAt: Long? = null) : Row
 }
@@ -49,7 +49,7 @@ class FakeSession(private val sc: Script = Script.zh, private val clock: () -> L
     fun say(text: String) { rows.add(Row.Assistant(++seq, text)) }
     /** The owner's reply answered at once, without starting a task. */
     fun answer(text: String, reply: String) { rows.add(Row.User(++seq, text)); rows.add(Row.Assistant(++seq, reply)) }
-    fun send(text: String) { rows.add(Row.User(++seq, text)); stage = 1; thinking = true; mood = Mood.Thinking }
+    fun send(text: String, pics: List<androidx.compose.ui.graphics.ImageBitmap> = emptyList()) { rows.add(Row.User(++seq, text, pics = pics)); stage = 1; thinking = true; mood = Mood.Thinking }
 
     /** Advance the scripted flow by one visible state (gallery button / screenshots). */
     fun next() {

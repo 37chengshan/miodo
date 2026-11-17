@@ -1,5 +1,8 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.pdf.PdfRenderer
@@ -26,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.addOutline
@@ -78,7 +82,7 @@ private suspend fun readAttachment(ctx: android.content.Context, uri: Uri): Atta
         when {
             type.startsWith("image/") -> {
                 val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { d, info, _ ->
-                    val s = 240f / maxOf(info.size.width, info.size.height); d.setTargetSize((info.size.width * s).toInt().coerceAtLeast(1), (info.size.height * s).toInt().coerceAtLeast(1))
+                    val s = (720f / maxOf(info.size.width, info.size.height)).coerceAtMost(1f); d.setTargetSize((info.size.width * s).toInt().coerceAtLeast(1), (info.size.height * s).toInt().coerceAtLeast(1))
                 }
                 Attachment(uri, Attachment.Kind.Photo, name, bmp.asImageBitmap())
             }
@@ -98,6 +102,7 @@ fun Composer(
     draft: String, onDraft: (String) -> Unit, busy: Boolean, backdrop: Backdrop,
     attachments: List<Attachment>, onAttach: (List<Attachment>) -> Unit, onRemove: (Attachment) -> Unit,
     send: () -> Unit, stop: () -> Unit, talk: () -> Unit,
+    focus: androidx.compose.ui.focus.FocusRequester? = null,
 ) {
     val t = tint
     val ctx = LocalContext.current
@@ -122,7 +127,7 @@ fun Composer(
             BasicText(problem.orEmpty(), Modifier.padding(horizontal = 16.dp), style = TextStyle(color = t.red, fontSize = IosType.footnote))
         }
         AnimatedVisibility(attachments.isNotEmpty(), enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp, end = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 attachments.forEach { a -> AttachmentTile(a) { onRemove(a) } }
             }
         }
@@ -131,15 +136,17 @@ fun Composer(
         Row(
             Modifier.fillMaxWidth()
                 .liquidGlass(backdrop, sheet, film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .55f), rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
-                .chromeEdge(sheet).flowingEdge(sheet, t.dark, t.blue, when { busy -> EdgeLight.Run; typing -> EdgeLight.Breathe; else -> EdgeLight.Off }).padding(4.dp),
+                .chromeEdge(sheet).flowingEdge(sheet, t.dark, when { busy -> EdgeLight.Run; typing -> EdgeLight.Glow; else -> EdgeLight.Off }).padding(4.dp),
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Plus: a plain fill (label at 12 % / 16 % dark), no glass on glass.
             Box {
-                Box(Modifier.size(40.dp).clip(CircleShape).background(t.label.copy(alpha = if (t.dark) .16f else .12f))
-                    .clickable(enabled = attachments.size < MOST, role = Role.Button) { menu = true }
+                val plusSource = remember { MutableInteractionSource() }
+                val turn by animateFloatAsState(if (menu) 45f else 0f, spring(.6f, 500f), label = "plusTurn")
+                Box(Modifier.size(40.dp).pressableScale(plusSource, shape = CircleShape).clip(CircleShape)
+                    .clickable(plusSource, null, enabled = attachments.size < MOST, role = Role.Button) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); menu = !menu }
                     .semantics { contentDescription = ctx.getString(R.string.cd_add) }, contentAlignment = Alignment.Center) {
-                    GlyphIcon(Glyph.Plus, t.label, size = 18.dp)
+                    GlyphIcon(Glyph.Plus, t.label, Modifier.graphicsLayer { rotationZ = turn }, size = 21.dp)
                 }
                 if (menu) PlusMenu(onDismiss = { menu = false },
                     photos = { menu = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
@@ -149,7 +156,11 @@ fun Composer(
             Box(Modifier.weight(1f).heightIn(min = 40.dp).padding(vertical = 9.dp), contentAlignment = Alignment.CenterStart) {
                 if (draft.isEmpty()) BasicText(if (attachments.isEmpty()) stringResource(R.string.composer_hint, agentName()) else stringResource(R.string.composer_hint_add), maxLines = 1,
                     style = TextStyle(color = t.homePlaceholder, fontSize = IosType.body))
-                BasicTextField(draft, onDraft, Modifier.fillMaxWidth().heightIn(max = 140.dp).onFocusChanged { typing = it.isFocused }, maxLines = 6,
+                // A value with a cursor, so text put in from outside (a pill, "rename") leaves the cursor at its end.
+                var value by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length))) }
+                if (value.text != draft) value = androidx.compose.ui.text.input.TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length))
+                BasicTextField(value, { value = it; if (it.text != draft) onDraft(it.text) }, Modifier.fillMaxWidth().heightIn(max = 140.dp).onFocusChanged { typing = it.isFocused }
+                    .then(if (focus != null) Modifier.focusRequester(focus) else Modifier), maxLines = 6,
                     textStyle = TextStyle(color = t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.25f), cursorBrush = SolidColor(t.blue))
             }
             val canSend = draft.isNotBlank() || attachments.isNotEmpty()
@@ -173,7 +184,7 @@ private fun AttachmentTile(a: Attachment, remove: () -> Unit) {
     val t = tint
     Box {
         val shape = RoundedCornerShape(12.dp)
-        if (a.thumb != null) Image(a.thumb, a.name, Modifier.size(64.dp).clip(shape), contentScale = ContentScale.Crop)
+        if (a.thumb != null) Image(a.thumb, a.name, Modifier.height(72.dp).aspectRatio((a.thumb.width.toFloat() / a.thumb.height.coerceAtLeast(1)).coerceIn(.5f, 1.8f)).clip(shape), contentScale = ContentScale.Crop)
         else Column(Modifier.height(64.dp).widthIn(min = 96.dp, max = 160.dp).clip(shape).background(t.fill).padding(10.dp), verticalArrangement = Arrangement.Center) {
             BasicText(a.name, maxLines = 1, style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
             BasicText(a.kind.name.lowercase(), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
@@ -192,62 +203,76 @@ private fun PlusMenu(onDismiss: () -> Unit, photos: () -> Unit, camera: () -> Un
         override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize, layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize) =
             IntOffset(anchorBounds.left, (anchorBounds.top - popupContentSize.height - gap).coerceAtLeast(0))
     }, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-        Column(Modifier.width(220.dp).clip(RoundedCornerShape(22.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 6.dp)) {
-            listOf(R.string.plus_photos to photos, R.string.plus_camera to camera, R.string.plus_files to files).forEach { (label, go) ->
-                BasicText(stringResource(label), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = go).padding(horizontal = 18.dp, vertical = 11.dp),
+        // It grows out of the plus (bottom left), as iOS menus do; the rows follow one after another.
+        val k = remember { androidx.compose.animation.core.Animatable(0f) }
+        LaunchedEffect(Unit) { k.animateTo(1f, spring(.72f, 520f)) }
+        Column(Modifier.width(220.dp)
+            .graphicsLayer { transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f); scaleX = .55f + .45f * k.value; scaleY = .35f + .65f * k.value; alpha = (k.value * 1.6f).coerceAtMost(1f) }
+            .shadow(18.dp, RoundedCornerShape(22.dp), ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
+            .clip(RoundedCornerShape(22.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 6.dp)) {
+            listOf(R.string.plus_photos to photos, R.string.plus_camera to camera, R.string.plus_files to files).forEachIndexed { i, (label, go) ->
+                val row = remember { androidx.compose.animation.core.Animatable(0f) }
+                LaunchedEffect(Unit) { kotlinx.coroutines.delay(40L + 35L * (2 - i)); row.animateTo(1f, tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+                BasicText(stringResource(label), Modifier.fillMaxWidth().graphicsLayer { alpha = row.value; translationY = (1f - row.value) * 8.dp.toPx() }
+                    .clickable(role = Role.Button, onClick = go).padding(horizontal = 18.dp, vertical = 11.dp),
                     style = TextStyle(color = t.label, fontSize = IosType.body))
             }
         }
     }
 }
 
-/** What the field's edge light does: nothing, breathe in place (typing), or run round (a task at work). */
-enum class EdgeLight { Off, Breathe, Run }
+/** What the field's edge light does: nothing, a whole ring glowing on and off (typing), or a long arc running round (a task at work). */
+enum class EdgeLight { Off, Glow, Run }
+
+/** The light's three colours (tt 2026-11-17): blue, violet, pink. */
+private val edgeColors = listOf(Color(0xFF4D8DFF), Color(0xFFA772FF), Color(0xFFFF73B3))
 
 /**
- * A faint light on the field's edge (tt 2026-11-17): it runs round only while a task is at work (one turn every
- * 7 s); while the owner is typing it holds still at the top left and breathes, brighter and dimmer; otherwise
- * it is gone. A soft arc of blue to white about a quarter of the way round, with a softer glow inside the
- * edge. It fades between states. With reduced motion it neither turns nor breathes.
+ * Light on the field's edge (tt 2026-11-17).
+ * Run (a task at work): a long arc, most of the way round, blue to violet to pink, turning once every 6 s.
+ * Glow (the owner typing): the whole ring in the three colours, still, brightening and dimming unevenly —
+ * two slow waves added, so it flickers on and off rather than pulsing like a metronome.
+ * Off otherwise. Both have a softer glow just inside the edge and fade in and out.
+ * With reduced motion the arc stands still and the ring stays at an even brightness.
  */
 @Composable
-fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolean, accent: Color, mode: EdgeLight): Modifier {
+fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolean, mode: EdgeLight): Modifier {
     val reduce = rememberReducedMotion()
-    val shown by animateFloatAsState(if (mode == EdgeLight.Off) 0f else 1f, tween(if (mode == EdgeLight.Off) 260 else 360), label = "edgeShown")
+    val run by animateFloatAsState(if (mode == EdgeLight.Run) 1f else 0f, tween(if (mode == EdgeLight.Run) 420 else 280), label = "edgeRun")
+    val glow by animateFloatAsState(if (mode == EdgeLight.Glow) 1f else 0f, tween(if (mode == EdgeLight.Glow) 320 else 240), label = "edgeGlow")
     val loop = rememberInfiniteTransition(label = "edge")
-    val turn by loop.animateFloat(0f, 360f, infiniteRepeatable(tween(7000, easing = LinearEasing)), label = "turn")
-    val breath by loop.animateFloat(0.35f, 1f, infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "breath")
-    // Where the light sits when it stops: the angle it had, so Run -> Breathe does not jump.
-    var rest by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(mode) { if (mode != EdgeLight.Run) rest = if (reduce) 0f else turn }
-    val a = if (dark) 0.50f else 0.60f
-    val colors = intArrayOf(
-        android.graphics.Color.TRANSPARENT,
-        accent.copy(alpha = a).toArgb(),
-        Color(0xFF8EC5FF).copy(alpha = a).toArgb(),
-        Color.White.copy(alpha = a * 0.9f).toArgb(),
-        android.graphics.Color.TRANSPARENT,
-        android.graphics.Color.TRANSPARENT,
-    )
-    val stops = floatArrayOf(0f, 0.10f, 0.17f, 0.23f, 0.32f, 1f)
+    val turn by loop.animateFloat(0f, 360f, infiniteRepeatable(tween(6000, easing = LinearEasing)), label = "turn")
+    val clock by loop.animateFloat(0f, 1000f, infiniteRepeatable(tween(1_000_000, easing = LinearEasing)), label = "clock")
+    val a = if (dark) 0.75f else 0.85f
+    fun argb(c: Color, k: Float = 1f) = c.copy(alpha = a * k).toArgb()
+    val arc = intArrayOf(android.graphics.Color.TRANSPARENT, argb(edgeColors[0]), argb(edgeColors[1]), argb(edgeColors[2]), android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+    val arcStops = floatArrayOf(0f, 0.16f, 0.38f, 0.60f, 0.72f, 1f)
+    val ring = intArrayOf(argb(edgeColors[0]), argb(edgeColors[1]), argb(edgeColors[2]), argb(edgeColors[1]), argb(edgeColors[0]))
+    val ringStops = floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)
     return this.drawWithCache {
         val path = androidx.compose.ui.graphics.Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
         val cx = size.width / 2f; val cy = size.height / 2f
-        val shader = android.graphics.SweepGradient(cx, cy, colors, stops)
+        val arcShader = android.graphics.SweepGradient(cx, cy, arc, arcStops)
+        val ringShader = android.graphics.SweepGradient(cx, cy, ring, ringStops).apply { setLocalMatrix(android.graphics.Matrix().apply { setRotate(200f, cx, cy) }) }
         val matrix = android.graphics.Matrix()
-        val brush = androidx.compose.ui.graphics.ShaderBrush(shader)
-        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx())
-        // The soft light inside the edge: a wide stroke clipped to the field, so it glows inward only.
-        val glow = androidx.compose.ui.graphics.drawscope.Stroke(10.dp.toPx())
+        val arcBrush = androidx.compose.ui.graphics.ShaderBrush(arcShader)
+        val ringBrush = androidx.compose.ui.graphics.ShaderBrush(ringShader)
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.8.dp.toPx())
+        val inner = androidx.compose.ui.graphics.drawscope.Stroke(12.dp.toPx())
         onDrawWithContent {
             drawContent()
-            if (shown <= 0f) return@onDrawWithContent
-            val angle = when { mode == EdgeLight.Run && !reduce -> turn; else -> rest } + 200f
-            val level = shown * if (mode == EdgeLight.Breathe && !reduce) breath else 1f
-            matrix.setRotate(angle, cx, cy)
-            shader.setLocalMatrix(matrix)
-            clipPath(path) { drawPath(path, brush, alpha = 0.28f * level, style = glow) }
-            drawPath(path, brush, alpha = level, style = stroke)
+            if (run > 0f) {
+                matrix.setRotate((if (reduce) 0f else turn) + 200f, cx, cy)
+                arcShader.setLocalMatrix(matrix)
+                clipPath(path) { drawPath(path, arcBrush, alpha = 0.32f * run, style = inner) }
+                drawPath(path, arcBrush, alpha = run, style = stroke)
+            }
+            if (glow > 0f) {
+                // Two slow waves of different speeds: bright, dim, a quick flicker, bright again.
+                val w = if (reduce) .8f else (.5f + .3f * kotlin.math.sin(clock * 3.1f) + .2f * kotlin.math.sin(clock * 7.3f + 1f)).coerceIn(.15f, 1f)
+                clipPath(path) { drawPath(path, ringBrush, alpha = 0.30f * glow * w, style = inner) }
+                drawPath(path, ringBrush, alpha = glow * (.35f + .65f * w), style = stroke)
+            }
         }
     }
 }
