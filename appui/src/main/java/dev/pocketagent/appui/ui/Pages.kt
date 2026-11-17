@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,10 +36,12 @@ import dev.pocketagent.appui.glass.pressableScale
 fun GroupedPage(title: String, onBack: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
     val t = tint
     if (onBack != null) BackHandler(onBack = onBack)
+    val backLabel = androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.cd_back)
     Column(Modifier.fillMaxSize().background(t.page).statusBarsPadding()) {
         Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp)) {
             if (onBack != null) Box(
-                Modifier.align(Alignment.CenterStart).size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack),
+                Modifier.align(Alignment.CenterStart).size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack)
+                    .semantics { contentDescription = backLabel },
                 contentAlignment = Alignment.Center,
             ) { GlyphIcon(Glyph.Back, t.blueText, size = 20.dp, weight = 2.2.dp) }
             BasicText(title, Modifier.align(Alignment.Center).padding(horizontal = 56.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,

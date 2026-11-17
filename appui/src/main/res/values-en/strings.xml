@@ -26,6 +26,7 @@
     <string name="allow">Allow and unlock</string>
     <string name="gallery_next">Next state</string>
     <string name="composer_hint_add">Add a message</string>
+    <string name="cd_back">Back</string>
     <string name="cd_add">Add photos or files</string>
     <string name="cd_send">Send</string>
     <string name="cd_stop">Stop</string>

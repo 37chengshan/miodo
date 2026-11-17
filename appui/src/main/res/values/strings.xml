@@ -26,6 +26,7 @@
     <string name="allow">允许并解锁</string>
     <string name="gallery_next">下一状态</string>
     <string name="composer_hint_add">添加一句话</string>
+    <string name="cd_back">返回</string>
     <string name="cd_add">添加照片或文件</string>
     <string name="cd_send">发送</string>
     <string name="cd_stop">停止</string>
