@@ -1,12 +1,10 @@
 # AUDIT-E 报告：首页和对话页的渲染性能（E1–E6）
 
-分支 `audit/e-perf`，工作区 `/tmp/pa-e`，五个 commit（不 push）：
+分支 `audit/e-perf`，工作区 `/tmp/pa-e`（不 push）。**代码改动三个 commit**（报告另在几个 docs commit 里）：
 
 - `32f3942` perf(appui): home and chat frames cost less (AUDIT-E E1-E6)
 - `2ead2e2` fix(appui): stop the chat page recomposing on every frame
-- `29a8efc` / `bf06b2f` docs(loop): AUDIT-E 报告
-- `b83d1fd` perf(appui): a mascot off the screen decodes nothing (E3)
-- `5400286` docs(loop): 报告补上「离屏不解码」和复核批
+- `b83d1fd` perf(appui): a mascot off the screen decodes nothing (E3, the drawer pushes the chat away)
 
 ---
 
@@ -256,7 +254,7 @@ cd /tmp/pa-e-perf && python3 ab.py <before.apk> <after.apk> home 5
 
 ## 6. 没做 / 留给主控
 
-- **没有 push**，五个 commit 都在 `audit/e-perf` 上。
+- **没有 push**，所有 commit 都在 `audit/e-perf` 上。
 - `loop/specs/AUDIT-E.md` 是未跟踪文件（spec 自己），没进 commit。
 - 猫猫素材是本地生成的（gitignore），没有提交；主控如果要复测帧数据，需要自己跑一次 `export_assets.sh`。
 - 真机（vivo，120 Hz，GPU 预算 8.3 ms）没测：spec 只给了 5556。
