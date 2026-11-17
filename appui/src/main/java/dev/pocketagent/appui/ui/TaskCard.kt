@@ -48,16 +48,27 @@ private enum class Tone { Blue, Amber, Plain }
 val LocalCardBackdrop = staticCompositionLocalOf<com.kyant.backdrop.Backdrop?> { null }
 
 /**
- * The card material (tt 2026-11-17: "做成卡片液态玻璃，文字和状态有强调色就行，全是蓝色不好看"): the kit's
- * Reading-panel level — thick enough film for text, a shallow lens, a soft separation shadow, no finger light.
+ * Poki's bubble and finished/working cards on iOS are solid (secondarySystemGroupedBackground) with a 0.5 ring and,
+ * in light only, a 5 % shadow; dark separates by the ring alone. Glass is kept for the cards that ask (approval).
  */
+@Composable
+fun Modifier.solidCard(shape: androidx.compose.ui.graphics.Shape): Modifier {
+    val t = tint
+    return this
+        .then(if (t.dark) Modifier else Modifier.shadow(10.dp, shape, ambientColor = Color.Black.copy(alpha = .05f), spotColor = Color.Black.copy(alpha = .05f)))
+        .clip(shape).background(t.card)
+        .border(0.5.dp, if (t.dark) Color.White.copy(alpha = .10f) else Color.Black.copy(alpha = .06f), shape)
+}
+
+/** The card that asks (approval): iOS Glass.regular tinted. */
 @Composable
 fun Modifier.glassCard(shape: androidx.compose.ui.graphics.Shape): Modifier {
     val t = tint
     return this.liquidGlass(LocalCardBackdrop.current, shape,
-        film = t.card.copy(alpha = if (t.dark) 0.42f else 0.62f), rim = Color.Black.copy(alpha = if (t.dark) 0.30f else 0.07f),
-        blur = 10.dp, lensHeight = 8.dp, lensAmount = 12.dp, shadow = 12.dp, interactive = false)
-        .border(if (t.dark) 0.5.dp else 1.dp, if (t.dark) Color.White.copy(alpha = .12f) else Color.White.copy(alpha = .7f), shape)
+        // iOS Glass.regular: close to clear in dark (the page shows through, lifted a touch), milky in light.
+        film = if (t.dark) Color.White.copy(alpha = .05f) else Color.White.copy(alpha = .55f), rim = Color.Black.copy(alpha = if (t.dark) 0f else 0.05f),
+        blur = 10.dp, lensHeight = 8.dp, lensAmount = 10.dp, shadow = if (t.dark) 0.dp else 12.dp, innerRim = Color.White.copy(alpha = if (t.dark) .06f else .35f), interactive = false)
+        .border(0.5.dp, Color.White.copy(alpha = if (t.dark) .14f else .6f), shape)
 }
 
 @Composable
@@ -78,7 +89,7 @@ fun TaskCard(task: Row.Task) {
 
     Column(
         Modifier.fillMaxWidth()
-            .glassCard(shape)
+            .solidCard(shape)
             .then(if (waits) Modifier.border(1.dp, t.amberLine, shape) else Modifier)
             .then(if (over) Modifier.clickable(role = Role.Button) { open = !isOpen } else Modifier)
             .animateContentSize(spring(1f, 500f))

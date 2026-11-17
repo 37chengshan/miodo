@@ -123,7 +123,7 @@ fun Composer(
         val sheet = RoundedCornerShape(radius)
         Row(
             Modifier.fillMaxWidth()
-                .liquidGlass(backdrop, sheet, film = if (t.dark) Color(0xFF1C1C1E).copy(alpha = .62f) else Color.White.copy(alpha = .55f), rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
+                .liquidGlass(backdrop, sheet, film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .55f), rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
                 .chromeEdge(sheet).padding(6.dp),
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {

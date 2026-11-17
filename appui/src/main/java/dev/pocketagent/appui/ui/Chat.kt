@@ -220,7 +220,7 @@ private fun Bubble(text: String, outgoing: Boolean) {
         if (outgoing) Spacer(Modifier.width(60.dp))
         BasicText(text,
             Modifier.widthIn(max = if (outgoing) 320.dp else 600.dp)
-                .then(if (outgoing) Modifier.clip(shape).background(t.blue) else Modifier.glassCard(shape))
+                .then(if (outgoing) Modifier.clip(shape).background(t.blue) else Modifier.solidCard(shape))
                 .padding(horizontal = 18.dp, vertical = 13.dp),
             style = TextStyle(color = if (outgoing) Color.White else t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.3f))
         if (!outgoing) Spacer(Modifier.width(60.dp))
