@@ -77,3 +77,10 @@
 - 17:22 真实调用（主控）：DeepSeek chat 用无效 key "abc" 测试连接 1 次（得到密钥无效），5560，之后 pm clear。
 
 - 17:33 W2 交 AUDIT-E（audit/e-perf）。复验：合并 integrate（verify/e，HomeBackdrop 冲突已解），L0/L1 绿；debug 静止对话页 p50 26→23ms p90 34→27ms；L2 矩阵对比基线：头像差异是 worktree 缺忽略的 mascot 素材（环境，非回归）；抽屉 2× 差异是过渡帧（重拍一致）；**真回归**：Composer 工作中流光铺满整个胶囊（innerPath 丢 fillType），退回 W2。
+
+- 18:05 A 交 AUDIT-A 2a695d5（PIN 竞态根因=脚本在验证窗口获焦前输 PIN；证据按轮隔离；三套 2+1 全绿）。主控在 5554 复跑 gradle + run_e2e + r5 + m1，同时 OCR 安全闸门切片。W2 用 5560 拍回归修复对比（5556 被 W1 的语音自测占用）。
+
+- 18:18 主控复验：A（2a695d5）gradle core 99/agent 11 绿；5554 一轮 run_e2e/r5/m1 全过（ru _e2e PASS=19 FAIL=0
+r5 pass=8 fail=0）。W1 F-fix4（522b2e2，含合并 audit/f-ui-agent）agent 224/core 99/appui 4/oracle 绿，最后一轮 OCR-F3 在跑（只拦可复现高危）。VOICE（a2b3c42）voice 76/agent 224 绿。W2 回归修复 b8b01ff，对照图逐相位一致 → AUDIT-E 合入 t10/integrate。
+
+- 18:23 OCR-A 8 条全部转 A-fix1（含 release 跨包广播带正文、debug 接收器无调用方限制、脚本清证据的 sh -c 无效）+ rebase 到 integrate。AUDIT-BCD 拆分：W2 BCD-D（D1–D9）、W1 BCD-B（B3 B8 B9 C7 C8），主控做布局与设计类。
