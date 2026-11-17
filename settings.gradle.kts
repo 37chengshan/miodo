@@ -20,3 +20,7 @@ include(":m0host")
 include(":m0c-core")
 include(":m0target")
 include(":m0c")
+
+// M1: UI-facing agent session, fake, and real engine bridge.
+include(":agent")
+include(":agentdemo")

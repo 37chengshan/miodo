@@ -1,0 +1,987 @@
+package dev.pocketagent.llm.okhttp
+
+import dev.pocketagent.llm.ChatClient
+import dev.pocketagent.llm.ChatRequest
+import dev.pocketagent.llm.LlmError
+import dev.pocketagent.llm.Message
+import dev.pocketagent.llm.Part
+import dev.pocketagent.llm.PendingTurn
+import dev.pocketagent.llm.RetryPolicy
+import dev.pocketagent.llm.StopReason
+import dev.pocketagent.llm.ToolCall
+import dev.pocketagent.llm.ToolSpec
+import dev.pocketagent.llm.Turn
+import dev.pocketagent.llm.Usage
+import okhttp3.Call
+import okhttp3.HttpUrl
+import okhttp3.Interceptor
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.ResponseBody
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.InterruptedIOException
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.security.GeneralSecurityException
+import java.util.Base64
+import java.util.HashSet
+import java.util.TreeMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SSLException
+import kotlin.math.floor
+
+/**
+ * Hand-written OpenAI-compatible Chat Completions client for the M0-D adapter contract.
+ *
+ * - One blocking worker thread per call. `cancel()` is idempotent and linearized with `await()`:
+ *   an await that returns after cancel() completed throws [LlmError.Cancelled], and interrupting a
+ *   thread blocked in `await()` counts as cancel(). A bounded join releases the worker thread.
+ * - OkHttp only; JSON via org.json (provided by the Android framework at runtime, zero APK cost).
+ *   Transport-level retries are disabled (`retryOnConnectionFailure(false)`), so `attempts` equals
+ *   the HTTP requests that actually reached the server.
+ * - Redirects are never followed; the Authorization header only ever goes to the configured URL.
+ * - Retry policy is exactly [RetryPolicy]: 429/500/502/503/504 only (408 is not retried), max 3
+ *   attempts, Retry-After seconds capped at 2 s (0 = immediate, anything non-numeric/negative/
+ *   overflowing falls back to 200/400 ms). Never retried: other 4xx, Timeout, Cancelled, Malformed,
+ *   Truncated, Tls.
+ * - [ChatRequest.timeoutMs] is a whole-call deadline measured from `start()` (serialization
+ *   included) across ALL attempts and back-offs. Each attempt's OkHttp call timeout is the
+ *   remaining budget, a back-off that cannot fit fails with [LlmError.Timeout] instead of sleeping,
+ *   and the deadline is re-checked before a parsed Turn is published.
+ * - Protocol hardening: strict field types (no optString coercion), arguments validated by
+ *   [StrictJson] (exactly one JSON object, no trailing data, no duplicate keys, no lenient syntax),
+ *   strict UTF-8, limits (1 MiB SSE line, 8 MiB body, 64 KiB arguments), no choice deltas after
+ *   finish_reason, `error` objects inside a 200 stream are Malformed, and a socket drop *after*
+ *   finish_reason is a success. TLS handshake / certificate failures map to [LlmError.Tls].
+ */
+class OkHttpChatClient(
+    baseUrl: String,
+    private val apiKey: String,
+    private val http: OkHttpClient = DEFAULT_HTTP_CLIENT,
+) : ChatClient {
+
+    private val endpoint: HttpUrl = run {
+        val base = if (baseUrl.endsWith('/')) baseUrl else "$baseUrl/"
+        base.toHttpUrl().resolve("chat/completions")
+            ?: throw IllegalArgumentException("cannot resolve chat/completions against '$baseUrl'")
+    }
+
+    override fun start(request: ChatRequest): PendingTurn = PendingCall(request).start()
+
+    private inner class PendingCall(private val request: ChatRequest) : PendingTurn {
+
+        /** Whole-call deadline in [System.nanoTime] units, measured from start(). */
+        private val deadlineAt: Long = deadlineNanos(request.timeoutMs)
+
+        private val cancelled = AtomicBoolean(false)
+        private val done = CountDownLatch(1)
+
+        @Volatile
+        private var activeCall: Call? = null
+
+        // Written by the worker (or cancel's publication conversion) before done.countDown(), so
+        // await() sees them through the latch's happens-before edge; reads are lock-free so the
+        // final cancel check sits as close as possible to the return.
+        @Volatile
+        private var publishedTurn: Turn? = null
+
+        @Volatile
+        private var publishedFailure: LlmError? = null
+
+        private val worker = Thread({ executeSafely() }, "pocket-agent-llm-call").apply { isDaemon = true }
+
+        fun start(): PendingTurn {
+            worker.start()
+            return this
+        }
+
+        override fun await(): Turn {
+            while (true) {
+                try {
+                    done.await()
+                    break
+                } catch (e: InterruptedException) {
+                    // Interrupting a thread blocked in await() counts as cancel(). cancel() runs
+                    // before the interrupt status is restored so its worker join is not aborted.
+                    cancel()
+                    Thread.currentThread().interrupt()
+                    throw LlmError.Cancelled()
+                }
+            }
+            if (cancelled.get()) throw LlmError.Cancelled()
+            val failure = publishedFailure
+            val result = publishedTurn
+            if (failure != null) {
+                if (cancelled.get()) throw LlmError.Cancelled()
+                throw failure
+            }
+            if (result == null) {
+                throw LlmError.Malformed("internal error: the call finished without a result")
+            }
+            // Final check as close to the return as possible: a cancel() that raced with this
+            // decision must win, never a Turn.
+            if (cancelled.get()) throw LlmError.Cancelled()
+            return result
+        }
+
+        override fun cancel() {
+            // First statement: the linearization point for "no Turn after cancel()".
+            if (!cancelled.compareAndSet(false, true)) return
+            activeCall?.cancel()
+            worker.interrupt()
+            done.countDown()
+            if (Thread.currentThread() !== worker) {
+                try {
+                    worker.join(CANCEL_JOIN_MS)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+            }
+        }
+
+        private fun executeSafely() {
+            try {
+                publishedTurn = execute()
+            } catch (e: LlmError) {
+                // Contract: once cancel() happened, every await observes Cancelled, never an error
+                // that the cancellation itself produced.
+                publishedFailure = if (cancelled.get()) LlmError.Cancelled() else e
+            } catch (e: InterruptedException) {
+                publishedFailure = LlmError.Cancelled()
+            } catch (e: Exception) {
+                // await() must only ever throw LlmError; surface internal bugs as Malformed.
+                publishedFailure = LlmError.Malformed("internal ${e.javaClass.simpleName}: ${e.message}")
+            } finally {
+                done.countDown()
+            }
+        }
+
+        private fun execute(): Turn {
+            val payload = RequestJson.encode(request)
+            val client = http.newBuilder()
+                // A delegating wrapper changes the selector identity, which makes OkHttp create a
+                // fresh RouteDatabase for this client. Otherwise a route marked failed by a
+                // cancelled connect is postponed for every later call sharing the caller's client
+                // (and with retryOnConnectionFailure(false) it is never retried), so subsequent
+                // calls would try only the remaining address (e.g. ::1 for localhost) and fail.
+                .proxySelector(DelegatingProxySelector(http.proxySelector))
+                .followRedirects(false)
+                .followSslRedirects(false)
+                // Contract: no hidden transport retries, attempts counts real requests.
+                .retryOnConnectionFailure(false)
+                // OkHttp re-sends 503 + Retry-After: 0 by itself; the contract owns retries.
+                .addNetworkInterceptor(RETRY_AFTER_SHIELD)
+                // Each attempt is bounded by the remaining whole-call budget (Call.timeout below).
+                .callTimeout(0, TimeUnit.MILLISECONDS)
+                .build()
+
+            var attempt = 0
+            while (true) {
+                attempt++
+                if (cancelled.get()) throw LlmError.Cancelled()
+                val remainingMs = remainingMillis(deadlineAt)
+                if (remainingMs <= 0L) throw LlmError.Timeout()
+                val outgoing = Request.Builder()
+                    .url(endpoint)
+                    .header("Authorization", "Bearer $apiKey")
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                val call = client.newCall(outgoing)
+                activeCall = call
+                if (remainingMs != NO_DEADLINE) {
+                    call.timeout().timeout(remainingMs, TimeUnit.MILLISECONDS)
+                }
+                if (cancelled.get()) {
+                    call.cancel()
+                    throw LlmError.Cancelled()
+                }
+                val response = try {
+                    call.execute()
+                } catch (e: IOException) {
+                    throw asLlmError(e, duringBody = false)
+                }
+                response.use { received ->
+                    val code = received.code
+                    if (isRetryable(code) && attempt < RetryPolicy.MAX_ATTEMPTS) {
+                        received.body?.close()
+                        val delayMs = retryDelayMillis(received, attempt)
+                        if (cancelled.get()) throw LlmError.Cancelled()
+                        val remainingBeforeSleep = remainingMillis(deadlineAt)
+                        // Contract: the deadline spans the back-off; never sleep past it.
+                        if (remainingBeforeSleep <= 0L || remainingBeforeSleep < delayMs) {
+                            throw LlmError.Timeout()
+                        }
+                        try {
+                            Thread.sleep(delayMs)
+                        } catch (e: InterruptedException) {
+                            throw LlmError.Cancelled()
+                        }
+                        return@use
+                    }
+                    if (code !in 200..299) {
+                        throw LlmError.Http(code, readErrorBody(received), attempt)
+                    }
+                    val turn = if (request.stream) parseStream(received, attempt)
+                    else parseNonStream(received, attempt)
+                    // Contract: the deadline is checked before publishing a Turn.
+                    if (remainingMillis(deadlineAt) <= 0L) throw LlmError.Timeout()
+                    return turn
+                }
+            }
+        }
+
+        /** [System.nanoTime] value of the whole-call deadline, or [NO_DEADLINE] when disabled. */
+        private fun deadlineNanos(timeoutMs: Long): Long {
+            if (timeoutMs <= 0L) return NO_DEADLINE
+            val millis = timeoutMs.coerceAtMost(NO_DEADLINE / 1_000_000L)
+            return System.nanoTime() + millis * 1_000_000L
+        }
+
+        private fun remainingMillis(deadlineAt: Long): Long =
+            if (deadlineAt == NO_DEADLINE) NO_DEADLINE
+            else (deadlineAt - System.nanoTime()) / 1_000_000L
+
+        private fun asLlmError(e: IOException, duringBody: Boolean): LlmError = when {
+            cancelled.get() -> LlmError.Cancelled()
+            e is InterruptedIOException -> LlmError.Timeout()
+            isTlsFailure(e) -> LlmError.Tls(tlsDetail(e))
+            else -> LlmError.Truncated(
+                "${if (duringBody) "response body" else "request"} I/O failed: " +
+                    (e.message ?: e.javaClass.simpleName),
+            )
+        }
+
+        /** A handshake/certificate failure anywhere in the cause chain (OkHttp may wrap JSSE errors). */
+        private fun isTlsFailure(error: Throwable): Boolean {
+            var cause: Throwable? = error
+            var depth = 0
+            while (cause != null && depth++ < 8) {
+                if (cause is SSLException || cause is GeneralSecurityException) return true
+                cause = cause.cause
+            }
+            return false
+        }
+
+        private fun tlsDetail(error: Throwable): String {
+            val parts = ArrayList<String>(3)
+            var cause: Throwable? = error
+            var depth = 0
+            while (cause != null && depth++ < 4) {
+                parts.add("${cause.javaClass.simpleName}: ${cause.message}")
+                cause = cause.cause
+            }
+            return parts.joinToString(" <- ")
+        }
+
+        private fun isRetryable(code: Int): Boolean =
+            code == 429 || code == 500 || code == 502 || code == 503 || code == 504
+
+        /**
+         * Retry-After is honour only as a plain non-negative integer number of seconds; HTTP-dates,
+         * negative numbers, other syntax and overflows fall back to the 200/400 ms back-off.
+         */
+        private fun retryDelayMillis(response: Response, attempt: Int): Long {
+            val raw = (response.header(RETRY_AFTER_HEADER) ?: response.header("Retry-After"))?.trim()
+            val seconds = if (raw != null && raw.isNotEmpty() && raw.all { it in '0'..'9' }) {
+                raw.toLongOrNull()
+            } else {
+                null
+            }
+            if (seconds != null) {
+                val cappedSeconds = seconds.coerceAtMost(RetryPolicy.RETRY_AFTER_CAP_MS / 1000)
+                return cappedSeconds * 1000
+            }
+            return 200L shl (attempt - 1)
+        }
+
+        /** Reads at most one full body; the 8 MiB cap is enforced from the byte stream. */
+        private fun readBodyCapped(body: ResponseBody): ByteArray {
+            val source = body.source()
+            val out = ByteArrayOutputStream()
+            val chunk = ByteArray(8 * 1024)
+            var total = 0L
+            while (true) {
+                val read = try {
+                    source.read(chunk, 0, chunk.size)
+                } catch (e: IOException) {
+                    throw asLlmError(e, duringBody = true)
+                }
+                if (read == -1) break
+                total += read
+                if (total > MAX_BODY_BYTES) throw LlmError.Malformed("response body exceeds 8 MiB")
+                out.write(chunk, 0, read)
+            }
+            return out.toByteArray()
+        }
+
+        /** Error bodies are diagnostic: cap the read and decode leniently so the HTTP code survives. */
+        private fun readErrorBody(response: Response): String {
+            val body = response.body ?: return ""
+            val source = body.source()
+            val out = ByteArrayOutputStream()
+            val chunk = ByteArray(8 * 1024)
+            var total = 0L
+            try {
+                while (total < MAX_BODY_BYTES) {
+                    val wanted = minOf(chunk.size.toLong(), MAX_BODY_BYTES - total).toInt()
+                    val read = source.read(chunk, 0, wanted)
+                    if (read == -1) break
+                    out.write(chunk, 0, read)
+                    total += read
+                }
+            } catch (e: IOException) {
+                // Keep whatever was received; Http.body is diagnostic only.
+            }
+            return String(out.toByteArray(), Charsets.UTF_8)
+        }
+
+        private fun parseStream(response: Response, attempt: Int): Turn {
+            val body = response.body ?: throw LlmError.Empty()
+            val reader = SseLineReader(body)
+
+            val text = StringBuilder()
+            var textSeen = false
+            val reasoning = StringBuilder()
+            var reasoningSeen = false
+            var finishReason: String? = null
+            var choiceSeen = false
+            var usage: Usage? = null
+            val toolCalls = TreeMap<Int, ToolCallAccumulator>()
+            val pendingData = ArrayList<String>(1)
+
+            while (true) {
+                val line = try {
+                    reader.readLine()
+                } catch (e: LlmError) {
+                    throw e
+                } catch (e: IOException) {
+                    // Contract: a socket drop after finish_reason is a success.
+                    if (finishReason != null) break
+                    throw asLlmError(e, duringBody = true)
+                }
+                if (line == null) break
+                if (line.isEmpty()) {
+                    if (pendingData.isEmpty()) continue
+                    val payload = pendingData.joinToString("\n")
+                    pendingData.clear()
+                    if (payload == "[DONE]") break
+                    // Strict syntax + exactly one value before org.json gets to be lenient.
+                    StrictJson.requireDocument(payload, "SSE data")
+                    val chunk = try {
+                        JSONObject(payload)
+                    } catch (e: JSONException) {
+                        throw LlmError.Malformed("SSE data is not a JSON object: ${abbreviate(payload)}")
+                    }
+                    if (chunk.has("error") && !chunk.isNull("error")) {
+                        throw LlmError.Malformed(
+                            "error object inside a 200 stream: ${abbreviate(chunk.opt("error").toString())}",
+                        )
+                    }
+                    val choices = strictArrayOrNull(chunk, "choices", "chunk")
+                    if (choices != null && choices.length() > 0) {
+                        // Contract: only a usage-only "choices": [] chunk and [DONE] may follow finish.
+                        if (finishReason != null) throw LlmError.Malformed("choice delta after finish_reason")
+                        for (position in 0 until choices.length()) {
+                            val choice = choices.opt(position) as? JSONObject
+                                ?: throw LlmError.Malformed("chunk.choices[$position] is not an object")
+                            choiceSeen = true
+                            val choiceIndex = strictIndexOrNull(
+                                choice,
+                                "index",
+                                "chunk.choices[$position]",
+                                required = false,
+                            ) ?: 0
+                            if (choiceIndex != 0) continue
+                            val delta = strictObjectOrNull(choice, "delta", "chunk.choices[$position]")
+                            if (delta != null) {
+                                val contentPiece = strictStringOrNull(delta, "content", "chunk.delta")
+                                if (contentPiece != null && contentPiece.isNotEmpty()) {
+                                    text.append(contentPiece)
+                                    textSeen = true
+                                }
+                                val reasoningPiece = strictStringOrNull(delta, "reasoning", "chunk.delta")
+                                    ?: strictStringOrNull(delta, "reasoning_content", "chunk.delta")
+                                if (!reasoningPiece.isNullOrEmpty()) {
+                                    reasoning.append(reasoningPiece)
+                                    reasoningSeen = true
+                                }
+                                strictArrayOrNull(delta, "tool_calls", "chunk.delta")?.let { fragments ->
+                                    for (fragmentIndex in 0 until fragments.length()) {
+                                        val fragment = fragments.opt(fragmentIndex) as? JSONObject
+                                            ?: throw LlmError.Malformed(
+                                                "chunk.delta.tool_calls[$fragmentIndex] is not an object",
+                                            )
+                                        accumulateToolCall(fragment, fragmentIndex, toolCalls)
+                                    }
+                                }
+                            }
+                            strictStringOrNull(choice, "finish_reason", "chunk.choices[$position]")?.let {
+                                finishReason = it
+                            }
+                        }
+                    }
+                    strictObjectOrNull(chunk, "usage", "chunk")?.let { usage = decodeUsage(it) }
+                } else if (line.startsWith(":")) {
+                    continue // SSE comment / keep-alive.
+                } else if (line.startsWith("data:")) {
+                    var value = line.substring(5)
+                    if (value.startsWith(" ")) value = value.substring(1)
+                    pendingData.add(value)
+                }
+                // event:/id:/retry: fields carry nothing we need and are ignored.
+            }
+
+            val finalFinish = finishReason
+            if (finalFinish != null) {
+                val calls = finalizeToolCalls(toolCalls)
+                val finalText = if (textSeen) text.toString() else null
+                val finalReasoning = if (reasoningSeen) reasoning.toString() else null
+                if (finalText == null && finalReasoning == null && calls.isEmpty()) throw LlmError.Empty()
+                return Turn(
+                    text = finalText,
+                    reasoning = finalReasoning,
+                    toolCalls = calls,
+                    stop = stopReason(finalFinish),
+                    usage = usage,
+                    attempts = attempt,
+                )
+            }
+            if (cancelled.get()) throw LlmError.Cancelled()
+            if (!choiceSeen) throw LlmError.Empty()
+            throw LlmError.Truncated("stream ended before any finish_reason")
+        }
+
+        private fun accumulateToolCall(
+            fragment: JSONObject,
+            fragmentIndex: Int,
+            toolCalls: TreeMap<Int, ToolCallAccumulator>,
+        ) {
+            val path = "chunk.delta.tool_calls[$fragmentIndex]"
+            val toolIndex = strictIndexOrNull(fragment, "index", path, required = true)!!
+            val accumulator = toolCalls.getOrPut(toolIndex) { ToolCallAccumulator(toolIndex) }
+            accumulator.id = mergeTag(
+                incoming = strictStringOrNull(fragment, "id", path),
+                current = accumulator.id,
+                label = "$path.id",
+            )
+            val function = strictObjectOrNull(fragment, "function", path) ?: return
+            val functionPath = "$path.function"
+            accumulator.name = mergeTag(
+                incoming = strictStringOrNull(function, "name", functionPath),
+                current = accumulator.name,
+                label = "$functionPath.name",
+            )
+            strictStringOrNull(function, "arguments", functionPath)?.let { piece ->
+                accumulator.argumentBytes += utf8Length(piece)
+                if (accumulator.argumentBytes > MAX_ARGUMENTS_BYTES) {
+                    throw LlmError.Malformed("tool call index $toolIndex arguments exceed 64 KiB")
+                }
+                accumulator.arguments.append(piece)
+            }
+        }
+
+        private fun parseNonStream(response: Response, attempt: Int): Turn {
+            val body = response.body ?: throw LlmError.Empty()
+            val payload = decodeUtf8Strict(readBodyCapped(body), "response body")
+            // Strict syntax + exactly one value before org.json gets to be lenient.
+            StrictJson.requireDocument(payload, "response body")
+            val root = try {
+                JSONObject(payload)
+            } catch (e: JSONException) {
+                throw LlmError.Malformed("response body is not a JSON object: ${abbreviate(payload)}")
+            }
+            val choices = strictArrayOrNull(root, "choices", "response")
+            if (choices == null || choices.length() == 0) throw LlmError.Empty()
+            val choice = choices.opt(0) as? JSONObject
+                ?: throw LlmError.Malformed("response.choices[0] is not an object")
+            strictIndexOrNull(choice, "index", "response.choices[0]", required = false)
+            val message = strictObjectOrNull(choice, "message", "response.choices[0]")
+
+            val text = message?.let { strictStringOrNull(it, "content", "message") }
+            val reasoning = message?.let { decodeReasoning(it) }
+            val toolCalls = message?.let { decodeNonStreamToolCalls(it) } ?: emptyList()
+            val finishReason = strictStringOrNull(choice, "finish_reason", "response.choices[0]")
+            val usage = strictObjectOrNull(root, "usage", "response")?.let { decodeUsage(it) }
+
+            if (text == null && reasoning == null && toolCalls.isEmpty()) throw LlmError.Empty()
+            // Contract: a missing/null finish_reason in a non-stream response is Unknown("") - the
+            // payload is still usable, but callers must not treat it as success.
+            val stop = if (finishReason.isNullOrEmpty()) StopReason.Unknown("") else stopReason(finishReason)
+            return Turn(
+                text = text,
+                reasoning = reasoning,
+                toolCalls = toolCalls,
+                stop = stop,
+                usage = usage,
+                attempts = attempt,
+            )
+        }
+
+        private fun decodeReasoning(message: JSONObject): String? {
+            strictStringOrNull(message, "reasoning", "message")?.takeIf { it.isNotEmpty() }?.let { return it }
+            strictStringOrNull(message, "reasoning_content", "message")?.takeIf { it.isNotEmpty() }?.let { return it }
+            val details = strictArrayOrNull(message, "reasoning_details", "message") ?: return null
+            val summaries = (0 until details.length()).mapNotNull { index ->
+                val detail = details.opt(index) as? JSONObject
+                    ?: throw LlmError.Malformed("message.reasoning_details[$index] is not an object")
+                strictStringOrNull(detail, "summary", "message.reasoning_details[$index]")
+                    ?.takeIf { it.isNotEmpty() }
+            }
+            return summaries.takeIf { it.isNotEmpty() }?.joinToString("\n")
+        }
+
+        private fun decodeNonStreamToolCalls(message: JSONObject): List<ToolCall> {
+            val calls = strictArrayOrNull(message, "tool_calls", "message") ?: return emptyList()
+            val seenIds = HashSet<String>()
+            return (0 until calls.length()).map { index ->
+                val path = "message.tool_calls[$index]"
+                val call = calls.opt(index) as? JSONObject
+                    ?: throw LlmError.Malformed("$path is not an object")
+                strictIndexOrNull(call, "index", path, required = false)
+                val id = strictStringOrNull(call, "id", path)?.takeIf { it.isNotEmpty() }
+                    ?: throw LlmError.Malformed("$path has no id")
+                if (!seenIds.add(id)) throw LlmError.Malformed("duplicate tool call id '$id'")
+                val function = strictObjectOrNull(call, "function", path)
+                    ?: throw LlmError.Malformed("tool call $id has no function object")
+                val name = strictStringOrNull(function, "name", "$path.function")?.takeIf { it.isNotEmpty() }
+                    ?: throw LlmError.Malformed("tool call $id has no function name")
+                val arguments = strictStringOrNull(function, "arguments", "$path.function")
+                    ?: throw LlmError.Malformed("tool call $id has no arguments")
+                validateArguments(id, arguments)
+                ToolCall(id, name, arguments)
+            }
+        }
+
+        private fun finalizeToolCalls(accumulators: TreeMap<Int, ToolCallAccumulator>): List<ToolCall> {
+            val seenIds = HashSet<String>()
+            return accumulators.values.map { accumulator ->
+                val id = accumulator.id?.takeIf { it.isNotEmpty() }
+                    ?: throw LlmError.Malformed("tool call at index ${accumulator.index} has no id")
+                if (!seenIds.add(id)) throw LlmError.Malformed("duplicate tool call id '$id'")
+                val name = accumulator.name?.takeIf { it.isNotEmpty() }
+                    ?: throw LlmError.Malformed("tool call $id has no function name")
+                val arguments = accumulator.arguments.toString()
+                validateArguments(id, arguments)
+                ToolCall(id, name, arguments)
+            }
+        }
+
+        private fun validateArguments(toolCallId: String, arguments: String) {
+            if (utf8Length(arguments) > MAX_ARGUMENTS_BYTES) {
+                throw LlmError.Malformed("tool call $toolCallId arguments exceed 64 KiB")
+            }
+            StrictJson.requireObject(arguments, "tool call $toolCallId arguments")
+        }
+
+        private fun decodeUsage(usage: JSONObject): Usage {
+            val promptDetails = strictObjectOrNull(usage, "prompt_tokens_details", "usage")
+            val completionDetails = strictObjectOrNull(usage, "completion_tokens_details", "usage")
+            val cachedInputTokens = promptDetails?.let { details ->
+                strictIntOrNull(details, "cached_tokens", "usage.prompt_tokens_details")
+                    ?: strictIntOrNull(details, "cached_read_tokens", "usage.prompt_tokens_details")
+                    ?: 0
+            } ?: 0
+            val reasoningTokens = completionDetails?.let { details ->
+                strictIntOrNull(details, "reasoning_tokens", "usage.completion_tokens_details")
+            } ?: 0
+            return Usage(
+                inputTokens = strictIntOrNull(usage, "prompt_tokens", "usage") ?: 0,
+                outputTokens = strictIntOrNull(usage, "completion_tokens", "usage") ?: 0,
+                cachedInputTokens = cachedInputTokens,
+                reasoningTokens = reasoningTokens,
+            )
+        }
+    }
+}
+
+/** Exact media type the contract's request check expects. */
+private val JSON_MEDIA_TYPE = "application/json".toMediaType()
+
+/**
+ * OkHttp's own follow-up logic re-sends a request that receives `503` with `Retry-After: 0`. That
+ * would add a hidden request and make `attempts` disagree with the requests that reached the
+ * server, so a network interceptor (which runs before that follow-up decision) moves the header to
+ * a private name. The client's RetryPolicy reads it from there and owns the retry.
+ */
+private const val RETRY_AFTER_HEADER = "X-M0D-Retry-After"
+
+private val RETRY_AFTER_SHIELD = Interceptor { chain ->
+    val response = chain.proceed(chain.request())
+    val retryAfter = response.header("Retry-After")
+    if (response.code == 503 && retryAfter != null) {
+        response.newBuilder()
+            .removeHeader("Retry-After")
+            .header(RETRY_AFTER_HEADER, retryAfter)
+            .build()
+    } else {
+        response
+    }
+}
+
+/** Sentinel for "no whole-call deadline" (`ChatRequest.timeoutMs <= 0`). */
+private const val NO_DEADLINE = Long.MAX_VALUE
+
+/** Protocol limits (bytes); exceeded values are [LlmError.Malformed]. */
+private const val MAX_BODY_BYTES = 8L * 1024 * 1024
+private const val MAX_SSE_LINE_BYTES = 1024 * 1024
+private const val MAX_ARGUMENTS_BYTES = 64L * 1024
+
+/** How long cancel() waits for the worker to terminate after cancelling the call. */
+private const val CANCEL_JOIN_MS = 1_000L
+
+
+/**
+ * Shared default. Socket-level timeouts are disabled because the contract's deadline is the whole
+ * call across attempts (`ChatRequest.timeoutMs`, applied as the remaining budget on each attempt's
+ * Call timeout); per-call clients are derived with `newBuilder()`, which keeps this client's
+ * connection pool and dispatcher.
+ */
+private val DEFAULT_HTTP_CLIENT: OkHttpClient = OkHttpClient.Builder()
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(false)
+    .connectTimeout(0, TimeUnit.MILLISECONDS)
+    .readTimeout(0, TimeUnit.MILLISECONDS)
+    .writeTimeout(0, TimeUnit.MILLISECONDS)
+    .build()
+
+private class ToolCallAccumulator(val index: Int) {
+    var id: String? = null
+    var name: String? = null
+    val arguments = StringBuilder()
+    var argumentBytes: Long = 0L
+}
+
+/**
+ * Identity-different delegate for the client's [ProxySelector]; passing it to the builder resets
+ * OkHttp's per-client RouteDatabase while preserving the caller's proxy behaviour exactly.
+ */
+private class DelegatingProxySelector(private val delegate: ProxySelector) : ProxySelector() {
+    override fun select(uri: URI?): MutableList<Proxy>? = delegate.select(uri)
+
+    override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {
+        delegate.connectFailed(uri, sa, ioe)
+    }
+}
+
+/**
+ * Byte-level SSE line reader: strict UTF-8 (REPORT), CR/LF/CRLF, a 1 MiB line cap and an 8 MiB
+ * total-body cap. Lines are decoded only once complete, so multi-byte characters split across
+ * network flushes decode correctly.
+ */
+private class SseLineReader(private val body: ResponseBody) {
+
+    private val input: InputStream = body.byteStream()
+    private val buffer = ByteArray(8 * 1024)
+    private var position = 0
+    private var limit = 0
+    private var totalBytes = 0L
+    private var line = ByteArray(256)
+    private var lineLength = 0
+    private val decoder = Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+
+    /** Returns the next line (without its terminator), or null at EOF. */
+    fun readLine(): String? {
+        lineLength = 0
+        var sawBytes = false
+        while (true) {
+            val byte = nextByte()
+            if (byte == EOF) {
+                return if (sawBytes) decodeLine() else null
+            }
+            sawBytes = true
+            when (byte) {
+                LF -> return decodeLine()
+                CR -> {
+                    if (peekByte() == LF) position++
+                    return decodeLine()
+                }
+                else -> append(byte)
+            }
+        }
+    }
+
+    private fun append(byte: Int) {
+        if (lineLength == line.size) {
+            if (line.size >= MAX_SSE_LINE_BYTES) throw LlmError.Malformed("SSE line exceeds 1 MiB")
+            line = line.copyOf(minOf(MAX_SSE_LINE_BYTES, line.size * 2))
+        }
+        line[lineLength++] = byte.toByte()
+    }
+
+    private fun nextByte(): Int {
+        if (position == limit) {
+            val read = input.read(buffer)
+            if (read == -1) return EOF
+            position = 0
+            limit = read
+        }
+        totalBytes++
+        if (totalBytes > MAX_BODY_BYTES) throw LlmError.Malformed("response body exceeds 8 MiB")
+        return buffer[position++].toInt() and 0xFF
+    }
+
+    private fun peekByte(): Int {
+        if (position == limit) {
+            val read = input.read(buffer)
+            if (read == -1) return EOF
+            position = 0
+            limit = read
+        }
+        return buffer[position].toInt() and 0xFF
+    }
+
+    private fun decodeLine(): String {
+        if (lineLength == 0) return ""
+        val bytes = ByteBuffer.wrap(line, 0, lineLength)
+        return try {
+            decoder.decode(bytes).toString()
+        } catch (e: CharacterCodingException) {
+            throw LlmError.Malformed("invalid UTF-8 in the SSE stream")
+        }
+    }
+
+    private companion object {
+        const val EOF = -1
+        const val LF = 0x0A
+        const val CR = 0x0D
+    }
+}
+
+private fun decodeUtf8Strict(bytes: ByteArray, what: String): String {
+    val decoder = Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+    return try {
+        decoder.decode(ByteBuffer.wrap(bytes)).toString()
+    } catch (e: CharacterCodingException) {
+        throw LlmError.Malformed("invalid UTF-8 in the $what")
+    }
+}
+
+/** Exact UTF-8 byte length; stops early once [stopAfter] is exceeded. */
+private fun utf8Length(text: CharSequence, stopAfter: Long = Long.MAX_VALUE): Long {
+    var bytes = 0L
+    var index = 0
+    while (index < text.length) {
+        val c = text[index]
+        bytes += when {
+            c.code < 0x80 -> 1
+            c.code < 0x800 -> 2
+            Character.isHighSurrogate(c) && index + 1 < text.length && Character.isLowSurrogate(text[index + 1]) -> {
+                index++
+                4
+            }
+            else -> 3
+        }
+        index++
+        if (bytes > stopAfter) return bytes
+    }
+    return bytes
+}
+
+/** A non-empty incoming id/name may appear only once per tool-call index. */
+private fun mergeTag(incoming: String?, current: String?, label: String): String? {
+    if (incoming.isNullOrEmpty()) return current
+    if (current == null) return incoming
+    if (current != incoming) throw LlmError.Malformed("$label changed from '$current' to '$incoming'")
+    return current
+}
+
+private fun strictStringOrNull(source: JSONObject, key: String, path: String): String? {
+    if (!source.has(key)) return null
+    return when (val value = source.opt(key)) {
+        null, JSONObject.NULL -> null
+        is String -> value
+        else -> throw LlmError.Malformed("$path.$key must be a string or null")
+    }
+}
+
+private fun strictObjectOrNull(source: JSONObject, key: String, path: String): JSONObject? {
+    if (!source.has(key)) return null
+    return when (val value = source.opt(key)) {
+        null, JSONObject.NULL -> null
+        is JSONObject -> value
+        else -> throw LlmError.Malformed("$path.$key must be an object")
+    }
+}
+
+private fun strictArrayOrNull(source: JSONObject, key: String, path: String): JSONArray? {
+    if (!source.has(key)) return null
+    return when (val value = source.opt(key)) {
+        null, JSONObject.NULL -> null
+        is JSONArray -> value
+        else -> throw LlmError.Malformed("$path.$key must be an array")
+    }
+}
+
+private fun strictIntOrNull(source: JSONObject, key: String, path: String): Int? {
+    if (!source.has(key)) return null
+    val value = source.opt(key)
+    if (value === JSONObject.NULL) return null
+    return integralInt(value, "$path.$key")
+}
+
+/** Parses a required (when [required]) non-negative integer, rejecting strings/doubles/booleans. */
+private fun strictIndexOrNull(
+    source: JSONObject,
+    key: String,
+    path: String,
+    required: Boolean,
+): Int? {
+    if (!source.has(key)) {
+        if (required) throw LlmError.Malformed("$path.$key is required")
+        return null
+    }
+    val value = source.opt(key)
+    if (value === JSONObject.NULL) {
+        if (required) throw LlmError.Malformed("$path.$key is required")
+        return null
+    }
+    val number = integralInt(value, "$path.$key")
+    if (number < 0) throw LlmError.Malformed("$path.$key must be >= 0")
+    return number
+}
+
+private fun integralInt(value: Any?, path: String): Int {
+    val number = value as? Number ?: throw LlmError.Malformed("$path must be an integer")
+    val asDouble = number.toDouble()
+    if (!asDouble.isFinite() || asDouble != floor(asDouble) ||
+        asDouble < Int.MIN_VALUE.toDouble() || asDouble > Int.MAX_VALUE.toDouble()
+    ) {
+        throw LlmError.Malformed("$path must be an integer")
+    }
+    return asDouble.toInt()
+}
+
+private fun stopReason(raw: String): StopReason = when (raw) {
+    "tool_calls", "function_call" -> StopReason.ToolUse
+    "stop" -> StopReason.EndTurn
+    "length" -> StopReason.MaxTokens
+    "content_filter" -> StopReason.ContentFilter
+    else -> StopReason.Unknown(raw)
+}
+
+private fun abbreviate(text: String, max: Int = 200): String =
+    if (text.length <= max) text else text.take(max) + "\u2026"
+
+/** Serializes [ChatRequest] into the OpenAI Chat Completions request body. */
+internal object RequestJson {
+
+    fun encode(request: ChatRequest): String {
+        val body = JSONObject()
+        body.put("model", request.model)
+        body.put("messages", JSONArray().apply {
+            request.messages.forEach { message -> put(encodeMessage(message)) }
+        })
+        if (request.tools.isNotEmpty()) {
+            body.put("tools", JSONArray().apply {
+                request.tools.forEach { tool -> put(encodeTool(tool)) }
+            })
+            body.put("tool_choice", "auto")
+        }
+        body.put("stream", request.stream)
+        if (request.stream) {
+            body.put("stream_options", JSONObject().put("include_usage", true))
+        }
+        return body.toString()
+    }
+
+    private fun encodeTool(tool: ToolSpec): JSONObject = JSONObject().apply {
+        put("type", "function")
+        put("function", JSONObject().apply {
+            put("name", tool.name)
+            put("description", tool.description)
+            put("parameters", encodeParameters(tool))
+        })
+    }
+
+    private fun encodeParameters(tool: ToolSpec): JSONObject = try {
+        JSONObject(tool.parametersJsonSchema)
+    } catch (e: JSONException) {
+        throw LlmError.Malformed(
+            "tool '${tool.name}' parametersJsonSchema is not a JSON object: " +
+                abbreviate(tool.parametersJsonSchema),
+        )
+    }
+
+    private fun encodeMessage(message: Message): JSONObject = when (message) {
+        is Message.System -> JSONObject().apply {
+            put("role", "system")
+            put("content", message.text)
+        }
+
+        is Message.User -> JSONObject().apply {
+            put("role", "user")
+            put("content", encodeUserContent(message.parts))
+        }
+
+        is Message.Assistant -> JSONObject().apply {
+            put("role", "assistant")
+            put("content", message.text ?: JSONObject.NULL)
+            if (message.toolCalls.isNotEmpty()) {
+                put("tool_calls", JSONArray().apply {
+                    message.toolCalls.forEach { call ->
+                        put(JSONObject().apply {
+                            put("id", call.id)
+                            put("type", "function")
+                            put("function", JSONObject().apply {
+                                put("name", call.name)
+                                // Tool arguments stay raw JSON text; no re-encoding.
+                                put("arguments", call.argumentsJson)
+                            })
+                        })
+                    }
+                })
+            }
+        }
+
+        is Message.ToolResult -> JSONObject().apply {
+            put("role", "tool")
+            put("tool_call_id", message.toolCallId)
+            put("content", message.content)
+        }
+    }
+
+    private fun encodeUserContent(parts: List<Part>): Any {
+        if (parts.size == 1 && parts[0] is Part.Text) {
+            return (parts[0] as Part.Text).text
+        }
+        return JSONArray().apply {
+            parts.forEach { part ->
+                put(when (part) {
+                    is Part.Text -> JSONObject().apply {
+                        put("type", "text")
+                        put("text", part.text)
+                    }
+
+                    is Part.Image -> JSONObject().apply {
+                        put("type", "image_url")
+                        put("image_url", JSONObject().put(
+                            "url",
+                            "data:${part.mime};base64," + Base64.getEncoder().encodeToString(part.bytes),
+                        ))
+                    }
+                })
+            }
+        }
+    }
+}

@@ -24,8 +24,9 @@ class ScriptedPlan(
     private val scenario: String,
     private val nonce: String,
     private val taskId: String,
+    private val plannedBody: String? = null,
 ) {
-    private val body = "T5B-$nonce"
+    private val body = plannedBody ?: "T5B-$nonce"
     private val targetPkg = M0cService.TARGET_PKG
 
     fun run() {
@@ -44,6 +45,7 @@ class ScriptedPlan(
                 expectedEffect = null,
             )
             val focusResult = engine.submit(focus)
+            service.agentEvent("agent-step", mapOf("step" to "focus", "state" to focusResult.state.name))
             service.recorder.record(
                 "step",
                 mapOf(
@@ -63,6 +65,7 @@ class ScriptedPlan(
                 expectedEffect = null,
             )
             val setResult = engine.submit(setText)
+            service.agentEvent("agent-step", mapOf("step" to "setText", "state" to setResult.state.name))
             service.recorder.record(
                 "step",
                 mapOf(
@@ -130,6 +133,7 @@ class ScriptedPlan(
                     )
                 }
             }
+            service.agentEvent("agent-step", mapOf("step" to "send", "state" to "CURRENT"))
             val sendResult = engine.submit(send)
             recordEnd(sendResult)
         } catch (t: Throwable) {
@@ -144,6 +148,14 @@ class ScriptedPlan(
     }
 
     private fun recordEnd(result: FlowResult) {
+        service.agentEvent(
+            "agent-flow",
+            mapOf(
+                "state" to result.state.name,
+                "status" to result.action.status.name,
+                "reason" to result.action.reason,
+            ),
+        )
         service.recorder.record(
             "flow-end",
             mapOf(
