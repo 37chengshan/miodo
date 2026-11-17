@@ -24,6 +24,11 @@ open class MemoryKeyValueStore(initial: Map<String, String> = emptyMap()) : KeyV
         return true
     }
 
+    override fun putAll(values: Map<String, String>): Boolean {
+        this.values.putAll(values)
+        return true
+    }
+
     override fun remove(key: String): Boolean {
         values.remove(key)
         return true

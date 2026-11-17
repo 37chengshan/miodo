@@ -70,10 +70,9 @@ object VoiceSelfTest {
             val summary = "engine=${result.engine} ms=${result.ms} text=${result.text}"
             log(summary)
 
-            // Also on disk, so the host can read it without scraping logcat.
-            runCatching {
-                File(app.getExternalFilesDir(null), "voice-selftest.txt").writeText(summary + "\n")
-            }
+            // Also on disk (app-private, readable through `run-as`), so the host can read it
+            // without scraping logcat.
+            runCatching { File(app.filesDir, "voice-selftest.txt").writeText(summary + "\n") }
             summary
         }
 
