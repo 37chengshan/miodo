@@ -84,3 +84,9 @@
 r5 pass=8 fail=0）。W1 F-fix4（522b2e2，含合并 audit/f-ui-agent）agent 224/core 99/appui 4/oracle 绿，最后一轮 OCR-F3 在跑（只拦可复现高危）。VOICE（a2b3c42）voice 76/agent 224 绿。W2 回归修复 b8b01ff，对照图逐相位一致 → AUDIT-E 合入 t10/integrate。
 
 - 18:23 OCR-A 8 条全部转 A-fix1（含 release 跨包广播带正文、debug 接收器无调用方限制、脚本清证据的 sh -c 无效）+ rebase 到 integrate。AUDIT-BCD 拆分：W2 BCD-D（D1–D9）、W1 BCD-B（B3 B8 B9 C7 C8），主控做布局与设计类。
+
+- 18:30 真实调用（主控）：DeepSeek ASR 云端经 VOICE 链路（WavFileRecorder→VoiceInput→Router→CloudAsr）中英文各 1 次，5560，临时 worktree /tmp/pa-vt（不提交），之后 pm clear。
+
+- 18:31 VOICE 云端实测通过：中文 1690 ms「打开微信，给妈妈发一条消息，说我今晚七点到家。」，英文 1396 ms「Open settings and turn on dark mode.」，engine=Cloud(deepseek-asr)，key 文件读后即删、logcat 无 key。
+
+- 18:52 主控 BCD-C（audit/bcd-c）：C1 整颗胶囊可聚焦（L1 4 例 + 5560 实测上沿/下沿/空隙）；C2 底部至少 12+8dp；C9 键盘弹起时猫入顶栏、问候淡出、快捷句贴输入框（录屏逐帧，只给快捷句加键盘内边距避免问候跳动）；B2 抽屉底栏只有头像和齿轮可点；返回键标签；2 倍字号首页让出提醒条。appui 8/0。
