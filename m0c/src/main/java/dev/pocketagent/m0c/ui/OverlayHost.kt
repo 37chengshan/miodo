@@ -78,6 +78,15 @@ class OverlayHost(
         if (view == null) attach()
     }
 
+    /** The task ended: say so for a moment (a tick or the reason), then go. */
+    fun finish(ok: Boolean, text: String) {
+        coords.clear()
+        state.value = CapsuleState.Finished(ok, text)
+        if (view == null) attach()
+        val shown = state.value
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (state.value === shown) hide() }, FINISH_MS)
+    }
+
     fun hide() {
         state.value = CapsuleState.Hidden
         coords.clear()
@@ -153,6 +162,7 @@ class OverlayHost(
     private companion object {
         const val MIN_CARD = 420
         const val MIN_BOTTOM = 56
+        const val FINISH_MS = 1800L
     }
 
     private fun drag(dy: Float) {
