@@ -425,20 +425,26 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             }
             // AUDIT-H #2: what the next send answers. It is a strip above the field, so the field keeps its place.
             replyTo?.let { (id, text) ->
+                // AUDIT-H-FIX1 #3: the same width as the field (16 dp in, which is the Composer's own padding),
+                // a 3 dp brand bar instead of an arrow that read as "send", and a full 48 dp target for ×.
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 4.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                        .background(t.card).padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = COMPOSER_EDGE).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                        .background(t.card)
+                        .then(if (t.dark) Modifier else Modifier.border(1.dp, t.line, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)))
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    GlyphIcon(Glyph.ArrowUp, t.blueText, Modifier.graphicsLayer { rotationZ = 180f }, size = 12.dp, weight = 2.dp)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    // `fillMaxHeight` inside a Row with no bounded height measured as the *page*: the bar ran down
+                    // the whole screen. `matchParentSize` on a Box-backed strip is the same idea, bounded by the row.
+                    Box(Modifier.align(Alignment.CenterVertically).width(3.dp).height(36.dp).background(t.blue))
+                    Column(Modifier.weight(1f).padding(start = 12.dp, top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         BasicText(stringResource(R.string.reply_to), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
                         BasicText(text.lines().first().take(80), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
                     }
-                    Box(Modifier.size(28.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(role = Role.Button) { replyTo = null }
+                    Box(Modifier.size(48.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(role = Role.Button) { replyTo = null }
                         .semantics { contentDescription = ctx.getString(R.string.reply_cancel) }, contentAlignment = Alignment.Center) {
-                        GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 12.dp, weight = 2.2.dp)
+                        GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 14.dp, weight = 2.2.dp)
                     }
                 }
             }
@@ -709,6 +715,10 @@ private fun Bubble(
     // Held: the bubble sinks a little; let go after the long press and the bar and menu are there.
     val sink by animateFloatAsState(if (menu) 0.96f else 1f, spring(0.6f, 700f), label = "sink")
     val hl by animateFloatAsState(if (highlighted) 1f else 0f, tween(if (highlighted) 220 else 520), label = "hl")
+    // The bubble's own rectangle, so the menu can align to it and the dim can leave it lit.
+    var bubbleAt by remember { mutableStateOf<androidx.compose.ui.unit.IntRect?>(null) }
+    val densityNow = LocalDensity.current
+    val dpPx: (androidx.compose.ui.unit.Dp) -> Int = { with(densityNow) { it.roundToPx() } }
     val actions = remember(text, onReply, onReact) {
         BubbleActions(
             reply = onReply,
@@ -721,22 +731,59 @@ private fun Bubble(
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start) {
         if (outgoing) Spacer(Modifier.width(60.dp))
+        // Where the bubble is on screen, so the reactions can sit above it and the menu below it, and so the dim
+        // can leave exactly this bubble lit (AUDIT-H-FIX1 #1/#4).
+        Box(Modifier.onGloballyPositioned { c ->
+            // The page's own coordinates: the same space the scrim and the popups are positioned in.
+            val o = c.positionInRoot()
+            bubbleAt = androidx.compose.ui.unit.IntRect(
+                o.x.toInt(), o.y.toInt(),
+                (o.x + c.size.width).toInt(), (o.y + c.size.height).toInt(),
+            )
+        }) {
         Box {
-        val above = with(LocalDensity.current) { 46.dp.roundToPx() }
-        // One popup, one card: the reactions on top and the actions under them. Two popups (reactions above the
-        // bubble, menu below it) looked right but the non-focusable one could not be tapped and, worse, never
-        // reached the accessibility tree — so the emoji a TalkBack user was told about could not be pressed.
-        if (onReact != null || onReply != null) MenuPopup(
+        // The dim: everything but this bubble, at 8 % in light and 30 % in dark.
+        MenuScrim(menu, bubbleAt, t.dark) { menu = false }
+        // Reactions above the bubble, aligned to the bubble's own edge (right for the owner, left for the cat).
+        if (onReact != null) MenuPopup(
             visible = menu,
             onDismissRequest = { menu = false },
-            origin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f),
-            positioner = positionedAt { anchor, _, _, _ -> IntOffset(anchor.center.x - 180, anchor.bottom + 8) },
-        ) {
-            Column {
-                if (onReact != null) ReactionBar(reaction, onPick = { onReact(it); menu = false; haptics.performHapticFeedback(HapticFeedbackType.Confirm) }, onMore = null)
-                BubbleMenu(actions, onDismiss = { menu = false })
-            }
-        }
+            // It grows from the bubble's edge, not from its middle (AUDIT-H-FIX1 #1).
+            origin = androidx.compose.ui.graphics.TransformOrigin(if (outgoing) 1f else 0f, 1f),
+            positioner = positionedAt { anchor, window, _, popup ->
+                // The anchor is the whole row; the bubble's own rectangle is what these must clear.
+                val b = bubbleAt
+                val top = b?.top ?: anchor.top
+                val bottom = b?.bottom ?: anchor.bottom
+                val left = b?.left ?: anchor.left
+                val right = b?.right ?: anchor.right
+                val edge = if (outgoing) right - popup.width else left
+                val x = edge.coerceIn(dpPx(MENU_EDGE), (window.width - popup.width - dpPx(MENU_EDGE)).coerceAtLeast(dpPx(MENU_EDGE)))
+                // Above the bubble unless there is no room up there, then just under it (never clipped).
+                val y = if (top - popup.height - dpPx(8.dp) >= 0) top - popup.height - dpPx(8.dp) else bottom + dpPx(8.dp)
+                IntOffset(x, y)
+            },
+            focusable = false,
+        ) { ReactionBar(reaction, onPick = { onReact(it); menu = false; haptics.performHapticFeedback(HapticFeedbackType.Confirm) }, onMore = null) }
+        // The menu below the bubble, same edge, content width.
+        if (onReply != null || onReact != null) MenuPopup(
+            visible = menu,
+            onDismissRequest = { menu = false },
+            origin = androidx.compose.ui.graphics.TransformOrigin(if (outgoing) 1f else 0f, 0f),
+            positioner = positionedAt { anchor, window, _, popup ->
+                val b = bubbleAt
+                val left = b?.left ?: anchor.left
+                val right = b?.right ?: anchor.right
+                val top = b?.top ?: anchor.top
+                val bottom = b?.bottom ?: anchor.bottom
+                val edge = if (outgoing) right - popup.width else left
+                val x = edge.coerceIn(dpPx(MENU_EDGE), (window.width - popup.width - dpPx(MENU_EDGE)).coerceAtLeast(dpPx(MENU_EDGE)))
+                // Under the bubble unless it would leave the screen, then above it.
+                val under = bottom + dpPx(8.dp)
+                val y = if (under + popup.height <= window.height) under else (top - popup.height - dpPx(8.dp)).coerceAtLeast(0)
+                IntOffset(x, y)
+            },
+        ) { BubbleMenu(actions, onDismiss = { menu = false }) }
         Column(horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start) {
             // AUDIT-H #2: the quoted line, above the words it answers. A tap goes back to it.
             if (quote != null) {
@@ -771,6 +818,7 @@ private fun Bubble(
                         .semantics { contentDescription = "reaction $reaction" },
                     style = TextStyle(fontSize = IosType.footnote))
             }
+        }
         }
         }
         if (!outgoing) Spacer(Modifier.width(60.dp))

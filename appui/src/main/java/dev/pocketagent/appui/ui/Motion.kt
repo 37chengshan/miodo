@@ -1,5 +1,8 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -11,6 +14,10 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -86,3 +93,32 @@ fun positionedAt(where: (anchor: IntRect, window: IntSize, layout: LayoutDirecti
         override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) =
             where(anchorBounds, windowSize, layoutDirection, popupContentSize)
     }
+
+/**
+ * AUDIT-H-FIX1: the dim behind a bubble's menu. It is drawn as four rectangles around [hole] rather than one
+ * full-screen layer with the bubble copied on top: the bubble stays exactly where it is and keeps its own
+ * semantics, and a non-focusable popup can hold a picture (it only failed before when it held *buttons*).
+ */
+@Composable
+fun MenuScrim(visible: Boolean, hole: IntRect?, dark: Boolean, onDismiss: () -> Unit) {
+    if (!visible) return
+    Popup(popupPositionProvider = positionedAt { _, _, _, _ -> IntOffset.Zero },
+        onDismissRequest = onDismiss, properties = PopupProperties(focusable = false)) {
+        Box(Modifier.fillMaxSize()) {
+            Canvas(Modifier.fillMaxSize()) {
+                val veil = if (dark) 0.30f else 0.08f
+                val shade = Color.Black.copy(alpha = veil)
+                if (hole == null) { drawRect(shade); return@Canvas }
+                val l = hole.left.toFloat().coerceIn(0f, size.width)
+                val t = hole.top.toFloat().coerceIn(0f, size.height)
+                val r = hole.right.toFloat().coerceIn(0f, size.width)
+                val b = hole.bottom.toFloat().coerceIn(0f, size.height)
+                // Above, below, left and right of the bubble: everything dims except the bubble.
+                drawRect(shade, Offset.Zero, Size(size.width, t))
+                drawRect(shade, Offset(0f, b), Size(size.width, (size.height - b).coerceAtLeast(0f)))
+                drawRect(shade, Offset(0f, t), Size(l, (b - t).coerceAtLeast(0f)))
+                drawRect(shade, Offset(r, t), Size((size.width - r).coerceAtLeast(0f), (b - t).coerceAtLeast(0f)))
+            }
+        }
+    }
+}

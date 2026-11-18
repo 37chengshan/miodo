@@ -139,7 +139,7 @@ fun Composer(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
     // The entry sits beside the field, and only moves above it when there is no room (2× font, narrow window).
     val entryAbove = onVoiceCall != null && callEntryMovesAbove(maxWidth.value, androidx.compose.ui.platform.LocalDensity.current.fontScale)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = COMPOSER_EDGE).padding(top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         AnimatedVisibility(problem != null, enter = fadeIn(), exit = fadeOut()) {
             BasicText(problem.orEmpty(), Modifier.padding(horizontal = 16.dp), style = TextStyle(color = t.red, fontSize = IosType.footnote))
         }
@@ -369,3 +369,6 @@ fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolea
         }
     }
 }
+
+/** AUDIT-H-FIX1: the field's own side margin. The reply card sits at the same width, so it reads as part of it. */
+val COMPOSER_EDGE = 16.dp

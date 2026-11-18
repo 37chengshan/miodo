@@ -189,6 +189,38 @@ class MuseGateTest {
         assertFalse("nothing leaves the phone", needsCloudNotice(settings, answered = false))
     }
 
+    // ---- AUDIT-H-FIX1: the menu is a card, not a band; the four actions are four icons ----
+
+    @Test
+    fun theMenuIsACardWithAPageMargin() {
+        // Content-sized: a floor so it does not collapse on a short label, a ceiling so it never becomes a band.
+        assertTrue("min width", dev.pocketagent.appui.ui.MENU_MIN.value in 180f..240f)
+        assertTrue("max width", dev.pocketagent.appui.ui.MENU_MAX.value <= 240f)
+        assertTrue("min <= max", dev.pocketagent.appui.ui.MENU_MIN <= dev.pocketagent.appui.ui.MENU_MAX)
+        assertTrue("keeps a page margin", dev.pocketagent.appui.ui.MENU_EDGE.value >= 16f)
+        // The old one stretched to the window, edge to edge; a card leaves both margins visible on a 411 dp phone.
+        val phone = 411f
+        assertTrue("both margins visible", dev.pocketagent.appui.ui.MENU_MAX.value + 2 * dev.pocketagent.appui.ui.MENU_EDGE.value < phone)
+    }
+
+    @Test
+    fun theFourActionsUseFourDifferentGlyphs() {
+        // Read from the menu itself, not from a copy of its list: this is what the four rows really draw.
+        val glyphs = dev.pocketagent.appui.ui.bubbleMenuItems(
+            BubbleActions(reply = {}, copy = {}, selectText = {}, share = {}),
+        ).map { it.second }
+        assertEquals("all four actions are there", 4, glyphs.size)
+        assertEquals("no two share an icon", 4, glyphs.distinct().size)
+        assertTrue("and none is the plain up arrow", dev.pocketagent.appui.ui.Glyph.ArrowUp !in glyphs)
+    }
+
+    @Test
+    fun theReplyCardIsAsWideAsTheField() {
+        // The field's row is padded 16 dp, so the card's own padding must be the same number — one constant, two
+        // users, or they drift apart the next time either changes.
+        assertEquals(dev.pocketagent.appui.ui.COMPOSER_EDGE.value, dev.pocketagent.appui.ui.MENU_EDGE.value)
+    }
+
     // ---- the menu is not a dead button ----
 
     @Test

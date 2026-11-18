@@ -113,19 +113,23 @@ private fun ReactionChip(emoji: String, chosen: Boolean, reduce: Boolean, delayM
 fun BubbleMenu(actions: BubbleActions, onDismiss: () -> Unit) {
     val t = tint
     val shape = RoundedCornerShape(12.dp)
-    val items = buildList<Triple<Int, Glyph, () -> Unit>> {
-        actions.reply?.let { add(Triple(R.string.bubble_reply, Glyph.ArrowUp, it)) }
-        actions.copy?.let { add(Triple(R.string.bubble_copy, Glyph.Compose, it)) }
-        actions.selectText?.let { add(Triple(R.string.bubble_select, Glyph.Pencil, it)) }
-        actions.share?.let { add(Triple(R.string.bubble_share, Glyph.ArrowUp, it)) }
-    }
+    // AUDIT-H-FIX1: four different glyphs. Reply used to share the up arrow with Share, and Copy borrowed the
+    // pencil, so three of the four read as the same action.
+    val items = bubbleMenuItems(actions)
     Column(
-        Modifier.shadow(12.dp, shape).clip(shape).background(if (t.dark) Color(0xFF2C2C2E) else Color.White)
+        Modifier
+            // AUDIT-H-FIX1: it used to stretch the full width (a band across the screen). It now takes the width
+            // its longest label needs, never more than MENU_MAX, with the page's 16 dp edge kept by the positioner.
+            .widthIn(min = MENU_MIN, max = MENU_MAX)
+            .shadow(14.dp, shape, ambientColor = Color.Black.copy(alpha = .18f), spotColor = Color.Black.copy(alpha = .18f))
+            .clip(shape).background(if (t.dark) Color(0xFF2C2C2E) else Color.White)
             .semantics { customActions = accessibilityActions(actions, onDismiss) },
     ) {
         items.forEachIndexed { i, (label, glyph, run) ->
             Row(
-                Modifier.fillMaxWidth().clickable(role = Role.Button) { onDismiss(); run() }
+                // No fillMaxWidth: it asked the parent for the whole popup width, which defeated the card's own
+                // widthIn and made the menu a band again (AUDIT-H-FIX1 #1).
+                Modifier.clickable(role = Role.Button) { onDismiss(); run() }
                     .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -153,3 +157,19 @@ fun accessibilityActions(actions: BubbleActions, onDismiss: () -> Unit = {}): Li
     add("Share", actions.share)
     actions.react?.let { r -> REACTIONS.forEach { e -> add("React $e") { r(e) } } }
 }
+
+/** AUDIT-H-FIX1: the menu's own width. Content-sized within these, so it reads as a card, not a band. */
+val MENU_MIN = 200.dp
+val MENU_MAX = 240.dp
+
+/** The page edge the menu keeps from the screen, on whichever side it is aligned. */
+val MENU_EDGE = 16.dp
+
+/** What the menu shows, in order, as (label, glyph, action) — the shape the gate test checks for distinct icons. */
+fun bubbleMenuItems(actions: BubbleActions): List<Triple<Int, Glyph, () -> Unit>> =
+    buildList {
+        actions.reply?.let { add(Triple(R.string.bubble_reply, Glyph.Reply, it)) }
+        actions.copy?.let { add(Triple(R.string.bubble_copy, Glyph.Copy2, it)) }
+        actions.selectText?.let { add(Triple(R.string.bubble_select, Glyph.TextCursor, it)) }
+        actions.share?.let { add(Triple(R.string.bubble_share, Glyph.Share, it)) }
+    }

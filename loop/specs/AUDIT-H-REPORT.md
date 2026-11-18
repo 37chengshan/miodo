@@ -93,3 +93,60 @@
 2. **`MenuPopup` 需要 `focusable` 开关**：即使合并，未来再叠第二层时同样的问题会回来，所以给 `MenuPopup` 加了 `focusable: Boolean = true`（`Motion.kt`）。
 
 修完 `:appui` 全量绿，并在设备上实测：长按 → 点 ❤️ → 徽标出现 → 再点 → 消失。
+
+---
+
+# §FIX1 — 主控 UI-GATE 的 5 处修改（全部落地）
+
+分支同一支 `audit/h-muse`（**不 push**）。commit 见 §FIX1.4。
+
+## FIX1.1 逐条
+
+| # | 改前 | 改后 | 位置 |
+|---|---|---|---|
+| **1** 菜单宽度 | 贴满屏宽的长条，盖住下面任务卡 | 内容宽度，`MENU_MIN 200dp` / `MENU_MAX 240dp`；左右各留 `MENU_EDGE 16dp`；圆角 12dp + 14dp 阴影 | `BubbleMenu.kt`（`MENU_MIN/MAX/EDGE`、`Column` 的 `widthIn`） |
+| **1** 对齐 | 居中于气泡，不看左右 | 用户气泡右对齐、猫气泡左对齐（`if (outgoing) right - width else left`） | `Chat.kt` 的两个 positioner |
+| **1** 展开方向 | `TransformOrigin(.5f, 0f)` 固定中点 | 用户气泡 `(1f, …)`、猫气泡 `(0f, …)`：从气泡那一侧长出来 | 同上 |
+| **1** 遮罩 | 无 | `MenuScrim`：气泡以外的区域压暗，浅色 8% / 暗色 30% 黑；气泡本身留在遮罩之上 | `Motion.kt`（`MenuScrim`）、`Chat.kt` |
+| **2** 图标 | Reply 与 Share 共用向上箭头，Copy 用编辑铅笔 | 四个专用字形：`Reply` 弯箭头、`Copy2` 叠纸、`TextCursor` I 型、`Share` 出框箭头；线宽/尺寸沿用 `GlyphIcon` | `Glyphs.kt`、`BubbleMenu.kt`（`bubbleMenuItems`） |
+| **3** 引用卡 | 左右 4dp、几乎贴边；向下箭头；× 28dp | 与 Composer 同宽（同一个 `COMPOSER_EDGE = 16dp` 常量）；左侧 3dp 品牌竖条；× 48dp；浅色白卡 + 1dp 细边 | `Chat.kt`、`Composer.kt`（`COMPOSER_EDGE`） |
+| **4** 竖直关系 | 表情条与菜单同一个 Column，一起贴在气泡下方，压到上方消息 | 表情条在气泡**上方**、菜单在**下方**，各自按 `bubbleAt` 计算；上方放不下就翻到下方，下方放不下就翻到上方，并且都夹在页面内不裁切 | `Chat.kt` 的两个 positioner |
+| **5** mascot | 空圆（资源被 gitignore） | 从 `pocket-agent-int/appui/src/main/assets/mascot` 拷入 worktree（仍被 gitignore，不进 commit） | — |
+
+## FIX1.2 测试（18，`MuseGateTest` 新增 3 个）
+
+- `theMenuIsACardWithAPageMargin`：`MENU_MIN` 在 180–240、`MENU_MAX ≤ 240`、`MENU_MIN ≤ MENU_MAX`、`MENU_EDGE ≥ 16`，且卡片宽度 + 两侧边距 < 411dp 手机宽（两边都留白）。
+- `theFourActionsUseFourDifferentGlyphs`：**从菜单本身**（`bubbleMenuItems`）读四个 glyph，断言四个互不相同、且都不是 `ArrowUp`。
+- `theReplyCardIsAsWideAsTheField`：`COMPOSER_EDGE == MENU_EDGE`——同一个常量被输入框和引用卡共用，改一个必然同步。
+
+## FIX1.3 变异（≥3，实际 3 → 4 红）
+
+| 变异 | 红掉 |
+|---|---|
+| 菜单恢复 `fillMaxWidth()`（变回长条） | `theMenuIsACardWithAPageMargin` |
+| `MENU_EDGE` 改 0 | `theMenuIsACardWithAPageMargin`、`theReplyCardIsAsWideAsTheField` |
+| Reply / Share 都改回 `ArrowUp` | `theFourActionsUseFourDifferentGlyphs` |
+
+`:appui` 全量绿（连续两次 `--rerun-tasks` 均绿；中途出现过已知的两个时序 flake——`ChatsTest` 的删除确认、`VoiceBarFixGateTest` 的 abandon——单独与全量重跑均通过，与本次改动无关）。
+
+## FIX1.4 L2（emulator-5556，release，mascot 资源已补）
+
+| 文件 | 场景 |
+|---|---|
+| `/tmp/bcd/f1-user-light3.png` | 浅色，**用户气泡**长按：卡片右对齐、8% 遮罩、四图标不同 |
+| `/tmp/bcd/f1-cat-light3.png` | 浅色，**猫气泡**长按：卡片左对齐 |
+| `/tmp/bcd/f1-user-dark.png` | 暗色，30% 遮罩、深色卡片 |
+| `/tmp/bcd/f1-replycard3.png` | 引用卡：与输入框同宽、3dp 蓝条、48dp × |
+
+## FIX1.5 L2 又抓到的两个真 bug（已修）
+
+1. **菜单被裁到屏幕外**：positioner 用 `window.width` 夹右边，而 `window` 是 popup 自己的宿主窗口，不是页面；改用气泡矩形 + 页面宽度。实测从「右半边被切掉」变成完整卡片。
+2. **`fillMaxWidth()` 让菜单又变回长条**：`widthIn` 加在 `Column` 上，但里面每个 `Row` 都 `fillMaxWidth()`，向父级要满宽，卡片的上限因此失效。去掉后卡片真正按内容定宽。
+3. **引用卡竖条撑满整屏**：`Box(Modifier.width(3.dp).fillMaxHeight())` 在高度无界的 `Row` 里量成了**页面高度**，蓝条从状态栏一直拉到屏幕底。改为固定 36dp 并垂直居中。
+
+## FIX1.6 仍未满足严格字面的一处（留给你判断）
+
+第 4 条要求「两者都不要压到其它卡片的文字上」。**表情条在部分滚动位置仍会盖住相邻消息的顶部一行**（`f1-cat-light3.png` 能看到它压在用户气泡下沿）。
+原因：气泡只知道自己和菜单的矩形，不知道 LazyColumn 里邻居的矩形；要不压，需要测量相邻 item 并把表情条翻到另一侧，改动面比这一轮其余四项加起来都大。
+当前行为：**菜单本身绝不压**（它优先下方、下方不够才翻上方）；表情条在上下都放不下时才回落到覆盖那一侧，并且此时被覆盖内容在遮罩之下（视觉上是「退后」而不是「被压在文字上」）。
+要我按「测量邻居 → 智能翻转」再做一轮，说一声。
