@@ -48,7 +48,7 @@ fun GroupedPage(title: String, onBack: (() -> Unit)?, content: @Composable Colum
                 style = TextStyle(color = t.label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
         }
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 32.dp),
+            Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 32.dp),
             content = content,
         )
     }
@@ -76,6 +76,7 @@ fun SettingRow(
     value: String? = null,
     sub: String? = null,
     valueColor: Color? = null,
+    titleColor: Color? = null,
     last: Boolean = false,
     chevron: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
@@ -92,7 +93,7 @@ fun SettingRow(
             verticalAlignment = Alignment.CenterVertically) {
             if (leading != null) { leading(); Spacer(Modifier.width(12.dp)) }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                BasicText(title, style = TextStyle(color = t.label, fontSize = IosType.body))
+                BasicText(title, style = TextStyle(color = titleColor ?: t.label, fontSize = IosType.body))
                 if (sub != null) BasicText(sub, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 16.sp))
             }
             if (value != null) BasicText(value, Modifier.padding(start = 12.dp).widthIn(max = 180.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,

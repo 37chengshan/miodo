@@ -74,6 +74,17 @@ class MainActivity : ComponentActivity() {
         dev.pocketagent.appui.ui.Readiness.start(applicationContext)
         val steps = intent.getStringExtra("step")?.toIntOrNull() ?: 0
         val fake = intent.getBooleanExtra("fake", false)
+        // Old builds kept the key in plaintext prefs (`llm`); move it into the keystore-backed store.
+        dev.pocketagent.model.LegacyModelMigration.migrateFrom(applicationContext)
+        // Debug only: --es voiceWav <path> feeds a WAV file through the real recognition chain.
+        // The emulator runs with -no-audio, so this replaces the microphone (see VoiceSelfTest).
+        val wav = intent.getStringExtra("voiceWav")
+        if (wav != null && (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            dev.pocketagent.voice.VoiceTestHook.wavPath = wav
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                dev.pocketagent.voice.VoiceSelfTest.runAndLog(applicationContext, wav)
+            }
+        }
         // Debug builds only: plan every message as the fixed M0 Inbox test send (real-engine runs without a model key).
         val fixedPlanner = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && intent.getBooleanExtra("fixedPlanner", false)
         val session = SessionHolder.get(applicationContext) { if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language)).also { s -> repeat(steps) { s.next() }; if (intent.getBooleanExtra("handoff", false)) s.handoff() }
@@ -92,12 +103,14 @@ class MainActivity : ComponentActivity() {
             ) {
                 val prefs = remember { getSharedPreferences("app", MODE_PRIVATE) }
                 var welcomed by remember { mutableStateOf(prefs.getBoolean("welcomed", false) || intent.getBooleanExtra("skipWelcome", false)) }
-                var settings by remember { mutableStateOf(intent.getStringExtra("page") == "settings") }
+                var settings by remember { mutableStateOf(intent.getStringExtra("page") in setOf("settings", "model")) }
+                // Settings opened to fix the model (or by the debug deep link) starts on the model page.
+                var settingsAtModel by remember { mutableStateOf(intent.getStringExtra("page") == "model") }
                 var drawer by remember { mutableStateOf(intent.getStringExtra("page") == "drawer") }
                 var modelFromWelcome by remember { mutableStateOf(false) }
                 val chats = remember { Chats() }
                 val missing = rememberMissing()
-                val fix = rememberFixer(openModel = { settings = true })
+                val fix = rememberFixer(openModel = { settingsAtModel = true; settings = true })
                 // The chat stays composed under settings / welcome; once they have fully slid in, its motion stops.
                 var settingsCover by remember { mutableStateOf(false) }
                 var welcomeCover by remember { mutableStateOf(false) }
@@ -106,16 +119,16 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize()) {
                     DrawerHost(drawer, { drawer = it },
                         panel = { DrawerPanel(chats, onPick = { chats.open(session, it); drawer = false }, onNew = { chats.startNew(session); drawer = false },
-                            onDelete = { chats.delete(session, it) }, onSettings = { settings = true }) },
+                            onDelete = { chats.delete(session, it) }, onSettings = { settingsAtModel = false; settings = true }) },
                     ) {
                         CompositionLocalProvider(LocalCovered provides covered) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ (session as FakeSession).next() }) else null, initialDraft = draft,
                             onMenu = { chats.keep(session); drawer = true }, onNew = { chats.startNew(session) }, missing = missing, fix = fix) }
                     }
                     RisingSheet(settings, onDismiss = { settings = false }, onSettled = { settingsCover = it }) {
-                        SettingsScreen(onClose = { settings = false }, onWelcome = { settings = false; drawer = false; welcomed = false })
+                        androidx.compose.runtime.key(settingsAtModel) { SettingsScreen(onClose = { settings = false }, onWelcome = { settings = false; drawer = false; welcomed = false }, startAtModel = settingsAtModel) }
                     }
                     AnimatedVisibility(!welcomed, enter = fadeIn(tween(240)), exit = fadeOut(tween(300)) + scaleOut(tween(300), targetScale = 1.04f)) {
-                        if (modelFromWelcome) SettingsScreen(onClose = { modelFromWelcome = false }, onWelcome = { modelFromWelcome = false })
+                        if (modelFromWelcome) SettingsScreen(onClose = { modelFromWelcome = false }, onWelcome = { modelFromWelcome = false }, startAtModel = true)
                         else Welcome(onDone = { prefs.edit().putBoolean("welcomed", true).apply(); welcomed = true }, openModel = { modelFromWelcome = true })
                     }
                 }

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mdl_provider">Provider</string>
+    <string name="mdl_connection">Connection</string>
+    <string name="mdl_pick">Choose</string>
+    <string name="mdl_request_to">Requests go to %1$s</string>
+    <string name="mdl_bad_address">Not a valid address; start with http:// or https://</string>
+    <string name="mdl_key_footer">Stays on this phone and is not shown again after saving.</string>
+    <string name="mdl_key_new_address">The address changed, so enter the key again. The old key is never sent to a new address.</string>
+    <string name="mdl_forget_confirm">Tap again to delete the key</string>
+    <string name="mdl_custom">Custom</string>
+    <string name="mdl_note_deepseek">Official API</string>
+    <string name="mdl_note_openai">Official API</string>
+    <string name="mdl_note_anthropic">Claude official API</string>
+    <string name="mdl_note_gemini">Google official API</string>
+    <string name="mdl_note_openrouter">One key, many model makers</string>
+    <string name="mdl_note_siliconflow">Fast in mainland China</string>
+    <string name="mdl_note_custom">Any OpenAI-compatible address</string>
+    <string name="mdl_test_ok">Connected · %1$d ms</string>
+    <string name="mdl_test_not_found">Address or model not found</string>
+    <string name="mdl_test_rate">Rate limited; try again later</string>
+    <string name="mdl_test_network">Can’t reach it; check the network</string>
+    <string name="mdl_test_timeout">No answer in time</string>
+    <string name="mdl_test_tls">Secure connection failed (certificate or proxy)</string>
+    <string name="mdl_test_code">The server answered %1$d</string>
+    <string name="mdl_key_empty">The key is empty</string>
+    <string name="mdl_key_long">The key is too long</string>
+    <string name="mdl_key_chars">The key has a space, line break or non-ASCII character; paste it again</string>
+    <string name="mdl_save_key_failed">Couldn’t save the key; try again</string>
+    <string name="mdl_save_config_failed">Couldn’t save the settings; try again</string>
+    <string name="mdl_models_title">Choose a model</string>
+    <string name="mdl_models_loading">Reading the model list…</string>
+    <string name="mdl_models_empty">The provider listed no models; type one instead</string>
+    <string name="mdl_models_filter">Filter</string>
+    <string name="mdl_models_more">%1$d more; type to filter</string>
+    <string name="mdl_need_key">Enter a key first</string>
+    <string name="mdl_retry">Try again</string>
+</resources>

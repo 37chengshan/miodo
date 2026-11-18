@@ -13,6 +13,11 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.0.1-t10"
+        // The offline speech engine (sherpa-onnx, :voice) ships arm64 only: its native libraries are
+        // ~31 MB for that ABI alone, and four ABIs would add ~126 MB for no supported phone.
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     buildTypes {
@@ -41,6 +46,9 @@ android {
 
 dependencies {
     implementation(project(":agent"))
+    // VOICE: recorder, cloud/offline speech engines, model downloader.
+    implementation(project(":voice"))
+    testImplementation("junit:junit:4.13.2")
     implementation(platform("androidx.compose:compose-bom:2026.08.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")

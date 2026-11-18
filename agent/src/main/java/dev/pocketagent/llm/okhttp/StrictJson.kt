@@ -15,19 +15,24 @@ import java.util.HashSet
 internal object StrictJson {
 
     /** Requires [text] to hold exactly one complete JSON value; duplicate keys are rejected. */
-    fun requireDocument(text: String, what: String) {
-        Parser(text, what).parseDocument(objectRoot = false)
+    fun requireDocument(text: String, what: String, redact: (String) -> String = { it }) {
+        Parser(text, what, redact).parseDocument(objectRoot = false)
     }
 
     /** Requires [text] to hold exactly one complete JSON object; duplicate keys are rejected. */
-    fun requireObject(text: String, what: String) {
-        Parser(text, what).parseDocument(objectRoot = true)
+    fun requireObject(text: String, what: String, redact: (String) -> String = { it }) {
+        Parser(text, what, redact).parseDocument(objectRoot = true)
     }
 
     private const val MAX_DEPTH = 128
     private const val END = '\u0000'
 
-    private class Parser(private val text: String, private val what: String) {
+    private class Parser(
+        private val text: String,
+        private val what: String,
+        /** Applied before any quoted diagnostic is shortened, so a key is gone before its tail. */
+        private val redact: (String) -> String,
+    ) {
         private var index = 0
 
         fun parseDocument(objectRoot: Boolean) {
@@ -67,7 +72,7 @@ internal object StrictJson {
                 skipWhitespace()
                 if (peek() != '"') fail("object keys must be double-quoted strings")
                 val key = parseString()
-                if (!keys.add(key)) fail("duplicate object key \"${key.take(40)}\"")
+                if (!keys.add(key)) fail("duplicate object key \"${redact(key).take(40)}\"")
                 skipWhitespace()
                 expect(':')
                 parseValue(depth + 1)

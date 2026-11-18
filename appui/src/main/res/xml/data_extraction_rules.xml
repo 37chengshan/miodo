@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ rules, for both cloud backup and device-to-device transfer: secrets stay put.
+     `.xml.bak` leftovers of each prefs file are excluded by name as well. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="pocket_agent_secrets.xml" />
+        <exclude domain="sharedpref" path="pocket_agent_secrets.xml.bak" />
+        <exclude domain="sharedpref" path="pocket_agent_model.xml" />
+        <exclude domain="sharedpref" path="pocket_agent_model.xml.bak" />
+        <exclude domain="sharedpref" path="pocket_agent_voice.xml" />
+        <exclude domain="sharedpref" path="pocket_agent_voice.xml.bak" />
+        <exclude domain="sharedpref" path="llm.xml" />
+        <exclude domain="sharedpref" path="llm.xml.bak" />
+        <exclude domain="sharedpref" path="pocket_agent_llm.xml" />
+        <exclude domain="sharedpref" path="pocket_agent_llm.xml.bak" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="pocket_agent_secrets.xml" />
+        <exclude domain="sharedpref" path="pocket_agent_secrets.xml.bak" />
+        <exclude domain="sharedpref" path="pocket_agent_model.xml" />
+        <exclude domain="sharedpref" path="pocket_agent_model.xml.bak" />
+        <exclude domain="sharedpref" path="pocket_agent_voice.xml" />
+        <exclude domain="sharedpref" path="pocket_agent_voice.xml.bak" />
+        <exclude domain="sharedpref" path="llm.xml" />
+        <exclude domain="sharedpref" path="llm.xml.bak" />
+        <exclude domain="sharedpref" path="pocket_agent_llm.xml" />
+        <exclude domain="sharedpref" path="pocket_agent_llm.xml.bak" />
+    </device-transfer>
+</data-extraction-rules>

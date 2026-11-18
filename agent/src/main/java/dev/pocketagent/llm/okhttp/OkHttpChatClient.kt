@@ -161,16 +161,37 @@ class OkHttpChatClient(
             } catch (e: LlmError) {
                 // Contract: once cancel() happened, every await observes Cancelled, never an error
                 // that the cancellation itself produced.
-                publishedFailure = if (cancelled.get()) LlmError.Cancelled() else e
+                publishedFailure = if (cancelled.get()) LlmError.Cancelled() else redact(e)
             } catch (e: InterruptedException) {
                 publishedFailure = LlmError.Cancelled()
             } catch (e: Exception) {
-                // await() must only ever throw LlmError; surface internal bugs as Malformed.
-                publishedFailure = LlmError.Malformed("internal ${e.javaClass.simpleName}: ${e.message}")
+                // await() must only ever throw LlmError; surface internal bugs as Malformed, with no
+                // copied message (a header value — the key — can be inside one).
+                publishedFailure = LlmError.Malformed("internal ${e.javaClass.simpleName}")
             } finally {
                 done.countDown()
             }
         }
+
+        /**
+         * The key may sit in a server's error body or in a rejected 200 envelope; every outward error
+         * text is rewritten so it cannot travel. Substitution, not truncation.
+         */
+        private fun redact(error: LlmError): LlmError = when (error) {
+            is LlmError.Http -> LlmError.Http(error.code, redactSecret(error.body), error.attempts)
+            is LlmError.Malformed -> LlmError.Malformed(redactSecret(detail(error, "malformed: ")))
+            is LlmError.Truncated -> LlmError.Truncated(redactSecret(detail(error, "truncated: ")))
+            is LlmError.Tls -> LlmError.Tls(redactSecret(detail(error, "tls: ")))
+            else -> error
+        }
+
+        /** The LlmError constructors already prefix their detail; do not stack a second one. */
+        private fun detail(error: LlmError, prefix: String): String =
+            error.message.orEmpty().removePrefix(prefix)
+
+        /** See [redactSecretValue]: the key plain, JSON-escaped, or cut in half by a cap. */
+        private fun redactSecret(text: String): String =
+            if (apiKey.isEmpty()) text else redactSecretValue(text, apiKey)
 
         private fun execute(): Turn {
             val payload = RequestJson.encode(request)
@@ -197,11 +218,16 @@ class OkHttpChatClient(
                 if (cancelled.get()) throw LlmError.Cancelled()
                 val remainingMs = remainingMillis(deadlineAt)
                 if (remainingMs <= 0L) throw LlmError.Timeout()
-                val outgoing = Request.Builder()
-                    .url(endpoint)
-                    .header("Authorization", "Bearer $apiKey")
-                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
-                    .build()
+                val outgoing = try {
+                    Request.Builder()
+                        .url(endpoint)
+                        .header("Authorization", "Bearer $apiKey")
+                        .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                        .build()
+                } catch (e: IllegalArgumentException) {
+                    // Never copy the message: OkHttp's header validation quotes the value (the key).
+                    throw LlmError.Malformed("the request headers are not valid")
+                }
                 val call = client.newCall(outgoing)
                 activeCall = call
                 if (remainingMs != NO_DEADLINE) {
@@ -382,15 +408,15 @@ class OkHttpChatClient(
                     pendingData.clear()
                     if (payload == "[DONE]") break
                     // Strict syntax + exactly one value before org.json gets to be lenient.
-                    StrictJson.requireDocument(payload, "SSE data")
+                    StrictJson.requireDocument(payload, "SSE data", ::redactSecret)
                     val chunk = try {
                         JSONObject(payload)
                     } catch (e: JSONException) {
-                        throw LlmError.Malformed("SSE data is not a JSON object: ${abbreviate(payload)}")
+                        throw LlmError.Malformed("SSE data is not a JSON object: ${abbreviate(redactSecret(payload))}")
                     }
                     if (chunk.has("error") && !chunk.isNull("error")) {
                         throw LlmError.Malformed(
-                            "error object inside a 200 stream: ${abbreviate(chunk.opt("error").toString())}",
+                            "error object inside a 200 stream: ${abbreviate(redactSecret(chunk.opt("error")?.toString().orEmpty()))}",
                         )
                     }
                     val choices = strictArrayOrNull(chunk, "choices", "chunk")
@@ -500,11 +526,11 @@ class OkHttpChatClient(
             val body = response.body ?: throw LlmError.Empty()
             val payload = decodeUtf8Strict(readBodyCapped(body), "response body")
             // Strict syntax + exactly one value before org.json gets to be lenient.
-            StrictJson.requireDocument(payload, "response body")
+            StrictJson.requireDocument(payload, "response body", ::redactSecret)
             val root = try {
                 JSONObject(payload)
             } catch (e: JSONException) {
-                throw LlmError.Malformed("response body is not a JSON object: ${abbreviate(payload)}")
+                throw LlmError.Malformed("response body is not a JSON object: ${abbreviate(redactSecret(payload))}")
             }
             val choices = strictArrayOrNull(root, "choices", "response")
             if (choices == null || choices.length() == 0) throw LlmError.Empty()
@@ -586,7 +612,7 @@ class OkHttpChatClient(
             if (utf8Length(arguments) > MAX_ARGUMENTS_BYTES) {
                 throw LlmError.Malformed("tool call $toolCallId arguments exceed 64 KiB")
             }
-            StrictJson.requireObject(arguments, "tool call $toolCallId arguments")
+            StrictJson.requireObject(arguments, "tool call $toolCallId arguments", ::redactSecret)
         }
 
         private fun decodeUsage(usage: JSONObject): Usage {
@@ -984,4 +1010,90 @@ internal object RequestJson {
             }
         }
     }
+}
+
+/** Marker shown where a secret was removed. Truncation is not redaction; this is substitution. */
+private const val REDACTED_SECRET = "***"
+
+/** A tail at least this long is a key prefix, not a coincidence: a capped read ends mid-secret. */
+private const val MIN_PARTIAL_SECRET = 6
+
+/** A fragment this long found anywhere is a truncated echo of the key, not chance. */
+private const val MIN_ANYWHERE_SECRET = 8
+
+/** What a body is replaced with when redaction cannot be proven complete. */
+private const val OMITTED_BODY = "<provider body omitted>"
+
+/**
+ * Removes [secret] from [text] wherever it appears — plain, JSON-escaped (`\\`, `\/`, `\uXXXX`),
+ * or as a prefix left behind by a byte or display cap. Diagnostics are redacted in full *before*
+ * they are shortened; shortening first would leave a prefix no exact match can find.
+ */
+private fun redactSecretValue(text: String, secret: String): String {
+    if (text.isEmpty()) return text
+    var out = text
+    for (variant in secretVariants(secret)) {
+        if (out.contains(variant)) out = out.replace(variant, REDACTED_SECRET)
+    }
+    val max = minOf(secret.length - 1, out.length)
+    for (length in max downTo MIN_PARTIAL_SECRET) {
+        if (out.endsWith(secret.substring(0, length))) out = out.dropLast(length) + REDACTED_SECRET
+    }
+    for (length in (secret.length - 1) downTo MIN_ANYWHERE_SECRET) {
+        val prefix = secret.substring(0, length)
+        if (out.contains(prefix)) out = out.replace(prefix, REDACTED_SECRET)
+    }
+    // Escapes cannot be enumerated: decode every `\uXXXX` and drop the diagnostic if the key (or a
+    // long fragment of it) is still there once JSON decoding is applied.
+    return if (containsAfterDecoding(out, secret)) OMITTED_BODY else out
+}
+
+private fun containsAfterDecoding(text: String, secret: String): Boolean {
+    val decoded = decodeUnicodeEscapes(text)
+    if (decoded.contains(secret)) return true
+    for (length in (secret.length - 1) downTo MIN_ANYWHERE_SECRET) {
+        if (decoded.contains(secret.substring(0, length))) return true
+    }
+    return false
+}
+
+private fun decodeUnicodeEscapes(text: String): String {
+    if (!text.contains("\\u")) return text
+    val out = StringBuilder(text.length)
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        if (c == '\\' && i + 5 < text.length && text[i + 1] == 'u' &&
+            text.substring(i + 2, i + 6).all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+        ) {
+            out.append(text.substring(i + 2, i + 6).toInt(16).toChar())
+            i += 6
+        } else {
+            out.append(c)
+            i++
+        }
+    }
+    return out.toString()
+}
+
+private fun secretVariants(secret: String): List<String> =
+    listOf(secret, jsonEscapeSecret(secret, escapeSlash = false), jsonEscapeSecret(secret, escapeSlash = true))
+        .distinct()
+        .sortedByDescending { it.length }
+
+private fun jsonEscapeSecret(text: String, escapeSlash: Boolean): String {
+    val out = StringBuilder(text.length + 8)
+    for (c in text) {
+        when {
+            c == '\\' -> out.append("\\\\")
+            c == '"' -> out.append("\\\"")
+            c == '/' && escapeSlash -> out.append("\\/")
+            c == '\n' -> out.append("\\n")
+            c == '\r' -> out.append("\\r")
+            c == '\t' -> out.append("\\t")
+            c < ' ' -> out.append("\\u%04x".format(c.code))
+            else -> out.append(c)
+        }
+    }
+    return out.toString()
 }

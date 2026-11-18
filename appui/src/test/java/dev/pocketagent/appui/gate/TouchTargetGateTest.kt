@@ -30,6 +30,7 @@ class TouchTargetGateTest {
         "chat" to arrayOf("skipWelcome" to true, "step" to 4),
         // Not "drawer": the chat behind it is scaled to 0.94 under a scrim, so its targets read 45dp but cannot be hit.
         "settings" to arrayOf("skipWelcome" to true, "page" to "settings"),
+        "model" to arrayOf("skipWelcome" to true, "page" to "model"),
         "welcome" to arrayOf(),
     )
 
