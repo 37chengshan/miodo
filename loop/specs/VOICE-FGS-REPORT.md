@@ -199,3 +199,16 @@ interface SystemSignals {
 - 真实来电、真锁屏、真插耳机的时序（P0 真机）。
 - `MODE_POLL_MS = 500` 是否够快（用户可感知的暂停延迟）。
 - `routeOf()` 的设备类型映射（见 §W.3 M6）。
+
+### W.7 P0 风险：mode 轮询会把"我们自己设的"通话当来电（主控 2026-11-18 记录）
+
+**现状**：本任务里没有任何代码调用 `AudioManager.setMode()`，`mode` 只被读取。所以轮询目前只可能看到**别的 App** 设的 `MODE_IN_CALL` / `MODE_IN_COMMUNICATION`，判成来电是对的。
+
+**风险**：P0 为了回声消除（AEC）很可能要把自己设成 `MODE_IN_COMMUNICATION`——那正是 `VOICE-CHAT.md §3` 推荐的通话路由。一旦这么做，`AndroidSystemSignals` 的 500 ms 轮询会在启动后第一轮就看到 `MODE_IN_COMMUNICATION`，立刻发出 `MicEvent.PhoneCall`，`MicPolicy` 把**自己的通话**结束掉。表现是"一开语音对话就自己挂断"，且日志里看起来像真的来了电话。
+
+**P0 动手前必须二选一：**
+
+1. **记住自己设的值**（推荐）：`AndroidSystemSignals` 增加一个 `claimedMode` 字段；`setMode` 走这个适配层时记下来，轮询只在 `mode != claimedMode` 时才判来电。代价是"设 mode"必须也经过这一层，否则记录不到。
+2. **换判据**：不用 `mode` 判来电，改用 `TelephonyManager` 的通话状态（需要 `READ_PHONE_STATE`）或音频焦点丢失。代价是前者要危险权限，后者要本 App 申请并持有焦点——两者都已在 §W.5 被否决过一次，只有确实需要 AEC 时才值得重新评估。
+
+**为什么现在不改**：没有 `setMode` 的代码，加 `claimedMode` 就是死字段；而且选 1 还是 2 取决于 P0 是否真的要 AEC，那是 tt 在场时的实测结论。**这条必须在 P0 第一次设 mode 的同一个 commit 里解决**，否则演示会以"自己挂断自己"的形式失败。
