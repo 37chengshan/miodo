@@ -226,11 +226,12 @@ class MuseGateTest {
         val bubble = androidx.compose.ui.unit.IntRect(120, 800, 620, 1040)
         val hole = dev.pocketagent.appui.ui.scrimHole(bubble, cornerPx = 50f)
         assertTrue("there is a hole", hole != null)
-        // ±1 px: the rect comes from layout and is not resampled.
-        assertEquals(bubble.left.toFloat(), hole!!.left, 1f)
-        assertEquals(bubble.top.toFloat(), hole.top, 1f)
-        assertEquals((bubble.right - bubble.left).toFloat(), hole.width, 1f)
-        assertEquals((bubble.bottom - bubble.top).toFloat(), hole.height, 1f)
+        // UI-SWEEP: the hole is inset by 1 px so it can never be wider than the bubble (that rim read as a glow).
+        assertEquals(bubble.left + 1f, hole!!.left, 0.51f)
+        assertEquals(bubble.top + 1f, hole.top, 0.51f)
+        assertEquals((bubble.right - bubble.left) - 2f, hole.width, 0.51f)
+        assertEquals((bubble.bottom - bubble.top) - 2f, hole.height, 0.51f)
+        assertTrue("never wider than the bubble", hole.left >= bubble.left && hole.width <= (bubble.right - bubble.left))
         // Rounded like the bubble, never more than half the shorter side (a pill, not a circle cut out).
         assertEquals(50f, hole.corner, 0.5f)
     }
@@ -252,7 +253,7 @@ class MuseGateTest {
     @Test
     fun aTinyBubbleCannotHaveACornerBiggerThanItself() {
         val hole = dev.pocketagent.appui.ui.scrimHole(androidx.compose.ui.unit.IntRect(0, 0, 20, 10), cornerPx = 40f)
-        assertEquals("clamped to half the height", 5f, hole!!.corner, 0.01f)
+        assertEquals("clamped to half the(height minus the inset)", 4f, hole!!.corner, 0.01f)
     }
 
     @Test

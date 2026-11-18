@@ -105,10 +105,15 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             SettingRow(stringResource(R.string.settings_voice), value = voiceModeName(voiceMode), onClick = { go(SettingsPage.Voice) })
             // The spoken conversation's own page, right under the voice *input* page: two features, two entries
             // (tt 2026-11-18). Same section, same row kit, deliberately separate screens.
-            SettingRow(stringResource(R.string.settings_call), value = stringResource(R.string.call_settings_voice_name, remember { CallPrefs(ctx) }.voice.id), onClick = { go(SettingsPage.Call) })
-            SettingRow(stringResource(R.string.settings_shortcuts), value = stringResource(R.string.shortcuts_rows_value, remember { ShortcutPrefs(ctx) }.rows), onClick = { go(SettingsPage.Shortcuts) })
+            // Values read into plain locals: `remember { CallPrefs(ctx) }` inside a `value =` argument reads the
+            // preferences during composition, and a reused page could render the rows without their summaries.
+            val callVoice = remember { CallPrefs(ctx) }.voice.id
+            val shortcutRows = remember { ShortcutPrefs(ctx) }.rows
+            val mode = remember { AppearancePrefs(ctx) }.mode
+            SettingRow(stringResource(R.string.settings_call), value = stringResource(R.string.call_settings_voice_name, callVoice), onClick = { go(SettingsPage.Call) })
+            SettingRow(stringResource(R.string.settings_shortcuts), value = stringResource(R.string.shortcuts_rows_value, shortcutRows), onClick = { go(SettingsPage.Shortcuts) })
             SettingRow(stringResource(R.string.call_settings_appearance), value = stringResource(
-                when (remember { AppearancePrefs(ctx) }.mode) {
+                when (mode) {
                     ThemeMode.System -> R.string.look_follow_system
                     ThemeMode.Light -> R.string.look_light
                     ThemeMode.Dark -> R.string.look_dark

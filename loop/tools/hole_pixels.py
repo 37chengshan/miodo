@@ -24,6 +24,8 @@ def main() -> int:
     ap.add_argument("--outside", default="", help="x,y of a point that must be dimmed (default: page corner)")
     ap.add_argument("--veil", type=float, default=0.08)
     ap.add_argument("--tolerance", type=float, default=0.02, help="how far the measured veil may be from --veil")
+    ap.add_argument("--density", type=float, default=2.625, help="px per dp (xxhdpi on this emulator)")
+    ap.add_argument("--rim-dp", type=float, default=3.0, help="just outside the bubble, this far out, must be dimmed")
     args = ap.parse_args()
 
     from PIL import Image
@@ -43,17 +45,24 @@ def main() -> int:
 
     inside = veil_at(cx, cy)
     outside = veil_at(ox, oy)
+    # UI-SWEEP: a hole even 1 dp wider than the bubble leaves an undimmed rim that reads as a glow. Just outside
+    # the bubble's right edge, the pixel must be dimmed like the page.
+    rimx = r + int(args.rim_dp * args.density)
+    rim = veil_at(rimx, cy)
 
     print(f"{'sample':<16}{'at':<14}{'baseline':<20}{'dimmed':<20}{'veil':>8}")
     print(f"{'bubble centre':<16}{f'{cx},{cy}':<14}{str(base.getpixel((cx, cy))):<20}{str(dim.getpixel((cx, cy))):<20}{inside:>8.3f}")
     print(f"{'outside':<16}{f'{ox},{oy}':<14}{str(base.getpixel((ox, oy))):<20}{str(dim.getpixel((ox, oy))):<20}{outside:>8.3f}")
+    print(f"{'rim +3dp':<16}{f'{rimx},{cy}':<14}{str(base.getpixel((rimx, cy))):<20}{str(dim.getpixel((rimx, cy))):<20}{rim:>8.3f}")
     print()
 
     ok_inside = inside <= 0.01
     ok_outside = abs(outside - args.veil) <= args.tolerance
     print(f"hole spared the bubble: {'PASS' if ok_inside else 'FAIL'} (veil {inside:.3f}, want <= 0.01)")
     print(f"outside dimmed:         {'PASS' if ok_outside else 'FAIL'} (veil {outside:.3f}, want {args.veil:.2f}±{args.tolerance:.2f})")
-    return 0 if (ok_inside and ok_outside) else 1
+    ok_rim = abs(rim - args.veil) <= args.tolerance
+    print(f"no bright rim:          {'PASS' if ok_rim else 'FAIL'} (veil {rim:.3f} at +{args.rim_dp:g}dp, want {args.veil:.2f}±{args.tolerance:.2f})")
+    return 0 if (ok_inside and ok_outside and ok_rim) else 1
 
 
 if __name__ == "__main__":

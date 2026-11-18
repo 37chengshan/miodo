@@ -192,8 +192,12 @@ fun scrimHoleFor(bubbleWindow: IntRect?, scrimAt: androidx.compose.ui.geometry.O
 
 fun scrimHole(bounds: IntRect?, cornerPx: Float): ScrimHole? {
     if (bounds == null) return null
-    val w = (bounds.right - bounds.left).toFloat()
-    val h = (bounds.bottom - bounds.top).toFloat()
+    // UI-SWEEP: the spared area was a hair *wider* than the bubble (1-2 dp), so a bright rim showed around the
+    // owner's bubble and read as a glow. The hole is now inset by one pixel: it can only ever be smaller than the
+    // bubble, never overlap the dim's edge with an undimmed sliver.
+    val inset = 1f
+    val w = (bounds.right - bounds.left).toFloat() - inset * 2
+    val h = (bounds.bottom - bounds.top).toFloat() - inset * 2
     if (w <= 0f || h <= 0f) return null
-    return ScrimHole(bounds.left.toFloat(), bounds.top.toFloat(), w, h, cornerPx.coerceAtMost(minOf(w, h) / 2f))
+    return ScrimHole(bounds.left + inset, bounds.top + inset, w, h, cornerPx.coerceAtMost(minOf(w, h) / 2f))
 }
