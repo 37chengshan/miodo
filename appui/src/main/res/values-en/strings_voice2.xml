@@ -37,4 +37,6 @@
     <string name="call_settings_system_voice_why">When the network is down or TTS fails, read with the phone\'s own voice</string>
     <string name="call_settings_fallback_footer">Off: a failed announcement stops and says why instead of switching voices.</string>
     <string name="call_settings_voice_name">%1$s</string>
+    <string name="voice_bar_mic_lost">Another app took the microphone, so the recording stopped</string>
+    <string name="voice_bar_close">Close</string>
 </resources>

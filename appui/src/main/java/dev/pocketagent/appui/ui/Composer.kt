@@ -181,6 +181,17 @@ fun Composer(
             } else {
             // Plus: a plain fill (label at 12 % / 16 % dark), no glass on glass.
             if (!canAttach) Spacer(Modifier.width(4.dp))
+            // FIX1 #9: the field's own microphone, kept beside the field whether or not there is a draft. It sits
+            // left of the primary action so a typed word never hides it, and a second take can land on the first.
+            if (voiceBar == null) {
+                Box(Modifier.size(40.dp).pressableScale(remember { MutableInteractionSource() }, shape = CircleShape).clip(CircleShape)
+                    .background(t.tertiaryFill)
+                    .clickable(enabled = !busy, role = Role.Button, onClickLabel = ctx.getString(R.string.cd_talk), onClick = talk)
+                    .semantics { contentDescription = ctx.getString(R.string.cd_talk) },
+                    contentAlignment = Alignment.Center) {
+                    GlyphIcon(Glyph.Mic, if (busy) t.tertiaryLabel else t.label, size = 19.dp, weight = 2.dp)
+                }
+            }
             if (canAttach) Box {
                 val plusSource = remember { MutableInteractionSource() }
                 val turn by animateFloatAsState(if (menu) 45f else 0f, spring(.6f, 500f), label = "plusTurn")
@@ -205,6 +216,9 @@ fun Composer(
                     textStyle = TextStyle(color = t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.25f), cursorBrush = SolidColor(t.blue))
             }
             val canSend = draft.isNotBlank() || attachments.isNotEmpty()
+            // FIX1 #9: the primary action becomes Send once there is something to send, and dictation must not
+            // disappear with it — otherwise typing a word first makes the microphone unreachable, and a second take
+            // after "stop" (which puts the first take into the draft) is impossible too.
             val mode = when { busy -> 2; canSend -> 1; else -> 0 }
             val source = remember { MutableInteractionSource() }
             val ground by animateColorAsState(if (mode == 2) t.solid else t.blue, tween(180), label = "btn")

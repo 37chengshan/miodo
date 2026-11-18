@@ -121,6 +121,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // How many times the first-launch name question was repeated after a non-name reply (AUDIT C8).
     var nameAsks by remember { mutableIntStateOf(0) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val renamePrefix = stringResource(R.string.rename_prefix)
     LaunchedEffect(renameAsk) { if (renameAsk > 0) { draft = renamePrefix; kotlinx.coroutines.delay(60); runCatching { focus.requestFocus() } } }
     val feel = rememberFeel()
@@ -149,12 +150,22 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val okLine = stringResource(R.string.onboard_ok)
     LaunchedEffect(names.asked) { if (!names.asked && !session.state.value.started) session.say(askLine) }
     // VOICE-UI2 #1/#2: voice input (dictates into the draft) and the spoken conversation are two features with
-    // two entries. Each is created here, and VoiceMic is the single owner of the microphone between them.
+    // two entries. Each is created here, and MicOwner is the single owner of the microphone between them.
     LaunchedEffect(Unit) { shortcutCfg = shortcutPrefs.snapshot() }
     val voiceScope = rememberCoroutineScope()
     var voiceBarOpen by remember { mutableStateOf(false) }
     var voiceCallOpen by remember { mutableStateOf(false) }
     var callController by remember { mutableStateOf<CallController?>(null) }
+    // The call's microphone lease, taken synchronously in the tap (FIX1 #1) and released only by its owner.
+    var callLease by remember { mutableStateOf<dev.pocketagent.appui.voice.MicOwner.Lease?>(null) }
+    // Ends the call from every exit (End, Back, lifecycle, dispose): idempotent.
+    fun endCall() {
+        callController?.end()
+        callController = null
+        voiceCallOpen = false
+        callLease?.let { dev.pocketagent.appui.voice.MicOwner.shared.release(it) }
+        callLease = null
+    }
     // One send path for the button and for the bar's "stop and send", so the two can never drift apart.
     fun sendNow() {
         feel.sent()
@@ -194,16 +205,58 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             draft = ""; attachments.clear()
         }
     }
+    // VOICE-UI2-FIX1 #8: dictation is bound to the conversation it began in. A new chat or a restored one changes
+    // this, and a take that finishes afterwards is dropped instead of being sent into a different conversation.
+    var conversation by remember { mutableStateOf<Any>(session) }
+    LaunchedEffect(ui.started, ui.rows.size) { if (ui.rows.isEmpty()) conversation = session }
     val voiceBar = remember {
         VoiceBar(
             context = ctx.applicationContext,
             scope = voiceScope,
             recorderFactory = { dev.pocketagent.voice.AudioRecordRecorder() },
             engine = { pcm -> dev.pocketagent.voice.VoiceInput(ctx.applicationContext).transcribe(pcm).text },
-            onDraft = { words -> draft = mergeDraft(draft, words) },
-            onSendNow = { sendNow() },
+            // FIX1 #6: the bar hands over the final text once; merge here and assign — merging again would give
+            // "hello hello world".
+            onWords = { words, sendNow ->
+                draft = mergeDraft(draft, words)
+                // FIX1 #7: Stop-and-Send arrives while the session may have become busy. Sending would be refused
+                // and the transcript lost, so keep the merged draft (and the attachments) for a second press.
+                if (sendNow && !session.state.value.busy) sendNow()
+            },
             currentDraft = { draft },
+            canSend = { !session.state.value.busy },
+            conversation = { conversation },
         )
+    }
+    // The runtime microphone prompt (FIX1 #3). A grant starts the take the tap asked for; a refusal is reported by
+    // the bar itself when it is pressed again, with the Settings route only when Android will not prompt again.
+    val micAsk = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted -> if (granted) voiceBar.startGranted() else voiceBar.denyReported() }
+    // FIX1 #2/#5: leaving, rotating or going to the background ends capture and the call, and releases the lease
+    // directly and idempotently — never through a collector that is cancelled with the page.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                voiceBar.abandon()
+                callController?.end()
+                callController = null
+                callLease?.let { dev.pocketagent.appui.voice.MicOwner.shared.release(it) }
+                callLease = null
+                voiceCallOpen = false
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose {
+            lifecycle.removeObserver(obs)
+            // Dispose runs on rotation as well as on leaving; both must leave the microphone free.
+            voiceBar.abandon()
+            callController?.end()
+            callController = null
+            callLease?.let { dev.pocketagent.appui.voice.MicOwner.shared.release(it) }
+            callLease = null
+        }
     }
     val reduce = rememberReducedMotion()
     // Kept as State, not unwrapped here: every use below reads them inside a draw or placement lambda, so the
@@ -338,15 +391,30 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { sendNow() },
                 stop = session::stop,
                 // The field's own microphone turns the field into the bar in place (VOICE-UI2 #1).
-                talk = { if (!voiceBarOpen) { voiceBarOpen = true; voiceBar.start() } },
+                talk = {
+                    if (!voiceBarOpen) {
+                        voiceBarOpen = true
+                        // FIX1 #3: ask Android first; only a real refusal (or a revoked grant) reaches the bar's
+                        // own failure, and only that one points at the system settings.
+                        if (voiceBar.startNeedsPermission()) micAsk.launch(android.Manifest.permission.RECORD_AUDIO)
+                    }
+                },
                 voiceBar = voiceBar,
                 // Its own entry, never the same control: this one opens a full spoken call (VOICE-UI2 #2).
                 onVoiceCall = {
-                    voiceCallOpen = true
-                    callController = FakeCallController(voiceScope, Waiting.Approve("微信", "妈妈", "我今晚晚点回家，不用等我吃饭～")).also { it.start() }
+                    // FIX1 #1: the decision is synchronous and here, not in a later effect. A queued tap that runs
+                    // after the bar took the microphone is refused rather than starting a silent call.
+                    if (callController == null) {
+                        val lease = dev.pocketagent.appui.voice.MicOwner.shared.acquire(dev.pocketagent.appui.voice.MicOwner.Feature.Call)
+                        if (lease != null) {
+                            callLease = lease
+                            voiceCallOpen = true
+                            callController = FakeCallController(voiceScope, Waiting.Approve("微信", "妈妈", "我今晚晚点回家，不用等我吃饭～")).also { it.start() }
+                        }
+                    }
                 },
                 // Disabled, saying why, only while the bar really holds the microphone.
-                voiceCallBusy = if (VoiceMic.owner == VoiceMic.Owner.Bar) stringResource(R.string.voice_call_busy) else null,
+                voiceCallBusy = if (dev.pocketagent.appui.voice.MicOwner.shared.current == dev.pocketagent.appui.voice.MicOwner.Feature.Bar) stringResource(R.string.voice_call_busy) else null,
                 )
             if (onGalleryNext != null) {
                 BasicText(stringResource(R.string.gallery_next), Modifier.align(Alignment.CenterHorizontally).clickable { onGalleryNext() }.padding(8.dp),
@@ -359,10 +427,10 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         val call = callController
         if (voiceCallOpen && call != null) {
             val callState by call.state.collectAsState()
-            BackHandler { call.end() }
+            BackHandler { endCall() }
             VoiceCallPanel(
                 state = callState, level = { call.level() }, muted = false,
-                onMute = { call.mute() }, onEnd = { call.end() },
+                onMute = { call.mute() }, onEnd = { endCall() },
                 onAllow = { call.allow() }, onDeny = { call.deny() }, onRetry = { call.retry() },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -370,16 +438,11 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
         LaunchedEffect(voiceCallOpen) {
             if (voiceCallOpen) {
-                // The call needs no field: drop focus and hide the keyboard *explicitly* (freeFocus alone leaves the
-                // IME up at 2x font, where it covered the panel's own controls), then take the microphone.
-                runCatching { focus.freeFocus() }
+                // The call needs no field: clear focus and hide the keyboard *explicitly* (freeFocus alone leaves the
+                // IME up at 2x font, where it covered the panel's own controls).
+                runCatching { focusManager.clearFocus() }
                 keyboard?.hide()
-                VoiceMic.take(VoiceMic.Owner.Call)
             }
-        }
-        LaunchedEffect(callController?.state) {
-            val c = callController ?: return@LaunchedEffect
-            c.state.collect { if (it is CallUi.Finished) { voiceCallOpen = false; callController = null; VoiceMic.release(VoiceMic.Owner.Call) } }
         }
         // The bar releases the microphone when its phase closes (sent, deleted, or failed), so the call entry
         // becomes usable again without the page being recreated.

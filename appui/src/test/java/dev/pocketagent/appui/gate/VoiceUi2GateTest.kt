@@ -16,7 +16,7 @@ import dev.pocketagent.appui.ui.LocalTint
 import dev.pocketagent.appui.ui.RecordingBar
 import dev.pocketagent.appui.ui.Tint
 import dev.pocketagent.appui.ui.VoiceCallEntry
-import dev.pocketagent.appui.ui.VoiceMic
+import dev.pocketagent.appui.voice.MicOwner
 import dev.pocketagent.appui.ui.barClock
 import dev.pocketagent.appui.ui.callEntryMovesAbove
 import kotlinx.coroutines.CoroutineScope
@@ -25,6 +25,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -48,8 +50,8 @@ class VoiceUi2GateTest {
     @get:Rule val compose = createComposeRule()
     private val ctx: android.content.Context = androidx.test.core.app.ApplicationProvider.getApplicationContext()
 
-    @Before fun setUp() { Shaders.enabled = false; VoiceMic.release(VoiceMic.Owner.Bar); VoiceMic.release(VoiceMic.Owner.Call) }
-    @After fun tearDown() { VoiceMic.release(VoiceMic.Owner.Bar); VoiceMic.release(VoiceMic.Owner.Call) }
+    @Before fun setUp() { Shaders.enabled = false; MicOwner.shared.clear() }
+    @After fun tearDown() { MicOwner.shared.clear() }
 
     // ---- two entries, two meanings -------------------------------------------------------------------------
 
@@ -71,7 +73,7 @@ class VoiceUi2GateTest {
 
     /** While the bar holds the microphone the entry cannot be pressed and says why. */
     @Test fun callEntryIsDisabledWhileTheBarRecords() {
-        VoiceMic.take(VoiceMic.Owner.Bar)
+        MicOwner.shared.acquire(MicOwner.Feature.Bar)
         var taps = 0
         val why = "the recording bar is using the microphone"
         compose.setContent {
@@ -88,21 +90,42 @@ class VoiceUi2GateTest {
 
     /** Only one owner at a time; the second ask is refused rather than silently stealing the microphone. */
     @Test fun theMicrophoneHasOneOwner() {
-        assertTrue(VoiceMic.take(VoiceMic.Owner.Bar))
-        assertFalse("the call cannot take the microphone while the bar has it", VoiceMic.take(VoiceMic.Owner.Call))
-        assertEquals(VoiceMic.Owner.Bar, VoiceMic.heldByOther(VoiceMic.Owner.Call))
-        VoiceMic.release(VoiceMic.Owner.Bar)
-        assertTrue("once released, the call may take it", VoiceMic.take(VoiceMic.Owner.Call))
-        assertFalse("and the bar is then refused", VoiceMic.take(VoiceMic.Owner.Bar))
+        val bar = MicOwner.shared.acquire(MicOwner.Feature.Bar)
+        assertNotNull("the first ask gets a lease", bar)
+        assertNull("the call cannot take the microphone while the bar has it", MicOwner.shared.acquire(MicOwner.Feature.Call))
+        assertEquals(MicOwner.Feature.Bar, MicOwner.shared.current)
+        // FIX1 #1: the same feature asking again is a *duplicate*, not a renewal — two bars would both steal it.
+        assertNull("a second bar is refused too", MicOwner.shared.acquire(MicOwner.Feature.Bar))
+        MicOwner.shared.release(bar)
+        val call = MicOwner.shared.acquire(MicOwner.Feature.Call)
+        assertNotNull("once released, the call may take it", call)
+        assertNull("and the bar is then refused", MicOwner.shared.acquire(MicOwner.Feature.Bar))
     }
 
-    /** Releasing the owner twice, or releasing someone else's, must not free the microphone for a third party. */
-    @Test fun onlyTheOwnerCanRelease() {
-        VoiceMic.take(VoiceMic.Owner.Bar)
-        VoiceMic.release(VoiceMic.Owner.Call)
-        assertEquals("a foreign release must change nothing", VoiceMic.Owner.Bar, VoiceMic.owner)
-        VoiceMic.release(VoiceMic.Owner.Bar)
-        assertEquals(VoiceMic.Owner.None, VoiceMic.owner)
+    /**
+     * FIX1 #1 (the high finding): ownership is a lease, not a feature. A stale release — the disposed bar, an old
+     * call — must not free the microphone for whoever holds it now.
+     */
+    @Test fun onlyTheExactLeaseCanRelease() {
+        val first = MicOwner.shared.acquire(MicOwner.Feature.Bar)
+        assertNull("the call is refused while the bar holds it", MicOwner.shared.acquire(MicOwner.Feature.Call))
+        MicOwner.shared.release(first)
+        val second = MicOwner.shared.acquire(MicOwner.Feature.Call)
+        assertNotNull(second)
+        assertFalse("the bar's dead lease cannot free the call's microphone", MicOwner.shared.release(first))
+        assertEquals("the call is still recording", MicOwner.Feature.Call, MicOwner.shared.current)
+        assertTrue(MicOwner.shared.release(second))
+        assertNull(MicOwner.shared.current)
+        assertFalse("releasing twice is not an error, it is a no-op", MicOwner.shared.release(second))
+
+        // The case a feature-keyed owner cannot see: the *same* feature, twice in a row. The bar that was
+        // disposed releases its own dead lease while the replacement bar is already recording.
+        val old = MicOwner.shared.acquire(MicOwner.Feature.Bar)
+        MicOwner.shared.release(old)
+        val fresh = MicOwner.shared.acquire(MicOwner.Feature.Bar)
+        assertNotNull(fresh)
+        assertFalse("a dead bar's lease cannot free the live one", MicOwner.shared.release(old))
+        assertEquals("the new bar is still recording", MicOwner.Feature.Bar, MicOwner.shared.current)
     }
 
     // ---- the bar's own rules ---------------------------------------------------------------------------------
