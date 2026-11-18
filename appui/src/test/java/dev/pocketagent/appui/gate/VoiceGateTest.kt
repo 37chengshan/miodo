@@ -92,7 +92,8 @@ class VoiceGateTest {
         compose.onAllNodesWithText(s(R.string.save)).onFirst().performClick()
         gate.settle(300)
         assertEquals(AsrProviders.GROQ, eventually(AsrProviders.GROQ) { stored().provider })
-        assertEquals("whisper-large-v3", stored().model)
+        // Picking Groq already saved its default model on IO; the typed one lands after it, so wait for it too.
+        assertEquals("whisper-large-v3", eventually("whisper-large-v3") { stored().model })
     }
 
     @Test fun everyTargetIsAtLeast48dp() {
