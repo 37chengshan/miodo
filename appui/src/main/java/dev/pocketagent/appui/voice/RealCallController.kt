@@ -47,9 +47,18 @@ class RealCallController(
     private val _state = MutableStateFlow<CallUi>(CallUi.Listening())
     override val state: StateFlow<CallUi> = _state.asStateFlow()
 
+    /**
+     * Mirrors [mutedNow] for the panel.
+     *
+     * Not on `CallController` any more (the panel's contract is W2's): a controller that mutes for its
+     * own reasons still has to be able to say so, and the panel reads this by type when it has one.
+     */
+    private val _muted = MutableStateFlow(false)
+    val muted: StateFlow<Boolean> = _muted.asStateFlow()
+
     private val spoken = SpokenLines()
     private val gate = ConfirmGate()
-    private var muted = false
+    @Volatile private var mutedNow = false
     private var ended = false
 
     /**
@@ -95,7 +104,7 @@ class RealCallController(
             conv = conv,
             agent = session.state.value,
             windowOpen = window,
-            muted = muted,
+            muted = mutedNow,
         )
     }
 
@@ -143,7 +152,7 @@ class RealCallController(
         }
     }
 
-    override fun level(): Float = if (muted) 0f else conversation.level()
+    override fun level(): Float = if (mutedNow) 0f else conversation.level()
 
     /**
      * Mute is a promise about the microphone, not a filter on frames.
@@ -159,9 +168,10 @@ class RealCallController(
      */
     override fun mute() {
         if (ended) return
-        muted = !muted
+        mutedNow = !mutedNow
+        _muted.value = mutedNow
         generation.incrementAndGet()
-        if (muted) {
+        if (mutedNow) {
             conversation.mute()
             conversation.closeConfirmWindow()
             frames.stop()
@@ -365,7 +375,7 @@ class RealCallController(
         val buffer = ShortArray(conversation.config.frameSamples)
         while (!ended) {
             val ui = _state.value
-            if (!CallMapping.listens(ui, muted)) {
+            if (!CallMapping.listens(ui, mutedNow)) {
                 kotlinx.coroutines.delay(FILTER_POLL_MS)
                 continue
             }
@@ -408,7 +418,7 @@ class RealCallController(
         } catch (e: Exception) {
             return
         }
-        if (generation.get() != atCapture || ended || muted) return
+        if (generation.get() != atCapture || ended || mutedNow) return
         if (text.isBlank()) return
         // A phrase spoken into a window answers it, even though recognizing it moved the conversation
         // to Recognizing; a phrase spoken outside any window is ordinary input.

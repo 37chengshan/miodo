@@ -29,7 +29,7 @@ import dev.pocketagent.appui.MainActivity
  * - **It stops for the reasons the phone dictates**, not for reasons the UI guesses: [MicPolicy] holds
  *   those rules, this class only applies them.
  *
- * The microphone itself is claimed from [MicOwner] before capture and released after, so the composer's
+ * The microphone itself is claimed from [MicOwner] as a lease before capture and released after, so the composer's
  * recorder bar and a live call can never both hold `AudioRecord`.
  */
 class VoiceCallService : Service() {
@@ -50,6 +50,9 @@ class VoiceCallService : Service() {
     }
 
     private val owner = MicOwner.shared
+
+    /** This call's claim on the microphone; null when it does not hold one. */
+    @Volatile private var lease: MicOwner.Lease? = null
     @Volatile private var phase: Phase = Phase.Starting
 
     /**
@@ -124,13 +127,19 @@ class VoiceCallService : Service() {
             return START_NOT_STICKY
         }
 
-        if (!owner.acquire(MicOwner.Owner.Call)) {
+        // The caller may already hold a Call lease on our behalf (`CallEntry` takes it, then starts us).
+        // Adopting it is correct: MicOwner hands out one lease per feature, and this service *is* the
+        // feature that was asked for.
+        val existing = owner.lease?.takeIf { it.feature == MicOwner.Feature.Call }
+        val claimed = existing ?: owner.acquire(MicOwner.Feature.Call)
+        if (claimed == null) {
             // The recorder bar has the microphone; a call cannot start on top of it.
             Log.w(TAG, "microphone held by ${owner.current}")
-            listener?.onBlocked(MicOwner.Owner.Call)
+            listener?.onBlocked(owner.current)
             stopEverything()
             return START_NOT_STICKY
         }
+        lease = claimed
         phase = Phase.Listening
         // Only now: registering before the microphone is ours would let a phone call stop a service
         // that never started.
@@ -209,7 +218,7 @@ class VoiceCallService : Service() {
             onEvent(MicEvent.PermissionRevoked)
             return
         }
-        if (!owner.availableTo(MicOwner.Owner.Call)) return
+        if (lease == null) return
         phase = Phase.Listening
         listener?.onResume()
         notifications?.update(phase, null)
@@ -228,9 +237,10 @@ class VoiceCallService : Service() {
         if (!first) return
         // Stop listening to the phone first: a callback delivered during teardown must find nothing.
         signals?.unregister()
-        // Release the claim before the service dies: a stale claim would block the recorder bar until
-        // the process restarted.
-        owner.release(MicOwner.Owner.Call)
+        // Release this call's own lease before the service dies: handing back a *stale* lease would be
+        // refused by MicOwner and would leave the bar locked out until the process restarted.
+        lease?.let { owner.release(it) }
+        lease = null
         pauses.clear()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         listener?.onStateChanged(Phase.Ended, null)
@@ -244,7 +254,8 @@ class VoiceCallService : Service() {
         ending = true
         // Idempotent, and the pair to `register`: a receiver that outlives the service keeps it alive.
         signals?.unregister()
-        owner.release(MicOwner.Owner.Call)
+        lease?.let { owner.release(it) }
+        lease = null
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         val first = phase != Phase.Ended
         phase = Phase.Ended
@@ -286,8 +297,12 @@ class VoiceCallService : Service() {
          * shadow: the granted-permission table is process-global and Robolectric cannot revoke it.
          */
         fun start(context: Context, permissions: CallPermissions = CallPermissions.System): Boolean {
-            if (!MicOwner.shared.availableTo(MicOwner.Owner.Call)) {
-                Log.w(TAG, "not starting: microphone held by ${MicOwner.shared.current}")
+            // A lease already held *for this feature* is the caller's own — `CallEntry` takes it, then
+            // asks the service to start. Refusing here would make every real call impossible; only a
+            // different feature holding the microphone means a call cannot start.
+            val held = MicOwner.shared.lease
+            if (held != null && held.feature != MicOwner.Feature.Call) {
+                Log.w(TAG, "not starting: microphone held by ${held.feature}")
                 return false
             }
             if (!permissions.hasMicrophone(context)) {
@@ -348,7 +363,7 @@ class VoiceCallService : Service() {
         fun onReady() = Unit
 
         /** Another component holds the microphone, so the call cannot start. */
-        fun onBlocked(owner: MicOwner.Owner?) = Unit
+        fun onBlocked(feature: MicOwner.Feature?) = Unit
 
         /** Stop delivering frames; the conversation stays alive. */
         fun onPause(reason: String) = Unit

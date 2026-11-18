@@ -41,7 +41,7 @@ class VoiceCallServiceTest {
         var ready = 0
         var resumes = 0
         var stops = 0
-        var blocked: MicOwner.Owner? = null
+        var blocked: MicOwner.Feature? = null
         var endRequested = 0
 
         override fun onReady() {
@@ -49,8 +49,8 @@ class VoiceCallServiceTest {
             events.add("ready")
         }
 
-        override fun onBlocked(owner: MicOwner.Owner?) {
-            blocked = owner
+        override fun onBlocked(feature: MicOwner.Feature?) {
+            blocked = feature
             events.add("blocked")
         }
 
@@ -153,10 +153,20 @@ class VoiceCallServiceTest {
     }
 
     @Test
+    fun theCallsOwnLeaseDoesNotBlockTheServiceFromStarting() {
+        // CallEntry takes the lease and then asks the service to start: a service that refused its own
+        // feature's lease would make every real call impossible, and the log would blame "microphone held".
+        val lease = MicOwner.shared.acquire(MicOwner.Feature.Call)
+        assertTrue("a call may start while the call feature holds its own lease", lease != null)
+        assertTrue(VoiceCallService.start(context, permissions))
+        MicOwner.shared.release(lease)
+    }
+
+    @Test
     fun theRecorderBarHoldingTheMicrophoneBlocksTheCall() {
-        assertTrue(MicOwner.shared.acquire(MicOwner.Owner.Bar))
+        assertTrue(MicOwner.shared.acquire(MicOwner.Feature.Bar) != null)
         assertFalse("a call must not start on top of a recording", VoiceCallService.start(context, permissions))
-        assertEquals(MicOwner.Owner.Bar, MicOwner.shared.current)
+        assertEquals(MicOwner.Feature.Bar, MicOwner.shared.current)
     }
 
     @Test
@@ -175,7 +185,7 @@ class VoiceCallServiceTest {
         // The order the call depends on: a background capture is killed, so foreground comes first.
         assertTrue("the service is foreground", shadowOf(started).isForegroundStopped.not())
         assertEquals(1, listener.ready)
-        assertEquals(MicOwner.Owner.Call, MicOwner.shared.current)
+        assertEquals(MicOwner.Feature.Call, MicOwner.shared.current)
         assertEquals(VoiceCallService.Phase.Listening, started.phase())
         service.onDestroy()
     }
@@ -232,7 +242,7 @@ class VoiceCallServiceTest {
     @Test
     fun theEndActionEndsTheRunningService() {
         val running = running()
-        assertEquals(MicOwner.Owner.Call, MicOwner.shared.current)
+        assertEquals(MicOwner.Feature.Call, MicOwner.shared.current)
 
         // Exactly what tapping 「结束语音」 does: the same intent reaches onStartCommand.
         running.onStartCommand(VoiceCallService.endIntent(context), 0, 1)
@@ -341,10 +351,10 @@ class VoiceCallServiceTest {
     @Test
     fun stoppingReleasesTheMicrophoneForTheRecorderBar() {
         val service = running()
-        assertEquals(MicOwner.Owner.Call, MicOwner.shared.current)
+        assertEquals(MicOwner.Feature.Call, MicOwner.shared.current)
         service.onEvent(MicEvent.Ended)
         assertNull("the bar can record again", MicOwner.shared.current)
-        assertTrue(MicOwner.shared.acquire(MicOwner.Owner.Bar))
+        assertTrue(MicOwner.shared.acquire(MicOwner.Feature.Bar) != null)
     }
 
     private fun running(): VoiceCallService {
@@ -357,76 +367,68 @@ class VoiceCallServiceTest {
 }
 
 /**
- * The ownership rules on their own: one holder, no pre-emption, and a release that only its owner can
- * perform. This is the interface W2's recorder bar consumes, so it is tested as a contract rather
- * than through the service.
+ * The lease rules the service depends on, on top of W2's ownership contract (which their own gate
+ * tests cover).
+ *
+ * What matters here is the *lease*, not the feature: the service takes one at start, hands it back on
+ * every exit, and a stale one that reached the teardown path late must not free the microphone that
+ * the next call now holds.
  */
-class MicOwnerTest {
+class MicOwnerLeaseTest {
 
     private fun owner() = MicOwner()
 
     @Test
-    fun oneOwnerAtATime() {
+    fun oneHolderAtATimeAndASecondAskIsRefused() {
         val mic = owner()
         assertNull("free at first", mic.current)
-        assertTrue(mic.acquire(MicOwner.Owner.Bar))
-        assertFalse("the call cannot take it from the bar", mic.acquire(MicOwner.Owner.Call))
-        assertEquals(MicOwner.Owner.Bar, mic.current)
+        val bar = mic.acquire(MicOwner.Feature.Bar)
+        assertTrue("the bar took it", bar != null)
+        assertNull("the call cannot take it from the bar", mic.acquire(MicOwner.Feature.Call))
+        assertEquals(MicOwner.Feature.Bar, mic.current)
+
+        // Even the *same* feature asking twice is refused: two bars would both believe they own the
+        // device, and the second stop would free it while the first still records.
+        assertNull("a second ask from the holder is not a new lease", mic.acquire(MicOwner.Feature.Bar))
     }
 
     @Test
-    fun theSameOwnerAcquiringTwiceIsNotAConflict() {
+    fun onlyTheExactLeaseCanRelease() {
         val mic = owner()
-        assertTrue(mic.acquire(MicOwner.Owner.Call))
-        assertTrue("a second acquire by the holder keeps it", mic.acquire(MicOwner.Owner.Call))
-        assertEquals(MicOwner.Owner.Call, mic.current)
-    }
-
-    @Test
-    fun onlyTheHolderCanRelease() {
-        val mic = owner()
-        mic.acquire(MicOwner.Owner.Call)
-        assertFalse("the bar cannot free a call's microphone", mic.release(MicOwner.Owner.Bar))
-        assertEquals(MicOwner.Owner.Call, mic.current)
-        assertTrue(mic.release(MicOwner.Owner.Call))
+        val mine = mic.acquire(MicOwner.Feature.Call)!!
+        assertFalse("a lease is not a feature: this one is not mine", mic.release(MicOwner.Lease(0, MicOwner.Feature.Call)))
+        assertEquals("still mine", mic.lease, mine)
+        assertTrue(mic.release(mine))
         assertNull(mic.current)
     }
 
     @Test
     fun releaseIsIdempotent() {
         val mic = owner()
-        mic.acquire(MicOwner.Owner.Call)
-        assertTrue(mic.release(MicOwner.Owner.Call))
-        assertFalse("the second release does nothing", mic.release(MicOwner.Owner.Call))
-    }
-
-    @Test
-    fun availabilityFollowsTheHolder() {
-        val mic = owner()
-        assertTrue(mic.availableTo(MicOwner.Owner.Call))
-        mic.acquire(MicOwner.Owner.Bar)
-        assertFalse(mic.availableTo(MicOwner.Owner.Call))
-        assertTrue("the holder may start again", mic.availableTo(MicOwner.Owner.Bar))
+        val lease = mic.acquire(MicOwner.Feature.Call)!!
+        assertTrue(mic.release(lease))
+        assertFalse("the second release does nothing", mic.release(lease))
+        assertNull(mic.current)
     }
 
     @Test
     fun theSharedInstanceIsShared() {
         // Two instances would each grant the microphone to their own caller: the bug this prevents.
         MicOwner.shared.clear()
-        assertTrue(MicOwner.shared.acquire(MicOwner.Owner.Bar))
-        assertFalse(MicOwner.shared.acquire(MicOwner.Owner.Call))
+        assertTrue(MicOwner.shared.acquire(MicOwner.Feature.Bar) != null)
+        assertNull(MicOwner.shared.acquire(MicOwner.Feature.Call))
         MicOwner.shared.clear()
     }
 
     @Test
-    fun aStaleReleaseCannotFreeSomeoneElsesClaim() {
+    fun aStaleLeaseCannotFreeTheNextCallSMicrophone() {
         val mic = owner()
-        mic.acquire(MicOwner.Owner.Bar)
-        mic.release(MicOwner.Owner.Bar)
-        mic.acquire(MicOwner.Owner.Call)
-        // The bar's teardown runs late and tries to release what it no longer owns.
-        assertFalse(mic.release(MicOwner.Owner.Bar))
-        assertEquals("the call still has it", MicOwner.Owner.Call, mic.current)
+        val first = mic.acquire(MicOwner.Feature.Call)!!
+        mic.release(first)
+        // The bar takes it, then a teardown from the *previous* call arrives late.
+        val bar = mic.acquire(MicOwner.Feature.Bar)!!
+        assertFalse("a stale lease must not cut off the recording that replaced it", mic.release(first))
+        assertEquals("the bar still has it", bar, mic.lease)
     }
 }
 

@@ -222,7 +222,7 @@ class VoiceCallSignalsTest {
         signals.deliver(MicEvent.ScreenLocked)
         signals.deliver(MicEvent.ScreenUnlocked)
         assertEquals(VoiceCallService.Phase.Listening, service.phase())
-        assertEquals("the microphone never left us", MicOwner.Owner.Call, MicOwner.shared.current)
+        assertEquals("the microphone never left us", MicOwner.Feature.Call, MicOwner.shared.current)
     }
 
     // ---- the adapter's own rules -------------------------------------------------------------
