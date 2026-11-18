@@ -160,3 +160,47 @@ Harness addition: `clear_service_evidence()` now drops only evidence files that 
 parsing (run start would otherwise keep re-reading a corrupt line); strict readers are unchanged.
 
 5554 released.
+
+## §A-fix2 (OCR 17 findings)
+
+1. **No cross-package engine path at all** (`agent/.../EngineSession.kt`): `command()` returns
+   Boolean and only calls the in-process `M0cService.instance`; the receiver fallback and
+   `sendBroadcast` are gone. `startEngine` checks presence first and `failDispatch()` fails the
+   task, stops `AgentRunService`, clears `activeRunId` and does not arm the 6 s receipt timeout.
+2. **agentdemo cross-package flow retired**: `ProbeActivity` no longer broadcasts to
+   `dev.pocketagent.m0c.CommandReceiver`; a comment records the retirement. Shell receiver keeps
+   `android.permission.DUMP` (adb-only).
+3. **stop()** only sends the engine stop when `activeRunId != null`.
+4. **Error classes** (`AgentLogic.plannerFailureKind`): `Http 429/503 -> RATE_LIMITED` (new
+   `agent_planner_rate_limited` zh/en), `IOException -> NETWORK`, `Truncated/Tls/Timeout ->
+   NETWORK`, `Http 401/403 -> AUTH`; PARSE only for real parse failures.
+5. **Release fail-closed tests** (`ReleaseFailClosedTest`): asserts the source has no
+   `sendBroadcast`/`CommandReceiver`, `engineReachable(false) == false`, rate-limit/IOException
+   classification, and both resource files contain `agent_planner_rate_limited`.
+6. **m1_e2e.py**:
+   - `require()` replaces every `assert`, so `python -O` cannot strip guards (verified:
+     `PYTHONOPTIMIZE=1` still refuses PIN with no credential window).
+   - `credential_window()` requires focus on `BiometricPrompt` and the matching Window # section's
+     owner package `com.android.systemui`; re-checked immediately before typing and before Enter;
+     otherwise the scenario aborts.
+   - `target_draft()` requires a fresh, parseable dump and positively finds
+     `dev.pocketagent.m0target:id/input`; missing/unparseable fails.
+   - cleanup uses checked force-stop/rm and distinguishes missing-file from command failure.
+   - `logcat -c` checked; readiness waits for the old binding to disappear and requires a later
+     live `svc-connected`.
+   - one `sent` snapshot validates count, exact body, recipient `测试收件人`; capsule recipient must match.
+   - happy path requires a matching `auth-result: SUCCESS` for the capsule approvalId before the
+     sensitive dispatch; deny requires zero sensitive dispatches and zero sent rows.
+
+### Mutation checks (3)
+- Remove `agent_planner_rate_limited` from zh strings -> `ReleaseFailClosedTest` fails to compile/
+  assert (red).
+- Inject `context.sendBroadcast(intent)` back into `command()` -> `engineHasNoCrossPackageFallback`
+  FAILED (red).
+- Under `PYTHONOPTIMIZE=1` with no credential window, `enter_pin_guarded` raises and injects no PIN.
+
+### Verification
+- `:m0c-core:test` 99/99, `:agent:testDebugUnitTest` 256/256, `:appui:testDebugUnitTest` 49/49;
+  `:appui:assembleDebug`, `:appui:assembleRelease`, `:m0c:assembleDebug`, `:agentdemo:assembleDebug`
+  BUILD SUCCESSFUL.
+- 5554: `run_e2e` 19/19 twice; `m1_e2e.sh` 4/4 twice (2 default + deny + A/B).

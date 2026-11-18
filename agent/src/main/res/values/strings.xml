@@ -7,4 +7,5 @@
     <string name="agent_planner_parse">模型回复看不懂，请再试一次。</string>
     <string name="agent_engine_unreachable">引擎没有响应；请确认无障碍服务和引擎已开启。</string>
     <string name="agent_rejected">引擎拒绝了这个任务：%1$s</string>
+    <string name="agent_planner_rate_limited">模型服务正忙或被限流，稍后再试。</string>
 </resources>

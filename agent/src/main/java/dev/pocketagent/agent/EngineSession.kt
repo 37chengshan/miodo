@@ -60,25 +60,28 @@ class EngineSession(
         )
     }
 
-    private fun command(extras: Map<String, String?>) {
+    /** True when the in-process engine accepted the command; there is no cross-package path. */
+    private fun command(extras: Map<String, String?>): Boolean {
         val intent = Intent("dev.pocketagent.m0c.CMD").apply {
             putExtra("agentPackage", context.packageName)
             extras.forEach { (k, v) -> if (v != null) putExtra(k, v) }
         }
-        // In the merged Miodo APK the service is in this process: call it directly.
         val local = dev.pocketagent.m0c.M0cService.instance
         if (local != null) {
             local.handleDebugCommand(extras["cmd"], intent)
-            return
+            return true
         }
-        // Cross-package fallback exists only for the debug/test shells; release fails closed
-        // so a planned message body can never be broadcast to another package.
-        if (!BuildConfig.DEBUG) {
-            say(context.getString(R.string.agent_engine_unreachable))
-            return
-        }
-        intent.setClassName("dev.pocketagent.m0c", "dev.pocketagent.m0c.CommandReceiver")
-        context.sendBroadcast(intent)
+        return false
+    }
+
+    private fun failDispatch(message: String) {
+        receiptJob?.cancel()
+        activeRunId = null
+        plan = null
+        AgentRunService.stop(context)
+        updateTask(TaskState.Failed, ended = true)
+        mutable.update { it.copy(thinking = false, mood = Mood.Tripped, waiting = null) }
+        say(message)
     }
 
     override fun say(text: String) {
@@ -136,16 +139,21 @@ class EngineSession(
         PlannerFailureKind.AUTH -> context.getString(R.string.agent_planner_auth)
         PlannerFailureKind.NETWORK -> context.getString(R.string.agent_planner_network)
         PlannerFailureKind.UNCONFIGURED -> context.getString(R.string.agent_planner_unconfigured)
+        PlannerFailureKind.RATE_LIMITED -> context.getString(R.string.agent_planner_rate_limited)
         PlannerFailureKind.PARSE -> context.getString(R.string.agent_planner_parse)
     }
 
     private fun startEngine(userText: String, p: AgentPlan) {
+        if (dev.pocketagent.m0c.M0cService.instance == null) {
+            failDispatch(context.getString(R.string.agent_engine_unreachable))
+            return
+        }
         val runId = "m1-${UUID.randomUUID().toString().take(8)}"
         activeRunId = runId
         accepted = false
         receiptJob?.cancel()
         AgentRunService.start(context)
-        command(
+        val dispatched = command(
             mapOf(
                 "cmd" to "start",
                 "scenario" to "M1-send",
@@ -154,6 +162,10 @@ class EngineSession(
                 "body" to p.body,
             ),
         )
+        if (!dispatched) {
+            failDispatch(context.getString(R.string.agent_engine_unreachable))
+            return
+        }
         receiptJob = scope.launch {
             kotlinx.coroutines.delay(6_000)
             if (AgentLogic.startTimedOut(accepted, 6_000) &&
@@ -269,10 +281,11 @@ class EngineSession(
 
     override fun stop() {
         plannerJob?.cancel()
+        val hadRun = activeRunId != null
         receiptJob?.cancel()
         // Keep activeRunId: the engine's terminal agent-flow for this run must
         // still pass the strict run filter so UNKNOWN/NOT_DISPATCHED wording is shown.
-        command(mapOf("cmd" to "stop"))
+        if (hadRun) command(mapOf("cmd" to "stop"))
         val runId = activeRunId
         scope.launch {
             kotlinx.coroutines.delay(15_000)

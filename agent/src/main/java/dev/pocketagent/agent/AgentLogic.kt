@@ -1,14 +1,21 @@
 package dev.pocketagent.agent
 
 /** Pure state/event decisions shared by EngineSession and unit tests. */
-enum class PlannerFailureKind { UNCONFIGURED, NETWORK, AUTH, PARSE }
+enum class PlannerFailureKind { UNCONFIGURED, NETWORK, AUTH, RATE_LIMITED, PARSE }
 
 object AgentLogic {
     fun supportsPackage(pkg: String): Boolean = pkg == "dev.pocketagent.m0target"
 
+    /** There is exactly one engine path: in-process. No cross-package fallback exists. */
+    fun engineReachable(localServicePresent: Boolean): Boolean = localServicePresent
+
     fun plannerFailureKind(t: Throwable): PlannerFailureKind = when (t) {
-        is dev.pocketagent.llm.LlmError.Http ->
-            if (t.code == 401 || t.code == 403) PlannerFailureKind.AUTH else PlannerFailureKind.PARSE
+        is dev.pocketagent.llm.LlmError.Http -> when (t.code) {
+            401, 403 -> PlannerFailureKind.AUTH
+            429, 503 -> PlannerFailureKind.RATE_LIMITED
+            else -> PlannerFailureKind.PARSE
+        }
+        is java.io.IOException -> PlannerFailureKind.NETWORK
         is dev.pocketagent.llm.LlmError.Timeout,
         is dev.pocketagent.llm.LlmError.Truncated,
         is dev.pocketagent.llm.LlmError.Tls,
