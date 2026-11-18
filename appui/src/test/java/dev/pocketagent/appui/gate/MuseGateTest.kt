@@ -221,6 +221,34 @@ class MuseGateTest {
         assertEquals(dev.pocketagent.appui.ui.COMPOSER_EDGE.value, dev.pocketagent.appui.ui.MENU_EDGE.value)
     }
 
+    // ---- AUDIT-H-FIX2: the shade spares exactly the bubble, with the bubble's corners ----
+
+    @Test
+    fun theLitAreaIsExactlyTheBubble() {
+        val bubble = androidx.compose.ui.unit.IntRect(120, 800, 620, 1040)
+        val hole = dev.pocketagent.appui.ui.scrimHole(bubble, cornerPx = 50f)
+        assertTrue("there is a hole", hole != null)
+        // ±1 px: the rect comes from layout and is not resampled.
+        assertEquals(bubble.left.toFloat(), hole!!.left, 1f)
+        assertEquals(bubble.top.toFloat(), hole.top, 1f)
+        assertEquals((bubble.right - bubble.left).toFloat(), hole.width, 1f)
+        assertEquals((bubble.bottom - bubble.top).toFloat(), hole.height, 1f)
+        // Rounded like the bubble, never more than half the shorter side (a pill, not a circle cut out).
+        assertEquals(50f, hole.corner, 0.5f)
+    }
+
+    @Test
+    fun aTinyBubbleCannotHaveACornerBiggerThanItself() {
+        val hole = dev.pocketagent.appui.ui.scrimHole(androidx.compose.ui.unit.IntRect(0, 0, 20, 10), cornerPx = 40f)
+        assertEquals("clamped to half the height", 5f, hole!!.corner, 0.01f)
+    }
+
+    @Test
+    fun withNoBubbleTheWholePageDims() {
+        assertNull("nothing to spare", dev.pocketagent.appui.ui.scrimHole(null, 40f))
+        assertNull("a zero-size bubble spares nothing", dev.pocketagent.appui.ui.scrimHole(androidx.compose.ui.unit.IntRect(5, 5, 5, 5), 40f))
+    }
+
     // ---- the menu is not a dead button ----
 
     @Test

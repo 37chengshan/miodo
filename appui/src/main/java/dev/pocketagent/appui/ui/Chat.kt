@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
@@ -734,16 +735,15 @@ private fun Bubble(
         // Where the bubble is on screen, so the reactions can sit above it and the menu below it, and so the dim
         // can leave exactly this bubble lit (AUDIT-H-FIX1 #1/#4).
         Box(Modifier.onGloballyPositioned { c ->
-            // The page's own coordinates: the same space the scrim and the popups are positioned in.
-            val o = c.positionInRoot()
-            bubbleAt = androidx.compose.ui.unit.IntRect(
-                o.x.toInt(), o.y.toInt(),
-                (o.x + c.size.width).toInt(), (o.y + c.size.height).toInt(),
-            )
+            // AUDIT-H-FIX2: the *window* coordinates, because the scrim is drawn inside a popup whose origin is the
+            // window's — page coordinates cut the hole at the wrong place and lifted a neighbour instead.
+            bubbleAt = runCatching { c.boundsInWindow() }.getOrNull()?.let { b ->
+                androidx.compose.ui.unit.IntRect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+            }
         }) {
         Box {
         // The dim: everything but this bubble, at 8 % in light and 30 % in dark.
-        MenuScrim(menu, bubbleAt, t.dark) { menu = false }
+        MenuScrim(menu, bubbleAt, cornerDp = 19f, dark = t.dark) { menu = false }
         // Reactions above the bubble, aligned to the bubble's own edge (right for the owner, left for the cat).
         if (onReact != null) MenuPopup(
             visible = menu,

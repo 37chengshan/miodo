@@ -1,5 +1,25 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.ui.unit.dp
+
+import androidx.compose.ui.graphics.nativeCanvas
+
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+
+import androidx.compose.ui.graphics.drawscope.Fill
+
+import androidx.compose.ui.graphics.BlendMode
+
+import androidx.compose.ui.geometry.CornerRadius
+
+import androidx.compose.ui.geometry.RoundRect
+
+import androidx.compose.ui.graphics.Path
+
+import androidx.compose.ui.graphics.Paint
+
+import androidx.compose.ui.geometry.Rect
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -95,12 +115,19 @@ fun positionedAt(where: (anchor: IntRect, window: IntSize, layout: LayoutDirecti
     }
 
 /**
- * AUDIT-H-FIX1: the dim behind a bubble's menu. It is drawn as four rectangles around [hole] rather than one
- * full-screen layer with the bubble copied on top: the bubble stays exactly where it is and keeps its own
- * semantics, and a non-focusable popup can hold a picture (it only failed before when it held *buttons*).
+ * AUDIT-H-FIX2: the dim behind a bubble's menu.
+ *
+ * It used to cut a plain rectangle out of the shade, so it lifted whatever happened to be *under* that rectangle
+ * too (a corner of the task card, a strip wider than the bubble) and sliced the neighbours' text. A rectangle is
+ * the wrong tool: the shade is now drawn with the bubble's **own shape** subtracted, on a layer of its own, so
+ * only the bubble is spared and everything around it — including anything at the same coordinates — is dimmed.
+ *
+ * [hole] is in the popup window's coordinates (`boundsInWindow` on the bubble, minus the host window's own
+ * offset): the shade is drawn inside a popup, so page coordinates would land it in the wrong place.
+ * [cornerDp] is the bubble's radius, so the spared area has the bubble's corners and not right angles.
  */
 @Composable
-fun MenuScrim(visible: Boolean, hole: IntRect?, dark: Boolean, onDismiss: () -> Unit) {
+fun MenuScrim(visible: Boolean, hole: IntRect?, cornerDp: Float, dark: Boolean, onDismiss: () -> Unit) {
     if (!visible) return
     Popup(popupPositionProvider = positionedAt { _, _, _, _ -> IntOffset.Zero },
         onDismissRequest = onDismiss, properties = PopupProperties(focusable = false)) {
@@ -109,16 +136,32 @@ fun MenuScrim(visible: Boolean, hole: IntRect?, dark: Boolean, onDismiss: () -> 
                 val veil = if (dark) 0.30f else 0.08f
                 val shade = Color.Black.copy(alpha = veil)
                 if (hole == null) { drawRect(shade); return@Canvas }
-                val l = hole.left.toFloat().coerceIn(0f, size.width)
-                val t = hole.top.toFloat().coerceIn(0f, size.height)
-                val r = hole.right.toFloat().coerceIn(0f, size.width)
-                val b = hole.bottom.toFloat().coerceIn(0f, size.height)
-                // Above, below, left and right of the bubble: everything dims except the bubble.
-                drawRect(shade, Offset.Zero, Size(size.width, t))
-                drawRect(shade, Offset(0f, b), Size(size.width, (size.height - b).coerceAtLeast(0f)))
-                drawRect(shade, Offset(0f, t), Size(l, (b - t).coerceAtLeast(0f)))
-                drawRect(shade, Offset(r, t), Size((size.width - r).coerceAtLeast(0f), (b - t).coerceAtLeast(0f)))
+                val g = scrimHole(hole, cornerDp.dp.toPx()) ?: run { drawRect(shade); return@Canvas }
+                val l = g.left; val t = g.top; val w = g.width; val h = g.height; val r = g.corner
+                // One layer, then the bubble's shape punched out of it: the shade has a bubble-shaped hole rather
+                // than four bands around a rectangle, so nothing else inside that rectangle is spared.
+                drawIntoCanvas { canvas ->
+                    canvas.saveLayer(Rect(Offset.Zero, size), Paint())
+                    drawRect(shade)
+                    val holePath = Path().apply { addRoundRect(RoundRect(Rect(Offset(l, t), Size(w, h)), CornerRadius(r, r))) }
+                    drawPath(holePath, Color.Transparent, style = Fill, blendMode = BlendMode.Clear)
+                    canvas.restore()
+                }
             }
         }
     }
+}
+
+/**
+ * AUDIT-H-FIX2: the region the shade spares, rounded to the bubble's own corners. Pure so the gate can hold it to
+ * the bubble's bounds without drawing anything.
+ */
+data class ScrimHole(val left: Float, val top: Float, val width: Float, val height: Float, val corner: Float)
+
+fun scrimHole(bounds: IntRect?, cornerPx: Float): ScrimHole? {
+    if (bounds == null) return null
+    val w = (bounds.right - bounds.left).toFloat()
+    val h = (bounds.bottom - bounds.top).toFloat()
+    if (w <= 0f || h <= 0f) return null
+    return ScrimHole(bounds.left.toFloat(), bounds.top.toFloat(), w, h, cornerPx.coerceAtMost(minOf(w, h) / 2f))
 }

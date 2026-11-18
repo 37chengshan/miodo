@@ -150,3 +150,37 @@
 原因：气泡只知道自己和菜单的矩形，不知道 LazyColumn 里邻居的矩形；要不压，需要测量相邻 item 并把表情条翻到另一侧，改动面比这一轮其余四项加起来都大。
 当前行为：**菜单本身绝不压**（它优先下方、下方不够才翻上方）；表情条在上下都放不下时才回落到覆盖那一侧，并且此时被覆盖内容在遮罩之下（视觉上是「退后」而不是「被压在文字上」）。
 要我按「测量邻居 → 智能翻转」再做一轮，说一声。
+
+---
+
+# §FIX2 — 「被长按的气泡留在遮罩上」按形状挖空
+
+主控看 FIX1 截图后指出三处：①猫气泡长按时遮罩上方露出一个白色矩形（任务卡的一角）；②用户气泡后面多出一条比气泡宽的亮块，切掉左边猫气泡的字；③暗色下气泡底边有一条蓝条。
+
+## 根因
+
+`MenuScrim` 用**四个矩形围出一个洞**，而这个洞的坐标来自 `positionInRoot()`（**页面**坐标），遮罩却画在 **popup 自己的窗口**里。两个坐标系不同，洞就落在错误的偏移上——于是「被抬起的区域」不是气泡，而是恰好落在那里的别的卡片。矩形本身也是错的工具：即使坐标对了，它会把洞里的一切都抬起来，而不只是气泡。
+
+## 修法
+
+1. 坐标：改用 `boundsInWindow()`——与遮罩同一个窗口；不再用 `positionInRoot`。
+2. 形状：不再用四条带子围矩形，改为**一层遮罩 + 按气泡的圆角矩形 Clear 挖掉**（`saveLayer` → 画满 → `drawPath(圆角矩形, BlendMode.Clear)` → `restore`）。只有气泡那一个形状被留下，与气泡同一个 `RoundedCornerShape`（19dp）。
+3. 几何抽成纯函数 `scrimHole(bounds, cornerPx)`：半径夹到短边一半（小气泡不会被切成圆），bounds 为空或零面积时整页压暗。
+
+## 测试（新增 3，共 21）
+
+- `theLitAreaIsExactlyTheBubble`：洞的 left/top/width/height 与气泡 bounds 相差 ≤1px，圆角等于气泡圆角。
+- `aTinyBubbleCannotHaveACornerBiggerThanItself`：半径夹到短边一半。
+- `withNoBubbleTheWholePageDims`：null 与零面积都整页压暗。
+
+## L2 重拍（emulator-5556，release）
+
+| 文件 | 场景 |
+|---|---|
+| `/tmp/bcd/f2-user-light.png` | 浅色，用户气泡：亮区恰是气泡，无多余矩形 |
+| `/tmp/bcd/f2-cat-light2.png` | 浅色，猫气泡：亮区恰是气泡（FIX1 那张露出的任务卡一角已消失） |
+| `/tmp/bcd/f2-user-dark.png` | 暗色：无蓝条、无宽亮块 |
+| `/tmp/bcd/f2-user-2x-b.png` | 2× 字号：菜单与表情条完整 |
+| `/tmp/bcd/f2-user-en.png` | 英文：Reply / Copy / Select text / Share |
+
+对照 FIX1：`f1-cat-light3.png`（露白矩形）、`f1-user-light3.png`（宽亮块）、`f1-user-dark.png`（蓝条）三处问题在新图中都已消失。
