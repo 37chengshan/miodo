@@ -113,10 +113,21 @@ object AgentLogic {
     fun shouldStopRunService(activeRunId: String?, incomingRunId: String): Boolean =
         activeRunId != null && incomingRunId == activeRunId
 
-    /** True when every visible task step is unique and only the active one is Current. */
-    fun stepListIsSane(steps: List<Step>, upcoming: List<String>): Boolean =
-        steps.isNotEmpty() && steps.size + upcoming.size <= steps.size + upcoming.size &&
+    /**
+     * True when the card would show every step once: the positioned [steps] and the [upcoming] tail are disjoint
+     * and neither repeats a label, and at most one step is Current.
+     *
+     * M1-REAL: the old body was `a + b <= a + b` — a tautology that could never catch the 6+5 duplicate the
+     * device showed. The card draws `steps` plus `upcoming`, so a label appearing in both is the duplicate.
+     */
+    fun stepListIsSane(steps: List<Step>, upcoming: List<String>): Boolean {
+        if (steps.isEmpty()) return false
+        val labels = steps.map { it.text }
+        return labels.size == labels.toSet().size &&
+            upcoming.size == upcoming.toSet().size &&
+            (labels.toSet() intersect upcoming.toSet()).isEmpty() &&
             steps.count { it.state == StepState.Current } <= 1
+    }
 
     /** The engine could not open the target because the OS blocked a background launch. */
     fun backgroundLaunchBlocked(reason: String?): Boolean =
