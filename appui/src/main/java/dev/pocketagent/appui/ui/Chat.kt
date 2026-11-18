@@ -363,9 +363,28 @@ private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose
     // A send is found by its own line, not by the tail of the list: the thought row is appended in the same
     // state update, so `rows.last() is Row.User` is already false by the time the effect runs and the message
     // you just sent would stay offscreen (and, with the thought filtered out, its photo with it).
-    LaunchedEffect(rows.size, ui.thinking) {
-        if (rows.isEmpty()) return@LaunchedEffect
-        if (wasAtBottom || rows.last() is Row.User) list.animateScrollToItem(rows.size + 1) else unseen = true
+    val lastUserId = rows.lastOrNull { it is Row.User }?.id
+    // Seeded with the conversation as it is now, so reopening a chat is not mistaken for a send.
+    var seenUserId by remember { mutableStateOf(lastUserId) }
+    /** A send, until something else moves the view: the one event that scrolls even from further up. */
+    var justSent by remember { mutableStateOf(false) }
+    LaunchedEffect(shown.size, ui.thinking, lastUserId) {
+        val sent = lastUserId != null && lastUserId != seenUserId
+        seenUserId = lastUserId
+        justSent = sent
+        if (shown.isEmpty()) return@LaunchedEffect
+        // sent: always. A new row: only if you were already at the bottom.
+        if (sent || wasAtBottom) list.animateScrollToItem(shown.size) else unseen = true
+    }
+    // A live thought grows in place, which changes neither the row count nor `thinking`: without following its
+    // text the view would stop one line above what is being written, for someone watching it arrive.
+    val liveLen = (rows.lastOrNull { it is Row.Thought } as? Row.Thought)?.text?.length
+    LaunchedEffect(liveLen) {
+        // Animate again for every new state of the same row: the effect is keyed on the text length.
+        if (liveLen != null && shown.isNotEmpty() && (justSent || wasAtBottom)) {
+            justSent = false
+            list.animateScrollToItem(shown.size)
+        }
     }
     Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 16.dp, end = 16.dp),
