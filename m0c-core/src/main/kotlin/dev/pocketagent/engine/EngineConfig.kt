@@ -18,6 +18,13 @@ data class EngineConfig(
     val approvalTtlMillis: Long = 30_000L,
     /** App-specific conversation title ref (m0target: dev.pocketagent.m0target:id/title). */
     val recipientRef: String? = null,
+    /**
+     * True only when the target app is co-hosted inside our own APK (the bundled
+     * M0 Inbox in the single-APK build). Even then, only the target package becomes
+     * dispatchable: capsule/approval windows are still refused by window type and
+     * never captured into the observation. Default false keeps G12 strict.
+     */
+    val coHostedTarget: Boolean = false,
     /** Reject observations older than this many wall-clock millis. */
     val observationMaxAgeMillis: Long = 15_000L,
     val serviceSessionId: String = "default",

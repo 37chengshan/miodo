@@ -16,8 +16,6 @@ class ProbeActivity : Activity() {
     private lateinit var session: EngineSession
     private lateinit var status: TextView
     private val handler = Handler(Looper.getMainLooper())
-    private var bStart = false
-    private var bSent = false
     private val tick = object : Runnable {
         override fun run() {
             val s = session.state.value
@@ -43,7 +41,6 @@ class ProbeActivity : Activity() {
         status = TextView(this).apply { textSize = 14f }
         setContentView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(status) })
         handler.post(tick)
-        bStart = intent.getStringExtra("bStart") == "true"
         val userText = intent.getStringExtra("text") ?: "给测试收件人发消息"
         handler.postDelayed({ session.send(userText) }, 800)
     }

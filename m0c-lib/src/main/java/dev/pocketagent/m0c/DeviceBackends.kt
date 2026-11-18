@@ -35,6 +35,7 @@ data class CapturedWindow(
     val layer: Int,
     val active: Boolean,
     val focused: Boolean,
+    val inboxWindow: Boolean = false,
     val rootLeft: Int,
     val rootTop: Int,
     val rootRight: Int,

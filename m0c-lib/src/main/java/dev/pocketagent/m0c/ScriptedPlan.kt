@@ -27,7 +27,7 @@ class ScriptedPlan(
     private val plannedBody: String? = null,
 ) {
     private val body = plannedBody ?: "T5B-$nonce"
-    private val targetPkg = M0cService.TARGET_PKG
+    private val targetPkg = service.targetPackage
 
     fun run() {
         try {
@@ -36,6 +36,23 @@ class ScriptedPlan(
                 mapOf("scenario" to scenario, "nonce" to nonce, "taskId" to taskId, "body" to body),
             )
             openTarget()
+            if (!awaitTargetForeground()) {
+                service.recorder.record("plan-open-blocked", mapOf("reason" to "foreground_launch_blocked"))
+                service.agentEvent(
+                    "agent-flow",
+                    mapOf("state" to "HANDOFF", "status" to "NOT_DISPATCHED", "reason" to "foreground_launch_blocked"),
+                )
+                recordEnd(
+                    FlowResult(
+                        dev.pocketagent.engine.TaskState.HANDOFF,
+                        dev.pocketagent.contracts.ActionResult(
+                            dev.pocketagent.contracts.ActionStatus.NOT_DISPATCHED,
+                            "foreground_launch_blocked",
+                        ),
+                    ),
+                )
+                return
+            }
             val focus = request(
                 actionId = "$scenario-focus-$nonce",
                 ref = "$targetPkg:id/input",
@@ -213,9 +230,29 @@ class ScriptedPlan(
         deadline = System.currentTimeMillis() + 120_000,
     )
 
+    /** The OS may refuse a background launch (vivo/Funtouch); report it instead of a vague handoff. */
+    private fun awaitTargetForeground(timeoutMillis: Long = 12_000L): Boolean {
+        val deadline = android.os.SystemClock.uptimeMillis() + timeoutMillis
+        while (android.os.SystemClock.uptimeMillis() <= deadline) {
+            val active = runCatching {
+                service.captureAppWindows().lastOrNull { it.active }?.pkg
+            }.getOrNull()
+            if (active == targetPkg) return true
+            Thread.sleep(100)
+        }
+        return false
+    }
+
     private fun openTarget() {
         val intent = Intent().apply {
-            setClassName(targetPkg, "$targetPkg.MainActivity")
+            setClassName(
+                targetPkg,
+                if (targetPkg == service.packageName) {
+                    service.inboxActivityClass() ?: "$targetPkg.MainActivity"
+                } else {
+                    "$targetPkg.MainActivity"
+                },
+            )
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         }
         service.onMain { service.startActivity(intent) }

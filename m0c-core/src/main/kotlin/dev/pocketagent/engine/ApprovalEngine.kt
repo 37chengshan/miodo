@@ -702,8 +702,9 @@ class ApprovalEngine(
         val now = clock.now()
         if (observation.capturedAt > now + 2_000L) return "observation_from_future"
         if (now - observation.capturedAt > config.observationMaxAgeMillis) return "observation_stale"
-        if (observation.elements.any { it.pkg == config.ownPackage } ||
-            observation.windows.any { it.pkg == config.ownPackage }
+        if (!config.coHostedTarget &&
+            (observation.elements.any { it.pkg == config.ownPackage } ||
+                observation.windows.any { it.pkg == config.ownPackage })
         ) {
             return "observation_contains_own_ui"
         }

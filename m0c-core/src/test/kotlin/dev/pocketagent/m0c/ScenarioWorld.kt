@@ -79,14 +79,28 @@ class ScenarioWorld(
     val inputBackend = FakeInputBackend { onDispatch(it) }
     val authenticator = FakeAuthenticator { onAuth(it) }
 
-    private val config = EngineConfig(
-        taskId = TASK_ID,
-        ownPackage = OWN_PKG,
-        targetPackage = TARGET_PKG,
-        epoch = 1L,
-        approvalTtlMillis = 30_000L,
-        recipientRef = "title",
-    )
+    var ownPackage: String = OWN_PKG
+        private set
+    var coHostedTarget: Boolean = false
+        private set
+
+    /** Test-only: re-point the config so the co-hosted single-APK shape can be exercised. */
+    fun useConfig(ownPackage: String = this.ownPackage, coHostedTarget: Boolean = this.coHostedTarget) {
+        this.ownPackage = ownPackage
+        this.coHostedTarget = coHostedTarget
+        engine = buildEngine()
+    }
+
+    private val config: EngineConfig
+        get() = EngineConfig(
+            taskId = TASK_ID,
+            ownPackage = ownPackage,
+            targetPackage = TARGET_PKG,
+            epoch = 1L,
+            approvalTtlMillis = 30_000L,
+            recipientRef = "title",
+            coHostedTarget = coHostedTarget,
+        )
 
     private val hooks = EngineHooks { _, _ -> onBeforeEnqueue?.invoke() }
 
@@ -450,6 +464,9 @@ class ScenarioWorld(
         expectedEffect = EffectDigests.compute(DEFAULT_RECIPIENT, DEFAULT_BODY),
         deadline = clock.now() + 60_000,
     )
+
+    /** The gate refusal reason for [request], or null when the request may proceed. */
+    fun refusedReason(request: ActionRequest): String? = engine.submit(request).action.reason
 
     fun ownUiRequest(): ActionRequest = ActionRequest(
         actionId = "act-own-ui",

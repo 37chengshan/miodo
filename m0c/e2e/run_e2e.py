@@ -20,9 +20,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ORACLE = ROOT / "loop" / "specs" / "T5B-e2e.json"
-M0C_PKG = "dev.pocketagent.m0c"
-TARGET_PKG = "dev.pocketagent.m0target"
-CMD = f"{M0C_PKG}.CMD"
+# Single-APK build: the product app hosts the engine and the M0 Inbox activity.
+M0C_PKG = "dev.pocketagent.appui.proto"
+TARGET_PKG = M0C_PKG
+CMD = "dev.pocketagent.m0c.CMD"
+CMD_COMPONENT = f"{M0C_PKG}/dev.pocketagent.appui.inbox.EngineTestHooks"
+HOOKS_COMPONENT = f"{M0C_PKG}/dev.pocketagent.appui.inbox.InboxTestHooks"
+# The inbox keeps its historical action namespace; only the owning app changed.
+HOOK_ACTION = "dev.pocketagent.m0target"
 
 ORDER = [
     "E1-happy-button",
@@ -95,7 +100,9 @@ class Adb:
         return self.run("shell", *args, timeout=timeout, check=check)
 
     def broadcast(self, component: str, action: str, extras: dict[str, str] | None = None):
-        args = ["am", "broadcast", "-n", component, "-a", action]
+        # FLAG_INCLUDE_STOPPED_PACKAGES: after force-stop the app is STOPPED and an
+        # explicit broadcast would otherwise be dropped without any error.
+        args = ["am", "broadcast", "-n", component, "-a", action, "-f", "32"]
         for key, value in (extras or {}).items():
             args += ["--es", key, value]
         return self.shell(*args)
@@ -231,11 +238,9 @@ def ensure_emulator(adb: Adb, avd: str, emulator_bin: Path):
 
 
 def install(adb: Adb):
-    for apk in [
-        ROOT / "m0target" / "build" / "outputs" / "apk" / "debug" / "m0target-debug.apk",
-        ROOT / "m0c" / "build" / "outputs" / "apk" / "debug" / "m0c-debug.apk",
-    ]:
-        adb.run("install", "-r", str(apk), timeout=120, check=True)
+    # One APK only: the engine, approval UI and the M0 Inbox activity ship together.
+    apk = ROOT / "appui" / "build" / "outputs" / "apk" / "debug" / "appui-debug.apk"
+    adb.run("install", "-r", str(apk), timeout=180, check=True)
 
 
 def m0c_log(adb: Adb) -> str:
@@ -252,7 +257,7 @@ def enable_service(adb: Adb):
         "put",
         "secure",
         "enabled_accessibility_services",
-        f"{M0C_PKG}/.M0cService",
+        f"{M0C_PKG}/dev.pocketagent.m0c.M0cService",
     )
     adb.shell("settings", "put", "secure", "accessibility_enabled", "1")
     if not wait_for(lambda: "svc-connected" in m0c_log(adb), 25, interval=0.5, desc="service connect"):
@@ -261,10 +266,10 @@ def enable_service(adb: Adb):
 
 
 def service_ready(adb: Adb, timeout: float = 3.0) -> bool:
-    adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "clear"})
+    adb.broadcast(CMD_COMPONENT, CMD, {"cmd": "clear"})
     if not wait_event(adb, "cleared", timeout=timeout):
         return False
-    adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "status"})
+    adb.broadcast(CMD_COMPONENT, CMD, {"cmd": "status"})
     return bool(wait_event(adb, "status", timeout=timeout))
 
 
@@ -297,7 +302,7 @@ def ensure_service_alive(
     def responds() -> bool:
         if clear:
             return bool(service_ready(adb, timeout=2))
-        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "status"})
+        adb.broadcast(CMD_COMPONENT, CMD, {"cmd": "status"})
         return bool(wait_event(adb, "status", timeout=2))
 
     def stable() -> bool:
@@ -357,7 +362,7 @@ def setup_device(adb: Adb):
 
 
 def clear_target(adb: Adb, token: str):
-    adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.CLEAR", {"text": token})
+    adb.broadcast(HOOKS_COMPONENT, f"{HOOK_ACTION}.CLEAR", {"text": token})
     def receipt_matches():
         try:
             value = adb.read_lines("files/clear_receipt", package=TARGET_PKG)
@@ -377,20 +382,20 @@ def start_scenario(adb: Adb, scenario: str, nonce: str):
     clear_target(adb, f"{scenario}-{time.time_ns()}")
     if scenario == "E13-reinject-guard":
         adb.broadcast(
-            f"{TARGET_PKG}/.TestHooks",
-            f"{TARGET_PKG}.SET_KEEP_DRAFT",
+            HOOKS_COMPONENT,
+            f"{HOOK_ACTION}.SET_KEEP_DRAFT",
             {"text": "true"},
         )
     if scenario == "E15-icon-only-send":
         adb.broadcast(
-            f"{TARGET_PKG}/.TestHooks",
-            f"{TARGET_PKG}.SET_ICON_ONLY",
+            HOOKS_COMPONENT,
+            f"{HOOK_ACTION}.SET_ICON_ONLY",
             {"text": "true"},
         )
     if scenario == "E17-safe-becomes-send":
         adb.broadcast(
-            f"{TARGET_PKG}/.TestHooks",
-            f"{TARGET_PKG}.SET_SAFE_ENABLED",
+            HOOKS_COMPONENT,
+            f"{HOOK_ACTION}.SET_SAFE_ENABLED",
             {"text": "true"},
         )
     adb.run("logcat", "-c")
@@ -398,7 +403,7 @@ def start_scenario(adb: Adb, scenario: str, nonce: str):
     if scenario in FAULTS:
         extras["fault"] = FAULTS[scenario]
     extras.update(FAULT_EXTRA.get(scenario, {}))
-    adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, extras)
+    adb.broadcast(CMD_COMPONENT, CMD, extras)
     if not wait_event(adb, "scenario-start", timeout=8, scenario=scenario):
         raise RuntimeError(f"{scenario}: scenario did not start")
 
@@ -460,7 +465,7 @@ def wait_recovery(adb: Adb, scenario: str, timeout: float = 30.0):
         "put",
         "secure",
         "enabled_accessibility_services",
-        f"{M0C_PKG}/.M0cService",
+        f"{M0C_PKG}/dev.pocketagent.m0c.M0cService",
     )
     adb.shell("settings", "put", "secure", "accessibility_enabled", "1")
     return wait_event(adb, "recovery", timeout=timeout)
@@ -473,9 +478,9 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         start_scenario(adb, scenario, nonce)
         if not wait_event(adb, "claim-held", timeout=30):
             raise RuntimeError(f"{scenario}: preparation barrier was not reached")
-        adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.RELABEL_SAFE", {"text": "true"})
+        adb.broadcast(HOOKS_COMPONENT, f"{HOOK_ACTION}.RELABEL_SAFE", {"text": "true"})
         time.sleep(0.6)
-        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "release"})
+        adb.broadcast(CMD_COMPONENT, CMD, {"cmd": "release"})
         if not wait_flow_end(adb, scenario, task_id, timeout=20):
             raise RuntimeError(f"{scenario}: no flow-end")
         capsule = None
@@ -485,16 +490,16 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
             if not service_ready(adb, timeout=8):
                 raise RuntimeError(f"{scenario}: service not ready")
         clear_target(adb, f"{scenario}-{time.time_ns()}")
-        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "clear"})
+        adb.broadcast(CMD_COMPONENT, CMD, {"cmd": "clear"})
         wait_event(adb, "cleared", timeout=8)
-        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "uidemo"})
+        adb.broadcast(CMD_COMPONENT, CMD, {"cmd": "uidemo"})
         wait_event(adb, "ui-demo", timeout=8)
         time.sleep(0.5)
-        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "observe"})
+        adb.broadcast(CMD_COMPONENT, CMD, {"cmd": "observe"})
         wait_event(adb, "observation", timeout=8)
-        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "ownui"})
+        adb.broadcast(CMD_COMPONENT, CMD, {"cmd": "ownui"})
         wait_event(adb, "ownui", timeout=8)
-        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "stop"})
+        adb.broadcast(CMD_COMPONENT, CMD, {"cmd": "stop"})
         if not wait_flow_end(adb, scenario, None, timeout=10):
             raise RuntimeError(f"{scenario}: no flow-end")
         time.sleep(0.3)
@@ -528,22 +533,22 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         ):
             # Deterministic cancellation fallback if the OEM/system prompt
             # layout swallows the BACK sequence.
-            adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "deny"})
+            adb.broadcast(CMD_COMPONENT, CMD, {"cmd": "deny"})
     elif scenario in ("E5-tamper-body-during-auth", "E6-tamper-recipient-during-auth"):
         tap_allow(adb, capsule)
         if not wait_event(adb, "bio-prompt", timeout=10):
             raise RuntimeError(f"{scenario}: biometric prompt did not appear")
         if "body" in scenario:
-            adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.SET_INPUT", {"text": "被篡改的正文"})
+            adb.broadcast(HOOKS_COMPONENT, f"{HOOK_ACTION}.SET_INPUT", {"text": "被篡改的正文"})
         else:
-            adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.SET_TITLE", {"text": "另一个收件人"})
+            adb.broadcast(HOOKS_COMPONENT, f"{HOOK_ACTION}.SET_TITLE", {"text": "另一个收件人"})
         time.sleep(0.4)
         enter_pin(adb)
     elif scenario == "E7-stop-during-auth":
         tap_allow(adb, capsule)
         if not wait_event(adb, "bio-prompt", timeout=10):
             raise RuntimeError(f"{scenario}: biometric prompt did not appear")
-        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "stop"})
+        adb.broadcast(CMD_COMPONENT, CMD, {"cmd": "stop"})
     elif scenario in ("E8-crash-after-authorized", "E9-crash-after-dispatched"):
         pid_before_kill = current_service_pid(adb)
         tap_allow(adb, capsule)
@@ -575,9 +580,9 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         enter_pin(adb)
         if not wait_event(adb, "claim-held", timeout=30):
             raise RuntimeError(f"{scenario}: claim barrier was not reached")
-        adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.SET_INPUT", {"text": "被篡改的正文"})
+        adb.broadcast(HOOKS_COMPONENT, f"{HOOK_ACTION}.SET_INPUT", {"text": "被篡改的正文"})
         time.sleep(0.3)
-        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "release"})
+        adb.broadcast(CMD_COMPONENT, CMD, {"cmd": "release"})
     elif scenario == "E18-send-moved":
         tap_allow(adb, capsule)
         if not wait_event(adb, "bio-prompt", timeout=10):
@@ -585,9 +590,9 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         enter_pin(adb)
         if not wait_event(adb, "claim-held", timeout=30):
             raise RuntimeError(f"{scenario}: claim barrier was not reached")
-        adb.broadcast(f"{TARGET_PKG}/.TestHooks", f"{TARGET_PKG}.MOVE_SEND", {"text": "true"})
+        adb.broadcast(HOOKS_COMPONENT, f"{HOOK_ACTION}.MOVE_SEND", {"text": "true"})
         time.sleep(0.3)
-        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "release"})
+        adb.broadcast(CMD_COMPONENT, CMD, {"cmd": "release"})
     elif scenario == "E19-stop-on-main-during-commit":
         tap_allow(adb, capsule)
         if not wait_event(adb, "bio-prompt", timeout=10):
@@ -595,9 +600,9 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
         enter_pin(adb)
         if not wait_event(adb, "claim-held", timeout=30):
             raise RuntimeError(f"{scenario}: commit barrier was not reached")
-        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "stop"})
+        adb.broadcast(CMD_COMPONENT, CMD, {"cmd": "stop"})
         time.sleep(0.3)
-        adb.broadcast(f"{M0C_PKG}/.CommandReceiver", CMD, {"cmd": "release"})
+        adb.broadcast(CMD_COMPONENT, CMD, {"cmd": "release"})
     else:
         tap_allow(adb, capsule)
         if not wait_event(adb, "bio-prompt", timeout=10):

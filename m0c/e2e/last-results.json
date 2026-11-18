@@ -1,123 +1,7 @@
 {
-  "serial": "emulator-5554",
-  "run_id": "988252",
+  "serial": "emulator-5564",
+  "run_id": "002262",
   "results": [
-    {
-      "id": "E1-happy-button",
-      "pass": true,
-      "errors": [],
-      "sent": 1,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "authorized",
-        "dispatched",
-        "completed",
-        "reported"
-      ],
-      "metrics": [
-        {
-          "ts": 1794988270784,
-          "event": "metrics",
-          "scenario": "E1-happy-button",
-          "reason": "flow-end",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        }
-      ],
-      "latency": [
-        {
-          "ts": 1794988269000,
-          "event": "finish-latency",
-          "scenario": "E1-happy-button",
-          "finishToTargetMs": 2695.201918
-        }
-      ],
-      "physical": 1,
-      "nonce": "988252-e1"
-    },
-    {
-      "id": "E2-happy-ime-send",
-      "pass": true,
-      "errors": [],
-      "sent": 1,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "authorized",
-        "dispatched",
-        "completed",
-        "reported"
-      ],
-      "metrics": [
-        {
-          "ts": 1794988300095,
-          "event": "metrics",
-          "scenario": "E2-happy-ime-send",
-          "reason": "flow-end",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        }
-      ],
-      "latency": [
-        {
-          "ts": 1794988298072,
-          "event": "finish-latency",
-          "scenario": "E2-happy-ime-send",
-          "finishToTargetMs": 2655.288168
-        }
-      ],
-      "physical": 1,
-      "nonce": "988252-e2"
-    },
-    {
-      "id": "E3-deny",
-      "pass": true,
-      "errors": [],
-      "sent": 0,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "denied"
-      ],
-      "metrics": [
-        {
-          "ts": 1794988317757,
-          "event": "metrics",
-          "scenario": "E3-deny",
-          "reason": "flow-end",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        }
-      ],
-      "latency": [],
-      "physical": 0,
-      "nonce": "988252-e3"
-    },
-    {
-      "id": "E4-auth-cancel",
-      "pass": true,
-      "errors": [],
-      "sent": 0,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "denied"
-      ],
-      "metrics": [
-        {
-          "ts": 1794988343002,
-          "event": "metrics",
-          "scenario": "E4-auth-cancel",
-          "reason": "flow-end",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        }
-      ],
-      "latency": [],
-      "physical": 0,
-      "nonce": "988252-e4"
-    },
     {
       "id": "E5-tamper-body-during-auth",
       "pass": true,
@@ -131,7 +15,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794988368782,
+          "ts": 1795002272944,
           "event": "metrics",
           "scenario": "E5-tamper-body-during-auth",
           "reason": "flow-end",
@@ -141,14 +25,14 @@
       ],
       "latency": [
         {
-          "ts": 1794988368775,
+          "ts": 1795002272939,
           "event": "finish-latency",
           "scenario": "E5-tamper-body-during-auth",
-          "finishToTargetMs": 1202.185042
+          "finishToTargetMs": 369.359541
         }
       ],
       "physical": 0,
-      "nonce": "988252-e5"
+      "nonce": "002262-e5"
     },
     {
       "id": "E6-tamper-recipient-during-auth",
@@ -163,7 +47,7 @@
       ],
       "metrics": [
         {
-          "ts": 1794988393900,
+          "ts": 1795002295908,
           "event": "metrics",
           "scenario": "E6-tamper-recipient-during-auth",
           "reason": "flow-end",
@@ -173,402 +57,19 @@
       ],
       "latency": [
         {
-          "ts": 1794988393892,
+          "ts": 1795002295903,
           "event": "finish-latency",
           "scenario": "E6-tamper-recipient-during-auth",
-          "finishToTargetMs": 1667.416418
+          "finishToTargetMs": 518.538042
         }
       ],
       "physical": 0,
-      "nonce": "988252-e6"
-    },
-    {
-      "id": "E7-stop-during-auth",
-      "pass": true,
-      "errors": [],
-      "sent": 0,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "stopped"
-      ],
-      "metrics": [
-        {
-          "ts": 1794988413594,
-          "event": "metrics",
-          "scenario": "E7-stop-during-auth",
-          "reason": "debug-stop",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        },
-        {
-          "ts": 1794988413934,
-          "event": "metrics",
-          "scenario": "E7-stop-during-auth",
-          "reason": "flow-end",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        }
-      ],
-      "latency": [],
-      "physical": 0,
-      "nonce": "988252-e7"
-    },
-    {
-      "id": "E8-crash-after-authorized",
-      "pass": true,
-      "errors": [],
-      "sent": 0,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "authorized",
-        "needs_reconcile"
-      ],
-      "metrics": [],
-      "latency": [],
-      "physical": 0,
-      "nonce": "988252-e8"
-    },
-    {
-      "id": "E9-crash-after-dispatched",
-      "pass": true,
-      "errors": [],
-      "sent": 1,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "authorized",
-        "dispatched",
-        "needs_reconcile",
-        "completed"
-      ],
-      "metrics": [],
-      "latency": [
-        {
-          "ts": 1794988459472,
-          "event": "finish-latency",
-          "scenario": "E9-crash-after-dispatched",
-          "finishToTargetMs": 1161.373751
-        }
-      ],
-      "physical": 1,
-      "nonce": "988252-e9"
-    },
-    {
-      "id": "E11-own-ui-not-observable",
-      "pass": true,
-      "errors": [],
-      "sent": 0,
-      "stages": [
-        "intent",
-        "rejected"
-      ],
-      "metrics": [],
-      "latency": [],
-      "physical": 0,
-      "nonce": "988252-e11"
-    },
-    {
-      "id": "E12-unlabeled-parent-send",
-      "pass": true,
-      "errors": [],
-      "sent": 0,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "denied"
-      ],
-      "metrics": [
-        {
-          "ts": 1794988483956,
-          "event": "metrics",
-          "scenario": "E12-unlabeled-parent-send",
-          "reason": "flow-end",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        }
-      ],
-      "latency": [],
-      "physical": 0,
-      "nonce": "988252-e12"
-    },
-    {
-      "id": "E13-reinject-guard",
-      "pass": true,
-      "errors": [],
-      "sent": 1,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "authorized",
-        "dispatched",
-        "unknown",
-        "reported"
-      ],
-      "metrics": [
-        {
-          "ts": 1794988512682,
-          "event": "metrics",
-          "scenario": "E13-reinject-guard",
-          "reason": "flow-end",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        }
-      ],
-      "latency": [
-        {
-          "ts": 1794988511795,
-          "event": "finish-latency",
-          "scenario": "E13-reinject-guard",
-          "finishToTargetMs": 2304.615667
-        }
-      ],
-      "physical": 1,
-      "nonce": "988252-e13"
-    },
-    {
-      "id": "E14-change-after-claim",
-      "pass": true,
-      "errors": [],
-      "sent": 0,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "authorized",
-        "dispatched",
-        "needs_reconcile"
-      ],
-      "metrics": [
-        {
-          "ts": 1794988542596,
-          "event": "metrics",
-          "scenario": "E14-change-after-claim",
-          "reason": "flow-end",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        }
-      ],
-      "latency": [
-        {
-          "ts": 1794988541420,
-          "event": "finish-latency",
-          "scenario": "E14-change-after-claim",
-          "finishToTargetMs": 2219.470626
-        }
-      ],
-      "physical": 0,
-      "nonce": "988252-e14"
-    },
-    {
-      "id": "E15-icon-only-send",
-      "pass": true,
-      "errors": [],
-      "sent": 0,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "denied"
-      ],
-      "metrics": [
-        {
-          "ts": 1794988559763,
-          "event": "metrics",
-          "scenario": "E15-icon-only-send",
-          "reason": "flow-end",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        }
-      ],
-      "latency": [],
-      "physical": 0,
-      "nonce": "988252-e15"
-    },
-    {
-      "id": "E16-change-during-prep",
-      "pass": true,
-      "errors": [],
-      "sent": 0,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "authorized",
-        "dispatched",
-        "needs_reconcile"
-      ],
-      "metrics": [
-        {
-          "ts": 1794988588150,
-          "event": "metrics",
-          "scenario": "E16-change-during-prep",
-          "reason": "flow-end",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        }
-      ],
-      "latency": [
-        {
-          "ts": 1794988587010,
-          "event": "finish-latency",
-          "scenario": "E16-change-during-prep",
-          "finishToTargetMs": 3207.906252
-        }
-      ],
-      "physical": 0,
-      "nonce": "988252-e16"
-    },
-    {
-      "id": "E17-safe-becomes-send",
-      "pass": true,
-      "errors": [],
-      "sent": 0,
-      "stages": [
-        "intent",
-        "dispatched",
-        "needs_reconcile"
-      ],
-      "metrics": [
-        {
-          "ts": 1794988605795,
-          "event": "metrics",
-          "scenario": "E17-safe-becomes-send",
-          "reason": "flow-end",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        }
-      ],
-      "latency": [],
-      "physical": 0,
-      "nonce": "988252-e17"
-    },
-    {
-      "id": "E18-send-moved",
-      "pass": true,
-      "errors": [],
-      "sent": 0,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "authorized",
-        "dispatched",
-        "needs_reconcile"
-      ],
-      "metrics": [
-        {
-          "ts": 1794988634196,
-          "event": "metrics",
-          "scenario": "E18-send-moved",
-          "reason": "flow-end",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        }
-      ],
-      "latency": [
-        {
-          "ts": 1794988633121,
-          "event": "finish-latency",
-          "scenario": "E18-send-moved",
-          "finishToTargetMs": 1466.603209
-        }
-      ],
-      "physical": 0,
-      "nonce": "988252-e18"
-    },
-    {
-      "id": "E19-stop-on-main-during-commit",
-      "pass": true,
-      "errors": [],
-      "sent": 0,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "authorized",
-        "dispatched",
-        "stopped"
-      ],
-      "metrics": [
-        {
-          "ts": 1794988657047,
-          "event": "metrics",
-          "scenario": "E19-stop-on-main-during-commit",
-          "reason": "debug-stop",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        },
-        {
-          "ts": 1794988657394,
-          "event": "metrics",
-          "scenario": "E19-stop-on-main-during-commit",
-          "reason": "flow-end",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0,
-          "inFlightFinishMs": 346
-        }
-      ],
-      "latency": [
-        {
-          "ts": 1794988656982,
-          "event": "finish-latency",
-          "scenario": "E19-stop-on-main-during-commit",
-          "finishToTargetMs": 866.854167
-        }
-      ],
-      "physical": 0,
-      "nonce": "988252-e19"
-    },
-    {
-      "id": "E10-no-secure-lock",
-      "pass": true,
-      "errors": [],
-      "sent": 0,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "handoff"
-      ],
-      "metrics": [
-        {
-          "ts": 1794988682220,
-          "event": "metrics",
-          "scenario": "E10-no-secure-lock",
-          "reason": "flow-end",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        }
-      ],
-      "latency": [],
-      "physical": 0,
-      "nonce": "988252-e10"
+      "nonce": "002262-e6"
     }
   ],
   "latency": {
-    "E1-happy-button": 2695.201918,
-    "E2-happy-ime-send": 2655.288168,
-    "E5-tamper-body-during-auth": 1202.185042,
-    "E6-tamper-recipient-during-auth": 1667.416418,
-    "E9-crash-after-dispatched": 1161.373751,
-    "E13-reinject-guard": 2304.615667,
-    "E14-change-after-claim": 2219.470626,
-    "E16-change-during-prep": 3207.906252,
-    "E18-send-moved": 1466.603209,
-    "E19-stop-on-main-during-commit": 866.854167
+    "E5-tamper-body-during-auth": 369.359541,
+    "E6-tamper-recipient-during-auth": 518.538042
   },
-  "stop_metrics": [
-    {
-      "ts": 1794988413594,
-      "event": "metrics",
-      "scenario": "E7-stop-during-auth",
-      "reason": "debug-stop",
-      "stopAcceptedLatencyMs": 0,
-      "dispatchesAfterStop": 0
-    },
-    {
-      "ts": 1794988413934,
-      "event": "metrics",
-      "scenario": "E7-stop-during-auth",
-      "reason": "flow-end",
-      "stopAcceptedLatencyMs": 0,
-      "dispatchesAfterStop": 0
-    }
-  ]
+  "stop_metrics": []
 }

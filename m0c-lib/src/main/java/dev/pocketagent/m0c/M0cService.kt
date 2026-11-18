@@ -61,12 +61,16 @@ class M0cService : AccessibilityService() {
     companion object {
         const val TAG = "M0C"
         const val TARGET_PKG = "dev.pocketagent.m0target"
+        const val INBOX_ACTIVITY = ".inbox.InboxActivity"
+        /** In the merged Miodo APK the inbox lives in our own package but a separate process/task. */
+        const val TARGET_PROCESS = "dev.pocketagent.appui.proto:inbox"
         const val ACTION_CMD = "dev.pocketagent.m0c.CMD"
         const val OWN_PKG = "dev.pocketagent.m0c"
 
         @Volatile
         var instance: M0cService? = null
             private set
+
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -206,6 +210,35 @@ class M0cService : AccessibilityService() {
 
     fun observationStabilityMillis(): Long = 0L
 
+    /** Target is the inbox ACTIVITY, not merely a package: our own chat/settings are never targets. */
+    /** The target package: the standalone test app, or our own package when the inbox is bundled. */
+    val targetPackage: String
+        get() = if (inboxActivityClass() != null) packageName else TARGET_PKG
+
+    /** The bundled inbox activity's real class name (its namespace differs from the app id). */
+    fun inboxActivityClass(): String? = runCatching {
+        packageManager.getPackageInfo(packageName, android.content.pm.PackageManager.GET_ACTIVITIES)
+            .activities
+            ?.map { it.name }
+            ?.firstOrNull { it.endsWith(".inbox.InboxActivity") }
+    }.getOrNull()
+
+    fun isTargetForeground(): Boolean = captureAppWindows().any {
+        it.active && (it.pkg == TARGET_PKG || (it.pkg == packageName && it.inboxWindow))
+    }
+
+    /** Set by the bundled inbox activity while it is the resumed, visible screen. */
+    /**
+     * True when one of our own tasks has the inbox activity on top. The inbox runs in a
+     * separate process, so neither window titles nor a static flag identify it reliably.
+     */
+    private fun ownTopActivityIsInbox(): Boolean = runCatching {
+        val am = getSystemService(android.app.ActivityManager::class.java)
+        am.appTasks.any { task ->
+            task.taskInfo?.topActivity?.className?.endsWith(INBOX_ACTIVITY) == true
+        }
+    }.getOrDefault(false)
+
     fun noteAuthReturned() {
         synchronized(this) { authReturnedForPause = true }
     }
@@ -270,7 +303,12 @@ class M0cService : AccessibilityService() {
                 if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                 val root = runCatching { window.root }.getOrNull() ?: continue
                 val pkg = root.packageName?.toString() ?: continue
-                if (pkg == packageName) continue
+                // The root view is a FrameLayout and the window title is the app label, so the
+                // activity marks itself through [bundledInboxResumed] instead.
+                val isInbox = runCatching { root.className?.toString() }.getOrNull()
+                    ?.endsWith(INBOX_ACTIVITY) == true || ownTopActivityIsInbox()
+                // Our chat/settings windows are never targets; only the bundled inbox activity is.
+                if (pkg == packageName && !isInbox) continue
                 val rootBounds = android.graphics.Rect()
                 root.getBoundsInScreen(rootBounds)
                 result += CapturedWindow(
@@ -279,11 +317,12 @@ class M0cService : AccessibilityService() {
                     layer = window.layer,
                     active = window.isActive || window.isFocused,
                     focused = window.isFocused,
+                    inboxWindow = isInbox,
                     rootLeft = rootBounds.left,
                     rootTop = rootBounds.top,
                     rootRight = rootBounds.right,
                     rootBottom = rootBounds.bottom,
-                    elements = collectElements(root, window.id, pkg),
+                    elements = collectElements(root, window.id, pkg, allowOwnPkg = isInbox),
                 )
             }
             result
@@ -293,6 +332,7 @@ class M0cService : AccessibilityService() {
         root: AccessibilityNodeInfo,
         windowId: Int,
         rootPkg: String,
+        allowOwnPkg: Boolean = false,
     ): List<Element> {
         val out = mutableListOf<Element>()
         val stack = ArrayDeque<Pair<AccessibilityNodeInfo, String>>()
@@ -302,7 +342,7 @@ class M0cService : AccessibilityService() {
             val (node, path) = stack.removeLast()
             visits++
             val pkg = node.packageName?.toString() ?: rootPkg
-            if (pkg == packageName) continue
+            if (pkg == packageName && !allowOwnPkg) continue
             val role = roleOf(node)
             val isEditor = role == ElementRole.EDIT_TEXT
             val hint = node.hintText?.toString()?.takeIf { it.isNotEmpty() }
@@ -387,7 +427,12 @@ class M0cService : AccessibilityService() {
                 if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                 val root = runCatching { window.root }.getOrNull() ?: continue
                 val pkg = root.packageName?.toString() ?: continue
-                if (pkg == packageName) continue
+                // Own windows are not resolvable unless the target itself is co-hosted (inbox).
+                val ownWindowAllowed = pkg == packageName &&
+                    target.pkg == packageName &&
+                    (runCatching { root.className?.toString() }.getOrNull()
+                        ?.endsWith(INBOX_ACTIVITY) == true || ownTopActivityIsInbox())
+                if (pkg == packageName && !ownWindowAllowed) continue
                 val rootBounds = android.graphics.Rect()
                 root.getBoundsInScreen(rootBounds)
                 if (pkg != target.pkg) continue
@@ -451,7 +496,7 @@ class M0cService : AccessibilityService() {
             val node = resolveNode(
                 dev.pocketagent.contracts.ActionTarget(
                     ref = ref,
-                    pkg = TARGET_PKG,
+                    pkg = targetPackage,
                     windowId = 0,
                     windowType = dev.pocketagent.contracts.WindowType.APPLICATION,
                 ),
@@ -462,6 +507,8 @@ class M0cService : AccessibilityService() {
         }
         return false
     }
+
+    fun ownedByUs(pkg: String): Boolean = pkg == packageName
 
     fun isEditable(node: AccessibilityNodeInfo): Boolean =
         node.isEditable || node.className?.toString().orEmpty().contains("EditText")
@@ -583,16 +630,17 @@ class M0cService : AccessibilityService() {
         val config = EngineConfig(
             taskId = taskId,
             ownPackage = packageName,
-            targetPackage = TARGET_PKG,
+            targetPackage = targetPackage,
             epoch = 1L,
             approvalTtlMillis = 120_000L,
-            recipientRef = "$TARGET_PKG:id/title",
+            recipientRef = "$targetPackage:id/title",
+            coHostedTarget = targetPackage == packageName,
             serviceSessionId = serviceSessionId,
         )
         val store: JournalStore = HookedJournalStore(JsonlJournalStore(paths.journal))
         return ApprovalEngine(
             config = config,
-            observationBackend = DeviceObservationBackend(this, TARGET_PKG, waitForTarget),
+            observationBackend = DeviceObservationBackend(this, targetPackage, waitForTarget),
             inputBackend = DeviceInputBackend(this),
             authenticator = authenticator,
             clock = WallClock,
@@ -688,13 +736,14 @@ class M0cService : AccessibilityService() {
             config = EngineConfig(
                 taskId = taskId,
                 ownPackage = packageName,
-                targetPackage = TARGET_PKG,
+                targetPackage = targetPackage,
                 epoch = 1L,
                 approvalTtlMillis = 120_000L,
-                recipientRef = "$TARGET_PKG:id/title",
+                recipientRef = "$targetPackage:id/title",
+                coHostedTarget = targetPackage == packageName,
                 serviceSessionId = serviceSessionId,
             ),
-            observationBackend = DeviceObservationBackend(this, TARGET_PKG, waitForTarget = true),
+            observationBackend = DeviceObservationBackend(this, targetPackage, waitForTarget = true),
             inputBackend = DeviceInputBackend(this),
             authenticator = stubAuth,
             clock = WallClock,
@@ -846,7 +895,7 @@ class M0cService : AccessibilityService() {
     fun debugObserve() {
         val observation = DeviceObservationBackend(
             service = this,
-            targetPkg = TARGET_PKG,
+            targetPkg = targetPackage,
             waitForTarget = false,
             timeoutMillis = 0,
         ).observe("debug-${System.currentTimeMillis()}", 1L)
@@ -951,7 +1000,7 @@ class M0cService : AccessibilityService() {
             config = EngineConfig(
                 taskId = taskId,
                 ownPackage = packageName,
-                targetPackage = TARGET_PKG,
+                targetPackage = targetPackage,
                 epoch = 1L,
                 approvalTtlMillis = 60_000L,
             ),

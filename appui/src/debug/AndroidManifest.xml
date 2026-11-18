@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Debug-only hooks for the in-app inbox; release has no reachable receiver. -->
+        <!-- The inbox activity runs in :inbox; its hooks must share that process's static state. -->
+        <receiver
+            android:name=".inbox.InboxTestHooks"
+            android:exported="true"
+            android:process=":inbox">
+            <intent-filter>
+                <action android:name="dev.pocketagent.m0target.CLEAR" />
+                <action android:name="dev.pocketagent.m0target.SET_TITLE" />
+                <action android:name="dev.pocketagent.m0target.SET_INPUT" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".inbox.EngineTestHooks"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="dev.pocketagent.m0c.CMD" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

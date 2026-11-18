@@ -23,10 +23,19 @@ APPROVAL_WAIT_SECONDS = 30.0
 
 
 def app_events(adb):
+    """Tolerant poll used only for progress; final assertions use app_events_strict()."""
     try:
-        return [json.loads(line) for line in adb.read_lines("files/e2e.jsonl", package=APP_PKG) if line.strip()]
+        return app_events_strict(adb)
     except base.EvidenceError:
         return []
+
+
+def app_events_strict(adb):
+    return [json.loads(line) for line in adb.read_lines("files/e2e.jsonl", package=APP_PKG) if line.strip()]
+
+
+def app_journal(adb):
+    return [json.loads(line) for line in adb.read_lines("files/journal.jsonl", package=APP_PKG) if line.strip()]
 
 
 def app_event(adb, name, timeout=20.0, scenario=None):
@@ -49,12 +58,21 @@ def enable_app_engine(adb):
         adb.run("logcat", "-c", check=True)
         adb.shell("settings", "put", "secure", "accessibility_enabled", "0", check=True)
         adb.shell("settings", "delete", "secure", "enabled_accessibility_services", check=True)
+        component = f"{APP_PKG}/dev.pocketagent.m0c.M0cService"
         gone_deadline = time.time() + 10
         while time.time() < gone_deadline:
-            live = adb.shell("dumpsys", "accessibility").stdout
-            if "Bound services:{}" in live.replace(" ", "") or f"{APP_PKG}/dev.pocketagent.m0c.M0cService" not in live:
+            dump = adb.shell("dumpsys", "accessibility", check=True)
+            if dump.returncode != 0:
+                raise AssertionError(f"accessibility dump failed: {dump.stderr.strip()}")
+            bound = ""
+            for line in dump.stdout.splitlines():
+                if "Bound services:" in line:
+                    bound = line
+            if component not in bound:
                 break
             time.sleep(0.3)
+        else:
+            raise AssertionError(f"old accessibility binding for {component} never went away")
         time.sleep(0.6)
         adb.shell("settings", "put", "secure", "enabled_accessibility_services", component)
         adb.shell("settings", "put", "secure", "accessibility_enabled", "1")
@@ -82,6 +100,30 @@ def clear_app_evidence(adb):
 
 EXPECTED_BODY = "给测试收件人发消息"
 EXPECTED_TO = "测试收件人"
+INBOX_ACTIVITY = f"{APP_PKG}/dev.pocketagent.appui.inbox.InboxActivity"
+INBOX_PKG = APP_PKG
+
+
+def clear_inbox(adb, token):
+    # force-stop puts the app in STOPPED state; an explicit broadcast needs this flag.
+    adb.shell(
+        "am", "broadcast", "-n", f"{APP_PKG}/dev.pocketagent.appui.inbox.InboxTestHooks",
+        "-a", "dev.pocketagent.m0target.CLEAR", "-f", "32",
+        "--es", "text", token, check=True,
+    )
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        receipt = adb.shell("run-as", APP_PKG, "cat", "files/clear_receipt")
+        if receipt.returncode == 0 and receipt.stdout.strip() == token:
+            return
+        time.sleep(0.2)
+    raise AssertionError("inbox CLEAR receipt missing")
+
+
+def inbox_sent(adb):
+    """The bundled inbox writes sent.jsonl in our own package."""
+    lines = adb.read_lines("files/sent.jsonl", package=INBOX_PKG)
+    return [json.loads(line) for line in lines if line.strip()]
 
 
 def target_draft(adb):
@@ -98,13 +140,16 @@ def target_draft(adb):
     except xml.etree.ElementTree.ParseError as exc:
         raise AssertionError(f"cannot parse hierarchy: {exc}") from exc
     for node in root.iter("node"):
-        if node.get("resource-id") == "dev.pocketagent.m0target:id/input":
+        if node.get("resource-id") in (
+            "dev.pocketagent.m0target:id/input",
+            f"{APP_PKG}:id/input",
+        ):
             return node.get("text") or ""
     raise AssertionError("target editor dev.pocketagent.m0target:id/input not found in draft")
 
 
 def sent_snapshot(adb):
-    return adb.sent()
+    return inbox_sent(adb)
 
 
 def assert_clean_target(adb, label, expect_sent):
@@ -163,32 +208,46 @@ def current_focus(adb):
     return focus
 
 
-def credential_window(adb):
-    """Focused window must be the BiometricPrompt window OWNED by com.android.systemui.
-
-    Focus comes from `dumpsys window`; ownership comes from the matching Window # section
-    of `dumpsys window windows`, because the former does not print the owner package.
-    """
-    focus_lines = [
-        line.strip()
-        for line in adb.shell("dumpsys", "window").stdout.splitlines()
-        if "mCurrentFocus" in line
-    ]
-    focus = focus_lines[-1] if focus_lines else ""
-    if "BiometricPrompt" not in focus or "Window{" not in focus:
-        return ""
+def window_snapshot(adb):
+    """ONE checked WindowManager snapshot: (focus token, owners, window names)."""
+    # `dumpsys window` carries BOTH mCurrentFocus and the WINDOW MANAGER WINDOWS sections,
+    # so focus and ownership are read from one consistent snapshot.
+    result = adb.shell("dumpsys", "window", check=True)
+    if result.returncode != 0:
+        raise AssertionError(f"window dump failed: {result.stderr.strip()}")
+    lines = result.stdout.splitlines()
+    focus = ""
+    for line in lines:
+        if "mCurrentFocus" in line:
+            focus = line.strip()
+    if "Window{" not in focus:
+        return "", {}, {}
     token = focus.split("Window{", 1)[1].split("}", 1)[0].split()[0]
-    sections = adb.shell("dumpsys", "window", "windows").stdout.splitlines()
-    header = ""
-    for index, line in enumerate(sections):
-        if line.strip().startswith("Window #") and token in line:
-            header = line.strip()
-            for follower in sections[index:index + 12]:
-                if "package=" in follower:
-                    owner = follower.split("package=", 1)[1].split()[0]
-                    return header if owner == "com.android.systemui" and "BiometricPrompt" in header else ""
-            return ""
-    return ""
+    owners = {}
+    names = {}
+    current = ""
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("Window #") and "Window{" in stripped:
+            inner = stripped.split("Window{", 1)[1].split("}", 1)[0].split()
+            current = inner[0]
+            names[current] = inner[-1]
+        elif current and stripped.startswith("mOwnerUid=") and "package=" in stripped:
+            owners[current] = stripped.split("package=", 1)[1].split()[0]
+            current = ""
+    return token, owners, names
+
+
+def credential_window(adb):
+    """Focus and owner come from the same snapshot, so a window swap cannot slip between them."""
+    token, owners, names = window_snapshot(adb)
+    if not token:
+        return ""
+    if owners.get(token) != "com.android.systemui":
+        return ""
+    if names.get(token) != "BiometricPrompt":
+        return ""
+    return token
 
 
 def wait_auth_window(adb, timeout=30.0):
@@ -234,36 +293,57 @@ def approve(adb, cap):
     enter_pin_guarded(adb)
 
 
-def run_scoped_events(adb, task_id):
-    return [e for e in app_events(adb) if e.get("taskId") in (None, task_id)]
+def approved_action_id(adb, approval_id):
+    for event in app_journal(adb):
+        if event.get("stage") == "approval_requested" and event.get("detail", {}).get("approvalId") == approval_id:
+            return event.get("actionId"), event.get("taskId")
+    return None, None
 
 
 def assert_auth_before_dispatch(adb, cap):
     approval_id = cap.get("approvalId")
     require(bool(approval_id), "capsule missing approvalId")
-    events = app_events(adb)
+    action_id, task_id = approved_action_id(adb, approval_id)
+    require(bool(action_id), f"journal has no approval_requested for {approval_id}")
+    events = app_events_strict(adb)
     auth = [
         i for i, e in enumerate(events)
         if e.get("event") == "auth-result" and e.get("approvalId") == approval_id and e.get("result") == "SUCCESS"
     ]
-    dispatch = [
-        i for i, e in enumerate(events)
-        if e.get("event") == "physical-event" and e.get("sensitive") is True
-    ]
     require(bool(auth), f"no SUCCESS auth-result for {approval_id}")
-    require(bool(dispatch), "no sensitive dispatch recorded")
-    require(auth[-1] < dispatch[0], "dispatch happened before authentication succeeded")
+    admissions = [
+        i for i, e in enumerate(events)
+        if e.get("event") == "admission-entry" and e.get("actionId") == action_id
+    ]
+    dispatches = [
+        e for e in events
+        if e.get("event") == "physical-event" and e.get("actionId") == action_id
+    ]
+    require(len(admissions) == 1, f"expected one admission for {action_id}, got {len(admissions)}")
+    require(len(dispatches) == 1, f"expected one dispatch for {action_id}, got {len(dispatches)}")
+    require("send" in action_id, f"approved action is not the send: {action_id}")
+    require(auth[-1] < admissions[0], "admission happened before authentication succeeded")
 
 
-def assert_no_sensitive_dispatch(adb):
-    dispatch = [e for e in app_events(adb) if e.get("event") == "physical-event" and e.get("sensitive") is True]
-    require(not dispatch, f"deny: sensitive dispatch happened: {dispatch}")
+def assert_denied_never_dispatched(adb, approval_id):
+    action_id, _ = approved_action_id(adb, approval_id)
+    require(bool(action_id), f"journal has no approval_requested for {approval_id}")
+    events = app_events_strict(adb)
+    require(any(e.get("event") == "flow-end" for e in events), "deny: no terminal flow-end in final snapshot")
+    for e in events:
+        if e.get("actionId") == action_id and e.get("event") == "physical-event":
+            raise AssertionError(f"deny: physical event for denied send {action_id}: {e}")
+        if e.get("event") == "admission-entry" and e.get("actionId") == action_id:
+            raise AssertionError(f"deny: admission for denied send {action_id}")
+    stages = [e.get("stage") for e in app_journal(adb) if e.get("actionId") == action_id]
+    if "authorized" in stages or "dispatched" in stages:
+        raise AssertionError(f"deny: journal advanced the denied send: {stages}")
 
 
 def one_default(adb, run: str):
     clear_app_evidence(adb)
     enable_app_engine(adb)
-    base.clear_target(adb, f"m1e2e-{run}-{time.time_ns()}")
+    clear_inbox(adb, f"m1e2e-{run}-{time.time_ns()}")
     adb.shell("am", "start", "-n", MAIN, "--ez", "fixedPlanner", "true",
               "--ez", "skipWelcome", "true", "--ez", "autoSend", "true")
     cap = app_event(adb, "ui-capsule", timeout=CAPSULE_TIMEOUT)
@@ -276,8 +356,8 @@ def one_default(adb, run: str):
     done = wait_probe(adb, "STATE=Done")
     require("STATE=Done" in done and "WAITING=none" in done, f"{run}: probe not Done: {done}")
     require(cap.get("recipient") == EXPECTED_TO, f"{run}: capsule recipient {cap.get('recipient')!r}")
-    assert_auth_before_dispatch(adb, cap)
     rows = assert_clean_target(adb, run, expect_sent=1)
+    assert_auth_before_dispatch(adb, cap)
     require(len(rows) == 1, f"{run}: sent {len(rows)} != 1: {rows}")
     print(f"PASS default {run}: sent=1 probe=Done waiting=none")
 
@@ -285,7 +365,7 @@ def one_default(adb, run: str):
 def one_deny(adb):
     clear_app_evidence(adb)
     enable_app_engine(adb)
-    base.clear_target(adb, f"m1e2e-deny-{time.time_ns()}")
+    clear_inbox(adb, f"m1e2e-deny-{time.time_ns()}")
     adb.shell("am", "start", "-n", MAIN, "--ez", "fixedPlanner", "true",
               "--ez", "skipWelcome", "true", "--ez", "autoSend", "true")
     cap = app_event(adb, "ui-capsule", timeout=CAPSULE_TIMEOUT)
@@ -297,14 +377,14 @@ def one_deny(adb):
     require("STATE=Stopped" in done, f"deny: probe not Stopped: {done}")
     require(cap.get("recipient") == EXPECTED_TO, f"deny: capsule recipient {cap.get('recipient')!r}")
     assert_clean_target(adb, "deny", expect_sent=0)
-    assert_no_sensitive_dispatch(adb)
+    assert_denied_never_dispatched(adb, cap.get("approvalId"))
     print("PASS deny: sent=0 probe=Stopped")
 
 
 def plan_running(adb):
     clear_app_evidence(adb)
     enable_app_engine(adb)
-    base.clear_target(adb, f"m1e2e-ab-{time.time_ns()}")
+    clear_inbox(adb, f"m1e2e-ab-{time.time_ns()}")
     adb.run("logcat", "-c")
     adb.shell("am", "start", "-n", MAIN, "--ez", "fixedPlanner", "true",
               "--ez", "skipWelcome", "true", "--ez", "autoSend", "true", "--ez", "bStart", "true")
@@ -326,8 +406,8 @@ def plan_running(adb):
     done = wait_probe(adb, "STATE=Done")
     require("STATE=Done" in done, f"A/B: A result bad: {done}")
     require(cap.get("recipient") == EXPECTED_TO, f"A/B: capsule recipient {cap.get('recipient')!r}")
-    assert_auth_before_dispatch(adb, cap)
     assert_clean_target(adb, "A/B", expect_sent=1)
+    assert_auth_before_dispatch(adb, cap)
     print("PASS plan_running: rejected runId=B, A sent=1")
 
 

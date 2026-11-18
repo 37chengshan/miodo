@@ -62,7 +62,7 @@ internal class DispatchGate(
     private val permitCounter = AtomicLong(0L)
     fun isOwnUi(request: ActionRequest): Boolean {
         val target = request.target
-        return target.pkg == config.ownPackage ||
+        return (target.pkg == config.ownPackage && !config.coHostedTarget) ||
             target.windowType == WindowType.ACCESSIBILITY_OVERLAY ||
             target.windowType == WindowType.SYSTEM
     }
