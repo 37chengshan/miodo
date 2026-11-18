@@ -155,4 +155,12 @@
     <string name="handoff_title">Your turn</string>
     <string name="handoff_reason">I’ve stepped back; this next bit is yours</string>
     <string name="handoff_done">Got it</string>
+    <string name="confirm_new_title">Start a new chat?</string>
+    <string name="confirm_new_body">A task is still running. Starting a new chat stops it first.</string>
+    <string name="confirm_open_title">Open this chat?</string>
+    <string name="confirm_open_body">A task is still running. Opening another chat stops it first.</string>
+    <string name="confirm_delete_title">Delete this chat?</string>
+    <string name="confirm_delete_body">A task is still running. Deleting stops it and removes the conversation.</string>
+    <string name="confirm_stop_and_go">Stop and continue</string>
+    <string name="new_chat_needs_input">Say something first — a new chat starts from there</string>
 </resources>

@@ -269,6 +269,23 @@ class EngineSession(
         mutable.update { it.copy(thinking = false, waiting = null, mood = Mood.Ready) }
     }
 
+    override fun restore(rows: List<Row>): Boolean {
+        // Opening history must never cancel a live task: the engine keeps running and the caller is
+        // told to wait (or stop it first).
+        if (!AgentLogic.mayRestoreHistory(state.value, activeRunId)) return false
+        plannerJob?.cancel()
+        receiptJob?.cancel()
+        plan = null
+        // A restored conversation is history: no task in it is running, nothing is waiting.
+        val restored = rows.map { row ->
+            if (row is Row.Task) row.copy(state = AgentLogic.historyTaskState(row.state), upcoming = emptyList(), endedAt = row.endedAt ?: clock())
+            else row
+        }
+        mutable.value = AgentUiState(rows = restored)
+        seq = restored.maxOfOrNull { it.id } ?: 0L
+        return true
+    }
+
     override fun reset() {
         plannerJob?.cancel()
         receiptJob?.cancel()

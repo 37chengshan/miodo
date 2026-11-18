@@ -78,4 +78,22 @@ class AgentLogicTest {
         )
         assertEquals("b", plan.body)
     }
+
+    @Test fun historyNeverReplacesARunningTask() {
+        // B9: a live task blocks opening history, whether it is thinking, waiting or executing.
+        assertTrue(AgentLogic.mayRestoreHistory(AgentUiState(), null))
+        assertFalse(AgentLogic.mayRestoreHistory(AgentUiState(thinking = true), null))
+        assertFalse(AgentLogic.mayRestoreHistory(AgentUiState(waiting = Waiting.Approve("a", "b", "c")), null))
+        assertFalse(AgentLogic.mayRestoreHistory(AgentUiState(), "run-1"))
+        val running = AgentUiState(rows = listOf(Row.Task(1, "t", "a", "p", listOf(Step("s", StepState.Current)), emptyList(), TaskState.Running, 0L)))
+        assertFalse(AgentLogic.mayRestoreHistory(running, null))
+    }
+
+    @Test fun aSavedRunningTaskIsShownAsStopped() {
+        // The app died mid-task; history must not claim it is still running (it would look live forever).
+        assertEquals(TaskState.Stopped, AgentLogic.historyTaskState(TaskState.Running))
+        assertEquals(TaskState.Done, AgentLogic.historyTaskState(TaskState.Done))
+        assertEquals(TaskState.NeedsYou, AgentLogic.historyTaskState(TaskState.NeedsYou))
+        assertEquals(TaskState.Failed, AgentLogic.historyTaskState(TaskState.Failed))
+    }
 }

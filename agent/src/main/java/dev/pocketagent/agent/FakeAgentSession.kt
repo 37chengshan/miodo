@@ -84,6 +84,14 @@ class FakeAgentSession(
         }
     }
 
+    override fun restore(rows: List<Row>): Boolean {
+        if (state.value.busy) return false
+        mutable.value = AgentUiState(rows = rows)
+        seq = rows.maxOfOrNull { it.id } ?: 0L
+        stage = 6
+        return true
+    }
+
     override fun reset() { mutable.value = AgentUiState(); seq = 0; stage = 0 }
     override fun dismissHandoff() { if (state.value.waiting == Waiting.Handoff) mutable.update { it.copy(waiting = null, mood = Mood.Ready) } }
     override fun close() = Unit

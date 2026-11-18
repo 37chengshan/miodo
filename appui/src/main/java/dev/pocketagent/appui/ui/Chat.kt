@@ -103,6 +103,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val attachments = remember { mutableStateListOf<Attachment>() }
     val names = LocalNames.current
     var renameAsk by remember { mutableIntStateOf(0) }
+    // How many times the first-launch name question was repeated after a non-name reply (AUDIT C8).
+    var nameAsks by remember { mutableIntStateOf(0) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val renamePrefix = stringResource(R.string.rename_prefix)
     LaunchedEffect(renameAsk) { if (renameAsk > 0) { draft = renamePrefix; kotlinx.coroutines.delay(60); runCatching { focus.requestFocus() } } }
@@ -167,11 +169,13 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     Box(Modifier.padding(bottom = 4.dp).size(HomeMotion.homeAvatar).onGloballyPositioned { homePlace = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f) })
                     Box(Modifier.graphicsLayer { val k = flight.value; alpha = 1f - k; translationY = if (reduce) 0f else -rise * k }) { HomeGreeting() }
                 }
+
                 // Anchored to the bottom, not pushed down by the greeting: with the keyboard up there is no room for both.
                 // composerH is the field alone; with the keyboard up the field rides on it, so the pills do too. Only the
                 // pills: padding the whole page would move the greeting (and the picture's start) as the keyboard opens.
                 if (pillsShown) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars)).padding(bottom = 26.dp).graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }) {
-                    ShortcutRows(remember(lang, shortcutsVersion) { store.rank(shortcuts(lang), knownApps) }, backdrop, running = home && !reduce && editing == null, pick = { draft = it },
+                    ShortcutRows(remember(lang, shortcutsVersion) { store.rank(shortcuts(lang), knownApps) }, backdrop, running = home && !reduce && editing == null, pick = { draft = mergeDraft(draft, it) },
+
                         act = { s, edit -> if (edit) editing = s else { store.forget(s.key); shortcutsVersion++ } })
                 }
             }
@@ -233,9 +237,14 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             Composer(draft, { draft = it }, busy = ui.busy, backdrop = backdrop,
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
                 focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { feel.sent(); if (!names.asked && draft.isNotBlank()) {
-                    val said = draft.trim(); draft = ""
+                    val said = draft.trim()
                     val name = callName(said)
-                    if (name != null) { names.save(names.agent, name); session.answer(said, okLine.format(name)) } else { names.skip(); session.send(said) }
+                    if (name != null) { draft = ""; names.save(names.agent, name); session.answer(said, okLine.format(name)) } else {
+                        // Not a name: it is the task the owner actually meant ("Call Mom"). Send it as
+                        // one and ask again once, instead of swallowing it as a name (AUDIT C8).
+                        store.record(draft); shortcutsVersion++; session.send(said); draft = ""; attachments.clear()
+                        if (nameAsks++ == 0) session.say(askLine) else names.skip()
+                    }
                 } else if (attachments.isEmpty() && renameReply(draft, zh) != null) {
                     val said = draft.trim(); draft = ""
                     when (val r = renameReply(said, zh)!!) {
@@ -417,11 +426,37 @@ private fun TypingDots() {
 }
 
 /** The name in a reply to "what should I call you": "叫我 tt" / "我是tt" / "Call me tt" / "tt". Null when it reads like a request instead. */
+/**
+ * A shortcut tapped while something is already typed appends to it instead of replacing it (AUDIT
+ * C7): the owner's draft is never silently thrown away. A blank draft simply becomes the sentence.
+ */
+internal fun mergeDraft(draft: String, picked: String): String {
+    val existing = draft.trim()
+    if (existing.isEmpty()) return picked
+    if (existing.contains(picked)) return draft
+    val separator = if (existing.last().isLetterOrDigit() || existing.last() == '。' || existing.last() == '.') " " else ""
+    return draft.trimEnd() + separator + picked
+}
+
+/** Whether a first reply is a name rather than the task itself (AUDIT C8). */
+internal fun looksLikeName(reply: String): Boolean = callName(reply) != null
+
+/** First words that start an instruction in either language (AUDIT C8's "Call Mom" case). */
+private val TASK_VERBS = listOf(
+    "call", "phone", "ring", "dial", "text", "message", "msg", "email", "remind", "reminder",
+    "add", "schedule", "play", "set", "turn", "check", "search", "find", "show", "tell", "ask",
+    "say", "make", "book", "buy", "order", "open", "go", "navigate", "send", "please", "in ",
+    "帮", "给", "打开", "去", "在", "用", "请", "发", "查", "搜", "提醒", "设置", "播放",
+    "打电话", "导航", "订", "买", "找", "记一下", "告诉",
+)
+
 internal fun callName(reply: String): String? {
     var s = reply.trim().trimEnd('。', '.', '!', '！', '~', '～')
     listOf("你可以叫我", "可以叫我", "就叫我", "叫我", "我叫", "我是", "call me ", "i'm ", "i am ", "it's ", "my name is ").firstOrNull { s.lowercase().startsWith(it) }?.let { s = s.drop(it.length).trim() }
     s = s.trimEnd('就', '吧', '好', '了').trim()
-    val task = listOf("帮", "给", "打开", "去", "在", "用", "请", "please", "open", "send", "text", "book", "order", "in ").any { s.lowercase().startsWith(it) }
+    // A sentence that starts with a verb is a task, not a name: "Call Mom" must not become the
+    // owner's name (AUDIT C8). The list covers what the first reply realistically is on this phone.
+    val task = TASK_VERBS.any { s.lowercase().startsWith(it) }
     return s.takeIf { it.isNotEmpty() && !task && it.length <= 12 && it.count { c -> c.isWhitespace() } <= 2 }
 }
 

@@ -133,16 +133,81 @@ fun rememberMissing(): List<Need> = Readiness.missing.collectAsState().value
 @Composable
 fun rememberFixer(openModel: () -> Unit): (Need) -> Unit {
     val ctx = LocalContext.current
+    val activity = ctx.findActivity()
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     return { need ->
         when (need) {
             Need.Accessibility -> ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             Need.Unlock -> ctx.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            Need.Notifications -> if (Build.VERSION.SDK_INT >= 33) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+            Need.Notifications -> {
+                val fallback = notificationFallback(activity, ctx)
+                if (fallback == null) {
+                    NotificationAsk.rememberAsked(ctx)
+                    ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    ctx.startActivity(fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
             Need.Model -> openModel()
             Need.Network -> ctx.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
+}
+
+/**
+ * What "Set up" does for notifications (AUDIT B8): null means "ask the system now"; otherwise this
+ * is the page to open. Denied twice, or revoked in settings, the system dialog would not appear at
+ * all, and a silent tap is exactly the bug.
+ */
+internal fun notificationFallback(activity: android.app.Activity?, ctx: Context): Intent? =
+    if (canAskNotifications(activity, ctx)) null else notificationSettings(ctx)
+
+/**
+ * Whether the system dialog can still do anything (AUDIT B8).
+ *
+ * Android gives no direct "permanently denied" answer: `shouldShowRequestPermissionRationale` is
+ * false both before the first ask and after a final denial. The one thing that separates them is
+ * whether we asked before, so that is remembered. Granted, or asked-and-still-denied → false, and
+ * the caller opens the app's notification settings instead of a tap that does nothing.
+ */
+internal fun canAskNotifications(activity: android.app.Activity?, ctx: Context): Boolean {
+    if (Build.VERSION.SDK_INT < 33) return false
+    if (ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return false
+    if (activity == null) return false
+    return !NotificationAsk.hasAsked(ctx)
+}
+
+/** Whether we ever showed the system notification dialog; only the fallback needs to know. */
+internal object NotificationAsk {
+    private const val PREFS = "app"
+    private const val KEY = "notification_asked"
+
+    fun hasAsked(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY, false)
+
+    fun rememberAsked(ctx: Context) {
+        prefs(ctx).edit().putBoolean(KEY, true).commit()
+    }
+
+    /** Tests only: forget the flag so the "first ask" path can be exercised again. */
+    fun resetForTest(ctx: Context) {
+        prefs(ctx).edit().remove(KEY).commit()
+    }
+
+    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+}
+
+/** The system page for this app's notifications, on every API level we support. */
+internal fun notificationSettings(ctx: Context): Intent =
+    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+
+private fun Context.findActivity(): android.app.Activity? {
+    var c: Context? = this
+    while (c is android.content.ContextWrapper) {
+        if (c is android.app.Activity) return c
+        c = c.baseContext
+    }
+    return null
 }
 
 @Composable

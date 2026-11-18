@@ -61,6 +61,10 @@ class Gate(private val compose: ComposeTestRule) {
     }
 
     data class Target(val label: String, val wDp: Float, val hDp: Float)
+
+    /** Whether anything on screen shows this text (a drawer row, a dialog line). */
+    fun showsText(text: String): Boolean =
+        compose.onAllNodes(androidx.compose.ui.test.hasText(text)).fetchSemanticsNodes().isNotEmpty()
 }
 
 private fun androidx.compose.ui.geometry.Rect.overlaps(o: androidx.compose.ui.geometry.Rect) = left < o.right && right > o.left && top < o.bottom && bottom > o.top

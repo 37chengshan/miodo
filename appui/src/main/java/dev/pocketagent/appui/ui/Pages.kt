@@ -119,6 +119,41 @@ fun MainButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = 
     ) { BasicText(label, style = TextStyle(color = if (enabled) t.onSolid else t.secondaryLabel, fontSize = IosType.body, fontWeight = FontWeight.SemiBold)) }
 }
 
+/**
+ * One question, two answers, drawn with the app's own cards and buttons (no Material dialog): used
+ * before a running task would be replaced (AUDIT B9). [onConfirm] is the destructive branch, so it
+ * is the secondary button; leaving the task alone is the big one.
+ */
+@Composable
+fun ConfirmCard(
+    title: String,
+    body: String,
+    confirm: String,
+    cancel: String,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val t = tint
+    androidx.compose.ui.window.Dialog(onDismissRequest = onCancel) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(t.card).padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            BasicText(title, style = TextStyle(color = t.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold))
+            Spacer(Modifier.height(8.dp))
+            BasicText(body, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, lineHeight = 20.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+            Spacer(Modifier.height(18.dp))
+            MainButton(cancel, onClick = onCancel)
+            Spacer(Modifier.height(8.dp))
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onConfirm),
+                contentAlignment = Alignment.Center,
+            ) { BasicText(confirm, style = TextStyle(color = t.red, fontSize = 16.sp, fontWeight = FontWeight.Medium)) }
+        }
+    }
+}
+
 /** A small round status mark: green tick when done, amber dot when it still needs you. */
 @Composable
 fun StatusMark(ok: Boolean) {

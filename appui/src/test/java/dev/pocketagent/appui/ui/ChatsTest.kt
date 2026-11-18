@@ -1,0 +1,190 @@
+package dev.pocketagent.appui.ui
+
+import dev.pocketagent.agent.AgentSession
+import dev.pocketagent.agent.AgentUiState
+import dev.pocketagent.agent.Mood
+import dev.pocketagent.agent.Row
+import dev.pocketagent.agent.Waiting
+import dev.pocketagent.agent.history.MemoryChatStorage
+import dev.pocketagent.agent.history.StoredChat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The conversation list without Compose: persistence, real restore, and the rules that keep a
+ * running task alive (B3, B9). The Compose screens only render what this class says.
+ */
+class ChatsTest {
+
+    private open class Session(initial: AgentUiState = AgentUiState()) : AgentSession {
+        private val mutable = MutableStateFlow(initial)
+        override val state: StateFlow<AgentUiState> = mutable.asStateFlow()
+        var resets = 0
+
+        override fun say(text: String) = mutable.update { it.copy(rows = it.rows + Row.Assistant(1, text)) }
+        override fun answer(text: String, reply: String) = mutable.update { it.copy(rows = it.rows + Row.User(1, text) + Row.Assistant(2, reply)) }
+        override fun send(text: String) = mutable.update { it.copy(rows = it.rows + Row.User(9, text)) }
+        override fun stop() {}
+        override fun allow() {}
+        override fun deny() {}
+        override fun dismissHandoff() {}
+
+        override fun restore(rows: List<Row>): Boolean {
+            if (state.value.busy) return false
+            show(rows)
+            return true
+        }
+
+        /** A session whose restore ignores "busy" — so the test sees Chats' own guard, not this one. */
+        class Permissive(initial: AgentUiState = AgentUiState()) : Session(initial) {
+            override fun restore(rows: List<Row>): Boolean {
+                show(rows)
+                return true
+            }
+        }
+
+        protected fun show(rows: List<Row>) {
+            mutable.value = AgentUiState(rows = rows)
+        }
+
+        override fun reset() {
+            resets++
+            mutable.value = AgentUiState()
+        }
+
+        override fun close() {}
+    }
+
+    private val running = Session.Permissive(AgentUiState(rows = listOf(Row.User(1, "task"), Row.Task(
+        id = 2, title = "t", app = "a", pkg = "p", steps = listOf(dev.pocketagent.agent.Step("s", dev.pocketagent.agent.StepState.Current)),
+        upcoming = emptyList(), state = dev.pocketagent.agent.TaskState.Running, startedAt = 1L,
+    )), mood = Mood.Working))
+
+    @Test
+    fun aConversationIsSavedWhenAnotherStarts() {
+        val storage = MemoryChatStorage()
+        val chats = Chats(storage)
+        val session = Session()
+        session.send("给妈妈发消息")
+        chats.startNew(session)
+        assertEquals(1, storage.stored.size)
+        assertEquals("给妈妈发消息", storage.stored.single().title)
+    }
+
+    @Test
+    fun aNewListReadsTheSavedConversationsBack() {
+        val storage = MemoryChatStorage(
+            listOf(
+                StoredChat(2, "newer", 2_000, listOf(Row.User(1, "newer"))),
+                StoredChat(1, "older", 1_000, listOf(Row.User(1, "older"))),
+            ),
+        )
+        val chats = Chats(storage)
+        assertEquals(2, chats.list.size)
+        assertEquals("nothing is open until the owner taps one", emptyList<Row>(), Session().rows)
+        assertEquals("newer", chats.list.first().title)
+    }
+
+    @Test
+    fun openingAChatRestoresItsRows() {
+        val storage = MemoryChatStorage()
+        val chats = Chats(storage)
+        val session = Session()
+        session.send("first")
+        chats.startNew(session)
+        val saved = chats.list.single()
+
+        // A fresh process: a new Chats over the same storage, a fresh session.
+        val reopened = Chats(storage)
+        val fresh = Session()
+        assertEquals(ChatAction.Done, reopened.open(fresh, reopened.list.single()))
+        assertEquals("first", (fresh.rows.single() as Row.User).text)
+        assertEquals(saved.id, reopened.current)
+    }
+
+    @Test
+    fun openingAChatWhileATaskRunsIsRefused() {
+        val saved = StoredChat(1, "saved", 1_000, listOf(Row.User(1, "saved")))
+        val chats = Chats(MemoryChatStorage(listOf(saved)))
+        assertEquals(ChatAction.RunningNeedsStop, chats.open(running, chats.list.single()))
+        assertEquals("the task must be untouched", "task", (running.rows.first() as Row.User).text)
+        assertEquals("the saved entry must not be overwritten by the running conversation", saved.rows, chats.list.single().rows)
+    }
+
+    @Test
+    fun startingANewChatWhileATaskRunsIsRefusedUntilConfirmed() {
+        val chats = Chats()
+        assertEquals(ChatAction.RunningNeedsStop, chats.startNew(running))
+        assertEquals(0, running.resets)
+        assertEquals(ChatAction.Done, chats.startNew(running, confirmed = true))
+        assertEquals(1, running.resets)
+    }
+
+    @Test
+    fun deletingTheCurrentChatWhileATaskRunsIsRefusedUntilConfirmed() {
+        val storage = MemoryChatStorage()
+        val chats = Chats(storage)
+        val session = Session()
+        session.send("keep me")
+        chats.startNew(session)
+        val saved = chats.list.single()
+        assertEquals(saved.id, chats.current)
+
+        assertEquals(ChatAction.RunningNeedsStop, chats.delete(running, saved))
+        assertEquals("nothing was deleted", 1, chats.list.size)
+
+        assertEquals(ChatAction.Done, chats.delete(running, saved, confirmed = true))
+        assertTrue(chats.list.isEmpty())
+    }
+
+    @Test
+    fun deletingAnOlderChatNeverTouchesARunningTask() {
+        val storage = MemoryChatStorage(
+            listOf(
+                StoredChat(2, "open", 2_000, listOf(Row.User(1, "open"))),
+                StoredChat(1, "old", 1_000, listOf(Row.User(1, "old"))),
+            ),
+        )
+        val chats = Chats(storage)
+        chats.keep(running)
+        val old = chats.list.first { it.id == 1L }
+        assertEquals(ChatAction.Done, chats.delete(running, old))
+        assertEquals(0, running.resets)
+    }
+
+    @Test
+    fun deletingDeletesFromTheStoreToo() {
+        val storage = MemoryChatStorage(listOf(StoredChat(1, "only", 1_000, listOf(Row.User(1, "x")))))
+        val chats = Chats(storage)
+        chats.delete(Session(), chats.list.single(), confirmed = true)
+        assertTrue(storage.stored.isEmpty())
+        assertTrue(Chats(storage).list.isEmpty())
+    }
+
+    @Test
+    fun aFailedWriteNeverBreaksTheList() {
+        val broken = object : dev.pocketagent.agent.history.ChatStorage {
+            override fun load(): List<StoredChat> = throw IllegalStateException("unreadable")
+            override fun save(chats: List<StoredChat>) = throw IllegalStateException("disk full")
+        }
+        val chats = Chats(broken)
+        val session = Session()
+        session.send("still fine")
+        assertEquals(ChatAction.Done, chats.startNew(session))
+        assertEquals(1, chats.list.size)
+    }
+
+    @Test
+    fun anEmptySessionIsNotSaved() {
+        val storage = MemoryChatStorage()
+        val chats = Chats(storage)
+        chats.startNew(Session())
+        assertTrue("a conversation with nothing in it is not history", storage.stored.isEmpty())
+    }
+}
