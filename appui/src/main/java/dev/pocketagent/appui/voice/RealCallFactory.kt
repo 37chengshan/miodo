@@ -40,10 +40,16 @@ object RealCallFactory {
         val app = context.applicationContext
         val config = DuplexConfig.DEFAULT
         val source = audioSource(app, config)
+        // One recognizer for both paths on purpose: `VoiceInput.transcribe` reads the settings, builds
+        // the router and closes it per call, and the offline engine is already a singleton. A second
+        // instance would only duplicate the object, not the work — and two of them would each read the
+        // settings at a different moment, so a settings change mid-call could route one path and not
+        // the other.
+        val asr = VoiceInput(app)
         val conversation = VoiceConversation(
             config = config,
             source = source,
-            asr = VoiceInput(app),
+            asr = asr,
             tts = TtsInput(app),
             onUserSaid = { text ->
                 // What the user said *is* the task: the same path the text field uses.
@@ -56,7 +62,7 @@ object RealCallFactory {
             session = session,
             conversation = conversation,
             frames = DriverFor(source, config),
-            asr = VoiceInput(app),
+            asr = asr,
         )
     }
 

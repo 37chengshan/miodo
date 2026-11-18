@@ -1,5 +1,7 @@
 # VOICE-WIRE 报告 — CallSession（不含 Compose 的调用生命周期）
 
+> FIX1 已落实，见文末「验收修复」一节；测试从 11 个增到 15 个。
+
 工作目录 `/tmp/pa-t`，分支 `audit/voice-tts`。按主控 2026-11-18 更正后的范围：**不动任何 Composable**（`Chat.kt` / `Composer.kt` / `VoiceCall.kt` / `VoiceBar.kt` / `CallController.kt` 全部 `git checkout` 还原），把整条调用链收进一个不含 Compose 的类，由界面调用。
 
 ## 交付
@@ -65,3 +67,25 @@ end()     controller.end ─▶ 服务 end ─▶ 释放租约 ─▶ 清监听/
 
 - L3 界面接入（主控）。
 - 真机双讲与 AEC（要 tt 在场）。
+
+## 验收修复（VOICE-WIRE-FIX1）
+
+| # | 问题 | 改法 | 变红的测试 |
+|---|---|---|---|
+| 1 | 【P0】真 `EngineSession` 构造失败时会悄悄换成剧本假通话（「妈妈 / 我今晚晚点回家」），真用户会看到假的确认卡片 | 只有 `session !is EngineSession` 才允许走 fake；真会话构不出 controller → `onRefused(Refusal.Failed)` + `end()`。`Refusal` 新增 `Failed` | `aRealSessionThatCannotBeBuiltFailsInsteadOfShowingThePreviewScript`（断言 controller 恒 null、fake 构造次数 0、租约已还、监听已清）、`aPreviewSessionStillGetsItsScript` |
+| 2 | 注释说 `end()` 会取消状态镜像，实际没有 | 存下 `mirror: Job`，`end()` 里 `cancel()` 并置空 | `endingCancelsTheStateMirror` |
+| 3 | `pausedReason` 是普通 `var`，面板观察不到 | 改为 `val paused: StateFlow<String?>`，`onPause`/`onResume`/`end()` 更新 | `aPauseIsObservable` |
+| 4 | 线程约定没写清 | 类注释新增「Threading」一节：`start`/`end`/全部 listener 回调都在主线程（Service 回调本就在主线程），因此字段无需锁；debug 构建用 `checkMainThread()` 断言（默认取 `FLAG_DEBUGGABLE`），调用点在 `start`/`end`/`onServiceReady` | 4 的断言本身是防御性的，不制造假通过：单测默认关掉它，避免 Robolectric 主线程语义混进业务断言 |
+
+变异表（新增 4 条，全部实测变红后还原）：
+
+| 变异 | 变红的测试 |
+|---|---|
+| M5 恢复 `?: fakeController(scope)` 回退 | `aRealSessionThatCannotBeBuiltFailsInsteadOfShowingThePreviewScript` |
+| M6 `end()` 不 `cancel()` 镜像 | `endingCancelsTheStateMirror` |
+| M7 `end()` 不清 `_paused` | `aPauseIsObservable` |
+| M8 `onPause` 不发布 | `aPauseIsObservable` |
+
+### 顺手确认：`RealCallFactory` 里两个 `VoiceInput(app)`
+
+原来 conversation 和 controller 各建一个。查过 `VoiceInput` 是**无状态**的：每次 `transcribe` 现读 `VoiceSettings`、现建 `CloudAsr` 并即用即弃，`OfflineAsr.singleton` 本来就是共享单例。所以两个实例只是两个对象，不是两份工作——**已改成共用一个**，理由写在代码里：两个实例会在不同时刻各读一次 settings，通话中改设置可能让两条路径走到不同引擎。
