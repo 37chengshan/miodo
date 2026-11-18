@@ -71,6 +71,14 @@ import kotlin.math.roundToInt
  * The message field is our own (the iOS one derives from a project with no licence).
  */
 
+/**
+ * D9: an anchor measured in root coordinates still carries whatever a parent has translated this page by.
+ * Re-expressing the anchor and the page's own origin in the same frame cancels that translation, so a page that
+ * is pushed around is still landed on where its own layout put things.
+ */
+internal fun pageLocal(anchor: Offset, origin: Offset): Offset =
+    if (anchor.isSpecified && origin.isSpecified) anchor - origin else Offset.Unspecified
+
 private fun Mood.mascot() = when (this) {
     Mood.Ready, Mood.Tripped -> MascotState.Idle
     Mood.Thinking -> MascotState.Thinking
@@ -94,8 +102,14 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // The light alone, for glass cards inside the conversation (they cannot sample the layer they are drawn in).
     val ground = rememberLayerBackdrop()
     val density = LocalDensity.current
-    var homePlace by remember { mutableStateOf(Offset.Unspecified) }
-    var topPlace by remember { mutableStateOf(Offset.Unspecified) }
+    // D9: the drawer translates this whole page with a graphicsLayer, and root coordinates carry that translation,
+    // so an anchor measured while the drawer was open landed the picture off to the right after it closed. The
+    // anchors are kept raw and re-expressed against this page's own origin (see [pageLocal]).
+    var homeRaw by remember { mutableStateOf(Offset.Unspecified) }
+    var topRaw by remember { mutableStateOf(Offset.Unspecified) }
+    var originRaw by remember { mutableStateOf(Offset.Unspecified) }
+    val homePlace = pageLocal(homeRaw, originRaw)
+    val topPlace = pageLocal(topRaw, originRaw)
     var barBottom by remember { mutableFloatStateOf(0f) }
     var composerH by remember { mutableIntStateOf(0) }
     var noticeH by remember { mutableIntStateOf(0) }
@@ -151,6 +165,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val working = mood == Mood.Working || mood == Mood.Thinking
 
     Box(Modifier.fillMaxSize()) {
+        // The page's own origin (D9): read together with the anchors, so the drawer's translation cancels out.
+        Box(Modifier.onGloballyPositioned { originRaw = it.positionInRoot() })
         // Everything glass may sample: the light and the conversation. Glass controls are siblings of this layer.
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = home, working = working, dark = t.dark) }
@@ -170,7 +186,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     // The measuring box stays outside the moved layer: a position read through the layer that this
                     // same read decides (rise -> translationY) settles into a two-value flip that recomposed this
                     // whole page on every frame, for as long as the chat was open.
-                    Box(Modifier.padding(bottom = 4.dp).size(HomeMotion.homeAvatar).onGloballyPositioned { homePlace = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f) })
+                    Box(Modifier.padding(bottom = 4.dp).size(HomeMotion.homeAvatar).onGloballyPositioned { homeRaw = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f) })
                     Box(Modifier.graphicsLayer { val k = flight.value; alpha = 1f - k; translationY = if (reduce) 0f else -rise * k }) { HomeGreeting() }
                 }
 
@@ -192,7 +208,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         val statusColor = when (mood) { Mood.Thinking, Mood.Working -> t.blue; Mood.Waiting -> t.amber; else -> if (blocking(missing).isNotEmpty()) t.amber else t.green }
         val statusSub = "${remember(missing) { ModelPrefs(ctxStatus).model }} · ${stringResource(R.string.approval_every)}"
         TopBar(home, ui.busy, backdrop, onNew = { onNew(); draft = "" }, onRename = { renameAsk++ },
-            topPlace = { topPlace = it }, bottom = { barBottom = it }, onMenu = onMenu, status = Triple(statusWord, statusColor, statusSub))
+            topPlace = { topRaw = it }, bottom = { barBottom = it }, onMenu = onMenu, status = Triple(statusWord, statusColor, statusSub))
         IssueNotice(missing, fix, Modifier.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height })
         if (blocking(missing).isEmpty() && noticeH != 0) noticeH = 0
 
