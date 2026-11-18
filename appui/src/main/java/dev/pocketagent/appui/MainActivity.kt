@@ -1,5 +1,6 @@
 package dev.pocketagent.appui
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import android.os.Bundle
 import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
@@ -117,12 +118,15 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(welcomed) { if (!welcomed) kotlinx.coroutines.delay(400); welcomeCover = !welcomed }
                 val covered = settingsCover || welcomeCover
                 Box(Modifier.fillMaxSize()) {
+                    // The chat under settings / welcome is still composed; once covered, TalkBack must not reach it.
+                    Box(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
                     DrawerHost(drawer, { drawer = it },
                         panel = { DrawerPanel(chats, onPick = { chats.open(session, it); drawer = false }, onNew = { chats.startNew(session); drawer = false },
                             onDelete = { chats.delete(session, it) }, onSettings = { settingsAtModel = false; settings = true }) },
                     ) {
                         CompositionLocalProvider(LocalCovered provides covered) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ (session as FakeSession).next() }) else null, initialDraft = draft,
                             onMenu = { chats.keep(session); drawer = true }, onNew = { chats.startNew(session) }, missing = missing, fix = fix) }
+                    }
                     }
                     RisingSheet(settings, onDismiss = { settings = false }, onSettled = { settingsCover = it }) {
                         androidx.compose.runtime.key(settingsAtModel) { SettingsScreen(onClose = { settings = false }, onWelcome = { settings = false; drawer = false; welcomed = false }, startAtModel = settingsAtModel) }

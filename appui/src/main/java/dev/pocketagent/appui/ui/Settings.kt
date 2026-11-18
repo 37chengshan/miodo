@@ -1,5 +1,8 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.focus.focusRequester
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -104,12 +107,18 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
 @Composable
 internal fun FieldRow(label: String, value: String, onChange: (String) -> Unit, hint: String = "", secret: Boolean = false, last: Boolean = false, keyboard: KeyboardType = KeyboardType.Text, trailing: (@Composable () -> Unit)? = null) {
     val t = tint
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp)) {
+    val field = remember { androidx.compose.ui.focus.FocusRequester() }
+    val ime = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    // AUDIT C6: the whole row (label, padding, empty hint) focuses the field, not only the text line.
+    // A gesture, not a clickable, so TalkBack still sees one node; the trailing control takes its own taps.
+    Column(Modifier.fillMaxWidth()
+        .pointerInput(Unit) { detectTapGestures { runCatching { field.requestFocus() }; ime?.show() } }
+        .padding(start = 16.dp, end = 16.dp, top = 10.dp)) {
         BasicText(label, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
         Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 if (value.isEmpty()) BasicText(hint, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.body))
-                BasicTextField(value, onChange, Modifier.fillMaxWidth().semantics { contentDescription = label }, singleLine = true, cursorBrush = SolidColor(t.blue),
+                BasicTextField(value, onChange, Modifier.fillMaxWidth().focusRequester(field).semantics { contentDescription = label }, singleLine = true, cursorBrush = SolidColor(t.blue),
                     textStyle = TextStyle(color = t.label, fontSize = IosType.body),
                     visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
                     keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Next, autoCorrectEnabled = false))

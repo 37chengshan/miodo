@@ -39,7 +39,7 @@ class TouchTargetGateTest {
         for ((name, extras) in screens) {
             gate.launch(*extras)
             val all = gate.clickables()
-            org.junit.Assert.assertTrue("$name: only ${all.size} clickables found; the screen did not come up", all.size >= 3)
+            org.junit.Assert.assertTrue("$name: only ${all.size} clickables found; the screen did not come up", all.size >= if (name == "welcome") 2 else 3)  // welcome has 2 of its own; the chat under it is hidden from semantics
             all.filter { it.wDp < MIN - 0.5f || it.hDp < MIN - 0.5f }
                 .forEach { found += "$name | ${it.label} | ${it.wDp.toInt()}x${it.hDp.toInt()}" }
             gate.close()
