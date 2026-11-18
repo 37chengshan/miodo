@@ -135,4 +135,39 @@ class AgentLogicTest {
         assertEquals(TaskState.NeedsYou, AgentLogic.historyTaskState(TaskState.NeedsYou))
         assertEquals(TaskState.Failed, AgentLogic.historyTaskState(TaskState.Failed))
     }
+
+    // ---- M1-REAL: the card must not show a step twice ----
+
+    private fun step(text: String, state: StepState = StepState.Done) = Step(text, state)
+
+    @Test
+    fun aStepInBothThePositionedListAndTheTailIsTheDuplicateTheDeviceShowed() {
+        // The real 6+5 card: the plan's six steps were rendered, and all six were also handed to `upcoming`.
+        val steps = listOf(step("打开 M0 Inbox"), step("填写正文", StepState.Current))
+        assertFalse("a label in both places is a repeat", AgentLogic.stepListIsSane(steps, listOf("打开 M0 Inbox", "填写正文")))
+    }
+
+    @Test
+    fun aCleanSplitIsSane() {
+        val steps = listOf(step("打开 M0 Inbox", StepState.Current))
+        assertTrue(AgentLogic.stepListIsSane(steps, listOf("填写正文", "发送")))
+        assertTrue("nothing left to do is also fine", AgentLogic.stepListIsSane(steps, emptyList()))
+    }
+
+    @Test
+    fun aRepeatInsideOneListIsCaughtToo() {
+        assertFalse("the same step twice in `steps`", AgentLogic.stepListIsSane(listOf(step("发送"), step("发送", StepState.Current)), emptyList()))
+        assertFalse("the same step twice in `upcoming`", AgentLogic.stepListIsSane(listOf(step("打开")), listOf("发送", "发送")))
+    }
+
+    @Test
+    fun moreThanOneCurrentStepIsNotSane() {
+        val steps = listOf(step("a", StepState.Current), step("b", StepState.Current))
+        assertFalse(AgentLogic.stepListIsSane(steps, emptyList()))
+    }
+
+    @Test
+    fun noStepsAtAllIsNotACard() {
+        assertFalse(AgentLogic.stepListIsSane(emptyList(), listOf("only a tail")))
+    }
 }
