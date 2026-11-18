@@ -323,7 +323,7 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
             Box(Modifier.size(HomeMotion.avatar).onGloballyPositioned { topPlace(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)) })
             var menu by remember { mutableStateOf(false) }
             Box(Modifier.heightIn(min = 24.dp).graphicsLayer { val k = landing.value; alpha = k; scaleX = 0.9f + 0.1f * k; scaleY = scaleX }) {
-                if (menu) NameMenu(status, onDismiss = { menu = false }, rename = { menu = false; onRename() })
+                NameMenu(status, onDismiss = { menu = false }, rename = { menu = false; onRename() }, visible = menu)
                 if (landed) BasicText(agentName(),
                     Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); menu = !menu }.liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
                         .padding(horizontal = 12.dp, vertical = 4.dp),
@@ -420,8 +420,13 @@ private fun Bubble(text: String, outgoing: Boolean) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start) {
         if (outgoing) Spacer(Modifier.width(60.dp))
         Box {
-        if (menu) androidx.compose.ui.window.Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, with(LocalDensity.current) { -52.dp.roundToPx() }),
-            onDismissRequest = { menu = false }) {
+        val above = with(LocalDensity.current) { 52.dp.roundToPx() }
+        MenuPopup(
+            visible = menu,
+            onDismissRequest = { menu = false },
+            origin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f),
+            positioner = positionedAt { anchor, _, _, popup -> IntOffset(anchor.center.x - popup.width / 2, anchor.top - above) },
+        ) {
             BasicText(stringResource(R.string.copy), Modifier.shadow(12.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White)
                 .clickable(role = Role.Button) { clip.setText(androidx.compose.ui.text.AnnotatedString(text)); haptics.performHapticFeedback(HapticFeedbackType.Confirm); menu = false }
                 .padding(horizontal = 18.dp, vertical = 10.dp), style = TextStyle(color = t.label, fontSize = IosType.body))
@@ -487,17 +492,17 @@ private fun Pictures(pics: List<androidx.compose.ui.graphics.ImageBitmap>) {
 
 /** Tapping the name: Edit Name (asks in the message field), Change Look (later). */
 @Composable
-private fun NameMenu(status: Triple<String, Color, String>, onDismiss: () -> Unit, rename: () -> Unit) {
+private fun NameMenu(status: Triple<String, Color, String>, onDismiss: () -> Unit, rename: () -> Unit, visible: Boolean) {
     val t = tint
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
-    androidx.compose.ui.window.Popup(popupPositionProvider = object : androidx.compose.ui.window.PopupPositionProvider {
-        override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize, layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize) =
-            IntOffset(anchorBounds.center.x - popupContentSize.width / 2, anchorBounds.bottom + gap)
-    }, onDismissRequest = onDismiss, properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
-        val k = remember { Animatable(0f) }
-        LaunchedEffect(Unit) { k.animateTo(1f, spring(.72f, 520f)) }
+    MenuPopup(
+        visible = visible,
+        onDismissRequest = onDismiss,
+        // It hangs off the capsule's bottom edge: the panel grows out of the name, not out of its own middle.
+        origin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f),
+        positioner = positionedAt { anchor, _, _, popup -> IntOffset(anchor.center.x - popup.width / 2, anchor.bottom + gap) },
+    ) {
         Column(Modifier.width(220.dp)
-            .graphicsLayer { transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f); scaleX = .6f + .4f * k.value; scaleY = .4f + .6f * k.value; alpha = (k.value * 1.6f).coerceAtMost(1f) }
             .shadow(18.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
             .clip(RoundedCornerShape(20.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 5.dp)) {
             // Status card (merged spec #13): the state word, the model, how sending is approved. Nothing to tap.

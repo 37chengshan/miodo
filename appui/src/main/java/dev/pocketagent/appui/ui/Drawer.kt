@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pocketagent.appui.R
@@ -248,7 +249,13 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                                 style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal))
                             BasicText(clock(c.at), Modifier.padding(start = 8.dp), style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.footnote))
                         }
-                        if (menu) androidx.compose.ui.window.Popup(onDismissRequest = { menu = false }, alignment = Alignment.CenterEnd) {
+                        MenuPopup(
+                            visible = menu,
+                            onDismissRequest = { menu = false },
+                            // The row's right end: the delete comes out of the row it deletes.
+                            origin = androidx.compose.ui.graphics.TransformOrigin(1f, .5f),
+                            positioner = positionedAt { anchor, _, _, popup -> IntOffset(anchor.right - popup.width, anchor.top + (anchor.height - popup.height) / 2) },
+                        ) {
                             BasicText(stringResource(R.string.drawer_delete), Modifier.shadow(12.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(t.card)
                                 .clickable(role = Role.Button) { menu = false; haptics.performHapticFeedback(HapticFeedbackType.Confirm); onDelete(c) }.padding(horizontal = 18.dp, vertical = 12.dp),
                                 style = TextStyle(color = t.red, fontSize = IosType.body))

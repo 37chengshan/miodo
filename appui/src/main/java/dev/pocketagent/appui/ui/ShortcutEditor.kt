@@ -3,6 +3,7 @@ package dev.pocketagent.appui.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -44,13 +45,18 @@ fun ShortcutEditor(shortcut: Shortcut, apps: List<Shortcut>, zh: Boolean, backdr
     var sentence by remember { mutableStateOf(shortcut.prompt) }
     var pkg by remember { mutableStateOf(shortcut.pkg.ifEmpty { null }) }
     var choosing by remember { mutableStateOf(false) }
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    val k by animateFloatAsState(if (shown) 1f else 0f, spring(1f, 400f), label = "editor")
+    // BCD-D D4: the card arrived on a spring but had no exit at all — Cancel, Save and the dimmed page removed it
+    // in the very next frame. It now leaves the way it came and only then tells the page to drop it, so it is still
+    // there while it fades. Opacity and transform only.
+    var shown by remember { mutableStateOf(true) }
+    var closing by remember { mutableStateOf(false) }
+    val k by animateFloatAsState(if (shown) 1f else 0f, if (shown) spring(1f, 400f) else tween(Motion.popOutMs, easing = Motion.easeOut), label = "editor")
+    val leave = { if (!closing) closing = true }
+    LaunchedEffect(closing) { if (closing) { shown = false; kotlinx.coroutines.delay(Motion.popOutMs.toLong()); onClose() } }
     val app = apps.firstOrNull { it.pkg == pkg }
     Box(Modifier.fillMaxSize().imePadding()) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = k }.background(Color.Black.copy(alpha = if (t.dark) .45f else .25f))
-            .clickable(remember { MutableInteractionSource() }, null) { if (choosing) choosing = false else onClose() })
+            .clickable(remember { MutableInteractionSource() }, null) { if (choosing) choosing = false else leave() })
         Column(
             Modifier.align(Alignment.Center).padding(horizontal = 24.dp).fillMaxWidth()
                 .graphicsLayer { alpha = k; scaleX = .94f + .06f * k; scaleY = scaleX }
@@ -92,9 +98,9 @@ fun ShortcutEditor(shortcut: Shortcut, apps: List<Shortcut>, zh: Boolean, backdr
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                EditorButton(stringResource(R.string.cancel), t.fill, t.label, Modifier.weight(1f), onClose)
+                EditorButton(stringResource(R.string.cancel), t.fill, t.label, Modifier.weight(1f), leave)
                 val empty = sentence.isBlank()
-                EditorButton(stringResource(R.string.save), if (empty) t.blue.copy(alpha = .4f) else t.blue, Color.White, Modifier.weight(1f)) { if (!empty) { onSave(sentence, pkg); onClose() } }
+                EditorButton(stringResource(R.string.save), if (empty) t.blue.copy(alpha = .4f) else t.blue, Color.White, Modifier.weight(1f)) { if (!empty) { onSave(sentence, pkg); leave() } }
             }
         }
     }

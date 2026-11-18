@@ -34,6 +34,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -188,19 +189,24 @@ private fun ShortcutPill(s: Shortcut, backdrop: Backdrop?, pick: (String) -> Uni
             BasicText(s.action, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = t.label.copy(alpha = .7f), fontSize = IosType.subheadline))
         }
     }
-    if (menu && act != null) PillMenu(onDismiss = { menu = false; onMenu(false) }, edit = { menu = false; act(s, true) }, forget = { menu = false; act(s, false) })
+    if (act != null) PillMenu(menu = menu, onDismiss = { menu = false; onMenu(false) }, edit = { menu = false; act(s, true) }, forget = { menu = false; act(s, false) })
     }
 }
 
 /** Long press on a pill: Edit, Forget — a small card above the pill. */
 @Composable
-private fun PillMenu(onDismiss: () -> Unit, edit: () -> Unit, forget: () -> Unit) {
+private fun PillMenu(menu: Boolean, onDismiss: () -> Unit, edit: () -> Unit, forget: () -> Unit) {
     val t = tint
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
-    androidx.compose.ui.window.Popup(popupPositionProvider = object : androidx.compose.ui.window.PopupPositionProvider {
-        override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize, layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize) =
-            androidx.compose.ui.unit.IntOffset(anchorBounds.left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)), (anchorBounds.top - popupContentSize.height - gap).coerceAtLeast(0))
-    }, onDismissRequest = onDismiss, properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
+    MenuPopup(
+        visible = menu,
+        onDismissRequest = onDismiss,
+        // Above the pill and level with its left edge: it grows out of the pill it belongs to.
+        origin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f),
+        positioner = positionedAt { anchor, window, _, popup ->
+            IntOffset(anchor.left.coerceIn(0, (window.width - popup.width).coerceAtLeast(0)), (anchor.top - popup.height - gap).coerceAtLeast(0))
+        },
+    ) {
         Column(Modifier.width(200.dp).clip(RoundedCornerShape(18.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 4.dp)) {
             BasicText(androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.shortcut_edit), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = edit).padding(horizontal = 18.dp, vertical = 12.dp),
                 style = TextStyle(color = t.label, fontSize = IosType.body))
