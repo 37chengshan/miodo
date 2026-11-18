@@ -1,11 +1,7 @@
 package dev.pocketagent.appui.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -28,46 +24,65 @@ import kotlinx.coroutines.launch
  * The pull only starts once the page's own list is at its top; a flick or a pull past a third of the
  * height lets it go, anything less springs back with the finger's speed. Grabbing it mid-spring catches it.
  * [onSettled] is true only while it fully covers what is underneath (so that can stop animating).
+ *
+ * BCD-D D5: a flick used to be thrown away — the page snapped back to the top and then left on a fixed spring,
+ * so the sheet stopped dead under the finger before departing. Progress is one [Animatable] now (the shape the
+ * drawer already uses): the pull, the spring back and the exit all continue from the current value carrying the
+ * speed they had (motion-recipes §12: the gesture hands its velocity to the spring that finishes it).
  */
 @Composable
 fun RisingSheet(visible: Boolean, onDismiss: () -> Unit, onSettled: (Boolean) -> Unit, content: @Composable () -> Unit) {
-    val state = remember { MutableTransitionState(false) }
-    state.targetState = visible
-    val settled = state.isIdle && state.currentState
+    val p = remember { Animatable(0f) }
+    // Progress units per second handed over by a flick (a flick to close is negative).
+    var flingV by remember { mutableFloatStateOf(0f) }
+    val settle = spring<Float>(dampingRatio = 1f, stiffness = 380f)
+    LaunchedEffect(visible) { val v = flingV; flingV = 0f; p.animateTo(if (visible) 1f else 0f, settle, v) }
+    val settled = p.value == 1f && !p.isRunning
     LaunchedEffect(settled) { onSettled(settled) }
-    AnimatedVisibility(state, enter = slideInVertically(spring(1f, 300f)) { it }, exit = slideOutVertically(spring(1f, 380f)) { it }) {
-        var pull by remember { mutableFloatStateOf(0f) }
-        var height by remember { mutableFloatStateOf(1f) }
-        val scope = rememberCoroutineScope()
-        var back by remember { mutableStateOf<Job?>(null) }
-        fun move(dy: Float) { back?.cancel(); pull = (pull + dy).coerceAtLeast(0f) }
-        fun release(v: Float) {
-            if (pull <= 0f) return
-            if (v > 1200f || (pull > height / 3 && v > -300f)) onDismiss()
-            else back = scope.launch { animate(pull, 0f, v, spring(0.82f, 420f)) { x, _ -> pull = x } }
-        }
-        val link = remember {
-            object : NestedScrollConnection {
-                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                    if (pull <= 0f || available.y >= 0f) return Offset.Zero
-                    val used = maxOf(available.y, -pull); move(used); return Offset(0f, used)
-                }
-                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                    if (available.y <= 0f || source != NestedScrollSource.UserInput) return Offset.Zero
-                    move(available.y); return Offset(0f, available.y)
-                }
-                override suspend fun onPreFling(available: Velocity): Velocity {
-                    if (pull <= 0f) return Velocity.Zero
-                    release(available.y); return available
-                }
+
+    var pull by remember { mutableFloatStateOf(0f) }
+    var height by remember { mutableFloatStateOf(1f) }
+    val scope = rememberCoroutineScope()
+    var back by remember { mutableStateOf<Job?>(null) }
+    fun move(dy: Float) {
+        if (dy == 0f) return
+        back?.cancel()
+        pull = (pull + dy).coerceAtLeast(0f)
+        val target = (1f - pull / height.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        // Undispatched: the snap lands now, so a release's spring can never arrive late and cancel it.
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { p.snapTo(target) }
+    }
+    fun release(v: Float) {
+        if (pull <= 0f) return
+        // v is px/s downward, so a flick to close is positive.
+        if (v > 1200f || (pull > height / 3 && v > -300f)) { flingV = -v / height.coerceAtLeast(1f); onDismiss() }
+        else back = scope.launch { p.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 420f), v / height.coerceAtLeast(1f)) }
+        pull = 0f
+    }
+    val link = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (pull <= 0f || available.y >= 0f) return Offset.Zero
+                val used = maxOf(available.y, -pull); move(used); return Offset(0f, used)
+            }
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (available.y <= 0f || source != NestedScrollSource.UserInput) return Offset.Zero
+                move(available.y); return Offset(0f, available.y)
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (pull <= 0f) return Velocity.Zero
+                release(available.y); return available
             }
         }
-        Box(
-            Modifier.fillMaxSize().onSizeChanged { height = it.height.toFloat() }
-                .graphicsLayer { translationY = pull }
-                .nestedScroll(link)
-                // The bar and blank areas pull too (the list handles its own drags first).
-                .draggable(rememberDraggableState { move(it) }, Orientation.Vertical, onDragStopped = { release(it) }),
-        ) { content() }
     }
+    // Composed while it is anywhere but fully closed; the position itself is only read while drawing.
+    val showing by remember(visible) { derivedStateOf { visible || p.value > 0.001f } }
+    if (!showing) return
+    Box(
+        Modifier.fillMaxSize().onSizeChanged { height = it.height.toFloat() }
+            .graphicsLayer { translationY = (1f - p.value) * height }
+            .nestedScroll(link)
+            // The bar and blank areas pull too (the list handles its own drags first).
+            .draggable(rememberDraggableState { move(it) }, Orientation.Vertical, onDragStopped = { release(it) }),
+    ) { content() }
 }
