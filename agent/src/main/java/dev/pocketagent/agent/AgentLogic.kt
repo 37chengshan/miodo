@@ -67,3 +67,27 @@ object AgentLogic {
         }
     }
 }
+
+/**
+ * AUDIT-H #1: put [emoji] on row [id], or take it off when it is the same one. A reaction never changes the
+ * words, so it cannot disturb a running task; the row is replaced (not mutated) because the state is a value.
+ */
+fun reactOn(rows: List<Row>, id: Long, emoji: String?): List<Row> = rows.map { row ->
+    when {
+        row.id != id -> row
+        row is Row.User -> if (row.reaction == emoji) Row.User(row.id, row.text, row.at, null, row.quote) else Row.User(row.id, row.text, row.at, emoji, row.quote)
+        row is Row.Assistant -> if (row.reaction == emoji) Row.Assistant(row.id, row.text, null, row.quote) else Row.Assistant(row.id, row.text, emoji, row.quote)
+        else -> row
+    }
+}
+
+/** Rows with [row]'s id replaced by [row]; an id that is not there leaves the list as it was. */
+fun withRow(rows: List<Row>, row: Row): List<Row> = rows.map { if (it.id == row.id) row else it }
+
+/** Rows with the newest [Row.User] carrying [quote]; the page calls this right after a send. */
+fun quoteLastUser(rows: List<Row>, quote: Quote): List<Row> {
+    val i = rows.indexOfLast { it is Row.User }
+    if (i < 0) return rows
+    val r = rows[i] as Row.User
+    return rows.toMutableList().also { it[i] = Row.User(r.id, r.text, r.at, r.reaction, quote) }
+}

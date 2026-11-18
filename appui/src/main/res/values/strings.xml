@@ -193,4 +193,25 @@
     <string name="app_only_test">暂时只支持测试 App（M0 Inbox）</string>
     <string name="app_only_test_why">「%1$s」还没接上，现在只能操作 M0 Inbox。</string>
     <string name="shortcuts_rows_value">%1$d 行</string>
+    <string name="bubble_reply">回复</string>
+    <string name="bubble_copy">复制</string>
+    <string name="bubble_select">选择文字</string>
+    <string name="bubble_share">分享</string>
+    <string name="reply_to">正在回复…</string>
+    <string name="reply_cancel">取消回复</string>
+    <string name="call_settings_appearance">外观</string>
+    <string name="look_mode">主题</string>
+    <string name="look_mode_footer">跟随系统会随手机的深浅色切换。</string>
+    <string name="look_follow_system">跟随系统</string>
+    <string name="look_light">浅色</string>
+    <string name="look_dark">深色</string>
+    <string name="look_accent">主题色</string>
+    <string name="look_avatar">头像大小</string>
+    <string name="look_avatar_footer">首页和对话页顶部的头像大小。</string>
+    <string name="look_avatar_small">小</string>
+    <string name="look_avatar_regular">标准</string>
+    <string name="look_avatar_large">大</string>
+    <string name="look_preview_name">预览</string>
+    <string name="look_preview_out">这是一条你说的话</string>
+    <string name="look_preview_in">这是猫的回答</string>
 </resources>

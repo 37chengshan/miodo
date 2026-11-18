@@ -1,0 +1,176 @@
+package dev.pocketagent.appui.ui
+
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import dev.pocketagent.appui.R
+import dev.pocketagent.appui.mascot.MascotState
+
+/*
+ * AUDIT-H #3: Settings → 外观. Theme mode (follow the system / light / dark), the accent dot, and the picture's
+ * size — with a live preview above the controls, so the choice is visible before leaving the page.
+ *
+ * Everything here goes through the same tokens the rest of the app uses: the page stays #EDEFF3 in light, the
+ * cards stay white, and the dark mode stays the app's own glass. Nothing picks up another app's palette.
+ */
+
+/** Which theme the owner wants. [System] follows the phone; the other two pin it. */
+enum class ThemeMode(val id: String) { System("system"), Light("light"), Dark("dark") }
+
+/** The accents a dot can mean. The first is the app's own brand blue; the rest are hues, not another app's. */
+enum class Accent(val id: String, val light: Long, val dark: Long) {
+    Blue("blue", 0xFF0177FD, 0xFF4C9DFF),
+    Green("green", 0xFF1FB86A, 0xFF3BD07F),
+    Purple("purple", 0xFF7B5BF5, 0xFFA991FF),
+    Orange("orange", 0xFFF2801F, 0xFFFFA45C),
+    Pink("pink", 0xFFE8457C, 0xFFFF7AA5),
+}
+
+/** How big the picture is on the home screen. */
+enum class AvatarSize(val id: String, val dp: Int) { Small("small", 64), Regular("regular", 80), Large("large", 96) }
+
+/** Stored appearance preferences: the three choices above, and nothing else. */
+class AppearancePrefs(context: Context) {
+    private val prefs = context.getSharedPreferences("pocket_agent_look", Context.MODE_PRIVATE)
+
+    var mode: ThemeMode
+        get() = runCatching { ThemeMode.entries.first { it.id == prefs.getString(K_MODE, null) } }.getOrDefault(ThemeMode.System)
+        set(v) { prefs.edit().putString(K_MODE, v.id).apply() }
+
+    var accent: Accent
+        get() = runCatching { Accent.entries.first { it.id == prefs.getString(K_ACCENT, null) } }.getOrDefault(Accent.Blue)
+        set(v) { prefs.edit().putString(K_ACCENT, v.id).apply() }
+
+    var avatar: AvatarSize
+        get() = runCatching { AvatarSize.entries.first { it.id == prefs.getString(K_AVATAR, null) } }.getOrDefault(AvatarSize.Regular)
+        set(v) { prefs.edit().putString(K_AVATAR, v.id).apply() }
+
+    /** Whether the page should be dark, given what the phone currently says. */
+    fun dark(systemDark: Boolean): Boolean = when (mode) {
+        ThemeMode.System -> systemDark
+        ThemeMode.Light -> false
+        ThemeMode.Dark -> true
+    }
+
+    companion object {
+        const val K_MODE = "mode"
+        const val K_ACCENT = "accent"
+        const val K_AVATAR = "avatar"
+    }
+}
+
+@Composable
+internal fun AppearancePage(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val prefs = remember { AppearancePrefs(ctx) }
+    var mode by remember { mutableStateOf(prefs.mode) }
+    var accent by remember { mutableStateOf(prefs.accent) }
+    var avatar by remember { mutableStateOf(prefs.avatar) }
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val dark = when (mode) { ThemeMode.System -> systemDark; ThemeMode.Light -> false; ThemeMode.Dark -> true }
+
+    GroupedPage(stringResource(R.string.call_settings_appearance), onBack) {
+        // The preview: a real (tiny) conversation in the chosen theme, not a mock image.
+        AppearancePreview(dark = dark, accent = accent, avatar = avatar)
+
+        Section(header = stringResource(R.string.look_mode), footer = stringResource(R.string.look_mode_footer)) {
+            ThemeMode.entries.forEachIndexed { i, m ->
+                val label = stringResource(
+                    when (m) { ThemeMode.System -> R.string.look_follow_system; ThemeMode.Light -> R.string.look_light; ThemeMode.Dark -> R.string.look_dark },
+                )
+                SettingRow(label, last = i == ThemeMode.entries.lastIndex, chevron = false,
+                    trailing = { if (mode == m) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) },
+                    onClick = { mode = m; prefs.mode = m })
+            }
+        }
+
+        Section(header = stringResource(R.string.look_accent)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Accent.entries.forEach { a ->
+                    val on = a == accent
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape).background(Color(if (dark) a.dark else a.light))
+                            .then(if (on) Modifier.border(3.dp, tint.label.copy(alpha = .55f), CircleShape) else Modifier)
+                            .clickable(role = Role.Button) { accent = a; prefs.accent = a }
+                            .semantics {
+                                contentDescription = a.id
+                                selected = on
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { if (on) GlyphIcon(Glyph.Check, Color.White, size = 16.dp, weight = 2.4.dp) }
+                }
+            }
+        }
+
+        Section(header = stringResource(R.string.look_avatar), footer = stringResource(R.string.look_avatar_footer)) {
+            AvatarSize.entries.forEachIndexed { i, s ->
+                SettingRow(
+                    stringResource(when (s) { AvatarSize.Small -> R.string.look_avatar_small; AvatarSize.Regular -> R.string.look_avatar_regular; AvatarSize.Large -> R.string.look_avatar_large }),
+                    last = i == AvatarSize.entries.lastIndex, chevron = false,
+                    trailing = { if (avatar == s) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) },
+                    onClick = { avatar = s; prefs.avatar = s },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * A small conversation that follows the three choices as they are tapped: page colour, a bubble in the chosen
+ * accent, and the picture at the chosen size. It reads the same tokens as the real page.
+ */
+@Composable
+private fun AppearancePreview(dark: Boolean, accent: Accent, avatar: AvatarSize) {
+    val t = Tint(dark)
+    val brand = Color(if (dark) accent.dark else accent.light)
+    Column(
+        Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(16.dp)).background(t.page)
+            .border(1.dp, t.line, RoundedCornerShape(16.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PocketPicture(MascotState.Idle, (avatar.dp * 0.4f).dp)
+            BasicText(stringResource(R.string.look_preview_name), style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+        }
+        // An outgoing bubble in the chosen accent, and an incoming one in the card colour.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            BasicText(stringResource(R.string.look_preview_out), Modifier.clip(RoundedCornerShape(14.dp, 14.dp, 5.dp, 14.dp))
+                .background(brand).padding(horizontal = 12.dp, vertical = 8.dp),
+                style = TextStyle(color = Color.White, fontSize = IosType.footnote))
+        }
+        Row(Modifier.fillMaxWidth()) {
+            BasicText(stringResource(R.string.look_preview_in), Modifier.clip(RoundedCornerShape(14.dp, 14.dp, 14.dp, 5.dp))
+                .background(t.card).padding(horizontal = 12.dp, vertical = 8.dp),
+                style = TextStyle(color = t.label, fontSize = IosType.footnote))
+        }
+    }
+}
+
+/** AUDIT-H #4 (B5): which of the shipped looks the cat wears at rest. Idle when unset. */
+class LookPrefs(context: Context) {
+    private val prefs = context.getSharedPreferences("pocket_agent_look", Context.MODE_PRIVATE)
+
+    var look: dev.pocketagent.appui.mascot.MascotState
+        get() = runCatching { dev.pocketagent.appui.mascot.MascotState.valueOf(prefs.getString("look", null) ?: "") }
+            .getOrDefault(dev.pocketagent.appui.mascot.MascotState.Idle)
+        set(v) { prefs.edit().putString("look", v.name).apply() }
+}

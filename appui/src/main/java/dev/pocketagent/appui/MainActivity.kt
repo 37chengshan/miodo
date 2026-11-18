@@ -126,8 +126,20 @@ class MainActivity : ComponentActivity() {
         val draft = intent.getStringExtra("draft").orEmpty()
         setContent {
             val lang = resources.configuration.locales[0].language
-            val dark = isSystemInDarkTheme()
-            val t = Tint(dark)
+            // AUDIT-H #3: the appearance page decides light/dark and the accent; the system decides only when the
+            // owner asked it to. The tokens themselves are unchanged.
+            val look = remember { dev.pocketagent.appui.ui.AppearancePrefs(applicationContext) }
+            val systemDark = isSystemInDarkTheme()
+            val mode = remember { mutableStateOf(look.mode) }
+            val accent = remember { mutableStateOf(look.accent) }
+            val dark = when (mode.value) {
+                dev.pocketagent.appui.ui.ThemeMode.System -> systemDark
+                dev.pocketagent.appui.ui.ThemeMode.Light -> false
+                dev.pocketagent.appui.ui.ThemeMode.Dark -> true
+            }
+            val t = Tint(dark).let { base ->
+                base.copy(blue = androidx.compose.ui.graphics.Color(if (dark) accent.value.dark else accent.value.light))
+            }
             val names = rememberNames()
             CompositionLocalProvider(
                 LocalTint provides t,

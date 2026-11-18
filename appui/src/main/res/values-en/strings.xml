@@ -193,4 +193,25 @@
     <string name="app_only_test">Only the test app works for now (M0 Inbox)</string>
     <string name="app_only_test_why">“%1$s” is not connected yet — only M0 Inbox can be used.</string>
     <string name="shortcuts_rows_value">%1$d rows</string>
+    <string name="bubble_reply">Reply</string>
+    <string name="bubble_copy">Copy</string>
+    <string name="bubble_select">Select text</string>
+    <string name="bubble_share">Share</string>
+    <string name="reply_to">Replying to…</string>
+    <string name="reply_cancel">Cancel reply</string>
+    <string name="call_settings_appearance">Appearance</string>
+    <string name="look_mode">Theme</string>
+    <string name="look_mode_footer">Follow the system switches with the phone.</string>
+    <string name="look_follow_system">Follow the system</string>
+    <string name="look_light">Light</string>
+    <string name="look_dark">Dark</string>
+    <string name="look_accent">Accent</string>
+    <string name="look_avatar">Picture size</string>
+    <string name="look_avatar_footer">How big the cat is at the top of the home and chat pages.</string>
+    <string name="look_avatar_small">Small</string>
+    <string name="look_avatar_regular">Regular</string>
+    <string name="look_avatar_large">Large</string>
+    <string name="look_preview_name">Preview</string>
+    <string name="look_preview_out">Something you said</string>
+    <string name="look_preview_in">The cat\'s answer</string>
 </resources>

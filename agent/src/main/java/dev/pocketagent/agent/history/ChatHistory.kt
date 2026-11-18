@@ -1,5 +1,6 @@
 package dev.pocketagent.agent.history
 
+import dev.pocketagent.agent.Quote
 import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.Step
 import dev.pocketagent.agent.StepState
@@ -69,7 +70,9 @@ object ChatCodec {
         rows.forEach { row ->
             put(when (row) {
                 is Row.User -> JSONObject().put("k", "user").put("id", row.id).put("text", row.text).put("at", row.at)
+                    .putMaybe("reaction", row.reaction).putQuote(row.quote)
                 is Row.Assistant -> JSONObject().put("k", "assistant").put("id", row.id).put("text", row.text)
+                    .putMaybe("reaction", row.reaction).putQuote(row.quote)
                 is Row.Task -> JSONObject()
                     .put("k", "task")
                     .put("id", row.id)
@@ -98,12 +101,12 @@ object ChatCodec {
             when (o.optString("k")) {
                 "user" -> {
                     val text = o.optString("text")
-                    if (id != 0L && text.isNotEmpty()) rows.add(Row.User(id, text, o.optLong("at", 0L)))
+                    if (id != 0L && text.isNotEmpty()) rows.add(Row.User(id, text, o.optLong("at", 0L), o.reaction(), o.quote()))
                 }
 
                 "assistant" -> {
                     val text = o.optString("text")
-                    if (id != 0L && text.isNotEmpty()) rows.add(Row.Assistant(id, text))
+                    if (id != 0L && text.isNotEmpty()) rows.add(Row.Assistant(id, text, o.reaction(), o.quote()))
                 }
 
                 "task" -> {
@@ -141,4 +144,22 @@ object ChatCodec {
 
     private inline fun <reified T : Enum<T>> enumOr(name: String): T? =
         enumValues<T>().firstOrNull { it.name == name }
+}
+
+/*
+ * AUDIT-H: reactions and quotes are optional on purpose. A history written before this build has neither, and one
+ * written after it must still open in a build that does not know them — so an absent key is simply "none".
+ */
+private fun JSONObject.putMaybe(key: String, value: String?): JSONObject = if (value.isNullOrEmpty()) this else put(key, value)
+
+private fun JSONObject.putQuote(q: Quote?): JSONObject =
+    if (q == null) this else put("quote", JSONObject().put("id", q.id).put("excerpt", q.excerpt))
+
+private fun JSONObject.reaction(): String? = optString("reaction").ifEmpty { null }
+
+private fun JSONObject.quote(): Quote? {
+    val q = optJSONObject("quote") ?: return null
+    val id = q.optLong("id", 0L)
+    if (id == 0L) return null
+    return Quote(id, q.optString("excerpt"))
 }

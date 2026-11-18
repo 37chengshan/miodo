@@ -39,4 +39,8 @@
     <string name="call_settings_voice_name">%1$s</string>
     <string name="voice_bar_mic_lost">麦克风被别的应用拿走了，录音已停止</string>
     <string name="voice_bar_close">关闭</string>
+    <string name="cloud_notice_title">语音会发送到云端识别</string>
+    <string name="cloud_notice_body">语音会发送到 %1$s 识别，识别后不保存。可在 设置 &gt; 语音输入 改成本机识别。</string>
+    <string name="cloud_notice_continue">继续</string>
+    <string name="cloud_notice_on_device">改用本机识别</string>
 </resources>

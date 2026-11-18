@@ -50,7 +50,7 @@ class PrefsPlanner(context: Context) : dev.pocketagent.agent.Planner {
         dev.pocketagent.agent.LlmPlanner(app).plan(userText, context)
 }
 
-private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Approval, Setup, About }
+private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Appearance, Approval, Setup, About }
 
 @Composable
 fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boolean = false) {
@@ -73,6 +73,7 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
             // AUDIT-G: what the home page shows, and in what order. The editor is the home page's own card, so the
             // page hands the edit back up rather than growing a second way to write a shortcut.
             SettingsPage.Shortcuts -> ShortcutsPage(back)
+            SettingsPage.Appearance -> AppearancePage(back)
             SettingsPage.Approval -> ApprovalPage(back)
             SettingsPage.Setup -> SetupPage(back, openModel = { go(SettingsPage.Model) })
             SettingsPage.About -> AboutPage(back)
@@ -106,6 +107,12 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             // (tt 2026-11-18). Same section, same row kit, deliberately separate screens.
             SettingRow(stringResource(R.string.settings_call), value = stringResource(R.string.call_settings_voice_name, remember { CallPrefs(ctx) }.voice.id), onClick = { go(SettingsPage.Call) })
             SettingRow(stringResource(R.string.settings_shortcuts), value = stringResource(R.string.shortcuts_rows_value, remember { ShortcutPrefs(ctx) }.rows), onClick = { go(SettingsPage.Shortcuts) })
+            SettingRow(stringResource(R.string.call_settings_appearance), value = stringResource(
+                when (remember { AppearancePrefs(ctx) }.mode) {
+                    ThemeMode.System -> R.string.look_follow_system
+                    ThemeMode.Light -> R.string.look_light
+                    ThemeMode.Dark -> R.string.look_dark
+                }), onClick = { go(SettingsPage.Appearance) })
             SettingRow(stringResource(R.string.settings_approval), value = stringResource(R.string.approval_every), last = true, onClick = { go(SettingsPage.Approval) })
         }
         Section {

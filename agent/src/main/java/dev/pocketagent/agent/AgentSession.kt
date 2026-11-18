@@ -29,5 +29,16 @@ interface AgentSession {
      */
     fun restore(rows: List<Row>): Boolean
 
+    /**
+     * AUDIT-H #1: the owner's reaction on one bubble. [emoji] replaces whatever was there; the same emoji again
+     * takes it off. Purely local — no engine, no model — but it is part of the conversation, so implementations
+     * must keep it in [state] where the history can save it.
+     */
+    fun react(id: Long, emoji: String?)
+
+    /** Attaches [quote] to the newest row of this kind (the message just sent). */
+    fun quoteLast(quote: Quote)
+
+
     fun close()
 }

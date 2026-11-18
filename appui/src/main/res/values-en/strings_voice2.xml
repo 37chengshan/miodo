@@ -39,4 +39,8 @@
     <string name="call_settings_voice_name">%1$s</string>
     <string name="voice_bar_mic_lost">Another app took the microphone, so the recording stopped</string>
     <string name="voice_bar_close">Close</string>
+    <string name="cloud_notice_title">Speech is recognised in the cloud</string>
+    <string name="cloud_notice_body">The audio is sent to %1$s to be recognised and is not kept afterwards. You can switch to on-device recognition in Settings &gt; Voice input.</string>
+    <string name="cloud_notice_continue">Continue</string>
+    <string name="cloud_notice_on_device">Use on-device instead</string>
 </resources>

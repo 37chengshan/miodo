@@ -94,5 +94,11 @@ class FakeAgentSession(
 
     override fun reset() { mutable.value = AgentUiState(); seq = 0; stage = 0 }
     override fun dismissHandoff() { if (state.value.waiting == Waiting.Handoff) mutable.update { it.copy(waiting = null, mood = Mood.Ready) } }
+    override fun quoteLast(quote: dev.pocketagent.agent.Quote) {
+        mutable.update { it.copy(rows = quoteLastUser(it.rows, quote)) }
+    }
+
+    override fun react(id: Long, emoji: String?) { mutable.update { it.copy(rows = reactOn(it.rows, id, emoji)) } }
+
     override fun close() = Unit
 }

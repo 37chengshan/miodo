@@ -297,6 +297,14 @@ class EngineSession(
         seq = 0
     }
 
+    override fun quoteLast(quote: dev.pocketagent.agent.Quote) {
+        mutable.update { it.copy(rows = quoteLastUser(it.rows, quote)) }
+    }
+
+    override fun react(id: Long, emoji: String?) {
+        mutable.update { it.copy(rows = reactOn(it.rows, id, emoji)) }
+    }
+
     override fun close() {
         AgentRunService.stop(context)
         runCatching { context.unregisterReceiver(receiver) }

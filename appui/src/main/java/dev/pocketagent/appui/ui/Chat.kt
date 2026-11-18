@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +62,7 @@ import dev.pocketagent.appui.mascot.MascotState
 import dev.pocketagent.agent.AgentSession
 import dev.pocketagent.agent.AgentUiState
 import dev.pocketagent.agent.Mood
+import dev.pocketagent.agent.Quote
 import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.Waiting
 import kotlinx.coroutines.delay
@@ -91,6 +93,8 @@ private fun Mood.mascot() = when (this) {
 @Composable
 fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, initialDraft: String = "",
     onMenu: () -> Unit = {}, onNew: () -> Unit = { session.reset() }, missing: List<Need> = emptyList(), fix: (Need) -> Unit = {}) {
+    // Set by the host when it can write the open conversation to disk; null in the gate tests.
+    val saveNow = LocalSaveChat.current
     val t = tint
     // Compose observes the flow, not the getters on AgentSession: every read below goes through [ui].
     val ui by session.state.collectAsState()
@@ -145,6 +149,12 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     var shortcutCfg by remember { mutableStateOf(shortcutPrefs.snapshot()) }
     var shortcutsVersion by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Shortcut?>(null) }
+    // AUDIT-H #2: what "Reply" is answering, and which bubble is briefly lit after jumping to it.
+    var replyTo by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var litRow by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(litRow) { if (litRow != null) { kotlinx.coroutines.delay(900); litRow = null } }
+    // A different conversation has no reply in flight.
+    LaunchedEffect(session) { replyTo = null; litRow = null }
     // First launch: the assistant's first line asks what to call the owner; the reply is saved as the name.
     val askLine = stringResource(R.string.onboard_ask, agentName())
     val okLine = stringResource(R.string.onboard_ok)
@@ -200,8 +210,14 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         } else if (draft.isNotBlank() || attachments.isNotEmpty()) {
             store.record(draft); shortcutsVersion++
             val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }
+            val quoted = replyTo
             session.send(draft.trim())
             session.state.value.rows.lastOrNull()?.let { r -> if (r is Row.User && thumbs.isNotEmpty()) pics[r.id] = thumbs }
+            // AUDIT-H #2: the message just sent carries what it answers, and the reply strip goes away with it.
+            if (quoted != null) {
+                session.quoteLast(Quote(quoted.first, quoted.second.lines().first().take(80)))
+                replyTo = null
+            }
             draft = ""; attachments.clear()
         }
     }
@@ -233,6 +249,16 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val micAsk = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { granted -> if (granted) voiceBar.startGranted() else voiceBar.denyReported() }
+    fun beginTake() {
+        voiceBarOpen = true
+        // FIX1 #3: ask Android first; only a real refusal (or a revoked grant) reaches the bar's own failure, and
+        // only that one points at the system settings.
+        if (voiceBar.startNeedsPermission()) micAsk.launch(android.Manifest.permission.RECORD_AUDIO)
+    }
+    // AUDIT-H #5: where the audio goes, asked once.
+    val voiceSettings = remember { dev.pocketagent.voice.VoiceSettings(dev.pocketagent.secrets.PrefsKeyValueStore(ctx.applicationContext.getSharedPreferences(dev.pocketagent.voice.VoiceSettings.PREFS, android.content.Context.MODE_PRIVATE))) }
+    val cloudNotice = remember { CloudNoticePrefs(ctx.applicationContext) }
+    var cloudAsking by remember { mutableStateOf(false) }
     // FIX1 #2/#5: leaving, rotating or going to the background ends capture and the call, and releases the lease
     // directly and idempotently — never through a collector that is cancelled with the page.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -285,7 +311,18 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = home, working = working, dark = t.dark) }
             // composerH is the field alone; under it sit the gesture bar and 12 dp (C2), so the last row clears both.
-            CompositionLocalProvider(LocalCardBackdrop provides ground) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + 16.dp) }
+            CompositionLocalProvider(LocalCardBackdrop provides ground) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
+                // AUDIT-H #1: a reaction is local (no engine) and the conversation list keeps it, so it survives a
+                // restart; the toggle-off is in the session, not here.
+                onReact = { id, emoji ->
+                    val mine = session.rows.firstOrNull { it.id == id }?.let { r -> when (r) { is Row.User -> r.reaction; is Row.Assistant -> r.reaction; else -> null } }
+                    session.react(id, if (mine == emoji) null else emoji)
+                    // The drawer saves the open conversation when it next opens; write it now as well, so a
+                    // reaction is not lost by a restart that happens before that.
+                    runCatching { saveNow?.invoke() }
+                },
+                onReply = { id, text -> replyTo = id to text },
+            ) }
         }
 
         // Home page: greeting under the picture, pills over the message field.
@@ -386,6 +423,25 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     }
                 }
             }
+            // AUDIT-H #2: what the next send answers. It is a strip above the field, so the field keeps its place.
+            replyTo?.let { (id, text) ->
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                        .background(t.card).padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    GlyphIcon(Glyph.ArrowUp, t.blueText, Modifier.graphicsLayer { rotationZ = 180f }, size = 12.dp, weight = 2.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        BasicText(stringResource(R.string.reply_to), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+                        BasicText(text.lines().first().take(80), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                    }
+                    Box(Modifier.size(28.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(role = Role.Button) { replyTo = null }
+                        .semantics { contentDescription = ctx.getString(R.string.reply_cancel) }, contentAlignment = Alignment.Center) {
+                        GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 12.dp, weight = 2.2.dp)
+                    }
+                }
+            }
             Composer(draft, { draft = it }, busy = ui.busy, backdrop = backdrop,
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
                 focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { sendNow() },
@@ -393,10 +449,10 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 // The field's own microphone turns the field into the bar in place (VOICE-UI2 #1).
                 talk = {
                     if (!voiceBarOpen) {
-                        voiceBarOpen = true
-                        // FIX1 #3: ask Android first; only a real refusal (or a revoked grant) reaches the bar's
-                        // own failure, and only that one points at the system settings.
-                        if (voiceBar.startNeedsPermission()) micAsk.launch(android.Manifest.permission.RECORD_AUDIO)
+                        // AUDIT-H #5: the first cloud take says where the audio goes — once, before it starts. The
+                        // card's own buttons start the take (or switch to on-device first).
+                        if (needsCloudNotice(voiceSettings, cloudNotice.answered)) cloudAsking = true
+                        else beginTake()
                     }
                 },
                 voiceBar = voiceBar,
@@ -424,6 +480,13 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         // VOICE-UI2 #2: the spoken conversation is a full-page panel over the chat. Opening it releases the
         // keyboard (the field is not needed there) and the chat keeps its draft and scroll position underneath;
         // the system back gesture ends the call, exactly like the red button.
+        if (cloudAsking) CloudNoticeCard(
+            onContinue = { cloudNotice.answered = true; cloudAsking = false; beginTake() },
+            onUseOnDevice = {
+                runCatching { voiceSettings.mode = dev.pocketagent.voice.VoiceMode.OnDevice }
+                cloudNotice.answered = true; cloudAsking = false; beginTake()
+            },
+        )
         val call = callController
         if (voiceCallOpen && call != null) {
             val callState by call.state.collectAsState()
@@ -494,7 +557,7 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
             Box(Modifier.size(HomeMotion.avatar).onGloballyPositioned { topPlace(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)) })
             var menu by remember { mutableStateOf(false) }
             Box(Modifier.heightIn(min = 24.dp).graphicsLayer { val k = landing.value; alpha = k; scaleX = 0.9f + 0.1f * k; scaleY = scaleX }) {
-                NameMenu(status, onDismiss = { menu = false }, rename = { menu = false; onRename() }, visible = menu)
+                NameMenu(status, onDismiss = { menu = false }, rename = { menu = false; onRename() }, visible = menu, ctxApp = androidx.compose.ui.platform.LocalContext.current.applicationContext)
                 if (landed) BasicText(agentName(),
                     Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); menu = !menu }.liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
                         .padding(horizontal = 12.dp, vertical = 4.dp),
@@ -505,7 +568,13 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
 }
 
 @Composable
-private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose.ui.graphics.ImageBitmap>>, topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp) {
+private fun Conversation(
+    ui: AgentUiState, pics: Map<Long, List<androidx.compose.ui.graphics.ImageBitmap>>,
+    topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp,
+    // AUDIT-H: the bubble's own actions come from the page (session, history), the list work stays here.
+    onReact: (Long, String) -> Unit = { _, _ -> },
+    onReply: (Long, String) -> Unit = { _, _ -> },
+) {
     val list = rememberLazyListState()
     val rows = ui.rows
     // Rows that had their entrance (BCD-D D7). `played` used to be filled by the rows themselves, from a
@@ -521,6 +590,13 @@ private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose
         if (new.size > 2) played += new else { played += new; fresh += new }
     }
     val scope = rememberCoroutineScope()
+    // AUDIT-H #2: which bubble was jumped to, lit for a moment so the eye can find it.
+    var litRow by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(litRow) { if (litRow != null) { kotlinx.coroutines.delay(900); litRow = null } }
+    fun jumpToQuote(id: Long) {
+        val i = rows.indexOfFirst { it.id == id }
+        if (i >= 0) { scope.launch { list.animateScrollToItem(i) }; litRow = id }
+    }
     // Follow new rows only while you are at the bottom or just sent something; reading back keeps its place
     // and a "new message" button appears instead.
     val atBottom by remember { derivedStateOf { !list.canScrollForward } }
@@ -536,8 +612,26 @@ private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(rows, key = { it.id }) { row ->
             when (row) {
-                is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) { pics[row.id]?.let { Pictures(it) }; if (row.text.isNotBlank()) Bubble(row.text, outgoing = true) } }
-                is Row.Assistant -> Dropping(row.id, fresh = row.id in fresh) { Bubble(row.text, outgoing = false) }
+                is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) {
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        pics[row.id]?.let { Pictures(it) }
+                        if (row.text.isNotBlank()) Bubble(
+                            row.text, outgoing = true,
+                            reaction = row.reaction, quote = row.quote, highlighted = litRow == row.id,
+                            onReact = { onReact(row.id, it) },
+                            onReply = { onReply(row.id, row.text) },
+                            onQuoteTap = { id -> jumpToQuote(id) },
+                        )
+                    }
+                }
+                is Row.Assistant -> Dropping(row.id, fresh = row.id in fresh) {
+                    Bubble(
+                        row.text, outgoing = false, reaction = row.reaction, quote = row.quote, highlighted = litRow == row.id,
+                        onReact = { onReact(row.id, it) },
+                        onReply = { onReply(row.id, row.text) },
+                        onQuoteTap = { id -> jumpToQuote(id) },
+                    )
+                }
                 is Row.Task -> Dropping(row.id, fresh = row.id in fresh) { TaskCard(row) }
             }
         }
@@ -592,39 +686,100 @@ private fun Dropping(id: Long, fresh: Boolean, content: @Composable () -> Unit) 
 
 /** MessageBubble: yours in the brand blue with the small corner bottom-right, the agent's in a white bubble with a soft shadow. */
 @Composable
-private fun Bubble(text: String, outgoing: Boolean) {
+/**
+ * One bubble (AUDIT-H #1/#2). A long press does two things at once — the reactions spring in above, the menu
+ * (Reply / Copy / Select text / Share) grows below — and a reply carries the line it answers, which taps through
+ * to the original. A single tap is deliberately *not* clickable: it used to be an empty `onClick`, a button that
+ * announced itself and did nothing.
+ */
+private fun Bubble(
+    text: String, outgoing: Boolean,
+    reaction: String? = null,
+    quote: Quote? = null,
+    onReact: ((String) -> Unit)? = null,
+    onReply: (() -> Unit)? = null,
+    onQuoteTap: ((Long) -> Unit)? = null,
+    highlighted: Boolean = false,
+) {
     val t = tint
     val shape = if (outgoing) RoundedCornerShape(19.dp, 19.dp, 6.dp, 19.dp) else RoundedCornerShape(19.dp, 19.dp, 19.dp, 6.dp)
     val haptics = LocalHapticFeedback.current
     val clip = androidx.compose.ui.platform.LocalClipboardManager.current
     var menu by remember { mutableStateOf(false) }
-    // Held: the bubble sinks a little; let go after the long press and a Copy menu sits over it.
+    // Held: the bubble sinks a little; let go after the long press and the bar and menu are there.
     val sink by animateFloatAsState(if (menu) 0.96f else 1f, spring(0.6f, 700f), label = "sink")
+    val hl by animateFloatAsState(if (highlighted) 1f else 0f, tween(if (highlighted) 220 else 520), label = "hl")
+    val actions = remember(text, onReply, onReact) {
+        BubbleActions(
+            reply = onReply,
+            copy = { clip.setText(androidx.compose.ui.text.AnnotatedString(text)); haptics.performHapticFeedback(HapticFeedbackType.Confirm) },
+            selectText = onReply,   // the composer is the selection surface; Reply focuses it with the text quoted
+            share = { runCatching { val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text); ctxStart(i) } },
+            react = onReact,
+            moreReactions = null,
+        )
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start) {
         if (outgoing) Spacer(Modifier.width(60.dp))
         Box {
-        val above = with(LocalDensity.current) { 52.dp.roundToPx() }
-        MenuPopup(
+        val above = with(LocalDensity.current) { 46.dp.roundToPx() }
+        // The reactions above the bubble, out of its own edge.
+        if (onReact != null) MenuPopup(
             visible = menu,
             onDismissRequest = { menu = false },
             origin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f),
             positioner = positionedAt { anchor, _, _, popup -> IntOffset(anchor.center.x - popup.width / 2, anchor.top - above) },
-        ) {
-            BasicText(stringResource(R.string.copy), Modifier.shadow(12.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White)
-                .clickable(role = Role.Button) { clip.setText(androidx.compose.ui.text.AnnotatedString(text)); haptics.performHapticFeedback(HapticFeedbackType.Confirm); menu = false }
-                .padding(horizontal = 18.dp, vertical = 10.dp), style = TextStyle(color = t.label, fontSize = IosType.body))
+        ) { ReactionBar(reaction, onPick = { onReact(it); menu = false; haptics.performHapticFeedback(HapticFeedbackType.Confirm) }, onMore = null) }
+        // The menu below it, from the press point.
+        if (onReply != null || onReact != null) MenuPopup(
+            visible = menu,
+            onDismissRequest = { menu = false },
+            origin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f),
+            positioner = positionedAt { anchor, _, _, _ -> IntOffset(anchor.center.x - 80, anchor.bottom + 8) },
+        ) { BubbleMenu(actions, onDismiss = { menu = false }) }
+        Column(horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start) {
+            // AUDIT-H #2: the quoted line, above the words it answers. A tap goes back to it.
+            if (quote != null) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(8.dp)).background(if (outgoing) Color.White.copy(alpha = .22f) else t.fill)
+                        .then(if (onQuoteTap != null) Modifier.clickable(role = Role.Button) { onQuoteTap(quote.id) } else Modifier)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    GlyphIcon(Glyph.ArrowUp, if (outgoing) Color.White.copy(alpha = .8f) else t.blueText, Modifier.graphicsLayer { rotationZ = 180f }, size = 11.dp, weight = 2.dp)
+                    BasicText(quote.excerpt, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        style = TextStyle(color = if (outgoing) Color.White.copy(alpha = .85f) else t.secondaryLabel, fontSize = IosType.footnote))
+                }
+                Spacer(Modifier.height(4.dp))
+            }
+            Box {
+                BasicText(text,
+                    Modifier.graphicsLayer { scaleX = sink; scaleY = sink }
+                        // TalkBack: the long press is an action, not a gesture to discover.
+                        .semantics { if (outgoing || onReply != null) customActions = accessibilityActions(actions, { menu = false }) }
+                        .combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null,
+                            onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }, onClick = {})
+                        .widthIn(max = if (outgoing) 320.dp else 600.dp)
+                        .then(if (outgoing) Modifier.clip(shape).background(t.blue) else Modifier.solidCard(shape))
+                        .then(if (hl > 0f) Modifier.background(t.blueSoft.copy(alpha = hl * .9f), shape) else Modifier)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    style = TextStyle(color = if (outgoing) Color.White else t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.3f))
+                // The owner's reaction sits in the bubble's corner.
+                if (reaction != null) BasicText(reaction,
+                    Modifier.align(if (outgoing) Alignment.BottomStart else Alignment.BottomEnd).offset(x = if (outgoing) (-10).dp else 10.dp, y = 8.dp)
+                        .clip(CircleShape).background(if (t.dark) Color(0xFF2C2C2E) else Color.White).padding(horizontal = 4.dp, vertical = 1.dp)
+                        .semantics { contentDescription = "reaction $reaction" },
+                    style = TextStyle(fontSize = IosType.footnote))
+            }
         }
-        BasicText(text,
-            Modifier.graphicsLayer { scaleX = sink; scaleY = sink }
-                .combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }) { }
-                .widthIn(max = if (outgoing) 320.dp else 600.dp)
-                .then(if (outgoing) Modifier.clip(shape).background(t.blue) else Modifier.solidCard(shape))
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            style = TextStyle(color = if (outgoing) Color.White else t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.3f))
         }
         if (!outgoing) Spacer(Modifier.width(60.dp))
     }
 }
+
+/** The capsule's own share sheet needs a context; kept here so the menu lambda stays short. */
+private var shareApp: ((android.content.Intent) -> Unit)? = null
+private fun ctxStart(i: android.content.Intent) { shareApp?.invoke(i) }
 
 /** The name in a reply to "what should I call you": "叫我 tt" / "我是tt" / "Call me tt" / "tt". Null when it reads like a request instead. */
 /**
@@ -675,7 +830,10 @@ private fun Pictures(pics: List<androidx.compose.ui.graphics.ImageBitmap>) {
 
 /** Tapping the name: Edit Name (asks in the message field), Change Look (later). */
 @Composable
-private fun NameMenu(status: Triple<String, Color, String>, onDismiss: () -> Unit, rename: () -> Unit, visible: Boolean) {
+private fun NameMenu(status: Triple<String, Color, String>, onDismiss: () -> Unit, rename: () -> Unit, visible: Boolean, ctxApp: android.content.Context) {
+    // AUDIT-H #4: the cat's look is a preference, so the picker reads it directly.
+    val look = remember { LookPrefs(ctxApp) }
+    val onPick = { }
     val t = tint
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     MenuPopup(
@@ -700,9 +858,25 @@ private fun NameMenu(status: Triple<String, Color, String>, onDismiss: () -> Uni
             Box(Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(0.5.dp).background(t.line))
             BasicText(stringResource(R.string.name_edit), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = rename).padding(horizontal = 18.dp, vertical = 11.dp),
                 style = TextStyle(color = t.label, fontSize = IosType.body))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                BasicText(stringResource(R.string.name_look), Modifier.weight(1f), style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.body))
-                BasicText(stringResource(R.string.soon), Modifier.clip(CircleShape).background(t.fill).padding(horizontal = 7.dp, vertical = 2.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption2))
+            // AUDIT-H #4 (B5): 换形象 really changes the cat. It picks among the states this build already ships,
+            // so the choice is honest — no asset that is not here, and no "coming soon" chip.
+            Box {
+                var picking by remember { mutableStateOf(false) }
+                BasicText(stringResource(R.string.name_look), Modifier.fillMaxWidth().clickable(role = Role.Button) { picking = !picking }.padding(horizontal = 18.dp, vertical = 11.dp),
+                    style = TextStyle(color = t.label, fontSize = IosType.body))
+                if (picking) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp)) {
+                        LOCALE_LOOKS.forEach { s ->
+                            val on = look.look == s
+                            Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { look.look = s; onPick() }.padding(vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                PocketPicture(s, 24.dp)
+                                BasicText(lookName(s), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline))
+                                if (on) GlyphIcon(Glyph.Check, t.blue, size = 16.dp)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -723,3 +897,19 @@ internal fun renameReply(text: String, zh: Boolean): Rename? {
 
 /** Gap between the gesture bar and the field (tt 2026-11-18: a little higher than the first 12 dp). */
 private val FIELD_LIFT = 24.dp
+
+/** How the page saves the open conversation right away (a reaction, a reply), where the host has storage. */
+val LocalSaveChat = androidx.compose.runtime.compositionLocalOf<(() -> Unit)?> { null }
+
+/** The looks 换形象 offers: states this build already ships, so every entry really changes the cat. */
+val LOCALE_LOOKS = listOf(MascotState.Idle, MascotState.Peek, MascotState.Wave, MascotState.Thinking, MascotState.Sleep, MascotState.Working)
+
+private fun lookName(s: MascotState): String = when (s) {
+    MascotState.Idle -> "Idle"
+    MascotState.Peek -> "Peek"
+    MascotState.Wave -> "Wave"
+    MascotState.Thinking -> "Thinking"
+    MascotState.PhonePickup, MascotState.PhoneUse -> "Phone"
+    MascotState.Working -> "Working"
+    MascotState.Sleep -> "Sleep"
+}
