@@ -135,9 +135,9 @@ class ScriptedFrames(
 }
 
 /** A [Playback] whose level and state a test drives frame by frame. */
-class TestPlayback : Playback {
+class TestPlayback(initial: PlaybackState = PlaybackState.Playing) : Playback {
 
-    private val _state = kotlinx.coroutines.flow.MutableStateFlow<PlaybackState>(PlaybackState.Playing)
+    private val _state = kotlinx.coroutines.flow.MutableStateFlow<PlaybackState>(initial)
     override val state: kotlinx.coroutines.flow.StateFlow<PlaybackState> = _state
     private val _level = kotlinx.coroutines.flow.MutableStateFlow(0f)
     override val level: kotlinx.coroutines.flow.StateFlow<Float> = _level
@@ -153,6 +153,11 @@ class TestPlayback : Playback {
 
     fun levelTo(value: Float) {
         _level.value = value
+    }
+
+    /** The sentence started playing (a real engine's update). */
+    fun start() {
+        _state.value = PlaybackState.Playing
     }
 
     fun finish() {
