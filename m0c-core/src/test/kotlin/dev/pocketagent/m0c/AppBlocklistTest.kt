@@ -166,9 +166,13 @@ class AppBlocklistTest {
     fun theObservationItselfDropsABlockedWindowsContents() {
         // The rule is on the observation, not in the Android backend, so it can be held here: a bank in front comes
         // back with no elements and no IME key, and an ordinary app is untouched.
-        val bank = ScenarioWorld("blocklist-bank").current.copy(
-            windows = listOf(dev.pocketagent.contracts.Window("com.icbc", dev.pocketagent.contracts.WindowType.APPLICATION)),
-        )
+        // Every element in the fixture is retagged to the bank, so "all of them" is the right expectation here.
+        val bank = ScenarioWorld("blocklist-bank").current.let { o ->
+            o.copy(
+                windows = listOf(dev.pocketagent.contracts.Window("com.icbc", dev.pocketagent.contracts.WindowType.APPLICATION)),
+                elements = o.elements.map { it.copy(pkg = "com.icbc") },
+            )
+        }
         assertTrue(bank.elements.isNotEmpty(), "the fixture has elements to drop")
         val seen = bank.withoutBlockedApp()
         assertTrue(seen.blockedApp, "marked as blocked")
@@ -181,6 +185,47 @@ class AppBlocklistTest {
         val kept = ordinary.withoutBlockedApp()
         assertFalse(kept.blockedApp)
         assertEquals(ordinary.elements.size, kept.elements.size, "an ordinary app keeps everything")
+    }
+
+    @Test
+    fun aBlockedAppUnderAnotherWindowStillLosesItsElements() {
+        // The case the per-window check missed: a bank is not the last window (a notification shade or a small
+        // overlay is drawn above it) while its elements are still in the observation.
+        val world = ScenarioWorld("blocklist-under")
+        // One ordinary element for the app on top, one bank element underneath it.
+        val above = world.current.elements.first()
+        val bankElement = above.copy(ref = "com.chase.sig.android:id/transfer", pkg = "com.chase.sig.android", windowId = 99)
+        val mixed = world.current.copy(
+            windows = listOf(
+                dev.pocketagent.contracts.Window("com.chase.sig.android", dev.pocketagent.contracts.WindowType.APPLICATION),
+                dev.pocketagent.contracts.Window("com.android.systemui", dev.pocketagent.contracts.WindowType.SYSTEM),
+            ),
+            elements = listOf(above, bankElement),
+        )
+        assertTrue(mixed.elements.any { it.pkg == "com.chase.sig.android" }, "the fixture has a bank element")
+
+        val seen = mixed.withoutBlockedApp()
+
+        assertTrue(seen.blockedApp, "a blocked app on screen is reported")
+        assertFalse(seen.elements.any { it.pkg == "com.chase.sig.android" }, "the bank's element is gone")
+        assertTrue(seen.elements.isNotEmpty(), "the ordinary app's element stays")
+    }
+
+    @Test
+    fun theImeKeyIsDroppedWhenItBelongsToABlockedApp() {
+        val world = ScenarioWorld("blocklist-ime")
+        val key = world.current.elements.first().copy(pkg = "com.unionpay", ref = "com.unionpay:id/send")
+        val withKey = world.current.copy(imeKey = key, windows = listOf(dev.pocketagent.contracts.Window("com.unionpay", dev.pocketagent.contracts.WindowType.APPLICATION)))
+        assertNull(withKey.withoutBlockedApp().imeKey, "a wallet's IME key is not readable")
+    }
+
+    @Test
+    fun chaseIsBlockedByItsRealPackageId() {
+        // `com.chase` alone would match nothing: the app installs as com.chase.sig.android.
+        assertTrue(AppBlocklist.blocked("com.chase.sig.android"), "the real Chase id")
+        // The prefix is `com.chase.`, so a bare `com.chase` is deliberately not a match: nothing installs as that,
+        // and matching it would also catch an unrelated `com.chase` app.
+        assertFalse(AppBlocklist.blocked("com.chase"), "a bare com.chase is not the app")
     }
 
     @Test

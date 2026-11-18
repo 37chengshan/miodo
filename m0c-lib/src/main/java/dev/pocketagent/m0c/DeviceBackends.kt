@@ -150,8 +150,7 @@ class DeviceObservationBackend(
             ),
         )
         // App-blocklist: a bank, wallet or password manager is never read. The rule itself lives on the
-        // observation (so it is testable without a device); this backend only supplies what it read.
-        val blocked = dev.pocketagent.engine.AppBlocklist.blocked(active?.pkg)
+        // observation (see withoutBlockedApp, which filters per element), so this backend only supplies what it read.
         return Observation(
             taskId = taskId,
             epoch = epoch,

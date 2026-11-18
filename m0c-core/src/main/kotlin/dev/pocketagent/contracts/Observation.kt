@@ -141,10 +141,25 @@ data class Observation(
 )
 
 /**
- * APP-BLOCKLIST: the observation as the engine is allowed to see it. When the window in front belongs to a blocked
- * app, its elements and the IME key are dropped here — not at each call site — so no path can look at them, and the
- * rule is testable without a device.
+ * APP-BLOCKLIST: the observation as the engine is allowed to see it.
+ *
+ * The filter is **per element**, not per foreground window. An observation can carry elements from more than one
+ * window — split screen, an open notification shade, or a small overlay on top — and in all three the last window
+ * is not necessarily the app the elements came from. Dropping by "who is in front" would therefore let a blocked
+ * app's rows through whenever something else was drawn above it.
+ *
+ * The IME key is dropped when it belongs to a blocked package, and [blockedApp] is set as soon as anything was
+ * removed, so the engine still knows a blocked app is on screen even if every one of its elements was filtered.
  */
-fun Observation.withoutBlockedApp(): Observation =
-    if (!dev.pocketagent.engine.AppBlocklist.blocked(windows.lastOrNull()?.pkg)) this
-    else copy(elements = emptyList(), imeKey = null, blockedApp = true)
+fun Observation.withoutBlockedApp(): Observation {
+    val kept = elements.filterNot { dev.pocketagent.engine.AppBlocklist.blocked(it.pkg) }
+    val droppedElements = kept.size != elements.size
+    val droppedKey = imeKey != null && dev.pocketagent.engine.AppBlocklist.blocked(imeKey.pkg)
+    val blockedOnScreen = windows.any { dev.pocketagent.engine.AppBlocklist.blocked(it.pkg) }
+    if (!droppedElements && !droppedKey && !blockedOnScreen) return this
+    return copy(
+        elements = kept,
+        imeKey = if (droppedKey) null else imeKey,
+        blockedApp = droppedElements || droppedKey || blockedOnScreen,
+    )
+}

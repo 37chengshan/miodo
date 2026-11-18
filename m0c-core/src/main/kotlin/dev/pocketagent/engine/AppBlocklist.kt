@@ -50,7 +50,9 @@ object AppBlocklist {
         BlockedApp("com.cgbchina.xpt", BlockedCategory.Bank, "广发银行"),
 
         // ---- Banks: abroad ----
-        BlockedApp("com.chase", BlockedCategory.Bank, "Chase"),
+        // Chase's Android id is the `.sig.android` variant (checked on Google Play and NowSecure's package index);
+        // a bare `com.chase` is not what the app installs as, so a prefix covers the family either way.
+        BlockedApp("com.chase.*", BlockedCategory.Bank, "Chase"),
         BlockedApp("com.infonow.bofa", BlockedCategory.Bank, "Bank of America"),
         BlockedApp("com.wf.wellsfargomobile", BlockedCategory.Bank, "Wells Fargo"),
         // HSBC ships one app per region; the family prefix covers them without listing each.
