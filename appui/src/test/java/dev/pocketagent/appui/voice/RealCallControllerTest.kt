@@ -96,6 +96,7 @@ class RealCallControllerTest {
         }
         override fun dismissHandoff() = Unit
         override fun reset() = Unit
+        override fun quoteLast(quote: dev.pocketagent.agent.Quote) {}
         override fun restore(rows: List<Row>): Boolean {
             _state.value = _state.value.copy(rows = rows)
             return true

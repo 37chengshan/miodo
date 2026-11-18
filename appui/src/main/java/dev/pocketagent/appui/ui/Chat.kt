@@ -165,17 +165,25 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     LaunchedEffect(Unit) { shortcutCfg = shortcutPrefs.snapshot() }
     val voiceScope = rememberCoroutineScope()
     var voiceBarOpen by remember { mutableStateOf(false) }
-    var voiceCallOpen by remember { mutableStateOf(false) }
-    var callController by remember { mutableStateOf<CallController?>(null) }
-    // The call's microphone lease, taken synchronously in the tap (FIX1 #1) and released only by its owner.
-    var callLease by remember { mutableStateOf<dev.pocketagent.appui.voice.MicOwner.Lease?>(null) }
-    // Ends the call from every exit (End, Back, lifecycle, dispose): idempotent.
-    fun endCall() {
-        callController?.end()
-        callController = null
-        voiceCallOpen = false
-        callLease?.let { dev.pocketagent.appui.voice.MicOwner.shared.release(it) }
-        callLease = null
+    // VOICE-WIRE: the call is a CallSession held outside the page (it runs in a foreground service and must survive
+    // a rotation or the home screen). It owns the order — lease, permission, service, controller — and every exit
+    // lands on its one idempotent end(); the page only draws it.
+    val call = remember(session) { dev.pocketagent.appui.voice.CallHolder.get(ctx.applicationContext, session) }
+    val callController by call.controller.collectAsState()
+    fun endCall() { call.end() }
+    val callMicAsk = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted -> if (granted) call.start() else session.say(ctx.getString(R.string.voice_call_no_mic)) }
+    val callRefusal by dev.pocketagent.appui.voice.CallHolder.refusal.collectAsState()
+    LaunchedEffect(callRefusal) {
+        val r = callRefusal ?: return@LaunchedEffect
+        dev.pocketagent.appui.voice.CallHolder.consumeRefusal()
+        when (r) {
+            // The entry is disabled while the bar holds the microphone, and a second tap is harmless: nothing to say.
+            dev.pocketagent.appui.voice.CallSession.Refusal.MicrophoneBusy, dev.pocketagent.appui.voice.CallSession.Refusal.AlreadyRunning -> Unit
+            dev.pocketagent.appui.voice.CallSession.Refusal.NoPermission -> session.say(ctx.getString(R.string.voice_call_no_mic))
+            else -> session.say(ctx.getString(R.string.voice_call_failed))
+        }
     }
     // One send path for the button and for the bar's "stop and send", so the two can never drift apart.
     fun sendNow() {
@@ -268,24 +276,17 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
-                voiceBar.abandon()
-                callController?.end()
-                callController = null
-                callLease?.let { dev.pocketagent.appui.voice.MicOwner.shared.release(it) }
-                callLease = null
-                voiceCallOpen = false
-            }
+            // The bar dictates into a field that is no longer on screen, so it stops. The call does not: it is a
+            // foreground service with its own notification, which is the way back and the way to end it.
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) voiceBar.abandon()
         }
         lifecycle.addObserver(obs)
         onDispose {
             lifecycle.removeObserver(obs)
             // Dispose runs on rotation as well as on leaving; both must leave the microphone free.
             voiceBar.abandon()
-            callController?.end()
-            callController = null
-            callLease?.let { dev.pocketagent.appui.voice.MicOwner.shared.release(it) }
-            callLease = null
+            // A rotation keeps the call (the next page binds to the same one); leaving the app for good ends it.
+            if (ctx.findActivity()?.isFinishing == true) call.end()
         }
     }
     val reduce = rememberReducedMotion()
@@ -461,14 +462,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 onVoiceCall = {
                     // FIX1 #1: the decision is synchronous and here, not in a later effect. A queued tap that runs
                     // after the bar took the microphone is refused rather than starting a silent call.
-                    if (callController == null) {
-                        val lease = dev.pocketagent.appui.voice.MicOwner.shared.acquire(dev.pocketagent.appui.voice.MicOwner.Feature.Call)
-                        if (lease != null) {
-                            callLease = lease
-                            voiceCallOpen = true
-                            callController = FakeCallController(voiceScope, Waiting.Approve("微信", "妈妈", "我今晚晚点回家，不用等我吃饭～")).also { it.start() }
-                        }
-                    }
+                    // Android's permission is asked first; CallSession takes the lease synchronously in start().
+                    if (!dev.pocketagent.appui.voice.CallSession.hasPermission(ctx)) callMicAsk.launch(android.Manifest.permission.RECORD_AUDIO)
+                    else call.start()
                 },
                 // Disabled, saying why, only while the bar really holds the microphone.
                 voiceCallBusy = if (dev.pocketagent.appui.voice.MicOwner.shared.current == dev.pocketagent.appui.voice.MicOwner.Feature.Bar) stringResource(R.string.voice_call_busy) else null,
@@ -488,15 +484,16 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 cloudNotice.answered = true; cloudAsking = false; beginTake()
             },
         )
-        val call = callController
-        if (voiceCallOpen && call != null) {
-            val callState by call.state.collectAsState()
-            val muted by (call as? FakeCallController)?.muted?.collectAsState() ?: remember { mutableStateOf(false) }
+        val live = callController
+        if (live != null) {
+            val callState by live.state.collectAsState()
+            val mutedFlow = (live as? FakeCallController)?.muted ?: (live as? dev.pocketagent.appui.voice.RealCallController)?.muted
+            val muted by mutedFlow?.collectAsState() ?: remember { mutableStateOf(false) }
             BackHandler { endCall() }
             VoiceCallPanel(
-                state = callState, level = { call.level() }, muted = muted,
-                onMute = { call.mute() }, onEnd = { endCall() },
-                onAllow = { call.allow() }, onDeny = { call.deny() }, onRetry = { call.retry() },
+                state = callState, level = { live.level() }, muted = muted,
+                onMute = { live.mute() }, onEnd = { endCall() },
+                onAllow = { live.allow() }, onDeny = { live.deny() }, onRetry = { live.retry() },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -507,8 +504,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             val c = callController ?: return@LaunchedEffect
             c.state.collect { if (it is CallUi.Finished && it.line.isBlank()) endCall() }
         }
-        LaunchedEffect(voiceCallOpen) {
-            if (voiceCallOpen) {
+        LaunchedEffect(live != null) {
+            if (live != null) {
                 // The call needs no field: clear focus and hide the keyboard *explicitly* (freeFocus alone leaves the
                 // IME up at 2x font, where it covered the panel's own controls).
                 runCatching { focusManager.clearFocus() }
@@ -972,4 +969,11 @@ private fun lookName(s: MascotState): String = when (s) {
     MascotState.PhonePickup, MascotState.PhoneUse -> "Phone"
     MascotState.Working -> "Working"
     MascotState.Sleep -> "Sleep"
+}
+
+/** The activity behind a Compose context, through any wrappers (a themed context is not the activity itself). */
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

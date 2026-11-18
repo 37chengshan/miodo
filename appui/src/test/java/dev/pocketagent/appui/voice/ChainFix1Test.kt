@@ -79,6 +79,7 @@ class ChainFix1Test {
         override fun dismissHandoff() = Unit
         override fun reset() = Unit
         override fun restore(rows: List<Row>) = true
+        override fun quoteLast(quote: dev.pocketagent.agent.Quote) {}
         override fun close() = Unit
 
         fun emit(next: AgentUiState) {
