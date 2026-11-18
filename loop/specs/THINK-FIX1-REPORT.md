@@ -145,7 +145,7 @@
 | 2 | 删掉循环内 `finishReason != null` 的拒绝 | **红**：`aSecondIndexZeroChoiceInTheFinishEventIsRefused` |
 | 3 | `ThoughtRows.withText` 允许改写已结束行 | **红**：`ThoughtTest.anEndedRowIsNeverRewritten` |
 | 4 | `ThoughtBuffer.append` 忽略 `closed` | **红**：`ThoughtTest.nothingIsKeptAfterClose` |
-| 4b | `Chats` 的 id 改回 `System.currentTimeMillis()` | **红**：`ChatsTest.twoChatsStartedInTheSameMillisecondGetDifferentIds` |
+| 4b | `Chats` 的 id 改回 `System.currentTimeMillis()` | **红**：`ChatsTest.twoChatsStartedInTheSameMillisecondGetDifferentIds`（已连续 6 次复跑稳定） |
 | 5 | 去掉会话侧的合并 flush | **红**：`EngineThoughtTest.aThrottledPieceAppearsWithoutMoreReasoning` |
 | 6 | `supportsStreaming` 恒真（Anthropic/Gemini 也流式） | **红**：`LlmPlannerProviderTest` 3 条 |
 | 7 | 去掉 `PlanContext` 回调里的 `token != sendToken` | **绿（未红）** —— 见下 |

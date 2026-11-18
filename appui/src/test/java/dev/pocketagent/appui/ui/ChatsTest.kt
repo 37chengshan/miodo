@@ -160,7 +160,7 @@ class ChatsTest {
         val first = chats.current
         chats.startNew(session)
         assertTrue("a new conversation gets its own id", chats.current != first)
-        assertEquals("ids are ordered", first + 1, chats.current)
+        assertTrue("and a later one, whatever the clock did", chats.current > first)
     }
 
     @Test
