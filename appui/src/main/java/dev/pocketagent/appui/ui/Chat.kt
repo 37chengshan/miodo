@@ -171,7 +171,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = home, working = working, dark = t.dark) }
             // composerH is the field alone; under it sit the gesture bar and 12 dp (C2), so the last row clears both.
-            CompositionLocalProvider(LocalCardBackdrop provides ground) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + 12.dp + 16.dp) }
+            CompositionLocalProvider(LocalCardBackdrop provides ground) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + 16.dp) }
         }
 
         // Home page: greeting under the picture, pills over the message field.
@@ -195,7 +195,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 // pills: padding the whole page would move the greeting (and the picture's start) as the keyboard opens.
                 // Same space under it as the field has (gesture bar + 12 dp, or the keyboard), then 12 dp: about 20 dp of air
                 // above the capsule (tt 11-18: the pills sat on it).
-                if (pillsShown) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.add(WindowInsets(bottom = 12.dp)).union(WindowInsets.ime)).padding(bottom = 12.dp).graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }) {
+                if (pillsShown) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.add(WindowInsets(bottom = FIELD_LIFT)).union(WindowInsets.ime)).padding(bottom = 12.dp).graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }) {
                     ShortcutRows(remember(lang, shortcutsVersion) { store.rank(shortcuts(lang), knownApps) }, backdrop, running = home && !reduce && editing == null, pick = { draft = mergeDraft(draft, it) },
                         act = { s, edit -> if (edit) editing = s else { store.forget(s.key); shortcutsVersion++ } })
                 }
@@ -242,7 +242,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         }
 
         // AUDIT C2: 12 dp on top of the gesture bar (tt 11-18: sat too low next to it); a phone that hides the bar still gets 12 + 8.
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.add(WindowInsets(bottom = 12.dp))).imePadding().onGloballyPositioned { composerH = it.size.height }) {
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.add(WindowInsets(bottom = FIELD_LIFT))).imePadding().onGloballyPositioned { composerH = it.size.height }) {
             // The card keeps what it showed while it leaves (ui.waiting is already null by then).
             var shownWaiting by remember { mutableStateOf<Waiting?>(null) }
             if (ui.waiting != null) shownWaiting = ui.waiting
@@ -557,3 +557,6 @@ internal fun renameReply(text: String, zh: Boolean): Rename? {
     if (user != null) return clean(user.groupValues[2]).let { if (it.isEmpty()) Rename.Empty else Rename.User(it) }
     return null
 }
+
+/** Gap between the gesture bar and the field (tt 2026-11-18: a little higher than the first 12 dp). */
+private val FIELD_LIFT = 24.dp
