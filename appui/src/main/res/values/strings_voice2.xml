@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- VOICE-UI2 录音条（语音输入，Muse 式） -->
+    <string name="voice_bar">录音条</string>
+    <string name="voice_bar_delete">删除这段录音</string>
+    <string name="voice_bar_stop">停止并识别</string>
+    <string name="voice_bar_send">停止并发送</string>
+    <string name="voice_bar_recognising">识别中</string>
+    <string name="voice_bar_limit">已经到 120 秒上限了</string>
+    <string name="voice_bar_no_mic">没有麦克风权限</string>
+    <string name="voice_bar_go_settings">去设置</string>
+    <string name="voice_bar_failed">没听清（%1$s）</string>
+    <string name="voice_bar_empty">没听到声音</string>
+    <string name="voice_bar_elapsed">已录 %1$s</string>
+    <!-- 语音对话入口 -->
+    <string name="cd_voice_call">语音对话</string>
+    <string name="voice_call_busy">录音条正拿着麦克风</string>
+    <string name="voice_bar_busy">语音对话正拿着麦克风</string>
+    <string name="voice_bar_no_engine">还没有配置语音识别</string>
+    <string name="voice_bar_bad_key">语音识别的 key 被拒绝了</string>
+    <string name="voice_bar_network">网络不通</string>
+    <string name="voice_bar_timeout">识别超时</string>
+    <string name="voice_bar_too_long">录音太长了</string>
+    <string name="voice_bar_failed_generic">识别失败</string>
+    <string name="settings_call">语音对话</string>
+    <string name="call_settings_voice">音色</string>
+    <string name="call_settings_voice_footer">猫用哪一副嗓子说话。DeepSeek 的默认音色是 stella。</string>
+    <string name="call_voice_stella">stella</string>
+    <string name="call_voice_stella_why">默认，普通话最自然</string>
+    <string name="call_voice_tide">tide</string>
+    <string name="call_settings_preview">试听</string>
+    <string name="call_settings_play">播放</string>
+    <string name="call_settings_previewing">正在播放…</string>
+    <string name="call_settings_preview_footer">用当前音色读一句话。接入真实 TTS 之前这里只演示播放状态。</string>
+    <string name="call_settings_fallback">回退</string>
+    <string name="call_settings_system_voice">用系统朗读</string>
+    <string name="call_settings_system_voice_why">网络不通或 TTS 出错时，改用手机自带的朗读</string>
+    <string name="call_settings_fallback_footer">关掉之后，语音对话在播报失败时会停下来并说明原因，不会改用系统声音。</string>
+    <string name="call_settings_voice_name">%1$s</string>
+    <string name="voice_bar_mic_lost">麦克风被别的应用拿走了，录音已停止</string>
+    <string name="voice_bar_close">关闭</string>
+</resources>

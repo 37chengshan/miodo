@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -120,6 +121,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // How many times the first-launch name question was repeated after a non-name reply (AUDIT C8).
     var nameAsks by remember { mutableIntStateOf(0) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val renamePrefix = stringResource(R.string.rename_prefix)
     LaunchedEffect(renameAsk) { if (renameAsk > 0) { draft = renamePrefix; kotlinx.coroutines.delay(60); runCatching { focus.requestFocus() } } }
     val feel = rememberFeel()
@@ -138,12 +140,124 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     LaunchedEffect(pokes) { if (pokes > 0) { kotlinx.coroutines.delay(2200); pokeFace = null } }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val store = remember { ShortcutStore(ctx.applicationContext) }
+    val shortcutPrefs = remember { ShortcutPrefs(ctx.applicationContext) }
+    // AUDIT-G: the settings page writes these; the version below is bumped there too, so the pills follow.
+    var shortcutCfg by remember { mutableStateOf(shortcutPrefs.snapshot()) }
     var shortcutsVersion by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Shortcut?>(null) }
     // First launch: the assistant's first line asks what to call the owner; the reply is saved as the name.
     val askLine = stringResource(R.string.onboard_ask, agentName())
     val okLine = stringResource(R.string.onboard_ok)
     LaunchedEffect(names.asked) { if (!names.asked && !session.state.value.started) session.say(askLine) }
+    // VOICE-UI2 #1/#2: voice input (dictates into the draft) and the spoken conversation are two features with
+    // two entries. Each is created here, and MicOwner is the single owner of the microphone between them.
+    LaunchedEffect(Unit) { shortcutCfg = shortcutPrefs.snapshot() }
+    val voiceScope = rememberCoroutineScope()
+    var voiceBarOpen by remember { mutableStateOf(false) }
+    var voiceCallOpen by remember { mutableStateOf(false) }
+    var callController by remember { mutableStateOf<CallController?>(null) }
+    // The call's microphone lease, taken synchronously in the tap (FIX1 #1) and released only by its owner.
+    var callLease by remember { mutableStateOf<dev.pocketagent.appui.voice.MicOwner.Lease?>(null) }
+    // Ends the call from every exit (End, Back, lifecycle, dispose): idempotent.
+    fun endCall() {
+        callController?.end()
+        callController = null
+        voiceCallOpen = false
+        callLease?.let { dev.pocketagent.appui.voice.MicOwner.shared.release(it) }
+        callLease = null
+    }
+    // One send path for the button and for the bar's "stop and send", so the two can never drift apart.
+    fun sendNow() {
+        feel.sent()
+        // AUDIT-G #5: the planner drives one app (M0 Inbox). A message for any other app is answered by the cat
+        // itself — no engine call, no model call — instead of being walked into the engine's own refusal. Checked
+        // before the first-launch branches too: those end in the same session.send().
+        if (attachments.isEmpty()) unsupportedApp(draft, knownApps)?.let { app ->
+            val said = draft.trim(); draft = ""
+            session.answer(said, ctx.getString(R.string.app_only_test_why, app.app))
+            return
+        }
+        if (!names.asked && draft.isNotBlank()) {
+            val said = draft.trim()
+            val name = callName(said)
+            if (name != null) { draft = ""; names.save(names.agent, name); session.answer(said, okLine.format(name)) }
+            else {
+                // Not a name: it is the task the owner actually meant ("Call Mom"). Send it as one and ask again
+                // once, instead of swallowing it as a name (AUDIT C8).
+                store.record(draft); shortcutsVersion++; session.send(said); draft = ""; attachments.clear()
+                if (nameAsks++ == 0) session.say(askLine) else names.skip()
+            }
+        } else if (attachments.isEmpty() && renameReply(draft, zh) != null) {
+            val said = draft.trim(); draft = ""
+            when (val r = renameReply(said, zh)!!) {
+                is Rename.Agent -> { names.save(r.name, names.user); session.answer(said, renamedLine.format(r.name)) }
+                is Rename.User -> { names.save(names.agent, r.name); session.answer(said, userRenamedLine.format(r.name)) }
+                Rename.Empty -> session.answer(said, renameEmpty)
+            }
+        } else if (attachments.isEmpty() && easterEgg(draft, zh) != null) {
+            val said = draft.trim(); draft = ""
+            session.answer(said, easterEgg(said, zh)!!); pokeFace = MascotState.Wave; pokes++
+        } else if (draft.isNotBlank() || attachments.isNotEmpty()) {
+            store.record(draft); shortcutsVersion++
+            val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }
+            session.send(draft.trim())
+            session.state.value.rows.lastOrNull()?.let { r -> if (r is Row.User && thumbs.isNotEmpty()) pics[r.id] = thumbs }
+            draft = ""; attachments.clear()
+        }
+    }
+    // VOICE-UI2-FIX1 #8: dictation is bound to the conversation it began in. A new chat or a restored one changes
+    // this, and a take that finishes afterwards is dropped instead of being sent into a different conversation.
+    var conversation by remember { mutableStateOf<Any>(session) }
+    LaunchedEffect(ui.started, ui.rows.size) { if (ui.rows.isEmpty()) conversation = session }
+    val voiceBar = remember {
+        VoiceBar(
+            context = ctx.applicationContext,
+            scope = voiceScope,
+            recorderFactory = { dev.pocketagent.voice.AudioRecordRecorder() },
+            engine = { pcm -> dev.pocketagent.voice.VoiceInput(ctx.applicationContext).transcribe(pcm).text },
+            // FIX1 #6: the bar hands over the final text once; merge here and assign — merging again would give
+            // "hello hello world".
+            onWords = { words, sendNow ->
+                draft = mergeDraft(draft, words)
+                // FIX1 #7: Stop-and-Send arrives while the session may have become busy. Sending would be refused
+                // and the transcript lost, so keep the merged draft (and the attachments) for a second press.
+                if (sendNow && !session.state.value.busy) sendNow()
+            },
+            currentDraft = { draft },
+            canSend = { !session.state.value.busy },
+            conversation = { conversation },
+        )
+    }
+    // The runtime microphone prompt (FIX1 #3). A grant starts the take the tap asked for; a refusal is reported by
+    // the bar itself when it is pressed again, with the Settings route only when Android will not prompt again.
+    val micAsk = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted -> if (granted) voiceBar.startGranted() else voiceBar.denyReported() }
+    // FIX1 #2/#5: leaving, rotating or going to the background ends capture and the call, and releases the lease
+    // directly and idempotently — never through a collector that is cancelled with the page.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                voiceBar.abandon()
+                callController?.end()
+                callController = null
+                callLease?.let { dev.pocketagent.appui.voice.MicOwner.shared.release(it) }
+                callLease = null
+                voiceCallOpen = false
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose {
+            lifecycle.removeObserver(obs)
+            // Dispose runs on rotation as well as on leaving; both must leave the microphone free.
+            voiceBar.abandon()
+            callController?.end()
+            callController = null
+            callLease?.let { dev.pocketagent.appui.voice.MicOwner.shared.release(it) }
+            callLease = null
+        }
+    }
     val reduce = rememberReducedMotion()
     // Kept as State, not unwrapped here: every use below reads them inside a draw or placement lambda, so the
     // flight and the pill fade never recompose this page. Only the two crossings that change what is composed
@@ -196,7 +310,16 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 // Same space under it as the field has (gesture bar + 12 dp, or the keyboard), then 12 dp: about 20 dp of air
                 // above the capsule (tt 11-18: the pills sat on it).
                 if (pillsShown) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.add(WindowInsets(bottom = FIELD_LIFT)).union(WindowInsets.ime)).padding(bottom = 12.dp).graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }) {
-                    ShortcutRows(remember(lang, shortcutsVersion) { store.rank(shortcuts(lang), knownApps) }, backdrop, running = home && !reduce && editing == null, pick = { draft = mergeDraft(draft, it) },
+                    val examples = remember(lang) { shortcuts(lang) }
+                    // AUDIT-G: the owner's rows, per-row count, order, hidden set and the recommend switch.
+                    // `pills` (not `examples`) because the owner's own shortcuts and their edits live in the store;
+                    // `rank` is that same list reordered by use, which is the recommendation.
+                    val shown = remember(lang, shortcutsVersion, shortcutCfg) {
+                        val all = store.pills(examples, knownApps)
+                        arrangeShortcuts(all, effectiveOrder(shortcutCfg.order, all), shortcutCfg.hidden, shortcutCfg.autoSuggest, store.rank(examples, knownApps))
+                    }
+                    ShortcutRows(shown, backdrop, running = home && !reduce && editing == null, pick = { draft = mergeDraft(draft, it) },
+                        rows = shortcutCfg.rows, perRow = shortcutCfg.perRow,
                         act = { s, edit -> if (edit) editing = s else { store.forget(s.key); shortcutsVersion++ } })
                 }
             }
@@ -265,32 +388,72 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             }
             Composer(draft, { draft = it }, busy = ui.busy, backdrop = backdrop,
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
-                focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { feel.sent(); if (!names.asked && draft.isNotBlank()) {
-                    val said = draft.trim()
-                    val name = callName(said)
-                    if (name != null) { draft = ""; names.save(names.agent, name); session.answer(said, okLine.format(name)) } else {
-                        // Not a name: it is the task the owner actually meant ("Call Mom"). Send it as
-                        // one and ask again once, instead of swallowing it as a name (AUDIT C8).
-                        store.record(draft); shortcutsVersion++; session.send(said); draft = ""; attachments.clear()
-                        if (nameAsks++ == 0) session.say(askLine) else names.skip()
+                focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { sendNow() },
+                stop = session::stop,
+                // The field's own microphone turns the field into the bar in place (VOICE-UI2 #1).
+                talk = {
+                    if (!voiceBarOpen) {
+                        voiceBarOpen = true
+                        // FIX1 #3: ask Android first; only a real refusal (or a revoked grant) reaches the bar's
+                        // own failure, and only that one points at the system settings.
+                        if (voiceBar.startNeedsPermission()) micAsk.launch(android.Manifest.permission.RECORD_AUDIO)
                     }
-                } else if (attachments.isEmpty() && renameReply(draft, zh) != null) {
-                    val said = draft.trim(); draft = ""
-                    when (val r = renameReply(said, zh)!!) {
-                        is Rename.Agent -> { names.save(r.name, names.user); session.answer(said, renamedLine.format(r.name)) }
-                        is Rename.User -> { names.save(names.agent, r.name); session.answer(said, userRenamedLine.format(r.name)) }
-                        Rename.Empty -> session.answer(said, renameEmpty)
+                },
+                voiceBar = voiceBar,
+                // Its own entry, never the same control: this one opens a full spoken call (VOICE-UI2 #2).
+                onVoiceCall = {
+                    // FIX1 #1: the decision is synchronous and here, not in a later effect. A queued tap that runs
+                    // after the bar took the microphone is refused rather than starting a silent call.
+                    if (callController == null) {
+                        val lease = dev.pocketagent.appui.voice.MicOwner.shared.acquire(dev.pocketagent.appui.voice.MicOwner.Feature.Call)
+                        if (lease != null) {
+                            callLease = lease
+                            voiceCallOpen = true
+                            callController = FakeCallController(voiceScope, Waiting.Approve("微信", "妈妈", "我今晚晚点回家，不用等我吃饭～")).also { it.start() }
+                        }
                     }
-                } else if (attachments.isEmpty() && easterEgg(draft, zh) != null) {
-                    val said = draft.trim(); draft = ""
-                    session.answer(said, easterEgg(said, zh)!!); pokeFace = MascotState.Wave; pokes++
-                } else if (draft.isNotBlank() || attachments.isNotEmpty()) { store.record(draft); shortcutsVersion++; val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }; session.send(draft.trim())
-                    session.state.value.rows.lastOrNull()?.let { r -> if (r is Row.User && thumbs.isNotEmpty()) pics[r.id] = thumbs }; draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
+                },
+                // Disabled, saying why, only while the bar really holds the microphone.
+                voiceCallBusy = if (dev.pocketagent.appui.voice.MicOwner.shared.current == dev.pocketagent.appui.voice.MicOwner.Feature.Bar) stringResource(R.string.voice_call_busy) else null,
+                )
             if (onGalleryNext != null) {
                 BasicText(stringResource(R.string.gallery_next), Modifier.align(Alignment.CenterHorizontally).clickable { onGalleryNext() }.padding(8.dp),
                     style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
             }
         }
+        // VOICE-UI2 #2: the spoken conversation is a full-page panel over the chat. Opening it releases the
+        // keyboard (the field is not needed there) and the chat keeps its draft and scroll position underneath;
+        // the system back gesture ends the call, exactly like the red button.
+        val call = callController
+        if (voiceCallOpen && call != null) {
+            val callState by call.state.collectAsState()
+            val muted by (call as? FakeCallController)?.muted?.collectAsState() ?: remember { mutableStateOf(false) }
+            BackHandler { endCall() }
+            VoiceCallPanel(
+                state = callState, level = { call.level() }, muted = muted,
+                onMute = { call.mute() }, onEnd = { endCall() },
+                onAllow = { call.allow() }, onDeny = { call.deny() }, onRetry = { call.retry() },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+        // A completed turn stays on screen (its result and its live-region announcement need to be readable);
+        // only Back or the red button dismisses it. A *failed* turn has nothing left to read.
+        LaunchedEffect(callController) {
+            val c = callController ?: return@LaunchedEffect
+            c.state.collect { if (it is CallUi.Finished && it.line.isBlank()) endCall() }
+        }
+        LaunchedEffect(voiceCallOpen) {
+            if (voiceCallOpen) {
+                // The call needs no field: clear focus and hide the keyboard *explicitly* (freeFocus alone leaves the
+                // IME up at 2x font, where it covered the panel's own controls).
+                runCatching { focusManager.clearFocus() }
+                keyboard?.hide()
+            }
+        }
+        // The bar releases the microphone when its phase closes (sent, deleted, or failed), so the call entry
+        // becomes usable again without the page being recreated.
+        LaunchedEffect(voiceBar.phase) { if (voiceBar.phase == null) voiceBarOpen = false }
         editing?.let { s -> ShortcutEditor(s, (shortcuts(lang) + knownApps).distinctBy { it.pkg }, lang.startsWith("zh"), backdrop, onSave = { sentence, pkg -> store.edit(s.key, sentence, pkg); shortcutsVersion++ }, onClose = { editing = null }) }
     }
 }

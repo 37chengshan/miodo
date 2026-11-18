@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -161,5 +162,24 @@ fun StatusMark(ok: Boolean) {
     Box(Modifier.size(22.dp).clip(CircleShape).background(if (ok) t.green else t.amberSoft), contentAlignment = Alignment.Center) {
         if (ok) GlyphIcon(Glyph.Check, Color.White, size = 14.dp, weight = 2.2.dp)
         else Box(Modifier.size(8.dp).clip(CircleShape).background(t.amber))
+    }
+}
+
+/**
+ * The small on/off mark the settings rows use (a filled pill, no platform Switch so it matches the cards).
+ * AUDIT-G: it can be its own button too ([onClickLabel] names what tapping does, for TalkBack).
+ */
+@Composable
+fun SwitchDot(on: Boolean, onClickLabel: String? = null, onClick: (() -> Unit)? = null) {
+    val t = tint
+    Box(
+        Modifier.size(width = 44.dp, height = 26.dp).clip(RoundedCornerShape(13.dp))
+            .background(if (on) t.green else t.tertiaryFill)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button) { onClick() }
+                .semantics { if (onClickLabel != null) { contentDescription = onClickLabel; stateDescription = if (on) "on" else "off" } } else Modifier)
+            .padding(horizontal = 3.dp),
+        contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
+    ) {
+        Box(Modifier.size(20.dp).clip(CircleShape).background(if (on) t.card else t.card.copy(alpha = .9f)))
     }
 }

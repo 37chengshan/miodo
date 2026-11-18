@@ -88,6 +88,11 @@ fun VoiceCallPanel(
     val speaking = state is CallUi.Speaking
     // The approval card is glass: it needs the page behind it as its backdrop, as in the chat.
     val ground = rememberLayerBackdrop()
+    // A real modal window, not a full-size sibling: Android's dialog window keeps the chat behind it out of
+    // TalkBack, out of focus and out of the drawer's horizontal drag, and gives Back a home.
+    androidx.compose.ui.window.Dialog(onDismissRequest = onEnd, properties = androidx.compose.ui.window.DialogProperties(
+        usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false,
+    )) {
     Box(modifier.fillMaxSize().background(t.page)) {
         Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = false, working = state is CallUi.Thinking, dark = t.dark) }
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -125,9 +130,15 @@ fun VoiceCallPanel(
                 is CallUi.Confirm -> stringResource(if (state.windowOpen) R.string.call_say_confirm else R.string.call_reading) to true
                 CallUi.Thinking, CallUi.Verifying -> "" to true
             }
-            AnimatedContent(line, transitionSpec = { (fadeIn(tween(220, 60)) + slideInVertically(tween(260)) { it / 6 }) togetherWith fadeOut(tween(120)) },
-                label = "call-line", modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp)) { (text, ink) ->
-                BasicText(text, Modifier.fillMaxWidth(), maxLines = 4, overflow = TextOverflow.Ellipsis,
+            // Keyed on the *presentation* state, not on the text: a partial transcript updates in place, only a
+            // change between listening / speaking / confirmation animates (and only that can leave stale nodes).
+            val stage = state::class.simpleName ?: ""
+            AnimatedContent(stage to line, transitionSpec = { (fadeIn(tween(220, 60)) + slideInVertically(tween(260)) { it / 6 }) togetherWith fadeOut(tween(120)) },
+                label = "call-line", modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp)) { (_, pair) ->
+                val (text, ink) = pair
+                // No maxLines: the reply lives inside the scroll region above, so it may take its full height at
+                // 2x font. Ellipsizing it here meant the rest was unreachable — scrolling cannot recover clipped text.
+                BasicText(text, Modifier.fillMaxWidth(),
                     style = TextStyle(color = if (ink) t.label else t.secondaryLabel, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center))
             }
             Spacer(Modifier.weight(1f))
@@ -149,6 +160,7 @@ fun VoiceCallPanel(
             }
         }
     }
+    } // Dialog
 }
 
 internal fun mascotFor(s: CallUi) = when (s) {

@@ -50,7 +50,7 @@ class PrefsPlanner(context: Context) : dev.pocketagent.agent.Planner {
         dev.pocketagent.agent.LlmPlanner(app).plan(userText, context)
 }
 
-private enum class SettingsPage { Main, Names, Model, Voice, Approval, Setup, About }
+private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Approval, Setup, About }
 
 @Composable
 fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boolean = false) {
@@ -69,6 +69,10 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
             SettingsPage.Names -> NamesPage(back)
             SettingsPage.Model -> ModelPage(back)
             SettingsPage.Voice -> VoicePage(back)
+            SettingsPage.Call -> CallSettingsPage(back)
+            // AUDIT-G: what the home page shows, and in what order. The editor is the home page's own card, so the
+            // page hands the edit back up rather than growing a second way to write a shortcut.
+            SettingsPage.Shortcuts -> ShortcutsPage(back)
             SettingsPage.Approval -> ApprovalPage(back)
             SettingsPage.Setup -> SetupPage(back, openModel = { go(SettingsPage.Model) })
             SettingsPage.About -> AboutPage(back)
@@ -98,6 +102,10 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             SettingRow(stringResource(R.string.settings_model), value = if (llm.hasKey) llm.model else stringResource(R.string.settings_no_key),
                 valueColor = if (llm.hasKey) null else t.amberInk, onClick = { go(SettingsPage.Model) })
             SettingRow(stringResource(R.string.settings_voice), value = voiceModeName(voiceMode), onClick = { go(SettingsPage.Voice) })
+            // The spoken conversation's own page, right under the voice *input* page: two features, two entries
+            // (tt 2026-11-18). Same section, same row kit, deliberately separate screens.
+            SettingRow(stringResource(R.string.settings_call), value = stringResource(R.string.call_settings_voice_name, remember { CallPrefs(ctx) }.voice.id), onClick = { go(SettingsPage.Call) })
+            SettingRow(stringResource(R.string.settings_shortcuts), value = stringResource(R.string.shortcuts_rows_value, remember { ShortcutPrefs(ctx) }.rows), onClick = { go(SettingsPage.Shortcuts) })
             SettingRow(stringResource(R.string.settings_approval), value = stringResource(R.string.approval_every), last = true, onClick = { go(SettingsPage.Approval) })
         }
         Section {

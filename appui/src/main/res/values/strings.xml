@@ -163,4 +163,34 @@
     <string name="confirm_delete_body">当前任务还在进行。删除会先停止它，记录也会一起删掉。</string>
     <string name="confirm_stop_and_go">停止并继续</string>
     <string name="new_chat_needs_input">说点什么，再开始新的对话</string>
+    <!-- AUDIT-G: Settings > 快捷句 -->
+    <string name="settings_shortcuts">快捷句</string>
+    <string name="shortcuts_rows">显示</string>
+    <string name="shortcuts_rows_footer">首页显示几行。每行放几个由下面的设置决定。</string>
+    <string name="shortcuts_rows_count">行数</string>
+    <string name="shortcuts_per_row">每行数量</string>
+    <string name="shortcuts_per_row_auto">自动</string>
+    <string name="shortcuts_suggest">推荐</string>
+    <string name="shortcuts_suggest_footer">按你平时的使用次数和最近一次使用来排序。关掉就完全按你排的顺序。</string>
+    <string name="shortcuts_auto_suggest">自动推荐填充</string>
+    <string name="shortcuts_auto_suggest_why">把你常用的快捷句排到前面</string>
+    <string name="shortcuts_list">具体哪些、顺序</string>
+    <string name="shortcuts_list_footer">关掉的不会出现在首页。上移和下移就是拖动排序，TalkBack 也能用。</string>
+    <string name="shortcuts_empty">还没有快捷句。加一个试试。</string>
+    <string name="shortcuts_add">新增快捷句</string>
+    <string name="shortcuts_reset">恢复默认</string>
+    <string name="shortcuts_reset_footer">恢复默认会清掉行数、顺序、开关和你新增的快捷句，回到内置的那份列表。</string>
+    <string name="shortcuts_reset_title">恢复默认快捷句？</string>
+    <string name="shortcuts_reset_body">行数、每行数量、排序和你新增的快捷句都会清掉，回到内置列表。这一步不能撤销。</string>
+    <string name="shortcuts_reset_confirm">恢复默认</string>
+    <string name="cd_minus">减少</string>
+    <string name="cd_plus">增加</string>
+    <string name="cd_move_up">上移</string>
+    <string name="cd_move_down">下移</string>
+    <string name="cd_edit">编辑</string>
+    <string name="cd_turn_on">打开</string>
+    <string name="cd_turn_off">关掉</string>
+    <string name="app_only_test">暂时只支持测试 App（M0 Inbox）</string>
+    <string name="app_only_test_why">「%1$s」还没接上，现在只能操作 M0 Inbox。</string>
+    <string name="shortcuts_rows_value">%1$d 行</string>
 </resources>
