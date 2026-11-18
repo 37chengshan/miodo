@@ -21,5 +21,13 @@ interface AgentSession {
     /** The owner read the handoff card: drop the card, keep the task marked as needing them (the engine already ended). */
     fun dismissHandoff()
     fun reset()
+
+    /**
+     * Shows a saved conversation again. Returns false when this session must not be replaced right
+     * now (a task is running): the caller keeps the current conversation and tells the owner.
+     * A restored conversation is history only — nothing in it is running.
+     */
+    fun restore(rows: List<Row>): Boolean
+
     fun close()
 }

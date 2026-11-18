@@ -38,7 +38,9 @@ import dev.pocketagent.appui.R
 import dev.pocketagent.appui.mascot.MascotState
 import dev.pocketagent.agent.AgentSession
 import dev.pocketagent.agent.Row
-import dev.pocketagent.appui.proto.FakeSession
+import dev.pocketagent.agent.history.ChatStorage
+import dev.pocketagent.agent.history.MemoryChatStorage
+import dev.pocketagent.agent.history.StoredChat
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -51,10 +53,32 @@ import java.util.Calendar
 
 data class SavedChat(val id: Long, val title: String, val at: Long, val rows: List<Row>)
 
-/** Conversations of this run (prototype: kept in memory; M1 stores them with the engine's sessions). */
-class Chats {
+/** What happened to a "new chat" / "open chat" / "delete chat" request; the UI turns it into words. */
+enum class ChatAction { Done, RunningNeedsStop }
+
+/**
+ * The conversation list, now saved on the phone (B3): it survives a rotation, a theme change and a
+ * restart, and picking an entry really reopens its rows in the engine session.
+ *
+ * Nothing here may cancel a running task. Starting a new chat, opening another one or deleting the
+ * current one while a task runs returns [ChatAction.RunningNeedsStop]; the caller asks the owner
+ * first (B9), and only then calls the same method with `confirmed = true`.
+ */
+class Chats(private val storage: ChatStorage = MemoryChatStorage()) {
     val list = mutableStateListOf<SavedChat>()
     var current by mutableLongStateOf(System.currentTimeMillis()); private set
+
+    init {
+        // A restart shows yesterday's list, and nothing is open yet (the session starts empty): the
+        // owner taps a conversation to reopen it. Marking the newest as open would make that tap a
+        // no-op and hide why the screen is empty.
+        runCatching { storage.load() }.getOrDefault(emptyList()).forEach { list.add(SavedChat(it.id, it.title, it.at, it.rows)) }
+    }
+
+    /** Writes the list out (best effort: a failure to persist never breaks the UI). */
+    private fun persist() {
+        runCatching { storage.save(list.map { StoredChat(it.id, it.title, it.at, it.rows) }) }
+    }
 
     /** Keeps the open conversation in the list (only once something was said in it). */
     fun keep(session: AgentSession) {
@@ -66,12 +90,45 @@ class Chats {
         val i = list.indexOfFirst { it.id == current }
         if (i >= 0) list.removeAt(i)
         list.add(0, saved)
+        persist()
     }
 
-    fun startNew(session: AgentSession) { keep(session); session.reset(); current = System.currentTimeMillis() }
-    // The engine session cannot take a conversation back yet (restore lands with M1-fix2); until then only the gallery reopens one.
-    fun open(session: AgentSession, chat: SavedChat) { if (chat.id == current) return; val fake = session as? FakeSession ?: return; keep(session); fake.restore(chat.rows); current = chat.id }
-    fun delete(session: AgentSession, chat: SavedChat) { list.removeAll { it.id == chat.id }; if (chat.id == current) { session.reset(); current = System.currentTimeMillis() } }
+    /**
+     * A new conversation. While a task runs this refuses unless [confirmed], so the caller can ask
+     * the owner first instead of resetting a running task (B9).
+     */
+    fun startNew(session: AgentSession, confirmed: Boolean = false): ChatAction {
+        if (!confirmed && session.busy) return ChatAction.RunningNeedsStop
+        keep(session)
+        session.reset()
+        current = System.currentTimeMillis()
+        persist()
+        return ChatAction.Done
+    }
+
+    /** Opens a saved conversation; refuses to replace a running one unless [confirmed] (B9). */
+    fun open(session: AgentSession, chat: SavedChat, confirmed: Boolean = false): ChatAction {
+        if (chat.id == current) return ChatAction.Done
+        if (!confirmed && session.busy) return ChatAction.RunningNeedsStop
+        keep(session)
+        if (!session.restore(chat.rows)) return ChatAction.RunningNeedsStop
+        current = chat.id
+        persist()
+        return ChatAction.Done
+    }
+
+    /** Deletes a conversation; deleting the open one starts a fresh chat (asked first while running). */
+    fun delete(session: AgentSession, chat: SavedChat, confirmed: Boolean = false): ChatAction {
+        val isCurrent = chat.id == current
+        if (isCurrent && !confirmed && session.busy) return ChatAction.RunningNeedsStop
+        list.removeAll { it.id == chat.id }
+        if (isCurrent) {
+            session.reset()
+            current = System.currentTimeMillis()
+        }
+        persist()
+        return ChatAction.Done
+    }
 }
 
 /** Drawer progress 0..1 lives in an Animatable so a drag can hold it anywhere and let go into a spring. */

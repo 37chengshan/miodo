@@ -36,6 +36,15 @@ object AgentLogic {
         else -> "任务状态未知，请人工确认这条消息是否已经发出。"
     }
 
+    /**
+     * Opening history must not disturb a live task (B9): the session refuses while anything is
+     * running or waiting, and the UI then asks the owner instead of resetting it.
+     */
+    fun mayRestoreHistory(state: AgentUiState, activeRunId: String?): Boolean = !state.busy && activeRunId == null
+
+    /** A task saved as Running ended when the app did; history never shows it as still going. */
+    fun historyTaskState(state: TaskState): TaskState = if (state == TaskState.Running) TaskState.Stopped else state
+
     /** Any terminal agent-flow ends the run; the engine plan is already over. */
     /** Every agent-flow is the engine's last word on a run (its plan has ended, whatever the state — IDLE after a cancelled approval too). */
     fun shouldStopRunService(activeRunId: String?, incomingRunId: String): Boolean =

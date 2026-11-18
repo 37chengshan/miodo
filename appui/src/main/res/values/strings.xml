@@ -155,4 +155,12 @@
     <string name="handoff_title">轮到你了</string>
     <string name="handoff_reason">我已经停手，接下来这一步要你自己来</string>
     <string name="handoff_done">知道了</string>
+    <string name="confirm_new_title">开始新对话？</string>
+    <string name="confirm_new_body">当前任务还在进行。开始新对话会先停止它。</string>
+    <string name="confirm_open_title">打开这个对话？</string>
+    <string name="confirm_open_body">当前任务还在进行。打开别的对话会先停止它。</string>
+    <string name="confirm_delete_title">删除这个对话？</string>
+    <string name="confirm_delete_body">当前任务还在进行。删除会先停止它，记录也会一起删掉。</string>
+    <string name="confirm_stop_and_go">停止并继续</string>
+    <string name="new_chat_needs_input">说点什么，再开始新的对话</string>
 </resources>

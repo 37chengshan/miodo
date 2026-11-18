@@ -73,7 +73,13 @@ class FakeSession(private val sc: Script = Script.zh, private val clock: () -> L
         mutable.update { it.copy(thinking = false, waiting = Waiting.Handoff, mood = Mood.Waiting) }; stage = 6
     }
     /** Puts back a conversation picked from the drawer (finished; nothing is running in it). */
-    fun restore(saved: List<Row>) { mutable.value = AgentUiState(rows = saved); seq = saved.maxOfOrNull { it.id } ?: 0L; stage = 6 }
+    override fun restore(saved: List<Row>): Boolean {
+        if (state.value.busy) return false
+        mutable.value = AgentUiState(rows = saved)
+        seq = saved.maxOfOrNull { it.id } ?: 0L
+        stage = 6
+        return true
+    }
 
     private fun task(done: Int, state: TaskState, waitingAt: Int = -1) {
         val over = state == TaskState.Done || state == TaskState.Stopped || state == TaskState.Failed

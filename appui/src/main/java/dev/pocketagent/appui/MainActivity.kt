@@ -37,11 +37,32 @@ import dev.pocketagent.appui.ui.LocalNames
 import dev.pocketagent.appui.ui.LocalTint
 import dev.pocketagent.appui.ui.rememberNames
 import dev.pocketagent.appui.ui.Tint
+import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+import dev.pocketagent.appui.R
+
+/** A destructive conversation action waiting for the owner's yes (B9). */
+private data class PendingConfirm(val kind: ConfirmKind, val action: () -> Unit)
+
+private enum class ConfirmKind { NewChat, OpenChat, DeleteChat }
 
 /**
  * One session per process, not per Activity: a running task holds a foreground service and keeps going while our
  * screen is gone, so a new Activity (notification tap, relaunch) must find the same session, not start a second.
  */
+/** Set by the host so the drawer can persist conversations without touching the activity. */
+object AppStorage {
+    @Volatile var chats: dev.pocketagent.agent.history.ChatStorage? = null
+}
+
 object SessionHolder {
     private var notifier: TaskNotifier? = null
     /** Whether our screen is showing; a task that ends while it is shows no result notification. */
@@ -93,6 +114,8 @@ class MainActivity : ComponentActivity() {
         val session = SessionHolder.get(applicationContext) { if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language)).also { s -> repeat(steps) { s.next() }; if (intent.getBooleanExtra("handoff", false)) s.handoff() }
             else EngineSession(applicationContext, if (fixedPlanner) dev.pocketagent.agent.FixedPlanner() else PrefsPlanner(applicationContext)) }
         val gallery = session is FakeSession && intent.getBooleanExtra("gallery", true)
+        // Each start (including a process restart) reads the saved conversations back (B3).
+        if (AppStorage.chats == null) AppStorage.chats = dev.pocketagent.agent.history.FileChatStorage(applicationContext)
         val draft = intent.getStringExtra("draft").orEmpty()
         setContent {
             val lang = resources.configuration.locales[0].language
@@ -111,7 +134,27 @@ class MainActivity : ComponentActivity() {
                 var settingsAtModel by remember { mutableStateOf(intent.getStringExtra("page") == "model") }
                 var drawer by remember { mutableStateOf(intent.getStringExtra("page") == "drawer") }
                 var modelFromWelcome by remember { mutableStateOf(false) }
-                val chats = remember { Chats() }
+                val chats = remember { Chats(AppStorage.chats ?: dev.pocketagent.agent.history.MemoryChatStorage()) }
+                // B9: any action that would replace a running task asks first, and "new chat" on an
+                // empty home says what to do instead of doing nothing.
+                var pending by remember { mutableStateOf<PendingConfirm?>(null) }
+                var hint by remember { mutableStateOf<String?>(null) }
+                val confirmNew = stringResource(R.string.confirm_new_title)
+                val confirmOpenTitle = stringResource(R.string.confirm_open_title)
+                val confirmNewBody = stringResource(R.string.confirm_new_body)
+                val confirmOpenBody = stringResource(R.string.confirm_open_body)
+                val confirmDelete = stringResource(R.string.confirm_delete_title)
+                val confirmDeleteBody = stringResource(R.string.confirm_delete_body)
+                val confirmStop = stringResource(R.string.confirm_stop_and_go)
+                val cancelWord = stringResource(R.string.cancel)
+                val needsInput = stringResource(R.string.new_chat_needs_input)
+                fun requestNew() {
+                    when (chats.startNew(session)) {
+                        ChatAction.Done -> Unit
+                        ChatAction.RunningNeedsStop -> pending = PendingConfirm(ConfirmKind.NewChat) { chats.startNew(session, confirmed = true) }
+                    }
+                }
+                LaunchedEffect(hint) { if (hint != null) { kotlinx.coroutines.delay(2200); hint = null } }
                 val missing = rememberMissing()
                 val fix = rememberFixer(openModel = { settingsAtModel = true; settings = true })
                 // The chat stays composed under settings / welcome; once they have fully slid in, its motion stops.
@@ -123,11 +166,47 @@ class MainActivity : ComponentActivity() {
                     // The chat under settings / welcome is still composed; once covered, TalkBack must not reach it.
                     Box(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
                     DrawerHost(drawer, { drawer = it },
-                        panel = { DrawerPanel(chats, onPick = { chats.open(session, it); drawer = false }, onNew = { chats.startNew(session); drawer = false },
-                            onDelete = { chats.delete(session, it) }, onSettings = { settingsAtModel = false; settings = true }) },
+                        panel = { DrawerPanel(chats,
+                            onPick = { chat -> if (chats.open(session, chat) == ChatAction.RunningNeedsStop) {
+                                pending = PendingConfirm(ConfirmKind.OpenChat) { chats.open(session, chat, confirmed = true) }
+                            } else drawer = false },
+                            onNew = { requestNew(); drawer = false },
+                            onDelete = { chat -> if (chats.delete(session, chat) == ChatAction.RunningNeedsStop) {
+                                pending = PendingConfirm(ConfirmKind.DeleteChat) { chats.delete(session, chat, confirmed = true) }
+                            } },
+                            onSettings = { settingsAtModel = false; settings = true }) },
                     ) {
                         CompositionLocalProvider(LocalCovered provides covered) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ (session as FakeSession).next() }) else null, initialDraft = draft,
-                            onMenu = { chats.keep(session); drawer = true }, onNew = { chats.startNew(session) }, missing = missing, fix = fix) }
+                            onMenu = { chats.keep(session); drawer = true }, onNew = { if (session.started) requestNew() else hint = needsInput },
+                            missing = missing, fix = fix) }
+                    }
+                    hint?.let { words ->
+                        // A short line above the composer: "say something first" when there is nothing to
+                        // start over (B9), never a silent no-op.
+                        Box(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).fillMaxWidth()
+                            .navigationBarsPadding().padding(bottom = 96.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                            BasicText(words, Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                                .background(t.card).padding(horizontal = 14.dp, vertical = 8.dp),
+                                style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                        }
+                    }
+                    pending?.let { request ->
+                        ConfirmCard(
+                            title = when (request.kind) {
+                                ConfirmKind.NewChat -> confirmNew
+                                ConfirmKind.OpenChat -> confirmOpenTitle
+                                ConfirmKind.DeleteChat -> confirmDelete
+                            },
+                            body = when (request.kind) {
+                                ConfirmKind.NewChat -> confirmNewBody
+                                ConfirmKind.OpenChat -> confirmOpenBody
+                                ConfirmKind.DeleteChat -> confirmDeleteBody
+                            },
+                            confirm = confirmStop,
+                            cancel = cancelWord,
+                            onConfirm = { pending = null; request.action() },
+                            onCancel = { pending = null },
+                        )
                     }
                     }
                     RisingSheet(settings, onDismiss = { settings = false }, onSettled = { settingsCover = it }) {
