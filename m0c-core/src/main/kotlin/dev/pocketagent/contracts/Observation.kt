@@ -35,6 +35,13 @@ enum class ElementRole {
  * input backend resolves it. [label] is the visible text; [value] is the current
  * editable content. [sensitive] is the backend's own classification (for example
  * a password field); it is advisory, the engine still applies [SensitivityRules].
+ *
+ * [sensitiveField] is not advisory: it marks a **credential field** — a password
+ * input, or a one-time-code input the backend recognized. Two invariants come with
+ * it, and both are enforced by the backend that produced the element:
+ * [value] is null (the entered text never enters an observation, a journal line or
+ * a model prompt), and the engine refuses to write into the field at all
+ * (`sensitive_field`), with no approval that can override the refusal.
  */
 data class Element(
     val ref: String,
@@ -47,6 +54,7 @@ data class Element(
     val bounds: Bounds,
     val visible: Boolean = true,
     val actionable: Boolean = true,
+    val sensitiveField: Boolean = false,
 )
 
 /** Kind of window an [Observation] can see. */

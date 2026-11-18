@@ -23,6 +23,13 @@ enum class SensitivityReason {
     /** The target could not be resolved; treat the effect as unknown/sensitive. */
     UNKNOWN,
 
+    /**
+     * The target is a credential field (a password or one-time-code input). Unlike the other
+     * reasons this one is **not** satisfiable by owner approval: the editor refuses to write
+     * there at all, because a typed password or code is a secret the owner should enter.
+     */
+    SENSITIVE_FIELD,
+
     NONE,
 }
 
@@ -70,6 +77,28 @@ object SensitivityRules {
         return terms.firstOrNull { normalized.contains(it) }
     }
 
+    /**
+     * True when [request] writes into a credential field.
+     *
+     * **Only the backend's classification is trusted here.** An edit box's `label` is its current
+     * *content*, not its hint — a draft reading "please send the verification email" is a message
+     * someone is writing, not an OTP prompt — so matching the word list against it would refuse
+     * ordinary text the moment it mentioned a code. The backend (which sees the node's real
+     * `hintText`, `viewIdResourceName` and `inputType`) runs [CredentialFields] once and reports
+     * [Element.sensitiveField]; `sensitive` (the password flag) is accepted too, for a backend
+     * that predates the flag.
+     */
+    fun isCredentialTarget(request: ActionRequest, observation: Observation): Boolean {
+        val element = targetElement(request, observation) ?: return false
+        // The backend's explicit classification wins outright, whatever the role says: a WebView
+        // or a custom control can be a password box while reporting itself as a button or "other",
+        // and a role check in front of this flag would silently weaken it. The `sensitive` fallback
+        // below is the weaker signal (a bare password flag), so it does still need an editor role.
+        if (element.sensitiveField) return true
+        if (element.role != dev.pocketagent.contracts.ElementRole.EDIT_TEXT) return false
+        return element.sensitive
+    }
+
     fun targetElement(request: ActionRequest, observation: Observation?): Element? =
         observation?.elements?.firstOrNull {
             it.visible &&
@@ -86,6 +115,10 @@ object SensitivityRules {
         anyHitLabelMakesSafe: Boolean = false,
     ): SensitivityReason {
         if (request.params is ActionParams.EditorAction) return SensitivityReason.IME_SUBMIT
+        // Before anything else about the observation: a credential field is refused, not approved.
+        if (request.params is ActionParams.SetText && observation != null && isCredentialTarget(request, observation)) {
+            return SensitivityReason.SENSITIVE_FIELD
+        }
         if (observation == null) {
             return when (request.params) {
                 ActionParams.Tap, is ActionParams.TapAt -> SensitivityReason.UNKNOWN

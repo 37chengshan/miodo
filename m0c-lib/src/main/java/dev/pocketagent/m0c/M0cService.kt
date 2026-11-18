@@ -32,6 +32,7 @@ import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationBackend
 import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.engine.ApprovalEngine
+import dev.pocketagent.engine.CredentialFields
 import dev.pocketagent.engine.EngineConfig
 import dev.pocketagent.engine.AdmissionHooks
 import dev.pocketagent.engine.ContentVersionTracker
@@ -420,6 +421,13 @@ class M0cService : AccessibilityService() {
                 null
             }
             val viewId = node.viewIdResourceName
+            // Credential fields are recognized here, before anything is copied out of the node:
+            // a password's or an OTP's *text* must never reach an Element, a journal line or a
+            // model prompt, so `value` is null and the flag tells the engine to refuse writes.
+            // The one answer, shared with the parent-label aggregation: a password flag, a hint,
+            // a view id or an input type. (`autofillHints` is a View API and is not on the node,
+            // so the rule accepts it for backends that have it but this one cannot supply it.)
+            val credential = isEditor && isCredentialNode(node)
             val visible = node.isVisibleToUser
             val actionable = node.isClickable || node.isEditable || role == ElementRole.EDIT_TEXT
             if (visible && (viewId != null || text != null || role == ElementRole.EDIT_TEXT)) {
@@ -429,14 +437,16 @@ class M0cService : AccessibilityService() {
                 out += Element(
                     ref = ref,
                     role = role,
-                    label = text,
-                    value = if (isEditor) (actualText ?: "") else null,
+                    // A credential field keeps its hint as a label but never its content.
+                    label = if (credential) hint else text,
+                    value = if (isEditor && !credential) (actualText ?: "") else null,
                     sensitive = node.isPassword,
                     pkg = pkg,
                     windowId = windowId,
                     bounds = Bounds(bounds.left, bounds.top, bounds.right, bounds.bottom),
                     visible = true,
                     actionable = actionable,
+                    sensitiveField = credential,
                 )
             }
             for (index in node.childCount - 1 downTo 0) {
@@ -448,12 +458,35 @@ class M0cService : AccessibilityService() {
         return out
     }
 
+    /**
+     * One node's credential-field answer, from the signals an `AccessibilityNodeInfo` has.
+     *
+     * Shared by the element projection and the parent-label aggregation so the two can never
+     * disagree about what counts as a secret.
+     */
+    private fun isCredentialNode(node: AccessibilityNodeInfo): Boolean {
+        if (node.isPassword) return true
+        val editable = node.className?.toString()?.let { it.contains("EditText") } == true ||
+            node.isEditable
+        if (!editable) return false
+        return CredentialFields.isCredentialField(
+            isPassword = false,
+            hint = node.hintText?.toString()?.takeIf { it.isNotEmpty() },
+            resourceId = node.viewIdResourceName,
+            inputType = runCatching { node.inputType }.getOrNull(),
+        )
+    }
+
     /** Aggregates descendant text/description onto an unlabeled clickable parent. */
     private fun aggregateChildText(node: AccessibilityNodeInfo, depth: Int): String? {
         if (depth > 8) return null
         val parts = mutableListOf<String>()
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
+            // A credential child's text is a secret — an OTP's digits as much as a password's
+            // dots — so the same classifier that masks the element masks it here too. Matching
+            // only `isPassword` would have let `smsOtpCode` children through.
+            if (isCredentialNode(child)) continue
             child.text?.toString()?.takeIf { it.isNotEmpty() }?.let { parts += it }
             child.contentDescription?.toString()?.takeIf { it.isNotEmpty() }?.let { parts += it }
             if (parts.size < 4) aggregateChildText(child, depth + 1)?.let { parts += it }
