@@ -43,6 +43,9 @@ internal fun ShortcutsPage(onBack: () -> Unit) {
     val zh = remember { ctx.resources.configuration.locales[0].language.startsWith("zh") }
     val examples = remember(zh) { shortcuts(if (zh) "zh" else "en") }
     val apps = remember { knownApps }
+    // Everything there is, edits and the owner's own included, before use reorders it (AUDIT-G).
+    var listVersion by remember { mutableIntStateOf(0) }
+    val all = remember(zh, listVersion) { store.pills(examples, apps) }
     var rows by remember { mutableIntStateOf(prefs.rows) }
     var perRow by remember { mutableIntStateOf(prefs.perRow) }
     var suggest by remember { mutableStateOf(prefs.autoSuggest) }
@@ -50,9 +53,8 @@ internal fun ShortcutsPage(onBack: () -> Unit) {
     var hidden by remember { mutableStateOf(prefs.hidden) }
     var askingReset by remember { mutableStateOf(false) }
     // A list the owner never arranged starts from the built-in order.
-    val arranged = remember(order, hidden, suggest) {
-        val base = if (order.isEmpty()) defaultOrder(examples) else order + examples.map { it.key }.filter { it !in order }
-        arrangeShortcuts(examples, base, hidden, suggest, store.rank(examples, apps))
+    val arranged = remember(order, hidden, suggest, all) {
+        arrangeShortcuts(all, effectiveOrder(order, all), hidden, suggest, store.rank(examples, apps))
     }
     val backdrop = rememberLayerBackdrop()
     // Which pill the editor is open on, and the key it replaces (null = a new one).
@@ -115,15 +117,16 @@ internal fun ShortcutsPage(onBack: () -> Unit) {
         )
     }
     editing?.let { (s, key) ->
-        ShortcutEditor(s, (examples + apps).distinctBy { it.pkg }, zh, backdrop,
+        ShortcutEditor(s, (all + apps).distinctBy { it.pkg }, zh, backdrop,
             onSave = { sentence, pkg ->
                 // A new pill is inserted at the front of the owner's order so it is visible at once.
                 if (key == null) {
                     val k = ShortcutStore.normalize(sentence)
-                    if (k.isNotEmpty() && k !in effectiveOrder(order, examples)) prefs.order = listOf(k) + effectiveOrder(order, examples)
+                    if (k.isNotEmpty() && k !in effectiveOrder(order, all)) prefs.order = listOf(k) + effectiveOrder(order, all)
                     store.edit(k, sentence, pkg)
                     order = prefs.order; hidden = prefs.hidden
                 } else store.edit(key, sentence, pkg)
+                listVersion++
             },
             onClose = { editing = null })
     }
