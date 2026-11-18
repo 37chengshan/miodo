@@ -21,16 +21,25 @@ class AgentLogicTest {
         assertFalse(AgentLogic.rejectsSend(AgentUiState()))
     }
 
+    /**
+     * The wording itself no longer lives here: the decision is a key, and the sentence comes from the app's
+     * resources (M1-i18n). What this pins is that the right *key* is chosen — a wrong key is a wrong message
+     * in every language at once.
+     */
     @Test fun terminalWording() {
-        assertEquals("已停止，这条消息没有发出去。", AgentLogic.terminalMessage("STOPPED", "NOT_DISPATCHED", ""))
-        assertTrue(AgentLogic.terminalMessage("NEEDS_OWNER", "UNKNOWN", "").contains("人工确认"))
-        assertTrue(AgentLogic.terminalMessage("STOPPED", "UNKNOWN", "").contains("人工确认"))
-        assertEquals("已停止，这条消息没有发出去。", AgentLogic.terminalMessage("STOPPED", "NOT_DISPATCHED", ""))
+        assertEquals(TerminalMessage.Key(TextKey.TerminalStoppedNotDispatched), AgentLogic.terminalMessage("STOPPED", "NOT_DISPATCHED", ""))
+        assertEquals(TerminalMessage.Key(TextKey.TerminalStoppedUnknown), AgentLogic.terminalMessage("STOPPED", "UNKNOWN", ""))
         assertTrue(AgentLogic.acceptsRun("r1", "r1"))
-        assertEquals("这条消息没有发出去。", AgentLogic.terminalMessage("NEEDS_OWNER", "NOT_DISPATCHED", "no_secure_lock"))
+        assertEquals(TerminalMessage.Key(TextKey.TerminalNeedsYouNotDispatched), AgentLogic.terminalMessage("NEEDS_OWNER", "NOT_DISPATCHED", "no_secure_lock"))
+        assertEquals(TerminalMessage.Key(TextKey.TerminalNeedsYouUnknown), AgentLogic.terminalMessage("NEEDS_OWNER", "UNKNOWN", ""))
+        // A failed engine run whose dispatch status is unknown: the owner is told to check, not told "failed
+        // to send" — only an explicit NOT_DISPATCHED proves the message never left.
+        assertEquals(TerminalMessage.Key(TextKey.TerminalFailed), AgentLogic.terminalMessage("FAILED", "NOT_DISPATCHED", ""))
+        assertEquals(TerminalMessage.Key(TextKey.TerminalUnknown), AgentLogic.terminalMessage("FAILED", "UNKNOWN", ""))
+        assertEquals(TerminalMessage.Key(TextKey.TerminalUnknown), AgentLogic.terminalMessage("", "", ""))
+        assertEquals(TerminalMessage.Key(TextKey.TerminalSent), AgentLogic.terminalMessage("COMPLETED", "", ""))
         assertEquals(TaskState.Failed, AgentLogic.terminalState("NEEDS_OWNER", "NOT_DISPATCHED", "body_equals_hint"))
-        assertTrue(AgentLogic.terminalMessage("FAILED", "UNKNOWN", "").contains("人工确认"))
-        assertTrue(AgentLogic.terminalMessage("NEEDS_OWNER", "NOT_DISPATCHED", "body_equals_hint").contains("拒绝"))
+        assertEquals(TerminalMessage.Key(TextKey.TerminalBodyEqualsHint), AgentLogic.terminalMessage("NEEDS_OWNER", "NOT_DISPATCHED", "body_equals_hint"))
     }
 
     @Test fun failedDoesNotMarkAllDone() {

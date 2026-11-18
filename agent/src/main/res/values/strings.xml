@@ -10,4 +10,25 @@
     <string name="agent_planner_rate_limited">模型服务正忙或被限流，稍后再试。</string>
     <string name="agent_command_not_delivered">操作没送到引擎，请确认无障碍服务后重试。</string>
     <string name="agent_target_launch_blocked">系统拦了打开目标 App。请在系统设置里允许喵办后台弹出界面，再试一次。</string>
+    <string name="agent_plan_ready">好的，我打开%1$s，把这条消息发给「%2$s」。</string>
+    <string name="agent_not_sent">这条消息没有发出去。</string>
+    <string name="agent_terminal_sent">已发送。</string>
+    <string name="agent_terminal_stopped_not_dispatched">已停止，这条消息没有发出去。</string>
+    <string name="agent_terminal_stopped_unknown">已停止；是否已经发出需要人工确认。</string>
+    <string name="agent_terminal_needs_you_not_dispatched">这条消息没有发出去。</string>
+    <string name="agent_terminal_needs_you_unknown">需要人工确认这条消息是否已经发出。</string>
+    <string name="agent_terminal_failed">任务失败，这条消息没有发出去。</string>
+    <string name="agent_terminal_unknown">任务状态未知，请人工确认这条消息是否已经发出。</string>
+    <string name="agent_terminal_body_equals_hint">正文与输入框提示相同，无法安全区分提示和真实内容，已拒绝发送。</string>
+    <string name="agent_demo_title">给测试收件人发消息</string>
+    <string name="agent_demo_app">M0 Inbox</string>
+    <string name="agent_demo_to">测试收件人</string>
+    <string name="agent_demo_body">你好，这是一条测试消息</string>
+    <string name="agent_demo_step_open">打开 M0 Inbox</string>
+    <string name="agent_demo_step_fill">填写正文</string>
+    <string name="agent_demo_step_approve">等待审批</string>
+    <string name="agent_demo_step_send">发送</string>
+    <string name="agent_demo_working">好的，我来发这条消息。</string>
+    <string name="agent_demo_approved">已经发给%1$s了。</string>
+    <string name="agent_demo_denied">好，这条消息没有发出去。</string>
 </resources>

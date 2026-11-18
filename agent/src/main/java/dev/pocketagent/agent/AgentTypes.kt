@@ -87,7 +87,8 @@ interface Planner {
 data class PlanContext(
     val defaultPkg: String = "dev.pocketagent.m0target",
     val defaultApp: String = "M0 Inbox",
-    val defaultTo: String = "测试收件人",
+    /** The demo recipient. Unused by production code: the plan names it, the model is never told a default. */
+    val defaultTo: String = "",
     /** App UI language: the reasoning must be written in it (spec: say so explicitly). */
     val language: String = "zh",
     val reasoning: (String) -> Unit = {},

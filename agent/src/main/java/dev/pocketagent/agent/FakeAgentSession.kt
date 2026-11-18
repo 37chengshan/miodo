@@ -7,12 +7,12 @@ import kotlinx.coroutines.flow.update
 
 /** In-memory session for previews/tests; no Android, no engine. */
 class FakeAgentSession(
-    private val script: AgentPlan = AgentPlan(
-        "给测试收件人发消息", "M0 Inbox", "dev.pocketagent.m0target", "测试收件人",
-        "你好，这是一条测试消息", listOf("打开 M0 Inbox", "填写正文", "发送"),
-    ),
+    /** The scripted plan; by default the demo one, written in the language [texts] speaks. */
+    script: AgentPlan? = null,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val texts: Texts = FixedTexts,
 ) : AgentSession {
+    private val script: AgentPlan = script ?: DemoTexts.plan(texts)
     private val mutable = MutableStateFlow(AgentUiState())
     override val state: StateFlow<AgentUiState> = mutable.asStateFlow()
     private var seq = 0L
@@ -49,10 +49,10 @@ class FakeAgentSession(
     /** Test/preview equivalent of the old FakeSession.next(). */
     fun next() {
         when (stage) {
-            0 -> send("给测试收件人发消息")
+            0 -> send(texts.text(TextKey.DemoTitle))
             1 -> {
                 mutable.update { it.copy(thinking = false, mood = Mood.Working) }
-                add(Row.Assistant(++seq, "好的，我来发这条消息。"))
+                add(Row.Assistant(++seq, texts.text(TextKey.DemoWorking)))
                 add(Row.Task(++seq, script.title, script.app, script.pkg, listOf(Step(script.steps[0], StepState.Current)),
                     script.steps.drop(1), TaskState.Running, clock()))
                 stage = 2
@@ -67,13 +67,13 @@ class FakeAgentSession(
     override fun allow() {
         if (waiting !is Waiting.Approve) return
         replaceTask(TaskState.Done, script.steps.map { Step(it, StepState.Done) }, null, ended = true)
-        add(Row.Assistant(++seq, "已经发给${script.to}了。"))
+        add(Row.Assistant(++seq, texts.text(TextKey.DemoApproved, script.to)))
         stage = 5
     }
 
     override fun deny() {
         replaceTask(TaskState.Stopped, script.steps.mapIndexed { i, s -> Step(s, if (i < 2) StepState.Done else StepState.Failed) }, null, ended = true)
-        add(Row.Assistant(++seq, "好，这条消息没有发出去。"))
+        add(Row.Assistant(++seq, texts.text(TextKey.DemoDenied)))
         stage = 5
     }
 

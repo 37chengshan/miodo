@@ -14,6 +14,10 @@ enum class ApiFlavor { OpenAi, Anthropic, Gemini }
  * A typed base URL that cannot be used. The message names the problem only — never a URL's
  * credentials, and never a key.
  */
+/**
+ * A pasted address that cannot be used. Its message is a *diagnostic* (logs and the settings page's own
+ * localized wording is what the owner sees), so it stays ASCII and is not part of the copy surface.
+ */
 class ProviderUrlException(message: String) : IllegalArgumentException(message)
 
 /** One selectable provider: its flavor, a sane base URL and model, and how to label it. */
@@ -24,8 +28,6 @@ data class ProviderSpec(
     val defaultBaseUrl: String,
     val defaultModel: String,
     val custom: Boolean = false,
-    /** Shown under the provider row in settings. */
-    val note: String = "",
 )
 
 /**
@@ -52,7 +54,6 @@ object Providers {
         flavor = ApiFlavor.OpenAi,
         defaultBaseUrl = "https://api.deepseek.com",
         defaultModel = "deepseek-chat",
-        note = "OpenAI 兼容 · 官方直连",
     )
 
     val openAi = ProviderSpec(
@@ -61,7 +62,6 @@ object Providers {
         flavor = ApiFlavor.OpenAi,
         defaultBaseUrl = "https://api.openai.com",
         defaultModel = "gpt-4o-mini",
-        note = "OpenAI 兼容",
     )
 
     val anthropic = ProviderSpec(
@@ -70,7 +70,6 @@ object Providers {
         flavor = ApiFlavor.Anthropic,
         defaultBaseUrl = "https://api.anthropic.com",
         defaultModel = "claude-sonnet-4-5",
-        note = "Messages API",
     )
 
     val gemini = ProviderSpec(
@@ -79,7 +78,6 @@ object Providers {
         flavor = ApiFlavor.Gemini,
         defaultBaseUrl = "https://generativelanguage.googleapis.com",
         defaultModel = "gemini-2.5-flash",
-        note = "generateContent",
     )
 
     val openRouter = ProviderSpec(
@@ -88,7 +86,6 @@ object Providers {
         flavor = ApiFlavor.OpenAi,
         defaultBaseUrl = "https://openrouter.ai/api",
         defaultModel = "openai/gpt-4o-mini",
-        note = "OpenAI 兼容 · 多模型聚合",
     )
 
     val siliconFlow = ProviderSpec(
@@ -97,17 +94,16 @@ object Providers {
         flavor = ApiFlavor.OpenAi,
         defaultBaseUrl = "https://api.siliconflow.cn",
         defaultModel = "Qwen/Qwen2.5-7B-Instruct",
-        note = "OpenAI 兼容 · 国内直连",
     )
 
     val custom = ProviderSpec(
         id = CUSTOM,
-        label = "自定义",
+        // Never shown: the settings page draws `mdl_custom` from its own resources for `custom = true`.
+        label = "custom",
         flavor = ApiFlavor.OpenAi,
         defaultBaseUrl = "https://api.openai.com",
         defaultModel = "gpt-4o-mini",
         custom = true,
-        note = "任意 OpenAI 兼容地址",
     )
 
     /** Display order; [custom] is last because it is the escape hatch. */
@@ -219,11 +215,11 @@ object Providers {
         val cleaned = rawUrl.orEmpty().filterNot { it.isWhitespace() }
         if (cleaned.isEmpty()) return originOf(spec.defaultBaseUrl)
         val withScheme = if (cleaned.contains("://")) cleaned else "${schemePrefix(cleaned)}://$cleaned"
-        val parsed = withScheme.toHttpUrlOrNull() ?: throw ProviderUrlException("地址格式不对")
+        val parsed = withScheme.toHttpUrlOrNull() ?: throw ProviderUrlException("not a usable address")
         if (parsed.scheme != "http" && parsed.scheme != "https") {
-            throw ProviderUrlException("只支持 http 或 https 地址")
+            throw ProviderUrlException("only http and https addresses are supported")
         }
-        if (parsed.host.isEmpty()) throw ProviderUrlException("地址缺少主机名")
+        if (parsed.host.isEmpty()) throw ProviderUrlException("the address has no host name")
         val withoutCredentials = parsed.newBuilder().username("").password("").build()
         return Parts(origin(withoutCredentials), withoutCredentials.encodedPath)
     }
