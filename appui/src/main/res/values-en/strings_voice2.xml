@@ -43,4 +43,6 @@
     <string name="cloud_notice_body">The audio is sent to %1$s to be recognised and is not kept afterwards. You can switch to on-device recognition in Settings &gt; Voice input.</string>
     <string name="cloud_notice_continue">Continue</string>
     <string name="cloud_notice_on_device">Use on-device instead</string>
+    <string name="voice_call_no_mic">I can\'t use the microphone, so a voice conversation can\'t start. You can allow it for Miodo in Settings.</string>
+    <string name="voice_call_failed">The voice conversation didn\'t start. Try again?</string>
 </resources>

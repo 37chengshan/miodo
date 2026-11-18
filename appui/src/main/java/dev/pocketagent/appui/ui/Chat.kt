@@ -17,6 +17,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import dev.pocketagent.appui.glass.rememberReducedMotion
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -165,17 +167,25 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     LaunchedEffect(Unit) { shortcutCfg = shortcutPrefs.snapshot() }
     val voiceScope = rememberCoroutineScope()
     var voiceBarOpen by remember { mutableStateOf(false) }
-    var voiceCallOpen by remember { mutableStateOf(false) }
-    var callController by remember { mutableStateOf<CallController?>(null) }
-    // The call's microphone lease, taken synchronously in the tap (FIX1 #1) and released only by its owner.
-    var callLease by remember { mutableStateOf<dev.pocketagent.appui.voice.MicOwner.Lease?>(null) }
-    // Ends the call from every exit (End, Back, lifecycle, dispose): idempotent.
-    fun endCall() {
-        callController?.end()
-        callController = null
-        voiceCallOpen = false
-        callLease?.let { dev.pocketagent.appui.voice.MicOwner.shared.release(it) }
-        callLease = null
+    // VOICE-WIRE: the call is a CallSession held outside the page (it runs in a foreground service and must survive
+    // a rotation or the home screen). It owns the order — lease, permission, service, controller — and every exit
+    // lands on its one idempotent end(); the page only draws it.
+    val call = remember(session) { dev.pocketagent.appui.voice.CallHolder.get(ctx.applicationContext, session) }
+    val callController by call.controller.collectAsState()
+    fun endCall() { call.end() }
+    val callMicAsk = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted -> if (granted) call.start() else session.say(ctx.getString(R.string.voice_call_no_mic)) }
+    val callRefusal by dev.pocketagent.appui.voice.CallHolder.refusal.collectAsState()
+    LaunchedEffect(callRefusal) {
+        val r = callRefusal ?: return@LaunchedEffect
+        dev.pocketagent.appui.voice.CallHolder.consumeRefusal()
+        when (r) {
+            // The entry is disabled while the bar holds the microphone, and a second tap is harmless: nothing to say.
+            dev.pocketagent.appui.voice.CallSession.Refusal.MicrophoneBusy, dev.pocketagent.appui.voice.CallSession.Refusal.AlreadyRunning -> Unit
+            dev.pocketagent.appui.voice.CallSession.Refusal.NoPermission -> session.say(ctx.getString(R.string.voice_call_no_mic))
+            else -> session.say(ctx.getString(R.string.voice_call_failed))
+        }
     }
     // One send path for the button and for the bar's "stop and send", so the two can never drift apart.
     fun sendNow() {
@@ -268,24 +278,17 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
-                voiceBar.abandon()
-                callController?.end()
-                callController = null
-                callLease?.let { dev.pocketagent.appui.voice.MicOwner.shared.release(it) }
-                callLease = null
-                voiceCallOpen = false
-            }
+            // The bar dictates into a field that is no longer on screen, so it stops. The call does not: it is a
+            // foreground service with its own notification, which is the way back and the way to end it.
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) voiceBar.abandon()
         }
         lifecycle.addObserver(obs)
         onDispose {
             lifecycle.removeObserver(obs)
             // Dispose runs on rotation as well as on leaving; both must leave the microphone free.
             voiceBar.abandon()
-            callController?.end()
-            callController = null
-            callLease?.let { dev.pocketagent.appui.voice.MicOwner.shared.release(it) }
-            callLease = null
+            // A rotation keeps the call (the next page binds to the same one); leaving the app for good ends it.
+            if (ctx.findActivity()?.isFinishing == true) call.end()
         }
     }
     val reduce = rememberReducedMotion()
@@ -461,14 +464,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 onVoiceCall = {
                     // FIX1 #1: the decision is synchronous and here, not in a later effect. A queued tap that runs
                     // after the bar took the microphone is refused rather than starting a silent call.
-                    if (callController == null) {
-                        val lease = dev.pocketagent.appui.voice.MicOwner.shared.acquire(dev.pocketagent.appui.voice.MicOwner.Feature.Call)
-                        if (lease != null) {
-                            callLease = lease
-                            voiceCallOpen = true
-                            callController = FakeCallController(voiceScope, Waiting.Approve("微信", "妈妈", "我今晚晚点回家，不用等我吃饭～")).also { it.start() }
-                        }
-                    }
+                    // Android's permission is asked first; CallSession takes the lease synchronously in start().
+                    if (!dev.pocketagent.appui.voice.CallSession.hasPermission(ctx)) callMicAsk.launch(android.Manifest.permission.RECORD_AUDIO)
+                    else call.start()
                 },
                 // Disabled, saying why, only while the bar really holds the microphone.
                 voiceCallBusy = if (dev.pocketagent.appui.voice.MicOwner.shared.current == dev.pocketagent.appui.voice.MicOwner.Feature.Bar) stringResource(R.string.voice_call_busy) else null,
@@ -488,15 +486,16 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 cloudNotice.answered = true; cloudAsking = false; beginTake()
             },
         )
-        val call = callController
-        if (voiceCallOpen && call != null) {
-            val callState by call.state.collectAsState()
-            val muted by (call as? FakeCallController)?.muted?.collectAsState() ?: remember { mutableStateOf(false) }
+        val live = callController
+        if (live != null) {
+            val callState by live.state.collectAsState()
+            val mutedFlow = (live as? FakeCallController)?.muted ?: (live as? dev.pocketagent.appui.voice.RealCallController)?.muted
+            val muted by mutedFlow?.collectAsState() ?: remember { mutableStateOf(false) }
             BackHandler { endCall() }
             VoiceCallPanel(
-                state = callState, level = { call.level() }, muted = muted,
-                onMute = { call.mute() }, onEnd = { endCall() },
-                onAllow = { call.allow() }, onDeny = { call.deny() }, onRetry = { call.retry() },
+                state = callState, level = { live.level() }, muted = muted,
+                onMute = { live.mute() }, onEnd = { endCall() },
+                onAllow = { live.allow() }, onDeny = { live.deny() }, onRetry = { live.retry() },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -507,8 +506,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             val c = callController ?: return@LaunchedEffect
             c.state.collect { if (it is CallUi.Finished && it.line.isBlank()) endCall() }
         }
-        LaunchedEffect(voiceCallOpen) {
-            if (voiceCallOpen) {
+        LaunchedEffect(live != null) {
+            if (live != null) {
                 // The call needs no field: clear focus and hide the keyboard *explicitly* (freeFocus alone leaves the
                 // IME up at 2x font, where it covered the panel's own controls).
                 runCatching { focusManager.clearFocus() }
@@ -653,15 +652,33 @@ private fun Conversation(
         }
     }
     Box(Modifier.fillMaxSize()) {
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 16.dp, end = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(shown, key = { it.id }) { row ->
+    // vibedesign 012 §1: a run of bubbles from one sender is a group — 4 dp apart inside it, 16 dp between groups —
+    // and 012 §3 / 015 h: the thread moves as one, every row following its new place on its own spring when a row
+    // arrives, leaves or grows, so nothing jumps.
+    val reduce = rememberReducedMotion()
+    val sides = remember(shown) { shown.map { bubbleSide(it) } }
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 16.dp, end = 16.dp)) {
+        itemsIndexed(shown, key = { _, it -> it.id }) { i, row ->
+            val side = sides[i]
+            val joinAbove = side != null && sides.getOrNull(i - 1) == side
+            val joinBelow = side != null && sides.getOrNull(i + 1) == side
+            val gap = when {
+                i == 0 -> 0.dp
+                joinAbove -> GROUP_GAP
+                // A reply belongs to the thinking that produced it.
+                row is Row.Assistant && shown[i - 1] is Row.Thought -> 8.dp
+                else -> BETWEEN_GROUPS
+            }
+            Box(Modifier
+                .animateItem(fadeInSpec = null, fadeOutSpec = null,
+                    placementSpec = if (reduce) null else spring(0.86f, THREAD_STIFFNESS, androidx.compose.ui.unit.IntOffset.VisibilityThreshold))
+                .padding(top = gap)) {
             when (row) {
                 is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) {
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                         pics[row.id]?.let { Pictures(it) }
                         if (row.text.isNotBlank()) Bubble(
-                            row.text, outgoing = true,
+                            row.text, outgoing = true, joinAbove = joinAbove, joinBelow = joinBelow,
                             quote = row.quote, highlighted = litRow == row.id,
                             onReply = { onReply(row.id, row.text) },
                             onQuoteTap = { id -> jumpToQuote(id) },
@@ -670,7 +687,7 @@ private fun Conversation(
                 }
                 is Row.Assistant -> Dropping(row.id, fresh = row.id in fresh) {
                     Bubble(
-                        row.text, outgoing = false, quote = row.quote, highlighted = litRow == row.id,
+                        row.text, outgoing = false, joinAbove = joinAbove, joinBelow = joinBelow, quote = row.quote, highlighted = litRow == row.id,
                         onReply = { onReply(row.id, row.text) },
                         onQuoteTap = { id -> jumpToQuote(id) },
                     )
@@ -678,12 +695,15 @@ private fun Conversation(
                 is Row.Task -> Dropping(row.id, fresh = row.id in fresh) { TaskCard(row) }
                 is Row.Thought -> ThoughtRow(row.text, row.startedAt, row.endedAt)
             }
+            }
         }
         // A session that sends no thought row of its own still shows a live one with the time only (THINK).
         item(key = "thinking") {
             val since = remember(ui.thinking) { System.currentTimeMillis() }
             val ownRow = rows.any { it is Row.Thought && it.endedAt == null }
-            AnimatedVisibility(ui.thinking && !ownRow, enter = fadeIn(tween(200, 150)), exit = fadeOut(tween(120))) { ThoughtRow("", since, null) }
+            AnimatedVisibility(ui.thinking && !ownRow, enter = fadeIn(tween(200, 150)), exit = fadeOut(tween(120))) {
+                Box(Modifier.padding(top = BETWEEN_GROUPS)) { ThoughtRow("", since, null) }
+            }
         }
     }
     JumpToBottom(visible = !atBottom && shown.isNotEmpty(), unseen = unseen, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomPad + 4.dp)) {
@@ -715,22 +735,68 @@ private fun JumpToBottom(visible: Boolean, unseen: Boolean, modifier: Modifier, 
     }
 }
 
-/** Your words rise out of the message field on their own spring (iOS: response 0.45, damping 0.85). */
+/**
+ * Your words rise into place (vibedesign 012 §4, the solid material): from 40 dp below, scale 0.9 → 1 over 380 ms on
+ * the strong ease-out, faded in over the first 120 ms. Grown from the bubble's own bottom corner on your side, so it
+ * reads as coming out of the field. Reduced motion keeps only the fade.
+ */
 @Composable
 private fun Rising(id: Long, fresh: Boolean, content: @Composable () -> Unit) {
     // Only a message just sent rises; one that scrolls back into view (or was there at launch) is simply there.
-    val y = remember(id) { Animatable(if (fresh) 1f else 0f) }
-    LaunchedEffect(id) { y.animateTo(0f, spring(0.85f, 195f)) }
-    Box(Modifier.graphicsLayer { translationY = y.value * 120.dp.toPx(); alpha = 1f - y.value * 0.6f }) { content() }
+    val p = remember(id) { Animatable(if (fresh) 0f else 1f) }
+    LaunchedEffect(id) { p.animateTo(1f, tween(SEND_MS, easing = EaseOutStrong)) }
+    val reduce = rememberReducedMotion()
+    Box(Modifier.graphicsLayer {
+        val k = p.value
+        alpha = (k * SEND_MS / FADE_IN_MS).coerceAtMost(1f)
+        if (!reduce) {
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f)
+            translationY = (1f - k) * 40.dp.toPx()
+            scaleX = 0.9f + 0.1f * k; scaleY = scaleX
+        }
+    }) { content() }
 }
 
-/** A reply arrives as a block that settles into place (spec MO4: not typed out letter by letter). */
+/**
+ * A reply opens where the thinking was (012 §5): from its top corner on the cat's side to its full size over 560 ms
+ * on the strong ease-out, faded in over the first 120 ms. A scale, not a size change, so the text is laid out once
+ * and never rewraps while it opens (spec MO4: not typed out letter by letter). Reduced motion keeps only the fade.
+ */
 @Composable
 private fun Dropping(id: Long, fresh: Boolean, content: @Composable () -> Unit) {
-    val k = remember(id) { Animatable(if (fresh) 1f else 0f) }
-    LaunchedEffect(id) { k.animateTo(0f, spring(0.9f, 260f)) }
-    Box(Modifier.graphicsLayer { translationY = -k.value * 14.dp.toPx(); alpha = 1f - k.value }) { content() }
+    val p = remember(id) { Animatable(if (fresh) 0f else 1f) }
+    LaunchedEffect(id) { p.animateTo(1f, tween(REPLY_MS, easing = EaseOutStrong)) }
+    val reduce = rememberReducedMotion()
+    Box(Modifier.graphicsLayer {
+        val k = p.value
+        alpha = (k * REPLY_MS / FADE_IN_MS).coerceAtMost(1f)
+        if (!reduce) {
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+            scaleX = 0.92f + 0.08f * k; scaleY = scaleX
+        }
+    }) { content() }
 }
+
+/** Who a row speaks for, for grouping: only bubbles group; a task card or a thought stands on its own. */
+private fun bubbleSide(row: Row): Boolean? = when (row) {
+    is Row.User -> if (row.text.isNotBlank()) true else null
+    is Row.Assistant -> false
+    else -> null
+}
+
+private val GROUP_GAP = 4.dp
+private val BETWEEN_GROUPS = 16.dp
+/** 012 §3, solid: response 0.42 s → stiffness (2π / 0.42)² ≈ 224, damping 0.86. */
+private const val THREAD_STIFFNESS = 224f
+private const val SEND_MS = 380
+private const val REPLY_MS = 560
+private const val FADE_IN_MS = 120
+/** vibedesign 011 --ease-out-strong: small parts settling right after an action. */
+private val EaseOutStrong = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+/** vibedesign 004: radii on the 4 dp grid. The outer corner, where a group's bubbles meet, and the tail. */
+private val BUBBLE_R = 20.dp
+private val JOIN_R = 8.dp
+private val TAIL_R = 4.dp
 
 /** MessageBubble: yours in the brand blue with the small corner bottom-right, the agent's in a white bubble with a soft shadow. */
 @Composable
@@ -741,13 +807,21 @@ private fun Dropping(id: Long, fresh: Boolean, content: @Composable () -> Unit) 
  */
 private fun Bubble(
     text: String, outgoing: Boolean,
+    /** 012 §1: the neighbours from the same sender, so the corners where they meet close and only the last has a tail. */
+    joinAbove: Boolean = false, joinBelow: Boolean = false,
     quote: Quote? = null,
     onReply: (() -> Unit)? = null,
     onQuoteTap: ((Long) -> Unit)? = null,
     highlighted: Boolean = false,
 ) {
     val t = tint
-    val shape = if (outgoing) RoundedCornerShape(19.dp, 19.dp, 6.dp, 19.dp) else RoundedCornerShape(19.dp, 19.dp, 19.dp, 6.dp)
+    // The sender's side: closed to JOIN_R where the group continues, the tail (TAIL_R) only at the group's end; the far
+    // side stays fully round. Reshaped over 200 ms when a message joins or leaves the group (012 §1).
+    val near = if (joinAbove) JOIN_R else BUBBLE_R
+    val nearBottom = if (joinBelow) JOIN_R else TAIL_R
+    val topNear by androidx.compose.animation.core.animateDpAsState(near, tween(200), label = "rTop")
+    val bottomNear by androidx.compose.animation.core.animateDpAsState(nearBottom, tween(200), label = "rBottom")
+    val shape = if (outgoing) RoundedCornerShape(BUBBLE_R, topNear, bottomNear, BUBBLE_R) else RoundedCornerShape(topNear, BUBBLE_R, BUBBLE_R, bottomNear)
     val haptics = LocalHapticFeedback.current
     val clip = androidx.compose.ui.platform.LocalClipboardManager.current
     var menu by remember { mutableStateOf(false) }
@@ -782,7 +856,7 @@ private fun Bubble(
         }) {
         Box {
         // The dim: everything but this bubble, at 8 % in light and 30 % in dark.
-        MenuScrim(menu, bubbleAt, cornerDp = 19f, dark = t.dark) { menu = false }
+        MenuScrim(menu, bubbleAt, cornerDp = BUBBLE_R.value, dark = t.dark) { menu = false }
         // The menu below the bubble, same edge, content width.
         if (onReply != null || actions.copy != null) MenuPopup(
             visible = menu,
@@ -972,4 +1046,11 @@ private fun lookName(s: MascotState): String = when (s) {
     MascotState.PhonePickup, MascotState.PhoneUse -> "Phone"
     MascotState.Working -> "Working"
     MascotState.Sleep -> "Sleep"
+}
+
+/** The activity behind a Compose context, through any wrappers (a themed context is not the activity itself). */
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

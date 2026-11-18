@@ -43,4 +43,6 @@
     <string name="cloud_notice_body">语音会发送到 %1$s 识别，识别后不保存。可在 设置 &gt; 语音输入 改成本机识别。</string>
     <string name="cloud_notice_continue">继续</string>
     <string name="cloud_notice_on_device">改用本机识别</string>
+    <string name="voice_call_no_mic">我拿不到麦克风，没法语音对话。可以在系统设置里给喵办开麦克风权限。</string>
+    <string name="voice_call_failed">语音对话没能开起来，再点一次试试？</string>
 </resources>
