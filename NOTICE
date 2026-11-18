@@ -1,0 +1,39 @@
+Pocket Agent
+============
+
+The app itself is licensed under the GNU Affero General Public License v3.0; see LICENSE.
+
+This file lists third-party material that is included in this repository rather than
+fetched at build time, with the licence it arrived under.
+
+Portions derived from DIYgod/pinky (Apache-2.0)
+-----------------------------------------------
+
+The risk-button word tables in
+`m0c-core/src/main/kotlin/dev/pocketagent/engine/RiskWords.kt` are derived from:
+
+  Project:  DIYgod/pinky — https://github.com/DIYgod/pinky
+  Commit:   288146226d4a47e57c3e24de3e1fbe9539edf6f5
+  Files:    internal/policy/words.go
+            (commitVerbs, commitPhrases, cjkCommitPrefixes, negativeWords, installVerbs,
+             cjkInstallPrefixes, callWords, callPhrases, cjkCallPrefixes, settingVerbs,
+             cjkMoneyKeywords)
+  Licence:  Apache License 2.0
+  Text:     third_party/pinky/LICENSE
+
+Only the word data was taken. The detection logic was rewritten in Kotlin for this code base
+(`RiskLabels.kt`) and is not a translation of Pinky's Go detector; the differences are listed in
+the header of `RiskWords.kt`. The open-URL tables in that file are ours, not Pinky's.
+
+Changes made to the derived data:
+
+  - the language groups Pinky keeps together are split per UI language (EN, ZH_HANS, ZH_HANT,
+    JA, KO, ES, FR, DE, PT, IT, RU);
+  - its Chinese list mixes Simplified and Traditional, so the two are separate tables here;
+  - its CJK place-word table (`cjkNegatives`) is not ported: dropping a label because it contains
+    a place word would stop "删除记录" (delete records) from being a deletion, and this code base
+    already had a fixed list of terms whose behaviour must not change.
+
+Apache-2.0 §4(d): this NOTICE file accompanies the derived data, and `third_party/pinky/LICENSE`
+carries the full licence text. No NOTICE file was present in the upstream project at that commit;
+the attribution above is written from its LICENSE and module metadata.
