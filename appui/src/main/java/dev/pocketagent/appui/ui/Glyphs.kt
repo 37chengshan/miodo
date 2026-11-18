@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Small line glyphs standing in for the SF Symbols the iOS app uses (no icon font dependency). */
-enum class Glyph { Menu, Compose, Plus, ArrowUp, Stop, Wave, Check, Cross, Back, Chevron, Gear }
+enum class Glyph { Menu, Compose, Plus, ArrowUp, Stop, Wave, Check, Cross, Back, Chevron, Gear, Mic, MicOff, Retry }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: Dp = 20.dp, weight: Dp = 2.dp) {
@@ -37,6 +37,16 @@ fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: D
             Glyph.Wave -> listOf(.3f, .6f, .9f, .6f, .3f).forEachIndexed { i, h -> val x = w * (.18f + i * .16f); drawLine(color, Offset(x, w * (.5f - h * .35f)), Offset(x, w * (.5f + h * .35f)), s, StrokeCap.Round) }
             Glyph.Check -> drawPath(Path().apply { moveTo(w * .2f, w * .52f); lineTo(w * .42f, w * .74f); lineTo(w * .8f, w * .28f) }, color, style = stroke)
             Glyph.Back -> drawPath(Path().apply { moveTo(w * .62f, w * .18f); lineTo(w * .3f, w * .5f); lineTo(w * .62f, w * .82f) }, color, style = stroke)
+            Glyph.Mic, Glyph.MicOff -> {
+                drawRoundRect(color, Offset(w * .37f, w * .12f), Size(w * .26f, w * .46f), CornerRadius(w * .13f), style = stroke)
+                drawPath(Path().apply { moveTo(w * .24f, w * .46f); quadraticTo(w * .24f, w * .72f, w * .5f, w * .72f); quadraticTo(w * .76f, w * .72f, w * .76f, w * .46f) }, color, style = stroke)
+                drawLine(color, Offset(w * .5f, w * .72f), Offset(w * .5f, w * .88f), s, StrokeCap.Round)
+                if (glyph == Glyph.MicOff) drawLine(color, Offset(w * .18f, w * .14f), Offset(w * .82f, w * .86f), s, StrokeCap.Round)
+            }
+            Glyph.Retry -> {
+                drawArc(color, -60f, 300f, false, Offset(w * .2f, w * .2f), Size(w * .6f, w * .6f), style = stroke)
+                drawPath(Path().apply { moveTo(w * .66f, w * .12f); lineTo(w * .66f, w * .3f); lineTo(w * .84f, w * .3f) }, color, style = stroke)
+            }
             Glyph.Chevron -> drawPath(Path().apply { moveTo(w * .4f, w * .22f); lineTo(w * .66f, w * .5f); lineTo(w * .4f, w * .78f) }, color, style = stroke)
             Glyph.Gear -> {
                 drawCircle(color, w * .17f, Offset(w / 2, w / 2), style = stroke)

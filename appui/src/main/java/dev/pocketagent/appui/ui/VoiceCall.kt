@@ -1,0 +1,179 @@
+package dev.pocketagent.appui.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.pocketagent.agent.Waiting
+import dev.pocketagent.appui.R
+import dev.pocketagent.appui.glass.rememberReducedMotion
+import dev.pocketagent.appui.mascot.Mascot
+import dev.pocketagent.appui.mascot.MascotState
+import kotlin.math.sin
+
+/** What the voice conversation is doing, as the panel shows it (VOICE-CHAT §2). The controller owns the real state machine. */
+sealed interface CallUi {
+    /** The microphone is open; [heard] is the words so far once a sentence is being recognised. */
+    data class Listening(val heard: String = "") : CallUi
+    data object Thinking : CallUi
+    /** The cat is speaking [line] (the sentence being played). */
+    data class Speaking(val line: String) : CallUi
+    /** A send is waiting; [windowOpen] once the whole prompt has been played and a spoken "确认发送" counts. */
+    data class Confirm(val approve: Waiting.Approve, val windowOpen: Boolean) : CallUi
+    /** The system unlock is up; the microphone is closed meanwhile. */
+    data object Verifying : CallUi
+    data class Finished(val line: String) : CallUi
+    data class Problem(val line: String, val retry: Boolean) : CallUi
+}
+
+/**
+ * The voice conversation, over the chat: the cat in the middle with a light that follows the sound (your
+ * voice while it listens, its own while it speaks), one status word, the sentence in large type, and at the
+ * bottom mute and the red end button. A send to approve shows the usual approval card, so a tap still works.
+ * [level] is read in the draw phase only (0..1, the microphone or the actual playback, never the download).
+ */
+@Composable
+fun VoiceCallPanel(
+    state: CallUi, level: () -> Float, muted: Boolean,
+    onMute: () -> Unit, onEnd: () -> Unit, onAllow: () -> Unit, onDeny: () -> Unit, onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val t = tint
+    val reduce = rememberReducedMotion()
+    val listening = state is CallUi.Listening && !muted
+    val speaking = state is CallUi.Speaking
+    Box(modifier.fillMaxSize().background(t.page)) {
+        HomeBackdrop(home = false, working = state is CallUi.Thinking, dark = t.dark)
+        Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.weight(0.8f))
+            // The cat, with a soft light behind it that swells with the sound.
+            val glow = if (speaking) t.blue else t.green
+            val pulse = rememberInfiniteTransition(label = "call").animateFloat(0f, 6.2832f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "ph")
+            Box(Modifier.size(232.dp).drawBehind {
+                val moving = (listening || speaking) && !reduce
+                val k = if (moving) level().coerceIn(0f, 1f) else 0f
+                val breathe = if (moving) 0.02f * sin(pulse.value) else 0f
+                val r = size.minDimension / 2f * (0.78f + 0.2f * k + breathe)
+                drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = if (listening || speaking) 0.22f else 0.08f), glow.copy(alpha = 0f)), center, r * 1.15f), r * 1.15f)
+            }, contentAlignment = Alignment.Center) {
+                Mascot(mascotFor(state), Modifier.size(176.dp), description = stringResource(R.string.call_mascot))
+            }
+            Spacer(Modifier.height(20.dp))
+            // One status word; TalkBack reads changes, not the waveform.
+            val label = stringResource(statusOf(state, muted))
+            BasicText(label, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = TextStyle(color = if (state is CallUi.Problem) t.red else t.secondaryLabel, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
+            Spacer(Modifier.height(14.dp))
+            // The sentence: what you are saying (grey, as it is recognised) or what the cat says (ink).
+            val line = when (state) {
+                is CallUi.Listening -> state.heard.ifBlank { null }?.let { it to false } ?: (stringResource(R.string.call_prompt) to false)
+                is CallUi.Speaking -> state.line to true
+                is CallUi.Finished -> state.line to true
+                is CallUi.Problem -> state.line to true
+                is CallUi.Confirm -> stringResource(if (state.windowOpen) R.string.call_say_confirm else R.string.call_reading) to true
+                CallUi.Thinking, CallUi.Verifying -> "" to true
+            }
+            AnimatedContent(line, transitionSpec = { (fadeIn(tween(220, 60)) + slideInVertically(tween(260)) { it / 6 }) togetherWith fadeOut(tween(120)) },
+                label = "call-line", modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp)) { (text, ink) ->
+                BasicText(text, Modifier.fillMaxWidth(), maxLines = 4, overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = if (ink) t.label else t.secondaryLabel, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center))
+            }
+            Spacer(Modifier.weight(1f))
+            AnimatedVisibility(state is CallUi.Confirm, enter = fadeIn(tween(200)) + slideInVertically(spring(0.85f, 380f)) { it / 3 },
+                exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 3 }) {
+                (state as? CallUi.Confirm)?.let { Box(Modifier.padding(bottom = 16.dp)) { ApprovalCard(it.approve, onDeny, onAllow) } }
+            }
+            Bars(active = (listening || speaking) && !reduce, color = if (speaking) t.blue else t.label.copy(alpha = 0.55f), level = level)
+            Spacer(Modifier.height(18.dp))
+            Row(Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                val muteLabel = stringResource(R.string.call_mute)
+                RoundAction(if (muted) Glyph.MicOff else Glyph.Mic, muteLabel, if (muted) t.solid else t.tertiaryFill, if (muted) t.onSolid else t.label, 60.dp,
+                    Modifier.semantics { stateDescription = if (muted) "on" else "off" }, onMute)
+                RoundAction(Glyph.Cross, stringResource(R.string.call_end), t.red, Color.White, 72.dp, Modifier, onEnd)
+                if (state is CallUi.Problem && state.retry) RoundAction(Glyph.Retry, stringResource(R.string.call_retry), t.tertiaryFill, t.label, 60.dp, Modifier, onRetry)
+                else Spacer(Modifier.size(60.dp))
+            }
+        }
+    }
+}
+
+internal fun mascotFor(s: CallUi) = when (s) {
+    is CallUi.Listening -> MascotState.Peek
+    CallUi.Thinking -> MascotState.Thinking
+    is CallUi.Speaking -> MascotState.PhoneUse
+    is CallUi.Confirm, CallUi.Verifying -> MascotState.Idle
+    is CallUi.Finished -> MascotState.Wave
+    is CallUi.Problem -> MascotState.Idle
+}
+
+internal fun statusOf(s: CallUi, muted: Boolean) = when (s) {
+    is CallUi.Listening -> if (muted) R.string.call_muted else R.string.call_listening
+    CallUi.Thinking -> R.string.call_thinking
+    is CallUi.Speaking -> R.string.call_speaking
+    is CallUi.Confirm -> R.string.call_confirm
+    CallUi.Verifying -> R.string.call_verifying
+    is CallUi.Finished -> R.string.call_done
+    is CallUi.Problem -> R.string.call_problem
+}
+
+/** Five soft bars that follow the sound; flat and still when nobody is speaking. Draw phase only. */
+@Composable
+private fun Bars(active: Boolean, color: Color, level: () -> Float) {
+    val ph = rememberInfiniteTransition(label = "bars").animateFloat(0f, 6.2832f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "b")
+    val on by animateFloatAsState(if (active) 1f else 0f, tween(220), label = "on")
+    Box(Modifier.size(width = 96.dp, height = 36.dp).clearAndSetSemantics {}.drawBehind {
+        val bw = 6.dp.toPx(); val gap = (size.width - bw * 5) / 4
+        val k = level().coerceIn(0f, 1f) * on
+        for (i in 0 until 5) {
+            val wob = 0.55f + 0.45f * sin(ph.value + i * 1.3f)
+            val h = (bw + (size.height - bw) * k * wob * (if (i == 2) 1f else if (i == 1 || i == 3) .8f else .55f)).coerceAtLeast(bw)
+            drawRoundRect(color, Offset(i * (bw + gap), (size.height - h) / 2f), Size(bw, h), CornerRadius(bw / 2f))
+        }
+    })
+}
+
+@Composable
+private fun RoundAction(glyph: Glyph, label: String, ground: Color, ink: Color, size: androidx.compose.ui.unit.Dp, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.size(size).clip(CircleShape).background(ground)
+        .clickable(role = Role.Button, onClickLabel = label, onClick = onClick).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center) { GlyphIcon(glyph, ink, size = size * 0.4f, weight = 2.4.dp) }
+}
