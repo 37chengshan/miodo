@@ -3,18 +3,27 @@ package dev.pocketagent.voice
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The real output: a streaming [AudioTrack] at the rate the server reported.
  *
- * Sized for latency, not throughput: the buffer is 4× the minimum (≈150 ms at 24 kHz, ~60 ms at
- * 8 kHz), so a stop is heard as immediate silence rather than a queue draining. [AudioTrack] is
- * created lazily on [play]; every method is safe to call after [release] (a playback may be stopped
- * mid-write from the UI thread), where writes report 0 instead of throwing.
+ * Sized for latency, not throughput: the buffer is a few times the minimum (≈150 ms at 24 kHz), so a
+ * stop is heard as immediate silence rather than a queue draining. The track is created on [play];
+ * every method is safe after [release], and safe to call while another thread is inside [write].
  *
- * The usage is a constructor argument because the right answer depends on the route: the voice-chat
- * demo wants the communication path (`VOICE_COMMUNICATION` + `MODE_IN_COMMUNICATION`, AEC-friendly),
- * while a plain read-aloud wants the assistant path. The controller picks it; this class only obeys.
+ * ## The write/stop contract
+ *
+ * `AudioTrack.write` is a blocking-ish native call. Holding a lock across it is what made an earlier
+ * version unable to stop a full track; instead this class uses one atomic [dead] flag and relies on
+ * two documented facts: `pause()`+`flush()` are safe while a write is in flight, and a write that
+ * loses the race simply delivers samples nobody hears.
+ *
+ * So [pauseAndFlush] does three things in order — stop accepting writes, pause, flush — and every
+ * [write] first checks whether writes are still accepted. A frame that slips out between the check
+ * and the flush is in the buffer the flush discards, which is why "no old frame is *heard*" holds
+ * even though "no old frame is *written*" cannot be guaranteed against a callback already in native
+ * code. The invariant the engine relies on is the former.
  */
 class AudioTrackSink(
     override val sampleRate: Int,
@@ -22,15 +31,34 @@ class AudioTrackSink(
     private val bufferMultiplier: Int = 4,
 ) : AudioSink {
 
-    private val lock = Any()
+    /**
+     * True once silence was requested or the track was released: from then on [write] returns 0 and
+     * [play] does nothing, which is what makes "stop" a promise rather than a request.
+     */
+    private val dead = AtomicBoolean(false)
+
     private val head = HeadCounter()
+    private val lock = Any()
     private var track: AudioTrack? = null
     private var framesWritten = 0L
-    private var bufferFrames = 0
-    private var dead = false
 
-    override fun play(): Unit = synchronized(lock) {
-        if (dead || track != null) return
+    override fun play() {
+        if (dead.get()) return
+        synchronized(lock) {
+            if (dead.get() || track != null) return
+            val created = open() ?: run {
+                dead.set(true)
+                return
+            }
+            // A streaming track's default start threshold is its whole buffer, so a sentence shorter
+            // than the buffer would never start playing: it would sit queued until release.
+            runCatching { created.setStartThresholdInFrames(1) }
+            track = created
+            runCatching { created.play() }.onFailure { dead.set(true) }
+        }
+    }
+
+    private fun open(): AudioTrack? {
         val minBytes = try {
             AudioTrack.getMinBufferSize(
                 sampleRate,
@@ -40,14 +68,15 @@ class AudioTrackSink(
         } catch (e: Exception) {
             -1
         }
-        if (minBytes <= 0) {
-            dead = true
-            return
-        }
-        val bytes = minBytes * bufferMultiplier
+        if (minBytes <= 0) return null
         val created = try {
             AudioTrack.Builder()
-                .setAudioAttributes(attributes(usage))
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(usage)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
                 .setAudioFormat(
                     AudioFormat.Builder()
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -55,99 +84,70 @@ class AudioTrackSink(
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build(),
                 )
-                .setBufferSizeInBytes(bytes)
+                .setBufferSizeInBytes(minBytes * bufferMultiplier)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         } catch (e: Exception) {
-            dead = true
-            return
+            return null
         }
         if (created.state != AudioTrack.STATE_INITIALIZED) {
             runCatching { created.release() }
-            dead = true
-            return
+            return null
         }
-        bufferFrames = created.bufferSizeInFrames
-        // A streaming track's default start threshold is its whole buffer, so a sentence shorter than
-        // the buffer would never start playing: it would sit queued until release. One frame of
-        // threshold starts playback as soon as there is anything to hear. Not on the Builder (there
-        // is no such setter there), hence the instance call before `play()`.
-        runCatching { created.setStartThresholdInFrames(1) }
-        track = created
-        runCatching { created.play() }.onFailure { dead = true }
-        Unit
+        return created
     }
 
     /**
-     * Back-pressure, bounded. `WRITE_BLOCKING` would be the natural call, but on a route that never
-     * consumes (a device that refused to start the track, a headset pulled out mid-sentence) it
-     * blocks the writer forever: no `Done`, no `Failed`, and `stop()` cannot report silence because
-     * the audio thread is wedged. So this writes non-blocking and waits, and gives up after
-     * [STALL_MS] of no progress — reported as 0 accepted frames, which the playback treats as "the
-     * output stopped taking audio" rather than as a finished sentence.
+     * One non-blocking write of [count] frames from [pcm].
+     *
+     * Returns the frames accepted (0 when the track is full for now), or a negative value when the
+     * track is gone. **Never blocks**: the engine's writer owns the retry loop and its deadline,
+     * because a blocking call here is a thread that cannot be stopped.
      */
     override fun write(pcm: ShortArray, count: Int): Int {
-        var written = 0
-        var idleMs = 0L
-        while (written < count) {
-            // The dead check and the native write are one critical section: otherwise a write can
-            // capture the track, `pauseAndFlush()` can flush it, and the old PCM lands in a paused
-            // track. The retry sleep stays *outside* the lock so a flush never waits on it.
-            val accepted = synchronized(lock) {
-                if (dead) return written
-                val current = track ?: return written
-                runCatching {
-                    current.write(pcm, written, count - written, AudioTrack.WRITE_NON_BLOCKING)
-                }.getOrElse { -1 }
-                    .also { if (it > 0) framesWritten += it }
-            }
-            if (accepted < 0) return -1          // the track died: report failure, not a short write
-            if (accepted > 0) {
-                written += accepted
-                idleMs = 0
-                continue
-            }
-            if (idleMs >= STALL_MS) return written
-            try {
-                Thread.sleep(IDLE_POLL_MS)
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
-                return written
-            }
-            idleMs += IDLE_POLL_MS
-        }
-        return written
+        if (dead.get() || count <= 0) return 0
+        val current = synchronized(lock) { track } ?: return -1
+        return runCatching {
+            current.write(pcm, 0, count, AudioTrack.WRITE_NON_BLOCKING)
+        }.getOrElse { -1 }
+            .also { accepted -> if (accepted > 0) synchronized(lock) { framesWritten += accepted } }
     }
 
     override fun framesWritten(): Long = synchronized(lock) { framesWritten }
 
     /**
-     * The rendered position, monotonic across the track's 32-bit wrap (see [HeadCounter]).
+     * The rendered position, monotonic across the track's 32-bit wrap.
      *
-     * `playbackHeadPosition` is cumulative and unsigned; `toLong()` on the `Int` keeps a wrapped value
-     * negative, so it is masked to its unsigned meaning before the counter sees it.
+     * A failure to read it returns the last known value rather than 0: a transient error must not
+     * look like "nothing has played", which would turn a working sentence into a fallback.
      */
     override fun playbackHeadFrames(): Long = synchronized(lock) {
-        val current = track ?: return 0
-        val raw = runCatching { current.playbackHeadPosition.toLong() and 0xFFFF_FFFFL }.getOrDefault(0L)
+        val current = track ?: return head.frames
+        val raw = runCatching { current.playbackHeadPosition.toLong() and 0xFFFF_FFFFL }.getOrNull()
+            ?: return head.frames
         head.advance(raw)
     }
 
+    /**
+     * The immediate silence of invariant 3: refuse further writes first, then pause and flush.
+     *
+     * Safe from any thread, including while [write] is inside native code; safe to call twice. After
+     * it returns, nothing this sink is asked to write can be heard.
+     */
     override fun pauseAndFlush() {
+        dead.set(true)
         val current = synchronized(lock) {
-            dead = true
-            // The flush resets the platform head to 0; the counter must start over from there.
             head.reset()
             track
         } ?: return
-        // Order matters: pause first so no frame slips out between flush and the stop flag.
+        // Pause before flush: a frame released between the two would otherwise be audible.
         runCatching { current.pause() }
         runCatching { current.flush() }
     }
 
     override fun release() {
+        dead.set(true)
         val current = synchronized(lock) {
-            dead = true
             val held = track
             track = null
             held
@@ -158,27 +158,14 @@ class AudioTrackSink(
     }
 
     companion object {
-
         /**
-         * The one entry point the engines use. [usage] is the configurable part the spec asks for:
-         * `USAGE_ASSISTANT` for plain read-aloud (media volume), `USAGE_VOICE_COMMUNICATION` with
-         * [bufferMultiplier] 3 for the voice-chat path, where the route must match AEC and a stop
-         * must be heard within one small buffer.
+         * The one entry point the engines use. [usage] is the configurable part: `USAGE_ASSISTANT` for
+         * plain read-aloud, `USAGE_VOICE_COMMUNICATION` with a smaller multiplier for the voice-chat
+         * route, where a stop must be heard inside one small buffer.
          */
         fun factory(
             usage: Int = AudioAttributes.USAGE_ASSISTANT,
             bufferMultiplier: Int = 4,
         ): AudioSinkFactory = AudioSinkFactory { rate -> AudioTrackSink(rate, usage, bufferMultiplier) }
-
-        /** How long a track may accept nothing before the writer gives up on it. */
-        private const val STALL_MS = 1_000L
-
-        /** How often a stalled write retries; kept short so a flush is never far behind. */
-        private const val IDLE_POLL_MS = 5L
-
-        private fun attributes(usage: Int): AudioAttributes = AudioAttributes.Builder()
-            .setUsage(usage)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build()
     }
 }

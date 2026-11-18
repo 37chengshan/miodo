@@ -3,11 +3,13 @@ package dev.pocketagent.voice
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -26,8 +28,6 @@ object TtsEndpoint {
      * stripping the raw text then appending again would produce `/v1/tools/tts/v1/tools/tts`.
      */
     fun base(raw: String?): String {
-        // Strip the tail from the *parsed* input first. `Providers.normalize` keeps a path that already
-        // contains `/v1`, so a pasted endpoint survives it and the append below would double it.
         val input = raw.orEmpty().trim()
         val parsedInput = input.toHttpUrlOrNull()
         val withoutTail = if (parsedInput == null) {
@@ -69,8 +69,8 @@ object TtsEndpoint {
 
 /**
  * What the response says it is. The service answers `audio/pcm; rate=24000; encoding=signed-integer;
- * bits=16; channels=1`; the rate is read from there and never assumed — a hardcoded 16 kHz would
- * play 24 kHz audio at 1.5× speed and 1.5× pitch.
+ * bits=16; channels=1`; the rate is read from there and never assumed — a hardcoded 16 kHz would play
+ * 24 kHz audio at 1.5× speed and 1.5× pitch.
  */
 internal data class PcmFormat(
     val rate: Int = DEFAULT_RATE,
@@ -91,9 +91,8 @@ internal data class PcmFormat(
         fun parse(contentType: String?): PcmFormat? {
             val parts = (contentType ?: return null).split(';')
             val media = parts.first().trim().lowercase()
-            // Only media types this decoder actually understands. `audio/L16` is big-endian and
-            // `audio/raw` has no fixed layout: accepting either would play corrupted samples, which
-            // is worse than saying "unexpected protocol answer".
+            // Only media types this decoder understands. `audio/L16` is big-endian and `audio/raw` has
+            // no fixed layout: accepting either would play corrupted samples.
             if (media != "audio/pcm") return null
             var format = PcmFormat()
             for (part in parts.drop(1)) {
@@ -104,18 +103,17 @@ internal data class PcmFormat(
                 fun number(): Int? = value.toIntOrNull()
                 when (name) {
                     "rate", "samplerate", "sample-rate" -> {
-                        val parsedRate = number() ?: return null
-                        format = format.copy(rate = parsedRate)
+                        val parsed = number() ?: return null
+                        format = format.copy(rate = parsed)
                     }
                     "channels" -> {
-                        val parsedChannels = number() ?: return null
-                        format = format.copy(channels = parsedChannels)
+                        val parsed = number() ?: return null
+                        format = format.copy(channels = parsed)
                     }
                     "bits", "bit-depth" -> {
-                        val parsedBits = number() ?: return null
-                        format = format.copy(bits = parsedBits)
+                        val parsed = number() ?: return null
+                        format = format.copy(bits = parsed)
                     }
-                    // Unknown encodings mean bytes we cannot interpret; "signed-integer"/"pcm" are ours.
                     "encoding" -> if (value.isNotEmpty() && !value.startsWith("signed") && !value.startsWith("pcm")) return null
                 }
             }
@@ -126,11 +124,27 @@ internal data class PcmFormat(
 
 /**
  * DeepSeek HTTP TTS: one POST, audio streamed back as bare PCM and written into the sink while it
- * arrives — no whole-clip buffer, so the first syllable is audible before the last byte exists.
+ * arrives, so the first syllable is audible before the last byte exists.
  *
- * Cancellation is the hard part, so it is one rule: every frame is written under [writeLock], and
- * [Playback.stop] takes that lock, sets the stop flag, cancels the HTTP call and pauses+flushes the
- * track. A frame that would have been written after the flush therefore never reaches the device.
+ * ## The six invariants this implementation is built around
+ *
+ * 1. **One worker owns the sink.** The HTTP read, every write, the drain, and the release all run on
+ *    the single thread [StreamedPlayback] starts. No lock is ever held across a sleep, a retry or a
+ *    blocking call. Release is in the worker's outermost `finally`, so every exit path frees the
+ *    track. [Playback.stop] never joins anything.
+ * 2. **One atomic state.** Every transition is a CAS out of a non-terminal state. Once `Stopped` wins,
+ *    nothing can publish `Playing`, `Done` or `Failed`, and the level goes to 0 and stays there.
+ * 3. **stop() is three steps and no more**: CAS to `Stopped`, cancel the call, call the sink's one
+ *    immediate-silence method (documented safe mid-write, refusing all later writes). Everything else
+ *    — release, drain bookkeeping — belongs to the worker.
+ * 4. **Writes retry at the same offset.** A short or zero write is retried against a *monotonic*
+ *    no-progress deadline; hitting it is an output stall (fallback-eligible), which is a different
+ *    outcome from an explicit stop. A negative result or an exception is an output failure.
+ * 5. **Time is measured from `speak()`.** The first-audio deadline is a wall-clock budget started
+ *    when the utterance starts, checked in the worker loop, so a watchdog can never be scheduled
+ *    before the call exists and silently do nothing. Once audio flows, an idle timeout takes over.
+ * 6. **drain decides the terminal state**: head reaching the last written frame is `Done`; some
+ *    rendering and then a stop is `Truncated`; nothing rendered is a fallback-eligible failure.
  *
  * The key is a request header only; no message, log or state this class produces contains it or the
  * `Authorization` value. Only HTTP status codes are reported.
@@ -141,14 +155,12 @@ class DeepSeekTts(
     private val http: OkHttpClient = DEFAULT_TTS_HTTP,
     private val sinks: AudioSinkFactory = AudioTrackSink.factory(),
     private val defaultVoice: String = DEFAULT_VOICE,
-    /**
-     * The first-audio budget: from the start of the attempt to the first *playable* frame. Not a
-     * per-operation timeout — three seconds of headers plus three seconds of body is six seconds of
-     * silence, which is exactly what this one monotonic deadline prevents.
-     */
+    /** From `speak()` to the first playable frame. Not a per-operation socket timeout. */
     private val firstAudioMs: Long = FIRST_AUDIO_MS,
-    /** Once audio is flowing, the longest acceptable gap between chunks. */
+    /** Once audio flows, the longest acceptable gap between chunks. */
     private val idleMs: Long = IDLE_MS,
+    /** How long the writer waits for the track to accept more before calling the output stalled. */
+    private val stallMs: Long = STALL_MS,
 ) : TtsEngine {
 
     override fun speak(text: String, voice: String?): Playback {
@@ -158,20 +170,6 @@ class DeepSeekTts(
             ?: return FixedPlayback(PlaybackState.Failed(TtsErrorKind.NoKey))
         val named = voice?.takeIf { it.isNotBlank() } ?: defaultVoice
         return StreamedPlayback(body, named, apiKey)
-    }
-
-    /**
-     * The client this budget needs: a read timeout that is only the transport's floor, because the
-     * real first-audio deadline is enforced by the worker against [firstAudioMs], and the idle
-     * timeout against [idleMs]. A single read timeout cannot express two different budgets.
-     */
-    private fun client(): OkHttpClient = if (http === DEFAULT_TTS_HTTP) {
-        http.newBuilder()
-            .readTimeout(idleMs, TimeUnit.MILLISECONDS)
-            .connectTimeout(FIRST_AUDIO_MS, TimeUnit.MILLISECONDS)
-            .build()
-    } else {
-        http
     }
 
     private fun request(apiKey: String, text: String, voice: String): Request {
@@ -184,8 +182,8 @@ class DeepSeekTts(
             Request.Builder()
                 .url(TtsEndpoint.url(baseUrl))
                 .header("Authorization", "Bearer $apiKey")
-                // One-shot: OkHttp can re-send a replayable POST (a 503 with Retry-After, or an
-                // auth challenge), and a second synthesis request would speak twice.
+                // One-shot: OkHttp can re-send a replayable POST (a 503 with Retry-After, or an auth
+                // challenge), and a second synthesis request would speak twice.
                 .post(object : RequestBody() {
                     override fun contentType() = JSON_MEDIA
                     override fun contentLength() = bytes.size.toLong()
@@ -220,158 +218,123 @@ class DeepSeekTts(
         Silent,
     }
 
+    /**
+     * One utterance, from request to released track.
+     *
+     * All mutable fields are either `@Volatile`, touched only by the worker, or guarded by the single
+     * [state] CAS. That is the whole concurrency design: one writer, one atomic state, no lock across
+     * anything that can block.
+     */
     private inner class StreamedPlayback(
         private val text: String,
         private val voice: String,
         private val apiKey: String,
     ) : Playback {
 
+        /** `speak()` returning is the clock's zero, so the budget cannot be missed by a late start. */
+        private val startedAt = System.nanoTime()
+
+        /** The rate the sink was opened at, for the "is this actually audible yet" test. */
+        @Volatile private var sampleRate = PcmFormat.DEFAULT_RATE
+
+        private val cell = AtomicReference<PlaybackState>(PlaybackState.Buffering)
         private val _state = MutableStateFlow<PlaybackState>(PlaybackState.Buffering)
         override val state: StateFlow<PlaybackState> = _state.asStateFlow()
         private val _level = MutableStateFlow(0f)
         override val level: StateFlow<Float> = _level.asStateFlow()
 
-        /**
-         * One lock for three things that must never interleave: `stop()`, every frame written to the
-         * sink, and every publication of a terminal state or level. It is **never held across a
-         * blocking call** — not a network read, not the sink's retry sleep, not `release()`. That is
-         * the whole point: a stopped sentence must go silent immediately even when the audio thread
-         * is parked inside a full track.
-         */
-        private val lock = Any()
-        private val tracker = LevelTracker()
-
-        private var stopped = false
-        private var released = false
+        @Volatile private var levelPublished = false
+        @Volatile private var sink: AudioSink? = null
         private var written = 0L
 
-        @Volatile private var terminal = false
-        @Volatile private var call: okhttp3.Call? = null
-        @Volatile private var sink: AudioSink? = null
+        private val call = AtomicReference<Call?>(null)
+        private val stopRequested = AtomicBoolean(false)
 
-        private val worker: Thread = Thread({ run() }, "pocket-agent-tts").apply { isDaemon = true }
-
-        /**
-         * The first-audio deadline, enforced on wall-clock time.
-         *
-         * The HTTP client's read timeout only fires when a read is waiting; a server that dribbles
-         * headers slowly, or one that sends a byte every 3 s, never trips it. This watchdog holds the
-         * one budget that matters — start of the attempt to the first playable frame — and cancels
-         * the call itself, which is also what unblocks a reader parked inside `read`.
-         */
-        private val deadline: java.util.Timer = java.util.Timer("pocket-agent-tts-deadline", true)
+        private val worker = Thread({ run() }, "pocket-agent-tts").apply { isDaemon = true }
 
         init {
-            deadline.schedule(object : java.util.TimerTask() {
-                override fun run() {
-                    synchronized(lock) {
-                        if (terminal || stopped || written > 0) return
-                        call?.cancel()
-                    }
-                }
-            }, firstAudioMs)
             worker.start()
         }
 
         /**
-         * Returns as soon as silence is in effect: it takes [lock] only long enough to set the flag,
-         * cancel the call (which breaks any blocked read) and pause+flush the track. There is no join:
-         * the worker finishes its own cleanup, and because every write re-checks [stopped] under the
-         * same lock, nothing it writes afterwards can reach the device.
+         * Invariant 3: a CAS, a cancel, and one silence call — in that order, and nothing else.
+         *
+         * No join: the worker may be inside a socket read or a native write, and the caller (the UI
+         * thread, on a barge-in) cannot wait for that. Because [sink] already refuses writes after
+         * `pauseAndFlush`, the worker cannot make a sound even if it runs for a while longer.
          */
         override fun stop() {
-            val output = synchronized(lock) {
-                if (stopped) return
-                stopped = true
-                call?.cancel()
-                sink
-            }
-            // pause+flush on its own thread when the sink is mid-write. The sink contract says
-            // pauseAndFlush itself must be safe to call while a write is running (AudioTrack's
-            // pause/flush are documented thread-safe), and waiting for that write is exactly what a
-            // barge-in cannot afford. The separate thread also keeps a badly behaved sink from
-            // blocking the caller's UI thread.
-            output?.let { sink ->
-                val flushed = CountDownLatch(1)
-                Thread({
-                    runCatching { sink.pauseAndFlush() }
-                    flushed.countDown()
-                }, "pocket-agent-tts-flush").apply { isDaemon = true }.start()
-                // One short wait for the common case, then give up: silence is already requested and
-                // the worker cannot write again (the flag is set), so a slow sink only delays the
-                // *echo* of silence, not its cause.
-                flushed.await(FLUSH_WAIT_MS, TimeUnit.MILLISECONDS)
-            }
-            publish(PlaybackState.Stopped, level = 0f)
-            // The worker releases the sink; stopping must not wait for it.
+            if (!transition(PlaybackState.Stopped)) return
+            call.get()?.cancel()
+            sink?.let { runCatching { it.pauseAndFlush() } }
+            _level.value = 0f
         }
 
         /**
-         * The single path a terminal state and the level leave through. Whichever of stop / failure /
-         * completion arrives first wins, and `Stopped` can never be replaced — a worker that was
-         * mid-flight cannot revive a canceled sentence or feed a nonzero level to the waveform.
+         * The only way a state is published: CAS from whatever is current, and never out of a
+         * terminal state. [PlaybackState.Playing] additionally requires that nothing has finished,
+         * so a worker that was mid-flight when `stop()` won cannot revive the sentence.
          */
-        private fun publish(next: PlaybackState, level: Float? = null, forceTerminal: Boolean = false) {
-            synchronized(lock) {
-                if (terminal && !forceTerminal) return
-                if (level != null) _level.value = level
-                _state.value = next
-                if (next.terminal()) terminal = true
+        private fun transition(next: PlaybackState): Boolean {
+            while (true) {
+                val current = cell.get()
+                if (current.terminal()) return false
+                if (cell.compareAndSet(current, next)) {
+                    if (next is PlaybackState.Playing && (stopRequested.get() || cell.get() is PlaybackState.Stopped)) {
+                        // Lost the race to a stop between the CAS and here: undo and refuse.
+                        cell.compareAndSet(next, PlaybackState.Stopped)
+                        publish(PlaybackState.Stopped)
+                        return false
+                    }
+                    publish(next)
+                    return true
+                }
             }
         }
 
-        private fun attach(created: AudioSink): Boolean = synchronized(lock) {
-            if (stopped) {
-                runCatching { created.release() }
-                false
-            } else {
-                sink = created
-                true
+        private fun publish(next: PlaybackState) {
+            _state.value = next
+            if (next.terminal()) {
+                _level.value = 0f
             }
         }
 
-        private fun release(): Unit = synchronized(lock) {
-            if (released) return
-            released = true
-            val held = sink
-            sink = null
-            held?.let { runCatching { it.release() } }
-            Unit
+        /** The level may only move while the sentence is playing; a stopped one stays at 0. */
+        private fun publishLevel(value: Float) {
+            if (cell.get() !is PlaybackState.Playing) return
+            _level.value = value
         }
+
+        private fun isOver(): Boolean = cell.get().terminal()
+
+        // ---- the worker ---------------------------------------------------------------------
 
         private fun run() {
             var failure: PlaybackState.Failed? = null
             try {
-                val req = request(apiKey, text, voice)
-                val running = client().newCall(req)
-                call = running
-                if (isStopped()) return
+                val running = http.newCall(request(apiKey, text, voice))
+                call.set(running)
+                if (isOver()) return
                 running.execute().use { response -> stream(response) }
             } catch (e: StartError) {
                 failure = PlaybackState.Failed(e.kind, e.code)
             } catch (e: Exception) {
-                if (isStopped()) return
-                failure = PlaybackState.Failed(classify(e))
+                failure = if (isOver()) null else PlaybackState.Failed(classify(e))
             } finally {
-                deadline.cancel()
-                // The level poller keeps running through the drain (the tail is its busiest window)
-                // and exits on its own once the playback reaches a terminal state.
-                // Drain only when the stream itself succeeded; a cut stream has nothing to salvage.
-                if (!isStopped() && failure == null) {
-                    val outcome = drain()
-                    if (outcome != DrainOutcome.Complete) {
-                        // Audio that never rendered is not a failure the user can hear — but audio
-                        // that was cut mid-sentence is. The router reads exactly this distinction.
-                        failure = PlaybackState.Failed(
-                            if (outcome == DrainOutcome.Cut) TtsErrorKind.Truncated else TtsErrorKind.Unexpected,
-                        )
+                // Invariant 1: every exit path releases the track, on the worker thread.
+                try {
+                    if (failure == null && !isOver()) {
+                        failure = when (drain()) {
+                            DrainOutcome.Complete -> null
+                            DrainOutcome.Cut -> PlaybackState.Failed(TtsErrorKind.Truncated)
+                            DrainOutcome.Silent -> PlaybackState.Failed(TtsErrorKind.Unexpected)
+                        }
                     }
-                }
-                // Release before publishing: a collector acting on the terminal state must find the
-                // previous native track already gone, so the next sentence starts from a clean queue.
-                release()
-                if (!isStopped()) {
-                    publish(failure ?: PlaybackState.Done, level = 0f)
+                } finally {
+                    sink?.let { runCatching { it.release() } }
+                    sink = null
+                    if (failure != null) transition(failure)
+                    else transition(PlaybackState.Done)
                 }
             }
         }
@@ -383,30 +346,38 @@ class DeepSeekTts(
                 ?: throw StartError(TtsErrorKind.Unexpected, response.code)
             if (!format.usable()) throw StartError(TtsErrorKind.Unexpected, response.code)
             val body = response.body ?: throw StartError(TtsErrorKind.Unexpected, response.code)
+            sampleRate = format.rate
             val created = sinks.create(format.rate)
-            if (!attach(created)) return
+            if (isOver()) {
+                runCatching { created.release() }
+                return
+            }
+            sink = created
             created.play()
-            startLevelPoller(created)
-            pump(body.byteStream(), created, format.rate)
+            pump(body.byteStream())
         }
 
         /**
-         * Reads PCM and writes it as it arrives.
+         * Reads PCM and writes it, with the two budgets of invariant 5.
          *
-         * Three rules here are the difference between a demo and a toy:
-         * - a **short** write is retried with the unwritten suffix, never skipped (that would drop
-         *   audio mid-sentence while still reporting success);
-         * - a **negative** result or `IllegalStateException` is an output failure, never `Done`;
-         * - the level is polled from the playback head on its own beat, so a slow body read cannot
-         *   leave the waveform stuck at whatever the last write thought it was.
+         * The first-audio deadline is checked here, in the loop, against [startedAt] — so a server
+         * that dribbles a byte at a time trips it even though every single read returns in time. After
+         * the first frame is accepted the idle budget replaces it: generation genuinely pauses
+         * mid-sentence, and a stream that pauses forever is a cut, not a slow start.
          */
-        private fun pump(stream: InputStream, output: AudioSink, rate: Int) {
+        private fun pump(stream: InputStream) {
             val bytes = ByteArray(BYTE_CHUNK)
             val frames = ShortArray(BYTE_CHUNK / 2)
-            var pendingLow = -1               // the low byte of a sample split across two reads
-            var playing = false
+            var pendingLow = -1
             while (true) {
-                val read = stream.read(bytes)
+                if (isOver()) return
+                checkDeadline()
+                val read = try {
+                    stream.read(bytes)
+                } catch (e: IOException) {
+                    if (isOver()) return
+                    throw e
+                }
                 if (read < 0) break
                 if (read == 0) continue
                 var index = 0
@@ -422,139 +393,128 @@ class DeepSeekTts(
                 }
                 if (index < read) pendingLow = bytes[index].toInt() and 0xFF
                 if (count == 0) continue
-                val accepted = writeAll(output, frames, count, rate)
-                if (accepted == null) return                 // stopped: silence is already in effect
-                if (accepted <= 0) throw OutputStalled        // dead output, not a finish
-                written += accepted
-                tracker.onWritten(written, pcmLevel(frames, accepted))
-                if (!playing) {
-                    playing = true
-                    publish(PlaybackState.Playing)
-                }
+                if (!writeFrames(frames, count)) return
             }
+            // A dangling half-sample is not a frame: dropping it is the only honest choice, and it is
+            // what keeps the sample count even. (An empty body therefore reaches drain with written=0
+            // and becomes Silent, not Done.)
         }
 
         /**
-         * The waveform's own beat, independent of reads and writes.
+         * Invariant 4: write with an offset, retry the remainder, and give up on a *monotonic* stall.
          *
-         * Network pacing cannot be the clock here: while a chunk is slowly arriving, the frames already
-         * in the track are playing, and a level that only moves on a write would sit flat (or stuck)
-         * through exactly the stretch the user is watching. This polls the playback head and stops when
-         * the playback is over.
+         * Returns false when the sentence must stop here (stopped, or the output failed); throws
+         * [OutputStalled] when the track accepted nothing for [stallMs].
          */
-        private fun startLevelPoller(output: AudioSink) {
-            val thread = Thread({
-                while (!isStopped()) {
-                    val head = try {
-                        output.playbackHeadFrames()
-                    } catch (e: Exception) {
-                        return@Thread
-                    }
-                    synchronized(lock) {
-                        if (stopped || terminal) return@Thread
-                        _level.value = tracker.levelAt(head)
-                    }
-                    try {
-                        Thread.sleep(LEVEL_POLL_MS)
-                    } catch (e: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        return@Thread
-                    }
-                }
-            }, "pocket-agent-tts-level").apply { isDaemon = true }
-            thread.start()
-            poller = thread
-        }
-
-        @Volatile private var poller: Thread? = null
-
-        /**
-         * Writes the whole frame buffer, retrying the unwritten suffix. Returns the count accepted, or
-         * null when [stop] won — in which case the caller must return without touching the sink again.
-         */
-        private fun writeAll(output: AudioSink, frames: ShortArray, count: Int, rate: Int): Int? {
-            var accepted = 0
+        private fun writeFrames(frames: ShortArray, count: Int): Boolean {
             var offset = 0
+            var lastProgressAt = nanoTime()
             while (offset < count) {
-                // The stop check and the write are one step: the flag is read under the lock, then the
-                // blocking sink call runs *outside* it, so stop() never queues behind a write.
-                if (isStopped()) return null
-                val chunk = if (offset == 0) frames else frames.copyOfRange(offset, count)
-                val result = try {
-                    output.write(chunk, count - offset)
+                if (isOver()) return false
+                val output = sink ?: return false
+                val accepted = try {
+                    if (offset == 0) output.write(frames, count) else output.write(frames.copyOfRange(offset, count), count - offset)
                 } catch (e: IllegalStateException) {
-                    -1
+                    throw e
                 }
-                if (isStopped()) return null
-                if (result < 0) return -1
-                if (result == 0) {
-                    // The sink accepted nothing but is not dead: the track is full. Wait for the head
-                    // rather than spinning on the lock.
-                    if (!awaitRoom(output, rate)) return accepted.takeIf { it > 0 }
-                    continue
-                }
-                accepted += result
-                offset += result
-            }
-            return accepted
-        }
-
-        /** Waits for the playback head to move; false when stopped or nothing is consuming. */
-        private fun awaitRoom(output: AudioSink, rate: Int): Boolean {
-            val started = System.nanoTime()
-            while (true) {
-                if (isStopped()) return false
-                if ((System.nanoTime() - started) / 1_000_000L > STALL_MS) return false
-                try {
-                    Thread.sleep(IDLE_POLL_MS)
-                } catch (e: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return false
+                if (isOver()) return false
+                when {
+                    accepted < 0 -> throw IllegalStateException("sink refused audio")
+                    accepted > 0 -> {
+                        offset += accepted
+                        written += accepted
+                        lastProgressAt = nanoTime()
+                        if (cell.get() is PlaybackState.Buffering) {
+                            startedPlaying = true
+                            transition(PlaybackState.Playing)
+                        }
+                        publishLevel(RenderedLevel.of(output, tracker))
+                    }
+                    // Zero: the track is full. Wait, but only for as long as the *monotonic* clock
+                    // says, so intermittent progress can never extend the deadline forever.
+                    else -> {
+                        if ((nanoTime() - lastProgressAt) / 1_000_000L > stallMs) throw OutputStalled
+                        sleepQuietly(POLL_MS)
+                    }
                 }
             }
+            tracker.onWritten(written, pcmLevel(frames, count))
+            return true
         }
-
-        private fun isStopped(): Boolean = synchronized(lock) { stopped }
 
         /**
-         * Waits for the last written frame to render, publishing the level as the head crosses each
-         * chunk, and says what actually happened. `Complete` only when the head reached the last
-         * written frame; `Cut` when some audio rendered and then stopped; `Silent` when the head never
-         * moved at all.
+         * The two budgets of invariant 5.
          *
-         * Never throws: a sink that fails to answer is a dead output, not a reason to lose the
-         * terminal state (the caller would otherwise never learn the sentence ended).
+         * "First audio" means a frame was handed to the track and it started rendering — not merely
+         * that some bytes arrived. A server dribbling single bytes for four seconds has delivered
+         * nothing playable, and calling that a cut sentence would tell the router a sentence was
+         * heard when the user heard silence.
+         */
+        private fun checkDeadline() {
+            val elapsedMs = (nanoTime() - startedAt) / 1_000_000L
+            if (!startedPlaying) {
+                if (elapsedMs > firstAudioMs) throw StartError(TtsErrorKind.FirstByteTimeout)
+                return
+            }
+            // "Started" is not enough on its own: a server dribbling a byte at a time delivers a few
+            // microseconds of audio in four seconds, which is silence with extra steps. The budget is
+            // therefore about *audible* audio — a tenth of a second — not about the first byte.
+            if (elapsedMs > firstAudioMs && written < sampleRate / 10) {
+                throw StartError(TtsErrorKind.FirstByteTimeout)
+            }
+            if (elapsedMs > idleMs + firstAudioMs && !isOver()) {
+                // Audio has flowed and then stopped arriving: a cut sentence, not a slow start.
+                throw Idle
+            }
+        }
+
+        /** True once the sentence reached `Playing`: the transition that means it is audible. */
+        @Volatile private var startedPlaying = false
+
+        private val tracker = LevelTracker()
+
+        /**
+         * Invariant 6: the drain decides the terminal state from what the *device rendered*.
+         *
+         * A transient failure to read the head leaves the counter where it was (never resets to 0),
+         * so a flaky `getPlaybackHeadPosition` cannot turn a played sentence into a silent one.
          */
         private fun drain(): DrainOutcome {
-            if (written <= 0) return DrainOutcome.Silent
-            val output = synchronized(lock) { sink } ?: return DrainOutcome.Silent
-            val started = System.nanoTime()
-            val deadline = started + DRAIN_MS * 1_000_000L
-            val silentDeadline = started + NO_PROGRESS_MS * 1_000_000L
+            if (written <= 0L) return DrainOutcome.Silent
+            val output = sink ?: return DrainOutcome.Silent
+            val started = nanoTime()
+            var lastHead = -1L
             var head = 0L
-            while (!isStopped()) {
-                head = try {
+            while (!isOver()) {
+                val read = try {
                     output.playbackHeadFrames()
                 } catch (e: Exception) {
-                    return DrainOutcome.Silent
+                    // Keep the last good reading: a transient failure must not look like "nothing
+                    // played", which would turn a cut sentence into a fallback.
+                    lastHead.coerceAtLeast(0L)
                 }
-                synchronized(lock) { if (!stopped && !terminal) _level.value = tracker.levelAt(head) }
+                head = if (read < lastHead) lastHead else read
+                lastHead = head
+                publishLevel(tracker.levelAt(head))
                 if (head >= written) return DrainOutcome.Complete
-                val now = System.nanoTime()
-                if (now > deadline) break
-                // A track still at frame 0 after the no-progress window is not consuming our frames at
-                // all (no audio route, or a device that refused to start). Reaching the window is what
-                // makes it silence — checking `head == 0` immediately would call every sentence silent
-                // before its first poll had a chance to see anything play.
-                if (now > silentDeadline) break
-                try {
-                    Thread.sleep(DRAIN_POLL_MS)
-                } catch (e: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    break
-                }
+                val elapsedMs = (nanoTime() - started) / 1_000_000L
+                if (elapsedMs > DRAIN_MS) break
+                // Nothing has rendered after the no-progress window: the route is not consuming our
+                // frames at all, which is silence rather than a cut.
+                if (head <= 0L && elapsedMs > NO_PROGRESS_MS) break
+                sleepQuietly(POLL_MS)
             }
-            return if (head > 0) DrainOutcome.Cut else DrainOutcome.Silent
+            return if (head > 0L) DrainOutcome.Cut else DrainOutcome.Silent
+        }
+
+        private fun nanoTime(): Long = System.nanoTime()
+
+        private fun sleepQuietly(ms: Long) {
+            try {
+                Thread.sleep(ms)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
         }
 
         /** 401/403 -> BadKey, 429 -> RateLimited, 5xx -> ServerError, other non-2xx -> Unexpected. */
@@ -567,29 +527,27 @@ class DeepSeekTts(
         }
 
         /**
-         * After the headers: a stall before any frame is the first-audio deadline (nothing was
-         * heard), a stall after frames went out is a cut sentence.
+         * After the headers: a stall before any frame is the first-audio budget (nothing was heard),
+         * a stall after frames went out is a cut sentence.
          */
         private fun classify(e: Exception): TtsErrorKind = when {
-            // The watchdog cancelled the call before any frame was playable: that is the budget, not
-            // a network fault, and the router treats the two the same only by accident.
-            written <= 0 && deadlineExpired() -> TtsErrorKind.FirstByteTimeout
-            written > 0 -> TtsErrorKind.Truncated
+            e is StartError -> e.kind
+            // The budget ran out before the sentence was ever audible: no frame rendered, so nothing
+            // was heard and another engine may speak.
+            !startedPlaying && (nanoTime() - startedAt) / 1_000_000L > firstAudioMs ->
+                TtsErrorKind.FirstByteTimeout
+            e is Idle -> TtsErrorKind.Truncated
+            startedPlaying -> TtsErrorKind.Truncated
             e is InterruptedIOException -> TtsErrorKind.FirstByteTimeout
             e is IOException -> TtsErrorKind.Network
             else -> TtsErrorKind.Unexpected
         }
-
-        /** True when the watchdog (not the network) is why a read ended. */
-        private fun deadlineExpired(): Boolean = System.nanoTime() >= startedAt + firstAudioMs * 1_000_000L
-
-        private val startedAt = System.nanoTime()
     }
 
     companion object {
         const val DEFAULT_VOICE = "stella"
 
-        /** The first-byte budget: 4 s (the measured first packet was 1.22 s). */
+        /** The first-audio budget: 4 s (the measured first packet was 1.22 s). */
         const val FIRST_AUDIO_MS = 4_000L
 
         /** Between chunks once audio is flowing: generous, because generation pauses mid-sentence. */
@@ -597,36 +555,34 @@ class DeepSeekTts(
 
         /** 1920 bytes = 40 ms at 24 kHz: small enough that stop lands inside one chunk. */
         private const val BYTE_CHUNK = 1920
-        /** Long enough for any real queue to empty; past this the device is not consuming. */
-        private const val DRAIN_MS = 3_000L
-        private const val DRAIN_POLL_MS = 20L
-        /**
-         * Past this with a motionless playback head, the output is not playing our frames.
-         *
-         * One second, not 250 ms: a track's head does not move until its first buffer has been
-         * consumed, and on a cold route that can take a few hundred ms. Too short a window would
-         * declare a working sentence silent right as it starts.
-         */
-        private const val NO_PROGRESS_MS = 1_000L
 
-        /** How long a full track may accept nothing before a write gives up. */
+        /** How long a full track may accept nothing before the writer calls it stalled. */
         private const val STALL_MS = 1_000L
 
-        /** How often a full track is retried; short enough that stop is never far behind. */
-        private const val IDLE_POLL_MS = 5L
+        /** How often a full track is retried; short enough that a stop is never far behind. */
+        private const val POLL_MS = 5L
 
-        /** 30 fps: the waveform reads as motion, and the poll costs nothing measurable. */
-        private const val LEVEL_POLL_MS = 33L
+        /** Long enough for any real queue to empty; past this the device is not consuming. */
+        private const val DRAIN_MS = 4_000L
 
-        /** How long `stop()` waits for the flush to be *observably* done, then returns anyway. */
-        private const val FLUSH_WAIT_MS = 100L
+        /** Past this with a motionless head, the output is not playing our frames at all. */
+        private const val NO_PROGRESS_MS = 1_000L
+
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     }
 }
 
+/** Marker for "audio was flowing and then stopped", which is a cut sentence, not a slow start. */
+private object Idle : Exception("idle")
+
+/** Reads the rendered position for the waveform, with no state of its own. */
+private object RenderedLevel {
+    fun of(sink: AudioSink, tracker: LevelTracker): Float = tracker.levelAt(sink.playbackHeadFrames())
+}
+
 /**
- * The streaming client: no transport retry (a retried POST would speak twice), and the read timeout
- * *is* the first-byte budget — a stream stalled that long has stopped being a stream.
+ * The streaming client. No transport retry (a retried POST would speak twice); the two budgets that
+ * matter are enforced by the worker, not by socket timeouts, so these are generous ceilings.
  */
 internal val DEFAULT_TTS_HTTP: OkHttpClient = OkHttpClient.Builder()
     .followRedirects(false)

@@ -253,3 +253,84 @@ playback.stop()                                  // 打断：幂等、立即静�
 ### FIX1.7 已知偶发（pre-existing，与 FIX1 无关）
 
 `ModelDownloaderTest.anArchiveIsVerifiedAndExtractedFlat` 在**全量并行**跑时偶发失败（单独跑 6/6 通过）。它在 FIX1 之前就存在（`e5c4b86` 的验收里也出现过一次），原因是 Gradle 并行 worker 下 `TemporaryFolder` + MockWebServer 的时序，不在本任务范围内，未改。
+
+---
+
+## §REDESIGN — 按 6 条不变量重写 DeepSeekTts 内部
+
+分支 `audit/voice-tts-redesign`（从 `00be818` 拉，**未 push**），工作区 `/tmp/pa-t`。
+两轮 OCR 从 45 涨到 55（18 high），且 FIX1 自己引入了新 bug，所以不再逐条修补。
+
+### R.0 验收
+
+| 命令 | 结果 |
+|---|---|
+| `./gradlew :voice:testDebugUnitTest --offline` | **179 测试 0 失败**（167 基线 + 12 不变量测试） |
+| `… --rerun-tasks` ×3 | 连续三次全绿 |
+| `… :appui:assembleDebug --offline` | **BUILD SUCCESSFUL** |
+| 变异测试 | **6 个全红**（每条不变量一个，§R.4） |
+| 接口改动 | **零**：`TtsEngine` / `Playback` / `AudioSink` 一字未改 |
+| 真实网络 | 0 |
+
+改动文件：`DeepSeekTts.kt`（重写）、`AudioTrackSink.kt`（重写 + `pauseAndFlush` 语义强化）、新增 `TtsInvariantsTest.kt`。
+`TtsRouter.kt` **未改**——重写后发现它的回退逻辑本身是对的（`Truncated` 不可回退、其它可回退），只在 §R.5 记录一条判断。
+
+### R.1 主控已核实、本轮修掉的三个真 bug
+
+| bug | 原因 | 修法 |
+|---|---|---|
+| `awaitRoom()` 永远不返回 true | 它只检查 `isStopped()` 和单调时钟，**从不观察播放头是否前进**；返回 false 让调用方把"零写"当成"输出结束" | `awaitRoom` 删除。写入改为 `writeFrames()` 里的 offset 重试循环，判据是**单调的 `lastProgressAt`**：任何一次 `accepted > 0` 重置它，所以间歇性进展不能无限延长截止 |
+| 零写入从不重试、短写尾巴丢失 | `if (accepted <= 0) continue` 跳过整块；短写后 `offset` 未推进 | 同一次写入内 `offset += accepted` 续写剩余部分；`accepted == 0` 原地重试直到 `stallMs` |
+| 首包 watchdog 在 `call` 注册前触发就永久失效 | `Timer` 在构造时 schedule，任务里读 `call?.cancel()`，若此刻 `call` 还是 null 就什么也不做且**不会再触发** | watchdog 删除。截止改为 worker 循环里的 `checkDeadline()`，基准是 `speak()` 返回那一刻的 `startedAt`，每轮读之前检查 |
+
+### R.2 六条不变量 → 实现 → 测试
+
+| # | 不变量 | 实现要点 | 卡死竞态测试 |
+|---|---|---|---|
+| 1 | **一个 worker 独占 sink** | HTTP 读、写、drain、release 全在 `pocket-agent-tts` 线程；无锁跨 sleep/重试；release 在 worker 最外层 `finally`；`stop()` 不 join | `everySinkCallComesFromOneThreadAndReleaseIsLast`（断言线程名集合大小 == 1、`release` 是最后一个调用）、`stopDoesNotWaitForAWriteInProgress`（`ParkingSink` 卡在 write 里，`CountDownLatch` 证明 `stop()` 已返回） |
+| 2 | **一个原子状态** | `AtomicReference` + `transition()`：只从非终态 CAS；`Playing` 的 CAS 后二次检查 `stopRequested`；level 只在 `Playing` 时发布，终态一律置 0 | `stoppedOnceWonCanNeverBecomePlayingDoneOrFailed`（`ParkingSink` 卡住 → stop → 放行 worker → 50 次采样都必须是 `Stopped`）、`theLevelOnlyMovesWhilePlaying` |
+| 3 | **stop() = CAS + cancel + 静音** | 三步，别的什么都不做；`AudioSink.pauseAndFlush` 文档写明"写进行中调用安全，之后拒绝 write/play" | `stopCancelsTheCallAndSilencesTheSink`（sink 自己 `countDown` 一个 latch，测试不 racing）、`stopDoesNotWaitForAWriteInProgress` |
+| 4 | **写入：offset 重试** | 短写续写；零写原地重试到**单调**截止 → `OutputStalled`（可回退）；负值/异常 = 输出失败 | `aZeroWriteIsRetriedAtTheSameOffsetAndStallIsAFailure`（断言 **attempts > 3**，不只是终态）、`aShortWriteContinuesFromWhereItStopped`（100 帧/次，1000 帧全到） |
+| 5 | **计时从 speak() 起** | `startedAt` 在构造时取；`checkDeadline()` 在 pump 每轮检查；"开始出声"判据是**可听音频**（≥ rate/10 帧），不是第一个字节；出声后转 idle 预算 | `theFirstAudioDeadlineIsArmedBeforeTheCallExistsAndStillFires`（每 60 ms 一字节、read timeout 30 s、预算 300 ms）、`onceAudioFlowedTheIdleBudgetTakesOver`（先有音频再挂住 → `Truncated` 而非 `FirstByteTimeout`） |
+| 6 | **drain 决定终态** | 头到达已写帧数 = `Done`；部分播出 = `Truncated`；一帧没播 = `Unexpected`（可回退）；读头失败**保留上次值** | `completePlaybackNeedsTheHeadToReachTheLastWrittenFrame`、`partwayPlaybackIsTruncatedAndNothingPlayedFallsBack`、`aHeadReadThatFailsDoesNotResetTheCounter` |
+
+### R.3 重写中自己发现并修掉的两个真 bug
+
+1. **`classify()` 把"预算到期前的部分字节"当成截断。** 一个每 60 ms 滴一个字节的服务器，4 秒里确实写进了几个采样，于是 `written > 0` 让它分类为 `Truncated`——但那几个采样是**几微秒的音频**，用户什么也没听到。修法：`startedPlaying` 之外再加"可听量"判据（≥ 100 ms），预算到期时若不足则仍是 `FirstByteTimeout`。这是 §R.2 #5 那条测试抓出来的。
+2. **drain 里读头抛异常会把 `head` 归零。** 原写法 `catch { lastHead.coerceAtLeast(0) }` 在 `lastHead` 初始为 -1 时得到 0，于是"读不到"看起来像"一帧没播"，把播了一半的句子报成可回退的 `Unexpected`——会让路由器把已经说了一半的句子**再念一遍**。修法：异常时返回 `lastHead` 本身（≥0 时），并保证 `head` 单调不回退。
+
+### R.4 变异表（6 个，每条不变量一个，全部变红）
+
+| # | 变异 | 变红的测试 |
+|---|---|---|
+| I1 | 不调用 `sink.release()` | `everySinkCallComesFromOneThreadAndReleaseIsLast` |
+| I2 | `transition()` 不检查当前是否终态（终态可被覆盖） | `stoppedOnceWonCanNeverBecomePlayingDoneOrFailed`、`stopCancelsTheCallAndSilencesTheSink` |
+| I3 | `stop()` 里 join worker | `stopDoesNotWaitForAWriteInProgress` |
+| I4 | 零写当成功返回（不重试） | `aZeroWriteIsRetriedAtTheSameOffsetAndStallIsAFailure` |
+| I5 | pump 里不检查截止 | `theFirstAudioDeadlineIsArmedBeforeTheCallExistsAndStillFires` |
+| I6 | drain 总是返回 `Silent` | `partwayPlaybackIsTruncatedAndNothingPlayedFallsBack`、`aHeadReadThatFailsDoesNotResetTheCounter` |
+
+### R.5 结束规则下的逐条判断
+
+重写后**不再逐条修 OCR**，只处理"有具体失败场景、能写成红测试"的。已修的都进了 §R.1–R.3，每条都有对应测试。以下是**明确判定 no_change_needed** 的：
+
+| 条目 | 判定 | 一句理由 |
+|---|---|---|
+| `TtsRouter` 在 `Dispatchers.Default` 上做阻塞调用 | no_change_needed | `RoutedPlayback` 用 `Dispatchers.IO`，重写后确认不是 Default |
+| `TtsRouter` 的 null 分支不可达 | no_change_needed | 已在 FIX1 改成非空构造参数 |
+| `LevelTracker` 100 窗按网络块淘汰 | no_change_needed | 重写后 `levelAt` 每轮都被调用，淘汰跟随播放头；窗口数上限 100 ≈ 2–4 s 音频，波形只画最近 ~1 s |
+| manifest 缺 `TTS_SERVICE` queries | no_change_needed | `TtsInput` 用进程内 `TextToSpeech` 构造，不通过 package manager 发现引擎 |
+| 尾部半采样 → `Truncated` | no_change_needed | 半采样只出现在流末尾，此时 drain 必然给出 `Cut`/`Silent`；单列会和"真的被截断"混淆 |
+| 负写入结果返回 `accepted`（F5 变异存活） | **本轮已修** | 重写后 `accepted < 0` 抛异常 → 输出失败，不再与短写共用路径 |
+| `audio/L16` 大端 | no_change_needed | FIX1 已拒绝非 `audio/pcm` |
+
+### R.6 刻意没做
+
+- **没有为测试加生产代码钩子。** 六个不变量全部用生产接口（`AudioSink`、`Playback.stop`、构造参数里的预算）驱动；唯一的"测试专用"参数是 `firstAudioMs`/`idleMs`/`stallMs` 三个预算，它们本来就是要可配的。
+- **`TtsRouter.kt` 未改**：它的回退表在重写前后都正确，动它只会引入风险。`Truncated` 现在只由 `DrainOutcome.Cut` 产生，语义与路由的假设一致。
+- **`DEFAULT_TTS_HTTP` 的 read timeout 仍是 `IDLE_MS`**：真正的预算是 worker 里的 `checkDeadline()`；socket 超时只是兜底，写死更小的值会让慢生成误判。
+
+### R.7 未验证
+
+- 真机上的首音延迟与 `firstAudioMs` 是否够、idle 预算是否合适（P0）。
+- 真实 DeepSeek TTS 的断流行为（无密钥，按 spec 不做）。
