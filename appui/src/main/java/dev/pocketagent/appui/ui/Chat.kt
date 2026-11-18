@@ -315,7 +315,18 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             Composer(draft, { draft = it }, busy = ui.busy, backdrop = backdrop,
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
                 focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { sendNow() },
-                stop = session::stop, talk = {})
+                stop = session::stop,
+                // The field's own microphone turns the field into the bar in place (VOICE-UI2 #1).
+                talk = { if (!voiceBarOpen) { voiceBarOpen = true; voiceBar.start() } },
+                voiceBar = voiceBar,
+                // Its own entry, never the same control: this one opens a full spoken call (VOICE-UI2 #2).
+                onVoiceCall = {
+                    voiceCallOpen = true
+                    callController = FakeCallController(voiceScope, Waiting.Approve("微信", "妈妈", "我今晚晚点回家，不用等我吃饭～")).also { it.start() }
+                },
+                // Disabled, saying why, only while the bar really holds the microphone.
+                voiceCallBusy = if (VoiceMic.owner == VoiceMic.Owner.Bar) stringResource(R.string.voice_call_busy) else null,
+                )
             if (onGalleryNext != null) {
                 BasicText(stringResource(R.string.gallery_next), Modifier.align(Alignment.CenterHorizontally).clickable { onGalleryNext() }.padding(8.dp),
                     style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
@@ -335,10 +346,13 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
         LaunchedEffect(voiceCallOpen) {
             if (voiceCallOpen) {
-                // The call needs no field: drop focus (which closes the keyboard) and take the microphone.
+                // The call needs no field: drop focus and hide the keyboard *explicitly* (freeFocus alone leaves the
+                // IME up at 2x font, where it covered the panel's own controls), then take the microphone.
                 runCatching { focus.freeFocus() }
+                keyboard?.hide()
                 VoiceMic.take(VoiceMic.Owner.Call)
             }
         }

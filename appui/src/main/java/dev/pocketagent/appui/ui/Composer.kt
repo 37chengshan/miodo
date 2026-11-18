@@ -153,6 +153,11 @@ fun Composer(
         // VOICE-UI2 #1: while the bar is open the field becomes the bar in place — same sheet, same height, so the
         // messages above never jump. The row itself is fixed at 44 dp either way.
         val barPhase = voiceBar?.phase
+        // No room beside the field (2x font, narrow window): the same entry, one row up and right-aligned.
+        if (entryAbove) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            val open = onVoiceCall
+            if (open != null) VoiceCallEntry(backdrop, busy = voiceCallBusy, onClick = open)
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             Modifier.weight(1f)
@@ -213,15 +218,11 @@ fun Composer(
             }
             }
         }
-        } // the field's Row
         // VOICE-UI2 #2: the spoken conversation has its own entry beside the field, at the same place on both
         // pages. It is never the field's microphone: that one dictates into the draft, this one opens a call.
         // Disabled, saying why, while the recording bar holds the microphone.
         if (!entryAbove && onVoiceCall != null) VoiceCallEntry(backdrop, busy = voiceCallBusy, onClick = onVoiceCall)
-    }
-    if (entryAbove) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.End) {
-        val open = onVoiceCall
-        if (open != null) VoiceCallEntry(backdrop, busy = voiceCallBusy, onClick = open)
+        } // the field's Row
     }
     }
 }
