@@ -176,6 +176,8 @@ fun HomeBackdrop(home: Boolean, working: Boolean, dark: Boolean, modifier: Modif
     val chatDrift = animateFloatAsState(if (working && !home && !reduce) 1f else 0f, tween(600), label = "drift")
     val homeDrift = animateFloatAsState(if (home && !reduce) 1f else 0f, tween(1000), label = "breath")
     val sinkPx = with(LocalDensity.current) { 260.dp.toPx() }
+    // tt 2026-11-18: in light mode the page behind the field is plain white, no coloured light.
+    if (!dark) { Box(modifier.fillMaxSize().drawBehind { drawRect(Color.White) }); return }
     Box(modifier.fillMaxSize().drawBehind { drawRect(t.page) }) {
         MeshLayer(LightMesh.chat, dark, chatDrift)
         // Sink and fade are read while drawing the layer: the page behind does not recompose while the light moves.
