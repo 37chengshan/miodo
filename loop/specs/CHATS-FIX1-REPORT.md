@@ -23,7 +23,7 @@ mascot 资源从 `pocket-agent-int/appui/src/main/assets/mascot` 复制到 `appu
 | 7 | VoiceCallPreviewActivity.kt:31（重建后状态回退） | **no_change_needed**：同上，文件不存在。 |
 | 8 | ThinkingPreviewActivity.kt:25-26（法语手机：标签中文 + 脚本英文） | **no_change_needed**：该文件用 `resources.configuration.locales[0].language.startsWith("zh")` 选脚本，与应用「只有 `values`(zh) / `values-en`」的回落一致——法语手机标签是中文，脚本也是中文（`ZH`）。OCR 描述的「中文标签 + 英文脚本」在这里不会发生。 |
 | 9 | **Home.kt:80-83（`settled` 没被调用方跟踪）** | **成立，未改**（理由见 §4）。 |
-| 10 | **Home.kt:196（快速二次点 Forget 删错一条）** | **成立，机制已由 #1 的共享修复覆盖**，另加了 keying（见 §4）。 |
+| 10 | **Home.kt:196（快速二次点 Forget 删错一条）** | **成立，机制已由 #1 的共享修复覆盖**（退出中的菜单不再接收点击）；keying 本身无法证伪，已还原（§4.2）。 |
 
 **合计**：10 条 → 3 条修复（1/2/3）、5 条 no_change_needed（文件不存在或描述与代码不符）、2 条成立但本单不落代码（§4 写明理由与位置）。
 
