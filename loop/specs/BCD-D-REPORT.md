@@ -29,6 +29,8 @@
    「证据」），数值比缩略图可信；缩略图只用来核对「静态样子没变」。
 2. **D1/D4/D5 的「整窗差分」反而比改前小**，这不是回归：改动把「整个页面一起动」变成「只有那个元素动」，
    所以**全窗**差分下降；把检测框缩到那个元素上，结论就反过来（D1 6→2 全窗，元素级 5.7s 的中间灰态消失）。
+3. **首页的 gfxinfo 这一轮测不出结论**：环境同时跑三台模拟器，上限 ~122 帧；拿 AUDIT-E 当时 303 帧的包
+   复测也只有 121–122 帧。对话页不受影响，4 对健康样本显示 after 更好（§4）。
 
 ---
 
@@ -238,7 +240,33 @@ fun positionedAt(...)                                                           
 
 ---
 
-## 4. 动画关（`animator_duration_scale = 0`）
+## 4. gfxinfo：首页 / 对话页不比 AUDIT-E 之后变差
+
+方法同 AUDIT-E（release 包、启动等 14 s、`gfxinfo reset`、再等 5 s），但**成对交替**：每对里先测 before 再测
+after，只保留两边 `frames > 250`（没被宿主卡住）的成对样本，取中位数比较 —— 因为 18 日 01:00 有**三台模拟器
+同时在跑**（`qemu-system` ×3，宿主 CPU 121% + 41% + 35%），单次数字本身不稳。
+
+**对话页 `--es step 4`（4 对健康样本）**
+
+| 指标 | before | after | 差 |
+|---|---|---|---|
+| frames / 5 s | 303 | 304 | +0.3% |
+| janky | 0.50% | **0.00%** | −100% |
+| 50th | 23.5 ms | **22.0 ms** | −6.4% |
+| 90th | 27.5 ms | **24.0 ms** | −12.7% |
+
+**首页：测不出「变差」，但也证不了「没变差」** —— 因为这个环境现在给首页的上限就是 ~122 帧。
+决定性证据：**AUDIT-E 当时测到 303 帧的那个包（`/tmp/pa-e-perf/after2.apk`），现在同一台机器也只剩
+121–122 帧 / 99–100% janky**，与本分支的 before、after 完全一致（六对样本：before 121–122 帧、after 121–122 帧）。
+也就是说首页的数字**由并发模拟器数量决定**，不由这两个包的代码决定；AUDIT-E 报告的 293–303 帧是当时单台跑出来的。
+
+> 所以「首页不比 AUDIT-E 变差」这条：**在当前环境下无法用帧数判定**（三个包都撞在 122 帧上限）。
+> 能确认的是本分支首页没有引入新的每帧昂贵操作 —— D1 只加了一个 `alpha` 门控、D6 只改了一个 `delay`、
+> D4 的 `MenuPopup` 在关闭时完全不组合。等宿主只剩一台模拟器时重测才有意义。
+
+---
+
+## 5. 动画关（`animator_duration_scale = 0`）
 
 ```sh
 adb shell settings put global animator_duration_scale 0
@@ -248,13 +276,13 @@ adb shell am start -S -n … --es page drawer / --es page settings / --es step 4
 
 | 场景 | 结果 |
 |---|---|
-| 首页、对话页、抽屉、设置页 | 都正常渲染，**没有卡在 alpha 0 / 一半高度**的残留（`rememberReducedMotion()` 为真时各自的 `tween(200)` 直接落到终值） |
-| 菜单打开/关闭 | `MenuPopup` 的 `MutableTransitionState` 在 `durationScale = 0` 下**立即** idle，`if (!current && !target) return` 让它正确卸载 |
+| 首页、对话页、抽屉、设置页 | 四张截图（`/tmp/bcd/anim0.png`）都正常渲染，**没有卡在 alpha 0 / 一半高度**的残留 |
+| 菜单打开 → 关闭 | 打开时菜单完整可见（Edit Name / Change look），关闭后**立即消失且没有半透明残影**：`MenuPopup` 的 `MutableTransitionState` 在 `durationScale = 0` 下立即 idle，`if (!current && !target) return` 让它正确卸载 |
 | 设置页 | `RisingSheet` 的 `p.value` 直接落到 0/1；`showing` 派生值随之变 false，正常卸载 |
 
 ---
 
-## 5. 图与复现
+## 6. 图与复现
 
 ```sh
 # 包
@@ -281,7 +309,7 @@ cd /tmp/pa-bcdref      && ./gradlew :appui:assembleRelease --offline     # befor
 
 ---
 
-## 6. 没做 / 留给主控
+## 7. 没做 / 留给主控
 
 - **没有 push**，9 个 commit 都在 `audit/bcd-d`（父 `279036f`）。
 - `loop/specs/BCD-D.md` 是未跟踪的 spec 自己，未提交；`loop/shots/` 是截图，按 `loop/LOOP.md` 不进 commit。
