@@ -33,5 +33,7 @@
                 <action android:name="dev.pocketagent.m0c.CMD" />
             </intent-filter>
         </receiver>
+        <activity android:name="dev.pocketagent.appui.VoiceCallPreviewActivity" android:exported="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
     </application>
 </manifest>

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- VOICE-UI2 recording bar (voice input, Muse style) -->
+    <string name="voice_bar">Recording</string>
+    <string name="voice_bar_delete">Discard this recording</string>
+    <string name="voice_bar_stop">Stop and transcribe</string>
+    <string name="voice_bar_send">Stop and send</string>
+    <string name="voice_bar_recognising">Transcribing</string>
+    <string name="voice_bar_limit">Reached the 120 s limit</string>
+    <string name="voice_bar_no_mic">No microphone permission</string>
+    <string name="voice_bar_go_settings">Go to Settings</string>
+    <string name="voice_bar_failed">Didn’t catch that (%1$s)</string>
+    <string name="voice_bar_empty">Heard nothing</string>
+    <string name="voice_bar_elapsed">%1$s recorded</string>
+    <!-- voice conversation entry -->
+    <string name="cd_voice_call">Voice call</string>
+    <string name="voice_call_busy">The recording bar is using the microphone</string>
+    <string name="voice_bar_busy">The voice call is using the microphone</string>
+    <string name="voice_bar_no_engine">Speech recognition isn’t set up yet</string>
+    <string name="voice_bar_bad_key">The speech key was rejected</string>
+    <string name="voice_bar_network">No network</string>
+    <string name="voice_bar_timeout">Transcription timed out</string>
+    <string name="voice_bar_too_long">That recording is too long</string>
+    <string name="voice_bar_failed_generic">Transcription failed</string>
+    <string name="settings_call">Voice call</string>
+    <string name="call_settings_voice">Voice</string>
+    <string name="call_settings_voice_footer">Which voice the cat speaks in. DeepSeek\'s default is stella.</string>
+    <string name="call_voice_stella">stella</string>
+    <string name="call_voice_stella_why">Default, the most natural Mandarin</string>
+    <string name="call_voice_tide">tide</string>
+    <string name="call_settings_preview">Preview</string>
+    <string name="call_settings_play">Play</string>
+    <string name="call_settings_previewing">Playing…</string>
+    <string name="call_settings_preview_footer">Reads one line in the chosen voice. Until the real TTS lands this only demonstrates the playing state.</string>
+    <string name="call_settings_fallback">Fallback</string>
+    <string name="call_settings_system_voice">Use the system voice</string>
+    <string name="call_settings_system_voice_why">When the network is down or TTS fails, read with the phone\'s own voice</string>
+    <string name="call_settings_fallback_footer">Off: a failed announcement stops and says why instead of switching voices.</string>
+    <string name="call_settings_voice_name">%1$s</string>
+    <string name="voice_bar_mic_lost">Another app took the microphone, so the recording stopped</string>
+    <string name="voice_bar_close">Close</string>
+    <string name="cloud_notice_title">Speech is recognised in the cloud</string>
+    <string name="cloud_notice_body">The audio is sent to %1$s to be recognised and is not kept afterwards. You can switch to on-device recognition in Settings &gt; Voice input.</string>
+    <string name="cloud_notice_continue">Continue</string>
+    <string name="cloud_notice_on_device">Use on-device instead</string>
+</resources>

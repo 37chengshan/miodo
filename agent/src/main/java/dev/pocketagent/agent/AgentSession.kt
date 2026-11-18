@@ -29,5 +29,9 @@ interface AgentSession {
      */
     fun restore(rows: List<Row>): Boolean
 
+    /** Attaches [quote] to the newest row of this kind (the message just sent). */
+    fun quoteLast(quote: Quote)
+
+
     fun close()
 }

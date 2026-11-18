@@ -139,3 +139,11 @@ object AgentLogic {
         }
     }
 }
+
+/** Rows with the newest [Row.User] carrying [quote]; the page calls this right after a send. */
+fun quoteLastUser(rows: List<Row>, quote: Quote): List<Row> {
+    val i = rows.indexOfLast { it is Row.User }
+    if (i < 0) return rows
+    val r = rows[i] as Row.User
+    return rows.toMutableList().also { it[i] = r.copy(quote = quote) }
+}

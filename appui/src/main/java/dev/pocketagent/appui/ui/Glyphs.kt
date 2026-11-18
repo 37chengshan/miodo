@@ -16,7 +16,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Small line glyphs standing in for the SF Symbols the iOS app uses (no icon font dependency). */
-enum class Glyph { Menu, Compose, Plus, ArrowUp, Stop, Wave, Check, Cross, Back, Chevron, Gear }
+enum class Glyph {
+    Menu, Compose, Plus, Minus, ArrowUp, ArrowDown, Pencil, Stop, Wave, Check, Cross, Back, Chevron, Gear,
+    Mic, MicOff, Retry, Phone,
+    // AUDIT-H-FIX1: the bubble menu gets its own four, so Reply is not also Share and Copy is not "edit".
+    /** A bent arrow turning back to the left: reply. */
+    Reply,
+    /** Two sheets, one behind the other: copy. */
+    Copy2,
+    /** An I-beam text cursor: select text. */
+    TextCursor,
+    /** An arrow leaving a box: share. */
+    Share,
+}
 
 @Composable
 fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: Dp = 20.dp, weight: Dp = 2.dp) {
@@ -31,12 +43,74 @@ fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: D
                 drawPath(Path().apply { moveTo(w * .42f, w * .58f); lineTo(w * .45f, w * .45f); lineTo(w * .78f, w * .12f); lineTo(w * .91f, w * .25f); lineTo(w * .58f, w * .58f); close() }, color, style = stroke)
             }
             Glyph.Plus -> { drawLine(color, Offset(w * .5f, w * .18f), Offset(w * .5f, w * .82f), s, StrokeCap.Round); drawLine(color, Offset(w * .18f, w * .5f), Offset(w * .82f, w * .5f), s, StrokeCap.Round) }
+            Glyph.Minus -> drawLine(color, Offset(w * .2f, w * .5f), Offset(w * .8f, w * .5f), s, StrokeCap.Round)
             Glyph.ArrowUp -> { drawLine(color, Offset(w * .5f, w * .85f), Offset(w * .5f, w * .18f), s, StrokeCap.Round)
                 drawPath(Path().apply { moveTo(w * .2f, w * .46f); lineTo(w * .5f, w * .16f); lineTo(w * .8f, w * .46f) }, color, style = stroke) }
+            Glyph.ArrowDown -> { drawLine(color, Offset(w * .5f, w * .15f), Offset(w * .5f, w * .82f), s, StrokeCap.Round)
+                drawPath(Path().apply { moveTo(w * .2f, w * .54f); lineTo(w * .5f, w * .84f); lineTo(w * .8f, w * .54f) }, color, style = stroke) }
+            Glyph.Pencil -> {
+                drawLine(color, Offset(w * .22f, w * .78f), Offset(w * .68f, w * .32f), s, StrokeCap.Round)
+                drawPath(Path().apply { moveTo(w * .74f, w * .14f); lineTo(w * .86f, w * .26f); lineTo(w * .4f, w * .72f); lineTo(w * .28f, w * .6f); close() }, color, style = stroke)
+            }
             Glyph.Stop -> drawRoundRect(color, Offset(w * .25f, w * .25f), Size(w * .5f, w * .5f), CornerRadius(w * .08f))
             Glyph.Wave -> listOf(.3f, .6f, .9f, .6f, .3f).forEachIndexed { i, h -> val x = w * (.18f + i * .16f); drawLine(color, Offset(x, w * (.5f - h * .35f)), Offset(x, w * (.5f + h * .35f)), s, StrokeCap.Round) }
             Glyph.Check -> drawPath(Path().apply { moveTo(w * .2f, w * .52f); lineTo(w * .42f, w * .74f); lineTo(w * .8f, w * .28f) }, color, style = stroke)
             Glyph.Back -> drawPath(Path().apply { moveTo(w * .62f, w * .18f); lineTo(w * .3f, w * .5f); lineTo(w * .62f, w * .82f) }, color, style = stroke)
+            Glyph.Mic, Glyph.MicOff -> {
+                drawRoundRect(color, Offset(w * .37f, w * .12f), Size(w * .26f, w * .46f), CornerRadius(w * .13f), style = stroke)
+                drawPath(Path().apply { moveTo(w * .24f, w * .46f); quadraticTo(w * .24f, w * .72f, w * .5f, w * .72f); quadraticTo(w * .76f, w * .72f, w * .76f, w * .46f) }, color, style = stroke)
+                drawLine(color, Offset(w * .5f, w * .72f), Offset(w * .5f, w * .88f), s, StrokeCap.Round)
+                if (glyph == Glyph.MicOff) drawLine(color, Offset(w * .18f, w * .14f), Offset(w * .82f, w * .86f), s, StrokeCap.Round)
+            }
+            // A handset: the spoken conversation's own entry. Drawn as the usual earpiece outline, tilted.
+            Glyph.Phone -> {
+                drawPath(Path().apply {
+                    moveTo(w * .22f, w * .30f); lineTo(w * .30f, w * .20f); lineTo(w * .44f, w * .26f)
+                    lineTo(w * .40f, w * .40f); lineTo(w * .60f, w * .60f); lineTo(w * .74f, w * .56f)
+                    lineTo(w * .80f, w * .70f); lineTo(w * .70f, w * .80f); lineTo(w * .56f, w * .74f)
+                    lineTo(w * .60f, w * .60f)
+                }, color, style = stroke)
+                drawPath(Path().apply {
+                    moveTo(w * .22f, w * .30f); quadraticTo(w * .14f, w * .42f, w * .30f, w * .58f)
+                    quadraticTo(w * .44f, w * .74f, w * .60f, w * .60f)
+                }, color, style = stroke)
+            }
+            Glyph.Retry -> {
+                drawArc(color, -60f, 300f, false, Offset(w * .2f, w * .2f), Size(w * .6f, w * .6f), style = stroke)
+                drawPath(Path().apply { moveTo(w * .66f, w * .12f); lineTo(w * .66f, w * .3f); lineTo(w * .84f, w * .3f) }, color, style = stroke)
+            }
+            // A reply arrow: a horizontal line that turns down and back, head pointing left.
+            Glyph.Reply -> {
+                drawPath(Path().apply {
+                    moveTo(w * .85f, w * .26f); lineTo(w * .44f, w * .26f)
+                    quadraticTo(w * .24f, w * .26f, w * .24f, w * .46f)
+                    lineTo(w * .24f, w * .72f)
+                }, color, style = stroke)
+                drawPath(Path().apply { moveTo(w * .12f, w * .58f); lineTo(w * .24f, w * .74f); lineTo(w * .36f, w * .58f) }, color, style = stroke)
+            }
+            // Two stacked sheets: the back one offset up and right, the front one complete.
+            Glyph.Copy2 -> {
+                drawRoundRect(color, Offset(w * .30f, w * .12f), Size(w * .52f, w * .58f), CornerRadius(w * .08f), style = stroke)
+                drawRoundRect(color, Offset(w * .16f, w * .30f), Size(w * .52f, w * .58f), CornerRadius(w * .08f), style = stroke)
+            }
+            // An I-beam: two serifs and a stem.
+            Glyph.TextCursor -> {
+                drawLine(color, Offset(w * .5f, w * .18f), Offset(w * .5f, w * .82f), s, StrokeCap.Round)
+                drawLine(color, Offset(w * .34f, w * .18f), Offset(w * .66f, w * .18f), s, StrokeCap.Round)
+                drawLine(color, Offset(w * .34f, w * .82f), Offset(w * .66f, w * .82f), s, StrokeCap.Round)
+            }
+            // A box with an arrow coming out of its top-right corner.
+            Glyph.Share -> {
+                drawPath(Path().apply {
+                    moveTo(w * .48f, w * .12f); lineTo(w * .18f, w * .12f)
+                    quadraticTo(w * .10f, w * .12f, w * .10f, w * .20f)
+                    lineTo(w * .10f, w * .80f); quadraticTo(w * .10f, w * .88f, w * .18f, w * .88f)
+                    lineTo(w * .78f, w * .88f); quadraticTo(w * .86f, w * .88f, w * .86f, w * .80f)
+                    lineTo(w * .86f, w * .52f)
+                }, color, style = stroke)
+                drawLine(color, Offset(w * .58f, w * .42f), Offset(w * .90f, w * .10f), s, StrokeCap.Round)
+                drawPath(Path().apply { moveTo(w * .66f, w * .10f); lineTo(w * .90f, w * .10f); lineTo(w * .90f, w * .34f) }, color, style = stroke)
+            }
             Glyph.Chevron -> drawPath(Path().apply { moveTo(w * .4f, w * .22f); lineTo(w * .66f, w * .5f); lineTo(w * .4f, w * .78f) }, color, style = stroke)
             Glyph.Gear -> {
                 drawCircle(color, w * .17f, Offset(w / 2, w / 2), style = stroke)

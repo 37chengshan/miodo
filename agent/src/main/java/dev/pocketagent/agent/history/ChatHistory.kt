@@ -1,5 +1,6 @@
 package dev.pocketagent.agent.history
 
+import dev.pocketagent.agent.Quote
 import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.Step
 import dev.pocketagent.agent.StepState
@@ -95,7 +96,9 @@ object ChatCodec {
         rows.forEach { row ->
             put(when (row) {
                 is Row.User -> JSONObject().put("k", "user").put("id", row.id).put("text", row.text).put("at", row.at)
+                    .putQuote(row.quote)
                 is Row.Assistant -> JSONObject().put("k", "assistant").put("id", row.id).put("text", row.text)
+                    .putQuote(row.quote)
                 is Row.Thought -> JSONObject()
                     .put("k", "thought")
                     .put("id", row.id)
@@ -132,12 +135,12 @@ object ChatCodec {
             when (o.optString("k")) {
                 "user" -> {
                     val text = o.optString("text")
-                    if (id != 0L && text.isNotEmpty()) rows.add(Row.User(id, text, o.optLong("at", 0L)))
+                    if (id != 0L && text.isNotEmpty()) rows.add(Row.User(id, text, o.optLong("at", 0L), o.quote()))
                 }
 
                 "assistant" -> {
                     val text = o.optString("text")
-                    if (id != 0L && text.isNotEmpty()) rows.add(Row.Assistant(id, text))
+                    if (id != 0L && text.isNotEmpty()) rows.add(Row.Assistant(id, text, o.quote()))
                 }
 
                 "thought" -> {
@@ -184,4 +187,21 @@ object ChatCodec {
 
     private inline fun <reified T : Enum<T>> enumOr(name: String): T? =
         enumValues<T>().firstOrNull { it.name == name }
+}
+
+/*
+ * AUDIT-H: a quote is optional on purpose. A history written before this build has none, and one written after it
+ * must still open in a build that does not know it — an absent key is simply "none".
+ *
+ * Reactions were removed; their key needs no reader. `optJSONObject`/`optString` are never trusted for unknown
+ * fields, so an old history that still carries `reaction` opens exactly as it did before.
+ */
+private fun JSONObject.putQuote(q: Quote?): JSONObject =
+    if (q == null) this else put("quote", JSONObject().put("id", q.id).put("excerpt", q.excerpt))
+
+private fun JSONObject.quote(): Quote? {
+    val q = optJSONObject("quote") ?: return null
+    val id = q.optLong("id", 0L)
+    if (id == 0L) return null
+    return Quote(id, q.optString("excerpt"))
 }

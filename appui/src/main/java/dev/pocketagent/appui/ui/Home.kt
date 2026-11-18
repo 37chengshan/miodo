@@ -284,22 +284,33 @@ private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composa
     }
 }
 
-/** Two rows of glass pills over the message field: three on top (or the larger half), the rest under. */
+/**
+ * The home page's pills over the message field, laid out as AUDIT-G's settings say: [rows] rows (1–3) of
+ * [shortcutRows]'s split, the first row carrying the marquee's own start offset so it scrolls from the left edge.
+ * The first row is the one that moves fastest (it used to be "the larger half").
+ */
 @Composable
-fun ShortcutRows(list: List<Shortcut>, backdrop: Backdrop?, running: Boolean, pick: (String) -> Unit, act: ((Shortcut, Boolean) -> Unit)? = null) {
-    val top = maxOf(3, (list.size + 1) / 2)
+fun ShortcutRows(
+    list: List<Shortcut>, backdrop: Backdrop?, running: Boolean, pick: (String) -> Unit,
+    rows: Int = 2, perRow: Int = 0,
+    act: ((Shortcut, Boolean) -> Unit)? = null,
+) {
     // The rows stand still while a pill's menu is open, so the menu stays over its pill.
     var menuOpen by remember { mutableStateOf(false) }
     val running = running && !menuOpen
     val act = act?.let { a -> { s: Shortcut, edit: Boolean -> menuOpen = false; a(s, edit) } }
+    val split = remember(list, rows, perRow) { shortcutRows(list, rows, perRow) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Marquee(HomeMotion.topSpeed, 64.dp, running) { list.take(top).forEach { ShortcutPill(it, backdrop, pick, act) { menuOpen = it } } }
-        if (list.size > top) Marquee(HomeMotion.bottomSpeed, 0.dp, running) { list.drop(top).forEach { ShortcutPill(it, backdrop, pick, act) { menuOpen = it } } }
+        split.forEachIndexed { i, row ->
+            Marquee(if (i == 0) HomeMotion.topSpeed else HomeMotion.bottomSpeed, if (i == 0) 64.dp else 0.dp, running) {
+                row.forEach { ShortcutPill(it, backdrop, pick, act) { menuOpen = it } }
+            }
+        }
     }
 }
 
 /** A shortcut card on white: a light wash of the app's colour, a matching hairline, a soft lift. */
-private fun Modifier.brandCard(brand: Color, shape: androidx.compose.ui.graphics.Shape): Modifier =
+internal fun Modifier.brandCard(brand: Color, shape: androidx.compose.ui.graphics.Shape): Modifier =
     this.shadow(3.dp, shape, ambientColor = brand.copy(alpha = .25f), spotColor = brand.copy(alpha = .25f))
         .clip(shape)
         .background(brand.copy(alpha = .10f).compositeOver(Color.White))

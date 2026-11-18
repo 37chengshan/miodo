@@ -4,8 +4,18 @@ package dev.pocketagent.agent
 sealed interface Row {
     val id: Long
 
-    data class User(override val id: Long, val text: String, val at: Long = System.currentTimeMillis()) : Row
-    data class Assistant(override val id: Long, val text: String) : Row
+    /**
+     * AUDIT-H: a bubble may answer another message. [quote] is saved and restored with the conversation.
+     *
+     * Reactions were removed on tt's call (2026-11-18): Muse's emoji row implies a model that can react back, which
+     * this app does not have. A history written while they existed still has the key; it is ignored on read.
+     */
+    data class User(
+        override val id: Long, val text: String, val at: Long = System.currentTimeMillis(),
+        /** The id and the first line of the message this one quotes, if any. */
+        val quote: Quote? = null,
+    ) : Row
+    data class Assistant(override val id: Long, val text: String, val quote: Quote? = null) : Row
     /**
      * What the model thought before answering (THINK). Inserted when a send starts with an empty
      * [text]; [text] grows while the answer streams and stops at [MAX_THOUGHT] bytes. A non-null
@@ -39,6 +49,9 @@ sealed interface Row {
         val endedAt: Long? = null,
     ) : Row
 }
+
+/** A reply's pointer back at what it answers. [excerpt] is kept so it can be shown without the original. */
+data class Quote(val id: Long, val excerpt: String)
 
 enum class StepState { Done, Current, Waiting, Failed }
 data class Step(val text: String, val state: StepState)

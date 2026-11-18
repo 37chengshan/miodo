@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
@@ -42,6 +44,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +63,7 @@ import dev.pocketagent.appui.mascot.MascotState
 import dev.pocketagent.agent.AgentSession
 import dev.pocketagent.agent.AgentUiState
 import dev.pocketagent.agent.Mood
+import dev.pocketagent.agent.Quote
 import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.Waiting
 import kotlinx.coroutines.delay
@@ -90,6 +94,8 @@ private fun Mood.mascot() = when (this) {
 @Composable
 fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, initialDraft: String = "",
     onMenu: () -> Unit = {}, onNew: () -> Unit = { session.reset() }, missing: List<Need> = emptyList(), fix: (Need) -> Unit = {}) {
+    // Set by the host when it can write the open conversation to disk; null in the gate tests.
+    val saveNow = LocalSaveChat.current
     val t = tint
     // Compose observes the flow, not the getters on AgentSession: every read below goes through [ui].
     val ui by session.state.collectAsState()
@@ -120,6 +126,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // How many times the first-launch name question was repeated after a non-name reply (AUDIT C8).
     var nameAsks by remember { mutableIntStateOf(0) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val renamePrefix = stringResource(R.string.rename_prefix)
     LaunchedEffect(renameAsk) { if (renameAsk > 0) { draft = renamePrefix; kotlinx.coroutines.delay(60); runCatching { focus.requestFocus() } } }
     val feel = rememberFeel()
@@ -138,12 +145,149 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     LaunchedEffect(pokes) { if (pokes > 0) { kotlinx.coroutines.delay(2200); pokeFace = null } }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val store = remember { ShortcutStore(ctx.applicationContext) }
+    val shortcutPrefs = remember { ShortcutPrefs(ctx.applicationContext) }
+    // AUDIT-G: the settings page writes these; the version below is bumped there too, so the pills follow.
+    var shortcutCfg by remember { mutableStateOf(shortcutPrefs.snapshot()) }
     var shortcutsVersion by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Shortcut?>(null) }
+    // AUDIT-H #2: what "Reply" is answering, and which bubble is briefly lit after jumping to it.
+    var replyTo by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var litRow by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(litRow) { if (litRow != null) { kotlinx.coroutines.delay(900); litRow = null } }
+    // A different conversation has no reply in flight.
+    LaunchedEffect(session) { replyTo = null; litRow = null }
     // First launch: the assistant's first line asks what to call the owner; the reply is saved as the name.
     val askLine = stringResource(R.string.onboard_ask, agentName())
     val okLine = stringResource(R.string.onboard_ok)
     LaunchedEffect(names.asked) { if (!names.asked && !session.state.value.started) session.say(askLine) }
+    // VOICE-UI2 #1/#2: voice input (dictates into the draft) and the spoken conversation are two features with
+    // two entries. Each is created here, and MicOwner is the single owner of the microphone between them.
+    LaunchedEffect(Unit) { shortcutCfg = shortcutPrefs.snapshot() }
+    val voiceScope = rememberCoroutineScope()
+    var voiceBarOpen by remember { mutableStateOf(false) }
+    var voiceCallOpen by remember { mutableStateOf(false) }
+    var callController by remember { mutableStateOf<CallController?>(null) }
+    // The call's microphone lease, taken synchronously in the tap (FIX1 #1) and released only by its owner.
+    var callLease by remember { mutableStateOf<dev.pocketagent.appui.voice.MicOwner.Lease?>(null) }
+    // Ends the call from every exit (End, Back, lifecycle, dispose): idempotent.
+    fun endCall() {
+        callController?.end()
+        callController = null
+        voiceCallOpen = false
+        callLease?.let { dev.pocketagent.appui.voice.MicOwner.shared.release(it) }
+        callLease = null
+    }
+    // One send path for the button and for the bar's "stop and send", so the two can never drift apart.
+    fun sendNow() {
+        feel.sent()
+        // AUDIT-G #5: the planner drives one app (M0 Inbox). A message for any other app is answered by the cat
+        // itself — no engine call, no model call — instead of being walked into the engine's own refusal. Checked
+        // before the first-launch branches too: those end in the same session.send().
+        if (attachments.isEmpty()) unsupportedApp(draft, knownApps)?.let { app ->
+            val said = draft.trim(); draft = ""
+            session.answer(said, ctx.getString(R.string.app_only_test_why, app.app))
+            return
+        }
+        if (!names.asked && draft.isNotBlank()) {
+            val said = draft.trim()
+            val name = callName(said)
+            if (name != null) { draft = ""; names.save(names.agent, name); session.answer(said, okLine.format(name)) }
+            else {
+                // Not a name: it is the task the owner actually meant ("Call Mom"). Send it as one and ask again
+                // once, instead of swallowing it as a name (AUDIT C8).
+                store.record(draft); shortcutsVersion++; session.send(said); draft = ""; attachments.clear()
+                if (nameAsks++ == 0) session.say(askLine) else names.skip()
+            }
+        } else if (attachments.isEmpty() && renameReply(draft, zh) != null) {
+            val said = draft.trim(); draft = ""
+            when (val r = renameReply(said, zh)!!) {
+                is Rename.Agent -> { names.save(r.name, names.user); session.answer(said, renamedLine.format(r.name)) }
+                is Rename.User -> { names.save(names.agent, r.name); session.answer(said, userRenamedLine.format(r.name)) }
+                Rename.Empty -> session.answer(said, renameEmpty)
+            }
+        } else if (attachments.isEmpty() && easterEgg(draft, zh) != null) {
+            val said = draft.trim(); draft = ""
+            session.answer(said, easterEgg(said, zh)!!); pokeFace = MascotState.Wave; pokes++
+        } else if (draft.isNotBlank() || attachments.isNotEmpty()) {
+            store.record(draft); shortcutsVersion++
+            val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }
+            val quoted = replyTo
+            // The user's line is not the last row a send leaves behind (the live thought row follows it in the same
+            // state update), so the thumbnails go on the line this send added: a photo-only send otherwise showed nothing.
+            val before = session.state.value.rows.size
+            session.send(draft.trim())
+            sentUserRow(session.state.value.rows, before)?.let { row -> if (thumbs.isNotEmpty()) pics[row.id] = thumbs }
+            // AUDIT-H #2: the message just sent carries what it answers, and the reply strip goes away with it.
+            if (quoted != null) {
+                session.quoteLast(Quote(quoted.first, quoted.second.lines().first().take(80)))
+                replyTo = null
+            }
+            draft = ""; attachments.clear()
+        }
+    }
+    // VOICE-UI2-FIX1 #8: dictation is bound to the conversation it began in. A new chat or a restored one changes
+    // this, and a take that finishes afterwards is dropped instead of being sent into a different conversation.
+    var conversation by remember { mutableStateOf<Any>(session) }
+    LaunchedEffect(ui.started, ui.rows.size) { if (ui.rows.isEmpty()) conversation = session }
+    val voiceBar = remember {
+        VoiceBar(
+            context = ctx.applicationContext,
+            scope = voiceScope,
+            recorderFactory = { dev.pocketagent.voice.AudioRecordRecorder() },
+            engine = { pcm -> dev.pocketagent.voice.VoiceInput(ctx.applicationContext).transcribe(pcm).text },
+            // FIX1 #6: the bar hands over the final text once; merge here and assign — merging again would give
+            // "hello hello world".
+            onWords = { words, sendNow ->
+                draft = mergeDraft(draft, words)
+                // FIX1 #7: Stop-and-Send arrives while the session may have become busy. Sending would be refused
+                // and the transcript lost, so keep the merged draft (and the attachments) for a second press.
+                if (sendNow && !session.state.value.busy) sendNow()
+            },
+            currentDraft = { draft },
+            canSend = { !session.state.value.busy },
+            conversation = { conversation },
+        )
+    }
+    // The runtime microphone prompt (FIX1 #3). A grant starts the take the tap asked for; a refusal is reported by
+    // the bar itself when it is pressed again, with the Settings route only when Android will not prompt again.
+    val micAsk = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted -> if (granted) voiceBar.startGranted() else voiceBar.denyReported() }
+    fun beginTake() {
+        voiceBarOpen = true
+        // FIX1 #3: ask Android first; only a real refusal (or a revoked grant) reaches the bar's own failure, and
+        // only that one points at the system settings.
+        if (voiceBar.startNeedsPermission()) micAsk.launch(android.Manifest.permission.RECORD_AUDIO)
+    }
+    // AUDIT-H #5: where the audio goes, asked once.
+    val voiceSettings = remember { dev.pocketagent.voice.VoiceSettings(dev.pocketagent.secrets.PrefsKeyValueStore(ctx.applicationContext.getSharedPreferences(dev.pocketagent.voice.VoiceSettings.PREFS, android.content.Context.MODE_PRIVATE))) }
+    val cloudNotice = remember { CloudNoticePrefs(ctx.applicationContext) }
+    var cloudAsking by remember { mutableStateOf(false) }
+    // FIX1 #2/#5: leaving, rotating or going to the background ends capture and the call, and releases the lease
+    // directly and idempotently — never through a collector that is cancelled with the page.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                voiceBar.abandon()
+                callController?.end()
+                callController = null
+                callLease?.let { dev.pocketagent.appui.voice.MicOwner.shared.release(it) }
+                callLease = null
+                voiceCallOpen = false
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose {
+            lifecycle.removeObserver(obs)
+            // Dispose runs on rotation as well as on leaving; both must leave the microphone free.
+            voiceBar.abandon()
+            callController?.end()
+            callController = null
+            callLease?.let { dev.pocketagent.appui.voice.MicOwner.shared.release(it) }
+            callLease = null
+        }
+    }
     val reduce = rememberReducedMotion()
     // Kept as State, not unwrapped here: every use below reads them inside a draw or placement lambda, so the
     // flight and the pill fade never recompose this page. Only the two crossings that change what is composed
@@ -171,7 +315,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = home, working = working, dark = t.dark) }
             // composerH is the field alone; under it sit the gesture bar and 12 dp (C2), so the last row clears both.
-            CompositionLocalProvider(LocalCardBackdrop provides ground) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + 16.dp) }
+            CompositionLocalProvider(LocalCardBackdrop provides ground) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
+                onReply = { id, text -> replyTo = id to text },
+            ) }
         }
 
         // Home page: greeting under the picture, pills over the message field.
@@ -196,7 +342,16 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 // Same space under it as the field has (gesture bar + 12 dp, or the keyboard), then 12 dp: about 20 dp of air
                 // above the capsule (tt 11-18: the pills sat on it).
                 if (pillsShown) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.add(WindowInsets(bottom = FIELD_LIFT)).union(WindowInsets.ime)).padding(bottom = 12.dp).graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }) {
-                    ShortcutRows(remember(lang, shortcutsVersion) { store.rank(shortcuts(lang), knownApps) }, backdrop, running = home && !reduce && editing == null, pick = { draft = mergeDraft(draft, it) },
+                    val examples = remember(lang) { shortcuts(lang) }
+                    // AUDIT-G: the owner's rows, per-row count, order, hidden set and the recommend switch.
+                    // `pills` (not `examples`) because the owner's own shortcuts and their edits live in the store;
+                    // `rank` is that same list reordered by use, which is the recommendation.
+                    val shown = remember(lang, shortcutsVersion, shortcutCfg) {
+                        val all = store.pills(examples, knownApps)
+                        arrangeShortcuts(all, effectiveOrder(shortcutCfg.order, all), shortcutCfg.hidden, shortcutCfg.autoSuggest, store.rank(examples, knownApps))
+                    }
+                    ShortcutRows(shown, backdrop, running = home && !reduce && editing == null, pick = { draft = mergeDraft(draft, it) },
+                        rows = shortcutCfg.rows, perRow = shortcutCfg.perRow,
                         act = { s, edit -> if (edit) editing = s else { store.forget(s.key); shortcutsVersion++ } })
                 }
             }
@@ -263,40 +418,106 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     }
                 }
             }
+            // AUDIT-H #2: what the next send answers. It is a strip above the field, so the field keeps its place.
+            replyTo?.let { (id, text) ->
+                // AUDIT-H-FIX1 #3: the same width as the field (16 dp in, which is the Composer's own padding),
+                // a 3 dp brand bar instead of an arrow that read as "send", and a full 48 dp target for ×.
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = COMPOSER_EDGE).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                        .background(t.card)
+                        .then(if (t.dark) Modifier else Modifier.border(1.dp, t.line, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)))
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // `fillMaxHeight` inside a Row with no bounded height measured as the *page*: the bar ran down
+                    // the whole screen. `matchParentSize` on a Box-backed strip is the same idea, bounded by the row.
+                    Box(Modifier.align(Alignment.CenterVertically).width(3.dp).height(36.dp).background(t.blue))
+                    Column(Modifier.weight(1f).padding(start = 12.dp, top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        BasicText(stringResource(R.string.reply_to), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+                        BasicText(text.lines().first().take(80), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                    }
+                    Box(Modifier.size(48.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(role = Role.Button) { replyTo = null }
+                        .semantics { contentDescription = ctx.getString(R.string.reply_cancel) }, contentAlignment = Alignment.Center) {
+                        GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 14.dp, weight = 2.2.dp)
+                    }
+                }
+            }
             Composer(draft, { draft = it }, busy = ui.busy, backdrop = backdrop,
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
-                focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { feel.sent(); if (!names.asked && draft.isNotBlank()) {
-                    val said = draft.trim()
-                    val name = callName(said)
-                    if (name != null) { draft = ""; names.save(names.agent, name); session.answer(said, okLine.format(name)) } else {
-                        // Not a name: it is the task the owner actually meant ("Call Mom"). Send it as
-                        // one and ask again once, instead of swallowing it as a name (AUDIT C8).
-                        store.record(draft); shortcutsVersion++; session.send(said); draft = ""; attachments.clear()
-                        if (nameAsks++ == 0) session.say(askLine) else names.skip()
+                focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { sendNow() },
+                stop = session::stop,
+                // The field's own microphone turns the field into the bar in place (VOICE-UI2 #1).
+                talk = {
+                    if (!voiceBarOpen) {
+                        // AUDIT-H #5: the first cloud take says where the audio goes — once, before it starts. The
+                        // card's own buttons start the take (or switch to on-device first).
+                        if (needsCloudNotice(voiceSettings, cloudNotice.answered)) cloudAsking = true
+                        else beginTake()
                     }
-                } else if (attachments.isEmpty() && renameReply(draft, zh) != null) {
-                    val said = draft.trim(); draft = ""
-                    when (val r = renameReply(said, zh)!!) {
-                        is Rename.Agent -> { names.save(r.name, names.user); session.answer(said, renamedLine.format(r.name)) }
-                        is Rename.User -> { names.save(names.agent, r.name); session.answer(said, userRenamedLine.format(r.name)) }
-                        Rename.Empty -> session.answer(said, renameEmpty)
+                },
+                voiceBar = voiceBar,
+                // Its own entry, never the same control: this one opens a full spoken call (VOICE-UI2 #2).
+                onVoiceCall = {
+                    // FIX1 #1: the decision is synchronous and here, not in a later effect. A queued tap that runs
+                    // after the bar took the microphone is refused rather than starting a silent call.
+                    if (callController == null) {
+                        val lease = dev.pocketagent.appui.voice.MicOwner.shared.acquire(dev.pocketagent.appui.voice.MicOwner.Feature.Call)
+                        if (lease != null) {
+                            callLease = lease
+                            voiceCallOpen = true
+                            callController = FakeCallController(voiceScope, Waiting.Approve("微信", "妈妈", "我今晚晚点回家，不用等我吃饭～")).also { it.start() }
+                        }
                     }
-                } else if (attachments.isEmpty() && easterEgg(draft, zh) != null) {
-                    val said = draft.trim(); draft = ""
-                    session.answer(said, easterEgg(said, zh)!!); pokeFace = MascotState.Wave; pokes++
-                } else if (draft.isNotBlank() || attachments.isNotEmpty()) { store.record(draft); shortcutsVersion++; val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }
-                    // The user's line is not the last row a send leaves behind (the live thought row follows it in
-                    // the same state update), so the thumbnails are attached to the line this send added: a photo-only
-                    // send otherwise showed no message at all.
-                    val before = session.state.value.rows.size
-                    session.send(draft.trim())
-                    sentUserRow(session.state.value.rows, before)?.let { row -> if (thumbs.isNotEmpty()) pics[row.id] = thumbs }
-                    draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
+                },
+                // Disabled, saying why, only while the bar really holds the microphone.
+                voiceCallBusy = if (dev.pocketagent.appui.voice.MicOwner.shared.current == dev.pocketagent.appui.voice.MicOwner.Feature.Bar) stringResource(R.string.voice_call_busy) else null,
+                )
             if (onGalleryNext != null) {
                 BasicText(stringResource(R.string.gallery_next), Modifier.align(Alignment.CenterHorizontally).clickable { onGalleryNext() }.padding(8.dp),
                     style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
             }
         }
+        // VOICE-UI2 #2: the spoken conversation is a full-page panel over the chat. Opening it releases the
+        // keyboard (the field is not needed there) and the chat keeps its draft and scroll position underneath;
+        // the system back gesture ends the call, exactly like the red button.
+        if (cloudAsking) CloudNoticeCard(
+            onContinue = { cloudNotice.answered = true; cloudAsking = false; beginTake() },
+            onUseOnDevice = {
+                runCatching { voiceSettings.mode = dev.pocketagent.voice.VoiceMode.OnDevice }
+                cloudNotice.answered = true; cloudAsking = false; beginTake()
+            },
+        )
+        val call = callController
+        if (voiceCallOpen && call != null) {
+            val callState by call.state.collectAsState()
+            val muted by (call as? FakeCallController)?.muted?.collectAsState() ?: remember { mutableStateOf(false) }
+            BackHandler { endCall() }
+            VoiceCallPanel(
+                state = callState, level = { call.level() }, muted = muted,
+                onMute = { call.mute() }, onEnd = { endCall() },
+                onAllow = { call.allow() }, onDeny = { call.deny() }, onRetry = { call.retry() },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+        // A completed turn stays on screen (its result and its live-region announcement need to be readable);
+        // only Back or the red button dismisses it. A *failed* turn has nothing left to read.
+        LaunchedEffect(callController) {
+            val c = callController ?: return@LaunchedEffect
+            c.state.collect { if (it is CallUi.Finished && it.line.isBlank()) endCall() }
+        }
+        LaunchedEffect(voiceCallOpen) {
+            if (voiceCallOpen) {
+                // The call needs no field: clear focus and hide the keyboard *explicitly* (freeFocus alone leaves the
+                // IME up at 2x font, where it covered the panel's own controls).
+                runCatching { focusManager.clearFocus() }
+                keyboard?.hide()
+            }
+        }
+        // The bar releases the microphone when its phase closes (sent, deleted, or failed), so the call entry
+        // becomes usable again without the page being recreated.
+        LaunchedEffect(voiceBar.phase) { if (voiceBar.phase == null) voiceBarOpen = false }
         editing?.let { s -> ShortcutEditor(s, (shortcuts(lang) + knownApps).distinctBy { it.pkg }, lang.startsWith("zh"), backdrop, onSave = { sentence, pkg -> store.edit(s.key, sentence, pkg); shortcutsVersion++ }, onClose = { editing = null }) }
     }
 }
@@ -337,7 +558,7 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
             Box(Modifier.size(HomeMotion.avatar).onGloballyPositioned { topPlace(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)) })
             var menu by remember { mutableStateOf(false) }
             Box(Modifier.heightIn(min = 24.dp).graphicsLayer { val k = landing.value; alpha = k; scaleX = 0.9f + 0.1f * k; scaleY = scaleX }) {
-                NameMenu(status, onDismiss = { menu = false }, rename = { menu = false; onRename() }, visible = menu)
+                NameMenu(status, onDismiss = { menu = false }, rename = { menu = false; onRename() }, visible = menu, ctxApp = androidx.compose.ui.platform.LocalContext.current.applicationContext)
                 if (landed) BasicText(agentName(),
                     Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); menu = !menu }.liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
                         .padding(horizontal = 12.dp, vertical = 4.dp),
@@ -369,7 +590,12 @@ internal fun sentUserRow(rows: List<Row>, before: Int): Row.User? =
     rows.drop(before.coerceAtLeast(0)).filterIsInstance<Row.User>().lastOrNull()
 
 @Composable
-private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose.ui.graphics.ImageBitmap>>, topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp) {
+private fun Conversation(
+    ui: AgentUiState, pics: Map<Long, List<androidx.compose.ui.graphics.ImageBitmap>>,
+    topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp,
+    // AUDIT-H: the bubble's own actions come from the page (session, history), the list work stays here.
+    onReply: (Long, String) -> Unit = { _, _ -> },
+) {
     val list = rememberLazyListState()
     val rows = ui.rows
     // Rows that had their entrance (BCD-D D7). `played` used to be filled by the rows themselves, from a
@@ -387,6 +613,13 @@ private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose
         if (new.size > 2) played += new else { played += new; fresh += new }
     }
     val scope = rememberCoroutineScope()
+    // AUDIT-H #2: which bubble was jumped to, lit for a moment so the eye can find it.
+    var litRow by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(litRow) { if (litRow != null) { kotlinx.coroutines.delay(900); litRow = null } }
+    fun jumpToQuote(id: Long) {
+        val i = rows.indexOfFirst { it.id == id }
+        if (i >= 0) { scope.launch { list.animateScrollToItem(i) }; litRow = id }
+    }
     // Follow new rows only while you are at the bottom or just sent something; reading back keeps its place
     // and a "new message" button appears instead.
     val atBottom by remember { derivedStateOf { !list.canScrollForward } }
@@ -424,8 +657,24 @@ private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(shown, key = { it.id }) { row ->
             when (row) {
-                is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) { pics[row.id]?.let { Pictures(it) }; if (row.text.isNotBlank()) Bubble(row.text, outgoing = true) } }
-                is Row.Assistant -> Dropping(row.id, fresh = row.id in fresh) { Bubble(row.text, outgoing = false) }
+                is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) {
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        pics[row.id]?.let { Pictures(it) }
+                        if (row.text.isNotBlank()) Bubble(
+                            row.text, outgoing = true,
+                            quote = row.quote, highlighted = litRow == row.id,
+                            onReply = { onReply(row.id, row.text) },
+                            onQuoteTap = { id -> jumpToQuote(id) },
+                        )
+                    }
+                }
+                is Row.Assistant -> Dropping(row.id, fresh = row.id in fresh) {
+                    Bubble(
+                        row.text, outgoing = false, quote = row.quote, highlighted = litRow == row.id,
+                        onReply = { onReply(row.id, row.text) },
+                        onQuoteTap = { id -> jumpToQuote(id) },
+                    )
+                }
                 is Row.Task -> Dropping(row.id, fresh = row.id in fresh) { TaskCard(row) }
                 is Row.Thought -> ThoughtRow(row.text, row.startedAt, row.endedAt)
             }
@@ -454,7 +703,10 @@ private fun JumpToBottom(visible: Boolean, unseen: Boolean, modifier: Modifier, 
     if (visible) label = unseen
     AnimatedVisibility(visible, modifier, enter = fadeIn(tween(160, easing = Motion.easeOut)) + androidx.compose.animation.scaleIn(spring(0.7f, 600f), initialScale = .6f),
         exit = fadeOut(tween(Motion.popOutMs, easing = Motion.easeOut)) + androidx.compose.animation.scaleOut(tween(Motion.popOutMs, easing = Motion.easeOut), targetScale = .6f)) {
-        Row(Modifier.shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f)).clip(CircleShape).background(t.card)
+        // FIX3 ③: an opaque ground (the card colour is fully opaque in both modes) plus a hairline, so the pill
+        // reads as a button even when it floats over a task card's text.
+        Row(Modifier.shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f)).clip(CircleShape)
+            .background(if (t.dark) Color(0xFF2C2C2E) else Color.White).border(0.5.dp, t.line, CircleShape)
             .clickable(role = Role.Button, onClickLabel = stringResource(R.string.jump_bottom), onClick = onClick).padding(horizontal = if (label) 14.dp else 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             GlyphIcon(Glyph.ArrowUp, t.label, Modifier.graphicsLayer { rotationZ = 180f }, size = 18.dp)
@@ -482,39 +734,112 @@ private fun Dropping(id: Long, fresh: Boolean, content: @Composable () -> Unit) 
 
 /** MessageBubble: yours in the brand blue with the small corner bottom-right, the agent's in a white bubble with a soft shadow. */
 @Composable
-private fun Bubble(text: String, outgoing: Boolean) {
+/**
+ * One bubble (AUDIT-H #1/#2). A long press opens the menu (Reply / Copy / Select text / Share); a reply carries the
+ * line it answers, which taps through to the original. A single tap is deliberately *not* clickable: it used to be
+ * an empty `onClick`, a button that announced itself and did nothing.
+ */
+private fun Bubble(
+    text: String, outgoing: Boolean,
+    quote: Quote? = null,
+    onReply: (() -> Unit)? = null,
+    onQuoteTap: ((Long) -> Unit)? = null,
+    highlighted: Boolean = false,
+) {
     val t = tint
     val shape = if (outgoing) RoundedCornerShape(19.dp, 19.dp, 6.dp, 19.dp) else RoundedCornerShape(19.dp, 19.dp, 19.dp, 6.dp)
     val haptics = LocalHapticFeedback.current
     val clip = androidx.compose.ui.platform.LocalClipboardManager.current
     var menu by remember { mutableStateOf(false) }
-    // Held: the bubble sinks a little; let go after the long press and a Copy menu sits over it.
+    // Held: the bubble sinks a little; let go after the long press and the bar and menu are there.
     val sink by animateFloatAsState(if (menu) 0.96f else 1f, spring(0.6f, 700f), label = "sink")
+    val hl by animateFloatAsState(if (highlighted) 1f else 0f, tween(if (highlighted) 220 else 520), label = "hl")
+    // The bubble's own rectangle, so the menu can align to it and the dim can leave it lit.
+    var bubbleAt by remember { mutableStateOf<androidx.compose.ui.unit.IntRect?>(null) }
+    val densityNow = LocalDensity.current
+    val dpPx: (androidx.compose.ui.unit.Dp) -> Int = { with(densityNow) { it.roundToPx() } }
+    val actions = remember(text, onReply) {
+        BubbleActions(
+            reply = onReply,
+            copy = { clip.setText(androidx.compose.ui.text.AnnotatedString(text)); haptics.performHapticFeedback(HapticFeedbackType.Confirm) },
+            selectText = onReply,   // the composer is the selection surface; Reply focuses it with the text quoted
+            share = { runCatching { val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text); ctxStart(i) } },
+        )
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start) {
         if (outgoing) Spacer(Modifier.width(60.dp))
+        // Where the bubble is on screen, so the menu can align to it and the dim can leave exactly this bubble lit
+        // (AUDIT-H-FIX1 #1/#4).
+        Box(Modifier.onGloballyPositioned { c ->
+            // AUDIT-H-FIX2: the *window* coordinates, because the scrim is drawn inside a popup whose origin is the
+            // window's — page coordinates cut the hole at the wrong place and lifted a neighbour instead.
+            // Screen coordinates on both sides (see MenuScrim): the bubble's rect and the scrim's origin are then
+            // in the same frame whatever the window insets are.
+            val o = c.localToScreen(androidx.compose.ui.geometry.Offset.Zero)
+            bubbleAt = androidx.compose.ui.unit.IntRect(
+                o.x.toInt(), o.y.toInt(), (o.x + c.size.width).toInt(), (o.y + c.size.height).toInt(),
+            )
+        }) {
         Box {
-        val above = with(LocalDensity.current) { 52.dp.roundToPx() }
-        MenuPopup(
+        // The dim: everything but this bubble, at 8 % in light and 30 % in dark.
+        MenuScrim(menu, bubbleAt, cornerDp = 19f, dark = t.dark) { menu = false }
+        // The menu below the bubble, same edge, content width.
+        if (onReply != null || actions.copy != null) MenuPopup(
             visible = menu,
             onDismissRequest = { menu = false },
-            origin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f),
-            positioner = positionedAt { anchor, _, _, popup -> IntOffset(anchor.center.x - popup.width / 2, anchor.top - above) },
-        ) {
-            BasicText(stringResource(R.string.copy), Modifier.shadow(12.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White)
-                .clickable(role = Role.Button) { clip.setText(androidx.compose.ui.text.AnnotatedString(text)); haptics.performHapticFeedback(HapticFeedbackType.Confirm); menu = false }
-                .padding(horizontal = 18.dp, vertical = 10.dp), style = TextStyle(color = t.label, fontSize = IosType.body))
+            origin = androidx.compose.ui.graphics.TransformOrigin(if (outgoing) 1f else 0f, 0f),
+            positioner = positionedAt { anchor, window, _, popup ->
+                val b = bubbleAt
+                val left = b?.left ?: anchor.left
+                val right = b?.right ?: anchor.right
+                val top = b?.top ?: anchor.top
+                val bottom = b?.bottom ?: anchor.bottom
+                val edge = if (outgoing) right - popup.width else left
+                val x = edge.coerceIn(dpPx(MENU_EDGE), (window.width - popup.width - dpPx(MENU_EDGE)).coerceAtLeast(dpPx(MENU_EDGE)))
+                // Under the bubble unless it would leave the screen, then above it.
+                val under = bottom + dpPx(8.dp)
+                val y = if (under + popup.height <= window.height) under else (top - popup.height - dpPx(8.dp)).coerceAtLeast(0)
+                IntOffset(x, y)
+            },
+        ) { BubbleMenu(actions, onDismiss = { menu = false }) }
+        Column(horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start) {
+            // AUDIT-H #2: the quoted line, above the words it answers. A tap goes back to it.
+            if (quote != null) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(8.dp)).background(if (outgoing) Color.White.copy(alpha = .22f) else t.fill)
+                        .then(if (onQuoteTap != null) Modifier.clickable(role = Role.Button) { onQuoteTap(quote.id) } else Modifier)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    GlyphIcon(Glyph.ArrowUp, if (outgoing) Color.White.copy(alpha = .8f) else t.blueText, Modifier.graphicsLayer { rotationZ = 180f }, size = 11.dp, weight = 2.dp)
+                    BasicText(quote.excerpt, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        style = TextStyle(color = if (outgoing) Color.White.copy(alpha = .85f) else t.secondaryLabel, fontSize = IosType.footnote))
+                }
+                Spacer(Modifier.height(4.dp))
+            }
+            Box {
+                BasicText(text,
+                    Modifier.graphicsLayer { scaleX = sink; scaleY = sink }
+                        // TalkBack: the long press is an action, not a gesture to discover.
+                        .semantics { if (outgoing || onReply != null) customActions = accessibilityActions(actions, { menu = false }) }
+                        .combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null,
+                            onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }, onClick = {})
+                        .widthIn(max = if (outgoing) 320.dp else 600.dp)
+                        .then(if (outgoing) Modifier.clip(shape).background(t.blue) else Modifier.solidCard(shape))
+                        .then(if (hl > 0f) Modifier.background(t.blueSoft.copy(alpha = hl * .9f), shape) else Modifier)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    style = TextStyle(color = if (outgoing) Color.White else t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.3f))
+            }
         }
-        BasicText(text,
-            Modifier.graphicsLayer { scaleX = sink; scaleY = sink }
-                .combinedClickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }) { }
-                .widthIn(max = if (outgoing) 320.dp else 600.dp)
-                .then(if (outgoing) Modifier.clip(shape).background(t.blue) else Modifier.solidCard(shape))
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            style = TextStyle(color = if (outgoing) Color.White else t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.3f))
+        }
         }
         if (!outgoing) Spacer(Modifier.width(60.dp))
     }
 }
+
+/** The capsule's own share sheet needs a context; kept here so the menu lambda stays short. */
+private var shareApp: ((android.content.Intent) -> Unit)? = null
+private fun ctxStart(i: android.content.Intent) { shareApp?.invoke(i) }
 
 /** The name in a reply to "what should I call you": "叫我 tt" / "我是tt" / "Call me tt" / "tt". Null when it reads like a request instead. */
 /**
@@ -565,7 +890,10 @@ private fun Pictures(pics: List<androidx.compose.ui.graphics.ImageBitmap>) {
 
 /** Tapping the name: Edit Name (asks in the message field), Change Look (later). */
 @Composable
-private fun NameMenu(status: Triple<String, Color, String>, onDismiss: () -> Unit, rename: () -> Unit, visible: Boolean) {
+private fun NameMenu(status: Triple<String, Color, String>, onDismiss: () -> Unit, rename: () -> Unit, visible: Boolean, ctxApp: android.content.Context) {
+    // AUDIT-H #4: the cat's look is a preference, so the picker reads it directly.
+    val look = remember { LookPrefs(ctxApp) }
+    val onPick = { }
     val t = tint
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     MenuPopup(
@@ -590,9 +918,25 @@ private fun NameMenu(status: Triple<String, Color, String>, onDismiss: () -> Uni
             Box(Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(0.5.dp).background(t.line))
             BasicText(stringResource(R.string.name_edit), Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = rename).padding(horizontal = 18.dp, vertical = 11.dp),
                 style = TextStyle(color = t.label, fontSize = IosType.body))
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-                BasicText(stringResource(R.string.name_look), Modifier.weight(1f), style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.body))
-                BasicText(stringResource(R.string.soon), Modifier.clip(CircleShape).background(t.fill).padding(horizontal = 7.dp, vertical = 2.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption2))
+            // AUDIT-H #4 (B5): 换形象 really changes the cat. It picks among the states this build already ships,
+            // so the choice is honest — no asset that is not here, and no "coming soon" chip.
+            Box {
+                var picking by remember { mutableStateOf(false) }
+                BasicText(stringResource(R.string.name_look), Modifier.fillMaxWidth().clickable(role = Role.Button) { picking = !picking }.padding(horizontal = 18.dp, vertical = 11.dp),
+                    style = TextStyle(color = t.label, fontSize = IosType.body))
+                if (picking) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp)) {
+                        LOCALE_LOOKS.forEach { s ->
+                            val on = look.look == s
+                            Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { look.look = s; onPick() }.padding(vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                PocketPicture(s, 24.dp)
+                                BasicText(lookName(s), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline))
+                                if (on) GlyphIcon(Glyph.Check, t.blue, size = 16.dp)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -613,3 +957,19 @@ internal fun renameReply(text: String, zh: Boolean): Rename? {
 
 /** Gap between the gesture bar and the field (tt 2026-11-18: a little higher than the first 12 dp). */
 private val FIELD_LIFT = 24.dp
+
+/** How the page saves the open conversation right away (a reply's quote), where the host has storage. */
+val LocalSaveChat = androidx.compose.runtime.compositionLocalOf<(() -> Unit)?> { null }
+
+/** The looks 换形象 offers: states this build already ships, so every entry really changes the cat. */
+val LOCALE_LOOKS = listOf(MascotState.Idle, MascotState.Peek, MascotState.Wave, MascotState.Thinking, MascotState.Sleep, MascotState.Working)
+
+private fun lookName(s: MascotState): String = when (s) {
+    MascotState.Idle -> "Idle"
+    MascotState.Peek -> "Peek"
+    MascotState.Wave -> "Wave"
+    MascotState.Thinking -> "Thinking"
+    MascotState.PhonePickup, MascotState.PhoneUse -> "Phone"
+    MascotState.Working -> "Working"
+    MascotState.Sleep -> "Sleep"
+}

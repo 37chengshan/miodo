@@ -127,6 +127,11 @@ class FakeSession(
         mutable.value = AgentUiState()
         stage = 0
     }
+    override fun quoteLast(quote: dev.pocketagent.agent.Quote) {
+        mutable.update { it.copy(rows = dev.pocketagent.agent.quoteLastUser(it.rows, quote)) }
+    }
+
+
     override fun close() {}
     override fun dismissHandoff() { if (state.value.waiting == Waiting.Handoff) mutable.update { it.copy(waiting = null, mood = Mood.Ready) } }
     /** Gallery: the engine hands the task back at the current step. */
