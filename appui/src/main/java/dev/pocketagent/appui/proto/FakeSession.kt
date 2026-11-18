@@ -31,7 +31,11 @@ data class Script(
     }
 }
 
-class FakeSession(private val sc: Script = Script.zh, private val clock: () -> Long = System::currentTimeMillis) : AgentSession {
+class FakeSession(
+    private val sc: Script = Script.zh, private val clock: () -> Long = System::currentTimeMillis,
+    /** Runs a step later (the app passes the main looper); null keeps the reasoning for the end, as in JVM tests. */
+    private val later: ((delayMs: Long, step: () -> Unit) -> Unit)? = null,
+) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
     override val state: StateFlow<AgentUiState> = mutable.asStateFlow()
     private var seq = 0L
@@ -52,6 +56,19 @@ class FakeSession(private val sc: Script = Script.zh, private val clock: () -> L
         add(Row.Thought(thoughtId, "", clock()))
         stage = 1
         mutable.update { it.copy(thinking = true, mood = Mood.Thinking) }
+        streamReasoning(thoughtId)
+    }
+
+    /** Like a reasoning model: the script's reasoning arrives a few characters at a time while the row is live. */
+    private fun streamReasoning(id: Long) {
+        val text = sc.reasoning.ifEmpty { return }
+        val post = later ?: return
+        fun tick(n: Int) {
+            if (thoughtId != id || stage != 1) return
+            mutable.update { ui -> ui.copy(rows = ui.rows.map { if (it is Row.Thought && it.id == id && it.endedAt == null) it.copy(text = text.take(n)) else it }) }
+            if (n < text.length) post(60) { tick((n + 3).coerceAtMost(text.length)) }
+        }
+        post(400) { tick(3.coerceAtMost(text.length)) }
     }
 
     private var thoughtId = 0L
