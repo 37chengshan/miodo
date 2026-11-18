@@ -93,7 +93,7 @@
 | `Chat.kt` / `Home.kt` / `Setup.kt` / `Sheet.kt` / `ShortcutEditor.kt` / `Motion.kt` / `Thinking.kt` / `Composer.kt` / `Drawer.kt` | 未修 | 主控另派或属 UI 队友 |
 | `RealCallController.start()` 的 `conversation.state.collect` 未持有 Job | **本轮已修** | 与组 4/5 同根：`end()` 现在也取消它 |
 | `FakeCallController` 在首个 Listening/Thinking 期间 mute 不取消定时器 | **本轮已修** | 一行：`mute()` 无条件 `job?.cancel()` |
-| `en-US` 提示语 `send it` 不被匹配 | **本轮已修** | 加入 `ConfirmPhrases` 的肯定表 + 测试 |
+| `en-US` 提示语 `send it` 不被匹配 | **本轮已修** | 加入 `ConfirmPhrases` 的肯定表 |
 | 「面板没有生产调用者」 | **跳过** | 主控接线（P2） |
 
 ## 9. 变异表（每组一个，全部变红）
