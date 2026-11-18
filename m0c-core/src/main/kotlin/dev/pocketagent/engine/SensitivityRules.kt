@@ -90,8 +90,13 @@ object SensitivityRules {
      */
     fun isCredentialTarget(request: ActionRequest, observation: Observation): Boolean {
         val element = targetElement(request, observation) ?: return false
+        // The backend's explicit classification wins outright, whatever the role says: a WebView
+        // or a custom control can be a password box while reporting itself as a button or "other",
+        // and a role check in front of this flag would silently weaken it. The `sensitive` fallback
+        // below is the weaker signal (a bare password flag), so it does still need an editor role.
+        if (element.sensitiveField) return true
         if (element.role != dev.pocketagent.contracts.ElementRole.EDIT_TEXT) return false
-        return element.sensitiveField || element.sensitive
+        return element.sensitive
     }
 
     fun targetElement(request: ActionRequest, observation: Observation?): Element? =

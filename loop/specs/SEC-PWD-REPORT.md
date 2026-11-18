@@ -1,6 +1,6 @@
 # SEC-PWD 报告 — 密码与验证码输入框：拒绝写入 + 观测脱敏
 
-> FIX1 的三处收紧已落实，见文末；顺手删掉了词表里的笔误「口水码」。
+> FIX1 的三处收紧已落实，见文末；顺手删掉了词表里的笔误「口水码」。FIX2（`sensitiveField` 不被 role 削弱）见最后一段。
 
 工作目录 `/tmp/pa-sec`（branch `audit/sec-pwd`，基于 `t10/integrate` `ce6273b`）。只动 `m0c-core`、`m0c-lib`；未碰 `agent` 生产代码、未碰 UI、未开模拟器。
 
@@ -80,3 +80,25 @@ M2 起初存活——因为引擎在闸门之前就拒绝了，`submit()` 永远
 两点如实记录：
 - M8 第一次**存活**，因为测试夹具把内容放在 `value`，而真实投影里编辑框的 `label` 才是内容（`actualText ?: hint`）。夹具改成与 `M0cService` 相同的形状后 M8 才变红——这说明测试此前没有复现真实数据形状，是夹具的缺陷，不是代码的。
 - M10 第一版写成把期望改成 `assertTrue`，那只是改断言不是变异，不会红；改成 `assertFalse`（真正模拟"只认 flag"的后果）后才变红。
+
+## FIX2：`sensitiveField` 必须先于 role 判断
+
+`isCredentialTarget` 原先先判 `role != EDIT_TEXT → return false`，再判 `sensitiveField`。WebView 输入框或自定义控件可能被识别成 BUTTON/OTHER，那一行会让后端的显式判定白白失效。
+
+改成：
+
+```kotlin
+if (element.sensitiveField) return true                    // 显式判定，任何 role 都算
+if (element.role != ElementRole.EDIT_TEXT) return false    // 只有弱信号才要求是编辑框
+return element.sensitive
+```
+
+`sensitive`（裸密码 flag）是弱信号，保留 EDIT_TEXT 前提是合理的；`sensitiveField` 是后端看过真实 hint/viewId/inputType 后给出的结论，不该被 role 猜测推翻。
+
+| 测试 | 断言 |
+|---|---|
+| `aCredentialFieldIsRefusedEvenWhenItsRoleIsNotAnEditor` | `sensitiveField=true` 且 role 为 BUTTON / OTHER / TEXT 三种情况下，SetText 都得到 `sensitive_field` 且 0 次物理注入 |
+
+变异 M11（把 role 判断调回前面）→ 该测试变红，已还原。
+
+（另记一次自己的错：这条测试第一版把 message 写在第一个参数位，JUnit 的签名是 `(expected, actual, message)`，于是打印出 "expected: <sensitive_field must be refused…>" 的假失败。已改。）

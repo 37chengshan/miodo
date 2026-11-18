@@ -73,6 +73,49 @@ class SensitiveFieldGateTest {
     }
 
     @Test
+    fun aCredentialFieldIsRefusedEvenWhenItsRoleIsNotAnEditor() {
+        // A WebView input or a custom control can be a password box while its role reads BUTTON or
+        // OTHER. The backend's sensitiveField flag is an explicit classification, so it must win
+        // outright — a role check in front of it would refuse nothing and look like it worked.
+        for (role in listOf(ElementRole.BUTTON, ElementRole.OTHER, ElementRole.TEXT)) {
+            val world = ScenarioWorld("sec-pwd-role-$role")
+            world.current = world.inboxObservation(extraElements = listOf(
+                Element(
+                    ref = "com.example:id/web_password",
+                    role = role,
+                    label = null,
+                    value = null,
+                    sensitive = false,
+                    pkg = TARGET_PKG,
+                    windowId = 10,
+                    bounds = Bounds(0, 600, 800, 760),
+                    visible = true,
+                    actionable = true,
+                    sensitiveField = true,
+                ),
+            ))
+            val request = world.setTextRequest("hunter2-SECRET").copy(
+                actionId = "act-role-$role",
+                target = dev.pocketagent.contracts.ActionTarget(
+                    ref = "com.example:id/web_password",
+                    pkg = TARGET_PKG,
+                    windowId = 10,
+                    windowType = dev.pocketagent.contracts.WindowType.APPLICATION,
+                    role = role,
+                    label = null,
+                ),
+            )
+            val flow = world.engine.submit(request)
+            assertEquals(
+                "sensitive_field",
+                flow.action.reason,
+                "must be refused whatever the role says ($role)",
+            )
+            assertEquals(0, world.inputBackend.physicalInjections, "nothing dispatched ($role)")
+        }
+    }
+
+    @Test
     fun anApprovalCannotUnlockACredentialField() {
         // Even if a password field were somehow approved, the gate refuses at the last step.
         val world = ScenarioWorld("sec-pwd-gate")
