@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import android.os.Bundle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -25,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import dev.pocketagent.appui.ui.*
 import dev.pocketagent.appui.glass.GlassPalette
 import dev.pocketagent.appui.glass.LocalGlassPalette
@@ -85,6 +87,8 @@ object SessionHolder {
  * Host. The real engine by default; `--ez fake true` runs the scripted gallery instead (screenshots), where
  * `--es step N` advances the script N times and the "next state" link does the same by hand.
  */
+/** How long the welcome page takes to leave over the page colour before the chat comes up (BCD-D D1). */
+private const val WELCOME_OUT_MS = 260
 /** How long a page takes to slide away before what is behind it moves (BCD-D D5). */
 private const val SETTINGS_OUT_MS = 320
 
@@ -137,6 +141,14 @@ class MainActivity : ComponentActivity() {
                 var settingsAtModel by remember { mutableStateOf(intent.getStringExtra("page") == "model") }
                 var drawer by remember { mutableStateOf(intent.getStringExtra("page") == "drawer") }
                 var modelFromWelcome by remember { mutableStateOf(false) }
+                // BCD-D D1: 「开始使用」used to cross-dissolve straight onto the message field — a black button and a
+                // white field sat in the same place for 300 ms, which read as "the button turned into a black input
+                // box". The welcome page now leaves over the page colour with nothing behind it, and the chat fades
+                // up only once that is done (at once when the app opens straight into the chat).
+                var chatReady by remember { mutableStateOf(welcomed) }
+                LaunchedEffect(welcomed) {
+                    if (welcomed) { if (!chatReady) delay(WELCOME_OUT_MS.toLong()); chatReady = true } else chatReady = false
+                }
                 val chats = remember { Chats(AppStorage.chats ?: dev.pocketagent.agent.history.MemoryChatStorage()) }
                 // B9: any action that would replace a running task asks first, and "new chat" on an
                 // empty home says what to do instead of doing nothing.
@@ -215,7 +227,8 @@ class MainActivity : ComponentActivity() {
                     RisingSheet(settings, onDismiss = { settings = false }, onSettled = { settingsCover = it }) {
                         androidx.compose.runtime.key(settingsAtModel) { SettingsScreen(onClose = { settings = false }, onWelcome = { settings = false; drawer = false; welcomed = false }, startAtModel = settingsAtModel) }
                     }
-                    AnimatedVisibility(!welcomed, enter = fadeIn(tween(240)), exit = fadeOut(tween(300)) + scaleOut(tween(300), targetScale = 1.04f)) {
+                    // BCD-D D1: it leaves on its own over the page colour (a fade, no scale-out over the field).
+                    AnimatedVisibility(!welcomed, enter = fadeIn(tween(Motion.fadeMs, easing = Motion.easeOut))) {
                         val welcomeStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                         // AUDIT B7: the model page pushes in from the side like a settings sub-page, not a hard cut.
                         androidx.compose.animation.AnimatedContent(modelFromWelcome, transitionSpec = {
