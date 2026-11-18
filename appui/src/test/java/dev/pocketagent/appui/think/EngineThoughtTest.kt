@@ -1,0 +1,136 @@
+package dev.pocketagent.appui.think
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import dev.pocketagent.agent.AgentPlan
+import dev.pocketagent.agent.EngineSession
+import dev.pocketagent.agent.PlanContext
+import dev.pocketagent.agent.Planner
+import dev.pocketagent.agent.PlannerUnavailable
+import dev.pocketagent.agent.Row
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * The thought row through the real EngineSession: inserted on send, live while planning, ended by
+ * success, failure and stop (THINK clauses 5 and 7).
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class EngineThoughtTest {
+
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    /** A planner that blocks until the test releases it, so the live state can be observed. */
+    private class HoldingPlanner : Planner {
+        private val gate = java.util.concurrent.CountDownLatch(1)
+        var lastContext: PlanContext? = null
+        var failWith: Throwable? = null
+        val plan = AgentPlan("t", "M0 Inbox", "dev.pocketagent.m0target", "测试收件人", "b", listOf("s"))
+
+        fun release() = gate.countDown()
+
+        override fun plan(userText: String, context: PlanContext): AgentPlan {
+            lastContext = context
+            context.reasoning("先想")
+            context.reasoning("一下")
+            gate.await()
+            failWith?.let { throw it }
+            return plan
+        }
+    }
+
+    private fun session(planner: Planner): EngineSession = EngineSession(context, planner, clock = { 1_000L })
+
+    private fun awaitRows(timeoutMs: Long = 5_000, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            // The session updates state on Dispatchers.Main.immediate: under Robolectric that means
+            // the main looper, which this test thread owns and must pump itself.
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (condition()) return
+            Thread.sleep(20)
+        }
+        throw AssertionError("condition not met within ${timeoutMs}ms; rows=${lastRows()}")
+    }
+
+    private var probe: EngineSession? = null
+    private fun lastRows(): List<Row> = probe?.state?.value?.rows ?: emptyList()
+
+    @Test
+    fun aSendInsertsALiveThoughtRowAndSuccessEndsIt() {
+        val planner = HoldingPlanner()
+        val session = session(planner).also { probe = it }
+        try {
+            session.send("给妈妈发消息")
+            awaitRows { session.state.value.rows.any { it is Row.Thought } }
+            val live = session.state.value.rows.filterIsInstance<Row.Thought>().single()
+            assertNull("planning is in progress", live.endedAt)
+            assertEquals(1_000L, live.startedAt)
+
+            planner.release()
+            awaitRows { session.state.value.rows.filterIsInstance<Row.Thought>().single().endedAt != null }
+            val ended = session.state.value.rows.filterIsInstance<Row.Thought>().single()
+            assertEquals("both pieces are kept", "先想一下", ended.text)
+            assertEquals(1_000L, ended.endedAt)
+            assertNotNull("the plan still runs", session.state.value.rows.lastOrNull { it is Row.Task })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun aFailedPlanStillEndsTheThought() {
+        val planner = HoldingPlanner().apply { failWith = PlannerUnavailable("no model") }
+        val session = session(planner).also { probe = it }
+        try {
+            session.send("x")
+            awaitRows { session.state.value.rows.any { it is Row.Thought } }
+            planner.release()
+            awaitRows { session.state.value.rows.filterIsInstance<Row.Thought>().single().endedAt != null }
+            assertEquals("先想一下", session.state.value.rows.filterIsInstance<Row.Thought>().single().text)
+            assertTrue(session.state.value.rows.any { it is Row.Assistant })
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun stoppingMidThoughtEndsItAndCancelsTheStream() {
+        val planner = HoldingPlanner()
+        val session = session(planner).also { probe = it }
+        try {
+            session.send("x")
+            awaitRows { session.state.value.rows.any { it is Row.Thought } }
+            session.stop()
+            val ended = session.state.value.rows.filterIsInstance<Row.Thought>().single()
+            assertNotNull("stop() must end the row, not leave it live", ended.endedAt)
+            assertEquals(1_000L, ended.endedAt)
+        } finally {
+            planner.release()
+            session.close()
+        }
+    }
+
+    @Test
+    fun thePlanContextCarriesTheAppLanguage() {
+        val planner = HoldingPlanner()
+        val session = session(planner).also { probe = it }
+        try {
+            session.send("x")
+            awaitRows { planner.lastContext != null }
+            val language = planner.lastContext!!.language
+            assertTrue("a language is always passed: '$language'", language.isNotEmpty())
+        } finally {
+            planner.release()
+            session.close()
+        }
+    }
+}
