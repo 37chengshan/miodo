@@ -258,7 +258,7 @@ private fun ModelForm(
 
 /** A grey line under a card, like [Section]'s footer, in a colour of its own when it is a warning. */
 @Composable
-private fun Footer(text: String, color: Color? = null) {
+internal fun Footer(text: String, color: Color? = null) {
     val t = tint
     BasicText(text, Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
         style = TextStyle(color = color ?: t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 17.sp))
@@ -266,7 +266,7 @@ private fun Footer(text: String, color: Color? = null) {
 
 /** A tinted capsule for a secondary action inside a row. */
 @Composable
-private fun SmallTinted(label: String, onClick: () -> Unit) {
+internal fun SmallTinted(label: String, onClick: () -> Unit) {
     val t = tint
     Box(Modifier.clip(CircleShape).background(t.blueSoft).clickable(role = Role.Button, onClick = onClick)
         .padding(horizontal = 12.dp, vertical = 6.dp)) {
@@ -311,7 +311,7 @@ private fun outcomeLine(o: ProbeOutcome): Pair<String, Color> {
 }
 
 @Composable
-private fun keyProblemText(p: ApiKey.Problem) = stringResource(when (p) {
+internal fun keyProblemText(p: ApiKey.Problem) = stringResource(when (p) {
     ApiKey.Problem.Empty -> R.string.mdl_key_empty
     ApiKey.Problem.TooLong -> R.string.mdl_key_long
     ApiKey.Problem.BadCharacters -> R.string.mdl_key_chars

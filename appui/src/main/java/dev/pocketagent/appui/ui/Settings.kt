@@ -50,7 +50,7 @@ class PrefsPlanner(context: Context) : dev.pocketagent.agent.Planner {
         dev.pocketagent.agent.LlmPlanner(app).plan(userText, context)
 }
 
-private enum class SettingsPage { Main, Names, Model, Approval, Setup, About }
+private enum class SettingsPage { Main, Names, Model, Voice, Approval, Setup, About }
 
 @Composable
 fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boolean = false) {
@@ -68,6 +68,7 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
             SettingsPage.Main -> MainSettings(onClose, go, onWelcome)
             SettingsPage.Names -> NamesPage(back)
             SettingsPage.Model -> ModelPage(back)
+            SettingsPage.Voice -> VoicePage(back)
             SettingsPage.Approval -> ApprovalPage(back)
             SettingsPage.Setup -> SetupPage(back, openModel = { go(SettingsPage.Model) })
             SettingsPage.About -> AboutPage(back)
@@ -82,6 +83,7 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
     val names = LocalNames.current
     val missing = rememberMissing()
     val llm = remember { ModelPrefs(ctx) }
+    val voiceMode = remember { VoicePrefs(ctx).settings.mode }
     GroupedPage(stringResource(R.string.settings), onClose) {
         // Who it is: the picture, its name and what it calls you; tap to change.
         Section {
@@ -95,6 +97,7 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
                 valueColor = if (missing.none { it in checklist }) t.green else t.amberInk, onClick = { go(SettingsPage.Setup) })
             SettingRow(stringResource(R.string.settings_model), value = if (llm.hasKey) llm.model else stringResource(R.string.settings_no_key),
                 valueColor = if (llm.hasKey) null else t.amberInk, onClick = { go(SettingsPage.Model) })
+            SettingRow(stringResource(R.string.settings_voice), value = voiceModeName(voiceMode), onClick = { go(SettingsPage.Voice) })
             SettingRow(stringResource(R.string.settings_approval), value = stringResource(R.string.approval_every), last = true, onClick = { go(SettingsPage.Approval) })
         }
         Section {
