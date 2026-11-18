@@ -37,6 +37,8 @@ class RecordingSink(
     var writesAcrossFlush = 0
     var firstWriteAt = 0L
     var lastWriteAt = 0L
+    /** When the write currently in the delay window began, so a flush can be ordered against it. */
+    private var writeStartedAt = 0L
 
     private var written = 0L
     private var head = 0L
@@ -77,8 +79,15 @@ class RecordingSink(
         val enteredFlushed: Boolean
         synchronized(lock) {
             if (closed) return 0
-            if (flushed) writesAfterFlush++
+            // A real AudioTrack that was paused and flushed accepts nothing until playback resumes.
+            // The engine must therefore stop on its own flag, and the sink must prove it did not
+            // smuggle an old frame in through a write that started before the flush.
+            if (flushed) {
+                writesAfterFlush++
+                return 0
+            }
             writes++
+            writeStartedAt = System.nanoTime()
             enteredFlushed = flushed
             val now = System.nanoTime()
             if (firstWriteAt == 0L) firstWriteAt = now
@@ -92,7 +101,13 @@ class RecordingSink(
             }
         }
         synchronized(lock) {
-            if (!enteredFlushed && flushed) writesAcrossFlush++
+            if (flushed) {
+                // The write began before the flush but only landed after it. A real AudioTrack drops
+                // those frames with the flush, so the sink must not count them — and the engine must
+                // not have to hold a lock across its own blocking write to prevent them.
+                writesAcrossFlush++
+                return 0
+            }
             chunks.add(pcm.copyOf(count))
             written += count
             if (autoRender) head += count else queued += count
@@ -195,6 +210,18 @@ class FakeSpeechEngine(private val chineseAvailable: Boolean = true) : SystemSpe
     )
 
     override fun isLanguageAvailable(locale: Locale): Boolean = chineseAvailable
+
+    @Volatile var languageSelected: Locale? = null
+
+    override fun selectLanguage(locale: Locale): Boolean {
+        languageSelected = locale
+        return chineseAvailable
+    }
+
+    override fun maxInputLength(): Int = maxLength
+
+    /** The platform limit; a test lowers it to prove chunking without 4000 characters. */
+    @Volatile var maxLength: Int = 4_000
     override fun voices(): List<String> = if (chineseAvailable) listOf("zh-cn-x-sfs-local", "zh-cn-x-ccc-local") else emptyList()
 
     override fun speak(text: String, voice: String?, onStart: () -> Unit, onDone: () -> Unit, onError: (Int) -> Unit) {
@@ -202,6 +229,9 @@ class FakeSpeechEngine(private val chineseAvailable: Boolean = true) : SystemSpe
         voicesAsked.add(voice)
         callbacks = Callbacks(onStart, onDone, onError)
     }
+
+    /** The callbacks of the utterance currently queued; null once it finished. */
+    private fun current(): Callbacks? = callbacks
 
     fun start() = callbacks?.onStart?.invoke() ?: throw AssertionError("nothing speaking")
     fun done() = callbacks?.onDone?.invoke() ?: throw AssertionError("nothing speaking")

@@ -47,21 +47,35 @@ class TtsContractTest {
     }
 
     @Test
-    fun theHeadCounterFoldsTheWrappingRingBufferIntoOneNumber() {
+    fun theHeadCounterRunsPastOneBufferWithoutClipping() {
+        // playbackHeadPosition is cumulative: it keeps counting past the buffer, so a 4-buffer sentence
+        // must read as 4000 frames, not freeze at the buffer size.
         val head = HeadCounter()
-        assertEquals(0L, head.advance(0, 1_000))
-        assertEquals(100L, head.advance(100, 1_000))
-        assertEquals(150L, head.advance(150, 1_000))
-        // The track's own counter wrapped back to 20: the frames in between still count.
-        assertEquals(1_020L, head.advance(20, 1_000))
-        assertEquals(1_070L, head.advance(70, 1_000))
+        assertEquals(0L, head.advance(0))
+        assertEquals(1_000L, head.advance(1_000))
+        assertEquals(4_000L, head.advance(4_000))
+        assertEquals(10_000L, head.advance(10_000))
     }
 
     @Test
-    fun aHeadAboveTheBufferSizeIsClampedNotAmplified() {
+    fun theHeadCounterUnwrapsTheUnsignedThirtyTwoBitWrap() {
         val head = HeadCounter()
-        head.advance(0, 100)
-        assertEquals(100L, head.advance(5_000, 100))
+        val before = 0xFFFF_FFFFL - 100L
+        assertEquals(before, head.advance(before))
+        // 100 frames later the platform counter runs off the end and comes back at 49.
+        assertEquals(0xFFFF_FFFFL, head.advance(0xFFFF_FFFFL))
+        assertEquals(0xFFFF_FFFFL + 50L, head.advance(49L))
+    }
+
+    @Test
+    fun aFlushResetsTheHeadAndTheCountStartsOver() {
+        val head = HeadCounter()
+        head.advance(5_000)
+        assertEquals(5_000L, head.frames)
+        // flush(): the platform head goes back to 0 and the sink tells the counter.
+        head.reset()
+        assertEquals(0L, head.advance(0))
+        assertEquals(320L, head.advance(320))
     }
 
     @Test

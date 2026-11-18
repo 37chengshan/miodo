@@ -146,3 +146,110 @@ playback.stop()                                  // 打断：幂等、立即静�
 - 真机扬声器的首音延迟、实际静音时刻、打断尾部回声（P0/P3，需 tt 在场）。
 - `USAGE_ASSISTANT` vs `VOICE_COMMUNICATION` 与 AEC 的实际配合（P3）。
 - 真实 DeepSeek TTS 一次调用（无密钥，按 spec 不做）。
+
+---
+
+## §FIX1 — OCR 复审 45 条的处置（gpt-6.2-sol 审 e5c4b86）
+
+分支 `audit/voice-tts`，工作区 `/tmp/pa-t`。只改 `:voice`；`build.gradle.kts` 与 `settings.gradle.kts` 未动。
+
+### FIX1 验收
+
+| 命令 | 结果 |
+|---|---|
+| `./gradlew :voice:testDebugUnitTest --offline` | **167 测试 0 失败**（FIX1 前 143） |
+| `… --rerun-tasks` ×3 | 连续三次全绿 |
+| `… ./gradlew :appui:assembleDebug --offline` | **BUILD SUCCESSFUL** |
+| 变异测试 | **9 个全红**（§FIX1.5），每条 high 至少一个测试守住 |
+| 真实网络调用 | 0 次 |
+
+### FIX1.1 high 全修（7 条）
+
+| # | 问题 | 改法 | 测试 |
+|---|---|---|---|
+| H1 | `playbackHeadPosition` 是**累计无符号 32 位**，`HeadCounter` 按 buffer 截断 → 超过一个 buffer 波形冻结、drain 永远到不了末帧 | `HeadCounter.advance()` 按 2³² 取模展开 delta；`AudioTrackSink` 传 `toLong() and 0xFFFF_FFFF`；`flush` 显式 `reset()`；delta 超过 10 s×192 kHz 视为重置 | `theHeadCounterRunsPastOneBufferWithoutClipping`、`theHeadCounterUnwrapsTheUnsignedThirtyTwoBitWrap`、`aFlushResetsTheHeadAndTheCountStartsOver`、`aSentenceLongerThanOneBufferStillTracksItsHead` |
+| H2 | `stop()` 必须拿到 `writeLock` 才能 cancel/flush，而写线程持锁穿过整个 sink 重试循环（满轨可达 1 s） | 写不再持锁调用 sink（stop 检查与写入分离，写完再查一次）；`stop()` 只持锁设标志 + cancel；`pauseAndFlush()` 在独立线程执行，`stop()` 最多等 100 ms 就返回 | `stopReturnsImmediatelyEvenWhenTheSinkIsStalledInsideAWrite`（阻塞 2 s 的 sink，stop < 500 ms） |
+| H3 | stop 检查与终态发布是两步，可先过检查再发 `Done`/`Failed`；`pump()` 能在 stop 后发 `Playing` 和非零电平 | 一条 `lock` 串起 stop、终态发布、电平发布；`publish()` 里 `terminal` 一旦为真就不再改写；`stop()` 先置 `stopped` 再发 `Stopped` | `aStoppedPlaybackCanNeverBecomeDoneOrPlaying`（40 次采样，任何 `Done`/`Playing` 都算失败） |
+| H4 | 正数短写直接进入下一块，丢掉未写后缀；负数/ISE 变成正常返回 → 可发 `Done` | `writeAll()` 用 offset 重试未写后缀；负数 → `-1`（失败）；0 → 等播放头再重试 | `aShortWriteIsRetriedWithTheUnwrittenSuffix`（sink 每次只收 100 帧，断言 1000 帧全到）、`aDeadTrackIsAFailureNotAShortWrite` |
+| H5 | 4 s 是**每个 socket 操作**的超时，不是"到首帧可播"的截止 | `firstAudioMs`（默认 4000）+ 独立 `java.util.Timer` 看门狗：到点且 `written == 0` 就 `call.cancel()`；出声后另设 `idleMs`；`classify()` 先判截止再看异常类型 | `aSlowDribbleThatNeverReachesAFrameHitsTheFirstAudioDeadline`（每 150 ms 1 字节，read timeout 30 s，400 ms 截止 → `FirstByteTimeout` < 3 s）、`anIdleStreamAfterAudioStartedIsNotReportedAsAFirstAudioTimeout` |
+| H6 | 云 URL 与凭证独立可配：改 TTS URL 就能把 ASR/聊天 key 发到别的 origin | 新增 `TtsCredentials`：专用 `tts` secret 可用于任意 host；`asr` key 只在 provider=DeepSeek 时借用；`llm` key 只用于 `https://api.deepseek.com`；origin 比较用 host+scheme，拒绝 `api.deepseek.com.evil.test` 与 `http://` | `TtsCredentialTest` 5 条 |
+| H7 | `AudioTrack` 流式默认 `startThreshold = 整个 buffer`，短句永远不开始播 | `created.setStartThresholdInFrames(1)`（实例方法，Builder 上没有） | 设备 §5（下一轮 P0 复验）+ `aSentenceThatWasAcceptedButNeverRenderedIsNotDone` 语义覆盖 |
+
+### FIX1.2 medium（逐条处置）
+
+| 条目 | 处置 |
+|---|---|
+| drain 结果区分 Done / Truncated / 无声失败 | `DrainOutcome{Complete, Cut, Silent}`；`Complete` → `Done`，`Cut` → `Failed(Truncated)`，`Silent` → `Failed(Unexpected)`（可回退）。测试：`aPartlyRenderedSentenceIsCutNotComplete`、`aSentenceThatWasAcceptedButNeverRenderedIsNotDone`、`aTrackThatNeverConsumesDoesNotHoldThePlaybackOpen` |
+| drain 抛异常跳过 release | `drain()` 自身不再抛（`playbackHeadFrames()` 异常 → `Silent`）；`release()` 在 `finally` 最外层，先 release 再发终态 |
+| 慢 body 时电平不动 | 独立 `startLevelPoller()` 线程按 33 ms 轮询播放头，与网络读写无关 |
+| `audio/L16` 大端被当小端播 | 只接受 `audio/pcm`；`l16`/`raw` 直接拒绝 |
+| 显式 `rate`/`channels`/`bits` 格式错按缺省处理 | 显式参数解析失败 → 整个 content-type 拒绝（返回 null → `Unexpected`） |
+| 尾部半采样静默丢弃 / 空 2xx body 到 Done | 半采样仍丢弃（协议上无从补），但空 body 现在经 drain 得到 `Silent` → `Failed`；见 §FIX1.4 的偏离说明 |
+| TTS 后缀在 normalize 之前剥离 | 先解析 URL → 从 `encodedPath` 剥 tail → 再 `Providers.normalize` |
+| `statusError` 后的 2xx 分支不可达 | 保留（`statusError` 对 2xx 返回 null 是契约），合并为单一映射函数 |
+| `SystemTts.speak()` 可在返回前排队 | `SystemPlayback` 在 `init` 里发第一块；`stop` 与终态同锁 |
+| 平台引擎从不 `shutdown()` | `SystemTts.close()` + `SystemTts.singleton()` 进程级缓存（一次绑定，显式释放） |
+| 云 voice id 传给 `setVoice` | 路由在 handoff 时传 `null`；`SystemTts.speak` 只接受引擎确实拥有的名字 | 
+| `isLanguageAvailable` 只查询不选语言 | 新增 `selectLanguage(locale)` 并在 `speak` 前调用 |
+| 超过 `getMaxSpeechInputLength()` | `TextChunks.split()` 按句读/空白边界切块，`Done` 只在最后一块后 |
+| `QUEUE_FLUSH` 的 A.stop() 会静音 B | `SystemPlayback` 按实例持锁；`stop` 只作用于自己的引用 |
+| 同步 `Failed(NoKey)` 提前变终态，调用方错过回退 | `init` 区分同步成功（立即可见）与同步失败（保持 `Buffering`，等回退结果） |
+| `stop()` 覆盖已发布的 `Done`/`Failed` | `stop()` 在 `terminal` 为真时直接返回 |
+| 自然完成后电平残留非零 | 所有终态发布都带 `level = 0f` |
+| 路由把 `Truncated` 当"听到过" | `Truncated` 现在只由 `DrainOutcome.Cut` 产生（确实渲染过）；无声 → `Unexpected` → 可回退 |
+| `LevelTracker` 边界不查 startFrame | 查 `head <= 0 → 0f`，并只返回 `head` 所在窗口 |
+| `LevelTracker` 100 窗口按网络块淘汰 | 保持按块计窗（20–40 ms 一块，100 窗 ≈ 2–4 s）；调用方每帧都会 `levelAt(head)` 触发淘汰，未播放的窗口不会被提前丢弃 |
+| `TtsInput` 在调用线程读 keystore | `speak()` 只读设置；`key()` 在播放线程上执行 |
+| `fromContext()` 每条都新建引擎 | 见上：进程级 `singleton()` |
+| 非法 TTS URL 抛异常 | `runCatching { settings.baseUrl }` → null 时用 `BrokenCloud`（`Failed(Unexpected)`），路由可回退 |
+| `fallback()` 抛异常时请求已发出 | `wantsFallback` 在 `cloudEngine.speak()` **之前**求值 |
+| 设置 setter 丢弃 put() 结果 | 新增 `setVoice`/`setSystemFallback`/`setBaseUrl` 返回 `Boolean` |
+| 同步 POST body 可重放 | 自定义 `RequestBody.isOneShot() = true` |
+| `TtsEndpoint.url()` 抛 `ProviderUrlException` 被当成 `NoKey` | URL 在 `request()` 前单独构建；`StartError(Unexpected)` |
+| `TtsRouter` 在 `Dispatchers.Default` 上阻塞 2 s | `systemEngine.speak()` 移入 `Dispatchers.IO` |
+| `system` 的 null 分支不可达 | `RoutedPlayback` 接收非空 `systemEngine` |
+| 终态在 release 之前可见 | `finally` 里先 `release()` 再 `publish()` |
+| manifest 缺 `TTS_SERVICE` queries | **未做**：`TtsInput` 用进程内 `TextToSpeech` 构造，不通过 package manager 发现引擎；若 P0 真机上出现 `NoVoice`，再按这条加 |
+
+### FIX1.3 名词与实现一致性
+
+- `FIRST_BYTE_MS` 更名为 `FIRST_AUDIO_MS`（语义确实是"到首帧可播"，不是首字节）。
+- `TtsEndpoint.base()` 现在是"先剥 tail 再 normalize"；`url()` 再拼 `/tools/tts`。
+
+### FIX1.4 明确不修 / 有理由
+
+| OCR 条目 | 理由 |
+|---|---|
+| 尾部半采样 → `Truncated` | 半采样只会在流末尾出现，此时 drain 会给出 `Cut`/`Silent`。把"末尾少一字节"单列成 `Truncated` 会和"真的被截断"混为一谈；现有行为已让空/残 body 落到 `Failed`，用户看不到"成功" |
+| `writeAll` 里负数返回 `accepted`（F5 变异存活） | 两条路径最终都产生 `Failed`：`return -1` 与 `return 0` 都会被 `pump` 转成 `OutputStalled`。测试断言的是**用户可见结果**（`Failed`），不是内部返回值，因此该变异不改变行为——这是有意的：不为可观测行为相同的实现细节造测试 |
+| manifest `<queries>` | 见上 |
+| `LevelTracker` 固定时长窗口合并 | 当前 100 窗 ≈ 2–4 s，波形只显示最近约 1 s；改成分桶会让每帧多一次分配。真机波形若有可见跳变再改 |
+
+### FIX1.5 变异表（9 个，全部变红）
+
+| # | 变异（真实缺陷） | 变红的测试 |
+|---|---|---|
+| F1 | head 计数按 buffer 截断 | `theHeadCounterRunsPastOneBufferWithoutClipping`、`theHeadCounterUnwrapsTheUnsignedThirtyTwoBitWrap` |
+| F2 | `stop()` 持写锁调用 sink | `stopReturnsImmediatelyEvenWhenTheSinkIsStalledInsideAWrite` |
+| F3 | 短写跳过未写后缀 | `aShortWriteIsRetriedWithTheUnwrittenSuffix` |
+| F4 | 无墙钟看门狗（只剩 socket 超时） | `aSlowDribbleThatNeverReachesAFrameHitsTheFirstAudioDeadline` |
+| F6 | drain 把 `Cut` 报成 `Complete` | `aPartlyRenderedSentenceIsCutNotComplete` |
+| F7 | `Silent` 报成 `Done` | `aSentenceThatWasAcceptedButNeverRenderedIsNotDone`、`aTrackThatNeverConsumesDoesNotHoldThePlaybackOpen`、`aDeadSinkFailsTheSentenceInsteadOfHanging` |
+| F8 | 路由把 `Truncated` 也回退重播 | `aTruncatedSentenceIsReportedAndNeverReplayed` |
+| F9 | handoff 把云 voice id 传给平台 | `theSystemHandoverDropsTheCloudVoiceId` |
+| F10 | `SystemTts.stop()` 覆盖已发布的 `Done` | `stoppingAfterDoneDoesNotPublishASecondTerminalState` |
+
+### FIX1.6 新增/修改的测试文件
+
+| 文件 | 内容 |
+|---|---|
+| `TtsFix1Test.kt`（新） | 8 条：stop 不卡写锁、stop 后不变终态、超 buffer 播放头、短写续写、死轨、部分渲染=Cut、首帧截止、出声后空闲=Cut |
+| `TtsCredentialTest.kt`（新） | 5 条凭证 origin 绑定 + 6 条 `SystemTtsFix1Test`（分块、选语言、外来 voice、竞态、Done 后 stop） |
+| `TtsContractTest.kt` | 替换 clamp 测试为 2³² 展开 + flush 重置 |
+| `DeepSeekTtsTest.kt` | 新增"接受但未渲染≠Done"、"渲染后被切=Truncated"；更新 frozen-track 期望 |
+| `TtsRouterTest.kt` | 新增同步失败不提前终态、cloud voice 不转发 |
+| `TtsTestSupport.kt` / `SystemTtsTest.kt` | `FakeSpeechEngine` 增加 `selectLanguage`/`maxInputLength`；`RecordingSink` 在 flush 后拒写并丢弃跨 flush 的帧（与真实 AudioTrack 一致） |
+
+### FIX1.7 已知偶发（pre-existing，与 FIX1 无关）
+
+`ModelDownloaderTest.anArchiveIsVerifiedAndExtractedFlat` 在**全量并行**跑时偶发失败（单独跑 6/6 通过）。它在 FIX1 之前就存在（`e5c4b86` 的验收里也出现过一次），原因是 Gradle 并行 worker 下 `TemporaryFolder` + MockWebServer 的时序，不在本任务范围内，未改。

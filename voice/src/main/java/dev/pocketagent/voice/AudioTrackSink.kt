@@ -68,6 +68,11 @@ class AudioTrackSink(
             return
         }
         bufferFrames = created.bufferSizeInFrames
+        // A streaming track's default start threshold is its whole buffer, so a sentence shorter than
+        // the buffer would never start playing: it would sit queued until release. One frame of
+        // threshold starts playback as soon as there is anything to hear. Not on the Builder (there
+        // is no such setter there), hence the instance call before `play()`.
+        runCatching { created.setStartThresholdInFrames(1) }
         track = created
         runCatching { created.play() }.onFailure { dead = true }
         Unit
@@ -85,40 +90,54 @@ class AudioTrackSink(
         var written = 0
         var idleMs = 0L
         while (written < count) {
-            val current = synchronized(lock) { if (dead) null else track } ?: break
-            val accepted = runCatching {
-                current.write(pcm, written, count - written, AudioTrack.WRITE_NON_BLOCKING)
-            }.getOrElse { -1 }
-            if (accepted < 0) break
+            // The dead check and the native write are one critical section: otherwise a write can
+            // capture the track, `pauseAndFlush()` can flush it, and the old PCM lands in a paused
+            // track. The retry sleep stays *outside* the lock so a flush never waits on it.
+            val accepted = synchronized(lock) {
+                if (dead) return written
+                val current = track ?: return written
+                runCatching {
+                    current.write(pcm, written, count - written, AudioTrack.WRITE_NON_BLOCKING)
+                }.getOrElse { -1 }
+                    .also { if (it > 0) framesWritten += it }
+            }
+            if (accepted < 0) return -1          // the track died: report failure, not a short write
             if (accepted > 0) {
                 written += accepted
                 idleMs = 0
-                synchronized(lock) { framesWritten += accepted }
                 continue
             }
-            if (idleMs >= STALL_MS) break
+            if (idleMs >= STALL_MS) return written
             try {
-                Thread.sleep(5)
+                Thread.sleep(IDLE_POLL_MS)
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
-                break
+                return written
             }
-            idleMs += 5
+            idleMs += IDLE_POLL_MS
         }
         return written
     }
 
     override fun framesWritten(): Long = synchronized(lock) { framesWritten }
 
+    /**
+     * The rendered position, monotonic across the track's 32-bit wrap (see [HeadCounter]).
+     *
+     * `playbackHeadPosition` is cumulative and unsigned; `toLong()` on the `Int` keeps a wrapped value
+     * negative, so it is masked to its unsigned meaning before the counter sees it.
+     */
     override fun playbackHeadFrames(): Long = synchronized(lock) {
         val current = track ?: return 0
-        val raw = runCatching { current.playbackHeadPosition.toLong() }.getOrDefault(0L)
-        head.advance(raw, bufferFrames)
+        val raw = runCatching { current.playbackHeadPosition.toLong() and 0xFFFF_FFFFL }.getOrDefault(0L)
+        head.advance(raw)
     }
 
     override fun pauseAndFlush() {
         val current = synchronized(lock) {
             dead = true
+            // The flush resets the platform head to 0; the counter must start over from there.
+            head.reset()
             track
         } ?: return
         // Order matters: pause first so no frame slips out between flush and the stop flag.
@@ -153,6 +172,9 @@ class AudioTrackSink(
 
         /** How long a track may accept nothing before the writer gives up on it. */
         private const val STALL_MS = 1_000L
+
+        /** How often a stalled write retries; kept short so a flush is never far behind. */
+        private const val IDLE_POLL_MS = 5L
 
         private fun attributes(usage: Int): AudioAttributes = AudioAttributes.Builder()
             .setUsage(usage)

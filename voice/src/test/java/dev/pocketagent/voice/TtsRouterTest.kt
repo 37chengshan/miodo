@@ -66,6 +66,19 @@ class TtsRouterTest {
     }
 
     @Test
+    fun theSystemHandoverDropsTheCloudVoiceId() {
+        // `stella` is a DeepSeek voice, not an Android one. Passing it to setVoice fails before
+        // speak() is reached, which would defeat the entire fallback.
+        val cloud = FakeTtsEngine()
+        val system = FakeTtsEngine()
+        val playback = router(cloud, system).speak("回退", "stella")
+        assertEquals(listOf<String?>("stella"), cloud.voices)
+        cloud.driven.single().emit(PlaybackState.Failed(TtsErrorKind.Network))
+        awaitState(playback, description = "system speaking") { system.driven.size == 1 }
+        assertEquals("the platform call gets no cloud id", listOf<String?>(null), system.voices)
+    }
+
+    @Test
     fun aTruncatedSentenceIsReportedAndNeverReplayed() {
         val cloud = FakeTtsEngine()
         val system = FakeTtsEngine()
@@ -166,8 +179,26 @@ class TtsRouterTest {
         val cloud = FakeTtsEngine()
         cloud.immediate = PlaybackState.Done
         val playback = router(cloud, FakeTtsEngine()).speak(" ")
+        // A synchronous *success* is final and visible at once: only a fallback-eligible failure is
+        // held back (see aSynchronousFailureIsNotPublishedAsTerminalBeforeTheFallback).
         assertEquals(PlaybackState.Done, playback.state.value)
         assertEquals(listOf(" "), cloud.texts)
+    }
+
+    @Test
+    fun aSynchronousFailureIsNotPublishedAsTerminalBeforeTheFallback() {
+        val cloud = FakeTtsEngine()
+        cloud.immediate = PlaybackState.Failed(TtsErrorKind.NoKey)
+        val system = FakeTtsEngine()
+        val playback = router(cloud, system).speak("回退")
+        // The cloud handle failed before speak() returned; if that were visible as terminal, a caller
+        // would clear its handle and never hear the fallback.
+        assertNotEquals(PlaybackState.Failed(TtsErrorKind.NoKey), playback.state.value)
+        assertEquals(PlaybackState.Buffering, playback.state.value)
+        val end = awaitState(playback, description = "system taking over") { system.driven.size == 1 }
+        assertNotEquals(PlaybackState.Failed(TtsErrorKind.NoKey), end)
+        system.driven.single().emit(PlaybackState.Done)
+        assertEquals(PlaybackState.Done, awaitTerminal(playback))
     }
 
     @Test

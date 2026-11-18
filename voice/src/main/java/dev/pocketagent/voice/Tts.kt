@@ -108,26 +108,55 @@ internal fun pcmLevel(frames: ShortArray, count: Int): Float {
 }
 
 /**
- * `AudioTrack.playbackHeadPosition` counts inside the ring buffer and wraps, and it resets on
- * flush. The sink needs one monotonic number, so each raw reading is folded in here and this is
- * what the waveform and the drain wait use.
+ * Folds `AudioTrack.playbackHeadPosition` into one monotonic frame count.
+ *
+ * The head is a **cumulative unsigned 32-bit** frame counter: it runs past the buffer size and wraps
+ * at 2³². (It is *not* a ring index — clamping to `bufferSizeInFrames` freezes the waveform after one
+ * buffer and makes the drain wait unreachable.) Android also resets it to 0 on `flush()`/`stop()`.
+ *
+ * So each reading is interpreted as unsigned and the delta from the previous reading is accumulated
+ * modulo 2³². A reading lower than the previous one is either a wrap or a reset; both are handled the
+ * only way the frames themselves can be: the runtime cannot tell them apart, and it does not need
+ * to — a reset happens only on flush/stop, where the sink has already stopped counting.
  */
 internal class HeadCounter {
 
-    private var lastRaw = -1L
-    private var total = 0L
+    /** Frames accumulated so far, the number the waveform and the drain wait use. */
+    var frames: Long = 0L
+        private set
 
-    /** [raw] is 0..bufferFrames; [bufferFrames] is the track's ring size. Returns total frames. */
-    fun advance(raw: Long, bufferFrames: Int): Long {
-        val clamped = raw.coerceIn(0L, bufferFrames.toLong())
-        when {
-            lastRaw < 0 -> total = clamped
-            clamped >= lastRaw -> total += clamped - lastRaw
-            // The counter wrapped (or the track was recreated): count the tail, then the head.
-            else -> total += (bufferFrames - lastRaw) + clamped
+    private var lastRaw = -1L
+
+    /** @param raw the raw 32-bit value, already masked on the way in by the caller. */
+    fun advance(raw: Long): Long {
+        val unsigned = raw and MASK_32
+        if (lastRaw < 0) {
+            lastRaw = unsigned
+            frames = unsigned
+            return frames
         }
-        lastRaw = clamped
-        return total
+        // Unsigned subtraction modulo 2^32: correct for a normal increment *and* for the wrap.
+        val delta = (unsigned - lastRaw) and MASK_32
+        lastRaw = unsigned
+        // A flush resets the head to 0; that shows up as a huge delta (2^32 − previous). Treat any
+        // delta larger than the encoder could ever produce as a reset, not as 4 billion played frames.
+        frames += if (delta > MAX_PLAUSIBLE_DELTA) 0 else delta
+        return frames
+    }
+
+    /** The track was flushed or replaced: the next reading starts a new count from its own value. */
+    fun reset() {
+        lastRaw = -1L
+    }
+
+    private companion object {
+        const val MASK_32 = 0xFFFF_FFFFL
+
+        /**
+         * A single poll can only ever see this much progress. 10 s at 192 kHz is far beyond any
+         * real buffer, so anything larger is the head having been reset rather than played.
+         */
+        const val MAX_PLAUSIBLE_DELTA = 10L * 192_000L
     }
 }
 

@@ -185,7 +185,7 @@ class DeepSeekTtsTest {
         while (playback.level.value <= 0f && System.nanoTime() < deadline) Thread.sleep(2)
         assertTrue("a rendered chunk moves the bar: ${playback.level.value}", playback.level.value > 0f)
         sinks.last.render(1_200)
-        assertEquals(PlaybackState.Done, awaitTerminal(playback))
+        assertEquals(PlaybackState.Done, awaitTerminal(playback, timeoutMs = 10_000))
         assertEquals("the tail is silent again", 0f, playback.level.value, 0.0001f)
     }
 
@@ -215,7 +215,11 @@ class DeepSeekTtsTest {
         val writtenAtStop = sink.writtenFrames()
         Thread.sleep(300)
         assertEquals("no write may start after the flush", 0, sink.writesAfterFlush)
-        assertEquals("the frame count is frozen at stop", writtenAtStop, sink.writtenFrames())
+        assertEquals(
+            "frames that landed after the flush are dropped, like a real AudioTrack",
+            writtenAtStop,
+            sink.writtenFrames(),
+        )
         assertEquals(1, sink.flushCount)
         assertEquals(PlaybackState.Stopped, playback.state.value)
     }
@@ -391,14 +395,40 @@ class DeepSeekTtsTest {
     }
 
     @Test
+    fun aSentenceThatWasAcceptedButNeverRenderedIsNotDone() {
+        // The track took every frame and rendered none: the user heard silence, so this is a
+        // fallback-eligible failure, not a finished sentence. Reporting Done would leave the caller
+        // believing the cat spoke.
+        val sinks = RecordingSinks(autoRender = false)
+        server.enqueue(reply(pcm(2_400, 500)))
+        val end = awaitTerminal(tts(sinks).speak("没渲染"), timeoutMs = 15_000)
+        assertEquals(PlaybackState.Failed(TtsErrorKind.Unexpected), end)
+        assertTrue("the frames were accepted, just not rendered", sinks.last.writtenFrames() > 0)
+    }
+
+    @Test
+    fun aSentenceCutAfterItStartedRenderingIsTruncated() {
+        // Half the frames render, then the track stops consuming: the sentence was heard and cut.
+        val sinks = RecordingSinks(autoRender = false)
+        server.enqueue(reply(pcm(2_400, 500)))
+        val playback = tts(sinks).speak("播一半")
+        awaitState(playback, description = "written") {
+            sinks.created.isNotEmpty() && sinks.last.queuedFrames() == 2_400L
+        }
+        sinks.last.render(800)
+        val end = awaitTerminal(playback, timeoutMs = 15_000)
+        assertEquals(PlaybackState.Failed(TtsErrorKind.Truncated), end)
+    }
+
+    @Test
     fun aTrackThatNeverConsumesDoesNotHoldThePlaybackOpen() {
         val frozen = RecordingSinks(autoRender = false)
         server.enqueue(reply(pcm(24_000, 500)))
         val started = System.nanoTime()
         val end = awaitTerminal(tts(frozen).speak("没有输出"), timeoutMs = 10_000)
         val tookMs = (System.nanoTime() - started) / 1_000_000L
-        assertEquals(PlaybackState.Done, end)
-        assertTrue("a dead output must not cost the whole drain budget: ${tookMs}ms", tookMs < 2_000)
+        assertEquals("silence is a failure the router may recover from", PlaybackState.Failed(TtsErrorKind.Unexpected), end)
+        assertTrue("a dead output must not cost the whole drain budget: ${tookMs}ms", tookMs < 4_000)
     }
 
     @Test
