@@ -6,7 +6,7 @@
 
 | 命令（cwd `/tmp/pa-words`） | 结果 |
 |---|---|
-| `ANDROID_HOME=… ./gradlew :m0c-core:test --offline --rerun-tasks` | **BUILD SUCCESSFUL**，**117 个用例 0 失败**（`RiskWordsTest` 新增 14） |
+| `ANDROID_HOME=… ./gradlew :m0c-core:test --offline --rerun-tasks` | **BUILD SUCCESSFUL**，**117 个用例 0 失败**（`RiskWordsTest` 新增 13） |
 | `./gradlew :agent:testDebugUnitTest :appui:testDebugUnitTest --offline` | **BUILD SUCCESSFUL**（回归，未改动这两个模块） |
 | 变异 | 4 跑，**4 红**（§4） |
 
@@ -58,7 +58,7 @@
 
 ## 4. 测试与变异
 
-`RiskWordsTest`（14 条）：
+`RiskWordsTest`（13 条）：
 
 - **回归**：17 个旧词逐个仍命中、`立 即 购 买，` / `去结算!` 仍命中、`打开设置` 仍不命中、`terms.size == 17`
 - **11 种语言**各有 ≥3 正例 + ≥2 反例，且每个语言至少一个正例带分类
@@ -74,7 +74,7 @@
 
 ## 5. 提交
 
-`6e6d265`：`RiskWords.kt`（数据+出处）、`RiskLabels.kt`（规则）、`SensitivityRules` 接入、`RiskWordsTest`（14）、`NOTICE`、`third_party/pinky/LICENSE`。
+`6e6d265`：`RiskWords.kt`（数据+出处）、`RiskLabels.kt`（规则）、`SensitivityRules` 接入、`RiskWordsTest`（13）、`NOTICE`、`third_party/pinky/LICENSE`。
 
 ## 6. 没做 / 说明
 
