@@ -1,8 +1,8 @@
 /*
- * SPDX-License-Identifier: Apache-2.0
+ * The matching rule on top of [RiskWords].
  *
- * The matching rule on top of [RiskWords]. The tables come from DIYgod/pinky (source, commit and licence
- * are in RiskWords.kt and NOTICE); this logic is ours and is not a translation of its Go detector.
+ * This file is our own logic, not derived material: it carries the repository's LICENSE, not Pinky's. The
+ * tables it reads are Apache-2.0 and say so themselves (RiskWords.kt, NOTICE, third_party/pinky/LICENSE).
  */
 
 package dev.pocketagent.engine
@@ -132,15 +132,32 @@ object RiskLabels {
     /**
      * "Order history", "checkout settings": the label names a screen rather than an action.
      *
-     * Following Pinky, one place word is enough to make a label a place. One exception, ours: a *destructive*
-     * verb keeps it an action — "Delete history" really deletes, and suppressing it would be a false negative
-     * in exactly the direction that matters.
+     * Following Pinky, one place word is enough to make a label a place. Two exceptions, both ours, and both
+     * because suppression is the wrong direction to be wrong in — a false negative here lets a payment through:
+     *
+     *  - a **destructive** verb keeps it an action ("Delete history" really deletes);
+     *  - a **money or send** verb as the first word keeps it an action, whatever place words follow
+     *    ("Pay with saved payment methods", "Send to contacts list", "Transfer from account list"). This is
+     *    the case a place word is most likely to mask: those screens are full of the words "methods",
+     *    "contacts", "account", "list".
+     *
+     * [AMBIGUOUS_NOUN_VERBS] is exempt from the second: "order", "purchase", "book" and friends are also the
+     * standard *titles* of screens ("Order history", "Purchase history"), so the place word decides there.
      */
     private fun isPlaceLabel(words: List<String>): Boolean {
-        val hasPlaceWord = words.any { word -> RiskWords.negativesLatin.any { it == word } }
-        if (!hasPlaceWord) return false
-        return words.none { it in DELETE_LATIN }
+        if (words.none { word -> RiskWords.negativesLatin.any { it == word } }) return false
+        if (words.any { it in DELETE_LATIN }) return false
+        val first = words.first()
+        if (first in AMBIGUOUS_NOUN_VERBS) return true
+        return verbCategory(first) !in setOf(RiskCategory.PAYMENT, RiskCategory.SEND)
     }
+
+    /**
+     * Verbs that are also the everyday title of a screen, so a place word after them reads as a place:
+     * "Order history", "Purchase history", "Booking list". Kept short on purpose — anything not listed here
+     * counts as an action, which is the safe direction.
+     */
+    private val AMBIGUOUS_NOUN_VERBS = setOf("order", "purchase", "book", "reserve", "trade", "convert")
 
     private fun startsWithPhrase(words: List<String>, phrase: String): Boolean {
         val parts = phrase.split(' ').filter { it.isNotEmpty() }

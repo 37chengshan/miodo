@@ -185,8 +185,7 @@ class RiskWordsTest {
         assertFalse(SensitivityRules.matchesTerm("Sender"))
         assertFalse(SensitivityRules.matchesTerm("Resend"))
         assertFalse(SensitivityRules.matchesTerm("Unsend"))
-        assertFalse(SensitivityRules.matchesTerm("Payment"))
-        assertFalse(SensitivityRules.matchesTerm("Checkout settings"))
+        assertFalse(SensitivityRules.matchesTerm("Payment"), "a place word is not a commit")
         assertTrue(SensitivityRules.matchesTerm("Send"), "the bare word still matches")
         assertTrue(SensitivityRules.matchesTerm("Send now"), "and so does a label that starts with it")
     }
@@ -216,9 +215,29 @@ class RiskWordsTest {
         // "Order history" names a screen. One action word makes it an action again.
         assertFalse(SensitivityRules.matchesTerm("Order history"))
         assertFalse(SensitivityRules.matchesTerm("Payment methods"))
+        assertNull(RiskLabels.categoryOf("Order history"))
+        assertNull(RiskLabels.categoryOf("Payment methods"))
         // A destructive verb keeps a place label an action: this one really deletes.
         assertTrue(SensitivityRules.matchesTerm("Delete history settings"))
         assertTrue(SensitivityRules.matchesTerm("Delete history"))
+    }
+
+    @Test
+    fun aPlaceWordNeverMasksAPaymentOrASend() {
+        // The suppression must only ever point at screens, never at money. These labels carry place words
+        // ("methods", "contacts", "list", "account") inside a screen that really pays, sends or transfers.
+        assertEquals(RiskCategory.PAYMENT, RiskLabels.categoryOf("Pay with saved payment methods"))
+        assertEquals(RiskCategory.PAYMENT, RiskLabels.categoryOf("Transfer from account list"))
+        assertEquals(RiskCategory.SEND, RiskLabels.categoryOf("Send to contacts list"))
+        assertTrue(SensitivityRules.matchesTerm("Pay with saved payment methods"))
+        assertTrue(SensitivityRules.matchesTerm("Transfer from account list"))
+        assertTrue(SensitivityRules.matchesTerm("Send to contacts list"))
+        // The same words *without* a commit verb stay a place: the verb is what decides, not the place word.
+        assertNull(RiskLabels.categoryOf("Saved payment methods"))
+        assertNull(RiskLabels.categoryOf("Contacts list"))
+        // …and a money verb is a money verb even when a place word follows: reporting one extra checkout
+        // screen costs an approval, hiding a real one costs the purchase.
+        assertEquals(RiskCategory.PAYMENT, RiskLabels.categoryOf("Checkout settings"))
     }
 
     @Test

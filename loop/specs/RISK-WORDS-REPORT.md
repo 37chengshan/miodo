@@ -14,7 +14,7 @@
 
 | 要求 | 落地 |
 |---|---|
-| 词表文件头写出处 + SPDX | `m0c-core/.../engine/RiskWords.kt` 文件头：项目 URL、**commit `288146226d4a47e57c3e24de3e1fbe9539edf6f5`**、取用的具体变量名、`SPDX-License-Identifier: Apache-2.0`、`third_party/pinky/LICENSE` |
+| 词表文件头写出处 + SPDX | `m0c-core/.../engine/RiskWords.kt` 文件头：项目 URL、**commit `288146226d4a47e57c3e24de3e1fbe9539edf6f5`**、取用的具体变量名、`SPDX-License-Identifier: Apache-2.0`、`third_party/pinky/LICENSE`。**SPDX 只在这一个数据文件上**：`RiskLabels.kt` 是我们自己写的逻辑，走仓库的 AGPL LICENSE |
 | 仓库根 NOTICE 加一节 | `NOTICE`：「Portions derived from DIYgod/pinky (Apache-2.0)」，附 commit、文件、改动清单、licence 路径 |
 | Apache-2.0 全文 | `third_party/pinky/LICENSE`（202 行原文，从上游 `LICENSE` 原样复制） |
 | 只搬数据、逻辑自己重写 | 数据在 `RiskWords.kt`；规则在 `RiskLabels.kt`，是按我们自己的结构写的（**不含** Go 版的六词上限、首词动词状态机、affirmative / slide-to 分支） |
@@ -50,7 +50,7 @@
 | 拉丁/西里尔 | **整词**比较：`send` 命中 "Send"、"Send now"、"send money"，**不**命中 "Sender"、"Resend"、"Unsend" |
 | 短语 | **只在词边界上从头匹配**：`place order` 命中 "Place order"，不命中 "Replace ordering" |
 | CJK | **前缀**匹配（去空格后）：那些文字不用空格分词 |
-| 否定 | 标签里出现一个地点词就不算 commit（Pinky 同款）；**例外**：含破坏性动词（delete/erase/remove…）时仍是动作——"Delete history" 真的会删 |
+| 否定 | 标签里出现一个地点词就不算 commit（Pinky 同款）。**两个例外**，都指向"宁多判"：①含破坏性动词（delete/erase/remove…）仍是动作——"Delete history" 真的会删；②首词是 **PAYMENT/SEND** 类动词时仍是动作，无论后面跟什么地点词——"Pay with saved payment methods"、"Send to contacts list"、"Transfer from account list" 这些页面里全是 methods/contacts/account/list，正是最会被地点词掩盖的付款。谓词表 `AMBIGUOUS_NOUN_VERBS`（order/purchase/book/reserve/trade/convert）不适用②：它们同时是页面标题（"Order history"），那里由地点词决定 |
 | 金额词 | CJK 标签内任一处命中即算付款（"预约还款"） |
 | 分类 | `RiskCategory` = SEND / PAYMENT / DELETE / CALL / INSTALL / SETTINGS / OPEN_URL / OTHER，按后果严重度取第一个 |
 
