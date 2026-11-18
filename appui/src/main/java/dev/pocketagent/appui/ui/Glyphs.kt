@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Small line glyphs standing in for the SF Symbols the iOS app uses (no icon font dependency). */
-enum class Glyph { Menu, Compose, Plus, ArrowUp, Stop, Wave, Check, Cross, Back, Chevron, Gear, Mic, MicOff, Retry }
+enum class Glyph { Menu, Compose, Plus, ArrowUp, Stop, Wave, Check, Cross, Back, Chevron, Gear, Mic, MicOff, Retry, Phone }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: Dp = 20.dp, weight: Dp = 2.dp) {
@@ -42,6 +42,19 @@ fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: D
                 drawPath(Path().apply { moveTo(w * .24f, w * .46f); quadraticTo(w * .24f, w * .72f, w * .5f, w * .72f); quadraticTo(w * .76f, w * .72f, w * .76f, w * .46f) }, color, style = stroke)
                 drawLine(color, Offset(w * .5f, w * .72f), Offset(w * .5f, w * .88f), s, StrokeCap.Round)
                 if (glyph == Glyph.MicOff) drawLine(color, Offset(w * .18f, w * .14f), Offset(w * .82f, w * .86f), s, StrokeCap.Round)
+            }
+            // A handset: the spoken conversation's own entry. Drawn as the usual earpiece outline, tilted.
+            Glyph.Phone -> {
+                drawPath(Path().apply {
+                    moveTo(w * .22f, w * .30f); lineTo(w * .30f, w * .20f); lineTo(w * .44f, w * .26f)
+                    lineTo(w * .40f, w * .40f); lineTo(w * .60f, w * .60f); lineTo(w * .74f, w * .56f)
+                    lineTo(w * .80f, w * .70f); lineTo(w * .70f, w * .80f); lineTo(w * .56f, w * .74f)
+                    lineTo(w * .60f, w * .60f)
+                }, color, style = stroke)
+                drawPath(Path().apply {
+                    moveTo(w * .22f, w * .30f); quadraticTo(w * .14f, w * .42f, w * .30f, w * .58f)
+                    quadraticTo(w * .44f, w * .74f, w * .60f, w * .60f)
+                }, color, style = stroke)
             }
             Glyph.Retry -> {
                 drawArc(color, -60f, 300f, false, Offset(w * .2f, w * .2f), Size(w * .6f, w * .6f), style = stroke)
