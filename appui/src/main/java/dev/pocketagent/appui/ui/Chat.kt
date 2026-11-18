@@ -257,7 +257,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 } else if (attachments.isEmpty() && easterEgg(draft, zh) != null) {
                     val said = draft.trim(); draft = ""
                     session.answer(said, easterEgg(said, zh)!!); pokeFace = MascotState.Wave; pokes++
-                } else if (draft.isNotBlank() || attachments.isNotEmpty()) { store.record(draft); shortcutsVersion++; val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }; session.send(draft.trim())
+                } else if (draft.isNotBlank() || attachments.isNotEmpty()) { store.record(draft); shortcutsVersion++; val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }
+                    session.send(draft.trim())
                     session.state.value.rows.lastOrNull()?.let { r -> if (r is Row.User && thumbs.isNotEmpty()) pics[r.id] = thumbs }; draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
             if (onGalleryNext != null) {
                 BasicText(stringResource(R.string.gallery_next), Modifier.align(Alignment.CenterHorizontally).clickable { onGalleryNext() }.padding(8.dp),
@@ -314,10 +315,25 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
     }
 }
 
+/**
+ * What the conversation draws.
+ *
+ * A finished thought with nothing in it (a model that sends no reasoning) has no line to show: kept in the
+ * list it is an empty item plus the 10 dp the column puts between items, which reads as a hole between the
+ * user's line and the reply. It stays in the state (the row is real history), it is only not drawn — and the
+ * scroll indices are computed from this same list, so "the bottom" means the bottom of what is visible.
+ */
+internal fun shownRows(rows: List<Row>): List<Row> =
+    rows.filterNot { it is Row.Thought && it.endedAt != null && it.text.isBlank() }
+
 @Composable
 private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose.ui.graphics.ImageBitmap>>, topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp) {
     val list = rememberLazyListState()
     val rows = ui.rows
+    // A finished thought with no reasoning has nothing to say: kept in the list it is an empty item plus its
+    // 10 dp gap, which opens a hole between your line and the reply on models that send no reasoning. It is
+    // filtered out of what is drawn (and out of the indices scrolled to), so the turn reads as it really was.
+    val shown = remember(rows) { shownRows(rows) }
     // Rows that have had their entrance: a reply drops in once, not again when it scrolls back into view.
     // A batch of new rows at once is a reopened chat, which is simply there.
     val played = remember { HashSet<Long>().apply { rows.forEach { add(it.id) } } }
@@ -329,6 +345,9 @@ private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose
     var unseen by remember { mutableStateOf(false) }
     var wasAtBottom by remember { mutableStateOf(true) }
     LaunchedEffect(atBottom) { if (atBottom) { unseen = false }; wasAtBottom = atBottom }
+    // A send is found by its own line, not by the tail of the list: the thought row is appended in the same
+    // state update, so `rows.last() is Row.User` is already false by the time the effect runs and the message
+    // you just sent would stay offscreen (and, with the thought filtered out, its photo with it).
     LaunchedEffect(rows.size, ui.thinking) {
         if (rows.isEmpty()) return@LaunchedEffect
         if (wasAtBottom || rows.last() is Row.User) list.animateScrollToItem(rows.size + 1) else unseen = true
@@ -336,7 +355,7 @@ private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose
     Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 16.dp, end = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(rows, key = { it.id }) { row ->
+        items(shown, key = { it.id }) { row ->
             SideEffect { played += row.id }
             when (row) {
                 is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) { pics[row.id]?.let { Pictures(it) }; if (row.text.isNotBlank()) Bubble(row.text, outgoing = true) } }
@@ -352,8 +371,8 @@ private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose
             AnimatedVisibility(ui.thinking && !ownRow, enter = fadeIn(tween(200, 150)), exit = fadeOut(tween(120))) { ThoughtRow("", since, null) }
         }
     }
-    JumpToBottom(visible = !atBottom && rows.isNotEmpty(), unseen = unseen, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomPad + 4.dp)) {
-        scope.launch { list.animateScrollToItem(rows.size + 1) }
+    JumpToBottom(visible = !atBottom && shown.isNotEmpty(), unseen = unseen, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomPad + 4.dp)) {
+        scope.launch { list.animateScrollToItem(shown.size) }
     }
     }
 }

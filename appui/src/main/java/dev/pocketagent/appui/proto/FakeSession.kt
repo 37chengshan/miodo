@@ -73,12 +73,27 @@ class FakeSession(
 
     private var thoughtId = 0L
 
-    private fun finishThought(text: String = sc.reasoning) {
-        if (thoughtId == 0L) return
+    /**
+     * Ends the live thought row (once) and forgets its id.
+     *
+     * [text] is what the row says when this call ends it; `null` keeps what is already shown — Stop must not
+     * reveal reasoning the gallery had not displayed yet, exactly as the real session keeps what arrived.
+     * Only a *live* row is finalized: row ids are local to a conversation and are handed out again after a
+     * reset, so an id left over from an ended send would otherwise rewrite an unrelated historical row.
+     */
+    private fun finishThought(text: String? = sc.reasoning) {
         val id = thoughtId
+        thoughtId = 0L
+        if (id == 0L) return
         val endedAt = clock()
         mutable.update { ui ->
-            ui.copy(rows = ui.rows.map { if (it is Row.Thought && it.id == id) it.copy(text = text, endedAt = it.endedAt ?: endedAt) else it })
+            ui.copy(rows = ui.rows.map {
+                if (it is Row.Thought && it.id == id && it.endedAt == null) {
+                    it.copy(text = text ?: it.text, endedAt = endedAt)
+                } else {
+                    it
+                }
+            })
         }
     }
 
@@ -101,20 +116,23 @@ class FakeSession(
     }
     override fun deny() { task(3, TaskState.Stopped); add(Row.Assistant(++seq, sc.denied)); mutable.update { it.copy(waiting = null, mood = Mood.Ready) }; stage = 6 }
     override fun stop() {
-        finishThought()
+        // Nothing revealed that was not already on screen (the real session keeps what arrived, not the script).
+        finishThought(text = null)
         (state.value.rows.lastOrNull { it is Row.Task } as? Row.Task)?.let { t -> task(t.steps.count { it.state == StepState.Done }, TaskState.Stopped) }
         mutable.update { it.copy(thinking = false, waiting = null, mood = Mood.Ready) }; stage = 6
     }
     override fun reset() {
-        finishThought("")
+        // The conversation is dropped wholesale: nothing to write back into it, only the handle to forget.
+        finishThought(text = null)
         mutable.value = AgentUiState()
-        thoughtId = 0L
         stage = 0
     }
     override fun close() {}
     override fun dismissHandoff() { if (state.value.waiting == Waiting.Handoff) mutable.update { it.copy(waiting = null, mood = Mood.Ready) } }
     /** Gallery: the engine hands the task back at the current step. */
     fun handoff() {
+        // `--es step 1 --ez handoff true` sends and hands over without a next(): the row would stay live.
+        finishThought()
         val done = (state.value.rows.lastOrNull { it is Row.Task } as? Row.Task)?.steps?.count { it.state == StepState.Done } ?: 0
         task(done, TaskState.NeedsYou, waitingAt = done); add(Row.Assistant(++seq, sc.handoff))
         val now = clock()
@@ -124,8 +142,13 @@ class FakeSession(
     /** Puts back a conversation picked from the drawer (finished; nothing is running in it). */
     override fun restore(saved: List<Row>): Boolean {
         if (state.value.busy) return false
-        mutable.value = AgentUiState(rows = saved)
-        seq = saved.maxOfOrNull { it.id } ?: 0L
+        // History: nothing is live and the text obeys the same cap, whatever carried the rows here (a chat
+        // kept while its thought was still running comes straight from memory, never through the codec).
+        // No `thoughtId` reset here: every way a thought can end (finish, stop, reset, handoff) already
+        // clears it, and a second clear would hide a path that forgot to.
+        val rows = dev.pocketagent.agent.ThoughtRows.normalizedForRestore(saved)
+        mutable.value = AgentUiState(rows = rows)
+        seq = rows.maxOfOrNull { it.id } ?: 0L
         stage = 6
         return true
     }
