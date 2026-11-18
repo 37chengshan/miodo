@@ -1,7 +1,10 @@
 package dev.pocketagent.appui.gate
 
+import androidx.compose.ui.geometry.Offset
 import dev.pocketagent.appui.ui.HomeMotion
+import dev.pocketagent.appui.ui.pageLocal
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,6 +31,27 @@ class MotionGateTest {
             HomeMotion.returnDelay, HomeMotion.delayOf(HomeMotion.landing(home = false, settled = true)))
         assertEquals("and starts at once when interrupted",
             0, HomeMotion.delayOf(HomeMotion.landing(home = false, settled = false)))
+    }
+
+    /**
+     * D9: closing the drawer left the home picture off to the right. The drawer translates the whole page, and an
+     * anchor read in root coordinates carried that translation; re-expressing it against the page's own origin
+     * must make the answer independent of how far the page has been pushed.
+     */
+    @Test fun anchorDoesNotMoveWithThePage() {
+        val atRest = Offset(0f, 0f)
+        val pushedRight = Offset(308f, 0f)      // the drawer's translationX at its end
+        val homeAtRest = Offset(405f, 620f)
+        val homePushed = homeAtRest + pushedRight
+        assertEquals("the drawer's translation must cancel out",
+            pageLocal(homeAtRest, atRest), pageLocal(homePushed, pushedRight))
+        assertFalse("a placed anchor must still be a real point", pageLocal(homePushed, pushedRight).x.isNaN())
+    }
+
+    /** An anchor cannot be placed before the page itself has been measured. */
+    @Test fun anchorNeedsBothPoints() {
+        assertEquals(Offset.Unspecified, pageLocal(Offset(10f, 10f), Offset.Unspecified))
+        assertEquals(Offset.Unspecified, pageLocal(Offset.Unspecified, Offset(0f, 0f)))
     }
 
     /** The wait is all that may change: an interrupted move must take exactly as long as the first one. */
