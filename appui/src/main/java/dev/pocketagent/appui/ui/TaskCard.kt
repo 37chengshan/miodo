@@ -253,7 +253,7 @@ fun HandoffCard(done: () -> Unit) {
 private fun Fact(label: String, value: String) {
     val t = tint
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        BasicText(label, Modifier.width(44.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+        BasicText(label, Modifier.widthIn(min = 44.dp, max = 120.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
         BasicText(value, Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
         GlyphIcon(Glyph.Check, t.green, size = 16.dp)
     }
@@ -262,7 +262,9 @@ private fun Fact(label: String, value: String) {
 @Composable
 private fun CardButton(text: String, ground: Color, ink: Color, modifier: Modifier, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
-    Box(modifier.height(42.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground).clickable(source, null, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
-        BasicText(text, style = TextStyle(color = ink, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
+    // At least 42 dp, taller when a long label or large text wraps (never clipped).
+    Box(modifier.heightIn(min = 42.dp).pressableScale(source, shape = RoundedCornerShape(21.dp)).clip(RoundedCornerShape(21.dp)).background(ground).clickable(source, null, role = Role.Button, onClick = onClick)
+        .padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+        BasicText(text, style = TextStyle(color = ink, fontSize = IosType.body, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
     }
 }

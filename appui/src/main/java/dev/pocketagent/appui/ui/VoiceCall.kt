@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -15,6 +16,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -81,21 +86,29 @@ fun VoiceCallPanel(
     val reduce = rememberReducedMotion()
     val listening = state is CallUi.Listening && !muted
     val speaking = state is CallUi.Speaking
+    // The approval card is glass: it needs the page behind it as its backdrop, as in the chat.
+    val ground = rememberLayerBackdrop()
     Box(modifier.fillMaxSize().background(t.page)) {
-        HomeBackdrop(home = false, working = state is CallUi.Thinking, dark = t.dark)
+        Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = false, working = state is CallUi.Thinking, dark = t.dark) }
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+          // Everything above the controls scrolls when it does not fit (large text, a long approval), so the
+          // mute and end buttons always keep their place and size.
+          BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            Column(Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.weight(0.8f))
             // The cat, with a soft light behind it that swells with the sound.
             val glow = if (speaking) t.blue else t.green
             val pulse = rememberInfiniteTransition(label = "call").animateFloat(0f, 6.2832f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "ph")
-            Box(Modifier.size(232.dp).drawBehind {
+            // The cat steps back while a send waits, to give the card the room.
+            val catSize by animateDpAsState(if (state is CallUi.Confirm) 120.dp else 176.dp, spring(0.9f, 300f), label = "cat")
+            Box(Modifier.size(catSize * 1.32f).drawBehind {
                 val moving = (listening || speaking) && !reduce
                 val k = if (moving) level().coerceIn(0f, 1f) else 0f
                 val breathe = if (moving) 0.02f * sin(pulse.value) else 0f
                 val r = size.minDimension / 2f * (0.78f + 0.2f * k + breathe)
                 drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = if (listening || speaking) 0.22f else 0.08f), glow.copy(alpha = 0f)), center, r * 1.15f), r * 1.15f)
             }, contentAlignment = Alignment.Center) {
-                Mascot(mascotFor(state), Modifier.size(176.dp), description = stringResource(R.string.call_mascot))
+                Mascot(mascotFor(state), Modifier.size(catSize), description = stringResource(R.string.call_mascot))
             }
             Spacer(Modifier.height(20.dp))
             // One status word; TalkBack reads changes, not the waveform.
@@ -120,8 +133,10 @@ fun VoiceCallPanel(
             Spacer(Modifier.weight(1f))
             AnimatedVisibility(state is CallUi.Confirm, enter = fadeIn(tween(200)) + slideInVertically(spring(0.85f, 380f)) { it / 3 },
                 exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 3 }) {
-                (state as? CallUi.Confirm)?.let { Box(Modifier.padding(bottom = 16.dp)) { ApprovalCard(it.approve, onDeny, onAllow) } }
+                (state as? CallUi.Confirm)?.let { Box(Modifier.padding(bottom = 16.dp)) { CompositionLocalProvider(LocalCardBackdrop provides ground) { ApprovalCard(it.approve, onDeny, onAllow) } } }
             }
+            }
+          }
             Bars(active = (listening || speaking) && !reduce, color = if (speaking) t.blue else t.label.copy(alpha = 0.55f), level = level)
             Spacer(Modifier.height(18.dp))
             Row(Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
