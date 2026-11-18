@@ -335,7 +335,7 @@ internal fun shownRows(rows: List<Row>): List<Row> =
  * The user line a send just added: everything after [before], last user row.
  *
  * Not `rows.lastOrNull()`: a send appends the live thought row in the same state update, so the tail is a
- * `Row.Thought` by the time the caller looks ÔÇö and then a photo-only send would show no message at all
+ * `Row.Thought` by the time the caller looks, and then a photo-only send would show no message at all
  * (its text is blank, so the thumbnails were the whole message).
  */
 internal fun sentUserRow(rows: List<Row>, before: Int): Row.User? =

@@ -105,7 +105,7 @@ class ChatListRulesTest {
         session.next() // the plan ends the thought and, with it, the live id
         session.stop() // and the task, so the conversation is no longer busy and history may open
         session.restore(listOf(Row.Thought(2, "历史里的想法", startedAt = 5, endedAt = 6)))
-        session.stop() // asks to end "the live thought" ÔÇö there is none
+        session.stop() // asks to end "the live thought": there is none
         val restored = session.rows.filterIsInstance<Row.Thought>().single()
         assertEquals("the historical row keeps its own text", "历史里的想法", restored.text)
         assertEquals(6L, restored.endedAt)
