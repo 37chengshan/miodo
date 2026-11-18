@@ -668,10 +668,12 @@ class M0cService : AccessibilityService() {
      * and keep their old content, and the engine would then report a write that never happened and
      * press send on the old text. So the write is verified by reading the node back.
      *
-     * When the read disagrees, one more mechanism is tried on Android 13+: the input connection's
-     * `commitText` after selecting everything. That is a different code path through the IME, and
-     * it succeeds on some editors that refuse `ACTION_SET_TEXT`. No clipboard fallback: it would
-     * clobber what the owner copied.
+     * **No IME fallback.** An earlier version retried through
+     * `AccessibilityInputConnection.commitText`; it was removed because `getInputMethod()` is null
+     * unless the service declares `flagInputMethodEditor`, which this service does not, so that
+     * branch was dead code. Adding the flag would also subscribe us to IME callbacks for no benefit
+     * today. If a real editor ever refuses `ACTION_SET_TEXT`, the honest answer — verified failure
+     * and the owner writes it — is better than a second path that cannot run.
      *
      * The read-back text is never returned, logged or journaled; only the verdict and a length are.
      */
@@ -679,26 +681,15 @@ class M0cService : AccessibilityService() {
         val accepted = setText(node, text)
         // A refused action is not automatically a failure: read the field before deciding, because
         // some editors apply the text and still return false.
-        val first = readBack(target, node)
-        if (dev.pocketagent.engine.TextLanded.landed(text, first)) {
-            return TextWrite(acceptedByAction = accepted, landed = true, retried = false, readLength = first?.length)
-        }
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            commitThroughInputConnection(node, text)
-            val second = readBack(target, node)
-            if (dev.pocketagent.engine.TextLanded.landed(text, second)) {
-                return TextWrite(acceptedByAction = accepted, landed = true, retried = true, readLength = second?.length)
-            }
-            return TextWrite(acceptedByAction = accepted, landed = false, retried = true, readLength = second?.length)
-        }
-        return TextWrite(acceptedByAction = accepted, landed = false, retried = false, readLength = first?.length)
+        val readBack = readBack(target, node)
+        val landed = dev.pocketagent.engine.TextLanded.landed(text, readBack)
+        return TextWrite(acceptedByAction = accepted, landed = landed, readLength = readBack?.length)
     }
 
     /** What one verified write produced. Length only — never the text. */
     data class TextWrite(
         val acceptedByAction: Boolean,
         val landed: Boolean,
-        val retried: Boolean,
         val readLength: Int?,
     )
 
@@ -709,24 +700,6 @@ class M0cService : AccessibilityService() {
             // refresh() picks up the change without re-walking every window when the node is live.
             runCatching { fresh.refresh() }
             runCatching { fresh.text?.toString() }.getOrNull()
-        }
-
-    /** Select all, then commit through the IME. The second mechanism, not the primary one. */
-    private fun commitThroughInputConnection(node: AccessibilityNodeInfo, text: String): Boolean =
-        onMain {
-            // Android 13's IME-facing connection, not the app-side InputConnection: this is the
-            // one an accessibility service is allowed to type through.
-            val connection: android.accessibilityservice.InputMethod.AccessibilityInputConnection =
-                runCatching { getInputMethod()?.currentInputConnection }.getOrNull()
-                    ?: return@onMain false
-            val end = node.text?.length ?: 0
-            val selection = Bundle().apply {
-                // Android 13+: the selection arguments are (start, end).
-                putIntArray(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT.toString(), intArrayOf(0))
-                putIntArray(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT.toString(), intArrayOf(end))
-            }
-            runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection) }
-            runCatching { connection.commitText(text, 1, null) }.isSuccess
         }
 
     fun setText(node: AccessibilityNodeInfo, text: String): Boolean {

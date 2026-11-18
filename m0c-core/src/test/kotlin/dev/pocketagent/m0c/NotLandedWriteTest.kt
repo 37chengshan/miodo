@@ -49,7 +49,7 @@ class NotLandedWriteTest {
             override fun awaitResult(): ActionResult = ActionResult(
                 status = ActionStatus.NOT_DISPATCHED,
                 reason = "text_not_landed",
-                evidence = Evidence(note = "landed=false retried=true len=$readLength"),
+                evidence = Evidence(note = "landed=false len=$readLength"),
             )
         }
     }

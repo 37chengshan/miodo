@@ -489,7 +489,6 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                         "ackNanos" to android.os.SystemClock.elapsedRealtimeNanos(),
                         "accepted" to write.acceptedByAction,
                         "landed" to write.landed,
-                        "retried" to write.retried,
                         // Length only: the text itself is the owner's, not the journal's.
                         "readLength" to write.readLength,
                     ),
@@ -505,7 +504,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                             status = ActionStatus.NOT_DISPATCHED,
                             reason = "text_not_landed",
                             evidence = dev.pocketagent.contracts.Evidence(
-                                note = "landed=false retried=${write.retried} len=${write.readLength}",
+                                note = "landed=false len=${write.readLength}",
                             ),
                         ),
                     )
