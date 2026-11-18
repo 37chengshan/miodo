@@ -345,9 +345,7 @@ internal fun sentUserRow(rows: List<Row>, before: Int): Row.User? =
 private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose.ui.graphics.ImageBitmap>>, topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp) {
     val list = rememberLazyListState()
     val rows = ui.rows
-    // A finished thought with no reasoning has nothing to say: kept in the list it is an empty item plus its
-    // 10 dp gap, which opens a hole between your line and the reply on models that send no reasoning. It is
-    // filtered out of what is drawn (and out of the indices scrolled to), so the turn reads as it really was.
+    // What is drawn (and what "the bottom" is): see [shownRows].
     val shown = remember(rows) { shownRows(rows) }
     // Rows that have had their entrance: a reply drops in once, not again when it scrolls back into view.
     // A batch of new rows at once is a reopened chat, which is simply there.
