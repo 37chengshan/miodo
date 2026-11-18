@@ -1,0 +1,51 @@
+package dev.pocketagent.agent
+
+import android.content.Context
+
+/**
+ * Production [Texts]: one Android string resource per key.
+ *
+ * The mapping is exhaustive by construction (a `when` on the enum with no `else`), so adding a key without a
+ * resource is a compile error, not a runtime blank.
+ */
+class ResourcesTexts(private val context: Context) : Texts {
+
+    override fun text(key: TextKey, vararg args: Any?): String =
+        context.getString(resourceId(key), *args)
+
+    /** A key's resource name is its enum name prefixed `agent_` (see agent/src/main/res/values and values-en). */
+    private fun resourceId(key: TextKey): Int = when (key) {
+        TextKey.UnsupportedPkg -> R.string.agent_unsupported_pkg
+        TextKey.Busy -> R.string.agent_busy
+        TextKey.PlannerUnconfigured -> R.string.agent_planner_unconfigured
+        TextKey.PlannerNetwork -> R.string.agent_planner_network
+        TextKey.PlannerAuth -> R.string.agent_planner_auth
+        TextKey.PlannerParse -> R.string.agent_planner_parse
+        TextKey.PlannerRateLimited -> R.string.agent_planner_rate_limited
+        TextKey.EngineUnreachable -> R.string.agent_engine_unreachable
+        TextKey.Rejected -> R.string.agent_rejected
+        TextKey.CommandNotDelivered -> R.string.agent_command_not_delivered
+        TextKey.TargetLaunchBlocked -> R.string.agent_target_launch_blocked
+        TextKey.PlanReady -> R.string.agent_plan_ready
+        TextKey.NotSent -> R.string.agent_not_sent
+        TextKey.TerminalSent -> R.string.agent_terminal_sent
+        TextKey.TerminalStoppedNotDispatched -> R.string.agent_terminal_stopped_not_dispatched
+        TextKey.TerminalStoppedUnknown -> R.string.agent_terminal_stopped_unknown
+        TextKey.TerminalNeedsYouNotDispatched -> R.string.agent_terminal_needs_you_not_dispatched
+        TextKey.TerminalNeedsYouUnknown -> R.string.agent_terminal_needs_you_unknown
+        TextKey.TerminalFailed -> R.string.agent_terminal_failed
+        TextKey.TerminalUnknown -> R.string.agent_terminal_unknown
+        TextKey.TerminalBodyEqualsHint -> R.string.agent_terminal_body_equals_hint
+        TextKey.DemoTitle -> R.string.agent_demo_title
+        TextKey.DemoApp -> R.string.agent_demo_app
+        TextKey.DemoTo -> R.string.agent_demo_to
+        TextKey.DemoBody -> R.string.agent_demo_body
+        TextKey.DemoStepOpen -> R.string.agent_demo_step_open
+        TextKey.DemoStepFill -> R.string.agent_demo_step_fill
+        TextKey.DemoStepApprove -> R.string.agent_demo_step_approve
+        TextKey.DemoStepSend -> R.string.agent_demo_step_send
+        TextKey.DemoWorking -> R.string.agent_demo_working
+        TextKey.DemoApproved -> R.string.agent_demo_approved
+        TextKey.DemoDenied -> R.string.agent_demo_denied
+    }
+}

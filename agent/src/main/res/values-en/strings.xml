@@ -10,4 +10,25 @@
     <string name="agent_planner_rate_limited">The model service is busy or rate-limited. Try again shortly.</string>
     <string name="agent_command_not_delivered">That action did not reach the engine. Check accessibility and try again.</string>
     <string name="agent_target_launch_blocked">Android blocked opening the target app. Allow Miodo to open windows in the background, then try again.</string>
+    <string name="agent_plan_ready">Opening %1$s and sending this message to “%2$s”.</string>
+    <string name="agent_not_sent">This message was not sent.</string>
+    <string name="agent_terminal_sent">Sent.</string>
+    <string name="agent_terminal_stopped_not_dispatched">Stopped. This message was not sent.</string>
+    <string name="agent_terminal_stopped_unknown">Stopped; whether it went out needs a human check.</string>
+    <string name="agent_terminal_needs_you_not_dispatched">This message was not sent.</string>
+    <string name="agent_terminal_needs_you_unknown">A human has to confirm whether this message went out.</string>
+    <string name="agent_terminal_failed">The task failed. This message was not sent.</string>
+    <string name="agent_terminal_unknown">The task state is unknown; please confirm whether this message went out.</string>
+    <string name="agent_terminal_body_equals_hint">The body equals the field’s hint text, so the hint and the real content cannot be told apart safely. Sending was refused.</string>
+    <string name="agent_demo_title">Message the test recipient</string>
+    <string name="agent_demo_app">M0 Inbox</string>
+    <string name="agent_demo_to">test recipient</string>
+    <string name="agent_demo_body">Hi, this is a test message</string>
+    <string name="agent_demo_step_open">Open M0 Inbox</string>
+    <string name="agent_demo_step_fill">Type the message</string>
+    <string name="agent_demo_step_approve">Wait for approval</string>
+    <string name="agent_demo_step_send">Send</string>
+    <string name="agent_demo_working">Sure, I’ll send this message.</string>
+    <string name="agent_demo_approved">Sent to %1$s.</string>
+    <string name="agent_demo_denied">OK, that message was not sent.</string>
 </resources>

@@ -1,0 +1,65 @@
+package dev.pocketagent.agent
+
+/**
+ * The agent module's user-facing copy, as keys rather than literals.
+ *
+ * The module is mostly pure logic: unit tests construct [AgentLogic], [FakeAgentSession] and [FixedPlanner]
+ * with no Android runtime at all, so they cannot call `Context.getString`. Everything that shows a sentence to
+ * the owner goes through this one door — the production implementation reads `res/values/strings.xml` (and its
+ * `values-en` twin), a test passes its own fixed strings.
+ *
+ * A key that is missing from either string resource set is a build-time-visible gap, not a silent fallback:
+ * the gate test in `:appui` walks every key against both files.
+ */
+interface Texts {
+    /** The sentence for [key]; [args] fill its `%1$s` style placeholders, in order. */
+    fun text(key: TextKey, vararg args: Any?): String
+}
+
+/**
+ * Every sentence the agent says. The name is the resource's name minus its `agent_` prefix, so a missing
+ * translation is easy to spot on both sides.
+ */
+enum class TextKey {
+    /** "I can only do this in the test app for now; %1$s is not supported yet." */
+    UnsupportedPkg,
+    /** "I am still working on the previous task." */
+    Busy,
+    PlannerUnconfigured,
+    PlannerNetwork,
+    PlannerAuth,
+    PlannerParse,
+    PlannerRateLimited,
+    EngineUnreachable,
+    /** "The engine rejected this task: %1$s" */
+    Rejected,
+    CommandNotDelivered,
+    TargetLaunchBlocked,
+
+    /** "Opening %1$s, sending this message to %2$s." */
+    PlanReady,
+    /** "This message was not sent." */
+    NotSent,
+
+    TerminalSent,
+    TerminalStoppedNotDispatched,
+    TerminalStoppedUnknown,
+    TerminalNeedsYouNotDispatched,
+    TerminalNeedsYouUnknown,
+    TerminalFailed,
+    TerminalUnknown,
+    TerminalBodyEqualsHint,
+
+    /** The preview/demo plan [FixedPlanner] and [FakeAgentSession] hand out. */
+    DemoTitle,
+    DemoApp,
+    DemoTo,
+    DemoBody,
+    DemoStepOpen,
+    DemoStepFill,
+    DemoStepApprove,
+    DemoStepSend,
+    DemoWorking,
+    DemoApproved,
+    DemoDenied,
+}

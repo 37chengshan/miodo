@@ -28,6 +28,11 @@ class EngineSession(
     private val context: Context,
     private val planner: Planner = LlmPlanner(context),
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * Every sentence this session says, from the app's string resources. Injected so the module keeps its
+     * "pure logic is testable without Android" property and a test can pass fixed strings.
+     */
+    private val texts: Texts = ResourcesTexts(context),
 ) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
     override val state: StateFlow<AgentUiState> = mutable.asStateFlow()
@@ -97,7 +102,7 @@ class EngineSession(
     override fun send(text: String) {
         if (text.isBlank()) return
         if (AgentLogic.rejectsSend(state.value)) {
-            say(context.getString(R.string.agent_busy))
+            say(texts.text(TextKey.Busy))
             return
         }
         mutable.update {
@@ -110,7 +115,7 @@ class EngineSession(
                 if (!AgentLogic.supportsPackage(p.pkg)) {
                     mutable.update {
                         it.copy(thinking = false, mood = Mood.Tripped,
-                            rows = it.rows + Row.Assistant(++seq, context.getString(R.string.agent_unsupported_pkg, p.pkg)))
+                            rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.UnsupportedPkg, p.pkg)))
                     }
                     return@onSuccess
                 }
@@ -125,7 +130,7 @@ class EngineSession(
                 mutable.update { ui ->
                     ui.copy(
                         thinking = false, mood = Mood.Working,
-                        rows = ui.rows + Row.Assistant(++seq, "好的，我打开${p.app}，把这条消息发给「${p.to}」。") +
+                        rows = ui.rows + Row.Assistant(++seq, texts.text(TextKey.PlanReady, p.app, p.to)) +
                             Row.Task(++seq, p.title, p.app, p.pkg,
                                 AgentLogic.steps(p.steps, TaskState.Running, current = 0, waiting = false, doneCount = 0),
                                 p.steps.drop(1), TaskState.Running, clock()),
@@ -145,16 +150,16 @@ class EngineSession(
     }
 
     private fun plannerMessage(t: Throwable): String = when (AgentLogic.plannerFailureKind(t)) {
-        PlannerFailureKind.AUTH -> context.getString(R.string.agent_planner_auth)
-        PlannerFailureKind.NETWORK -> context.getString(R.string.agent_planner_network)
-        PlannerFailureKind.UNCONFIGURED -> context.getString(R.string.agent_planner_unconfigured)
-        PlannerFailureKind.RATE_LIMITED -> context.getString(R.string.agent_planner_rate_limited)
-        PlannerFailureKind.PARSE -> context.getString(R.string.agent_planner_parse)
+        PlannerFailureKind.AUTH -> texts.text(TextKey.PlannerAuth)
+        PlannerFailureKind.NETWORK -> texts.text(TextKey.PlannerNetwork)
+        PlannerFailureKind.UNCONFIGURED -> texts.text(TextKey.PlannerUnconfigured)
+        PlannerFailureKind.RATE_LIMITED -> texts.text(TextKey.PlannerRateLimited)
+        PlannerFailureKind.PARSE -> texts.text(TextKey.PlannerParse)
     }
 
     private fun startEngine(userText: String, p: AgentPlan) {
         if (dev.pocketagent.m0c.M0cService.instance == null) {
-            failDispatch(context.getString(R.string.agent_engine_unreachable))
+            failDispatch(texts.text(TextKey.EngineUnreachable))
             return
         }
         val runId = "m1-${UUID.randomUUID().toString().take(8)}"
@@ -173,7 +178,7 @@ class EngineSession(
             ),
         )
         if (!dispatched) {
-            failDispatch(context.getString(R.string.agent_engine_unreachable))
+            failDispatch(texts.text(TextKey.EngineUnreachable))
             return
         }
         receiptJob = scope.launch {
@@ -187,7 +192,7 @@ class EngineSession(
                 updateTask(TaskState.Failed, ended = true)
                 mutable.update {
                     it.copy(mood = Mood.Tripped, thinking = false,
-                        rows = it.rows + Row.Assistant(++seq, context.getString(R.string.agent_engine_unreachable)))
+                        rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.EngineUnreachable)))
                 }
             }
         }
@@ -223,7 +228,7 @@ class EngineSession(
                 AgentRunService.stop(context)
                 updateTask(TaskState.Failed, ended = true)
                 mutable.update { it.copy(thinking = false, mood = Mood.Tripped,
-                    rows = it.rows + Row.Assistant(++seq, context.getString(R.string.agent_rejected, payload.optString("reason")))) }
+                    rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.Rejected, payload.optString("reason")))) }
             }
             "agent-step" -> {
                 val name = payload.optString("step")
@@ -265,9 +270,14 @@ class EngineSession(
                     )
                 }
                 val message = AgentLogic.terminalMessage(engineState, status, reason)
-                say(if (message == "LAUNCH_BLOCKED") context.getString(R.string.agent_target_launch_blocked) else message)
+                say(
+                    when (message) {
+                        TerminalMessage.LaunchBlocked -> texts.text(TextKey.TargetLaunchBlocked)
+                        is TerminalMessage.Key -> texts.text(message.key)
+                    },
+                )
                 if (waiting is Waiting.Approve && engineState == "STOPPED" && status == "NOT_DISPATCHED") {
-                    say("这条消息没有发出去。")
+                    say(texts.text(TextKey.NotSent))
                 }
                 if (AgentLogic.shouldStopRunService(activeRunId, runId)) {
                     activeRunId = null
@@ -294,12 +304,12 @@ class EngineSession(
 
     override fun allow() {
         if (waiting !is Waiting.Approve) return
-        if (!command(mapOf("cmd" to "allow"))) say(context.getString(R.string.agent_command_not_delivered))
+        if (!command(mapOf("cmd" to "allow"))) say(texts.text(TextKey.CommandNotDelivered))
     }
 
     override fun deny() {
         if (waiting !is Waiting.Approve) return
-        if (!command(mapOf("cmd" to "deny"))) say(context.getString(R.string.agent_command_not_delivered))
+        if (!command(mapOf("cmd" to "deny"))) say(texts.text(TextKey.CommandNotDelivered))
     }
 
     override fun dismissHandoff() {
@@ -318,7 +328,7 @@ class EngineSession(
             if (!delivered) {
                 // Keep the outcome unknown: the engine never acknowledged the stop.
                 mutable.update { it.copy(waiting = null) }
-                say(context.getString(R.string.agent_command_not_delivered))
+                say(texts.text(TextKey.CommandNotDelivered))
             }
         }
         val runId = activeRunId

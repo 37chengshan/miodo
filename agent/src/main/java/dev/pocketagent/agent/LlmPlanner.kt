@@ -57,14 +57,18 @@ class LlmPlanner(
     }
 }
 
-/** Deterministic planner for tests / when the model is unavailable. */
+/**
+ * Deterministic planner for tests / when the model is unavailable.
+ *
+ * The demo sentence is not copy of its own: it is the same plan the preview shows, written in whatever language
+ * [texts] speaks, so an English phone does not answer with Chinese.
+ */
 class FixedPlanner(
-    private val plan: AgentPlan = AgentPlan(
-        "给测试收件人发消息", "M0 Inbox", "dev.pocketagent.m0target", "测试收件人",
-        "你好，这是一条测试消息", listOf("打开 M0 Inbox", "填写正文", "等待审批", "发送"),
-    ),
+    private val plan: AgentPlan? = null,
+    private val texts: Texts = FixedTexts,
 ) : Planner {
-    override fun plan(userText: String, context: PlanContext): AgentPlan = plan.copy(body = userText)
+    override fun plan(userText: String, context: PlanContext): AgentPlan =
+        (plan ?: DemoTexts.planWithApproval(texts)).copy(body = userText)
 }
 
 

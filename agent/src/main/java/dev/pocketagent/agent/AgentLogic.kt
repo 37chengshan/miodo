@@ -3,6 +3,18 @@ package dev.pocketagent.agent
 /** Pure state/event decisions shared by EngineSession and unit tests. */
 enum class PlannerFailureKind { UNCONFIGURED, NETWORK, AUTH, RATE_LIMITED, PARSE }
 
+/**
+ * The end of a run, as something the caller can render.
+ *
+ * [LaunchBlocked] is kept apart from [Key] because the engine could not even open the target app: that is not a
+ * message about the run's outcome, and conflating the two would tell the owner the wrong thing.
+ */
+sealed interface TerminalMessage {
+    /** The OS blocked the background launch of the target app. */
+    data object LaunchBlocked : TerminalMessage
+    data class Key(val key: TextKey) : TerminalMessage
+}
+
 object AgentLogic {
     fun supportsPackage(pkg: String): Boolean = pkg == "dev.pocketagent.m0target"
 
@@ -67,18 +79,24 @@ object AgentLogic {
         }
     }
 
-    fun terminalMessage(engineState: String, status: String, reason: String): String = when {
-        backgroundLaunchBlocked(reason) && status == "NOT_DISPATCHED" -> "LAUNCH_BLOCKED"
-        reason == "body_equals_hint" && status == "NOT_DISPATCHED" ->
-            "正文与输入框提示相同，无法安全区分提示和真实内容，已拒绝发送。"
-        engineState == "COMPLETED" -> "已发送。"
-        engineState == "STOPPED" && status == "NOT_DISPATCHED" -> "已停止，这条消息没有发出去。"
-        engineState == "STOPPED" -> "已停止；是否已经发出需要人工确认。"
+    /**
+     * What the owner is told when a run ends: a [TextKey], not a sentence.
+     *
+     * This object is pure logic — unit tests build it with no Android runtime — so the wording cannot come from
+     * here. The caller resolves the key through [Texts]; [TerminalMessage.Key] carries the distinction that must
+     * not be lost on the way (a blocked launch is its own resource, not a generic failure).
+     */
+    fun terminalMessage(engineState: String, status: String, reason: String): TerminalMessage = when {
+        backgroundLaunchBlocked(reason) && status == "NOT_DISPATCHED" -> TerminalMessage.LaunchBlocked
+        reason == "body_equals_hint" && status == "NOT_DISPATCHED" -> TerminalMessage.Key(TextKey.TerminalBodyEqualsHint)
+        engineState == "COMPLETED" -> TerminalMessage.Key(TextKey.TerminalSent)
+        engineState == "STOPPED" && status == "NOT_DISPATCHED" -> TerminalMessage.Key(TextKey.TerminalStoppedNotDispatched)
+        engineState == "STOPPED" -> TerminalMessage.Key(TextKey.TerminalStoppedUnknown)
         (engineState == "NEEDS_OWNER" || engineState == "HANDOFF") && status == "NOT_DISPATCHED" ->
-            "这条消息没有发出去。"
-        engineState == "NEEDS_OWNER" || engineState == "HANDOFF" -> "需要人工确认这条消息是否已经发出。"
-        status == "NOT_DISPATCHED" -> "任务失败，这条消息没有发出去。"
-        else -> "任务状态未知，请人工确认这条消息是否已经发出。"
+            TerminalMessage.Key(TextKey.TerminalNeedsYouNotDispatched)
+        engineState == "NEEDS_OWNER" || engineState == "HANDOFF" -> TerminalMessage.Key(TextKey.TerminalNeedsYouUnknown)
+        status == "NOT_DISPATCHED" -> TerminalMessage.Key(TextKey.TerminalFailed)
+        else -> TerminalMessage.Key(TextKey.TerminalUnknown)
     }
 
     /**

@@ -30,7 +30,7 @@ class ReleaseFailClosedTest {
         assertTrue(AgentLogic.backgroundLaunchBlocked("foreground_launch_blocked"))
         assertTrue(AgentLogic.backgroundLaunchBlocked("target_unobservable"))
         assertFalse(AgentLogic.backgroundLaunchBlocked("effect_digest_mismatch"))
-        assertEquals("LAUNCH_BLOCKED", AgentLogic.terminalMessage("HANDOFF", "NOT_DISPATCHED", "foreground_launch_blocked"))
+        assertEquals(TerminalMessage.LaunchBlocked, AgentLogic.terminalMessage("HANDOFF", "NOT_DISPATCHED", "foreground_launch_blocked"))
         val zh = java.io.File("src/main/res/values/strings.xml").readText()
         val en = java.io.File("src/main/res/values-en/strings.xml").readText()
         assertTrue(zh.contains("agent_target_launch_blocked"))
