@@ -65,8 +65,11 @@ class LlmPlanner(
  */
 class FixedPlanner(
     private val plan: AgentPlan? = null,
-    private val texts: Texts = FixedTexts,
+    private val texts: Texts,
 ) : Planner {
+    /** Preview/debug without a Context, and unit tests: English copy, never the app's Chinese default. */
+    constructor() : this(plan = null, texts = FixedTexts)
+
     override fun plan(userText: String, context: PlanContext): AgentPlan =
         (plan ?: DemoTexts.planWithApproval(texts)).copy(body = userText)
 }
