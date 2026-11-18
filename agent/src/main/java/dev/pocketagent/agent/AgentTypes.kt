@@ -25,7 +25,22 @@ data class Step(val text: String, val state: StepState)
 enum class TaskState { Running, NeedsYou, YourTurn, Done, Failed, Stopped }
 
 sealed interface Waiting {
-    data class Approve(val app: String, val to: String, val body: String) : Waiting
+    /**
+     * A send waiting for a human. [requestId] identifies *this* request, not its text: two sends to the
+     * same person with the same body are still two decisions, and a confirmation given for one must
+     * never be applied to the other.
+     */
+    data class Approve(
+        val app: String,
+        val to: String,
+        val body: String,
+        val requestId: Long = IDS.incrementAndGet(),
+    ) : Waiting
+
+    /** Process-local ids for pending approvals; unique per request for the life of the process. */
+    private companion object {
+        val IDS = java.util.concurrent.atomic.AtomicLong(0)
+    }
     data object Handoff : Waiting
 }
 
