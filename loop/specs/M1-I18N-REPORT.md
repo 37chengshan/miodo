@@ -10,6 +10,7 @@
 |---|---|
 | `ANDROID_HOME=… ./gradlew :agent:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks` | **BUILD SUCCESSFUL**：**agent 263 / appui 54，0 失败** |
 | 变异 | 2 跑，**2 红**（§4） |
+| HEAD | `64b9aa6`（2 个提交：`bbcfede` 主体 + `64b9aa6` FixedPlanner 语言） |
 
 新增测试：`agent/.../NoHardCodedCopyTest`（2 条：CJK 字面量扫描 + 每种语言的资源齐全）、`appui/.../i18n/AgentLocaleGateTest`（5 条：en 无中文 / zh 不是英文 / 不显示 key 名 / 真实 demo 跑一遍 / 终端文案两种语言都能解析且与 `FixedTexts` 一致）。
 
