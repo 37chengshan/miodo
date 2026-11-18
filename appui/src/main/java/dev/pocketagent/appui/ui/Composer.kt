@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -108,6 +109,12 @@ fun Composer(
     focus: androidx.compose.ui.focus.FocusRequester? = null,
     /** False while the planner cannot use attachments (M1 engine): no plus, so nothing gets silently dropped. */
     canAttach: Boolean = true,
+    /** Voice input: null when the bar cannot run here (no :voice module in this build). */
+    voiceBar: VoiceBar? = null,
+    /** Opens the spoken conversation; null hides its entry. */
+    onVoiceCall: (() -> Unit)? = null,
+    /** Set while the other feature holds the microphone; the entry is then disabled and says why. */
+    voiceCallBusy: String? = null,
 ) {
     val t = tint
     val ctx = LocalContext.current
@@ -129,6 +136,9 @@ fun Composer(
     val field = focus ?: remember { androidx.compose.ui.focus.FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    // The entry sits beside the field, and only moves above it when there is no room (2× font, narrow window).
+    val entryAbove = onVoiceCall != null && callEntryMovesAbove(maxWidth.value, androidx.compose.ui.platform.LocalDensity.current.fontScale)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         AnimatedVisibility(problem != null, enter = fadeIn(), exit = fadeOut()) {
             BasicText(problem.orEmpty(), Modifier.padding(horizontal = 16.dp), style = TextStyle(color = t.red, fontSize = IosType.footnote))
@@ -140,8 +150,12 @@ fun Composer(
         }
         val radius = 24.dp // (40 + 2 x 4) / 2: a pill on one line
         val sheet = RoundedCornerShape(radius)
+        // VOICE-UI2 #1: while the bar is open the field becomes the bar in place — same sheet, same height, so the
+        // messages above never jump. The row itself is fixed at 44 dp either way.
+        val barPhase = voiceBar?.phase
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
-            Modifier.fillMaxWidth()
+            Modifier.weight(1f)
                 .liquidGlass(backdrop, sheet, film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .92f), rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
                 .chromeEdge(sheet).flowingEdge(sheet, t.dark, when { busy -> EdgeLight.Run; typing -> EdgeLight.Glow; else -> EdgeLight.Off })
                 // AUDIT C1: the whole capsule is the text field's target. The plus and send consume their own taps,
@@ -150,6 +164,16 @@ fun Composer(
                 .padding(4.dp),
             verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (barPhase != null) {
+                RecordingBar(
+                    phase = barPhase,
+                    onDelete = { voiceBar?.delete { restored -> onDraft(restored) } },
+                    onStop = { voiceBar?.stop(send = false) },
+                    onSend = { voiceBar?.stop(send = true) },
+                    onSettings = { voiceBar?.openMicSettings() },
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                )
+            } else {
             // Plus: a plain fill (label at 12 % / 16 % dark), no glass on glass.
             if (!canAttach) Spacer(Modifier.width(4.dp))
             if (canAttach) Box {
@@ -187,7 +211,18 @@ fun Composer(
                     when (m) { 2 -> GlyphIcon(Glyph.Stop, t.onSolid, size = 17.dp); 1 -> GlyphIcon(Glyph.ArrowUp, Color.White, size = 16.dp, weight = 2.3.dp); else -> GlyphIcon(Glyph.Wave, Color.White, size = 18.dp) }
                 }
             }
+            }
         }
+        } // the field's Row
+        // VOICE-UI2 #2: the spoken conversation has its own entry beside the field, at the same place on both
+        // pages. It is never the field's microphone: that one dictates into the draft, this one opens a call.
+        // Disabled, saying why, while the recording bar holds the microphone.
+        if (!entryAbove && onVoiceCall != null) VoiceCallEntry(backdrop, busy = voiceCallBusy, onClick = onVoiceCall)
+    }
+    if (entryAbove) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.End) {
+        val open = onVoiceCall
+        if (open != null) VoiceCallEntry(backdrop, busy = voiceCallBusy, onClick = open)
+    }
     }
 }
 

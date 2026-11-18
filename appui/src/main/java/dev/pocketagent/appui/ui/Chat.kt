@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -144,6 +145,54 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val askLine = stringResource(R.string.onboard_ask, agentName())
     val okLine = stringResource(R.string.onboard_ok)
     LaunchedEffect(names.asked) { if (!names.asked && !session.state.value.started) session.say(askLine) }
+    // VOICE-UI2 #1/#2: voice input (dictates into the draft) and the spoken conversation are two features with
+    // two entries. Each is created here, and VoiceMic is the single owner of the microphone between them.
+    val voiceScope = rememberCoroutineScope()
+    var voiceBarOpen by remember { mutableStateOf(false) }
+    var voiceCallOpen by remember { mutableStateOf(false) }
+    var callController by remember { mutableStateOf<CallController?>(null) }
+    // One send path for the button and for the bar's "stop and send", so the two can never drift apart.
+    fun sendNow() {
+        feel.sent()
+        if (!names.asked && draft.isNotBlank()) {
+            val said = draft.trim()
+            val name = callName(said)
+            if (name != null) { draft = ""; names.save(names.agent, name); session.answer(said, okLine.format(name)) }
+            else {
+                // Not a name: it is the task the owner actually meant ("Call Mom"). Send it as one and ask again
+                // once, instead of swallowing it as a name (AUDIT C8).
+                store.record(draft); shortcutsVersion++; session.send(said); draft = ""; attachments.clear()
+                if (nameAsks++ == 0) session.say(askLine) else names.skip()
+            }
+        } else if (attachments.isEmpty() && renameReply(draft, zh) != null) {
+            val said = draft.trim(); draft = ""
+            when (val r = renameReply(said, zh)!!) {
+                is Rename.Agent -> { names.save(r.name, names.user); session.answer(said, renamedLine.format(r.name)) }
+                is Rename.User -> { names.save(names.agent, r.name); session.answer(said, userRenamedLine.format(r.name)) }
+                Rename.Empty -> session.answer(said, renameEmpty)
+            }
+        } else if (attachments.isEmpty() && easterEgg(draft, zh) != null) {
+            val said = draft.trim(); draft = ""
+            session.answer(said, easterEgg(said, zh)!!); pokeFace = MascotState.Wave; pokes++
+        } else if (draft.isNotBlank() || attachments.isNotEmpty()) {
+            store.record(draft); shortcutsVersion++
+            val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }
+            session.send(draft.trim())
+            session.state.value.rows.lastOrNull()?.let { r -> if (r is Row.User && thumbs.isNotEmpty()) pics[r.id] = thumbs }
+            draft = ""; attachments.clear()
+        }
+    }
+    val voiceBar = remember {
+        VoiceBar(
+            context = ctx.applicationContext,
+            scope = voiceScope,
+            recorderFactory = { dev.pocketagent.voice.AudioRecordRecorder() },
+            engine = { pcm -> dev.pocketagent.voice.VoiceInput(ctx.applicationContext).transcribe(pcm).text },
+            onDraft = { words -> draft = mergeDraft(draft, words) },
+            onSendNow = { sendNow() },
+            currentDraft = { draft },
+        )
+    }
     val reduce = rememberReducedMotion()
     // Kept as State, not unwrapped here: every use below reads them inside a draw or placement lambda, so the
     // flight and the pill fade never recompose this page. Only the two crossings that change what is composed
@@ -265,32 +314,41 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             }
             Composer(draft, { draft = it }, busy = ui.busy, backdrop = backdrop,
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
-                focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { feel.sent(); if (!names.asked && draft.isNotBlank()) {
-                    val said = draft.trim()
-                    val name = callName(said)
-                    if (name != null) { draft = ""; names.save(names.agent, name); session.answer(said, okLine.format(name)) } else {
-                        // Not a name: it is the task the owner actually meant ("Call Mom"). Send it as
-                        // one and ask again once, instead of swallowing it as a name (AUDIT C8).
-                        store.record(draft); shortcutsVersion++; session.send(said); draft = ""; attachments.clear()
-                        if (nameAsks++ == 0) session.say(askLine) else names.skip()
-                    }
-                } else if (attachments.isEmpty() && renameReply(draft, zh) != null) {
-                    val said = draft.trim(); draft = ""
-                    when (val r = renameReply(said, zh)!!) {
-                        is Rename.Agent -> { names.save(r.name, names.user); session.answer(said, renamedLine.format(r.name)) }
-                        is Rename.User -> { names.save(names.agent, r.name); session.answer(said, userRenamedLine.format(r.name)) }
-                        Rename.Empty -> session.answer(said, renameEmpty)
-                    }
-                } else if (attachments.isEmpty() && easterEgg(draft, zh) != null) {
-                    val said = draft.trim(); draft = ""
-                    session.answer(said, easterEgg(said, zh)!!); pokeFace = MascotState.Wave; pokes++
-                } else if (draft.isNotBlank() || attachments.isNotEmpty()) { store.record(draft); shortcutsVersion++; val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }; session.send(draft.trim())
-                    session.state.value.rows.lastOrNull()?.let { r -> if (r is Row.User && thumbs.isNotEmpty()) pics[r.id] = thumbs }; draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
+                focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { sendNow() },
+                stop = session::stop, talk = {})
             if (onGalleryNext != null) {
                 BasicText(stringResource(R.string.gallery_next), Modifier.align(Alignment.CenterHorizontally).clickable { onGalleryNext() }.padding(8.dp),
                     style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
             }
         }
+        // VOICE-UI2 #2: the spoken conversation is a full-page panel over the chat. Opening it releases the
+        // keyboard (the field is not needed there) and the chat keeps its draft and scroll position underneath;
+        // the system back gesture ends the call, exactly like the red button.
+        val call = callController
+        if (voiceCallOpen && call != null) {
+            val callState by call.state.collectAsState()
+            BackHandler { call.end() }
+            VoiceCallPanel(
+                state = callState, level = { call.level() }, muted = false,
+                onMute = { call.mute() }, onEnd = { call.end() },
+                onAllow = { call.allow() }, onDeny = { call.deny() }, onRetry = { call.retry() },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        LaunchedEffect(voiceCallOpen) {
+            if (voiceCallOpen) {
+                // The call needs no field: drop focus (which closes the keyboard) and take the microphone.
+                runCatching { focus.freeFocus() }
+                VoiceMic.take(VoiceMic.Owner.Call)
+            }
+        }
+        LaunchedEffect(callController?.state) {
+            val c = callController ?: return@LaunchedEffect
+            c.state.collect { if (it is CallUi.Finished) { voiceCallOpen = false; callController = null; VoiceMic.release(VoiceMic.Owner.Call) } }
+        }
+        // The bar releases the microphone when its phase closes (sent, deleted, or failed), so the call entry
+        // becomes usable again without the page being recreated.
+        LaunchedEffect(voiceBar.phase) { if (voiceBar.phase == null) voiceBarOpen = false }
         editing?.let { s -> ShortcutEditor(s, (shortcuts(lang) + knownApps).distinctBy { it.pkg }, lang.startsWith("zh"), backdrop, onSave = { sentence, pkg -> store.edit(s.key, sentence, pkg); shortcutsVersion++ }, onClose = { editing = null }) }
     }
 }
