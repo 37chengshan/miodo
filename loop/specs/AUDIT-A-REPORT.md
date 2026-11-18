@@ -98,3 +98,39 @@ kinds (`UNCONFIGURED/NETWORK/AUTH/PARSE`) plus unsupported package.
 | `m1_e2e.sh` (appui only) | 4/4 | 4/4 | 4/4 (2 default, deny, A/B) |
 
 agent tests 11/11; core 99/99. 5554 released after the runs.
+
+## §A-fix1 (after rebase to t10/integrate)
+
+Rebased onto `t10/integrate` (27bdf20, includes UI gate + AUDIT-E). Gate tests retained:
+`./gradlew :appui:testDebugUnitTest --tests 'dev.pocketagent.appui.gate.*'` BUILD SUCCESSFUL.
+
+1. **Cross-package fallback** (`agent/.../EngineSession.kt`): local `M0cService.instance` is used
+   first; without it, release (`!BuildConfig.DEBUG`) emits the engine-unreachable resource string
+   and returns **without broadcasting**. Cross-package send remains only for debug/test shells.
+   Test `agent/.../ReleaseFailClosedTest.kt` asserts the release guard precedes the broadcast.
+2. **Debug CommandReceiver** (`m0c/src/debug/AndroidManifest.xml`): now
+   `android:permission="android.permission.DUMP"`. Adb-driven E2E still works (E1 PASS after the
+   change), third-party apps cannot hold DUMP.
+3. **Evidence cleanup** (`m1_e2e.py:clear_app_evidence`): direct
+   `run-as APP_PKG rm -f <path>` then `ls <path>` must fail, so a stale file aborts the run.
+4. **PIN focus**: `credential_window()` accepts only `BiometricPrompt` in `mCurrentFocus`;
+   `wait_auth_window` fails with evidence if it never appears; `enter_pin_guarded` re-checks
+   immediately before typing, then checks again before `keyevent 66`, so a vanished prompt
+   aborts instead of typing into the target.
+5. **Exact body/draft**: `assert_clean_target` requires every sent body == the planned body,
+   rejects `1234`, and scans `uiautomator dump` for PIN residue; used by default, deny, and A/B.
+6. **autoSend polling** (`MainActivity.kt`): uses `lifecycleScope`, cancelled with the Activity
+   (added lifecycle-runtime-ktx).
+7. **Planner classification** (`AgentLogic.kt`): real client errors
+   `LlmError.Timeout/Truncated/Tls` -> NETWORK; `Http 401/403` -> AUTH; tests use those types.
+8. **auth_fail**: only `auth_cancel`/`denied` map to Stopped; `auth_fail` stays Failed; tested.
+
+### Acceptance (5554, final tree)
+
+| suite | run1 | run2 | animations |
+|---|---|---|---|
+| run_e2e.py | 19/19 | 19/19 | 19/19, retries=0 |
+| r5_android.py | 8/8 | 8/8 | 8/8 |
+| m1_e2e.sh (appui only) | 4/4 | 4/4 | 4/4 |
+
+agent tests pass (ReleaseFailClosed + updated classification); core 99/99. 5554 released.

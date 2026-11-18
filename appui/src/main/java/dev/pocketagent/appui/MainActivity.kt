@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -123,7 +124,7 @@ class MainActivity : ComponentActivity() {
         val bStart = autoSend && intent.getBooleanExtra("bStart", false)
         if (autoSend) {
             val probe = java.io.File(filesDir, "probe.txt")
-            kotlinx.coroutines.MainScope().launch {
+            lifecycleScope.launch {
                 kotlinx.coroutines.delay(800)
                 session.send(draft.ifBlank { "给测试收件人发消息" })
                 var bSent = false

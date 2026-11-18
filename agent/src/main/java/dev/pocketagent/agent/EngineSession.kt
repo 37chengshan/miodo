@@ -69,11 +69,16 @@ class EngineSession(
         val local = dev.pocketagent.m0c.M0cService.instance
         if (local != null) {
             local.handleDebugCommand(extras["cmd"], intent)
-        } else {
-            // Test shells (m0c / agentdemo) still use the debug command receiver.
-            intent.setClassName("dev.pocketagent.m0c", "dev.pocketagent.m0c.CommandReceiver")
-            context.sendBroadcast(intent)
+            return
         }
+        // Cross-package fallback exists only for the debug/test shells; release fails closed
+        // so a planned message body can never be broadcast to another package.
+        if (!BuildConfig.DEBUG) {
+            say(context.getString(R.string.agent_engine_unreachable))
+            return
+        }
+        intent.setClassName("dev.pocketagent.m0c", "dev.pocketagent.m0c.CommandReceiver")
+        context.sendBroadcast(intent)
     }
 
     override fun say(text: String) {

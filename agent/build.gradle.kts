@@ -6,6 +6,8 @@ android {
     namespace = "dev.pocketagent.agent"
     compileSdk = 37
 
+    buildFeatures { buildConfig = true }
+
     defaultConfig {
         minSdk = 34
         consumerProguardFiles("consumer-rules.pro")

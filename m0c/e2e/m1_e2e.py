@@ -44,6 +44,7 @@ def wait_app_flow(adb, timeout=60.0):
 def enable_app_engine(adb):
     component = f"{APP_PKG}/dev.pocketagent.m0c.M0cService"
     for _ in range(4):
+        adb.run("logcat", "-c")
         adb.shell("settings", "put", "secure", "accessibility_enabled", "0")
         adb.shell("settings", "delete", "secure", "enabled_accessibility_services")
         time.sleep(0.6)
@@ -52,7 +53,7 @@ def enable_app_engine(adb):
         deadline = time.time() + 8
         while time.time() < deadline:
             log = adb.run("logcat", "-d", "-s", "M0C:I").stdout
-            if f"svc-connected pkg={APP_PKG}" in log or "svc-connected" in log:
+            if f"svc-connected pkg={APP_PKG}" in log:
                 return
             time.sleep(0.4)
     raise AssertionError("appui accessibility service did not connect")
@@ -60,12 +61,20 @@ def enable_app_engine(adb):
 def clear_app_evidence(adb):
     adb.shell("am", "force-stop", APP_PKG)
     for name in ("files/e2e.jsonl", "files/journal.jsonl", "files/probe.txt"):
-        adb.shell("run-as", APP_PKG, "sh", "-c", f"rm -f {name}")
+        adb.shell("run-as", APP_PKG, "rm", "-f", name)
+        exists = adb.shell("run-as", APP_PKG, "ls", name)
+        assert exists.returncode != 0, f"evidence {name} still present after cleanup"
 
 
-def assert_no_pin_in_target(adb, label):
+EXPECTED_BODY = "给测试收件人发消息"
+
+
+def assert_clean_target(adb, label):
     bodies = [row.get("body") for row in adb.sent()]
+    assert all(body == EXPECTED_BODY for body in bodies), f"{label}: unexpected sent bodies {bodies}"
     assert "1234" not in bodies, f"{label}: PIN was typed into the target: {bodies}"
+    draft = adb.shell("uiautomator", "dump", "/dev/tty").stdout
+    assert "1234" not in draft, f"{label}: PIN residue in target draft"
 
 
 def probe(adb):
@@ -105,20 +114,31 @@ def current_focus(adb):
     return focus
 
 
+def credential_window(adb):
+    for line in adb.shell("dumpsys", "window").stdout.splitlines():
+        if "mCurrentFocus" in line and "BiometricPrompt" in line:
+            return line.strip()
+    return ""
+
+
 def wait_auth_window(adb, timeout=30.0):
-    """Only the system biometric/credential window or our ApprovalActivity may receive PIN keys."""
+    """Only the system credential (BiometricPrompt) window may receive PIN keys."""
     deadline = time.time() + timeout
     while time.time() < deadline:
-        focus = current_focus(adb)
-        allowed = (
-            "BiometricPrompt" in focus
-            or "com.android.systemui" in focus
-            or "ApprovalActivity" in focus
-        )
-        if focus and allowed:
+        focus = credential_window(adb)
+        if focus:
             return focus
         time.sleep(0.25)
-    raise AssertionError(f"authentication window never took focus; last mCurrentFocus={current_focus(adb)!r}")
+    raise AssertionError(f"credential window never took focus; last mCurrentFocus={current_focus(adb)!r}")
+
+
+def enter_pin_guarded(adb):
+    assert credential_window(adb), f"refusing PIN: credential window lost (focus={current_focus(adb)!r})"
+    adb.shell("input", "text", "1234")
+    time.sleep(0.4)
+    assert credential_window(adb), "credential window lost before submitting PIN"
+    adb.shell("input", "keyevent", "66")
+    time.sleep(PIN_SETTLE_SECONDS)
 
 
 def tap_deny_app(adb, cap):
@@ -139,8 +159,7 @@ def approve(adb, cap):
     assert app_event(adb, "bio-prompt", timeout=15), "biometric prompt missing"
     wait_auth_window(adb)
     time.sleep(BIO_SETTLE_SECONDS)
-    base.enter_pin(adb)
-    time.sleep(PIN_SETTLE_SECONDS)
+    enter_pin_guarded(adb)
 
 
 def one_default(adb, run: str):
@@ -158,7 +177,7 @@ def one_default(adb, run: str):
     assert wait_app_flow(adb, FLOW_TIMEOUT), f"{run}: no flow-end"
     done = wait_probe(adb, "STATE=Done")
     assert "STATE=Done" in done and "WAITING=none" in done, f"{run}: probe not Done: {done}"
-    assert_no_pin_in_target(adb, run)
+    assert_clean_target(adb, run)
     sent = adb.sent()
     assert len(sent) == 1, f"{run}: sent {len(sent)} != 1: {sent}"
     print(f"PASS default {run}: sent=1 probe=Done waiting=none")
@@ -177,7 +196,7 @@ def one_deny(adb):
     assert wait_app_flow(adb, FLOW_TIMEOUT), "deny: no flow-end"
     done = wait_probe(adb, "STATE=Stopped")
     assert "STATE=Stopped" in done, f"deny: probe not Stopped: {done}"
-    assert_no_pin_in_target(adb, "deny")
+    assert_clean_target(adb, "deny")
     assert len(adb.sent()) == 0, f"deny: sent {len(adb.sent())}"
     print("PASS deny: sent=0 probe=Stopped")
 
@@ -206,6 +225,7 @@ def plan_running(adb):
     assert wait_app_flow(adb, FLOW_TIMEOUT), "A/B: A no flow-end"
     done = wait_probe(adb, "STATE=Done")
     assert "STATE=Done" in done and len(adb.sent()) == 1, f"A/B: A result bad: {done} sent={adb.sent()}"
+    assert_clean_target(adb, "A/B")
     print("PASS plan_running: rejected runId=B, A sent=1")
 
 

@@ -6,10 +6,15 @@ enum class PlannerFailureKind { UNCONFIGURED, NETWORK, AUTH, PARSE }
 object AgentLogic {
     fun supportsPackage(pkg: String): Boolean = pkg == "dev.pocketagent.m0target"
 
-    fun plannerFailureKind(t: Throwable): PlannerFailureKind = when {
-        t is dev.pocketagent.llm.LlmError.Http && (t.code == 401 || t.code == 403) -> PlannerFailureKind.AUTH
-        t is dev.pocketagent.llm.LlmError.Timeout || t is java.io.IOException -> PlannerFailureKind.NETWORK
-        t is PlannerUnavailable && t.message?.contains("configured") == true -> PlannerFailureKind.UNCONFIGURED
+    fun plannerFailureKind(t: Throwable): PlannerFailureKind = when (t) {
+        is dev.pocketagent.llm.LlmError.Http ->
+            if (t.code == 401 || t.code == 403) PlannerFailureKind.AUTH else PlannerFailureKind.PARSE
+        is dev.pocketagent.llm.LlmError.Timeout,
+        is dev.pocketagent.llm.LlmError.Truncated,
+        is dev.pocketagent.llm.LlmError.Tls,
+        -> PlannerFailureKind.NETWORK
+        is PlannerUnavailable ->
+            if (t.message?.contains("configured") == true) PlannerFailureKind.UNCONFIGURED else PlannerFailureKind.PARSE
         else -> PlannerFailureKind.PARSE
     }
 
@@ -26,7 +31,7 @@ object AgentLogic {
 
     fun terminalState(engineState: String, status: String = "", reason: String = ""): TaskState {
         if (reason == "body_equals_hint" && status == "NOT_DISPATCHED") return TaskState.Failed
-        if (status == "NOT_DISPATCHED" && (reason == "auth_cancel" || reason == "denied" || engineState == "IDLE")) {
+        if (status == "NOT_DISPATCHED" && (reason == "auth_cancel" || reason == "denied")) {
             return TaskState.Stopped
         }
         return when (engineState) {
