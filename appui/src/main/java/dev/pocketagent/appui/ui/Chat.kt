@@ -139,6 +139,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     LaunchedEffect(pokes) { if (pokes > 0) { kotlinx.coroutines.delay(2200); pokeFace = null } }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val store = remember { ShortcutStore(ctx.applicationContext) }
+    val shortcutPrefs = remember { ShortcutPrefs(ctx.applicationContext) }
+    // AUDIT-G: the settings page writes these; the version below is bumped there too, so the pills follow.
+    var shortcutCfg by remember { mutableStateOf(shortcutPrefs.snapshot()) }
     var shortcutsVersion by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<Shortcut?>(null) }
     // First launch: the assistant's first line asks what to call the owner; the reply is saved as the name.
@@ -147,6 +150,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     LaunchedEffect(names.asked) { if (!names.asked && !session.state.value.started) session.say(askLine) }
     // VOICE-UI2 #1/#2: voice input (dictates into the draft) and the spoken conversation are two features with
     // two entries. Each is created here, and VoiceMic is the single owner of the microphone between them.
+    LaunchedEffect(Unit) { shortcutCfg = shortcutPrefs.snapshot() }
     val voiceScope = rememberCoroutineScope()
     var voiceBarOpen by remember { mutableStateOf(false) }
     var voiceCallOpen by remember { mutableStateOf(false) }
@@ -154,6 +158,14 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // One send path for the button and for the bar's "stop and send", so the two can never drift apart.
     fun sendNow() {
         feel.sent()
+        // AUDIT-G #5: the planner drives one app (M0 Inbox). A message for any other app is answered by the cat
+        // itself — no engine call, no model call — instead of being walked into the engine's own refusal. Checked
+        // before the first-launch branches too: those end in the same session.send().
+        if (attachments.isEmpty()) unsupportedApp(draft, knownApps)?.let { app ->
+            val said = draft.trim(); draft = ""
+            session.answer(said, ctx.getString(R.string.app_only_test_why, app.app))
+            return
+        }
         if (!names.asked && draft.isNotBlank()) {
             val said = draft.trim()
             val name = callName(said)
@@ -245,7 +257,14 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 // Same space under it as the field has (gesture bar + 12 dp, or the keyboard), then 12 dp: about 20 dp of air
                 // above the capsule (tt 11-18: the pills sat on it).
                 if (pillsShown) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.add(WindowInsets(bottom = FIELD_LIFT)).union(WindowInsets.ime)).padding(bottom = 12.dp).graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }) {
-                    ShortcutRows(remember(lang, shortcutsVersion) { store.rank(shortcuts(lang), knownApps) }, backdrop, running = home && !reduce && editing == null, pick = { draft = mergeDraft(draft, it) },
+                    val examples = remember(lang) { shortcuts(lang) }
+                    // AUDIT-G: the owner's rows, per-row count, order, hidden set and the recommend switch.
+                    val shown = remember(lang, shortcutsVersion, shortcutCfg) {
+                        val base = if (shortcutCfg.order.isEmpty()) defaultOrder(examples) else shortcutCfg.order + examples.map { it.key }.filter { it !in shortcutCfg.order }
+                        arrangeShortcuts(examples, effectiveOrder(base, examples), shortcutCfg.hidden, shortcutCfg.autoSuggest, store.rank(examples, knownApps))
+                    }
+                    ShortcutRows(shown, backdrop, running = home && !reduce && editing == null, pick = { draft = mergeDraft(draft, it) },
+                        rows = shortcutCfg.rows, perRow = shortcutCfg.perRow,
                         act = { s, edit -> if (edit) editing = s else { store.forget(s.key); shortcutsVersion++ } })
                 }
             }
