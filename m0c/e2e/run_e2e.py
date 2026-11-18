@@ -106,6 +106,13 @@ class Adb:
             raise EvidenceError(f"cannot read {package}:{path}: {result.stderr.strip()}")
         return [line for line in result.stdout.splitlines() if line.strip()]
 
+    def try_read_jsonl(self, path: str) -> list[dict]:
+        """Best-effort evidence for exception reporting; strict reads still use read_jsonl."""
+        try:
+            return self.read_jsonl(path)
+        except EvidenceError:
+            return []
+
     def read_jsonl(self, path: str) -> list[dict]:
         events = []
         for index, line in enumerate(self.read_lines(path)):
@@ -120,6 +127,12 @@ class Adb:
 
     def journal(self) -> list[dict]:
         return self.read_jsonl("files/journal.jsonl")
+
+    def try_sent(self) -> list[dict]:
+        try:
+            return self.sent()
+        except EvidenceError:
+            return []
 
     def sent(self) -> list[dict]:
         path = "files/sent.jsonl"
@@ -303,6 +316,24 @@ def ensure_service_alive(
     enable_service(adb)
     if not stable():
         raise RuntimeError("accessibility service is not stably connected")
+
+
+def clear_service_evidence(adb: Adb):
+    """Drop only evidence that is already corrupt; the service's clear command truncates cleanly."""
+    for name in ("files/e2e.jsonl", "files/journal.jsonl"):
+        result = adb.shell("run-as", M0C_PKG, "cat", name)
+        if result.returncode != 0:
+            continue
+        for line in result.stdout.splitlines():
+            if not line.strip():
+                continue
+            try:
+                json.loads(line)
+            except Exception:
+                adb.shell("am", "force-stop", M0C_PKG)
+                adb.shell("run-as", M0C_PKG, "rm", "-f", name)
+                time.sleep(0.5)
+                break
 
 
 def setup_device(adb: Adb):
@@ -774,6 +805,7 @@ def main() -> int:
 
     install(adb)
     setup_device(adb)
+    clear_service_evidence(adb)
 
     selected = args.only or ORDER
     run_id = str(int(time.time()))[-6:]
@@ -785,8 +817,8 @@ def main() -> int:
         except Exception as exc:
             # Preserve what the attempt actually did; an exception never proves
             # that no admission/effect happened.
-            attempt_journal = adb.journal()
-            attempt_sent = adb.sent()
+            attempt_journal = adb.try_read_jsonl("files/journal.jsonl")
+            attempt_sent = adb.try_sent()
             result = exception_result(scenario, exc, attempt_journal, attempt_sent)
         results.append(result)
         if args.capture_log:

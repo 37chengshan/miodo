@@ -134,3 +134,29 @@ Rebased onto `t10/integrate` (27bdf20, includes UI gate + AUDIT-E). Gate tests r
 | m1_e2e.sh (appui only) | 4/4 | 4/4 | 4/4 |
 
 agent tests pass (ReleaseFailClosed + updated classification); core 99/99. 5554 released.
+
+## §Rebase onto t10/integrate @0437161 (voice-ui, BCD-B history, quick-phrase inset)
+
+- Rebased `audit/a-merge` onto `0437161`; conflicts resolved keeping both sides:
+  - `appui/build.gradle.kts`: keeps `:voice`, `:m0c-lib`, junit.
+  - `appui/src/main/AndroidManifest.xml`: keeps integrate's backup rules and our
+    `allowBackup="false"` (one attribute after de-duplication).
+  - `MainActivity.kt`: keeps integrate imports plus `android.content.Intent`.
+- `Chat.kt` quick-phrase inset untouched (no edits in this rebase).
+- Gate tests re-run after rebase: `:appui:testDebugUnitTest --tests
+  'dev.pocketagent.appui.gate.*'` BUILD SUCCESSFUL.
+
+Tests after rebase:
+- `:m0c-core:test` 99/99
+- `:agent:testDebugUnitTest` 255/255
+- `:appui:testDebugUnitTest` 49/49
+- `:appui:assembleDebug` BUILD SUCCESSFUL
+
+E2E on 5554 (after clearing a pre-existing truncated `e2e.jsonl` line):
+```text
+PASS=19, FAIL=0, retries=0
+```
+Harness addition: `clear_service_evidence()` now drops only evidence files that fail JSON
+parsing (run start would otherwise keep re-reading a corrupt line); strict readers are unchanged.
+
+5554 released.
