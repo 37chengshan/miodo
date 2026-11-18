@@ -140,7 +140,10 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val ime = WindowInsets.ime
     val imeUp by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
     val flight = animateFloatAsState(if (home && !imeUp) 0f else 1f, if (reduce) tween(200) else HomeMotion.flight(), label = "flight")
-    val pills = animateFloatAsState(if (home) 1f else 0f, HomeMotion.pills(home), label = "pills")
+    // BCD-D D6: only the first move of a burst waits; a retarget in the middle of one starts immediately.
+    var settledHome by remember { mutableStateOf(true) }
+    LaunchedEffect(home) { settledHome = false }
+    val pills = animateFloatAsState(if (home) 1f else 0f, HomeMotion.pills(home, settledHome), label = "pills")
     val pillsShown by remember { derivedStateOf { pills.value > 0.01f } }
     // The burst lives for 1.3 s and only while someone pokes the cat: a two-valued size keeps it out of the flight.
     val burstSide by remember { derivedStateOf { if (flight.value > .5f) HomeMotion.avatar else HomeMotion.homeAvatar } }
