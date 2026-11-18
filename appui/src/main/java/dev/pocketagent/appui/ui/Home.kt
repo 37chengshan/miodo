@@ -49,6 +49,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.foundation.border
 import java.time.LocalTime
 import kotlin.math.ceil
 
@@ -175,7 +177,9 @@ private fun ShortcutPill(s: Shortcut, backdrop: Backdrop?, pick: (String) -> Uni
     Box {
     Row(
         Modifier.height(38.dp)
-            .liquidGlass(backdrop, RoundedCornerShape(50), film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .38f), innerRim = Color.White.copy(alpha = if (t.dark) .06f else .25f), highlight = null, lensHeight = 10.dp, lensAmount = 12.dp, interactive = false)
+            .then(if (t.dark) Modifier.liquidGlass(backdrop, RoundedCornerShape(50), film = Color.White.copy(alpha = .04f), innerRim = Color.White.copy(alpha = .06f), highlight = null, lensHeight = 10.dp, lensAmount = 12.dp, interactive = false)
+                // Light mode sits on plain white (tt 2026-11-18): each shortcut is its own card, tinted with its app's colour.
+                else Modifier.brandCard(Color(s.brand), RoundedCornerShape(50)))
             .combinedClickable(source, indication = null, role = Role.Button,
                 onLongClick = if (act != null) ({ haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true; onMenu(true) }) else null) { pick(s.prompt) }
             .padding(start = 9.dp, end = 14.dp)
@@ -293,3 +297,10 @@ fun ShortcutRows(list: List<Shortcut>, backdrop: Backdrop?, running: Boolean, pi
         if (list.size > top) Marquee(HomeMotion.bottomSpeed, 0.dp, running) { list.drop(top).forEach { ShortcutPill(it, backdrop, pick, act) { menuOpen = it } } }
     }
 }
+
+/** A shortcut card on white: a light wash of the app's colour, a matching hairline, a soft lift. */
+private fun Modifier.brandCard(brand: Color, shape: androidx.compose.ui.graphics.Shape): Modifier =
+    this.shadow(3.dp, shape, ambientColor = brand.copy(alpha = .25f), spotColor = brand.copy(alpha = .25f))
+        .clip(shape)
+        .background(brand.copy(alpha = .10f).compositeOver(Color.White))
+        .border(1.dp, brand.copy(alpha = .24f), shape)
