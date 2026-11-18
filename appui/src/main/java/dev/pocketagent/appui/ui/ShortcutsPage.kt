@@ -87,8 +87,8 @@ internal fun ShortcutsPage(onBack: () -> Unit) {
                         val next = if (s.key in hidden) hidden - s.key else hidden + s.key
                         hidden = next; prefs.hidden = next
                     },
-                    onUp = { val o = moveShortcut(effectiveOrder(order, examples), s.key, -1); order = o; prefs.order = o },
-                    onDown = { val o = moveShortcut(effectiveOrder(order, examples), s.key, +1); order = o; prefs.order = o },
+                    onUp = { val o = moveShortcut(effectiveOrder(order, all), s.key, -1); order = o; prefs.order = o },
+                    onDown = { val o = moveShortcut(effectiveOrder(order, all), s.key, +1); order = o; prefs.order = o },
                     onEdit = { editing = s to s.key },
                 )
             }

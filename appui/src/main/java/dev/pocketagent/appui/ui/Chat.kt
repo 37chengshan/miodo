@@ -259,9 +259,11 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 if (pillsShown) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.add(WindowInsets(bottom = FIELD_LIFT)).union(WindowInsets.ime)).padding(bottom = 12.dp).graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }) {
                     val examples = remember(lang) { shortcuts(lang) }
                     // AUDIT-G: the owner's rows, per-row count, order, hidden set and the recommend switch.
+                    // `pills` (not `examples`) because the owner's own shortcuts and their edits live in the store;
+                    // `rank` is that same list reordered by use, which is the recommendation.
                     val shown = remember(lang, shortcutsVersion, shortcutCfg) {
-                        val base = if (shortcutCfg.order.isEmpty()) defaultOrder(examples) else shortcutCfg.order + examples.map { it.key }.filter { it !in shortcutCfg.order }
-                        arrangeShortcuts(examples, effectiveOrder(base, examples), shortcutCfg.hidden, shortcutCfg.autoSuggest, store.rank(examples, knownApps))
+                        val all = store.pills(examples, knownApps)
+                        arrangeShortcuts(all, effectiveOrder(shortcutCfg.order, all), shortcutCfg.hidden, shortcutCfg.autoSuggest, store.rank(examples, knownApps))
                     }
                     ShortcutRows(shown, backdrop, running = home && !reduce && editing == null, pick = { draft = mergeDraft(draft, it) },
                         rows = shortcutCfg.rows, perRow = shortcutCfg.perRow,

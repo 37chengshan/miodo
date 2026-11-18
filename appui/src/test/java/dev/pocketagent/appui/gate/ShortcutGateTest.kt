@@ -185,6 +185,30 @@ class ShortcutGateTest {
         assertEquals(target.key, ranked.first().key)
     }
 
+    @Test
+    fun aShortcutTheOwnerAddsIsInTheListAndCanBeOrdered() {
+        val store = ShortcutStore(gate.context)
+        store.edit("customtelegram", "在 Telegram 说一句晚安", null)
+        val all = store.pills(zh(), zh())
+        assertTrue("the added one must be in the list", all.any { it.key == "customtelegram" })
+        // …and it is a first-class pill: it can be shown, ordered and hidden like the built-in ones.
+        val order = listOf("customtelegram") + all.map { it.key }.filter { it != "customtelegram" }
+        assertEquals("customtelegram", arrangeShortcuts(all, order, emptySet(), false, emptyList()).first().key)
+        assertTrue(arrangeShortcuts(all, order, setOf("customtelegram"), false, emptyList()).none { it.key == "customtelegram" })
+        // And the rank (the recommendation) still sees it, so turning recommendations on does not drop it.
+        assertTrue(store.rank(zh(), zh()).any { it.key == "customtelegram" })
+    }
+
+    @Test
+    fun anEditReplacesItsPillInsteadOfAddingASecondOne() {
+        val store = ShortcutStore(gate.context)
+        val target = zh()[2]
+        store.edit(target.key, "打开大众点评，找一家能带狗的餐厅", target.pkg)
+        val all = store.pills(zh(), zh())
+        assertEquals("no duplicate", 1, all.count { it.key == target.key })
+        assertTrue("the edit is what shows", all.first { it.key == target.key }.prompt.contains("带狗"))
+    }
+
     // ---- 5. an app the planner cannot drive is named, and the engine is never asked ----
 
     @Test

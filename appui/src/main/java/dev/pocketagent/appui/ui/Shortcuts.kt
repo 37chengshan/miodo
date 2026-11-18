@@ -62,6 +62,19 @@ class ShortcutStore(context: Context) {
         return pills
     }
 
+    /**
+     * Every pill there is, **before** use reorders them (AUDIT-G): the built-in examples with the owner's edits in
+     * place, minus the ones they forgot, plus the ones they added. [rank] is this list reordered by use; the
+     * settings page and the order helpers must see the same list or a shortcut the owner adds never shows up.
+     */
+    fun pills(examples: List<Shortcut>, apps: List<Shortcut>): List<Shortcut> {
+        val out = examples.filter { it.key !in forgotten }.toMutableList()
+        val left = edits.toMutableList()
+        for (i in out.indices) left.firstOrNull { it.replaces == out[i].key }?.let { e -> out[i] = edited(e, apps); left.remove(e) }
+        left.filter { it.replaces !in forgotten }.forEach { out += edited(it, apps) }
+        return out
+    }
+
     private fun save() {
         prefs.edit()
             .putString("requests", JSONArray(requests.map { JSONObject().put("t", it.text).put("at", it.at) }).toString())
