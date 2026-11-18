@@ -139,7 +139,8 @@ enum class ConvEndReason {
  *   nothing: the user must hear the whole sentence before a phrase can send anything.
  */
 class VoiceConversation(
-    private val config: DuplexConfig = DuplexConfig.DEFAULT,
+    /** The frame geometry and thresholds; exposed because the caller builds the frame buffer. */
+    val config: DuplexConfig = DuplexConfig.DEFAULT,
     private val source: FrameSource,
     private val asr: AsrEngine,
     private val tts: TtsEngine,
@@ -305,6 +306,20 @@ class VoiceConversation(
 
     /** What a turn produced, distinct from the state (which a UI watches). */
     enum class Turn { Spoken, Silent, Ended }
+
+    /**
+     * Speaks [line] without running a turn.
+     *
+     * A line the *session* produced (an assistant row, a task result) is not an answer to something
+     * the user just said, so routing it through [onHeard] would ask `onUserSaid` to respond to the
+     * cat's own words. This is the one entry point for "say this now": it speaks, then returns to
+     * listening, and it is a no-op once the conversation ended.
+     */
+    suspend fun speakOnly(line: String): Turn {
+        if (_ended.value != null) return Turn.Ended
+        if (line.isBlank()) return Turn.Silent
+        return speak(line)
+    }
 
     // ---- confirm window -----------------------------------------------------------------------
 
