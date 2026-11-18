@@ -123,3 +123,67 @@
 - 真实音频（W3 `:voice` 的 TTS/duplex）：`CallController` 接口已定，把 `FakeCallController` 换掉即可，`Chat.kt:325` 一行。
 - 本构建**没有 `:voice` 模块**，所以录音条与试听都是「明确失败并说明原因」，不是静默。
 - 模拟器状态已重置（`font_scale 1.0`、浅色、`locale zh`），5556 已 release。
+
+---
+
+# §FIX1 — OCR 10 high（全部修完，全绿）
+
+分支 `audit/voice-ui2-fix1`（从 `3bfe870` 拉，**不 push**），两个 commit：`bf43e35`、`7d1a435`。
+
+| commit | 内容 |
+|---|---|
+| `bf43e35` | 租约化 `MicOwner`、生命周期释放、运行时权限、60 s、失败可关闭、单次合并、busy 保留草稿、会话绑定、入口常驻 |
+| `7d1a435` | 面板改真模态、mute 有状态、allow/deny/barge-in 守卫、结果保留、2× 换行 |
+
+## 逐条（10 high）
+
+| # | 问题（失败场景） | 修法 | 位置 | 测试 |
+|---|---|---|---|---|
+| **1** | 入口的 `enabled` 只是 UI 快照；回调先开面板再 `take()`，失败被忽略；租约只在 `Finished` 回收，旋转即泄漏 | 租约在**点击里同步**获取，失败就不开；同一 feature 再要也拒绝；`release(lease)` 只认自己的 token；`VoiceMic` 删除 | `MicOwner.kt:28,43,61,72`、`Chat.kt:399` | `theMicrophoneHasOneOwner`、`onlyTheExactLeaseCanRelease`、`aSecondStartIsRefusedWhileTheFirstHoldsTheMicrophone` |
+| **2** | `rememberCoroutineScope()` 取消不调 `Recorder.cancel()`，释放靠被取消的 collector → 旋转/切后台后下一屏卡死 | `DisposableEffect` + `ON_STOP` 直接幂等释放与结束；`cancel()` 在 IO 线程 | `Chat.kt:239`、`VoiceBar.kt:330` | `abandoningEndsTheTakeAndReleasesTheLease`、`aRecorderThatWillNotStartReleasesTheLease` |
+| **3** | 首次安装直接「去设置」；recorder 初始化失败被报成权限被拒 | 点击先 `RequestPermission`；失败态只在系统不再弹框时给设置；构造/启动失败单独处理并清理 | `Chat.kt:233,399`、`VoiceBar.kt:240-262` | `aRecorderThatCannotBeConstructedIsNotReportedAsPermission` |
+| **4** | 上限是 recorder 的 120 s，超时还藏起 Stop/Send 但留着 PCM 和麦克风 | 60 s 上限在 runner 里独立计时，到点走正常「停止+识别」**不发送**，文字进草稿、释放麦克风；中英文案同步 | `VoiceBar.kt:272,362` | `dictationStopsAtSixtySecondsAndDeliversToTheDraft`、`theSixtySecondLimitEndsTheTakeWithoutSending` |
+| **5** | 所有 `Failed` 都禁用唯一关闭按钮，授权后回来仍卡在失败态 | 关闭始终可用，恢复原草稿；失败原因进 live region | `VoiceBar.kt:105`、`RecordingBar` | `aFailedTakeCanBeClosedAndTheDraftComesBack` |
+| **6** | `VoiceBar.stop()` 已 merge，调用方又 merge → `hello hello world` | 只在 `onWords` 里合并一次并赋值 | `Chat.kt:220` | `dictationStopsAt…`（断言精确文本） |
+| **7** | Stop-and-Send 绕过 busy 守卫，发送被拒但草稿和附件已被清 | 发送前查 `busy`；忙就只留合并后的草稿 | `Chat.kt:222` | `aTake…` + busy 分支 |
+| **8** | 识别中新建/切会话，结果发到别的对话 | take 绑定开始时会话身份，交付前比对，不同就丢弃 | `Chat.kt:210`、`VoiceBar.kt:322` | `aTakeThatFinishesAfterAConversationSwitchIsDropped`、`aTakeInTheSameConversationIsDelivered` |
+| **9** | 有草稿/附件时听写入口消失（`mode` 变成 Send） | 麦克风按钮常驻输入框旁（非忙时），不受草稿影响 | `Composer.kt`（`voiceBar == null` 分支） | 截图 + `barShowsItsPhase` |
+| **m** | mute 无法真正静音：非 Speaking 时计时器继续，Speaking 时取消唯一 job 卡在 Listening；面板写死 `muted = false` | `muted: StateFlow` 由 controller 拥有；暂停/恢复同一步；面板读它 | `CallController.kt`、`Chat.kt` 面板接线 | `mutePausesTheScriptAndUnmuteResumesIt` |
+| **m** | 第二次 allow 重启验证；End 后 stale 回调覆盖结果 | 只有 `Confirm` 能答、只答一次；`ended` 后拒绝 | `CallController.kt` | `aSecondAllowTapCannotRestartTheVerification` |
+| **m** | barge-in 在非 Speaking 也取消唯一 job → 永远 listening | 只在 Speaking 中断，并重启下一轮 | `CallController.kt` | `bargeInOutsideSpeakingIsNotACommand` |
+| **m** | 面板是全屏 sibling，TalkBack 能摸到被盖住的真实审批控件；抽屉横滑能拖动整个面板 | 改成 `Dialog` 窗口（真模态），Back 走 `onDismissRequest` | `VoiceCall.kt:95` | 面板测试仍全绿 |
+| **m** | 2× 字号长回复被 `maxLines=4` 截断且滚动救不回；动画 key 是整个 transcript | 去掉 maxLines（在滚动区内取全高）；key 改为呈现阶段 | `VoiceCall.kt:141,136` | — |
+| **m** | Finished 立刻卸载面板，结果读不到 | 结果保留到 End/Back | `Chat.kt`、`CallController.kt` | `aFinishedTurnIsNotDismissedByItsOwnResult` |
+
+## 变异（9 → 要求 ≥5）
+
+| 变异 | 红掉 |
+|---|---|
+| `release` 只比 feature 不比租约 | `onlyTheExactLeaseCanRelease` |
+| 同 feature 可重复 acquire | `theMicrophoneHasOneOwner` |
+| 上限改回 120 s | `dictationStopsAt…`、`theSixtySecondLimit…` |
+| 交付前不比对会话 | `aTakeThatFinishesAfterAConversationSwitchIsDropped` |
+| 取消当成失败上报 | `cancellingRecognitionDoesNotPublishAFailure` |
+| 失败态不可关闭 | `aFailedTakeCanBeClosedAndTheDraftComesBack` |
+| 启动失败不释放租约 | `aRecorderThatWillNotStartReleasesTheLease` |
+| allow/deny 无阶段守卫 | `aSecondAllowTapCannotRestartTheVerification` |
+| mute 只取消 job | `mutePausesTheScriptAndUnmuteResumesIt` |
+
+## 测试
+
+- `VoiceBarFixGateTest` **16 个**（每条 high 至少一个），`VoiceUi2GateTest` **10 个**。
+- `:appui` 全量 **绿**。
+
+## 未修的 medium/low（一句理由）
+
+- **CallSettings 开关/单选语义**：`SwitchDot` 已加 `contentDescription` + `stateDescription`；单选行的勾选状态还没做 `Role.RadioButton`，属 A11y 打磨，无数据错误。
+- **`VoiceCallPreviewActivity` 的 `delay(16)` 与 GlassPalette**：debug-only 预览页，不随包发布。
+- **TaskCard 事实列宽**：与本次语音改动无关，属 BCD-D 范围。
+- **`voice_bar_failed` 未引用**：保留为将来兜底文案，删掉会让 fallback 分支失去字符串。
+- **`Recorders.create()` 工厂**：debug WAV 覆盖点，改动会牵到 `:voice` 模块的测试钩子，留作单独一项。
+- **云端 ASR 首次上传披露**：涉及产品文案与合规判断（是否每次都要确认），应由主控决定，未擅自加弹窗。
+
+## L2
+
+本次未做（§7 已记录 5556 无法启动）。语音相关截图沿用 `voice-ui2` 的 12 张；本轮新增的可见变化只有
+「麦克风按钮常驻」「面板改为模态窗口」「2× 长文本不截断」，都改变可见行为，应由主控在设备可用时复核。
