@@ -1,8 +1,17 @@
 # BCD-B 报告（W1）：B3 / B8 / B9 / C7 / C8
 
-分支 `audit/bcd-b`（基于 `t10/integrate` 27bdf20），工作区 `/tmp/pa-b`，**未 push**。
+分支 `audit/bcd-b`（现基于 `t10/integrate` a679f7c，旧基点 27bdf20），工作区 `/tmp/pa-b`，**未 push**。
 
-## 0. 验收
+## 0. rebase 到 t10/integrate（a679f7c）后的复验
+
+| 项 | 结果 |
+|---|---|
+| rebase | `git rebase t10/integrate` 成功，冲突只在 `MainActivity.kt` 与 `ui/Chat.kt`，**双方行为都保留**：抽屉三个回调保留本单的 `RunningNeedsStop`/确认逻辑，同时保留主控的 `settingsAtModel = false; settings = true`；快捷句保留主控的键盘锚定胶囊布局，只把 `pick` 换成本单的 `mergeDraft`。主控的 `clearAndSetSemantics` 覆盖层、欢迎页↔模型页 `AnimatedContent` + `SaveableStateHolder`、Settings 的 Voice 页均未改动。 |
+| 新 HEAD | **9cf20d2**（audit/bcd-b，未 push） |
+| 测试（`--rerun-tasks`） | **m0c-core 99 / agent 252 / voice 76 / appui 43，0 失败**（`BUILD SUCCESSFUL`） |
+| 变异复验 | B3 persist（`persist()` 不写盘）→ 4 failed（`ChatsTest` 3 条 + `HistoryGateTest.deletingAConversationRemovesItFromTheNextLaunch`）；B9 open 守卫（`Chats.open` 去掉 `RunningNeedsStop` 分支）→ 1 failed（`ChatsTest.openingAChatWhileATaskRunsIsRefused`）；两者还原后再跑全绿。 |
+
+## 0b. 原始验收
 
 | 命令 | 结果 |
 |---|---|
