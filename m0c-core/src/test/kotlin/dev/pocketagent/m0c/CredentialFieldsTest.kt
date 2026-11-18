@@ -1,6 +1,7 @@
 package dev.pocketagent.m0c
 
 import dev.pocketagent.engine.CredentialFields
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -83,6 +84,27 @@ class CredentialFieldsTest {
                 resourceId = "com.example.shop:id/zip",
             ),
         )
+    }
+
+    @Test
+    fun aShortWordMustBeItsOwnToken() {
+        // The bug this pins: a substring rule made `otp` match `footprint` and `hotpot`.
+        assertFalse(CredentialFields.isCredentialField(hint = "footprint"))
+        assertFalse(CredentialFields.isCredentialField(resourceId = "hotpot_menu"))
+        assertFalse(CredentialFields.isCredentialField(resourceId = "footprint_id"))
+        // And the real thing still matches, in every spelling an app uses.
+        assertTrue(CredentialFields.isCredentialField(resourceId = "otp_input"))
+        assertTrue(CredentialFields.isCredentialField(hint = "smsOtp"))
+        assertTrue(CredentialFields.isCredentialField(resourceId = "sms-otp"))
+        assertTrue(CredentialFields.isCredentialField(resourceId = "com.example:id/otp"))
+    }
+
+    @Test
+    fun theTokenSplitterSeesCamelCaseAndSeparators() {
+        assertEquals(setOf("sms", "otp", "code", "smsotpcode"), CredentialFields.tokens("smsOtpCode"))
+        assertEquals(setOf("otp", "input"), CredentialFields.tokens("otp_input"))
+        assertEquals(setOf("footprint"), CredentialFields.tokens("footprint"))
+        assertEquals(emptySet<String>(), CredentialFields.tokens("   "))
     }
 
     @Test

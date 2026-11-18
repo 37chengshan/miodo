@@ -80,19 +80,18 @@ object SensitivityRules {
     /**
      * True when [request] writes into a credential field.
      *
-     * Reads the backend's [Element.sensitiveField] as well as the engine's own rules, so a
-     * backend that only set `sensitive` (an older one) still refuses: the two answers are
-     * OR'd, and either one is enough.
+     * **Only the backend's classification is trusted here.** An edit box's `label` is its current
+     * *content*, not its hint — a draft reading "please send the verification email" is a message
+     * someone is writing, not an OTP prompt — so matching the word list against it would refuse
+     * ordinary text the moment it mentioned a code. The backend (which sees the node's real
+     * `hintText`, `viewIdResourceName` and `inputType`) runs [CredentialFields] once and reports
+     * [Element.sensitiveField]; `sensitive` (the password flag) is accepted too, for a backend
+     * that predates the flag.
      */
     fun isCredentialTarget(request: ActionRequest, observation: Observation): Boolean {
         val element = targetElement(request, observation) ?: return false
-        if (element.sensitiveField) return true
         if (element.role != dev.pocketagent.contracts.ElementRole.EDIT_TEXT) return false
-        return CredentialFields.isCredentialField(
-            isPassword = element.sensitive,
-            hint = element.label,
-            resourceId = element.ref,
-        )
+        return element.sensitiveField || element.sensitive
     }
 
     fun targetElement(request: ActionRequest, observation: Observation?): Element? =

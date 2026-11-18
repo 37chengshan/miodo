@@ -1,5 +1,7 @@
 # SEC-PWD 报告 — 密码与验证码输入框：拒绝写入 + 观测脱敏
 
+> FIX1 的三处收紧已落实，见文末；顺手删掉了词表里的笔误「口水码」。
+
 工作目录 `/tmp/pa-sec`（branch `audit/sec-pwd`，基于 `t10/integrate` `ce6273b`）。只动 `m0c-core`、`m0c-lib`；未碰 `agent` 生产代码、未碰 UI、未开模拟器。
 
 ## 问题（已修复）
@@ -57,3 +59,24 @@ M2 起初存活——因为引擎在闸门之前就拒绝了，`submit()` 永远
 - **宁可多判**：规则是 OR，任一信号命中即视为凭据字段。误判的代价是 agent 不在那里打字（用户自己打），漏判的代价是明文进了模型。
 - 银行/钱包 App 黑名单、粘贴兜底：spec 明确列为「不做」。
 - `m0c-lib` 的节点读取本身无法在 JVM 跑（要 `AccessibilityService`），所以观测层测试固定的是它与 `M0cService` 相同的投影，而不是节点 API 本身；真机验证仍待有设备时做。
+
+## FIX1：三处收紧
+
+| # | 问题 | 改法 | 变红的测试 |
+|---|---|---|---|
+| 1 | 【误伤】`isCredentialTarget` 把 `element.label` 当 hint 匹配词表。编辑框的 `label` 就是它的**内容**——草稿里写了 "please send the verification email"，之后往这个普通聊天框写字就会被拒；M0 Inbox 的 e2e 也受影响 | 闸门只认后端分类：`element.sensitiveField \|\| element.sensitive`。词表匹配只在后端用真实 hint / viewId / inputType 做一次 | `anOrdinaryFieldWhoseTextMentionsACodeIsStillWritable`（内容含 "verification" 和「验证码」两种）、`theGateRefusesCredentialFieldsOnItsOwn`（`sensitiveField=true` 仍拒） |
+| 2 | 【子串误伤】squash 后 `otp` 命中 `footprint`/`hotpot`、`pwd` 命中任意含 pwd 的长串 | ≤4 字母短词（`otp`/`totp`/`smsotp`/`2fa`/`mfa`/`pwd`）改为整 token 比较：先按非字母数字切分，再按 camelCase 边界拆。长词与中文保持子串匹配 | `aShortWordMustBeItsOwnToken`、`theTokenSplitterSeesCamelCaseAndSeparators` |
+| 3 | 【泄漏】`aggregateChildText` 只跳过 `child.isPassword`，OTP 子节点的数字仍会被拼进父容器 label | 抽出 `M0cService.isCredentialNode()`，元素投影与父节点聚合**共用**同一个判断（flag + hint + viewId + inputType） | `anOtpChildNeverReachesTheParentLabel` |
+| — | 词表笔误 | 删除「口水码」 | — |
+
+新增变异（3 条，各变红后还原）：
+
+| 变异 | 变红的测试 |
+|---|---|
+| M8 闸门重新把 `label` 当 hint 匹配 | `anOrdinaryFieldWhoseTextMentionsACodeIsStillWritable` |
+| M9 短词退回子串匹配 | `aShortWordMustBeItsOwnToken` |
+| M10 父节点聚合只认 `isPassword` | `anOtpChildNeverReachesTheParentLabel` |
+
+两点如实记录：
+- M8 第一次**存活**，因为测试夹具把内容放在 `value`，而真实投影里编辑框的 `label` 才是内容（`actualText ?: hint`）。夹具改成与 `M0cService` 相同的形状后 M8 才变红——这说明测试此前没有复现真实数据形状，是夹具的缺陷，不是代码的。
+- M10 第一版写成把期望改成 `assertTrue`，那只是改断言不是变异，不会红；改成 `assertFalse`（真正模拟"只认 flag"的后果）后才变红。

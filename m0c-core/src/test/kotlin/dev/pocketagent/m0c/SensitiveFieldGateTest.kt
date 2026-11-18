@@ -96,6 +96,30 @@ class SensitiveFieldGateTest {
     }
 
     @Test
+    fun anOrdinaryFieldWhoseTextMentionsACodeIsStillWritable() {
+        // An edit box's label is its *content*. A draft that mentions a verification code is a
+        // message being written, not an OTP prompt, and refusing it would break ordinary typing
+        // (and the M0 Inbox e2e, whose body can say anything).
+        for (body in listOf("please send the verification email", "把验证码发给妈妈")) {
+            val world = ScenarioWorld("sec-pwd-label")
+            // The shape `M0cService` really produces: for an edit box the *label* is its content
+            // (it is `actualText ?: hint`), so a draft lands in `label` as well as `value`.
+            val base = world.inboxObservation(body = body)
+            world.current = base.copy(
+                elements = base.elements.map {
+                    if (it.ref == "input") it.copy(label = body, value = body) else it
+                },
+            )
+            val flow = world.engine.submit(world.setTextRequest(body))
+            assertTrue(
+                flow.state != TaskState.REJECTED,
+                "a message that merely mentions a code must still be writable ($body): " +
+                    "${flow.state}/${flow.action.reason}",
+            )
+        }
+    }
+
+    @Test
     fun anOrdinaryFieldIsStillWritable() {
         // The rule must not cost the feature it protects: the inbox field still works.
         val world = ScenarioWorld("sec-pwd-normal")

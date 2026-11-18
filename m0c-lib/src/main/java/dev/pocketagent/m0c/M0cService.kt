@@ -424,15 +424,10 @@ class M0cService : AccessibilityService() {
             // Credential fields are recognized here, before anything is copied out of the node:
             // a password's or an OTP's *text* must never reach an Element, a journal line or a
             // model prompt, so `value` is null and the flag tells the engine to refuse writes.
-            // What an AccessibilityNodeInfo can tell us: its password flag, its hint, its view id
-            // and its input type. (`autofillHints` is a View API and is not on the node, so the
-            // rule accepts it for backends that have it but this one cannot supply it.)
-            val credential = isEditor && CredentialFields.isCredentialField(
-                isPassword = node.isPassword,
-                hint = hint,
-                resourceId = viewId,
-                inputType = runCatching { node.inputType }.getOrNull(),
-            )
+            // The one answer, shared with the parent-label aggregation: a password flag, a hint,
+            // a view id or an input type. (`autofillHints` is a View API and is not on the node,
+            // so the rule accepts it for backends that have it but this one cannot supply it.)
+            val credential = isEditor && isCredentialNode(node)
             val visible = node.isVisibleToUser
             val actionable = node.isClickable || node.isEditable || role == ElementRole.EDIT_TEXT
             if (visible && (viewId != null || text != null || role == ElementRole.EDIT_TEXT)) {
@@ -463,14 +458,35 @@ class M0cService : AccessibilityService() {
         return out
     }
 
+    /**
+     * One node's credential-field answer, from the signals an `AccessibilityNodeInfo` has.
+     *
+     * Shared by the element projection and the parent-label aggregation so the two can never
+     * disagree about what counts as a secret.
+     */
+    private fun isCredentialNode(node: AccessibilityNodeInfo): Boolean {
+        if (node.isPassword) return true
+        val editable = node.className?.toString()?.let { it.contains("EditText") } == true ||
+            node.isEditable
+        if (!editable) return false
+        return CredentialFields.isCredentialField(
+            isPassword = false,
+            hint = node.hintText?.toString()?.takeIf { it.isNotEmpty() },
+            resourceId = node.viewIdResourceName,
+            inputType = runCatching { node.inputType }.getOrNull(),
+        )
+    }
+
     /** Aggregates descendant text/description onto an unlabeled clickable parent. */
     private fun aggregateChildText(node: AccessibilityNodeInfo, depth: Int): String? {
         if (depth > 8) return null
         val parts = mutableListOf<String>()
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
-            // A credential child's text is a secret: let it stay out of the parent's label too.
-            if (child.isPassword) continue
+            // A credential child's text is a secret — an OTP's digits as much as a password's
+            // dots — so the same classifier that masks the element masks it here too. Matching
+            // only `isPassword` would have let `smsOtpCode` children through.
+            if (isCredentialNode(child)) continue
             child.text?.toString()?.takeIf { it.isNotEmpty() }?.let { parts += it }
             child.contentDescription?.toString()?.takeIf { it.isNotEmpty() }?.let { parts += it }
             if (parts.size < 4) aggregateChildText(child, depth + 1)?.let { parts += it }

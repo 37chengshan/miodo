@@ -20,7 +20,7 @@ object CredentialFields {
      * `onetimecode`; Chinese is matched as a substring because it has no word separators.
      */
     val otpWords: List<String> = listOf(
-        // English
+        // English: long enough to match as a substring without false hits
         "verificationcode",
         "verifycode",
         "verification",
@@ -29,13 +29,9 @@ object CredentialFields {
         "onetimecode",
         "onetimepassword",
         "onetime",
-        "otp",
         "smscode",
         "smsotp",
         "passcode",
-        "2fa",
-        "mfa",
-        "totp",
         // Chinese
         "验证码",
         "校验码",
@@ -43,11 +39,19 @@ object CredentialFields {
         "动态密码",
         "短信码",
         "确认码",
-        "口水码",
         "授权码",
         "一次性密码",
         "安全码",
     )
+
+    /**
+     * Short OTP words that must match a **whole token**, not a substring.
+     *
+     * `otp` inside `footprint` and `hotpot`, or `2fa` inside nothing but still short enough to
+     * surprise — at three or four letters a substring rule starts refusing ordinary words. These
+     * are compared against the tokens produced by [tokens] instead.
+     */
+    val otpTokens: Set<String> = setOf("otp", "totp", "smsotp", "2fa", "mfa")
 
     /**
      * Words that name a password box. `isPassword` on the node is the primary signal; these
@@ -56,11 +60,13 @@ object CredentialFields {
     val passwordWords: List<String> = listOf(
         "password",
         "passwd",
-        "pwd",
         "passphrase",
         "密码",
         "口令",
     )
+
+    /** Short password words, matched as whole tokens for the same reason as [otpTokens]. */
+    val passwordTokens: Set<String> = setOf("pwd")
 
     /**
      * `AutofillHints` values Android defines for one-time codes. These are the strongest
@@ -99,7 +105,10 @@ object CredentialFields {
         if (isPassword) return true
         if (inputType != null && (inputType and VARIATION_MASK) in passwordVariations) return true
         if (autofillHints?.any { it.equals("password", ignoreCase = true) } == true) return true
-        return containsAny(hint, passwordWords) || containsAny(resourceId, passwordWords)
+        return containsAny(hint, passwordWords) ||
+            containsAny(resourceId, passwordWords) ||
+            containsToken(hint, passwordTokens) ||
+            containsToken(resourceId, passwordTokens)
     }
 
     /**
@@ -119,7 +128,9 @@ object CredentialFields {
         }
         return containsAny(hint, otpWords) ||
             containsAny(resourceId, otpWords) ||
-            containsAny(label, otpWords)
+            containsToken(hint, otpTokens) ||
+            containsToken(resourceId, otpTokens) ||
+            containsToken(label, otpTokens)
     }
 
     /**
@@ -153,10 +164,34 @@ object CredentialFields {
     private fun squash(text: String): String =
         text.filter { it.isLetterOrDigit() }.lowercase()
 
+    /**
+     * The pieces of [text] a short word may match: split on anything that is not a letter or
+     * digit, then again at camelCase boundaries.
+     *
+     * `smsOtpCode` yields `sms`, `otp`, `code`, `smsotpcode`; `sms-otp` yields `sms`, `otp`;
+     * `otp_input` yields `otp`, `input`; `footprint` yields only `footprint`.
+     */
+    fun tokens(text: String?): Set<String> {
+        if (text.isNullOrBlank()) return emptySet()
+        val out = LinkedHashSet<String>()
+        // camelCase before lowercasing: the capital is the only boundary marker there.
+        for (part in text.split(Regex("[^A-Za-z0-9\\u4e00-\\u9fff]+"))) {
+            if (part.isEmpty()) continue
+            out += part.lowercase()
+            out += part.split(Regex("(?<=[a-z0-9])(?=[A-Z])")).map { it.lowercase() }
+        }
+        return out
+    }
+
+    /** A long or Chinese word: a substring anywhere is enough. */
     private fun containsAny(text: String?, words: List<String>): Boolean {
         if (text.isNullOrBlank()) return false
         val squashed = squash(text)
         if (squashed.isEmpty()) return false
         return words.any { squashed.contains(it) }
     }
+
+    /** A short word: it must be one of the tokens, not a piece of a longer one. */
+    private fun containsToken(text: String?, words: Set<String>): Boolean =
+        tokens(text).any { it in words }
 }

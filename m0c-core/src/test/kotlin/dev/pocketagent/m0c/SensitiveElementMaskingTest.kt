@@ -68,6 +68,26 @@ class SensitiveElementMaskingTest {
     }
 
     @Test
+    fun anOtpChildNeverReachesTheParentLabel() {
+        // `aggregateChildText` builds a clickable parent's label from its children. It used to
+        // skip only `isPassword` children, so an OTP field's digits were collected into the
+        // parent's label — the same leak, one level up. The classifier must decide, not the flag.
+        // The shape `M0cService.isCredentialNode` sees: flag, hint, resource id.
+        fun masked(isPassword: Boolean, hint: String?, ref: String?) =
+            CredentialFields.isCredentialField(isPassword = isPassword, hint = hint, resourceId = ref)
+
+        assertTrue(masked(true, null, null), "a password child is masked")
+        assertTrue(
+            masked(false, "验证码", "com.example:id/otp"),
+            "an OTP child is masked too, even though isPassword is false",
+        )
+        assertFalse(
+            masked(false, "输入消息", "com.example:id/message"),
+            "an ordinary child still contributes its text",
+        )
+    }
+
+    @Test
     fun anOrdinaryFieldKeepsItsText() {
         // Without this the masking could "pass" by nulling everything.
         val element = elementFor(
