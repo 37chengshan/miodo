@@ -66,13 +66,30 @@ enum class ChatAction { Done, RunningNeedsStop }
  */
 class Chats(private val storage: ChatStorage = MemoryChatStorage()) {
     val list = mutableStateListOf<SavedChat>()
-    var current by mutableLongStateOf(System.currentTimeMillis()); private set
+
+    /**
+     * Ids are local to this list, and the wall clock is not enough: two conversations started in the
+     * same millisecond would share an id, and `open`/`delete` would then act on the wrong one (a
+     * measured flake: "nothing was deleted" after a confirmed delete). Strictly increasing instead.
+     */
+    private var lastId = 0L
+
+    private fun nextId(): Long {
+        lastId = maxOf(System.currentTimeMillis(), lastId + 1)
+        return lastId
+    }
+
+    var current by mutableLongStateOf(nextId()); private set
 
     init {
         // A restart shows yesterday's list, and nothing is open yet (the session starts empty): the
         // owner taps a conversation to reopen it. Marking the newest as open would make that tap a
         // no-op and hide why the screen is empty.
-        runCatching { storage.load() }.getOrDefault(emptyList()).forEach { list.add(SavedChat(it.id, it.title, it.at, it.rows)) }
+        runCatching { storage.load() }.getOrDefault(emptyList()).forEach {
+            list.add(SavedChat(it.id, it.title, it.at, it.rows))
+            // A reopened id must never be handed out again to a new conversation.
+            if (it.id > lastId) lastId = it.id
+        }
     }
 
     /** Serializes and writes off the UI thread, so a large history cannot freeze a drawer tap. */
@@ -114,7 +131,7 @@ class Chats(private val storage: ChatStorage = MemoryChatStorage()) {
         if (!confirmed && session.busy) return ChatAction.RunningNeedsStop
         keep(session)
         session.reset()
-        current = System.currentTimeMillis()
+        current = nextId()
         persist()
         return ChatAction.Done
     }
@@ -137,7 +154,7 @@ class Chats(private val storage: ChatStorage = MemoryChatStorage()) {
         list.removeAll { it.id == chat.id }
         if (isCurrent) {
             session.reset()
-            current = System.currentTimeMillis()
+            current = nextId()
         }
         persist()
         return ChatAction.Done

@@ -393,6 +393,9 @@ class EngineSession(
 
     override fun reset() {
         sendToken++
+        // The rows go away, but the old buffer must stop accumulating: a callback already in flight
+        // would otherwise keep appending to a thought nobody will ever read.
+        liveThought?.buffer?.close()
         liveThought = null
         plannerJob?.cancel()
         receiptJob?.cancel()

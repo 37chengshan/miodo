@@ -137,13 +137,30 @@ class ChatsTest {
         session.send("keep me")
         chats.startNew(session)
         val saved = chats.list.single()
-        assertEquals(saved.id, chats.current)
+        // startNew() keeps the conversation and opens a fresh, empty one: the two are distinct, so
+        // the test has to reopen the saved one to make it "current" (it used to match by accident,
+        // when both were created inside the same millisecond).
+        assertEquals(ChatAction.Done, chats.open(Session(), saved))
+        assertEquals("the reopened chat is the current one", saved.id, chats.current)
 
         assertEquals(ChatAction.RunningNeedsStop, chats.delete(running, saved))
         assertEquals("nothing was deleted", 1, chats.list.size)
 
         assertEquals(ChatAction.Done, chats.delete(running, saved, confirmed = true))
         assertTrue(chats.list.isEmpty())
+    }
+
+    @Test
+    fun twoChatsStartedInTheSameMillisecondGetDifferentIds() {
+        // The wall clock can hand out the same millisecond twice (measured: this flaked as "nothing
+        // was deleted" — the confirmed delete hit the previous, same-id conversation).
+        val chats = Chats(MemoryChatStorage())
+        val session = Session()
+        chats.startNew(session)
+        val first = chats.current
+        chats.startNew(session)
+        assertTrue("a new conversation gets its own id", chats.current != first)
+        assertEquals("ids are ordered", first + 1, chats.current)
     }
 
     @Test

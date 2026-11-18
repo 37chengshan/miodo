@@ -235,6 +235,53 @@ class EngineThoughtTest {
         }
     }
 
+    /**
+     * Two pieces inside the throttle window, then a long quiet stretch (a model that has finished
+     * thinking and is writing the answer): nothing else will ever arrive to publish the second one.
+     */
+    private class QuietAfterTwoPieces : Planner {
+        private val hold = java.util.concurrent.CountDownLatch(1)
+        val planning = java.util.concurrent.CountDownLatch(1)
+        val plan = AgentPlan("t", "M0 Inbox", "dev.pocketagent.m0target", "测试收件人", "b", listOf("s"))
+
+        fun release() = hold.countDown()
+
+        override fun plan(userText: String, context: PlanContext): AgentPlan {
+            context.reasoning("先想")
+            context.reasoning("一下")
+            planning.countDown()
+            hold.await()
+            return plan
+        }
+    }
+
+    @Test
+    fun aThrottledPieceAppearsWithoutMoreReasoning() {
+        // Without a scheduled flush the row would keep "先想" for the whole quiet stretch (for a real
+        // provider: the entire answer phase), although the second piece already arrived.
+        val planner = QuietAfterTwoPieces()
+        val session = session(planner).also { probe = it }
+        try {
+            session.send("x")
+            assertTrue("both pieces were produced", planner.planning.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            // The flush is a coroutine delay on the main looper: advancing its clock is what fires it.
+            val deadline = System.currentTimeMillis() + 3_000
+            while (System.currentTimeMillis() < deadline &&
+                session.state.value.rows.filterIsInstance<Row.Thought>().none { it.text == "先想一下" }
+            ) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                    .idleFor(java.time.Duration.ofMillis(50))
+                Thread.sleep(10)
+            }
+            val thought = session.state.value.rows.filterIsInstance<Row.Thought>().single()
+            assertEquals("the throttled piece published itself", "先想一下", thought.text)
+            assertNull("and the row is still live, so it was the flush and not the end", thought.endedAt)
+        } finally {
+            planner.release()
+            session.close()
+        }
+    }
+
     @Test
     fun aCancelledPlannerIsNotAFailure() {
         // LlmError.Cancelled is what OkHttp's await() reports for a cancelled call (not a coroutine
