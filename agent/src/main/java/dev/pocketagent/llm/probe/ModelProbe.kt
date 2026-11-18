@@ -159,7 +159,7 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
         val streaming = ProviderClients.supportsStreaming(
             dev.pocketagent.model.ModelSettings(spec.id, normalizedBase, normalizedModel),
         )
-        val protocol = ProviderClients.requestSpec(spec, key, stream = streaming)
+        val protocol = ProviderClients.requestSpec(spec, key, stream = streaming, baseUrl = normalizedBase)
         val probe = ChatRequest(
             model = normalizedModel,
             messages = listOf(
@@ -191,6 +191,7 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
                     key,
                     tokenLimitParam = ProviderClients.MAX_COMPLETION_TOKENS,
                     stream = streaming,
+                    baseUrl = normalizedBase,
                 )
                 reply = roundTrip(request(url, retry, probe))
             }
@@ -284,32 +285,65 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
         ApiFlavor.OpenAi -> null
     }
 
-    /** The 2xx envelope each flavor must produce for the probe to call the setup working. */
+    /**
+     * The 2xx body each flavor must produce for the probe to call the setup working.
+     *
+     * The probe asks for the shape a plan asks for, so a streaming provider answers with SSE, not
+     * with one JSON document. Both are accepted, and both must prove the same thing: a usable
+     * envelope and no `error` object (a 200 carrying only keep-alives proves nothing).
+     */
     private fun validReply(spec: ProviderSpec, body: String): Boolean {
+        val trimmed = body.trimStart()
+        // A server that ignores `stream` still answers with the JSON document.
+        if (!trimmed.startsWith("{")) return validStreamReply(spec, body)
         val root = try {
-            JSONObject(body)
+            JSONObject(trimmed)
         } catch (e: Exception) {
             return false
         }
         if (root.has("error") && !root.isNull("error")) return false
-        return when (spec.flavor) {
-            ApiFlavor.OpenAi -> {
-                // A token-limited reply is fine (content may be ""), but the envelope must be usable.
-                val choice = root.optJSONArray("choices")?.optJSONObject(0) ?: return false
-                val message = choice.optJSONObject("message") ?: return false
-                message.opt("content") == null || message.opt("content") is String
-            }
+        return envelope(spec, root)
+    }
 
-            ApiFlavor.Anthropic -> {
-                val blocks = root.optJSONArray("content") ?: return false
-                blocks.length() > 0 && (0 until blocks.length()).all { blocks.optJSONObject(it) != null }
+    /** SSE: every event parses, none is an error object, and one carries the flavor's envelope. */
+    private fun validStreamReply(spec: ProviderSpec, body: String): Boolean {
+        var sawEnvelope = false
+        var sawEvent = false
+        for (raw in body.lineSequence()) {
+            val line = raw.trim()
+            if (!line.startsWith("data:")) continue
+            val payload = line.removePrefix("data:").trim()
+            if (payload.isEmpty() || payload == "[DONE]") continue
+            sawEvent = true
+            val root = try {
+                JSONObject(payload)
+            } catch (e: Exception) {
+                return false
             }
+            if (root.has("error") && !root.isNull("error")) return false
+            if (envelope(spec, root)) sawEnvelope = true
+        }
+        return sawEvent && sawEnvelope
+    }
 
-            ApiFlavor.Gemini -> {
-                val candidate = root.optJSONArray("candidates")?.optJSONObject(0) ?: return false
-                val content = candidate.optJSONObject("content") ?: return false
-                content.optJSONArray("parts") != null
-            }
+    /** One chunk: the same envelope, where a stream carries it in `delta` instead of `message`. */
+    private fun envelope(spec: ProviderSpec, root: JSONObject): Boolean = when (spec.flavor) {
+        ApiFlavor.OpenAi -> {
+            // A token-limited reply is fine (content may be ""), but the envelope must be usable.
+            val choice = root.optJSONArray("choices")?.optJSONObject(0) ?: return false
+            val message = choice.optJSONObject("message") ?: choice.optJSONObject("delta") ?: return false
+            message.opt("content") == null || message.opt("content") is String
+        }
+
+        ApiFlavor.Anthropic -> {
+            val blocks = root.optJSONArray("content") ?: return false
+            blocks.length() > 0 && (0 until blocks.length()).all { blocks.optJSONObject(it) != null }
+        }
+
+        ApiFlavor.Gemini -> {
+            val candidate = root.optJSONArray("candidates")?.optJSONObject(0) ?: return false
+            val content = candidate.optJSONObject("content") ?: return false
+            content.optJSONArray("parts") != null
         }
     }
 

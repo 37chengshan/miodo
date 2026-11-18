@@ -11,6 +11,7 @@ import dev.pocketagent.model.ApiFlavor
 import dev.pocketagent.model.ModelSettings
 import dev.pocketagent.model.ProviderSpec
 import dev.pocketagent.model.Providers
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 
 /**
@@ -32,6 +33,28 @@ object ProviderClients {
      */
     fun supportsStreaming(settings: ModelSettings): Boolean = settings.spec.flavor == ApiFlavor.OpenAi
 
+    /**
+     * Whether the request may carry `reasoning_effort`.
+     *
+     * It is a DeepSeek parameter, and the provider id and the base URL are edited independently: with
+     * DeepSeek selected and a generic OpenAI-compatible server pasted in, the server receives an
+     * unknown field and can reject the very first request. So the id is necessary but not sufficient —
+     * the normalized host must be DeepSeek's own. A proxy in front of DeepSeek is reached through the
+     * custom provider id, where no such field is sent.
+     */
+    fun wantsReasoningEffort(spec: ProviderSpec, baseUrl: String): Boolean {
+        if (spec.id != Providers.DEEPSEEK) return false
+        val host = runCatching {
+            Providers.normalize(spec, baseUrl).toHttpUrl().host
+        }.getOrNull() ?: return false
+        return host == DEEPSEEK_HOST
+    }
+
+    /** DeepSeek's API host, taken from its own spec so the two cannot drift apart. */
+    private val DEEPSEEK_HOST: String by lazy {
+        runCatching { Providers.spec(Providers.DEEPSEEK).defaultBaseUrl.toHttpUrl().host }.getOrDefault("")
+    }
+
     /** The client the planner uses; [settings] has already been normalized or is normalized here. */
     fun create(settings: ModelSettings, apiKey: String, maxTokens: Int = PLANNER_MAX_TOKENS): ChatClient {
         val spec = settings.spec
@@ -39,11 +62,11 @@ object ProviderClients {
         val model = Providers.normalizeModel(spec, settings.model)
         return when (spec.flavor) {
             // DeepSeek takes reasoning_effort; the other OpenAI-compatible providers must not receive
-            // an unknown field, so it is set from the provider id, not from the flavor alone.
+            // an unknown field, so it is set from the provider id and the endpoint, not the flavor.
             ApiFlavor.OpenAi -> OkHttpChatClient(
                 base,
                 apiKey,
-                reasoningEffort = if (spec.id == Providers.DEEPSEEK) REASONING_EFFORT_HIGH else null,
+                reasoningEffort = if (wantsReasoningEffort(spec, base)) REASONING_EFFORT_HIGH else null,
                 idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS,
             )
             ApiFlavor.Anthropic -> AnthropicChatClient(base, apiKey, maxTokens)
@@ -56,6 +79,10 @@ object ProviderClients {
      * [tokenLimitParam] names the OpenAI field that caps the completion: `max_tokens` for the
      * classic shape, `max_completion_tokens` for reasoning models that reject the former. The other
      * flavors have one fixed field and ignore it.
+     *
+     * [baseUrl] is the value a plan would use: `reasoning_effort` is added exactly when
+     * [wantsReasoningEffort] says a plan would add it, so the probe cannot pass with a shape the
+     * first plan does not send.
      */
     fun requestSpec(
         spec: ProviderSpec,
@@ -64,8 +91,14 @@ object ProviderClients {
         tokenLimitParam: String = MAX_TOKENS,
         /** Same shape as planning: the probe must not pass where the first plan fails. */
         stream: Boolean = false,
+        baseUrl: String = spec.defaultBaseUrl,
     ): WireRequestSpec = when (spec.flavor) {
-        ApiFlavor.OpenAi -> OpenAiRequest(apiKey, maxTokens, tokenLimitParam, stream && spec.id == Providers.DEEPSEEK)
+        ApiFlavor.OpenAi -> OpenAiRequest(
+            apiKey,
+            maxTokens,
+            tokenLimitParam,
+            stream && wantsReasoningEffort(spec, baseUrl),
+        )
         ApiFlavor.Anthropic -> AnthropicProtocol(apiKey, maxTokens)
         ApiFlavor.Gemini -> GeminiProtocol(apiKey, maxTokens)
     }
