@@ -24,8 +24,9 @@ import org.junit.Test
  */
 class CallMappingTest {
 
-    private fun approve(to: String = "妈妈", body: String = "我今晚七点到家") =
-        Waiting.Approve(app = "M0 Inbox", to = to, body = body)
+    /** A request id is process-unique, so a fixture that must be *the same* card passes its own. */
+    private fun approve(to: String = "妈妈", body: String = "我今晚七点到家", requestId: Long = 1) =
+        Waiting.Approve(app = "M0 Inbox", to = to, body = body, requestId = requestId)
 
     private fun assistant(id: Long, text: String) = Row.Assistant(id, text)
 
@@ -136,12 +137,13 @@ class CallMappingTest {
 
     @Test
     fun aWaitingApprovalOutranksEverythingTheCatIsDoing() {
+        val card = approve()
         val ui = CallMapping.ui(
             conv = ConvState.Speaking("正在说一句很长的话"),
-            agent = AgentUiState(rows = listOf(task()), waiting = approve()),
+            agent = AgentUiState(rows = listOf(task()), waiting = card),
         )
         assertTrue("an unanswered send owns the screen: $ui", ui is CallUi.Confirm)
-        assertEquals(approve(), (ui as CallUi.Confirm).approve)
+        assertEquals("the card shown is the card waiting", card.requestId, (ui as CallUi.Confirm).approve.requestId)
         assertFalse("the window is closed until the prompt finished", ui.windowOpen)
     }
 
@@ -231,8 +233,8 @@ class CallMappingTest {
  */
 class ConfirmGateTest {
 
-    private val approve = Waiting.Approve(app = "M0 Inbox", to = "妈妈", body = "到家了")
-    private val next = Waiting.Approve(app = "M0 Inbox", to = "爸爸", body = "另一条")
+    private val approve = Waiting.Approve(app = "M0 Inbox", to = "妈妈", body = "到家了", requestId = 1001)
+    private val next = Waiting.Approve(app = "M0 Inbox", to = "爸爸", body = "另一条", requestId = 1002)
 
     @Test
     fun theFirstAnswerForAnApprovalWins() {
