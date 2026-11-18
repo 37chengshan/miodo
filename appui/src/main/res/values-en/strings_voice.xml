@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_voice">Voice input</string>
+    <string name="voice_mode">Recognition</string>
+    <string name="voice_auto">Automatic</string>
+    <string name="voice_auto_sub">Cloud when online, this phone when not</string>
+    <string name="voice_cloud">Cloud</string>
+    <string name="voice_cloud_sub">More accurate; audio goes to the provider</string>
+    <string name="voice_local">This phone only</string>
+    <string name="voice_local_sub">Audio never leaves this phone</string>
+    <string name="voice_local_needed">“This phone only” needs the on-device model below first.</string>
+    <string name="voice_cloud_needs_key">No key yet, so cloud recognition can’t run.</string>
+    <string name="voice_service">Cloud service</string>
+    <string name="voice_request_to">Audio goes to %1$s</string>
+    <string name="voice_key_shared">Leave empty to use your chat model’s DeepSeek key. Stays on this phone.</string>
+    <string name="voice_key_shared_hint">Empty uses the chat key</string>
+    <string name="voice_local_model">On-device model</string>
+    <string name="voice_local_footer">Download once, then it understands you offline too.</string>
+    <string name="voice_model_name">SenseVoice (zh, en, ja, ko, yue)</string>
+    <string name="voice_size">About %1$d MB</string>
+    <string name="voice_download">Download</string>
+    <string name="voice_downloading">Downloading %1$d%%</string>
+    <string name="voice_verifying">Checking…</string>
+    <string name="voice_extracting">Unpacking…</string>
+    <string name="voice_installed">Downloaded</string>
+    <string name="voice_delete">Delete on-device model</string>
+    <string name="voice_delete_confirm">Tap again to delete the model</string>
+    <string name="voice_failed">The download didn’t finish. Check the network and storage, then try again.</string>
+    <string name="voice_note_deepseek">No model to pick; can share the chat key</string>
+    <string name="voice_note_openai">OpenAI’s own transcription</string>
+    <string name="voice_note_groq">OpenAI-compatible, fast</string>
+    <string name="voice_note_siliconflow">OpenAI-compatible, fast in China</string>
+    <string name="voice_note_custom">Any OpenAI-compatible address</string>
+</resources>
