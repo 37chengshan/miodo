@@ -258,8 +258,13 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     val said = draft.trim(); draft = ""
                     session.answer(said, easterEgg(said, zh)!!); pokeFace = MascotState.Wave; pokes++
                 } else if (draft.isNotBlank() || attachments.isNotEmpty()) { store.record(draft); shortcutsVersion++; val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }
+                    // The user's line is not the last row a send leaves behind (the live thought row follows it in
+                    // the same state update), so the thumbnails are attached to the line this send added: a photo-only
+                    // send otherwise showed no message at all.
+                    val before = session.state.value.rows.size
                     session.send(draft.trim())
-                    session.state.value.rows.lastOrNull()?.let { r -> if (r is Row.User && thumbs.isNotEmpty()) pics[r.id] = thumbs }; draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
+                    sentUserRow(session.state.value.rows, before)?.let { row -> if (thumbs.isNotEmpty()) pics[row.id] = thumbs }
+                    draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
             if (onGalleryNext != null) {
                 BasicText(stringResource(R.string.gallery_next), Modifier.align(Alignment.CenterHorizontally).clickable { onGalleryNext() }.padding(8.dp),
                     style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
@@ -325,6 +330,16 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
  */
 internal fun shownRows(rows: List<Row>): List<Row> =
     rows.filterNot { it is Row.Thought && it.endedAt != null && it.text.isBlank() }
+
+/**
+ * The user line a send just added: everything after [before], last user row.
+ *
+ * Not `rows.lastOrNull()`: a send appends the live thought row in the same state update, so the tail is a
+ * `Row.Thought` by the time the caller looks ÔÇö and then a photo-only send would show no message at all
+ * (its text is blank, so the thumbnails were the whole message).
+ */
+internal fun sentUserRow(rows: List<Row>, before: Int): Row.User? =
+    rows.drop(before.coerceAtLeast(0)).filterIsInstance<Row.User>().lastOrNull()
 
 @Composable
 private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose.ui.graphics.ImageBitmap>>, topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp) {

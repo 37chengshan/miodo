@@ -4,8 +4,10 @@ import dev.pocketagent.agent.Mood
 import dev.pocketagent.agent.Row
 import dev.pocketagent.appui.proto.FakeSession
 import dev.pocketagent.appui.proto.Script
+import dev.pocketagent.appui.ui.sentUserRow
 import dev.pocketagent.appui.ui.shownRows
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,5 +46,22 @@ class ChatListRulesTest {
             Row.Assistant(3, "好的"),
         )
         assertEquals(3, shownRows(rows).size)
+    }
+
+    @Test
+    fun theSentLineIsFoundByItsOwnRowNotByTheTail() {
+        // The state a real send leaves behind: user line, then the live thought row it just added.
+        val rows = listOf(Row.User(1, "hi"), Row.User(2, ""), Row.Thought(3, "", startedAt = 10, endedAt = null))
+        val sent = sentUserRow(rows, before = 1)
+        assertNotNull("the photo-only send must still have a line to hang its picture on", sent)
+        assertEquals(2L, sent!!.id)
+    }
+
+    @Test
+    fun aSendThatAddedNoUserLineHasNone() {
+        // session.answer() adds a user row plus an assistant row; a plain say() adds none. Either way the
+        // helper must not pick an older line (which would move someone else's photos).
+        val rows = listOf(Row.User(1, "old"), Row.Assistant(2, "answer"))
+        assertNull(sentUserRow(rows, before = 2))
     }
 }
