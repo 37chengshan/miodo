@@ -1,0 +1,82 @@
+package dev.pocketagent.appui.gate
+
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import dev.pocketagent.agent.history.ChatStorage
+import dev.pocketagent.agent.history.StoredChat
+import dev.pocketagent.agent.Row
+import dev.pocketagent.appui.AppStorage
+import dev.pocketagent.appui.R
+import dev.pocketagent.appui.SessionHolder
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * CHATS-FIX1 item 1 (OCR high), on the real drawer: the "delete" item deletes when it is meant to.
+ *
+ * The race itself (a tap landing on a menu that is fading out) cannot be replayed through Robolectric's
+ * window: its popup never receives the outside-press dismissal, so the second tap either finds no popup or a
+ * live one. That rule is asserted deterministically in [MenuInputGateTest], where the exit is a controlled
+ * 140 ms; this test keeps the drawer's own wiring honest — the guard on the item must not turn it into a
+ * dead button.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
+class DeleteRaceGateTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val gate = Gate(compose)
+
+    /** In memory, so the delete the bug performs is visible without touching the device's files. */
+    private class Memory : ChatStorage {
+        val saved = ArrayList<StoredChat>()
+        override fun load(): List<StoredChat> = saved.toList()
+        override fun save(chats: List<StoredChat>) {
+            saved.clear()
+            saved.addAll(chats)
+        }
+    }
+
+    private val storage = Memory()
+
+    @After fun tearDown() {
+        gate.close()
+        AppStorage.chats = null
+        SessionHolder.resetForTest()
+    }
+
+    private fun openDrawerWithOneChat(title: String) {
+        AppStorage.chats = storage
+        storage.save(listOf(StoredChat(1L, title, System.currentTimeMillis(), listOf(Row.User(1, title, at = System.currentTimeMillis())))))
+        gate.launch("skipWelcome" to true, "page" to "drawer")
+        gate.settle(600)
+    }
+
+    private fun deleteLabel() = gate.context.getString(R.string.drawer_delete)
+
+    /** Control: the same item, tapped while its menu is open, does delete — the guard is not a dead button. */
+    @Test
+    fun theItemItselfStillDeletes() {
+        val title = "要删掉的对话"
+        openDrawerWithOneChat(title)
+
+        compose.onAllNodes(hasClickAction() and hasText(title)).onFirst().performTouchInput { longClick(center) }
+        gate.settle(300)
+        compose.onAllNodes(hasText(deleteLabel())).onFirst().performClick()
+        gate.settle(900)
+
+        assertEquals("an intentional tap still deletes", 0, storage.load().size)
+    }
+}

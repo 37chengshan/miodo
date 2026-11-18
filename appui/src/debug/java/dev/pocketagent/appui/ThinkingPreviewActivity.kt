@@ -10,12 +10,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.pocketagent.appui.ui.LocalTint
+import dev.pocketagent.appui.ui.PreviewScript
 import dev.pocketagent.appui.ui.ThoughtRow
 import dev.pocketagent.appui.ui.Tint
-import kotlinx.coroutines.delay
 
 /** Debug only: the thinking row's states, with the live one streaming a scripted reasoning (zh or en by locale). */
 class ThinkingPreviewActivity : ComponentActivity() {
@@ -29,7 +30,14 @@ class ThinkingPreviewActivity : ComponentActivity() {
             CompositionLocalProvider(LocalTint provides t) {
                 val start = remember { System.currentTimeMillis() }
                 var streamed by remember { mutableStateOf("") }
-                LaunchedEffect(Unit) { while (true) { for (piece in script.chunked(3)) { streamed += piece; delay(40) }; delay(1500); streamed = "" } }
+                // While the preview is behind another app the composition is still live, and a delay() loop keeps
+                // appending and resetting the script off screen for as long as the process runs. The script is
+                // advanced by frames instead: frames are not delivered to a stopped activity, so the preview costs
+                // nothing until it is visible again.
+                LaunchedEffect(Unit) {
+                    val ticker = PreviewScript(script) { streamed = it }
+                    while (true) ticker.frame(withFrameMillis { it })
+                }
                 Column(Modifier.fillMaxSize().background(t.page).systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     ThoughtRow(streamed, start, null)
                     ThoughtRow("", start, null)
