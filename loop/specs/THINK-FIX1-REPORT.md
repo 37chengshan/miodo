@@ -176,7 +176,7 @@ token 留着是因为它挡的是**另一种**情况：`reset()` 会把 `seq` �
 
 | 命令（cwd `/tmp/pa-b`） | 结果 |
 |---|---|
-| `ANDROID_HOME=… ./gradlew :m0c-core:test :agent:testDebugUnitTest :voice:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks` | **BUILD SUCCESSFUL**：99 / **287** / 76 / **85**，0 失败（appui 从 73 增到 85：+10 `ChatListRulesTest`、+2 `ChatScrollGateTest`） |
+| `ANDROID_HOME=… ./gradlew :m0c-core:test :agent:testDebugUnitTest :voice:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks` | **BUILD SUCCESSFUL**：99 / **287** / 76 / **85**，0 失败（appui 从 73 增到 85：+10 `ChatListRulesTest`、+2 `ChatScrollGateTest`）。串行复跑 3 次全绿；**注意同一工作区不能并行跑 gradle**（见 FIX2.6） |
 | `./gradlew -p m0/llm/jvm/okhttp test --offline` | 未受影响，**BUILD SUCCESSFUL**（本单没碰 `m0/`） |
 | 变异 | 11 个，**10 变红**；1 个（"增长完全不跟随"）没红，原因见 FIX2.4 |
 
@@ -244,3 +244,4 @@ token 留着是因为它挡的是**另一种**情况：`reset()` 会把 `seq` �
 | `5c673f9` | FIX2.3 `FakeSession` 生命周期 + 5 条测试 |
 | `fa30f20` | FIX2.1 底部跟随（发送按 id、增长按 `liveLen`）+ `ChatScrollGateTest` 2 条 |
 | `90daff4` / `19618ed` | 注释里的乱码修复、去重复说明 |
+| `4663ae1` / `b6c5700` | 报告 §FIX2；以及把"偶发失败"更正为并行 gradle 冲突 |
