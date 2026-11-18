@@ -390,6 +390,45 @@ class M0cService : AccessibilityService() {
             result
         }
 
+    /**
+     * Every window that can cover a point — the input to [dev.pocketagent.engine.HitTest].
+     *
+     * Deliberately **all** windows, not just application ones: the whole point is to find what is
+     * actually drawn at the pixel, and that is often a system dialog, the notification shade, the
+     * IME, or one of our own overlays.
+     *
+     * A window with an unreadable root is **kept**, not skipped. Secure windows, the keyguard and
+     * some system overlays hide their root, and those are precisely the ones a tap must not slip
+     * through; the package becomes [dev.pocketagent.engine.OcclusionWindow.UNKNOWN_PKG]. Only a
+     * window with no geometry at all is unusable, and then the whole capture returns empty, which
+     * [dev.pocketagent.engine.HitTest.test] treats as a refusal.
+     *
+     * No `recycle()`: `minSdk` is 34, and `AccessibilityNodeInfo.recycle()` has been a no-op since
+     * API 33.
+     */
+    fun captureOcclusionWindows(): List<dev.pocketagent.engine.OcclusionWindow> =
+        onMain {
+            val all = runCatching { windows }.getOrNull().orEmpty()
+            val mapped = all.map { window ->
+                val rect = android.graphics.Rect()
+                val hasBounds = runCatching { window.getBoundsInScreen(rect) }.isSuccess &&
+                    !rect.isEmpty
+                val pkg = runCatching { window.root?.packageName?.toString() }.getOrNull()
+                dev.pocketagent.engine.OcclusionWindow.fromPlatform(
+                    windowId = window.id,
+                    platformType = window.type,
+                    layer = window.layer,
+                    bounds = if (hasBounds) {
+                        Bounds(rect.left, rect.top, rect.right, rect.bottom)
+                    } else {
+                        null
+                    },
+                    rootPkg = pkg,
+                )
+            }
+            dev.pocketagent.engine.OcclusionWindow.capture(mapped)
+        }
+
     private fun collectElements(
         root: AccessibilityNodeInfo,
         windowId: Int,

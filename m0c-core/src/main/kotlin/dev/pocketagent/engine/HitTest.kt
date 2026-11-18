@@ -1,0 +1,151 @@
+package dev.pocketagent.engine
+
+import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.WindowType
+
+/**
+ * What the dispatcher must know about one window before a coordinate tap: which window draws
+ * on top at this point, and may we inject there.
+ *
+ * Data only, so the platform layer can fill it from `AccessibilityWindowInfo` and a JVM test can
+ * fill it from a literal. [layer] follows the platform: a **higher** layer is drawn above a lower
+ * one.
+ */
+data class OcclusionWindow(
+    val windowId: Int,
+    val pkg: String,
+    val layer: Int,
+    val type: WindowType,
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+) {
+    fun contains(x: Int, y: Int): Boolean = x >= left && x < right && y >= top && y < bottom
+
+    companion object {
+        /**
+         * The package recorded for a window whose owner cannot be determined.
+         *
+         * A window with no readable root is *exactly* the kind that occludes and must not be
+         * skipped: a secure window, a keyguard surface, some system overlays. So an unknown owner
+         * is a placeholder, not a reason to drop the window.
+         */
+        const val UNKNOWN_PKG: String = "?"
+
+        /**
+         * Pure mapping from one platform window's fields to an [OcclusionWindow].
+         *
+         * [bounds] is null only when the platform would not report geometry at all; the caller
+         * turns that into a fail-closed refusal, because a window we cannot place might be
+         * anywhere. [rootPkg] null means the owner is unreadable, which is *not* fatal: the window
+         * still occupies its rectangle and therefore still occludes.
+         *
+         * [platformType] is `AccessibilityWindowInfo.getType()`; the constants are Android API
+         * values and are stable, repeated here so this stays a pure JVM function.
+         */
+        fun fromPlatform(
+            windowId: Int,
+            platformType: Int,
+            layer: Int,
+            bounds: Bounds?,
+            rootPkg: String?,
+        ): OcclusionWindow? {
+            if (bounds == null) return null
+            return OcclusionWindow(
+                windowId = windowId,
+                pkg = rootPkg?.takeIf { it.isNotEmpty() } ?: UNKNOWN_PKG,
+                layer = layer,
+                type = typeOf(platformType),
+                left = bounds.left,
+                top = bounds.top,
+                right = bounds.right,
+                bottom = bounds.bottom,
+            )
+        }
+
+        /** `AccessibilityWindowInfo.TYPE_*` to the contract's kinds; anything odd reads as SYSTEM. */
+        fun typeOf(platformType: Int): WindowType = when (platformType) {
+            1 -> WindowType.APPLICATION          // TYPE_APPLICATION
+            2 -> WindowType.INPUT_METHOD         // TYPE_INPUT_METHOD
+            4 -> WindowType.ACCESSIBILITY_OVERLAY // TYPE_ACCESSIBILITY_OVERLAY
+            else -> WindowType.SYSTEM            // 3 TYPE_SYSTEM, 5 SPLIT_SCREEN_DIVIDER, and unknown
+        }
+
+        /**
+         * Every captured window, or an empty list when the screen could not be read.
+         *
+         * Empty is the fail-closed answer: [HitTest.test] refuses a tap with no windows, so a
+         * failed capture can never be mistaken for "nothing is covering the point".
+         */
+        fun capture(platform: List<OcclusionWindow?>): List<OcclusionWindow> =
+            if (platform.any { it == null }) emptyList() else platform.filterNotNull()
+    }
+}
+
+/** The verdict for one coordinate tap. */
+sealed interface HitTestResult {
+    /** Nothing between the finger and the intended window. */
+    data object Clear : HitTestResult
+
+    /**
+     * Something else is on top at that point. [reason] is the journal reason (`occluded_by_window`);
+     * [windowType]/[pkg] are what covered it — never a title or any text from it.
+     */
+    data class Occluded(
+        val reason: String,
+        val windowType: WindowType,
+        val pkg: String,
+        val layer: Int,
+    ) : HitTestResult
+
+    /** The point is not inside any window we were given, or the list was empty. */
+    data class OffScreen(val reason: String) : HitTestResult
+}
+
+/**
+ * Point-in-window hit testing before a coordinate injection.
+ *
+ * The gate already checks the *target element* and its window type, but a tap is delivered at
+ * coordinates: between observing the screen and injecting, our own approval sheet, a system dialog
+ * or another app's window can be on top of the same point, and the tap then lands on whatever is
+ * actually drawn there. So the last question before injecting is "what is on top at this exact
+ * pixel", and the only acceptable answer is "the window the target lives in".
+ *
+ * Pure by design: the device side collects [OcclusionWindow]s, this decides. That keeps the rule
+ * testable without a device and readable in one screen.
+ */
+object HitTest {
+
+    /** The reason string a refusal records. Matches the journal's snake_case reasons. */
+    const val OCCLUDED: String = "occluded_by_window"
+
+    /** The reason when the point is outside every window, or no windows were captured. */
+    const val OFF_SCREEN: String = "point_off_screen"
+
+    /**
+     * Decide whether a tap at ([x], [y]) aimed at [targetWindowId] may be injected.
+     *
+     * [windows] may be in any order; the highest [OcclusionWindow.layer] that contains the point
+     * wins, which is what the platform actually draws there. When that topmost window is not the
+     * target's, the tap is refused — including when the thing on top is one of our own overlays,
+     * because "ours" is not "the one we meant to touch".
+     */
+    fun test(x: Int, y: Int, targetWindowId: Int, windows: List<OcclusionWindow>): HitTestResult {
+        if (windows.isEmpty()) return HitTestResult.OffScreen(OFF_SCREEN)
+        val covering = windows.filter { it.contains(x, y) }
+        if (covering.isEmpty()) return HitTestResult.OffScreen(OFF_SCREEN)
+        // The platform draws these in layer order; ties cannot happen for real windows, but if two
+        // report the same layer the later one in the list is treated as higher (stable decision,
+        // not a coin flip).
+        val top = covering.maxWithOrNull(compareBy<OcclusionWindow> { it.layer }.thenBy { windows.indexOf(it) })
+            ?: return HitTestResult.OffScreen(OFF_SCREEN)
+        if (top.windowId == targetWindowId) return HitTestResult.Clear
+        return HitTestResult.Occluded(
+            reason = OCCLUDED,
+            windowType = top.type,
+            pkg = top.pkg,
+            layer = top.layer,
+        )
+    }
+}

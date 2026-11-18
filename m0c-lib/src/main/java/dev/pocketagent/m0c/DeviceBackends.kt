@@ -562,6 +562,10 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
 
     private fun enqueueGesture(prep: GesturePreparation): InputCommit {
         val apiEntry = android.os.SystemClock.elapsedRealtimeNanos()
+        // The last question before the finger moves: what is drawn at this pixel *now*? A tap is
+        // delivered by coordinate, so our own approval sheet, a system dialog or another app's
+        // window can have arrived since the screen was observed, and the tap would land on it.
+        hitTestRefusal(prep)?.let { return ImmediateCommit(it) }
         val gestureId = service.dispatchGestureAt(prep.x, prep.y)
         val sent = gestureId >= 0L
         if (sent) {
@@ -592,6 +596,59 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             }
         }
         return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "gesture_not_enqueued"))
+    }
+
+    /**
+     * Refuses a coordinate tap whose point is covered by anything but the target's window.
+     *
+     * Only taps are hit-tested: a semantic click resolves a node and the platform decides, and a
+     * text set writes into a node, so neither can miss by geometry.
+     */
+    private fun hitTestRefusal(prep: GesturePreparation): ActionResult? {
+        // The IME key is found and pressed through the IME's own window; its stored windowId is the
+        // editor's, so the tap legitimately lands in a window that is not the target's. It is not a
+        // coordinate guess about screen content and is excluded.
+        if (prep.kind == "ime-key") return null
+        val targetWindowId = prep.request.target.windowId
+        val windows = runCatching { service.captureOcclusionWindows() }.getOrNull()
+            ?: return ActionResult(ActionStatus.NOT_DISPATCHED, dev.pocketagent.engine.HitTest.OFF_SCREEN)
+        val verdict = dev.pocketagent.engine.HitTest.test(
+            x = prep.x.toInt(),
+            y = prep.y.toInt(),
+            targetWindowId = targetWindowId,
+            windows = windows,
+        )
+        return when (verdict) {
+            is dev.pocketagent.engine.HitTestResult.Clear -> null
+            is dev.pocketagent.engine.HitTestResult.Occluded -> {
+                service.recorder.record(
+                    "occluded",
+                    mapOf(
+                        "actionId" to prep.request.actionId,
+                        "kind" to prep.kind,
+                        "windowType" to verdict.windowType.name,
+                        "pkg" to verdict.pkg,
+                        "layer" to verdict.layer.toString(),
+                    ),
+                )
+                // Window type and package only: no title, no text, nothing from inside it.
+                Log.w(
+                    M0cService.TAG,
+                    "tap refused: ${verdict.reason} by ${verdict.windowType}/${verdict.pkg} " +
+                        "layer=${verdict.layer} ref=${prep.request.target.ref}",
+                )
+                ActionResult(
+                    status = ActionStatus.NOT_DISPATCHED,
+                    reason = verdict.reason,
+                    // The journal gets the window's kind and package, never its title or text.
+                    evidence = dev.pocketagent.contracts.Evidence(
+                        note = "${verdict.windowType.name}/${verdict.pkg}",
+                    ),
+                )
+            }
+            is dev.pocketagent.engine.HitTestResult.OffScreen ->
+                ActionResult(ActionStatus.NOT_DISPATCHED, verdict.reason)
+        }
     }
 
     private class ImmediateCommit(private val result: ActionResult) : InputCommit {
