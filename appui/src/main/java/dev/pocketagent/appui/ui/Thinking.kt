@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.sp
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** What the reasoning ticker shows: the newest finished sentence, or the tail of the first one still being written. */
 internal object ThinkText {
@@ -85,10 +87,21 @@ fun ThoughtRow(text: String, startedAt: Long, endedAt: Long?, modifier: Modifier
         if (endedAt != null) { secs = ThinkText.seconds(startedAt, endedAt); return@LaunchedEffect }
         while (true) { secs = ThinkText.seconds(startedAt, now()); delay(1000 - (now() - startedAt) % 1000) }
     }
-    // The ticker reads the growing text about once a second, on a sentence when there is one.
+    // The ticker follows the growing text, a sentence when there is one, at most one swap per 0.8 s: the first
+    // words show as soon as they arrive (a real plan can think for under two seconds, measured 11-18), later
+    // ones wait for the slot and only the newest is shown.
     val latestText by rememberUpdatedState(text)
     var line by remember(startedAt) { mutableStateOf(ThinkText.latest(text)) }
-    LaunchedEffect(startedAt, live) { while (live) { line = ThinkText.latest(latestText); delay(1000) } }
+    LaunchedEffect(startedAt, live) {
+        if (!live) return@LaunchedEffect
+        var swappedAt = Long.MIN_VALUE / 2
+        snapshotFlow { ThinkText.latest(latestText) }.distinctUntilChanged().collectLatest { l ->
+            // Nothing shown yet: no slot to wait for.
+            val wait = if (line == null) 0 else 800 - (now() - swappedAt)
+            if (wait > 0) delay(wait)
+            line = l; if (l != null) swappedAt = now()
+        }
+    }
 
     val canOpen = !live && hasText
     val shownLabel = stringResource(R.string.think_open_label)

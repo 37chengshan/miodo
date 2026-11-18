@@ -14,17 +14,28 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /** Scripted stand-in for the engine, for the gallery and screenshots (`--ez fake true`). Same state path as EngineSession. */
-data class Script(val ask: String, val plan: String, val title: String, val steps: List<String>, val app: String, val pkg: String, val to: String, val body: String, val done: String, val denied: String, val handoff: String) {
+data class Script(
+    val ask: String, val plan: String, val title: String, val steps: List<String>, val app: String, val pkg: String,
+    val to: String, val body: String, val done: String, val denied: String, val handoff: String,
+    /** What the scripted model "thinks" before answering; the gallery shows a real thought row. */
+    val reasoning: String = "",
+) {
     companion object {
         val zh = Script("用微信告诉妈妈我今晚晚点回家", "好的，我打开微信，把这条消息发给「妈妈」。", "给妈妈发微信",
-            listOf("打开微信", "找到「妈妈」", "输入消息", "发送"), "微信", "com.tencent.mm", "妈妈", "我今晚晚点回家，不用等我吃饭～", "已经发给妈妈了。", "好，这条消息没有发出去。", "这一步要你自己来：我没法确定消息有没有发出去，去微信看一眼吧。")
+            listOf("打开微信", "找到「妈妈」", "输入消息", "发送"), "微信", "com.tencent.mm", "妈妈", "我今晚晚点回家，不用等我吃饭～", "已经发给妈妈了。", "好，这条消息没有发出去。", "这一步要你自己来：我没法确定消息有没有发出去，去微信看一眼吧。",
+            reasoning = "用户想用微信告诉妈妈今晚晚点回家。我先打开微信，找到和妈妈的聊天，把这句话输入进去再发送。发送前需要用户确认。")
         val en = Script("Tell Mom on WeChat I'll be home late tonight", "Sure. I'll open WeChat and send this to “Mom”.", "Message Mom on WeChat",
-            listOf("Open WeChat", "Find “Mom”", "Type the message", "Send"), "WeChat", "com.tencent.mm", "Mom", "I'll be home late tonight, don't wait for me for dinner~", "Sent to Mom.", "OK, that message was not sent.", "This one's yours: I can't tell whether it went out, so take a look in WeChat.")
+            listOf("Open WeChat", "Find “Mom”", "Type the message", "Send"), "WeChat", "com.tencent.mm", "Mom", "I'll be home late tonight, don't wait for me for dinner~", "Sent to Mom.", "OK, that message was not sent.", "This one's yours: I can't tell whether it went out, so take a look in WeChat.",
+            reasoning = "The user wants to tell Mom on WeChat that they will be home late. I will open WeChat, find the chat with Mom, type the sentence and send it. Sending needs the owner's approval.")
         fun forLanguage(lang: String) = if (lang.startsWith("zh")) zh else en
     }
 }
 
-class FakeSession(private val sc: Script = Script.zh, private val clock: () -> Long = System::currentTimeMillis) : AgentSession {
+class FakeSession(
+    private val sc: Script = Script.zh, private val clock: () -> Long = System::currentTimeMillis,
+    /** Runs a step later (the app passes the main looper); null keeps the reasoning for the end, as in JVM tests. */
+    private val later: ((delayMs: Long, step: () -> Unit) -> Unit)? = null,
+) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
     override val state: StateFlow<AgentUiState> = mutable.asStateFlow()
     private var seq = 0L
@@ -37,13 +48,60 @@ class FakeSession(private val sc: Script = Script.zh, private val clock: () -> L
     override fun say(text: String) = add(Row.Assistant(++seq, text))
     /** The owner's reply answered at once, without starting a task. */
     override fun answer(text: String, reply: String) = add(Row.User(++seq, text), Row.Assistant(++seq, reply))
-    override fun send(text: String) { add(Row.User(++seq, text)); stage = 1; mutable.update { it.copy(thinking = true, mood = Mood.Thinking) } }
+    override fun send(text: String) {
+        add(Row.User(++seq, text))
+        // THINK: the gallery gets a real thought row, written in the script's language, so
+        // `--ez fake true` shows exactly what a reasoning model produces (empty when the script has none).
+        thoughtId = ++seq
+        add(Row.Thought(thoughtId, "", clock()))
+        stage = 1
+        mutable.update { it.copy(thinking = true, mood = Mood.Thinking) }
+        streamReasoning(thoughtId)
+    }
+
+    /** Like a reasoning model: the script's reasoning arrives a few characters at a time while the row is live. */
+    private fun streamReasoning(id: Long) {
+        val text = sc.reasoning.ifEmpty { return }
+        val post = later ?: return
+        fun tick(n: Int) {
+            if (thoughtId != id || stage != 1) return
+            mutable.update { ui -> ui.copy(rows = ui.rows.map { if (it is Row.Thought && it.id == id && it.endedAt == null) it.copy(text = text.take(n)) else it }) }
+            if (n < text.length) post(60) { tick((n + 3).coerceAtMost(text.length)) }
+        }
+        post(400) { tick(3.coerceAtMost(text.length)) }
+    }
+
+    private var thoughtId = 0L
+
+    /**
+     * Ends the live thought row (once) and forgets its id.
+     *
+     * [text] is what the row says when this call ends it; `null` keeps what is already shown — Stop must not
+     * reveal reasoning the gallery had not displayed yet, exactly as the real session keeps what arrived.
+     * Only a *live* row is finalized: row ids are local to a conversation and are handed out again after a
+     * reset, so an id left over from an ended send would otherwise rewrite an unrelated historical row.
+     */
+    private fun finishThought(text: String? = sc.reasoning) {
+        val id = thoughtId
+        thoughtId = 0L
+        if (id == 0L) return
+        val endedAt = clock()
+        mutable.update { ui ->
+            ui.copy(rows = ui.rows.map {
+                if (it is Row.Thought && it.id == id && it.endedAt == null) {
+                    it.copy(text = text ?: it.text, endedAt = endedAt)
+                } else {
+                    it
+                }
+            })
+        }
+    }
 
     /** Advance the scripted flow by one visible state (gallery button / screenshots). */
     fun next() {
         when (stage) {
             0 -> send(sc.ask)
-            1 -> { add(Row.Assistant(++seq, sc.plan)); startedAt = clock(); task(0, TaskState.Running); mutable.update { it.copy(thinking = false, mood = Mood.Working) }; stage = 2 }
+            1 -> { finishThought(); add(Row.Assistant(++seq, sc.plan)); startedAt = clock(); task(0, TaskState.Running); mutable.update { it.copy(thinking = false, mood = Mood.Working) }; stage = 2 }
             2 -> { task(1, TaskState.Running); stage = 3 }
             3 -> { task(2, TaskState.Running); stage = 4 }
             4 -> { task(3, TaskState.NeedsYou, waitingAt = 3); mutable.update { it.copy(waiting = Waiting.Approve(sc.app, sc.to, sc.body), mood = Mood.Waiting) }; stage = 5 }
@@ -58,14 +116,23 @@ class FakeSession(private val sc: Script = Script.zh, private val clock: () -> L
     }
     override fun deny() { task(3, TaskState.Stopped); add(Row.Assistant(++seq, sc.denied)); mutable.update { it.copy(waiting = null, mood = Mood.Ready) }; stage = 6 }
     override fun stop() {
+        // Nothing revealed that was not already on screen (the real session keeps what arrived, not the script).
+        finishThought(text = null)
         (state.value.rows.lastOrNull { it is Row.Task } as? Row.Task)?.let { t -> task(t.steps.count { it.state == StepState.Done }, TaskState.Stopped) }
         mutable.update { it.copy(thinking = false, waiting = null, mood = Mood.Ready) }; stage = 6
     }
-    override fun reset() { mutable.value = AgentUiState(); stage = 0 }
+    override fun reset() {
+        // The conversation is dropped wholesale: nothing to write back into it, only the handle to forget.
+        finishThought(text = null)
+        mutable.value = AgentUiState()
+        stage = 0
+    }
     override fun close() {}
     override fun dismissHandoff() { if (state.value.waiting == Waiting.Handoff) mutable.update { it.copy(waiting = null, mood = Mood.Ready) } }
     /** Gallery: the engine hands the task back at the current step. */
     fun handoff() {
+        // `--es step 1 --ez handoff true` sends and hands over without a next(): the row would stay live.
+        finishThought()
         val done = (state.value.rows.lastOrNull { it is Row.Task } as? Row.Task)?.steps?.count { it.state == StepState.Done } ?: 0
         task(done, TaskState.NeedsYou, waitingAt = done); add(Row.Assistant(++seq, sc.handoff))
         val now = clock()
@@ -75,8 +142,13 @@ class FakeSession(private val sc: Script = Script.zh, private val clock: () -> L
     /** Puts back a conversation picked from the drawer (finished; nothing is running in it). */
     override fun restore(saved: List<Row>): Boolean {
         if (state.value.busy) return false
-        mutable.value = AgentUiState(rows = saved)
-        seq = saved.maxOfOrNull { it.id } ?: 0L
+        // History: nothing is live and the text obeys the same cap, whatever carried the rows here (a chat
+        // kept while its thought was still running comes straight from memory, never through the codec).
+        // No `thoughtId` reset here: every way a thought can end (finish, stop, reset, handoff) already
+        // clears it, and a second clear would hide a path that forgot to.
+        val rows = dev.pocketagent.agent.ThoughtRows.normalizedForRestore(saved)
+        mutable.value = AgentUiState(rows = rows)
+        seq = rows.maxOfOrNull { it.id } ?: 0L
         stage = 6
         return true
     }

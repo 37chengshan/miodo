@@ -32,19 +32,45 @@ object ChatCodec {
     const val MAX_CHATS = 50
     const val MAX_ROWS_PER_CHAT = 500
 
+    /**
+     * Whole-document budget. Per-thought the cap is 8 KB, but 50 chats x 500 rows would still be
+     * ~65 MiB of reasoning: the file is parsed at startup, so the oldest chats are dropped until the
+     * encoded text fits. Chat count/row count limits stay, they just cannot bound bytes.
+     */
+    const val MAX_BYTES = 4 * 1024 * 1024
+
+    /**
+     * The newest conversations that fit [MAX_BYTES] of UTF-8, oldest dropped first.
+     *
+     * Each chat is serialized once and measured in bytes: the budget is a byte budget (a Chinese
+     * thought is three bytes per character, one UTF-16 unit), and re-encoding the whole document per
+     * dropped chat would copy megabytes on the writer thread for no reason.
+     */
     fun encode(chats: List<StoredChat>): String {
-        val root = JSONObject().put("version", VERSION)
-        val list = JSONArray()
-        chats.take(MAX_CHATS).forEach { chat ->
-            list.put(
-                JSONObject()
-                    .put("id", chat.id)
-                    .put("title", chat.title)
-                    .put("at", chat.at)
-                    .put("rows", encodeRows(chat.rows.takeLast(MAX_ROWS_PER_CHAT))),
-            )
+        val encoded = chats.take(MAX_CHATS).map { chat ->
+            JSONObject()
+                .put("id", chat.id)
+                .put("title", chat.title)
+                .put("at", chat.at)
+                .put("rows", encodeRows(chat.rows.takeLast(MAX_ROWS_PER_CHAT)))
+                .toString()
         }
-        return root.put("chats", list).toString()
+        // The document without any chat: version plus the empty array, its commas and braces.
+        val emptyBytes = JSONObject().put("version", VERSION).put("chats", JSONArray()).toString()
+            .toByteArray(Charsets.UTF_8).size
+        var bytes = emptyBytes
+        var kept = 0
+        for (entry in encoded) {
+            val size = entry.toByteArray(Charsets.UTF_8).size + if (kept > 0) 1 else 0 // the comma
+            // The newest chat always goes in, even alone and oversized: dropping it would lose the
+            // conversation the user is in for a budget no row could then honour anyway.
+            if (kept > 0 && bytes + size > MAX_BYTES) break
+            bytes += size
+            kept++
+        }
+        val list = JSONArray()
+        for (i in 0 until kept) list.put(JSONObject(encoded[i]))
+        return JSONObject().put("version", VERSION).put("chats", list).toString()
     }
 
     /** Empty when the text is not this format; a corrupt history must never stop the app opening. */
@@ -70,6 +96,14 @@ object ChatCodec {
             put(when (row) {
                 is Row.User -> JSONObject().put("k", "user").put("id", row.id).put("text", row.text).put("at", row.at)
                 is Row.Assistant -> JSONObject().put("k", "assistant").put("id", row.id).put("text", row.text)
+                is Row.Thought -> JSONObject()
+                    .put("k", "thought")
+                    .put("id", row.id)
+                    // The cap is not a decode-only rule: an in-memory restore can carry an oversized
+                    // row, and the file must still honour 8 KB.
+                    .put("text", Row.Thought.capped(row.text))
+                    .put("startedAt", row.startedAt)
+                    .put("endedAt", row.endedAt ?: JSONObject.NULL)
                 is Row.Task -> JSONObject()
                     .put("k", "task")
                     .put("id", row.id)
@@ -104,6 +138,15 @@ object ChatCodec {
                 "assistant" -> {
                     val text = o.optString("text")
                     if (id != 0L && text.isNotEmpty()) rows.add(Row.Assistant(id, text))
+                }
+
+                "thought" -> {
+                    if (id == 0L) continue
+                    // A thought saved while the app died is history now: it ends when it started.
+                    val startedAt = o.optLong("startedAt", 0L)
+                    val endedAt = if (o.isNull("endedAt")) startedAt else o.optLong("endedAt", startedAt)
+                    // A file written by an older build (or edited by hand) still obeys the cap.
+                    rows.add(Row.Thought(id, Row.Thought.capped(o.optString("text")), startedAt, endedAt))
                 }
 
                 "task" -> {

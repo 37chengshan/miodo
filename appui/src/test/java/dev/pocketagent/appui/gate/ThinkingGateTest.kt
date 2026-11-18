@@ -1,6 +1,8 @@
 package dev.pocketagent.appui.gate
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHasNoClickAction
@@ -73,6 +75,17 @@ class ThinkingGateTest {
         compose.onNodeWithText(" · 2s", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("The body is short.", useUnmergedTree = true).assertExists()
         compose.onNode(hasClickAction()).assertDoesNotExist()
+    }
+
+    /** Real plans can think for under two seconds: the first words must not wait for a once-a-second tick. */
+    @Test fun firstWordsShowAtOnce() {
+        var text by androidx.compose.runtime.mutableStateOf("")
+        compose.mainClock.autoAdvance = false
+        compose.setContent { CompositionLocalProvider(LocalTint provides Tint(false)) { ThoughtRow(text, startedAt = 0L, endedAt = null, now = { compose.mainClock.currentTime }) } }
+        compose.mainClock.advanceTimeBy(200)
+        text = "用户要发消息。"
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithText("用户要发消息。", useUnmergedTree = true).assertExists()
     }
 
     @Test fun tickerPicksTheNewestFinishedSentence() {

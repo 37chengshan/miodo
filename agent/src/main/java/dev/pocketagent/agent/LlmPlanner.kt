@@ -7,6 +7,7 @@ import dev.pocketagent.llm.Message
 import dev.pocketagent.llm.Part
 import dev.pocketagent.llm.ProviderClients
 import dev.pocketagent.llm.StopReason
+import dev.pocketagent.llm.TurnListener
 import dev.pocketagent.model.ModelConfigStore
 import dev.pocketagent.model.ModelPair
 import dev.pocketagent.model.ModelPairState
@@ -29,6 +30,44 @@ class LlmPlanner(
 
     constructor(context: Context) : this(ModelStorage.config(context), ModelStorage.secrets(context))
 
+    companion object {
+        /**
+         * Streaming budget: 15 s to the first byte, 15 s of silence after that, and 60 s in total
+         * (spec clause 4). A reasoning model can think for a while before its first JSON byte.
+         */
+        const val STREAM_TIMEOUT_MS = 60_000L
+
+        /**
+         * The planner's instructions. The language sentence is explicit because "think in the same
+         * language as the user" alone did not work (measured 2026-11-18: reasoning stayed English).
+         */
+        /**
+         * The language the reasoning is written in, from the device's first locale. The app ships two
+         * resource sets (`values` = Chinese, `values-en` = English), so every other locale renders the
+         * Chinese default: asking for English reasoning there would contradict what the user reads.
+         */
+        fun reasoningLanguage(locale: String): String = if (locale.startsWith("en")) "en" else "zh"
+
+        fun plannerSystemPrompt(language: String): String {
+            val chinese = language.startsWith("zh")
+            val reasoningLanguage = if (chinese) {
+                "Write all of your reasoning in Simplified Chinese (简体中文), because the user reads it."
+            } else {
+                "Write all of your reasoning in English, because the user reads it."
+            }
+            val apps = if (chinese) {
+                "你只能规划这些 App 里的任务：M0 Inbox（包名 dev.pocketagent.m0target，收件人「测试收件人」）。" +
+                    "用户要的是别的 App 时，pkg 照实填用户说的那个（不要改写成 M0 Inbox）。"
+            } else {
+                "You can only plan tasks in these apps: M0 Inbox (package dev.pocketagent.m0target, recipient \"测试收件人\")." +
+                    " If the user asks for another app, put that app's real package in pkg (do not pretend it is M0 Inbox)."
+            }
+            return "You plan one Android task. Reply with one JSON object only: " +
+                "{\"title\":string,\"app\":string,\"pkg\":string,\"to\":string,\"body\":string,\"steps\":[string]}\n" +
+                reasoningLanguage + "\n" + apps
+        }
+    }
+
     override fun plan(userText: String, context: PlanContext): AgentPlan {
         // Settings and key are one snapshot: never the new address with the previous key. An
         // unusable stored address or an unreadable key means "do not send", never "use a default".
@@ -39,20 +78,34 @@ class LlmPlanner(
         }
         val settings = pair.settings
         val client = createClient(settings, pair.key)
+        // Only the OpenAI-compatible adapter streams. Anthropic and Gemini reject stream=true before
+        // sending anything, so they plan without live reasoning; the Turn still fills the row at the end.
+        val streaming = ProviderClients.supportsStreaming(settings)
         val request = ChatRequest(
             model = settings.model,
             messages = listOf(
-                Message.System(
-                    "You plan one Android task. Reply with one JSON object only: " +
-                        "{\"title\":string,\"app\":string,\"pkg\":string,\"to\":string,\"body\":string,\"steps\":[string]}",
-                ),
+                Message.System(plannerSystemPrompt(context.language)),
                 Message.User(listOf(Part.Text(userText))),
             ),
             tools = emptyList(),
-            stream = false,
-            timeoutMs = 20_000,
+            // Streaming: the reasoning arrives while the answer is being written, so the thought row
+            // can show it live. A provider that sends no reasoning simply never calls the listener.
+            stream = streaming,
+            timeoutMs = STREAM_TIMEOUT_MS,
         )
-        val turn = client.start(request).await()
+        var deliveredLive = false
+        val listener = object : TurnListener {
+            override fun onReasoning(piece: String) {
+                deliveredLive = true
+                context.reasoning(piece)
+            }
+        }
+        val turn = if (streaming) client.start(request, listener).await() else client.start(request).await()
+        // A provider with no live pieces gets its row filled from the finished Turn, so an Anthropic
+        // or Gemini plan still shows what the model thought. A streaming provider that delivered
+        // nothing (a proxy that dropped them) is filled the same way; a streaming one that did
+        // deliver must not repeat the whole text as a second piece.
+        if (!deliveredLive) turn.reasoning?.takeIf { it.isNotEmpty() }?.let(context.reasoning)
         return PlannerJson.parse(turn.text, turn.stop, context)
     }
 }

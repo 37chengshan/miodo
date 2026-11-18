@@ -284,8 +284,14 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 } else if (attachments.isEmpty() && easterEgg(draft, zh) != null) {
                     val said = draft.trim(); draft = ""
                     session.answer(said, easterEgg(said, zh)!!); pokeFace = MascotState.Wave; pokes++
-                } else if (draft.isNotBlank() || attachments.isNotEmpty()) { store.record(draft); shortcutsVersion++; val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }; session.send(draft.trim())
-                    session.state.value.rows.lastOrNull()?.let { r -> if (r is Row.User && thumbs.isNotEmpty()) pics[r.id] = thumbs }; draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
+                } else if (draft.isNotBlank() || attachments.isNotEmpty()) { store.record(draft); shortcutsVersion++; val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }
+                    // The user's line is not the last row a send leaves behind (the live thought row follows it in
+                    // the same state update), so the thumbnails are attached to the line this send added: a photo-only
+                    // send otherwise showed no message at all.
+                    val before = session.state.value.rows.size
+                    session.send(draft.trim())
+                    sentUserRow(session.state.value.rows, before)?.let { row -> if (thumbs.isNotEmpty()) pics[row.id] = thumbs }
+                    draft = ""; attachments.clear() } }, stop = session::stop, talk = {})
             if (onGalleryNext != null) {
                 BasicText(stringResource(R.string.gallery_next), Modifier.align(Alignment.CenterHorizontally).clickable { onGalleryNext() }.padding(8.dp),
                     style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
@@ -341,6 +347,27 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
     }
 }
 
+/**
+ * What the conversation draws.
+ *
+ * A finished thought with nothing in it (a model that sends no reasoning) has no line to show: kept in the
+ * list it is an empty item plus the 10 dp the column puts between items, which reads as a hole between the
+ * user's line and the reply. It stays in the state (the row is real history), it is only not drawn — and the
+ * scroll indices are computed from this same list, so "the bottom" means the bottom of what is visible.
+ */
+internal fun shownRows(rows: List<Row>): List<Row> =
+    rows.filterNot { it is Row.Thought && it.endedAt != null && it.text.isBlank() }
+
+/**
+ * The user line a send just added: everything after [before], last user row.
+ *
+ * Not `rows.lastOrNull()`: a send appends the live thought row in the same state update, so the tail is a
+ * `Row.Thought` by the time the caller looks, and then a photo-only send would show no message at all
+ * (its text is blank, so the thumbnails were the whole message).
+ */
+internal fun sentUserRow(rows: List<Row>, before: Int): Row.User? =
+    rows.drop(before.coerceAtLeast(0)).filterIsInstance<Row.User>().lastOrNull()
+
 @Composable
 private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose.ui.graphics.ImageBitmap>>, topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp) {
     val list = rememberLazyListState()
@@ -350,6 +377,8 @@ private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose
     // scrolled out before its turn) was therefore never marked: scrolling back composed it from scratch and
     // replayed its entrance, which reads as a jump to the end. The decision is made here, once, when a row id
     // first arrives; each entrance keeps its Animatable per id, so a re-composition never replays either.
+    // What is drawn (and what "the bottom" is): see [shownRows].
+    val shown = remember(rows) { shownRows(rows) }
     val played = remember { HashSet<Long>().apply { rows.forEach { add(it.id) } } }
     val fresh = remember { HashSet<Long>() }
     run {
@@ -364,28 +393,52 @@ private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose
     var unseen by remember { mutableStateOf(false) }
     var wasAtBottom by remember { mutableStateOf(true) }
     LaunchedEffect(atBottom) { if (atBottom) { unseen = false }; wasAtBottom = atBottom }
-    LaunchedEffect(rows.size, ui.thinking) {
-        if (rows.isEmpty()) return@LaunchedEffect
-        if (wasAtBottom || rows.last() is Row.User) list.animateScrollToItem(rows.size + 1) else unseen = true
+    // A send is found by its own line, not by the tail of the list: the thought row is appended in the same
+    // state update, so `rows.last() is Row.User` is already false by the time the effect runs and the message
+    // you just sent would stay offscreen (and, with the thought filtered out, its photo with it).
+    val lastUserId = rows.lastOrNull { it is Row.User }?.id
+    // Seeded with the conversation as it is now, so reopening a chat is not mistaken for a send.
+    var seenUserId by remember { mutableStateOf(lastUserId) }
+    /** A send, until something else moves the view: the one event that scrolls even from further up. */
+    var justSent by remember { mutableStateOf(false) }
+    LaunchedEffect(shown.size, ui.thinking, lastUserId) {
+        val sent = lastUserId != null && lastUserId != seenUserId
+        seenUserId = lastUserId
+        justSent = sent
+        if (shown.isEmpty()) return@LaunchedEffect
+        // sent: always. A new row: only if you were already at the bottom.
+        if (sent || wasAtBottom) list.animateScrollToItem(shown.size) else unseen = true
+    }
+    // A live thought grows in place, which changes neither the row count nor `thinking`: without following its
+    // text the view would stop one line above what is being written, for someone watching it arrive.
+    val liveLen = (rows.lastOrNull { it is Row.Thought } as? Row.Thought)?.text?.length
+    LaunchedEffect(liveLen) {
+        // Animate again for every new state of the same row: the effect is keyed on the text length.
+        if (liveLen != null && shown.isNotEmpty() && (justSent || wasAtBottom)) {
+            justSent = false
+            list.animateScrollToItem(shown.size)
+        }
     }
     Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 16.dp, end = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(rows, key = { it.id }) { row ->
+        items(shown, key = { it.id }) { row ->
             when (row) {
                 is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) { pics[row.id]?.let { Pictures(it) }; if (row.text.isNotBlank()) Bubble(row.text, outgoing = true) } }
                 is Row.Assistant -> Dropping(row.id, fresh = row.id in fresh) { Bubble(row.text, outgoing = false) }
                 is Row.Task -> Dropping(row.id, fresh = row.id in fresh) { TaskCard(row) }
+                is Row.Thought -> ThoughtRow(row.text, row.startedAt, row.endedAt)
             }
         }
-        // Until the engine sends its own thought row: a live one with the time only (THINK), in place of the old typing dots.
+        // A session that sends no thought row of its own still shows a live one with the time only (THINK).
         item(key = "thinking") {
             val since = remember(ui.thinking) { System.currentTimeMillis() }
-            AnimatedVisibility(ui.thinking, enter = fadeIn(tween(200, 150)), exit = fadeOut(tween(120))) { ThoughtRow("", since, null) }
+            val ownRow = rows.any { it is Row.Thought && it.endedAt == null }
+            AnimatedVisibility(ui.thinking && !ownRow, enter = fadeIn(tween(200, 150)), exit = fadeOut(tween(120))) { ThoughtRow("", since, null) }
         }
     }
-    JumpToBottom(visible = !atBottom && rows.isNotEmpty(), unseen = unseen, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomPad + 4.dp)) {
-        scope.launch { list.animateScrollToItem(rows.size + 1) }
+    JumpToBottom(visible = !atBottom && shown.isNotEmpty(), unseen = unseen, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomPad + 4.dp)) {
+        scope.launch { list.animateScrollToItem(shown.size) }
     }
     }
 }

@@ -93,9 +93,22 @@ class Chats(private val storage: ChatStorage = MemoryChatStorage()) {
         }
     }
 
+    /** Serializes and writes off the UI thread, so a large history cannot freeze a drawer tap. */
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "chat-history-writer").apply { isDaemon = true }
+    }
+
     /** Writes the list out (best effort: a failure to persist never breaks the UI). */
     private fun persist() {
-        runCatching { storage.save(list.map { StoredChat(it.id, it.title, it.at, it.rows) }) }
+        val snapshot = list.map { StoredChat(it.id, it.title, it.at, it.rows) }
+        writer.execute { runCatching { storage.save(snapshot) } }
+    }
+
+    /** Blocks until every queued write finished (tests; the app never needs to wait). */
+    fun flushWrites() {
+        val done = java.util.concurrent.CountDownLatch(1)
+        writer.execute { done.countDown() }
+        done.await(5, java.util.concurrent.TimeUnit.SECONDS)
     }
 
     /** Keeps the open conversation in the list (only once something was said in it). */

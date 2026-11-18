@@ -73,6 +73,7 @@ class ChatsTest {
         val session = Session()
         session.send("给妈妈发消息")
         chats.startNew(session)
+        chats.flushWrites()
         assertEquals(1, storage.stored.size)
         assertEquals("给妈妈发消息", storage.stored.single().title)
     }
@@ -98,6 +99,8 @@ class ChatsTest {
         val session = Session()
         session.send("first")
         chats.startNew(session)
+        // persist() is off the UI thread now: a restart is only observable once the write landed.
+        chats.flushWrites()
         val saved = chats.list.single()
 
         // A fresh process: a new Chats over the same storage, a fresh session.
@@ -179,6 +182,7 @@ class ChatsTest {
         val storage = MemoryChatStorage(listOf(StoredChat(1, "only", 1_000, listOf(Row.User(1, "x")))))
         val chats = Chats(storage)
         chats.delete(Session(), chats.list.single(), confirmed = true)
+        chats.flushWrites()
         assertTrue(storage.stored.isEmpty())
         assertTrue(Chats(storage).list.isEmpty())
     }

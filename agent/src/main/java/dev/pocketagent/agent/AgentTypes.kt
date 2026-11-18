@@ -6,6 +6,27 @@ sealed interface Row {
 
     data class User(override val id: Long, val text: String, val at: Long = System.currentTimeMillis()) : Row
     data class Assistant(override val id: Long, val text: String) : Row
+    /**
+     * What the model thought before answering (THINK). Inserted when a send starts with an empty
+     * [text]; [text] grows while the answer streams and stops at [MAX_THOUGHT] bytes. A non-null
+     * [endedAt] means the thinking is over ("thought for N seconds").
+     */
+    data class Thought(
+        override val id: Long,
+        val text: String,
+        val startedAt: Long,
+        val endedAt: Long? = null,
+    ) : Row {
+        companion object {
+            /** 8 KB: past this only the beginning is kept, ending with an ellipsis. */
+            const val MAX_THOUGHT = 8 * 1024
+            const val ELLIPSIS = "…"
+
+            /** Trims [text] to the cap: the one UTF-8-aware implementation, shared with the buffer. */
+            fun capped(text: String): String = ThoughtText.cap(text)
+        }
+    }
+
     data class Task(
         override val id: Long,
         val title: String,
@@ -59,6 +80,17 @@ interface Planner {
     fun plan(userText: String, context: PlanContext): AgentPlan
 }
 
-data class PlanContext(val defaultPkg: String = "dev.pocketagent.m0target", val defaultApp: String = "M0 Inbox", val defaultTo: String = "测试收件人")
+/**
+ * Where a plan is made. [reasoning] receives the model's reasoning pieces as they arrive (THINK);
+ * the default ignores them, so every existing caller keeps working.
+ */
+data class PlanContext(
+    val defaultPkg: String = "dev.pocketagent.m0target",
+    val defaultApp: String = "M0 Inbox",
+    val defaultTo: String = "测试收件人",
+    /** App UI language: the reasoning must be written in it (spec: say so explicitly). */
+    val language: String = "zh",
+    val reasoning: (String) -> Unit = {},
+)
 
 class PlannerUnavailable(message: String) : Exception(message)

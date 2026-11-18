@@ -82,13 +82,15 @@ class LlmPlannerTest {
 
         val request = requests.single()
         assertEquals("gpt-4o-mini", request.model)
-        assertEquals(false, request.stream)
+        // THINK: planning streams so the reasoning arrives while the answer is written.
+        assertEquals(true, request.stream)
         assertTrue(request.tools.isEmpty())
         val system = request.messages.first() as Message.System
         assertTrue(system.text.contains("Reply with one JSON object only"))
         val user = request.messages[1] as Message.User
         assertEquals("给妈妈发晚安", (user.parts.single() as Part.Text).text)
-        assertEquals(20_000, request.timeoutMs)
+        // 60 s total: the streaming spec's cap (15 s first byte + 15 s idle are the client's).
+        assertEquals(60_000, request.timeoutMs)
     }
 
     @Test

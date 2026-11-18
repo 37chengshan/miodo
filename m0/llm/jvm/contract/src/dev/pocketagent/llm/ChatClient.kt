@@ -86,8 +86,37 @@ interface PendingTurn {
     fun cancel()
 }
 
+/**
+ * Streaming callbacks, delivered on the client's own worker thread while the answer is being read.
+ * Both default to doing nothing, so a caller that only wants the final [Turn] passes none of this and
+ * an implementation that has nothing to stream needs no extra code.
+ *
+ * Contract: [onReasoning] receives the pieces in the same order they are appended to
+ * [Turn.reasoning] (their concatenation equals it); nothing is delivered after a finish_reason has
+ * been seen; a call that is cancelled delivers nothing further.
+ *
+ * Cancellation is a race, and this is its rule: [PendingTurn.cancel] stops the network call, but a
+ * piece already parsed when it runs may still reach the listener. A caller that owns state closes it
+ * first and drops late pieces by identity (session: its per-send token and the row's ended state),
+ * never by asking the client to retract one.
+ *
+ * Callbacks run inline on the worker that reads this call's body, so they must return promptly: a
+ * listener that awaits the current [PendingTurn], or blocks regardless of interruption, holds that
+ * worker and the call's deadline.
+ */
+interface TurnListener {
+    fun onReasoning(piece: String) {}
+    fun onText(piece: String) {}
+}
+
 interface ChatClient {
     fun start(request: ChatRequest): PendingTurn
+
+    /**
+     * Same as [start] with progress callbacks. The default implementation ignores the listener, so
+     * every existing client (and every existing caller) keeps working unchanged.
+     */
+    fun start(request: ChatRequest, listener: TurnListener): PendingTurn = start(request)
 }
 
 /**
