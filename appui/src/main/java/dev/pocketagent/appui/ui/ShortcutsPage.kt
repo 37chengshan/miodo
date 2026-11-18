@@ -53,9 +53,8 @@ internal fun ShortcutsPage(onBack: () -> Unit) {
     var hidden by remember { mutableStateOf(prefs.hidden) }
     var askingReset by remember { mutableStateOf(false) }
     // A list the owner never arranged starts from the built-in order.
-    val arranged = remember(order, hidden, suggest, all) {
-        arrangeShortcuts(all, effectiveOrder(order, all), hidden, suggest, store.rank(examples, apps))
-    }
+    // Every pill, hidden ones included (see [pageList]): this is where a switched-off one comes back.
+    val arranged = remember(order, all) { pageList(all, order, hidden, autoSuggest = false) }
     val backdrop = rememberLayerBackdrop()
     // Which pill the editor is open on, and the key it replaces (null = a new one).
     var editing by remember { mutableStateOf<Pair<Shortcut, String?>?>(null) }
@@ -131,6 +130,14 @@ internal fun ShortcutsPage(onBack: () -> Unit) {
             onClose = { editing = null })
     }
 }
+
+/**
+ * What the settings list shows: **every** pill in the owner's order, hidden ones included — this page is the only
+ * place a switched-off pill can be switched back on, so filtering here would make "off" permanent. The home page
+ * is where [ShortcutPrefs.hidden] applies.
+ */
+internal fun pageList(all: List<Shortcut>, order: List<String>, hidden: Set<String>, autoSuggest: Boolean): List<Shortcut> =
+    arrangeShortcuts(all, effectiveOrder(order, all), emptySet(), autoSuggest, emptyList())
 
 /** The order the moves work on: the owner's, or the built-in one when they never arranged it. */
 internal fun effectiveOrder(order: List<String>, all: List<Shortcut>): List<String> =

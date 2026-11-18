@@ -2,6 +2,7 @@ package dev.pocketagent.appui.gate
 
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performTextInput
@@ -17,6 +18,7 @@ import dev.pocketagent.appui.ui.TEST_APP_PKG
 import dev.pocketagent.appui.ui.arrangeShortcuts
 import dev.pocketagent.appui.ui.effectiveOrder
 import dev.pocketagent.appui.ui.moveShortcut
+import dev.pocketagent.appui.ui.pageList
 import dev.pocketagent.appui.ui.shortcutRows
 import dev.pocketagent.appui.ui.shortcuts
 import dev.pocketagent.appui.ui.unsupportedApp
@@ -257,6 +259,19 @@ class ShortcutGateTest {
         gate.settle(800)
         assertTrue("up", compose.onAllNodes(hasClickAction() and hasContentDescription(s(R.string.cd_move_up))).fetchSemanticsNodes().isNotEmpty())
         assertTrue("down", compose.onAllNodes(hasClickAction() and hasContentDescription(s(R.string.cd_move_down))).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun aSwitchedOffPillIsStillInTheListSoTheSwitchCanBringItBack() {
+        // The page is taller than a phone screen, so rows below the fold are not painted; what matters is that
+        // "off" does not remove a pill from the list. `pageList` is the page's own rule, read directly.
+        val off = zh()[1].key
+        prefs().hidden = setOf(off)
+        val page = pageList(zh(), emptyList(), prefs().hidden, false)
+        assertTrue("a hidden pill stays in the settings list", page.any { it.key == off })
+        assertTrue("the home page still drops it",
+            arrangeShortcuts(zh(), effectiveOrder(emptyList(), zh()), setOf(off), false, emptyList()).none { it.key == off })
+        assertEquals("nothing lost", zh().size, page.size)
     }
 
     @Test
