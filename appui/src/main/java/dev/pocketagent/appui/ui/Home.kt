@@ -67,8 +67,21 @@ object HomeMotion {
     val easeInOut = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
     val easeOut = CubicBezierEasing(0f, 0f, 0.58f, 1f)
     val easeIn = CubicBezierEasing(0.42f, 0f, 1f, 1f)
-    fun pills(home: Boolean): AnimationSpec<Float> = if (home) tween(250, 300, easeOut) else tween(180, 0, easeIn)
-    fun landing(home: Boolean): AnimationSpec<Float> = if (home) tween(120, 0, easeOut) else tween(180, 300, easeOut)
+    /** The wait before the pills come back and the name capsule lands (iOS 300 ms). */
+    const val returnDelay = 300
+
+    // BCD-D D6: the 300 ms belongs to the first move only. A fixed delay on every retarget queued a fresh wait
+    // each time the owner toggled home and chat, so two quick taps showed nothing for 300 ms twice in a row; a
+    // move that interrupts another starts at once from wherever it is (motion-recipes: interruptible, from the
+    // current value). Durations never change.
+    fun pills(home: Boolean, settled: Boolean = true): AnimationSpec<Float> =
+        if (home) tween(250, if (settled) returnDelay else 0, easeOut) else tween(180, 0, easeIn)
+    fun landing(home: Boolean, settled: Boolean = true): AnimationSpec<Float> =
+        if (home) tween(120, 0, easeOut) else tween(180, if (settled) returnDelay else 0, easeOut)
+
+    /** How long an animation spec waits before it starts; the gate checks that the wait cannot stack (D6). */
+    fun delayOf(spec: AnimationSpec<Float>): Int =
+        if (spec is androidx.compose.animation.core.TweenSpec<Float>) spec.delay else 0
     /** Pills move in dp per second; positive goes left. */
     const val topSpeed = 20f
     const val bottomSpeed = -18f
