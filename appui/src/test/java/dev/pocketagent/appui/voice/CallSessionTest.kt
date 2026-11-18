@@ -61,16 +61,27 @@ class CallSessionTest {
         controller: CallController? = null,
         refusals: MutableList<CallSession.Refusal> = ArrayList(),
         onEnd: (CallController) -> Unit = {},
+        agent: AgentSession = FakeAgent(),
+        build: ((Context, CoroutineScope, AgentSession) -> CallController?)? = null,
+        fake: ((CoroutineScope) -> CallController)? = null,
+        assertMain: Boolean = false,
     ) = CallSession(
         context = context,
         scope = scope,
-        session = FakeAgent(),
+        session = agent,
         onRefused = { refusals.add(it) },
         hasMicrophone = { hasMic },
         launchService = { launches },
-        buildController = { _, _, _ -> controller?.let { Wrapped(it, onEnd) } },
-        fakeController = { s -> FakeCallController(s, dev.pocketagent.agent.Waiting.Approve("M0 Inbox", "妈妈", "到家了")) },
+        buildController = build ?: { _, _, _ -> controller?.let { Wrapped(it, onEnd) } },
+        fakeController = fake ?: { s ->
+            FakeCallController(s, dev.pocketagent.agent.Waiting.Approve("M0 Inbox", "妈妈", "到家了"))
+        },
+        assertMainThread = assertMain,
     )
+
+    /** An [dev.pocketagent.agent.EngineSession]-shaped session, for the cases where "real" matters. */
+    private fun engineSession(): AgentSession =
+        dev.pocketagent.agent.EngineSession(context)
 
     // ---- the order ---------------------------------------------------------------------------
 
@@ -260,6 +271,70 @@ class CallSessionTest {
         assertTrue("and it was started", real.started)
     }
 
+    // ---- the four fixes from the acceptance review -------------------------------------------
+
+    @Test
+    fun aRealSessionThatCannotBeBuiltFailsInsteadOfShowingThePreviewScript() {
+        // `AudioRecord` refusing is the realistic case: everything was granted, and the device is busy.
+        val refusals = ArrayList<CallSession.Refusal>()
+        var fakesBuilt = 0
+        val session = session(
+            refusals = refusals,
+            agent = engineSession(),
+            build = { _, _, _ -> throw IllegalStateException("AudioRecord: start failed") },
+            fake = { s ->
+                fakesBuilt++
+                FakeCallController(s, dev.pocketagent.agent.Waiting.Approve("M0 Inbox", "妈妈", "假的"))
+            },
+        )
+
+        assertTrue("the call got far enough to try", session.start())
+        VoiceCallService.listener?.onReady()
+
+        assertEquals(listOf(CallSession.Refusal.Failed), refusals)
+        assertNull("the panel has no controller to draw", session.controller.value)
+        assertEquals("the preview script was never built", 0, fakesBuilt)
+        assertNull("and the lease went back", MicOwner.shared.lease)
+        assertNull("nothing is listening", VoiceCallService.listener)
+    }
+
+    @Test
+    fun aPreviewSessionStillGetsItsScript() {
+        // The other half of the rule: a non-engine session is a preview on purpose, not a failure.
+        val refusals = ArrayList<CallSession.Refusal>()
+        val session = session(refusals = refusals, agent = FakeAgent())
+        session.start()
+        VoiceCallService.listener?.onReady()
+        assertEquals("no refusal for a preview", emptyList<CallSession.Refusal>(), refusals)
+        assertTrue("the script is installed", session.controller.value is FakeCallController)
+    }
+
+    @Test
+    fun endingCancelsTheStateMirror() {
+        val real = ObservingController {}
+        val session = session(controller = real, agent = engineSession())
+        session.start()
+        VoiceCallService.listener?.onReady()
+        val mirror = session.mirrorForTest() ?: throw AssertionError("no mirror was installed")
+        assertFalse("running while the call is", mirror.isCancelled)
+        assertTrue(session.end())
+        assertTrue("and cancelled with it", mirror.isCancelled)
+    }
+
+    @Test
+    fun aPauseIsObservable() {
+        val session = session()
+        session.start()
+        assertEquals("a call does not start out paused", null, session.paused.value)
+        VoiceCallService.listener?.onPause("屏幕已锁定")
+        assertEquals("屏幕已锁定", session.paused.value)
+        VoiceCallService.listener?.onResume()
+        assertEquals("resuming clears it", null, session.paused.value)
+        VoiceCallService.listener?.onPause("屏幕已锁定")
+        session.end()
+        assertEquals("and ending clears it too", null, session.paused.value)
+    }
+
     // ---- fixtures ----------------------------------------------------------------------------
 
     /** A controller that records what it was asked, so the order is observable. */
@@ -307,6 +382,13 @@ class CallSessionTest {
         override fun deny() = inner.deny()
         override fun retry() = inner.retry()
         override fun bargeIn() = inner.bargeIn()
+    }
+
+    /** Reads the private mirror handle, so the cancellation is asserted rather than assumed. */
+    private fun CallSession.mirrorForTest(): kotlinx.coroutines.Job? {
+        val f = CallSession::class.java.getDeclaredField("mirror")
+        f.isAccessible = true
+        return f.get(this) as kotlinx.coroutines.Job?
     }
 
     private class FakeAgent : AgentSession {

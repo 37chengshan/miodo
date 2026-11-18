@@ -29,6 +29,14 @@ import kotlinx.coroutines.launch
  *
  * The microphone lease is taken **synchronously in [start]**, before anything is asked of Android: a
  * recorder bar that took it a moment ago must refuse the call rather than let it capture nothing.
+ *
+ * ## Threading
+ *
+ * Everything here runs on the **main thread**, and that is the contract, not an accident: [start] and
+ * [end] are called from the panel's click and lifecycle callbacks, and every [VoiceCallService.Listener]
+ * callback arrives on the main thread because the service posts them there. So the fields below need no
+ * lock, and `@Volatile` is belt-and-braces for a reader on another thread, not a substitute for one.
+ * Debug builds assert it ([checkMainThread]) so a violation fails in a test rather than as a race.
  */
 class CallSession(
     private val context: Context,
@@ -46,6 +54,9 @@ class CallSession(
     /** Builds the real controller, or null when this session has no engine (a preview). */
     private val buildController: (Context, CoroutineScope, AgentSession) -> CallController? =
         { ctx, scope, agent -> RealCallFactory.make(ctx, scope, agent) },
+    /** Assert the main-thread contract; on by default in a debug build. */
+    private val assertMainThread: Boolean = (context.applicationInfo.flags and
+        android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0,
     /** The preview script, used only when [buildController] has nothing real to build. */
     private val fakeController: (CoroutineScope) -> CallController = { s ->
         FakeCallController(s, dev.pocketagent.agent.Waiting.Approve("M0 Inbox", "妈妈", "我今晚晚点回家")).also { it.start() }
@@ -65,6 +76,12 @@ class CallSession(
 
         /** A call is already running: a second tap changes nothing. */
         AlreadyRunning,
+
+        /**
+         * The call was granted everything and could not be built: the microphone or the recognizer
+         * refused. The lease is already back; there is nothing to retry from the panel's side.
+         */
+        Failed,
     }
 
     /** What the panel draws. Null while no call is open. */
@@ -89,6 +106,7 @@ class CallSession(
      * [Refusal.AlreadyRunning] rather than taking a second lease.
      */
     fun start(): Boolean {
+        checkMainThread()
         if (running) {
             onRefused(Refusal.AlreadyRunning)
             return false
@@ -123,20 +141,40 @@ class CallSession(
 
     /** The service is foreground and holds the microphone, so capture may begin. */
     private fun onServiceReady() {
+        checkMainThread()
         if (!started) return
-        val controller = runCatching { buildController(context, scope, session) }.getOrNull()
-            ?: fakeController(scope)
+        // A real session gets a real controller or an honest failure — never the preview script. The
+        // preview speaks a canned「妈妈 / 我今晚晚点回家」, and showing that to someone who asked for a
+        // real task is worse than showing nothing: they would read a fake approval card as their own.
+        val built = runCatching { buildController(context, scope, session) }
+        val controller = built.getOrNull()
+        if (controller == null) {
+            if (session is dev.pocketagent.agent.EngineSession) {
+                // Either the factory threw (AudioRecord refused) or it said there is nothing to build.
+                onRefused(Refusal.Failed)
+                end()
+            } else {
+                // Not a real engine (a preview, a demo): the script is the intended behaviour here.
+                install(fakeController(scope))
+            }
+            return
+        }
+        install(controller)
+    }
+
+    /** Hand the panel a running controller and start mirroring its state. */
+    private fun install(controller: CallController) {
         // `RealCallController` has an explicit start (it opens the microphone); anything else in this
         // project is already running when it is handed over. Start by type rather than by guessing.
         when (controller) {
             is RealCallController -> controller.start()
-            is dev.pocketagent.appui.ui.FakeCallController -> Unit
             else -> Unit
         }
         _controller.value = controller
         _state.value = controller.state.value
-        // Mirror the controller's state for the panel; one subscription, cancelled by end().
-        scope.launch {
+        // One subscription, cancelled by end(): without the handle, a finished call keeps a coroutine
+        // alive until its controller's flow completes, which it never does.
+        mirror = scope.launch {
             controller.state.collect { next ->
                 if (_controller.value === controller) _state.value = next
             }
@@ -145,17 +183,23 @@ class CallSession(
 
     /** The service paused capture (the unlock screen, a locked screen, a route change). */
     fun onPause(reason: String) {
-        // The panel shows this itself through the controller's state; recorded for the owner's log.
-        pausedReason = reason
+        _paused.value = reason
     }
 
     /** Capture resumed. */
     fun onResume() {
-        pausedReason = null
+        _paused.value = null
     }
 
-    /** Why capture is paused right now, or null. Read by the panel's "已暂停：原因" line. */
-    @Volatile var pausedReason: String? = null
+    /**
+     * Why capture is paused right now, or null.
+     *
+     * A flow rather than a field: the panel draws「已暂停：<原因>」 and must be able to observe it
+     * changing (a screen that locks and unlocks during one call pauses twice). Cleared by [end], so a
+     * new call never starts out paused.
+     */
+    private val _paused = MutableStateFlow<String?>(null)
+    val paused: StateFlow<String?> = _paused.asStateFlow()
 
     /**
      * Ends the call from every exit. Idempotent: the second call does nothing and returns false.
@@ -165,6 +209,7 @@ class CallSession(
      * shutting down cannot be entered by the recorder bar.
      */
     fun end(): Boolean {
+        checkMainThread()
         if (!started && _controller.value == null) return false
         started = false
         val controller = _controller.value
@@ -174,11 +219,29 @@ class CallSession(
         runCatching { VoiceCallService.end(context) }
         lease?.let { runCatching { MicOwner.shared.release(it) } }
         lease = null
-        pausedReason = null
+        _paused.value = null
+        mirror?.cancel()
+        mirror = null
         val held = installed
         if (held != null && VoiceCallService.listener === held) VoiceCallService.listener = null
         installed = null
         return true
+    }
+
+    /** The state mirror installed by [install]; cancelled by [end]. */
+    @Volatile private var mirror: kotlinx.coroutines.Job? = null
+
+    /**
+     * Debug builds only (see the class comment): a call from another thread is a programming error, so
+     * it fails where it happened rather than as a lost update later. Off on a release build, where the
+     * cost of a wrong assertion is a crash in the middle of a call.
+     */
+    private fun checkMainThread() {
+        if (!assertMainThread) return
+        val looper = android.os.Looper.myLooper()
+        check(looper == android.os.Looper.getMainLooper()) {
+            "CallSession must run on the main thread, not ${Thread.currentThread().name}"
+        }
     }
 
     /** The live service, once Android has created it. */
