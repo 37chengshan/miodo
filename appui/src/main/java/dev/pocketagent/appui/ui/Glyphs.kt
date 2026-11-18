@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Small line glyphs standing in for the SF Symbols the iOS app uses (no icon font dependency). */
-enum class Glyph { Menu, Compose, Plus, ArrowUp, Stop, Wave, Check, Cross, Back, Chevron, Gear, Mic, MicOff, Retry, Phone }
+enum class Glyph { Menu, Compose, Plus, Minus, ArrowUp, ArrowDown, Pencil, Stop, Wave, Check, Cross, Back, Chevron, Gear, Mic, MicOff, Retry, Phone }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: Dp = 20.dp, weight: Dp = 2.dp) {
@@ -31,8 +31,15 @@ fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: D
                 drawPath(Path().apply { moveTo(w * .42f, w * .58f); lineTo(w * .45f, w * .45f); lineTo(w * .78f, w * .12f); lineTo(w * .91f, w * .25f); lineTo(w * .58f, w * .58f); close() }, color, style = stroke)
             }
             Glyph.Plus -> { drawLine(color, Offset(w * .5f, w * .18f), Offset(w * .5f, w * .82f), s, StrokeCap.Round); drawLine(color, Offset(w * .18f, w * .5f), Offset(w * .82f, w * .5f), s, StrokeCap.Round) }
+            Glyph.Minus -> drawLine(color, Offset(w * .2f, w * .5f), Offset(w * .8f, w * .5f), s, StrokeCap.Round)
             Glyph.ArrowUp -> { drawLine(color, Offset(w * .5f, w * .85f), Offset(w * .5f, w * .18f), s, StrokeCap.Round)
                 drawPath(Path().apply { moveTo(w * .2f, w * .46f); lineTo(w * .5f, w * .16f); lineTo(w * .8f, w * .46f) }, color, style = stroke) }
+            Glyph.ArrowDown -> { drawLine(color, Offset(w * .5f, w * .15f), Offset(w * .5f, w * .82f), s, StrokeCap.Round)
+                drawPath(Path().apply { moveTo(w * .2f, w * .54f); lineTo(w * .5f, w * .84f); lineTo(w * .8f, w * .54f) }, color, style = stroke) }
+            Glyph.Pencil -> {
+                drawLine(color, Offset(w * .22f, w * .78f), Offset(w * .68f, w * .32f), s, StrokeCap.Round)
+                drawPath(Path().apply { moveTo(w * .74f, w * .14f); lineTo(w * .86f, w * .26f); lineTo(w * .4f, w * .72f); lineTo(w * .28f, w * .6f); close() }, color, style = stroke)
+            }
             Glyph.Stop -> drawRoundRect(color, Offset(w * .25f, w * .25f), Size(w * .5f, w * .5f), CornerRadius(w * .08f))
             Glyph.Wave -> listOf(.3f, .6f, .9f, .6f, .3f).forEachIndexed { i, h -> val x = w * (.18f + i * .16f); drawLine(color, Offset(x, w * (.5f - h * .35f)), Offset(x, w * (.5f + h * .35f)), s, StrokeCap.Round) }
             Glyph.Check -> drawPath(Path().apply { moveTo(w * .2f, w * .52f); lineTo(w * .42f, w * .74f); lineTo(w * .8f, w * .28f) }, color, style = stroke)

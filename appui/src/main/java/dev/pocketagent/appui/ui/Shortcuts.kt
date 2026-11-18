@@ -112,3 +112,113 @@ class ShortcutStore(context: Context) {
         }
     }
 }
+
+/**
+ * AUDIT-G: what the owner chose for the home page's quick actions — how many rows, how many pills a row, which
+ * ones and in what order, and whether the phone may recommend them from use.
+ *
+ * Kept in the same `shortcuts` file as the use record ([ShortcutStore]) so a pill's record, its edits and the
+ * layout the owner picked are one thing, but in its own keys: the store's own JSON stays where it was.
+ */
+class ShortcutPrefs(context: Context) {
+    private val prefs = context.getSharedPreferences("shortcuts", Context.MODE_PRIVATE)
+
+    /** 1..3 rows on the home page. */
+    var rows: Int
+        get() = prefs.getInt(KEY_ROWS, 2).coerceIn(MIN_ROWS, MAX_ROWS)
+        set(value) { prefs.edit().putInt(KEY_ROWS, value.coerceIn(MIN_ROWS, MAX_ROWS)).apply() }
+
+    /** Pills per row; 0 means "as many as fit the row" (the phone works it out from the width). */
+    var perRow: Int
+        get() = prefs.getInt(KEY_PER_ROW, 0).coerceIn(0, maxPerRow)
+        set(value) { prefs.edit().putInt(KEY_PER_ROW, value.coerceIn(0, maxPerRow)).apply() }
+
+    /** Recommend pills from use (frequency and recency); off means the owner's order, untouched. */
+    var autoSuggest: Boolean
+        get() = prefs.getBoolean(KEY_SUGGEST, true)
+        set(value) { prefs.edit().putBoolean(KEY_SUGGEST, value).apply() }
+
+    /** The pills that are on, in the owner's order: keys. Empty means "never touched" (all of them, built-in order). */
+    var order: List<String>
+        get() = prefs.getString(KEY_ORDER, null)?.split('\u0001')?.filter { it.isNotBlank() }.orEmpty()
+        set(value) { prefs.edit().putString(KEY_ORDER, value.joinToString("\u0001")).apply() }
+
+    /** Pills the owner turned off; kept so the list can show them again. */
+    var hidden: Set<String>
+        get() = prefs.getStringSet(KEY_HIDDEN, emptySet()).orEmpty()
+        set(value) { prefs.edit().putStringSet(KEY_HIDDEN, value).apply() }
+
+    /** All of it at once, for a composable that has to draw from one read. */
+    fun snapshot() = Config(rows, perRow, autoSuggest, order, hidden)
+
+    data class Config(val rows: Int, val perRow: Int, val autoSuggest: Boolean, val order: List<String>, val hidden: Set<String>)
+
+    fun reset() {
+        prefs.edit().remove(KEY_ROWS).remove(KEY_PER_ROW).remove(KEY_SUGGEST).remove(KEY_ORDER).remove(KEY_HIDDEN).apply()
+    }
+
+    companion object {
+        const val MIN_ROWS = 1
+        const val MAX_ROWS = 3
+        /** The widest fixed row the phone will show: more than this and the row is cramped at any font. */
+        const val maxPerRow = 5
+        const val KEY_ROWS = "pref_rows"
+        const val KEY_PER_ROW = "pref_per_row"
+        const val KEY_SUGGEST = "pref_suggest"
+        const val KEY_ORDER = "pref_order"
+        const val KEY_HIDDEN = "pref_hidden"
+    }
+}
+
+/**
+ * The list as the home page shows it: the owner's order and hidden set first (a list the owner arranged is
+ * never reordered under them), then — only while [autoSuggest] and only for the pills the owner has not
+ * arranged — the recommendation from use, most used and most recent first.
+ */
+fun arrangeShortcuts(
+    all: List<Shortcut>, order: List<String>, hidden: Set<String>, autoSuggest: Boolean, suggested: List<Shortcut>,
+): List<Shortcut> {
+    val arranged = if (order.isEmpty()) all else order.mapNotNull { k -> all.firstOrNull { it.key == k } } +
+        all.filter { it.key !in order }
+    val shown = arranged.filter { it.key !in hidden }
+    if (!autoSuggest) return shown
+    // Recommendation only fills the tail the owner never ordered; the head keeps their order exactly.
+    val head = if (order.isEmpty()) emptyList() else shown.filter { it.key in order }
+    val tail = shown.filter { it.key !in order }
+    val recommended = suggested.filter { s -> tail.any { it.key == s.key } }.map { s -> tail.first { it.key == s.key } }
+    return head + recommended + tail.filter { t -> recommended.none { it.key == t.key } }
+}
+
+/** How the list splits into rows: [ShortcutPrefs.rows] rows, [perRow] each (0 = one row's worth per row). */
+fun shortcutRows(list: List<Shortcut>, rows: Int, perRow: Int): List<List<Shortcut>> {
+    if (list.isEmpty()) return emptyList()
+    val n = rows.coerceIn(ShortcutPrefs.MIN_ROWS, ShortcutPrefs.MAX_ROWS)
+    // Fixed count: ceil so the last row is the short one; auto: split as evenly as the row count allows.
+    val each = if (perRow > 0) perRow else maxOf(1, (list.size + n - 1) / n)
+    return list.chunked(each).take(n)
+}
+
+/** Move one pill [delta] places in the owner's order; returns the new order (a no-op at either end). */
+fun moveShortcut(order: List<String>, key: String, delta: Int): List<String> {
+    val i = order.indexOf(key)
+    if (i < 0) return order
+    val j = (i + delta).coerceIn(0, order.lastIndex)
+    if (i == j) return order
+    return order.toMutableList().also { it.add(j, it.removeAt(i)) }
+}
+
+/** The order a list the owner has not arranged yet would have: the built-in one. */
+fun defaultOrder(all: List<Shortcut>): List<String> = all.map { it.key }
+
+/** The one app the planner can drive today (M1): everything else is refused in the cat's own words. */
+const val TEST_APP_PKG = "dev.pocketagent.m0target"
+
+/**
+ * AUDIT-G #5: the app a message is for when that app is **not** the one the planner can drive. Null when the
+ * message names no known app (then it is just a sentence) or names the test app.
+ *
+ * Read from the message, not from the pill: a pill and a sentence the owner typed are the same message, and the
+ * refusal must not depend on which one put the words there.
+ */
+fun unsupportedApp(text: String, apps: List<Shortcut>): Shortcut? =
+    ShortcutStore.leading(text, apps)?.first?.takeIf { it.pkg.isNotEmpty() && it.pkg != TEST_APP_PKG }

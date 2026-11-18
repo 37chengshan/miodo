@@ -118,15 +118,4 @@ internal fun CallSettingsPage(onBack: () -> Unit) {
     }
 }
 
-/** The small on/off mark the settings rows use (a filled pill, no platform Switch so it matches the cards). */
-@Composable
-private fun SwitchDot(on: Boolean) {
-    val t = tint
-    Box(
-        Modifier.size(width = 44.dp, height = 26.dp).clip(RoundedCornerShape(13.dp))
-            .background(if (on) t.green else t.tertiaryFill).padding(horizontal = 3.dp),
-        contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
-    ) {
-        Box(Modifier.size(20.dp).clip(CircleShape).background(if (on) t.card else t.card.copy(alpha = .9f)))
-    }
-}
+

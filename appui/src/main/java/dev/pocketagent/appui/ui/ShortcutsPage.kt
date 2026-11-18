@@ -1,0 +1,211 @@
+package dev.pocketagent.appui.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import dev.pocketagent.appui.R
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import dev.pocketagent.appui.mascot.MascotState
+
+/*
+ * AUDIT-G: Settings → 快捷句. How many rows the home page shows, how many pills a row, which pills and in what
+ * order, whether the phone may recommend them from use, and the way back to the built-in list.
+ *
+ * Rows use the same kit as every other settings page ([GroupedPage], [Section], [SettingRow]). The list is the
+ * one place that does not: a row per pill, with the pill itself as a brand-coloured chip so the owner sees what
+ * they are ordering, a switch, and — because a drag is not a thing TalkBack can do — the same two moves as
+ * buttons, which is how the gate tests order.
+ */
+
+@Composable
+internal fun ShortcutsPage(onBack: () -> Unit) {
+    val t = tint
+    val ctx = LocalContext.current
+    val store = remember { ShortcutStore(ctx.applicationContext) }
+    val prefs = remember { ShortcutPrefs(ctx.applicationContext) }
+    val zh = remember { ctx.resources.configuration.locales[0].language.startsWith("zh") }
+    val examples = remember(zh) { shortcuts(if (zh) "zh" else "en") }
+    val apps = remember { knownApps }
+    var rows by remember { mutableIntStateOf(prefs.rows) }
+    var perRow by remember { mutableIntStateOf(prefs.perRow) }
+    var suggest by remember { mutableStateOf(prefs.autoSuggest) }
+    var order by remember { mutableStateOf(prefs.order) }
+    var hidden by remember { mutableStateOf(prefs.hidden) }
+    var askingReset by remember { mutableStateOf(false) }
+    // A list the owner never arranged starts from the built-in order.
+    val arranged = remember(order, hidden, suggest) {
+        val base = if (order.isEmpty()) defaultOrder(examples) else order + examples.map { it.key }.filter { it !in order }
+        arrangeShortcuts(examples, base, hidden, suggest, store.rank(examples, apps))
+    }
+    val backdrop = rememberLayerBackdrop()
+    // Which pill the editor is open on, and the key it replaces (null = a new one).
+    var editing by remember { mutableStateOf<Pair<Shortcut, String?>?>(null) }
+
+    GroupedPage(stringResource(R.string.settings_shortcuts), onBack) {
+        Section(header = stringResource(R.string.shortcuts_rows), footer = stringResource(R.string.shortcuts_rows_footer)) {
+            StepRow(stringResource(R.string.shortcuts_rows_count), rows, ShortcutPrefs.MIN_ROWS, ShortcutPrefs.MAX_ROWS,
+                last = false,
+                onChange = { rows = it; prefs.rows = it; if (perRow > 0) { perRow = 0; prefs.perRow = 0 } })
+            val auto = stringResource(R.string.shortcuts_per_row_auto)
+            StepRow(stringResource(R.string.shortcuts_per_row), perRow, 0, ShortcutPrefs.maxPerRow,
+                last = true,
+                label = { if (it == 0) auto else it.toString() },
+                onChange = { perRow = it; prefs.perRow = it })
+        }
+
+        Section(header = stringResource(R.string.shortcuts_suggest), footer = stringResource(R.string.shortcuts_suggest_footer)) {
+            SettingRow(stringResource(R.string.shortcuts_auto_suggest), sub = stringResource(R.string.shortcuts_auto_suggest_why),
+                last = true, chevron = false, trailing = { SwitchDot(on = suggest) },
+                onClick = { suggest = !suggest; prefs.autoSuggest = suggest })
+        }
+
+        // The list: one row a pill, a switch, and the two moves as buttons (a drag is not something TalkBack can do).
+        Section(header = stringResource(R.string.shortcuts_list), footer = stringResource(R.string.shortcuts_list_footer)) {
+            if (arranged.isEmpty()) {
+                SettingRow(stringResource(R.string.shortcuts_empty), last = true, chevron = false)
+            } else arranged.forEachIndexed { i, s ->
+                ShortcutSettingRow(
+                    s = s, on = s.key !in hidden, first = i == 0, last = i == arranged.lastIndex,
+                    onToggle = {
+                        val next = if (s.key in hidden) hidden - s.key else hidden + s.key
+                        hidden = next; prefs.hidden = next
+                    },
+                    onUp = { val o = moveShortcut(effectiveOrder(order, examples), s.key, -1); order = o; prefs.order = o },
+                    onDown = { val o = moveShortcut(effectiveOrder(order, examples), s.key, +1); order = o; prefs.order = o },
+                    onEdit = { editing = s to s.key },
+                )
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+        MainButton(stringResource(R.string.shortcuts_add)) { editing = newShortcutDraft(examples) to null }
+
+        Section(footer = stringResource(R.string.shortcuts_reset_footer)) {
+            SettingRow(stringResource(R.string.shortcuts_reset), last = true, chevron = false, titleColor = t.red,
+                onClick = { askingReset = true })
+        }
+        if (askingReset) ConfirmCard(
+            title = stringResource(R.string.shortcuts_reset_title),
+            body = stringResource(R.string.shortcuts_reset_body),
+            confirm = stringResource(R.string.shortcuts_reset_confirm),
+            cancel = stringResource(R.string.cancel),
+            onConfirm = {
+                askingReset = false
+                prefs.reset()
+                rows = prefs.rows; perRow = prefs.perRow; suggest = prefs.autoSuggest; order = prefs.order; hidden = prefs.hidden
+            },
+            onCancel = { askingReset = false },
+        )
+    }
+    editing?.let { (s, key) ->
+        ShortcutEditor(s, (examples + apps).distinctBy { it.pkg }, zh, backdrop,
+            onSave = { sentence, pkg ->
+                // A new pill is inserted at the front of the owner's order so it is visible at once.
+                if (key == null) {
+                    val k = ShortcutStore.normalize(sentence)
+                    if (k.isNotEmpty() && k !in effectiveOrder(order, examples)) prefs.order = listOf(k) + effectiveOrder(order, examples)
+                    store.edit(k, sentence, pkg)
+                    order = prefs.order; hidden = prefs.hidden
+                } else store.edit(key, sentence, pkg)
+            },
+            onClose = { editing = null })
+    }
+}
+
+/** The order the moves work on: the owner's, or the built-in one when they never arranged it. */
+internal fun effectiveOrder(order: List<String>, all: List<Shortcut>): List<String> =
+    if (order.isEmpty()) defaultOrder(all) else order + all.map { it.key }.filter { it !in order }
+
+/** A blank pill for "add": the picker starts on no app, and Save asks for a sentence. */
+internal fun newShortcutDraft(all: List<Shortcut>): Shortcut =
+    Shortcut("", "", "", "", all.firstOrNull()?.brand ?: 0xFF0177FD, key = "custom:" + android.os.SystemClock.elapsedRealtime())
+
+/** A `–  3  +` stepper as a settings row: the same height and hairline as every other row. */
+@Composable
+private fun StepRow(
+    title: String, value: Int, min: Int, max: Int, last: Boolean,
+    label: (Int) -> String = { it.toString() },
+    onChange: (Int) -> Unit,
+) {
+    val t = tint
+    SettingRow(title, last = last, chevron = false, trailing = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            StepButton(if (value > min) t.label else t.tertiaryLabel, R.string.cd_minus) { if (value > min) onChange(value - 1) }
+            BasicText(label(value), Modifier.widthIn(min = 56.dp), maxLines = 1,
+                style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body, textAlign = TextAlign.Center))
+            StepButton(if (value < max) t.label else t.tertiaryLabel, R.string.cd_plus) { if (value < max) onChange(value + 1) }
+        }
+    })
+}
+
+@Composable
+private fun StepButton(colour: androidx.compose.ui.graphics.Color, label: Int, onClick: () -> Unit) {
+    val text = stringResource(label)
+    Box(Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = text }, contentAlignment = Alignment.Center) {
+        // A glyph, not a character: the same weight as the rest of the kit.
+        if (label == R.string.cd_minus) GlyphIcon(Glyph.Minus, colour, size = 14.dp, weight = 2.2.dp)
+        else GlyphIcon(Glyph.Plus, colour, size = 14.dp, weight = 2.2.dp)
+    }
+}
+
+/**
+ * One pill in the list. The chip is the pill's own brand card, so the order on this page matches the order on
+ * the home page; [onUp]/[onDown] are the moves a drag would make, reachable by TalkBack.
+ */
+@Composable
+private fun ShortcutSettingRow(
+    s: Shortcut, on: Boolean, first: Boolean, last: Boolean,
+    onToggle: () -> Unit, onUp: () -> Unit, onDown: () -> Unit, onEdit: () -> Unit,
+) {
+    val t = tint
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SwitchDot(on = on, onClickLabel = stringResource(if (on) R.string.cd_turn_off else R.string.cd_turn_on), onClick = onToggle)
+            Box(Modifier.weight(1f).padding(start = 2.dp)) {
+                Row(Modifier.height(34.dp).brandCard(Color(s.brand), RoundedCornerShape(50)), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    if (s.pkg.isEmpty()) PocketPicture(MascotState.Idle, 18.dp) else AppIcon(s.pkg, s.app, s.brand, 18.dp)
+                    BasicText(listOf(s.app, s.action).filter { it.isNotEmpty() }.joinToString("  "), maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        style = TextStyle(color = t.label.copy(alpha = if (on) 1f else .45f), fontSize = IosType.subheadline))
+                }
+            }
+            // The two moves, and Edit. Up/Down are the accessible form of a drag; both are 36 dp targets.
+            MoveButton(Glyph.ArrowUp, R.string.cd_move_up, enabled = !first, onClick = onUp)
+            MoveButton(Glyph.ArrowDown, R.string.cd_move_down, enabled = !last, onClick = onDown)
+            MoveButton(Glyph.Pencil, R.string.cd_edit, enabled = true, onClick = onEdit)
+        }
+        if (!last) Box(Modifier.padding(start = 16.dp).fillMaxWidth().height(0.5.dp).background(t.line))
+    }
+}
+
+@Composable
+private fun MoveButton(glyph: Glyph, label: Int, enabled: Boolean, onClick: () -> Unit) {
+    val t = tint
+    val text = stringResource(label)
+    Box(Modifier.size(36.dp).clip(CircleShape)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = text },
+        contentAlignment = Alignment.Center) {
+        GlyphIcon(glyph, if (enabled) t.blueText else t.tertiaryLabel, size = 14.dp, weight = 2.2.dp)
+    }
+}
