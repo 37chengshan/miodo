@@ -1,5 +1,7 @@
 # OWNUI-HITTEST 报告 — 注入前逐点 hit-test
 
+> FIX1（三处）已落实，见文末。
+
 工作目录 `/tmp/pa-hit`（branch `audit/ownui-hittest`，基于 `t10/integrate` `7c7815a`，已含 SEC-PWD）。只动 `m0c-core`、`m0c-lib`，未碰 UI，未开模拟器。
 
 ## 问题（已修复）
@@ -49,3 +51,40 @@
 
 - Pinky 的 `accessibilityDataSensitive` 浮层标记：会影响 e2e harness 与 Android 15+ 注入，留待单独评估。
 - 真机/模拟器验证：hit test 的实际遮挡行为（尤其 IME 与系统弹窗的 layer）需要设备；JVM 侧只证明决策逻辑与"拒绝→不注入→留痕"的链路。
+
+## FIX1：三处
+
+### 1【fail-open】拿不到 root 的窗口曾经被直接跳过
+
+`window.root ?: continue` 与 `packageName ?: continue` 会把**安全窗口、锁屏/keyguard、部分系统窗口和 overlay** 整个丢掉——而它们恰恰是最该算遮挡的。跳过之后 `HitTest` 看不到它们，点击直接穿过去。
+
+改法：
+- 映射抽成纯函数 `OcclusionWindow.fromPlatform(windowId, platformType, layer, bounds: Bounds?, rootPkg: String?)`，Android 常量在纯函数里重复一份，使它离开设备也能测。
+- `rootPkg == null` **不丢窗口**：`pkg` 记 `UNKNOWN_PKG = "?"`。它仍占着自己的矩形，因此仍然遮挡。
+- 只有**几何拿不到**（`getBoundsInScreen` 失败或 rect 为空）才映射为 null，而 `OcclusionWindow.capture()` 遇到任何一个 null 就返回**空列表**；`HitTest.test` 对空列表判 `OFF_SCREEN`——即整个 capture fail-closed，而不是"看不见就当没遮挡"。
+- `typeOf()` 把未知常量一律映射为 `SYSTEM`，绝不让未知值读成目标自己的 APPLICATION 窗口。
+
+| 测试 | 断言 |
+|---|---|
+| `aWindowWithAnUnreadableOwnerStillOccludes` | `rootPkg=null`、更高 layer、覆盖点击点 → `Occluded(SYSTEM, "?")` |
+| `aWindowWithNoGeometryMakesTheWholeCaptureFailClosed` | 任一窗口无几何 → `capture()` 为空列表 → `HitTest.test` 判 `OFF_SCREEN` |
+| `thePlatformTypeMappingKeepsUnknownsOnTheSafeSide` | 1/2/3/4 映射正确，未知 99 → `SYSTEM` |
+
+### 2 删掉 `OcclusionWindow.isTargetActivity`
+
+它被计算出来却从未参与判定（`HitTest` 只比 `windowId`），而它的计算会给**每次点击**多跑一遍 `resolveOwnWindowActivity` + `inboxAffinityOk`。已删除；`HitTestTest` 里那条用例改为验证「目标自己的窗口不算遮挡」，并显式说明判定只靠 windowId、包名不参与。
+
+`resolveOwnWindowActivity` 本身保留：它是观测路径原有逻辑，不是这次新增的调用。
+
+### 3 `recycle()`：不需要
+
+`minSdk = 34`；`AccessibilityNodeInfo.recycle()` 自 API 33 起已是 no-op。已在 `captureOcclusionWindows` 的注释里写明，避免以后有人照着老代码补一个无用调用。
+
+### 变异（2 条，各变红后还原）
+
+| 变异 | 变红的测试 |
+|---|---|
+| M5 包名未知就丢窗口（恢复旧 fail-open） | `aWindowWithAnUnreadableOwnerStillOccludes` |
+| M6 无几何的窗口只是跳过、不让整个 capture 失败 | `aWindowWithNoGeometryMakesTheWholeCaptureFailClosed` |
+
+总计：`HitTestTest` 12 个（原 9 + 新 3），`:m0c-core` 137 个测试全绿。

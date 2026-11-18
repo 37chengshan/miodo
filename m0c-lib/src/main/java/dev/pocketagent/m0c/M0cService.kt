@@ -391,53 +391,43 @@ class M0cService : AccessibilityService() {
         }
 
     /**
-     * Every window that can cover a point, top-down by layer — the input to [HitTest].
+     * Every window that can cover a point — the input to [dev.pocketagent.engine.HitTest].
      *
-     * Deliberately **all** windows, not just application ones: the whole point is to find what
-     * is actually drawn at the pixel, and that is often a system dialog, the notification shade,
-     * the IME, or one of our own overlays. Our own windows are included too, with
-     * [dev.pocketagent.engine.OcclusionWindow.isTargetActivity] true only for the bundled inbox
-     * (the whitelist the engine already enforces); every other one of ours is an occluder.
+     * Deliberately **all** windows, not just application ones: the whole point is to find what is
+     * actually drawn at the pixel, and that is often a system dialog, the notification shade, the
+     * IME, or one of our own overlays.
+     *
+     * A window with an unreadable root is **kept**, not skipped. Secure windows, the keyguard and
+     * some system overlays hide their root, and those are precisely the ones a tap must not slip
+     * through; the package becomes [dev.pocketagent.engine.OcclusionWindow.UNKNOWN_PKG]. Only a
+     * window with no geometry at all is unusable, and then the whole capture returns empty, which
+     * [dev.pocketagent.engine.HitTest.test] treats as a refusal.
+     *
+     * No `recycle()`: `minSdk` is 34, and `AccessibilityNodeInfo.recycle()` has been a no-op since
+     * API 33.
      */
     fun captureOcclusionWindows(): List<dev.pocketagent.engine.OcclusionWindow> =
         onMain {
             val all = runCatching { windows }.getOrNull().orEmpty()
-            val out = mutableListOf<dev.pocketagent.engine.OcclusionWindow>()
-            for (window in all) {
-                val root = runCatching { window.root }.getOrNull() ?: continue
-                val pkg = root.packageName?.toString() ?: continue
+            val mapped = all.map { window ->
                 val rect = android.graphics.Rect()
-                runCatching { window.getBoundsInScreen(rect) }.getOrElse { continue }
-                val activity = if (pkg == packageName) {
-                    resolveOwnWindowActivity(window, window.isActive || window.isFocused)
-                } else {
-                    null
-                }
-                val isTarget = pkg == packageName && inboxAffinityOk() &&
-                    activity != null && activity == inboxComponent()
-                out += dev.pocketagent.engine.OcclusionWindow(
+                val hasBounds = runCatching { window.getBoundsInScreen(rect) }.isSuccess &&
+                    !rect.isEmpty
+                val pkg = runCatching { window.root?.packageName?.toString() }.getOrNull()
+                dev.pocketagent.engine.OcclusionWindow.fromPlatform(
                     windowId = window.id,
-                    pkg = pkg,
+                    platformType = window.type,
                     layer = window.layer,
-                    type = windowTypeOf(window.type),
-                    left = rect.left,
-                    top = rect.top,
-                    right = rect.right,
-                    bottom = rect.bottom,
-                    isTargetActivity = isTarget,
+                    bounds = if (hasBounds) {
+                        Bounds(rect.left, rect.top, rect.right, rect.bottom)
+                    } else {
+                        null
+                    },
+                    rootPkg = pkg,
                 )
             }
-            out
+            dev.pocketagent.engine.OcclusionWindow.capture(mapped)
         }
-
-    /** The contract's window kinds, from `AccessibilityWindowInfo`'s integer types. */
-    private fun windowTypeOf(type: Int): WindowType = when (type) {
-        AccessibilityWindowInfo.TYPE_APPLICATION -> WindowType.APPLICATION
-        AccessibilityWindowInfo.TYPE_INPUT_METHOD -> WindowType.INPUT_METHOD
-        AccessibilityWindowInfo.TYPE_SYSTEM -> WindowType.SYSTEM
-        AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> WindowType.ACCESSIBILITY_OVERLAY
-        else -> WindowType.SYSTEM
-    }
 
     private fun collectElements(
         root: AccessibilityNodeInfo,

@@ -1,5 +1,6 @@
 package dev.pocketagent.engine
 
+import dev.pocketagent.contracts.Bounds
 import dev.pocketagent.contracts.WindowType
 
 /**
@@ -19,14 +20,67 @@ data class OcclusionWindow(
     val top: Int,
     val right: Int,
     val bottom: Int,
-    /**
-     * True when this window belongs to pocket-agent and is the whitelisted target activity (the
-     * bundled inbox). Every other window of ours — capsule, approval sheet, settings, chat — is an
-     * overlay and occludes.
-     */
-    val isTargetActivity: Boolean = false,
 ) {
     fun contains(x: Int, y: Int): Boolean = x >= left && x < right && y >= top && y < bottom
+
+    companion object {
+        /**
+         * The package recorded for a window whose owner cannot be determined.
+         *
+         * A window with no readable root is *exactly* the kind that occludes and must not be
+         * skipped: a secure window, a keyguard surface, some system overlays. So an unknown owner
+         * is a placeholder, not a reason to drop the window.
+         */
+        const val UNKNOWN_PKG: String = "?"
+
+        /**
+         * Pure mapping from one platform window's fields to an [OcclusionWindow].
+         *
+         * [bounds] is null only when the platform would not report geometry at all; the caller
+         * turns that into a fail-closed refusal, because a window we cannot place might be
+         * anywhere. [rootPkg] null means the owner is unreadable, which is *not* fatal: the window
+         * still occupies its rectangle and therefore still occludes.
+         *
+         * [platformType] is `AccessibilityWindowInfo.getType()`; the constants are Android API
+         * values and are stable, repeated here so this stays a pure JVM function.
+         */
+        fun fromPlatform(
+            windowId: Int,
+            platformType: Int,
+            layer: Int,
+            bounds: Bounds?,
+            rootPkg: String?,
+        ): OcclusionWindow? {
+            if (bounds == null) return null
+            return OcclusionWindow(
+                windowId = windowId,
+                pkg = rootPkg?.takeIf { it.isNotEmpty() } ?: UNKNOWN_PKG,
+                layer = layer,
+                type = typeOf(platformType),
+                left = bounds.left,
+                top = bounds.top,
+                right = bounds.right,
+                bottom = bounds.bottom,
+            )
+        }
+
+        /** `AccessibilityWindowInfo.TYPE_*` to the contract's kinds; anything odd reads as SYSTEM. */
+        fun typeOf(platformType: Int): WindowType = when (platformType) {
+            1 -> WindowType.APPLICATION          // TYPE_APPLICATION
+            2 -> WindowType.INPUT_METHOD         // TYPE_INPUT_METHOD
+            4 -> WindowType.ACCESSIBILITY_OVERLAY // TYPE_ACCESSIBILITY_OVERLAY
+            else -> WindowType.SYSTEM            // 3 TYPE_SYSTEM, 5 SPLIT_SCREEN_DIVIDER, and unknown
+        }
+
+        /**
+         * Every captured window, or an empty list when the screen could not be read.
+         *
+         * Empty is the fail-closed answer: [HitTest.test] refuses a tap with no windows, so a
+         * failed capture can never be mistaken for "nothing is covering the point".
+         */
+        fun capture(platform: List<OcclusionWindow?>): List<OcclusionWindow> =
+            if (platform.any { it == null }) emptyList() else platform.filterNotNull()
+    }
 }
 
 /** The verdict for one coordinate tap. */

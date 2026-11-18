@@ -26,7 +26,6 @@ class HitTestTest {
         type: WindowType = WindowType.APPLICATION,
         pkg: String = TARGET_PKG,
         bounds: IntArray = intArrayOf(0, 0, screen, 2400),
-        isTarget: Boolean = false,
     ) = OcclusionWindow(
         windowId = id,
         pkg = pkg,
@@ -36,7 +35,6 @@ class HitTestTest {
         top = bounds[1],
         right = bounds[2],
         bottom = bounds[3],
-        isTargetActivity = isTarget,
     )
 
     @Test
@@ -106,10 +104,58 @@ class HitTestTest {
     }
 
     @Test
-    fun theOwnTargetActivityIsNotAnOccluderForItself() {
-        // The bundled inbox is ours and is the target: it must behave like any target window.
-        val inbox = window(10, layer = 2, pkg = OWN_PKG, isTarget = true)
+    fun theTargetsOwnWindowIsNotAnOccluderForItself() {
+        // Our own inbox is a legitimate target; identity is the window id, and package is not part
+        // of the decision (an unreadable package must not change it either).
+        val inbox = window(10, layer = 2, pkg = OWN_PKG)
         assertEquals(HitTestResult.Clear, HitTest.test(540, 1200, targetWindowId = 10, windows = listOf(inbox)))
+    }
+
+    @Test
+    fun aWindowWithAnUnreadableOwnerStillOccludes() {
+        // The fail-open this pins: a secure window or the keyguard hides its root. Skipping it
+        // because the package is unknown is exactly backwards — it is the window most likely to be
+        // covering the point, and the tap must not pass through it.
+        val secure = OcclusionWindow.fromPlatform(
+            windowId = 31,
+            platformType = 3, // TYPE_SYSTEM
+            layer = 9,
+            bounds = dev.pocketagent.contracts.Bounds(0, 0, screen, 2400),
+            rootPkg = null,
+        ) ?: throw AssertionError("a window with geometry must be mapped even with no package")
+        assertEquals(OcclusionWindow.UNKNOWN_PKG, secure.pkg)
+
+        val verdict = HitTest.test(540, 1200, targetWindowId = 10, windows = listOf(window(10, layer = 2), secure))
+        val occluded = verdict as? HitTestResult.Occluded
+            ?: throw AssertionError("an unreadable-root window must still refuse the tap, got $verdict")
+        assertEquals(WindowType.SYSTEM, occluded.windowType)
+        assertEquals(OcclusionWindow.UNKNOWN_PKG, occluded.pkg)
+    }
+
+    @Test
+    fun aWindowWithNoGeometryMakesTheWholeCaptureFailClosed() {
+        // Geometry is the one thing that cannot be guessed: a window we cannot place might be
+        // anywhere, so the capture reports nothing and the tap is refused.
+        val mapped = listOf(
+            OcclusionWindow.fromPlatform(1, 1, 2, dev.pocketagent.contracts.Bounds(0, 0, 100, 100), TARGET_PKG),
+            OcclusionWindow.fromPlatform(2, 3, 9, null, null),
+        )
+        assertEquals(emptyList<OcclusionWindow>(), OcclusionWindow.capture(mapped))
+        // And an empty capture is a refusal, not a pass.
+        assertEquals(
+            HitTestResult.OffScreen(HitTest.OFF_SCREEN),
+            HitTest.test(540, 1200, 10, OcclusionWindow.capture(mapped)),
+        )
+    }
+
+    @Test
+    fun thePlatformTypeMappingKeepsUnknownsOnTheSafeSide() {
+        assertEquals(WindowType.APPLICATION, OcclusionWindow.typeOf(1))
+        assertEquals(WindowType.INPUT_METHOD, OcclusionWindow.typeOf(2))
+        assertEquals(WindowType.SYSTEM, OcclusionWindow.typeOf(3))
+        assertEquals(WindowType.ACCESSIBILITY_OVERLAY, OcclusionWindow.typeOf(4))
+        // An unknown constant must never read as the target's own application window.
+        assertEquals(WindowType.SYSTEM, OcclusionWindow.typeOf(99))
     }
 
     @Test
