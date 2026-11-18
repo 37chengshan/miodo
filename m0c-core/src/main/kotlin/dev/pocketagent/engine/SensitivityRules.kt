@@ -65,16 +65,23 @@ object SensitivityRules {
     fun normalize(text: String): String =
         text.filter { it.isLetterOrDigit() }.lowercase()
 
-    fun matchesTerm(text: String?): Boolean {
-        if (text.isNullOrBlank()) return false
-        val normalized = normalize(text)
-        return terms.any { normalized.contains(it) }
-    }
+    /**
+     * Whether the label names a risk.
+     *
+     * Two layers, in this order and for this reason:
+     *  1. [terms] — the original 17 Chinese words, matched exactly as before (substring of the label with
+     *     its punctuation and spacing removed). Their behaviour must not change: they are what the shipped
+     *     app has been asking about, and a regression here is a silent behaviour change.
+     *  2. [RiskLabels] — the multilingual tables ported from Pinky, matched by whole word (Latin/Cyrillic)
+     *     or by prefix (CJK). See [RiskWords] for the source and licence.
+     */
+    fun matchesTerm(text: String?): Boolean = matchingTerm(text) != null
 
     fun matchingTerm(text: String?): String? {
         if (text.isNullOrBlank()) return null
         val normalized = normalize(text)
-        return terms.firstOrNull { normalized.contains(it) }
+        terms.firstOrNull { normalized.contains(it) }?.let { return it }
+        return RiskLabels.find(text)?.term
     }
 
     /**
