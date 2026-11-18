@@ -215,10 +215,10 @@ single-APK item (highest priority) is done and verified on-device.
    process/task (`android:process=":inbox"`, `taskAffinity=…appui.inbox`), so the launcher still
    shows exactly one icon. `appui/src/main/res/layout/activity_inbox.xml` is the chat screen
    (`id/title`, `id/input`, `id/send`), and sending appends `{"to","body","ts"}` to `files/sent.jsonl`.
-2. **The target is identified by window/activity, never by package alone.** `EngineConfig.coHostedTarget`
-   (default **false**) is the only thing that lets the engine act on a package that is also ours;
-   `:m0c-lib` sets it only when the inbox activity is present in-process. Capsule and approval windows
-   are overlay/system windows and stay refused in both modes.
+2. **The target is identified by window/activity, never by package alone.** `EngineConfig.targetActivity`
+   (default **null**) is the only whitelist entry that lets the engine act on a package that is also
+   ours; `:m0c-lib` sets it only when the inbox activity is present in-process and declares its own
+   affinity. See "Own UI is a whitelist" below for the full rule.
 3. **Debug-only command surface moved with the engine.** `:appui` debug manifest declares
    `InboxTestHooks` (CLEAR/SET_TITLE/SET_INPUT/…) in `:inbox` and `EngineTestHooks` (`dev.pocketagent.m0c.CMD`,
    `android.permission.DUMP`) in the app process. Release builds declare neither.
@@ -236,28 +236,49 @@ single-APK item (highest priority) is done and verified on-device.
    pass `-f 32` (STOPPED apps drop them otherwise); the inbox hook actions keep their historical
    `dev.pocketagent.m0target.*` namespace; focus+owner come from one WindowManager snapshot.
 
-### Oracle reconciliation (needs coordinator review)
-`E11-own-ui-not-observable` used to assert that a snapshot contains **no window of our own package**.
-With the inbox bundled into that package the old assertion can never be true when the inbox is open,
-which is exactly the case the scenario sets up. The probe now reports what the rule actually protects:
-`ownUiPresent = overlay/system windows or capsule/approval elements`, and the scenario fails on those.
-The core-level guarantee is unchanged and separately tested: an observation carrying our approval UI
-makes `submit()` hand off with `observation_contains_own_ui` and zero dispatches.
+### Own UI is a whitelist (coordinator ruling, 2026-11-18)
+"Own UI" is **our package minus the whitelisted inbox activity**, never "not an overlay". A blacklist
+(overlay/system windows + capsule elements) would have let the engine tap our own `MainActivity` —
+chat, settings, model keys, the pre-send toggle — because that window is a plain APPLICATION window.
+
+- `EngineConfig.targetActivity` (default **null**) is the single whitelist entry. It is set only when
+  the inbox activity is present in-process *and* declares its own task affinity
+  (`inboxAffinityOk()`); otherwise every own window stays own UI.
+- `DispatchGate.isOwnUi`: a target in our package is dispatchable only when the request names that
+  exact activity component. Overlay/system windows are refused in every configuration.
+- `ApprovalEngine` observation rule: any own window whose `Window.activity` is not the whitelist
+  entry fails the observation (`observation_contains_own_ui`). Own *elements* are checked by window id
+  against the whitelisted windows, so an element from a second own window cannot ride along.
+- The backend attributes our windows to activities from `TYPE_WINDOW_STATE_CHANGED` (keyed by window
+  id, normalised to `pkg/cls`). Bringing a task back with `REORDER_TO_FRONT` does not always emit that
+  event, so the **active** own window may fall back to our topmost task's `topActivity` — and only
+  when that activity is the inbox. Non-active own windows are never attributed by fallback.
+- `E11-own-ui-not-observable` keeps its original meaning: the snapshot must contain no own UI. The
+  probe reports `ownWindows`/`ownElements` (whitelist-aware) and the runner fails on either.
+
+Three required cases are covered by `ScenarioOracleTest`:
+| Case | Test | Result |
+|---|---|---|
+| ① MainActivity 在前台 | `ownChatActivityForegroundIsRejected` | HANDOFF `observation_contains_own_ui`, 0 dispatches |
+| ② inbox 前台 + 喵办审批 overlay 也在 | `inboxForegroundWithOurOverlayIsRejected` (overlay and system variants) | HANDOFF, 0 dispatches |
+| ③ inbox 前台、无其它自有窗口 | `inboxForegroundAloneIsAllowed` | approval requested, exactly 1 dispatch after auth |
 
 ### Verification (emulator-5564, clean AVD `pa-t5a-clean`, one instance at a time)
 | Suite | Result |
 |---|---|
-| `:m0c-core:test` | BUILD SUCCESSFUL (incl. new `coHostedTargetIsOptInAndStillRefusesOurOverlay`, `observationWithOwnUiIsRejected`) |
+| `:m0c-core:test` | BUILD SUCCESSFUL (incl. the three whitelist cases above, `coHostedTargetIsOptInAndStillRefusesOurOverlay`, `observationWithOwnUiIsRejected`) |
 | `:agent:testDebugUnitTest` | BUILD SUCCESSFUL (incl. new `bundledInboxRetargetsThePlanToOurOwnPackage`) |
-| `run_e2e.py --serial emulator-5564` | **20/20 twice** (E1–E19 + E10) |
+| `run_e2e.py --serial emulator-5564` | **20/20 twice after the whitelist change** (E1–E19 + E10) |
 | `m1_e2e.sh emulator-5564` | **4/4 twice** (2 default + deny + plan_running A/B) |
 
 ### Mutation checks (3, all red)
 | Mutation | Caught by |
 |---|---|
-| `DispatchGate.isOwnUi` never refuses own package | `coHostedTargetIsOptInAndStillRefusesOurOverlay` FAILED |
-| `observation_contains_own_ui` check disabled | `observationWithOwnUiIsRejected` FAILED |
+| `DispatchGate.isOwnUi` ignores the activity (any own window with a whitelist passes) | `coHostedTargetIsOptInAndStillRefusesOurOverlay` FAILED |
+| Both observation own-UI checks disabled | ① ② `observationWithOwnUiIsRejected` all FAILED |
 | `finishCurrent()` no longer cancels the prompt | device: E8 after E7 FAILED (`capsule did not appear`) |
+
+Also verified: `:appui:assembleRelease` contains no `InboxTestHooks`/`EngineTestHooks` strings.
 
 ### Known residual
 - `emulator-5562` was left offline by an earlier instance (not this worker's); the coordinator closed it.

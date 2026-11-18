@@ -19,16 +19,24 @@ data class EngineConfig(
     /** App-specific conversation title ref (m0target: dev.pocketagent.m0target:id/title). */
     val recipientRef: String? = null,
     /**
-     * True only when the target app is co-hosted inside our own APK (the bundled
-     * M0 Inbox in the single-APK build). Even then, only the target package becomes
-     * dispatchable: capsule/approval windows are still refused by window type and
-     * never captured into the observation. Default false keeps G12 strict.
+     * Whitelist for the single-APK build where the target activity ships inside our own
+     * APK. Only windows whose [dev.pocketagent.contracts.Window.activity] equals this
+     * component (and which carry the inbox task affinity, checked by the backend) are
+     * legitimate targets. Every other window of [ownPackage] stays own UI: the engine
+     * refuses targets in it and fails an observation that contains it. Null (the
+     * default) keeps G12 strict: the whole own package is own UI.
+     *
+     * Example: `dev.pocketagent.appui/dev.pocketagent.appui.inbox.InboxActivity`.
      */
-    val coHostedTarget: Boolean = false,
+    val targetActivity: String? = null,
+
     /** Reject observations older than this many wall-clock millis. */
     val observationMaxAgeMillis: Long = 15_000L,
     val serviceSessionId: String = "default",
 ) {
+    /** True when a co-hosted target activity is whitelisted (single-APK build). */
+    val coHostedTarget: Boolean get() = targetActivity != null
+
     init {
         require(taskId.isNotBlank()) { "taskId must not be blank" }
         require(ownPackage.isNotBlank()) { "ownPackage must not be blank" }

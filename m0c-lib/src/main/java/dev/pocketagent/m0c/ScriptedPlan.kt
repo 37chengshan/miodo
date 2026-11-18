@@ -29,6 +29,10 @@ class ScriptedPlan(
     private val body = plannedBody ?: "T5B-$nonce"
     private val targetPkg = service.targetPackage
 
+    /** Whitelisted activity component when the target is bundled in this APK, else null. */
+    private val targetActivity: String? =
+        if (targetPkg == service.packageName) service.inboxComponent() else null
+
     fun run() {
         try {
             service.recorder.record(
@@ -77,6 +81,7 @@ class ScriptedPlan(
                 dev.pocketagent.contracts.ActionTarget(
                     ref = "$targetPkg:id/input", pkg = targetPkg,
                     windowId = 0, windowType = dev.pocketagent.contracts.WindowType.APPLICATION,
+                    activity = targetActivity,
                 ),
             )?.hintText?.toString() }.getOrNull()
             if (plannedBody != null && plannedHint != null && plannedBody == plannedHint) {
@@ -224,6 +229,7 @@ class ScriptedPlan(
             windowType = WindowType.APPLICATION,
             role = role,
             label = label,
+            activity = targetActivity,
         ),
         params = params,
         expectedEffect = expectedEffect,

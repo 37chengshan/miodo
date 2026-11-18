@@ -62,7 +62,12 @@ internal class DispatchGate(
     private val permitCounter = AtomicLong(0L)
     fun isOwnUi(request: ActionRequest): Boolean {
         val target = request.target
-        return (target.pkg == config.ownPackage && !config.coHostedTarget) ||
+        // Whitelist: our own package is dispatchable only through the one whitelisted
+        // target activity, and never through an overlay/system window.
+        val ownPackageAllowed = target.pkg == config.ownPackage &&
+            config.targetActivity != null &&
+            target.activity == config.targetActivity
+        return (target.pkg == config.ownPackage && !ownPackageAllowed) ||
             target.windowType == WindowType.ACCESSIBILITY_OVERLAY ||
             target.windowType == WindowType.SYSTEM
     }

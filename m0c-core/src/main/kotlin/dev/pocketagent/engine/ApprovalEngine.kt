@@ -702,9 +702,25 @@ class ApprovalEngine(
         val now = clock.now()
         if (observation.capturedAt > now + 2_000L) return "observation_from_future"
         if (now - observation.capturedAt > config.observationMaxAgeMillis) return "observation_stale"
-        if (!config.coHostedTarget &&
-            (observation.elements.any { it.pkg == config.ownPackage } ||
-                observation.windows.any { it.pkg == config.ownPackage })
+        // Whitelist, not a blacklist: every window of our package is own UI except the
+        // one whitelisted co-hosted target activity. Unknown activity => own UI.
+        val whitelistedWindows = observation.windows.filter {
+            it.pkg == config.ownPackage &&
+                config.targetActivity != null &&
+                it.activity == config.targetActivity
+        }
+        val whitelistedIds = whitelistedWindows.map { it.windowId }.filter { it != 0 }.toSet()
+        if (observation.windows.any {
+                it.pkg == config.ownPackage &&
+                    (config.targetActivity == null || it.activity != config.targetActivity)
+            }
+        ) {
+            return "observation_contains_own_ui"
+        }
+        if (observation.elements.any {
+                it.pkg == config.ownPackage &&
+                    (config.targetActivity == null || it.windowId !in whitelistedIds)
+            }
         ) {
             return "observation_contains_own_ui"
         }

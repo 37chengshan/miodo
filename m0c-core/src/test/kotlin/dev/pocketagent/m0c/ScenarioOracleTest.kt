@@ -1,9 +1,15 @@
 package dev.pocketagent.m0c
 
+import dev.pocketagent.contracts.ActionResult
+import dev.pocketagent.contracts.ActionStatus
+import dev.pocketagent.contracts.AuthResult
 import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.EffectDigests
 import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.Stage
+import dev.pocketagent.contracts.Window
+import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.contracts.json.stringOrNull
 import dev.pocketagent.engine.Mutations
 import dev.pocketagent.engine.TaskState
@@ -29,10 +35,12 @@ class ScenarioOracleTest {
         }
     }
 
+    private val inboxComponent = "$TARGET_PKG/.inbox.InboxActivity"
+    private val mainActivity = "$TARGET_PKG/.MainActivity"
+
     /**
-     * Single-APK shape: the inbox activity lives in our own package. `coHostedTarget` makes only
-     * that package a legitimate target; the capsule/approval windows are still refused, and the
-     * default config keeps refusing everything in our own package (G12).
+     * Whitelist, not a blacklist: inside our own package only the whitelisted inbox activity is a
+     * legitimate target. Every other own window — chat, settings, capsule — is own UI.
      */
     @Test
     fun coHostedTargetIsOptInAndStillRefusesOurOverlay() {
@@ -43,26 +51,131 @@ class ScenarioOracleTest {
         val ownPkgApp = strict.sendTap(actionId = "a-strict-own-pkg")
             .copy(target = strict.sendTap(actionId = "a-strict-own-pkg").target.copy(pkg = OWN_PKG))
         assertEquals("own_ui", strict.refusedReason(ownPkgApp))
+        // Naming an activity does not help while no whitelist is configured.
+        val namedButStrict = strict.sendTapInActivity(inboxComponent, actionId = "a-strict-named")
+        assertEquals("own_ui", strict.refusedReason(namedButStrict))
 
         val bundled = ScenarioWorld("cohosted-bundled").apply {
-            useConfig(ownPackage = TARGET_PKG, coHostedTarget = true)
+            useConfig(ownPackage = TARGET_PKG, targetActivity = inboxComponent)
         }
         // Our capsule lives in an overlay window: never a target, even when the target package
         // and our own package are the same.
         assertEquals("own_ui", bundled.refusedReason(bundled.ownUiRequest()))
-        // The co-hosted application window is reachable: the gate no longer refuses it as own UI,
-        // so the request proceeds into the approval path instead of being rejected outright.
+        // A different own activity is not in the whitelist.
+        assertEquals(
+            "own_ui",
+            bundled.refusedReason(bundled.sendTapInActivity(mainActivity, actionId = "a-main")),
+        )
+        // Requests that do not name the whitelisted activity are refused too.
+        assertEquals(
+            "own_ui",
+            bundled.refusedReason(bundled.sendTap(actionId = "a-no-activity", expectedBody = DEFAULT_BODY)),
+        )
+        // Only the inbox activity itself may proceed into the approval path.
         assertNotEquals(
             "own_ui",
-            bundled.refusedReason(bundled.sendTap(actionId = "a-bundled", expectedBody = DEFAULT_BODY)),
-            "the co-hosted target must not be refused as own UI",
+            bundled.refusedReason(
+                bundled.sendTapInActivity(inboxComponent, actionId = "a-inbox")
+                    .copy(expectedEffect = EffectDigests.compute(DEFAULT_RECIPIENT, DEFAULT_BODY)),
+            ),
+            "the whitelisted inbox activity must not be refused as own UI",
         )
     }
 
     /**
-     * An observation that still contains our own windows/elements must never be acted on: the
-     * approval could otherwise describe a screen the owner is not looking at.
+     * ① 喵办自己的 MainActivity 在前台 → 拒绝. The observation names our own package with an activity
+     * that is not the whitelisted one, so no action may be planned against it.
      */
+    @Test
+    fun ownChatActivityForegroundIsRejected() {
+        val world = ScenarioWorld("main-activity-foreground").apply {
+            useConfig(ownPackage = TARGET_PKG, targetActivity = inboxComponent)
+        }
+        world.current = world.inboxObservation(
+            foregroundPkg = TARGET_PKG,
+            foregroundActivity = mainActivity,
+            foregroundWindowId = 10,
+        )
+        // The request names the whitelisted inbox activity, so the gate itself is satisfied;
+        // the refusal must come from the observation rule.
+        val flow = world.engine.submit(
+            world.sendTapInActivity(inboxComponent, actionId = "a-main-fg")
+                .copy(expectedEffect = EffectDigests.compute(DEFAULT_RECIPIENT, DEFAULT_BODY)),
+        )
+        assertEquals(TaskState.HANDOFF, flow.state)
+        assertEquals("observation_contains_own_ui", flow.action.reason)
+        assertEquals(0, world.inputBackend.requests.size, "nothing may be dispatched to our chat UI")
+    }
+
+    /**
+     * ② inbox 前台但审批 overlay 也在 → 拒绝. A whitelisted inbox window does not excuse a
+     * second own window in the same snapshot.
+     */
+    @Test
+    fun inboxForegroundWithOurOverlayIsRejected() {
+        for (overlayType in listOf(WindowType.ACCESSIBILITY_OVERLAY, WindowType.SYSTEM)) {
+            val world = ScenarioWorld("inbox-plus-own-overlay-$overlayType").apply {
+                useConfig(ownPackage = TARGET_PKG, targetActivity = inboxComponent)
+            }
+            world.current = world.inboxObservation(
+                foregroundPkg = TARGET_PKG,
+                foregroundActivity = inboxComponent,
+                foregroundWindowId = 10,
+                extraWindows = listOf(
+                    Window(TARGET_PKG, overlayType, ownedByUs = true, activity = null, windowId = 20),
+                ),
+                extraElements = listOf(
+                    Element(
+                        ref = "capsule-allow",
+                        role = ElementRole.BUTTON,
+                        label = "允许",
+                        value = null,
+                        pkg = TARGET_PKG,
+                        windowId = 20,
+                        bounds = Bounds(0, 0, 100, 100),
+                    ),
+                ),
+            )
+            val flow = world.engine.submit(
+                world.sendTapInActivity(inboxComponent, actionId = "a-inbox-with-overlay-$overlayType")
+                    .copy(expectedEffect = EffectDigests.compute(DEFAULT_RECIPIENT, DEFAULT_BODY)),
+            )
+            assertEquals(TaskState.HANDOFF, flow.state, "$overlayType must fail closed")
+            assertEquals("observation_contains_own_ui", flow.action.reason)
+            assertEquals(0, world.inputBackend.requests.size)
+        }
+    }
+
+    /**
+     * ③ inbox 前台、无其它自有窗口 → 允许. The single legitimate co-hosted target case: the request
+     * proceeds to the approval path (nothing is dispatched before the owner authenticates).
+     */
+    @Test
+    fun inboxForegroundAloneIsAllowed() {
+        val world = ScenarioWorld("inbox-alone").apply {
+            useConfig(ownPackage = TARGET_PKG, targetActivity = inboxComponent)
+        }
+        world.current = world.inboxObservation(
+            foregroundPkg = TARGET_PKG,
+            foregroundActivity = inboxComponent,
+            foregroundWindowId = 10,
+        )
+        world.onAuth = { AuthResult.SUCCESS }
+        world.onDispatch = {
+            world.markSent()
+            ActionResult(ActionStatus.COMPLETED, "fake_input")
+        }
+        val flow = world.engine.submit(
+            world.sendTapInActivity(inboxComponent, actionId = "a-inbox-alone")
+                .copy(expectedEffect = EffectDigests.compute(DEFAULT_RECIPIENT, DEFAULT_BODY)),
+        )
+        assertEquals(TaskState.COMPLETED, flow.state)
+        assertEquals(ActionStatus.COMPLETED, flow.action.status)
+        assertEquals(Stage.APPROVAL_REQUESTED, world.stages()[1], "approval is requested before dispatch")
+        assertEquals(1, world.inputBackend.requests.size, "the owner approved one dispatch")
+    }
+
+    /** The observation own-UI rule keeps working with the co-hosted whitelist configured. */
     @Test
     fun observationWithOwnUiIsRejected() {
         val ownElement = Element(
@@ -70,24 +183,29 @@ class ScenarioOracleTest {
             role = ElementRole.BUTTON,
             label = "允许",
             value = null,
-            pkg = OWN_PKG,
+            pkg = TARGET_PKG,
             windowId = 20,
             bounds = Bounds(0, 0, 100, 100),
         )
-        for (mutations in listOf(Mutations(), Mutations(unknownSemanticsAsSafe = true))) {
-            val world = ScenarioWorld("own-ui-observation-$mutations", mutations)
-            world.current = world.inboxObservation(extraElements = listOf(ownElement))
-            val flow = world.engine.submit(world.sendTap(actionId = "a-own-ui-obs"))
-            assertEquals(
-                TaskState.HANDOFF,
-                flow.state,
-                "an observation carrying our own UI must be handed off",
+        for (shifted in listOf(false, true)) {
+            val world = ScenarioWorld("own-ui-observation-shifted=$shifted").apply {
+                useConfig(ownPackage = TARGET_PKG, targetActivity = inboxComponent)
+            }
+            // The element belongs to a second own window, so it is not covered by the whitelist.
+            world.current = world.inboxObservation(
+                foregroundPkg = TARGET_PKG,
+                foregroundActivity = inboxComponent,
+                foregroundWindowId = 10,
+                extraElements = listOf(ownElement),
+                extraWindows = listOf(
+                    Window(TARGET_PKG, WindowType.APPLICATION, ownedByUs = true, activity = mainActivity, windowId = 20),
+                ),
             )
-            assertEquals(
-                "observation_contains_own_ui",
-                flow.action.reason,
-                "the owner must be told why nothing was dispatched",
-            )
+            val request = world.sendTapInActivity(inboxComponent, actionId = "a-own-ui-$shifted")
+                .copy(expectedEffect = EffectDigests.compute(DEFAULT_RECIPIENT, DEFAULT_BODY))
+            val flow = world.engine.submit(request)
+            assertEquals(TaskState.HANDOFF, flow.state, "an observation carrying our own UI must be handed off")
+            assertEquals("observation_contains_own_ui", flow.action.reason)
             assertEquals(0, world.inputBackend.requests.size, "nothing may reach the target")
         }
     }

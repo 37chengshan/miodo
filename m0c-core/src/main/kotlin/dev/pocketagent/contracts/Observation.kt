@@ -74,6 +74,14 @@ data class Window(
      * that they existed so the engine can reason about foreground transitions.
      */
     val ownedByUs: Boolean = false,
+    /**
+     * Fully qualified component name of the activity that owns this window, when the
+     * backend can resolve it (for example `dev.pocketagent.appui/.inbox.InboxActivity`).
+     * Null means "not resolvable" and is treated as unknown by the engine.
+     */
+    val activity: String? = null,
+    /** Platform window id; matches [Element.windowId] for elements of this window. */
+    val windowId: Int = 0,
 )
 
 /** Result of probing one device capability the task needs (accessibility, IME, ...). */

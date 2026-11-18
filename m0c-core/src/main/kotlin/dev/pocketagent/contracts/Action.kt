@@ -62,6 +62,13 @@ data class ActionTarget(
     val windowType: WindowType,
     val role: ElementRole? = null,
     val label: String? = null,
+    /**
+     * Fully qualified component of the activity that owns the target window, when the
+     * observation backend resolved it. Only used to decide whether a window inside our
+     * own package is the whitelisted co-hosted target activity; null means unknown and
+     * is never whitelisted.
+     */
+    val activity: String? = null,
 )
 
 /**

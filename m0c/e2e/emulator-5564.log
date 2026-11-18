@@ -85,3 +85,15 @@ ERROR        | bad color buffer handle 1666
 ERROR        | bad color buffer handle 2306
 ERROR        | bad color buffer handle 3143
 ERROR        | bad color buffer handle 3756
+ERROR        | bad color buffer handle 4953
+ERROR        | bad color buffer handle 5566
+ERROR        | bad color buffer handle 6194
+Context leak detected, CoreAnalytics returned false
+Context leak detected, CoreAnalytics returned false
+INFO         | Wait for emulator (pid 16139) 20 seconds to shutdown gracefully before kill;you can set environment variable ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL(in seconds) to change the default value (20 seconds)
+
+USER_INFO    | Snapshots have been disabled by the user, save request is ignored.
+INFO         | Saving snapshot 'default_boot' took 0 ms
+WARNING      | Emulator client has not yet been configured.. Call configure me first!
+INFO         | removeAll
+WARNING      | Netsim Wifi dns:///localhost:57146 is gone due to Stream removed (CANCELLED)

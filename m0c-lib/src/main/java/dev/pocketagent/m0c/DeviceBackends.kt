@@ -31,6 +31,8 @@ import java.util.UUID
 
 data class CapturedWindow(
     val pkg: String,
+    /** Activity component owning this window when known; null means attributable-unknown. */
+    val activity: String? = null,
     val windowId: Int,
     val layer: Int,
     val active: Boolean,
@@ -153,7 +155,9 @@ class DeviceObservationBackend(
             generation = generation,
             contentVersion = snapshotContentVersion,
             incarnation = incarnation,
-            windows = captured.map { Window(it.pkg, WindowType.APPLICATION, ownedByUs = false) },
+            windows = captured.map {
+                Window(it.pkg, WindowType.APPLICATION, ownedByUs = false, activity = it.activity, windowId = it.windowId)
+            },
             elements = active?.elements.orEmpty(),
             imeKey = imeKey,
             capabilities = listOf(

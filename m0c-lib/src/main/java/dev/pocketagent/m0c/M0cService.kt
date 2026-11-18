@@ -173,6 +173,9 @@ class M0cService : AccessibilityService() {
             ),
         )
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (event.packageName?.toString() == packageName) {
+                noteOwnWindowActivity(event.windowId, event.className?.toString())
+            }
             Log.i(TAG, "fg-event pkg=${event.packageName} cls=${event.className}")
         }
     }
@@ -223,21 +226,72 @@ class M0cService : AccessibilityService() {
             ?.firstOrNull { it.endsWith(".inbox.InboxActivity") }
     }.getOrNull()
 
+    /** Fully qualified component of the bundled inbox activity, or null when absent. */
+    fun inboxComponent(): String? {
+        val cls = inboxActivityClass() ?: return null
+        return "$packageName/$cls"
+    }
+
+    /**
+     * The inbox activity must declare its own task affinity (a dedicated one, not the
+     * app default). Without it the inbox is not separable from our other tasks and the
+     * engine keeps treating every own window as own UI.
+     */
+    fun inboxAffinityOk(): Boolean {
+        val cls = inboxActivityClass() ?: return false
+        val info = runCatching {
+            packageManager.getActivityInfo(android.content.ComponentName(packageName, cls), 0)
+        }.getOrNull() ?: return false
+        val affinity = info.taskAffinity?.toString().orEmpty()
+        return affinity.isNotBlank() && affinity != packageName
+    }
+
+    /**
+     * Accessibility window id -> activity class for OUR windows, learned from
+     * TYPE_WINDOW_STATE_CHANGED. This is the only reliable way to attribute one of our
+     * windows to an activity: the window root is a FrameLayout and the window title is
+     * the app label for every activity of the app.
+     */
+    private val ownWindowActivities = java.util.concurrent.ConcurrentHashMap<Int, String>()
+
+    private fun noteOwnWindowActivity(windowId: Int, className: String?) {
+        if (windowId < 0 || className.isNullOrBlank()) return
+        // Store the fully qualified component: the whitelist is compared against
+        // `pkg/cls`, while accessibility events carry the bare class name.
+        val normalized = if (className.contains('/')) className else "$packageName/$className"
+        ownWindowActivities[windowId] = normalized
+    }
+
+    /** Activity class attributed to one of our windows, or null when unknown (own UI). */
+    private fun ownWindowActivity(windowId: Int): String? = ownWindowActivities[windowId]
+
+    /**
+     * Top activity of our own topmost task, as a component string. Used only as a fallback
+     * attribution for the single *active* own window: bringing a task back to the front
+     * (REORDER_TO_FRONT) does not always emit a new WINDOW_STATE_CHANGED, so the
+     * event-learned map can lag behind. Non-active own windows are never attributed this
+     * way, so background chat/settings windows stay own UI.
+     */
+    private fun ownTopTaskActivity(): String? = runCatching {
+        val am = getSystemService(android.app.ActivityManager::class.java)
+        am.appTasks.firstOrNull()?.taskInfo?.topActivity?.let {
+            "${it.packageName}/${it.className}"
+        }
+    }.getOrNull()
+
+    /** Resolve the activity of one of our windows; null means unknown (treated as own UI). */
+    private fun resolveOwnWindowActivity(window: AccessibilityWindowInfo, active: Boolean): String? {
+        ownWindowActivity(window.id)?.let { return it }
+        if (!active) return null
+        val top = ownTopTaskActivity() ?: return null
+        val inbox = inboxComponent() ?: return null
+        return if (top == inbox) top else null
+    }
+
+
     fun isTargetForeground(): Boolean = captureAppWindows().any {
         it.active && (it.pkg == TARGET_PKG || (it.pkg == packageName && it.inboxWindow))
     }
-
-    /** Set by the bundled inbox activity while it is the resumed, visible screen. */
-    /**
-     * True when one of our own tasks has the inbox activity on top. The inbox runs in a
-     * separate process, so neither window titles nor a static flag identify it reliably.
-     */
-    private fun ownTopActivityIsInbox(): Boolean = runCatching {
-        val am = getSystemService(android.app.ActivityManager::class.java)
-        am.appTasks.any { task ->
-            task.taskInfo?.topActivity?.className?.endsWith(INBOX_ACTIVITY) == true
-        }
-    }.getOrDefault(false)
 
     fun noteAuthReturned() {
         synchronized(this) { authReturnedForPause = true }
@@ -303,16 +357,23 @@ class M0cService : AccessibilityService() {
                 if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                 val root = runCatching { window.root }.getOrNull() ?: continue
                 val pkg = root.packageName?.toString() ?: continue
-                // The root view is a FrameLayout and the window title is the app label, so the
-                // activity marks itself through [bundledInboxResumed] instead.
-                val isInbox = runCatching { root.className?.toString() }.getOrNull()
-                    ?.endsWith(INBOX_ACTIVITY) == true || ownTopActivityIsInbox()
-                // Our chat/settings windows are never targets; only the bundled inbox activity is.
+                // Whitelist, not a blacklist: only a window attributed to the bundled inbox
+                // activity (and only when that activity declares its own task affinity) may be
+                // observed. Every other own window — chat, settings, approval — is own UI and
+                // must never enter a snapshot.
+                val activity = if (pkg == packageName) {
+                    resolveOwnWindowActivity(window, window.isActive || window.isFocused)
+                } else {
+                    null
+                }
+                val isInbox = pkg == packageName && inboxAffinityOk() &&
+                    activity != null && activity == inboxComponent()
                 if (pkg == packageName && !isInbox) continue
                 val rootBounds = android.graphics.Rect()
                 root.getBoundsInScreen(rootBounds)
                 result += CapturedWindow(
                     pkg = pkg,
+                    activity = activity,
                     windowId = window.id,
                     layer = window.layer,
                     active = window.isActive || window.isFocused,
@@ -427,11 +488,13 @@ class M0cService : AccessibilityService() {
                 if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                 val root = runCatching { window.root }.getOrNull() ?: continue
                 val pkg = root.packageName?.toString() ?: continue
-                // Own windows are not resolvable unless the target itself is co-hosted (inbox).
+                // Whitelist: an own window is resolvable only when it is attributed to the
+                // bundled inbox activity AND the request names that same activity.
                 val ownWindowAllowed = pkg == packageName &&
                     target.pkg == packageName &&
-                    (runCatching { root.className?.toString() }.getOrNull()
-                        ?.endsWith(INBOX_ACTIVITY) == true || ownTopActivityIsInbox())
+                    inboxAffinityOk() &&
+                    resolveOwnWindowActivity(window, window.isActive || window.isFocused) == inboxComponent() &&
+                    target.activity == inboxComponent()
                 if (pkg == packageName && !ownWindowAllowed) continue
                 val rootBounds = android.graphics.Rect()
                 root.getBoundsInScreen(rootBounds)
@@ -634,7 +697,7 @@ class M0cService : AccessibilityService() {
             epoch = 1L,
             approvalTtlMillis = 120_000L,
             recipientRef = "$targetPackage:id/title",
-            coHostedTarget = targetPackage == packageName,
+            targetActivity = if (targetPackage == packageName) inboxComponent() else null,
             serviceSessionId = serviceSessionId,
         )
         val store: JournalStore = HookedJournalStore(JsonlJournalStore(paths.journal))
@@ -740,7 +803,7 @@ class M0cService : AccessibilityService() {
                 epoch = 1L,
                 approvalTtlMillis = 120_000L,
                 recipientRef = "$targetPackage:id/title",
-                coHostedTarget = targetPackage == packageName,
+                targetActivity = if (targetPackage == packageName) inboxComponent() else null,
                 serviceSessionId = serviceSessionId,
             ),
             observationBackend = DeviceObservationBackend(this, targetPackage, waitForTarget = true),
@@ -905,7 +968,9 @@ class M0cService : AccessibilityService() {
                 JSONObject()
                     .put("pkg", window.pkg)
                     .put("type", window.type.name)
-                    .put("ownedByUs", window.ownedByUs),
+                    .put("ownedByUs", window.ownedByUs)
+                    .put("activity", window.activity)
+                    .put("windowId", window.windowId),
             )
         }
         val elements = JSONArray()
@@ -915,20 +980,21 @@ class M0cService : AccessibilityService() {
                     .put("ref", element.ref)
                     .put("role", element.role.name)
                     .put("label", element.label)
-                    .put("pkg", element.pkg),
+                    .put("pkg", element.pkg)
+                    .put("windowId", element.windowId),
             )
         }
-        // "Own UI" is no longer "our package": the M0 Inbox may be bundled inside this APK.
-        // What must never be observable is the approval surface itself (overlay/system windows,
-        // capsule/approval elements). The inbox, when it is the target activity, is legitimate.
-        val overlayWindows = observation.windows.filter {
-            it.type == dev.pocketagent.contracts.WindowType.ACCESSIBILITY_OVERLAY ||
-                it.type == dev.pocketagent.contracts.WindowType.SYSTEM
+        // Own UI = every window of our package except the whitelisted inbox activity. The
+        // observation backend already drops the rest, so anything of ours here is a leak.
+        val targetComponent = inboxComponent()
+        val ownWindows = observation.windows.filter { window ->
+            window.pkg == packageName &&
+                (targetComponent == null || window.activity != targetComponent)
         }
-        val approvalElements = observation.elements.filter {
-            it.ref.startsWith("capsule-") || it.ref.startsWith("approval-")
+        val ownElements = observation.elements.filter { element ->
+            element.pkg == packageName && ownWindows.any { it.windowId == element.windowId }
         }
-        val ownPresent = overlayWindows.isNotEmpty() || approvalElements.isNotEmpty()
+        val ownPresent = ownWindows.isNotEmpty() || ownElements.isNotEmpty()
         recorder.record(
             "observation",
             mapOf(
@@ -936,10 +1002,11 @@ class M0cService : AccessibilityService() {
                 "elements" to elements,
                 "elementCount" to observation.elements.size,
                 "ownUiPresent" to ownPresent,
-                "overlayWindows" to overlayWindows.size,
-                "approvalElements" to approvalElements.size,
+                "ownWindows" to ownWindows.size,
+                "ownElements" to ownElements.size,
                 "ownPkg" to packageName,
                 "targetPkg" to targetPackage,
+                "targetActivity" to targetComponent,
             ),
         )
         Log.i(TAG, "debug-observe windows=${windows.length()} elements=${elements.length()} ownUiPresent=$ownPresent")

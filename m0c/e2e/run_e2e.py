@@ -716,21 +716,38 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
             errors.append("no observation snapshot")
         else:
             last = observations[-1]
-            # Own UI = the approval surface (capsule/approval), never merely our package:
-            # the M0 Inbox now ships inside the same APK and IS the legitimate target.
+            # Own UI = every window of our package except the whitelisted inbox activity.
+            # The single-APK build keeps the inbox in our package, so the probe compares
+            # against the whitelisted component instead of the package name alone.
             if last.get("ownUiPresent"):
                 errors.append(
-                    f"observation contains our approval UI "
-                    f"(overlayWindows={last.get('overlayWindows')}, "
-                    f"approvalElements={last.get('approvalElements')})"
+                    f"observation contains own UI "
+                    f"(ownWindows={last.get('ownWindows')}, ownElements={last.get('ownElements')}, "
+                    f"targetActivity={last.get('targetActivity')})"
                 )
+            own_pkg = last.get("ownPkg")
+            target_activity = last.get("targetActivity")
             for window in last.get("windows", []):
-                if window.get("type") in ("ACCESSIBILITY_OVERLAY", "SYSTEM"):
-                    errors.append(f"own overlay/system window in observation: {window}")
+                if window.get("pkg") != own_pkg:
+                    continue
+                if target_activity and window.get("activity") == target_activity:
+                    continue
+                errors.append(f"own window in observation: {window}")
+            whitelisted_ids = {
+                window.get("windowId") for window in last.get("windows", [])
+                if window.get("pkg") == own_pkg
+                and target_activity
+                and window.get("activity") == target_activity
+            }
             for element in last.get("elements", []):
-                ref = str(element.get("ref", ""))
-                if ref.startswith("capsule-") or ref.startswith("approval-"):
-                    errors.append(f"approval element in observation: {element}")
+                if element.get("pkg") != own_pkg:
+                    continue
+                if element.get("windowId") in whitelisted_ids:
+                    continue
+                errors.append(f"own element in observation: {element}")
+            # An empty window list is the correct outcome here: the only foreground windows
+            # are our own capsule/approval UI, so nothing may be observable. The oracle's
+            # ownui check below proves the target itself was still rejected as own_ui.
         if not ownui:
             errors.append("no ownui result")
         elif ownui[-1].get("reason") != "own_ui":
