@@ -268,10 +268,21 @@ fun IssueNotice(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = M
             delay(1400); fixed = false; shown = null
         } else { fixed = false; shown = top }
     }
-    androidx.compose.animation.AnimatedVisibility(shown != null, modifier,
-        enter = androidx.compose.animation.expandVertically(spring(0.9f, 400f)) + androidx.compose.animation.fadeIn(tween(200)),
-        exit = androidx.compose.animation.shrinkVertically(tween(260)) + androidx.compose.animation.fadeOut(tween(180))) {
-        val need = shown ?: return@AnimatedVisibility
+    // BCD-D D3: the bar used to empty itself the moment its need went away (the text became "" because `shown`
+    // was already null) and only then fold, and the list above jumped up by the bar's height in one frame. It now
+    // keeps saying what was fixed while it folds, and gives the height back on the same curve it was taken
+    // (motion-recipes §7: a fold is the one place a layout property may move, and it is short).
+    var last by remember { mutableStateOf<Need?>(null) }
+    if (shown != null) last = shown
+    val trans = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+    trans.targetState = shown != null
+    // After the fold the old text goes, so the bar is measurably gone and a fresh need can re-use it.
+    LaunchedEffect(trans.isIdle, trans.currentState) { if (trans.isIdle && !trans.currentState) last = null }
+    val content = if (shown != null) shown else last
+    androidx.compose.animation.AnimatedVisibility(trans, modifier,
+        enter = androidx.compose.animation.expandVertically(spring(0.9f, 400f), expandFrom = androidx.compose.ui.Alignment.Top) + androidx.compose.animation.fadeIn(tween(200, easing = Motion.easeOut)),
+        exit = androidx.compose.animation.shrinkVertically(tween(Motion.foldMs, easing = Motion.easeOut), shrinkTowards = androidx.compose.ui.Alignment.Top) + androidx.compose.animation.fadeOut(tween(Motion.fadeMs, easing = Motion.easeOut))) {
+        val need = content ?: return@AnimatedVisibility
         val fill by androidx.compose.animation.animateColorAsState(if (fixed) t.green.copy(alpha = .16f) else t.amberSoft, tween(260), label = "fill")
         val ink = if (fixed) t.green else t.amberInk
         Row(
