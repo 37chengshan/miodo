@@ -16,14 +16,22 @@ class ThoughtBuffer(
     private val everyMs: Long = 250L,
     private val nanoTime: () -> Long = System::nanoTime,
 ) {
+    /**
+     * Guards every field: [append] runs on the client's response worker, [flush] and [text] on the
+     * session's dispatcher, and [close] on Stop — all three race by design.
+     */
+    private val gate = Any()
+
     private val builder = StringBuilder()
     private var truncated = false
+    private var closed = false
     private var lastPublishedAt: Long? = null
     private var pendingSince: Long? = null
 
     /** Adds [piece] and returns the text to show now, or null when it is not time to publish yet. */
-    fun append(piece: String): String? {
-        if (piece.isEmpty()) return null
+    fun append(piece: String): String? = synchronized(gate) {
+        // After Stop nothing grows: the row was closed with the text it had (THINK-FIX1 item 2).
+        if (closed || piece.isEmpty()) return null
         appendCapped(piece)
         val now = nanoTime()
         val last = lastPublishedAt
@@ -31,46 +39,45 @@ class ThoughtBuffer(
             if (pendingSince == null) pendingSince = now
             return null
         }
-        return publish(now)
+        publish(now)
     }
 
     /**
      * Milliseconds until the next coalesced publish is due, or null when everything is published.
      * The session schedules one flush for this delay so a quiet stretch does not freeze the row.
      */
-    fun millisUntilNextFlush(): Long? {
+    fun millisUntilNextFlush(): Long? = synchronized(gate) {
         if (pendingSince == null) return null
         val last = lastPublishedAt ?: return 0L
         val dueAt = last + everyMs * 1_000_000L
-        return ((dueAt - nanoTime()) / 1_000_000L).coerceAtLeast(0L)
+        ((dueAt - nanoTime()) / 1_000_000L).coerceAtLeast(0L)
     }
 
-    /** Publishes whatever is kept (used by the scheduled flush and by the end of the plan). */
-    fun flush(): String {
+    /** Publishes whatever is kept (the scheduled flush, and the end of the plan). */
+    fun flush(): String = synchronized(gate) {
         pendingSince = null
-        return publish(nanoTime())
+        publish(nanoTime())
     }
 
-    /** Everything kept so far, capped, with the ellipsis when it was cut. */
-    fun text(): String = ThoughtText.text(builder, truncated)
+    /** Everything kept so far, capped, with the ellipsis only when something was actually cut. */
+    fun text(): String = synchronized(gate) { ThoughtText.text(builder, truncated) }
 
-    /** Same text as [text], for a row that was finished elsewhere. */
-    fun snapshot(): String = text()
+    /** Ends the buffer: no further piece is kept, and nothing is ever added to the closed text. */
+    fun close() = synchronized(gate) {
+        closed = true
+        pendingSince = null
+        Unit
+    }
 
     private fun publish(now: Long): String {
         lastPublishedAt = now
         pendingSince = null
-        return text()
+        return ThoughtText.text(builder, truncated)
     }
 
     private fun appendCapped(piece: String) {
         if (truncated) return
         if (!ThoughtText.append(builder, piece)) truncated = true
-    }
-
-    /** Ends the buffer: no further piece is kept. */
-    fun close() {
-        truncated = true
     }
 }
 

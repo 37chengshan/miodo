@@ -76,6 +76,54 @@ class ThoughtTest {
     }
 
     @Test
+    fun stoppingTheBufferNeverAddsAnEllipsis() {
+        // Stop closes the buffer; the row keeps what was shown, and a closed buffer is not a cut thought.
+        val buffer = ThoughtBuffer(clock = { 0L })
+        buffer.append("先看")
+        buffer.append("任务")
+        buffer.close()
+        assertEquals("先看任务", buffer.text())
+        assertFalse("no cut, so no ellipsis", buffer.text().endsWith(Row.Thought.ELLIPSIS))
+    }
+
+    @Test
+    fun nothingIsKeptAfterClose() {
+        // A callback already in flight when Stop runs must not grow the closed row (THINK-FIX1 item 2).
+        val buffer = ThoughtBuffer(clock = { 0L }, nanoTime = { 0L })
+        assertEquals("a", buffer.append("a"))
+        buffer.close()
+        assertNull("no publish after close", buffer.append("late"))
+        assertEquals("a", buffer.text())
+    }
+
+    @Test
+    fun piecesFromTheWorkerAndTheSessionAreNotLost() {
+        // append() runs on the client's response worker while flush()/text() run on the session's
+        // dispatcher: one lock, so no piece is dropped and the builder never corrupts.
+        val buffer = ThoughtBuffer(clock = { 0L }, everyMs = 0, nanoTime = { 0L })
+        val writers = 8
+        // 4 x 500 ASCII bytes + 4 x 500 Chinese (3 bytes each) = 8000, just inside the 8192 cap.
+        val perWriter = 500
+        val threads = (0 until writers).map { writer ->
+            Thread {
+                repeat(perWriter) { buffer.append(if (writer % 2 == 0) "a" else "中") }
+            }
+        }
+        val readers = (0 until 2).map {
+            Thread {
+                repeat(2_000) {
+                    buffer.text()
+                    buffer.flush()
+                }
+            }
+        }
+        (threads + readers).forEach { it.start() }
+        (threads + readers).forEach { it.join() }
+        val text = buffer.text().removeSuffix(Row.Thought.ELLIPSIS)
+        assertEquals("every piece is kept", 8_000, ThoughtText.utf8Length(text))
+    }
+
+    @Test
     fun anExactFitIsNotCut() {
         // 8192 bytes exactly: no ellipsis, nothing dropped.
         val piece = "a".repeat(Row.Thought.MAX_THOUGHT)
