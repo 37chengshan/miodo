@@ -345,10 +345,18 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
 private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose.ui.graphics.ImageBitmap>>, topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp) {
     val list = rememberLazyListState()
     val rows = ui.rows
-    // Rows that have had their entrance: a reply drops in once, not again when it scrolls back into view.
-    // A batch of new rows at once is a reopened chat, which is simply there.
+    // Rows that had their entrance (BCD-D D7). `played` used to be filled by the rows themselves, from a
+    // SideEffect inside the item, and an item that never got composed (it sat outside the viewport, or was
+    // scrolled out before its turn) was therefore never marked: scrolling back composed it from scratch and
+    // replayed its entrance, which reads as a jump to the end. The decision is made here, once, when a row id
+    // first arrives; each entrance keeps its Animatable per id, so a re-composition never replays either.
     val played = remember { HashSet<Long>().apply { rows.forEach { add(it.id) } } }
-    rows.count { it.id !in played }.let { n -> if (n > 2) rows.forEach { played += it.id } }
+    val fresh = remember { HashSet<Long>() }
+    run {
+        val new = rows.map { it.id }.filter { it !in played }
+        // A batch of new rows at once is a reopened chat, which is simply there.
+        if (new.size > 2) played += new else { played += new; fresh += new }
+    }
     val scope = rememberCoroutineScope()
     // Follow new rows only while you are at the bottom or just sent something; reading back keeps its place
     // and a "new message" button appears instead.
@@ -364,11 +372,10 @@ private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 16.dp, end = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(rows, key = { it.id }) { row ->
-            SideEffect { played += row.id }
             when (row) {
                 is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) { pics[row.id]?.let { Pictures(it) }; if (row.text.isNotBlank()) Bubble(row.text, outgoing = true) } }
-                is Row.Assistant -> Dropping(row.id, fresh = row.id !in played) { Bubble(row.text, outgoing = false) }
-                is Row.Task -> Dropping(row.id, fresh = row.id !in played) { TaskCard(row) }
+                is Row.Assistant -> Dropping(row.id, fresh = row.id in fresh) { Bubble(row.text, outgoing = false) }
+                is Row.Task -> Dropping(row.id, fresh = row.id in fresh) { TaskCard(row) }
             }
         }
         // Until the engine sends its own thought row: a live one with the time only (THINK), in place of the old typing dots.
