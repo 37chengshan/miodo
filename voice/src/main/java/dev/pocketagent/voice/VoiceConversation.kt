@@ -98,8 +98,14 @@ sealed interface ConvState {
     /** The cat is talking. [text] is what it is saying, for the caption. */
     data class Speaking(val line: String) : ConvState
 
-    /** A confirm window is open: the prompt finished and only short phrases are accepted. */
-    data class AwaitingConfirm(val prompt: String) : ConvState
+    /**
+     * A confirm window is open: the prompt finished and only short phrases are accepted.
+     *
+     * [id] is what makes the window a *window* rather than a mode. An utterance captured while this
+     * one was open carries its id, and a result can only answer the window it was captured in — a
+     * phrase spoken before it opened, or after it closed, approves nothing.
+     */
+    data class AwaitingConfirm(val prompt: String, val id: Long = 0L) : ConvState
 
     /** The user ended the conversation. Terminal; nothing arrives after it. */
     data object Ended : ConvState
@@ -158,6 +164,10 @@ class VoiceConversation(
 
     /** One consumer, filled by [onConfirmHeard]; a window is opened only after its prompt finished. */
     private val answers = java.util.concurrent.LinkedBlockingQueue<ConfirmAnswer>()
+
+    /** The identity of the window currently able to accept a phrase; 0 means none. */
+    @Volatile private var openWindowId = 0L
+    private val windowIds = java.util.concurrent.atomic.AtomicLong(0)
 
     private val _state = MutableStateFlow<ConvState>(ConvState.Listening())
     val state: StateFlow<ConvState> = _state.asStateFlow()
@@ -284,7 +294,11 @@ class VoiceConversation(
         if (spoken != Turn.Spoken) return ConfirmAnswer.TIMEOUT
         if (_ended.value != null) return ConfirmAnswer.TIMEOUT
         answers.clear()
-        _state.value = ConvState.AwaitingConfirm(prompt)
+        // The id is published before the state: a phrase that arrives between the two must still be
+        // attributable to this window rather than to the previous one.
+        val id = windowIds.incrementAndGet()
+        openWindowId = id
+        _state.value = ConvState.AwaitingConfirm(prompt, id)
         return awaitConfirm()
     }
 
@@ -298,6 +312,7 @@ class VoiceConversation(
             if (confirmTimeoutMs > 0 && clock() >= deadline) {
                 synchronized(lock) {
                     if (_state.value is ConvState.AwaitingConfirm) _state.value = ConvState.Listening()
+                    openWindowId = 0L
                 }
                 return ConfirmAnswer.TIMEOUT
             }
@@ -328,15 +343,47 @@ class VoiceConversation(
      * configured phrases, null when the window is closed or the sentence was neither — an
      * unrecognized sentence never closes a window, because "再说一遍" is a normal thing to say.
      */
-    fun onConfirmHeard(heard: String): ConfirmAnswer? {
-        val current = _state.value
-        if (current !is ConvState.AwaitingConfirm) return null
+    fun onConfirmHeard(heard: String): ConfirmAnswer? = onConfirmHeard(heard, openWindowId)
+
+    /**
+     * A recognized phrase, attributed to the window it was *captured* in.
+     *
+     * [windowId] is the id the frame pipeline saw when the audio was recorded — not necessarily the
+     * one open now. That is the whole point: a sentence spoken before the window opened must not
+     * approve what the cat said afterwards, and a sentence captured inside it must still count even
+     * though recognizing it moved the state to [ConvState.Recognizing].
+     */
+    fun onConfirmHeard(heard: String, windowId: Long): ConfirmAnswer? {
+        // The window is a fact about *this* field, not about the state: recognizing a phrase sets
+        // Recognizing, and reading the state here would silently drop every in-window answer.
+        if (windowId == 0L || windowId != openWindowId) return null
         val answer = phrases.classify(heard) ?: return null
         synchronized(lock) {
-            if (_state.value is ConvState.AwaitingConfirm) _state.value = ConvState.Listening()
+            if (windowId != openWindowId) return null
+            openWindowId = 0L
+            _state.value = ConvState.Listening()
         }
         answers.offer(answer)
         return answer
+    }
+
+    /** The id of the window open right now, for the frame pipeline to stamp onto its audio. */
+    fun confirmWindow(): Long = openWindowId
+
+    /**
+     * Closes an open window without an answer.
+     *
+     * Mute calls this: the panel would otherwise keep asking the user to say a phrase into a
+     * microphone that is off. The waiter sees [ConfirmAnswer.TIMEOUT], which is already the documented
+     * "not answered" outcome, so no caller has to learn a new case.
+     */
+    fun closeConfirmWindow() {
+        synchronized(lock) {
+            if (openWindowId == 0L) return
+            openWindowId = 0L
+            if (_state.value is ConvState.AwaitingConfirm) _state.value = ConvState.Listening()
+        }
+        answers.offer(ConfirmAnswer.TIMEOUT)
     }
 
     // ---- speaking -----------------------------------------------------------------------------
@@ -349,9 +396,35 @@ class VoiceConversation(
             backToListening()
             return Turn.Silent
         }
-        synchronized(lock) { speaking = playback }
+        // Group-5: registering the handle and checking teardown are one step. A handle published after
+        // `end()` won would otherwise keep talking into a closed panel.
+        val accepted = synchronized(lock) {
+            if (_ended.value != null) {
+                false
+            } else {
+                speaking = playback
+                true
+            }
+        }
+        if (!accepted) {
+            runCatching { playback.stop() }
+            return Turn.Ended
+        }
+        if (_ended.value != null) {
+            runCatching { playback.stop() }
+            synchronized(lock) { if (speaking === playback) speaking = null }
+            return Turn.Ended
+        }
         session.attach(playback)
-        val end = awaitTerminal(playback)
+        // A cancelled wait (the scope died) must also release the handle, not leave it playing.
+        val end = try {
+            awaitTerminal(playback)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            runCatching { playback.stop() }
+            synchronized(lock) { if (speaking === playback) speaking = null }
+            session.released()
+            throw e
+        }
         synchronized(lock) { if (speaking === playback) speaking = null }
         session.released()
         if (_ended.value != null) return Turn.Ended
@@ -428,6 +501,7 @@ class VoiceConversation(
         session.reset()
         runCatching { source.stop() }
         answers.offer(ConfirmAnswer.TIMEOUT)
+        openWindowId = 0L
         listeningLevel = 0f
     }
 
