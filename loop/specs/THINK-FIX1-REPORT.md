@@ -231,9 +231,9 @@ token 留着是因为它挡的是**另一种**情况：`reset()` 会把 `seq` �
 
 **D 为什么绿（诚实记录）**：live thought 行在"已完成"形态下是**固定高度**的 ticker（一行 "Thinking · Ns" + 最多一行引文），而列表底部还有 `bottomPad = 输入框高度 + 手势条 + 28dp` 的留白，所以一行的高度变化不会让列表"可以往下滚"——`jump to latest` 按钮因此不出现。也就是说：在**当前**这个固定高度的 live 行上，"跟不跟随"在语义树上不可观测。E 是同一段代码里**可观测**的那一半（不该跟随时不跟随），已有红线；D 的正面（该跟随时跟随）要等 live 行变成多行/可展开才有观测点，届时这条测试需要补。我选择不写一条"永远绿"的假测试来凑数。
 
-## FIX2.6 顺带发现（不属 4 条，没改）
+## FIX2.6 关于"偶发失败"的更正（重要，别误记成产品问题）
 
-`:appui:testDebugUnitTest` 全量跑时偶发 `VoiceGateTest.deepSeekAsksNoModelButOpenAiDoes` 失败（`Can't retrieve node at index '0' of '(OnClick is defined) && (Text contains 'Provider')'`），单独跑该测试类 3/3 通过、全量连跑 2 次也通过。是 Robolectric + 全量并发下的既有时序抖动（本单没碰 voice/设置页），记录备查。
+中途看到 `:appui:testDebugUnitTest` 偶发失败（`VoiceGateTest.deepSeekAsksNoModelButOpenAiDoes` / `saveWritesWhatTheEngineReads`），我先怀疑是既有时序抖动。**不是**：原因是我自己同时起了 3 个 gradle 构建（`--rerun-tasks` 的重复验证循环）**指向同一个 `/tmp/pa-b` 工程目录**，它们互相覆盖 `build/` 下的中间产物，gradle 报 `BUILD FAILED` 而 `test-results` 里没有任何失败用例。改成**串行**后：全量单次 **BUILD SUCCESSFUL**，`:appui:testDebugUnitTest` 连续 3 次 `--rerun-tasks` 全绿，基线 `5812352` 同样稳定。教训：这台机器上同一工作区的 gradle 不能并行跑；`VoiceGateTest` 本身没有问题，本单也没碰它。
 
 ## FIX2.7 提交
 
