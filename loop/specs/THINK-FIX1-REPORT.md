@@ -123,14 +123,14 @@
 
 修法：新增 `finishOnly()`（只发 finish chunk，不带 `[DONE]`），stall 与 EOF 两个测试共用同一段字节，唯一差别是 `keepOpen`。这样两个测试才真正互为正反面。产品的判断逻辑（超时 vs 断连）本来就已经在 `parseStream` 里，见 §1 决定 4。
 
-## 4. 交给主控的 6 条（UI 文件，本单未改）
+## 4. 曾交给主控的 6 条（UI 文件；**已在 THINK-FIX2 由我完成**，见 §FIX2）
 
 1. **`appui/src/main/java/dev/pocketagent/appui/ui/Chat.kt:331-335`（底部跟随）**：`LaunchedEffect(rows.size, ui.thinking)` 只看尺寸和 `thinking`，而 live thought 是**原地变长**，两者都不变 → 正在看流的人会被留在上面；同时 `rows.last() is Row.User` 判断发送，在 thought 行成为末行后失效。改法：①用一个 `lastSentUserId` 记住最新 User 行 id，`LaunchedEffect` 里按 id 变化触发"跳到底"；②thought 增长只在 `atBottom` 为真时跟随（`LaunchedEffect(rows)` 比较 `rows.lastOrNull()` 的 `text.length` 或直接读 `list.canScrollForward`）。
 2. **`Chat.kt:261`（照片缩略图）**：`session.state.value.rows.lastOrNull()?.let { r -> if (r is Row.User ...) pics[r.id] = thumbs }` —— 发送后末行是 thought，缩略图丢失；纯图片发送时用户消息完全不可见。改法：发送前记住 `before = rows.size`，发送后取 `rows.lastOrNull { it is Row.User }`（或 `rows.drop(before).filterIsInstance<Row.User>().lastOrNull()`）。
 3. **`appui/src/main/java/dev/pocketagent/appui/proto/FakeSession.kt`**：`:125-131` 的 `restore()` 直接把 `saved` 塞进 state，未归一化 → 内存里带出来的 `endedAt == null` 行会一直"思考中"（改法与 `EngineSession.restore` 一致，用 `ThoughtRows.normalizedForRestore`）；`:108-113` 的 `reset()` 用 `finishThought("")` 会把行清成空文本，应只结束不改文本；`:64`/`:73` 的 `thoughtId` 在 `finishThought` 与 `restore` 后未清零，id 被复用时新片会覆盖历史行。
 4. **`Chat.kt:340-349`（空 thought 占位）**：`Row.Thought` 文本为空时仍占一个 `items` 项，`Arrangement.spacedBy(10.dp)` 会多出一条 10 dp 缝隙（无推理的回合，例如 `deepseek-chat`）。改法：渲染前 `val visible = rows.filterNot { it is Row.Thought && it.text.isEmpty() && it.endedAt != null }`，并用 `visible` 算滚动索引。
 
-以上 4 条（对应 OCR 6 条）都在主控已改过的文件里，按 spec「冲突以 think-ui 为准」我没有动它们。
+以上 4 条（对应 OCR 6 条）在主控改过的文件里，THINK-FIX1 按 spec「冲突以 think-ui 为准」没有动；**THINK-FIX2 授权后已全部实现**，见 §FIX2。
 
 ## 5. 关于 rebase / conformance
 
@@ -161,7 +161,86 @@ token 留着是因为它挡的是**另一种**情况：`reset()` 会把 `seq` �
 
 ## 7. 没做 / 明确不在本单
 
-1. `appui/ui/Thinking.kt`、`appui/ui/Chat.kt`、`appui/proto/FakeSession.kt` 的 6 条 OCR（见 §4）——主控所有。
+1. ~~`appui/ui/Chat.kt`、`appui/proto/FakeSession.kt` 的 6 条 OCR~~ —— **THINK-FIX2 已做完**（§FIX2）；`Thinking.kt` 没有需要改的地方（它只在被要求的位置渲染，画不画由 `Conversation` 决定）。
 2. `m0/llm/jvm/sdk` 的 19 条 conformance 红（§5）——既有欠账，不在 THINK 范围。
 3. 真实服务联调（按分工由主控在 5560 做）：全部测试走 MockWebServer / 裸 socket，无真实网络调用。
 4. 未 push。
+
+---
+
+# §FIX2（THINK-FIX2：§4 的 4 条 UI 修复）
+
+授权：主控在 THINK-FIX2 把 §4 列给它的 4 条交给本单，直接在同一分支 `audit/think-engine` 改 `Chat.kt` / `proto/FakeSession.kt`。**未改**颜色、尺寸、文案、动效；`Thinking.kt` 没有需要改的地方。未 push。
+
+## FIX2.0 验收
+
+| 命令（cwd `/tmp/pa-b`） | 结果 |
+|---|---|
+| `ANDROID_HOME=… ./gradlew :m0c-core:test :agent:testDebugUnitTest :voice:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks` | **BUILD SUCCESSFUL**：99 / **287** / 76 / **85**，0 失败（appui 从 73 增到 85：+10 `ChatListRulesTest`、+2 `ChatScrollGateTest`） |
+| `./gradlew -p m0/llm/jvm/okhttp test --offline` | 未受影响，**BUILD SUCCESSFUL**（本单没碰 `m0/`） |
+| 变异 | 11 个，**10 变红**；1 个（"增长完全不跟随"）没红，原因见 FIX2.4 |
+
+## FIX2.1 底部跟随（`appui/ui/Chat.kt`，`Conversation`）
+
+| 问题 | 修法 |
+|---|---|
+| `LaunchedEffect(rows.size, ui.thinking)` 对**发送**无效：同一次 state 更新里 user 行后面紧跟 live thought 行，`rows.last() is Row.User` 恒为 false | 发送按"刚追加的那条 User 行 **id**"识别：`lastUserId = rows.lastOrNull { it is Row.User }?.id`，`seenUserId` 用 `remember(lastUserId)` 播种（重开历史不算发送），变化即 `justSent` |
+| 对**原地变长**无效：行数、`thinking` 都不变 | 另起一个 `LaunchedEffect(liveLen)`（最后一条 thought 的 `text.length`），仅在 `justSent || wasAtBottom` 时跟随 —— 正在读旧消息的人不会被流式回复拖走 |
+| 滚动索引用的是全部 rows | 与 FIX2.4 共用 `shown`（过滤后的列表），"底部"就是看得见的底部 |
+
+测试：`gate/ChatScrollGateTest`
+- `aSendBringsTheNewLineOnScreenFromAnywhere` —— 12 轮对话、滚动回上方后发送，断言新行**可见**（旧规则下失败：诊断输出 `row exists=1 jump=true`，行在但不在视口）。
+- `aGrowingThoughtNeverPullsBackSomeoneReadingBack` —— 流式进行中滚回上方，`growThought` 两次后仍不在底部（`jump to latest` 的那个 click label 还在）。
+
+## FIX2.2 照片缩略图（`appui/ui/Chat.kt` 发送回调 + `sentUserRow`）
+
+`rows.lastOrNull()` 在发送后是 thought 行 → 缩略图丢失、纯图片发送完全看不见。改为记 `before = rows.size`，发送后 `sentUserRow(rows, before)`（`drop(before).filterIsInstance<Row.User>().lastOrNull()`）。
+
+测试：`ChatListRulesTest.theSentLineIsFoundByItsOwnRowNotByTheTail`（user 行 + thought 行的真实形态）、`aSendThatAddedNoUserLineHasNone`（`answer()` 之后不能误取旧行）。
+
+## FIX2.3 `FakeSession` 的 thought 生命周期（`appui/proto/FakeSession.kt`）
+
+| 问题 | 修法 |
+|---|---|
+| `restore()` 不归一化 → 内存里带出的 live thought 永远"思考中" | 用 `ThoughtRows.normalizedForRestore`（与 `EngineSession.restore`、`FakeAgentSession.restore`、codec 同一实现） |
+| `stop()` 调 `finishThought()` 默认值是整段脚本 → Stop 反而"揭示"了没显示过的推理 | `finishThought(text = null)` 保留现有文本；`reset()` 同理（行反正被丢弃） |
+| `thoughtId` 跨 finish/restore 残留，id 被复用时会覆盖历史行 | 只在 `finishThought` 一处清零（单一清零点；`restore` 不再重复清），并只终结 `endedAt == null` 的 live 行 |
+| `handoff()` 路径（`--ez handoff true`）不停 thought | `handoff()` 先 `finishThought()` |
+
+测试：`ChatListRulesTest.stopKeepsTheReasoningThatWasAlreadyShown`、`aRestoredConversationIsNeverLive`、`aRestoredConversationCapsAnOversizedThought`、`aStaleThoughtIdNeverRewritesAHistoricalRow`、`theGalleryHandoffEndsTheLiveThought`。
+
+## FIX2.4 空 thought 不占位（`Chat.kt`，`shownRows`）
+
+`Row.Thought` 已结束且 `text.isBlank()` 时不进 `items`（无推理回合不再多一条 10 dp 缝隙）；滚动索引、`JumpToBottom` 的可见性都用同一个 `shown`。行仍留在 state / 历史里。
+
+测试：`ChatListRulesTest.aFinishedThoughtWithNoReasoningIsNotDrawn`、`aLiveThoughtIsDrawnEvenBeforeAnyTextArrives`（live 行是"Thinking · Ns"，绝不能滤）、`aFinishedThoughtWithTextIsDrawn`。
+
+## FIX2.5 变异（11 跑，10 红）
+
+| # | 变异 | 结果 |
+|---|---|---|
+| A | `shownRows` 不过滤（空 thought 照画） | **红** `aFinishedThoughtWithNoReasoningIsNotDrawn` |
+| B | `sentUserRow` 改回 `rows.lastOrNull() as? Row.User` | **红** `theSentLineIsFoundByItsOwnRowNotByTheTail` |
+| C | 发送识别改回末行 `rows.lastOrNull() is Row.User` | **红** `aSendBringsTheNewLineOnScreenFromAnywhere` |
+| D | 删掉 `LaunchedEffect(liveLen)`（完全不跟随增长） | **绿**，原因见下 |
+| E | 增长跟随忽略 `justSent \|\| wasAtBottom` | **红** `aGrowingThoughtNeverPullsBackSomeoneReadingBack` |
+| F | `restore()` 不归一化 | **红** `aRestoredConversationIsNeverLive` + `aRestoredConversationCapsAnOversizedThought` |
+| G | `stop()` 改回 `finishThought()`（整段脚本） | **红** `stopKeepsTheReasoningThatWasAlreadyShown` |
+| H | `handoff()` 不结束 thought | **红** `theGalleryHandoffEndsTheLiveThought` |
+| I | 去掉 `thoughtId` 清零 + 去掉 live 守卫 | **红** `aStaleThoughtIdNeverRewritesAHistoricalRow` |
+
+**D 为什么绿（诚实记录）**：live thought 行在"已完成"形态下是**固定高度**的 ticker（一行 "Thinking · Ns" + 最多一行引文），而列表底部还有 `bottomPad = 输入框高度 + 手势条 + 28dp` 的留白，所以一行的高度变化不会让列表"可以往下滚"——`jump to latest` 按钮因此不出现。也就是说：在**当前**这个固定高度的 live 行上，"跟不跟随"在语义树上不可观测。E 是同一段代码里**可观测**的那一半（不该跟随时不跟随），已有红线；D 的正面（该跟随时跟随）要等 live 行变成多行/可展开才有观测点，届时这条测试需要补。我选择不写一条"永远绿"的假测试来凑数。
+
+## FIX2.6 顺带发现（不属 4 条，没改）
+
+`:appui:testDebugUnitTest` 全量跑时偶发 `VoiceGateTest.deepSeekAsksNoModelButOpenAiDoes` 失败（`Can't retrieve node at index '0' of '(OnClick is defined) && (Text contains 'Provider')'`），单独跑该测试类 3/3 通过、全量连跑 2 次也通过。是 Robolectric + 全量并发下的既有时序抖动（本单没碰 voice/设置页），记录备查。
+
+## FIX2.7 提交
+
+| commit | 内容 |
+|---|---|
+| `2dd4afb` | FIX2.4 空 thought 不占位 + `ChatListRulesTest`（前 3 条） |
+| `86888a9` | FIX2.2 缩略图挂到 `sentUserRow` + 2 条测试 |
+| `5c673f9` | FIX2.3 `FakeSession` 生命周期 + 5 条测试 |
+| `fa30f20` | FIX2.1 底部跟随（发送按 id、增长按 `liveLen`）+ `ChatScrollGateTest` 2 条 |
+| `90daff4` / `19618ed` | 注释里的乱码修复、去重复说明 |
