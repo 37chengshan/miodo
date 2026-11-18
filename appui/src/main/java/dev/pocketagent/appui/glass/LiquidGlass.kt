@@ -111,11 +111,11 @@ object Chrome {
      * grade no longer blows the grey page to white , so
      * the film alone keeps the pill a step lighter than the page while card edges and gradients still come through.
      */
-    val film: Color @Composable get() = if (glassPalette.isDark) Color.White.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.30f)
+    val film: Color @Composable get() = if (glassPalette.isDark) Color.White.copy(alpha = 0.04f) else Color.White.copy(alpha = 0.92f)
     /** The lit inner edge every chrome capsule had before (invisible on white, reads as glass over content). */
     val innerRim: Color @Composable get() = Color.White.copy(alpha = if (glassPalette.isDark) 0.08f else 0.30f)
     /** Ambient halo colour ([liquidGlass]'s rim) — light only; dark separates by its hairline instead. */
-    val halo: Color @Composable get() = Color.Black.copy(alpha = if (glassPalette.isDark) 0f else 0.04f)
+    val halo: Color @Composable get() = Color.Black.copy(alpha = if (glassPalette.isDark) 0f else 0.08f)
     val haloRadius: Dp @Composable get() = if (glassPalette.isDark) 0.dp else 14.dp
     /** Hairline: dark only. */
     @Composable
