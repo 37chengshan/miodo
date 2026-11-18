@@ -133,6 +133,12 @@ class ApprovalEngine(
             unknownAsSafe = mutations.unknownSemanticsAsSafe,
             anyHitLabelMakesSafe = mutations.anyHitLabelMakesSafe,
         )
+        // A credential field is refused outright, before any approval exists to be granted.
+        // There is deliberately no branch here that turns this into an approval request: the
+        // owner's "yes" must not be able to make the agent type their password.
+        if (reason == SensitivityReason.SENSITIVE_FIELD) {
+            return reject(request.actionId, "sensitive_field", approval = null)
+        }
         if (reason == SensitivityReason.NONE) {
             return dispatchWithoutApproval(request, observation)
         }
@@ -229,6 +235,13 @@ class ApprovalEngine(
                 unknownAsSafe = mutations.unknownSemanticsAsSafe,
                 anyHitLabelMakesSafe = mutations.anyHitLabelMakesSafe,
             )
+            if (reason == SensitivityReason.SENSITIVE_FIELD) {
+                // The field turned into a password/OTP box while we were on the way to it.
+                return EnqueueRevalidation.Cancel(
+                    ActionResult(ActionStatus.NOT_DISPATCHED, "sensitive_field"),
+                    Stage.REJECTED,
+                )
+            }
             if (reason != SensitivityReason.NONE) {
                 return EnqueueRevalidation.Cancel(
                     ActionResult(ActionStatus.UNKNOWN, "became_sensitive_at_commit"),

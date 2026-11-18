@@ -32,6 +32,7 @@ import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationBackend
 import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.engine.ApprovalEngine
+import dev.pocketagent.engine.CredentialFields
 import dev.pocketagent.engine.EngineConfig
 import dev.pocketagent.engine.AdmissionHooks
 import dev.pocketagent.engine.ContentVersionTracker
@@ -420,6 +421,18 @@ class M0cService : AccessibilityService() {
                 null
             }
             val viewId = node.viewIdResourceName
+            // Credential fields are recognized here, before anything is copied out of the node:
+            // a password's or an OTP's *text* must never reach an Element, a journal line or a
+            // model prompt, so `value` is null and the flag tells the engine to refuse writes.
+            // What an AccessibilityNodeInfo can tell us: its password flag, its hint, its view id
+            // and its input type. (`autofillHints` is a View API and is not on the node, so the
+            // rule accepts it for backends that have it but this one cannot supply it.)
+            val credential = isEditor && CredentialFields.isCredentialField(
+                isPassword = node.isPassword,
+                hint = hint,
+                resourceId = viewId,
+                inputType = runCatching { node.inputType }.getOrNull(),
+            )
             val visible = node.isVisibleToUser
             val actionable = node.isClickable || node.isEditable || role == ElementRole.EDIT_TEXT
             if (visible && (viewId != null || text != null || role == ElementRole.EDIT_TEXT)) {
@@ -429,14 +442,16 @@ class M0cService : AccessibilityService() {
                 out += Element(
                     ref = ref,
                     role = role,
-                    label = text,
-                    value = if (isEditor) (actualText ?: "") else null,
+                    // A credential field keeps its hint as a label but never its content.
+                    label = if (credential) hint else text,
+                    value = if (isEditor && !credential) (actualText ?: "") else null,
                     sensitive = node.isPassword,
                     pkg = pkg,
                     windowId = windowId,
                     bounds = Bounds(bounds.left, bounds.top, bounds.right, bounds.bottom),
                     visible = true,
                     actionable = actionable,
+                    sensitiveField = credential,
                 )
             }
             for (index in node.childCount - 1 downTo 0) {
@@ -454,6 +469,8 @@ class M0cService : AccessibilityService() {
         val parts = mutableListOf<String>()
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
+            // A credential child's text is a secret: let it stay out of the parent's label too.
+            if (child.isPassword) continue
             child.text?.toString()?.takeIf { it.isNotEmpty() }?.let { parts += it }
             child.contentDescription?.toString()?.takeIf { it.isNotEmpty() }?.let { parts += it }
             if (parts.size < 4) aggregateChildText(child, depth + 1)?.let { parts += it }

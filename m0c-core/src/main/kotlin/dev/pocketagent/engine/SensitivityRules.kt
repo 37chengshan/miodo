@@ -23,6 +23,13 @@ enum class SensitivityReason {
     /** The target could not be resolved; treat the effect as unknown/sensitive. */
     UNKNOWN,
 
+    /**
+     * The target is a credential field (a password or one-time-code input). Unlike the other
+     * reasons this one is **not** satisfiable by owner approval: the editor refuses to write
+     * there at all, because a typed password or code is a secret the owner should enter.
+     */
+    SENSITIVE_FIELD,
+
     NONE,
 }
 
@@ -70,6 +77,24 @@ object SensitivityRules {
         return terms.firstOrNull { normalized.contains(it) }
     }
 
+    /**
+     * True when [request] writes into a credential field.
+     *
+     * Reads the backend's [Element.sensitiveField] as well as the engine's own rules, so a
+     * backend that only set `sensitive` (an older one) still refuses: the two answers are
+     * OR'd, and either one is enough.
+     */
+    fun isCredentialTarget(request: ActionRequest, observation: Observation): Boolean {
+        val element = targetElement(request, observation) ?: return false
+        if (element.sensitiveField) return true
+        if (element.role != dev.pocketagent.contracts.ElementRole.EDIT_TEXT) return false
+        return CredentialFields.isCredentialField(
+            isPassword = element.sensitive,
+            hint = element.label,
+            resourceId = element.ref,
+        )
+    }
+
     fun targetElement(request: ActionRequest, observation: Observation?): Element? =
         observation?.elements?.firstOrNull {
             it.visible &&
@@ -86,6 +111,10 @@ object SensitivityRules {
         anyHitLabelMakesSafe: Boolean = false,
     ): SensitivityReason {
         if (request.params is ActionParams.EditorAction) return SensitivityReason.IME_SUBMIT
+        // Before anything else about the observation: a credential field is refused, not approved.
+        if (request.params is ActionParams.SetText && observation != null && isCredentialTarget(request, observation)) {
+            return SensitivityReason.SENSITIVE_FIELD
+        }
         if (observation == null) {
             return when (request.params) {
                 ActionParams.Tap, is ActionParams.TapAt -> SensitivityReason.UNKNOWN

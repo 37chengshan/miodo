@@ -99,6 +99,19 @@ internal class DispatchGate(
     ): GateOutcome {
         precheck(request)?.let { return GateOutcome(it.result, dispatched = false, refusal = it) }
 
+        // Defence in depth: even a valid approval cannot write into a credential field. The
+        // engine refuses earlier, but the gate is the last place before physical input, and a
+        // password must fail here too if the earlier check was ever bypassed.
+        credentialRefusal(request, fallbackObservation)?.let { refusal ->
+            journal.record(
+                taskId = capturedOwner.taskId,
+                actionId = request.actionId,
+                stage = refusal.stage,
+                detail = mapOf("reason" to "sensitive_field"),
+            )
+            return GateOutcome(refusal.result, dispatched = false, refusal = refusal)
+        }
+
         if (approval != null) {
             if (!mutations.skipEpochCheck &&
                 (approval.epoch != capturedOwner.epoch || approval.taskId != capturedOwner.taskId)
@@ -427,4 +440,11 @@ internal class DispatchGate(
     private fun stopBlocks(): Boolean = stopController.isStopped() && !mutations.skipStopCheck
 
     private fun refuse(reason: String): ActionResult = ActionResult(ActionStatus.NOT_DISPATCHED, reason)
+
+    /** A SetText aimed at a password or one-time-code field: refused, never dispatched. */
+    private fun credentialRefusal(request: ActionRequest, observation: Observation): GateRefusal? {
+        if (request.params !is dev.pocketagent.contracts.ActionParams.SetText) return null
+        if (!SensitivityRules.isCredentialTarget(request, observation)) return null
+        return GateRefusal(refuse("sensitive_field"), Stage.REJECTED)
+    }
 }
