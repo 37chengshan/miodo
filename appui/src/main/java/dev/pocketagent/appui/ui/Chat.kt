@@ -723,20 +723,20 @@ private fun Bubble(
         if (outgoing) Spacer(Modifier.width(60.dp))
         Box {
         val above = with(LocalDensity.current) { 46.dp.roundToPx() }
-        // The reactions above the bubble, out of its own edge.
-        if (onReact != null) MenuPopup(
-            visible = menu,
-            onDismissRequest = { menu = false },
-            origin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f),
-            positioner = positionedAt { anchor, _, _, popup -> IntOffset(anchor.center.x - popup.width / 2, anchor.top - above) },
-        ) { ReactionBar(reaction, onPick = { onReact(it); menu = false; haptics.performHapticFeedback(HapticFeedbackType.Confirm) }, onMore = null) }
-        // The menu below it, from the press point.
-        if (onReply != null || onReact != null) MenuPopup(
+        // One popup, one card: the reactions on top and the actions under them. Two popups (reactions above the
+        // bubble, menu below it) looked right but the non-focusable one could not be tapped and, worse, never
+        // reached the accessibility tree — so the emoji a TalkBack user was told about could not be pressed.
+        if (onReact != null || onReply != null) MenuPopup(
             visible = menu,
             onDismissRequest = { menu = false },
             origin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f),
-            positioner = positionedAt { anchor, _, _, _ -> IntOffset(anchor.center.x - 80, anchor.bottom + 8) },
-        ) { BubbleMenu(actions, onDismiss = { menu = false }) }
+            positioner = positionedAt { anchor, _, _, _ -> IntOffset(anchor.center.x - 180, anchor.bottom + 8) },
+        ) {
+            Column {
+                if (onReact != null) ReactionBar(reaction, onPick = { onReact(it); menu = false; haptics.performHapticFeedback(HapticFeedbackType.Confirm) }, onMore = null)
+                BubbleMenu(actions, onDismiss = { menu = false })
+            }
+        }
         Column(horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start) {
             // AUDIT-H #2: the quoted line, above the words it answers. A tap goes back to it.
             if (quote != null) {

@@ -56,6 +56,9 @@ fun MenuPopup(
     onDismissRequest: () -> Unit,
     positioner: PopupPositionProvider,
     origin: TransformOrigin,
+    /** AUDIT-H: a second surface shown at the same time (the reactions over the menu) must not take focus, or the
+     * two popup windows fight over the tap. */
+    focusable: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val state = remember { MutableTransitionState(visible) }
@@ -65,7 +68,7 @@ fun MenuPopup(
         popupPositionProvider = positioner,
         // A dismiss during the exit would only re-enter: the caller's state is already false.
         onDismissRequest = { if (visible) onDismissRequest() },
-        properties = PopupProperties(focusable = true),
+        properties = PopupProperties(focusable = focusable),
     ) {
         AnimatedVisibility(
             state,

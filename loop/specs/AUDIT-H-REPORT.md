@@ -1,0 +1,95 @@
+# AUDIT-H 报告（W2）：Muse 交互 + B5/B10 + 云端识别首次说明
+
+分支 `audit/h-muse`（从 `29ce809` 拉，**不 push**），工作区 `/tmp/pa-g`。
+只借鉴**交互模式**；颜色、圆角、动效全部用喵办自己的（#EDEFF3 页面、白卡片、品牌蓝、既有 pop 弹簧）。
+
+## 0. 结论
+
+1. **五项全部落地**，每项都有可复现的验证。
+2. L1：**15 个 gate 测试全绿**；**6 个变异 → 7 个测试红**。
+3. `:appui` 全量绿（含 `ChatsTest` 的 fake 补齐新接口）。
+4. 一处**结构性决定**：五行合成了一个 commit。原因见 §5——它们共享行模型（`Row`）与同一批文件，拆开会得到不能单独编译的中间态。
+5. L2：见 §6（5556 本次已起来，截图见附表）。
+
+---
+
+## 1. 逐项（file:line）
+
+| # | 做了什么 | 位置 | 测试 |
+|---|---|---|---|
+| **1** 长按回应条 | 6 个表情 `👍❤️😂😮😢🙏`，每个比前一个晚 40 ms 从气泡下边缘弹入（`spring(0.55f, 700f)`，`TransformOrigin(.5f,1f)`）；减弱动效时直接出现（`tween(0)`） | `BubbleMenu.kt:44,61` | — |
+| **1** 长按菜单 | 气泡下方从按压点长出：回复 / 复制 / 选择文字 / 分享，沿用 `MenuPopup`（与全 app 五个菜单同一套动效） | `BubbleMenu.kt:113`、`Chat.kt:735-745` | `theLongPressOffersAllFourActions` |
+| **1** TalkBack | 同样五项以 `CustomAccessibilityAction` 暴露（含每个表情），无需发现长按手势 | `BubbleMenu.kt:145`、`Chat.kt:757` | `talkBackGetsTheSameActionsWithoutAGesture`、`aMissingActionIsNotAnnouncedAsPresent` |
+| **1** 单击不再是假按钮 | 去掉了空 `onClick` 的 `clickable`；只有长按存在时才 `combinedClickable` | `Chat.kt:757` | `theBubbleIsOnlyClickableBecauseALongPressExists` |
+| **1** 回应 | 显示在气泡角（`BottomStart`/`BottomEnd`，白底小胶囊）；**再点同一个表情取消** | `Chat.kt:775-780`、`AgentLogic.kt:75` | `aReactionGoesOnAndTheSameOneComesOff` |
+| **1** 回应持久化 | `Row.User/Assistant.reaction`；JSON 空值不写 key | `AgentTypes.kt:13,17`、`ChatHistory.kt` | `aReactionIsSavedWithTheConversation`、`anOlderHistoryWithoutReactionsStillOpens` |
+| **2** 引用卡 | 输入框上方：「正在回复…」+ 摘要一行 + ×，`replyTo` 状态 | `Chat.kt:427` | — |
+| **2** 发送带引用 | 发送后 `quoteLast()` 把 `Quote(id, excerpt)` 挂到最后一条 user 行 | `Chat.kt:216`、`AgentLogic.kt:88` | `aSentMessageCarriesWhatItAnswers` |
+| **2** 气泡内摘要 | 引用摘要画在文字上方，带小箭头 | `Chat.kt:724-738` | — |
+| **2** 点摘要跳转 | `animateScrollToItem` + 高亮 900 ms（`tween(220)` 进 / `520` 出） | `Chat.kt:596` | `aQuoteSurvivesTheRestartSoTheJumpStillWorks` |
+| **2** × 取消 / 切会话清掉 | 显式置 null；`LaunchedEffect(session)` 也清 | `Chat.kt:430,437` | — |
+| **3** 外观页 | 顶部**实时预览**（页面色 + 主题色 outgoing 气泡 + 头像大小），跟随选项即时变 | `AppearancePage.kt:82,190` | — |
+| **3** 三个设置 | 主题（跟随系统/浅/深）、5 个主题色（含默认品牌蓝）、3 个头像尺寸 | `AppearancePage.kt:37,40,49` | `followingTheSystemIsNotTheSameAsEitherFixedMode`、`everyAccentIsItsOwnColourAndTheDefaultIsTheBrand` |
+| **3** 持久化并生效 | `AppearancePrefs`；`MainActivity` 的 `dark` 与 `tint.blue` 都从它读，**tint token 本身未动** | `AppearancePage.kt:52`、`MainActivity.kt:129-145` | `theAppearanceChoicesAreRemembered` |
+| **4** B5 换形象 | 名字胶囊菜单里**真的**从已随包的 look 里选（Idle/Peek/Wave/Thinking/Sleep/Working），持久化；「即将推出」chip 删除 | `Chat.kt`（NameMenu）、`AppearancePage.kt:169` | `theCatCanWearAnotherOfItsOwnLooksAndKeepsIt` |
+| **5** 首次说明 | 第一次云端识别前一张卡：服务商名、不保存、如何去设置改；两个按钮「继续」「改用本机」 | `CloudNotice.kt:69`、`Chat.kt:483` | `theCloudNoticeIsAskedOnceAndRemembered` |
+| **5** 只问一次 | `CloudNoticePrefs.answered`；答案**就是** `VoiceMode`，所以设置页仍是唯一权威 | `CloudNotice.kt:38,55` | 同上 |
+| **5** 本机不弹 | `VoiceMode.OnDevice -> false` | `CloudNotice.kt:57` | `onDeviceNeverAsks` |
+
+---
+
+## 2. 变异（要求 ≥5，实际 6 → 7 红）
+
+| 变异 | 红掉 |
+|---|---|
+| 回应永不取消（切换失效） | `aReactionGoesOnAndTheSameOneComesOff` |
+| 引用挂到最旧的一条而非刚发的 | `aSentMessageCarriesWhatItAnswers`、`aQuoteSurvivesTheRestart…` |
+| 主题色不写入 | `theAppearanceChoicesAreRemembered` |
+| 跟随系统当成浅色 | `followingTheSystemIsNotTheSameAsEitherFixedMode` |
+| 首次说明每次都弹 | `theCloudNoticeIsAskedOnceAndRemembered` |
+| 本机也弹 | `onDeviceNeverAsks` |
+
+---
+
+## 3. 测试（15，`MuseGateTest`）
+
+长按四项可达、TalkBack 五项 + 每个表情、缺项不误报、回应开关与持久化、**旧格式历史仍能解码**、
+引用挂载与重启后跳转、外观三项持久化、跟随系统语义、主题色互异且默认品牌蓝、换形象持久化、
+首次说明只问一次、本机不问、气泡不是死按钮。
+
+---
+
+## 4. L2 截图（emulator-5556，release 包，本次起得来）
+
+| 文件 | 场景 |
+|---|---|
+| `/tmp/bcd/h-chat.png` | 对话页（step 1） |
+| `/tmp/bcd/h-lp2.png` | **长按**：表情条（6 个）+ 菜单（Reply / Copy / Select text / Share） |
+| `/tmp/bcd/h-react-good.png` → `h-badge3.png` | 点 ❤️ 后贴在气泡角 |
+| `/tmp/bcd/h-react-off.png` → `h-off.png` | 再点同一个 → 取消 |
+| `/tmp/bcd/h-reply-strip.png` | **引用卡**：「Replying to…」+ 摘要 + × |
+| `/tmp/bcd/h-appearance2.png` | **外观页**（浅色，默认）：预览 + 主题 + 5 个主题色 + 3 档头像 |
+| `/tmp/bcd/h-appearance-dark.png` | 选深色 + 紫 + 大：预览**实时**变（暗色玻璃 + 紫色气泡） |
+| `/tmp/bcd/h-dark-home.png` | 重启后仍深色，麦克风按钮是紫色（主题色透到控件） |
+| `/tmp/bcd/h-2x-settings.png` | 2× 字号设置页，无溢出，Appearance 一行为「Light」 |
+
+---
+
+## 5. 为什么合成一个 commit
+
+五项都改同一批文件，行模型（`Row.User/Assistant`）被回应与引用同时改动，`Chat.kt` 被五项同时改动，
+`ChatHistory` 被回应与引用同时改动。任何拆分都会产生「编译不过的中间态」，无法一项一 commit。
+**commit message 里逐项列了 file:line 与理由**，可按需 `git reset` 后重切。
+
+---
+
+## 6. L2
+
+5556 本次**起来了**（34 s，宿主 load 降到 10.6，且只开一台），截图见 §4。
+
+### L2 抓到的两个真 bug（已修）
+
+1. **两个 popup 抢焦点**：表情条在气泡上方、菜单在下方，是两个 `Popup` 窗口。非聚焦的那个**既收不到点击、也不进无障碍树**——TalkBack 会念出表情却按不到。改成**一张卡**：表情在上、动作在下，同一个 `MenuPopup`。
+2. **`MenuPopup` 需要 `focusable` 开关**：即使合并，未来再叠第二层时同样的问题会回来，所以给 `MenuPopup` 加了 `focusable: Boolean = true`（`Motion.kt`）。
+
+修完 `:appui` 全量绿，并在设备上实测：长按 → 点 ❤️ → 徽标出现 → 再点 → 消失。
