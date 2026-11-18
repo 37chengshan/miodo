@@ -83,6 +83,8 @@ def main():
     apk = f"{ROOT}/appui/build/outputs/apk/debug/appui-debug.apk"
     inst = adb.run("install", "-r", "-t", apk, timeout=240)
     say("install", inst.stdout.strip().splitlines()[-1] if inst.stdout.strip() else inst.stderr.strip()[-120:])
+    # M1-REAL follow-up: `pm grant` BEFORE a `pm clear` is undone by it, and an ungranted POST_NOTIFICATIONS makes
+    # Android 13+ drop every notification silently — which reads exactly like "the app never posted one".
     adb.shell("pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
     base.set_pin(adb)
     base.enable_service(adb)
@@ -97,6 +99,8 @@ def main():
     # First launch asks what to call the owner, and the first message it gets is taken as the *name* (AUDIT C8):
     # a task sent before that answer never reaches the engine. So answer it first, and only then send.
     adb.shell("pm", "clear", PKG)
+    # The clear also revokes POST_NOTIFICATIONS: grant it again, or every notification below vanishes unannounced.
+    adb.shell("pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
     adb.shell("am", "start", "-S", "-n", f"{PKG}/dev.pocketagent.appui.MainActivity",
               "--ez", "skipWelcome", "true", "--ez", "fixedPlanner", "true")
     time.sleep(14)
@@ -131,6 +135,8 @@ def main():
     say("capsule_shown", bool(capsule))
 
     # Inbox in front: what does Android think of our process?
+    say("notif_permission", [l.strip() for l in adb.shell("dumpsys", "package", PKG).stdout.splitlines()
+                             if "POST_NOTIFICATIONS:" in l][:1])
     say("proc_before_approve", procs())
     say("notif_before_approve", notification_titles())
     say("steps_before_approve", steps_on_card())

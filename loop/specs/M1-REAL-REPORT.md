@@ -65,7 +65,46 @@ journal 关键片段：
 
 ---
 
-## 4. 结果通知为什么没出现（交主控判断）
+## 4. 结果通知：原因是 POST_NOTIFICATIONS 未授权（主控更正，已复验）
+
+**主控的判断是对的，我原来的结论错了。** `dumpsys package` 显示：
+
+```
+android.permission.POST_NOTIFICATIONS: granted=false
+```
+
+Android 13+ 没有这个授权时，`nm.notify()` **不报错，通知直接消失**。我的脚本虽然有 `pm grant`，但它跑在
+`pm clear` 之前，被随后的 clear 清掉了——所以每一次「成功用例」其实都在无授权状态下发通知。
+
+授权后复验（integrate 尖端 `9e8ecb5`，单 APK）：
+
+```sh
+adb -s emulator-5556 shell pm grant dev.pocketagent.appui.proto android.permission.POST_NOTIFICATIONS
+# granted=true
+```
+
+结果：
+
+```
+capsule:  True → bio: True → flow_end: True
+sent:     [{'to': '测试收件人', 'body': 'Notif-Real', ...}]
+top:      topResumedActivity = …inbox.InboxActivity      (MainActivity 已不可见)
+notif:    NotificationRecord(pkg=dev.pocketagent.appui.proto id=3 … vis=PUBLIC)
+          android.title=String (Done)
+```
+
+通知栏截图 `/tmp/bcd/real-12-notif-done.png`：**Miodo / Done / M0 Inbox**，与设计一致。
+
+> 设计本身没错：`TaskNotifier.update()` 的 `if (!foreground)` 分支在 Inbox 前台、MainActivity 已 onStop 时
+> 正确地走了「发结果」。`shownTask` 也确实在任务进行中被设上（否则 `notifyResult` 不会被调用）。
+
+### 原（错误）结论留档
+
+我先前写「全程前台所以不发」是错的：MainActivity 在 Inbox 起来时 `onStop`，`foreground` 已经是 false。
+真正的闸门是权限。教训：**验证「通知没出现」时，第一步必须先看 `POST_NOTIFICATIONS` 与
+`areNotificationsEnabled`，而不是先读业务分支**。
+
+## 4.1 （旧）我曾写下的判断
 
 `TaskNotifier.update()` 的发通知条件是 `if (!foreground) notifyResult(task)`。`foreground` 由
 `MainActivity` 传给 `SessionHolder` 时决定（`SessionHolder.get` 用 `s.state.collect { n.update(it, foreground) }`）。
