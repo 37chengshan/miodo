@@ -387,13 +387,18 @@ private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose
 @Composable
 private fun JumpToBottom(visible: Boolean, unseen: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val t = tint
-    AnimatedVisibility(visible, modifier, enter = fadeIn(tween(160)) + androidx.compose.animation.scaleIn(spring(0.7f, 600f), initialScale = .6f),
-        exit = fadeOut(tween(120)) + androidx.compose.animation.scaleOut(tween(120), targetScale = .6f)) {
+    // BCD-D D8: `unseen` clears the moment the list is back at the bottom — which is exactly when this button
+    // leaves — so the "new" label and its extra padding vanished first and the pill was still fading after that.
+    // What it showed when it was last visible is what it leaves with.
+    var label by remember { mutableStateOf(false) }
+    if (visible) label = unseen
+    AnimatedVisibility(visible, modifier, enter = fadeIn(tween(160, easing = Motion.easeOut)) + androidx.compose.animation.scaleIn(spring(0.7f, 600f), initialScale = .6f),
+        exit = fadeOut(tween(Motion.popOutMs, easing = Motion.easeOut)) + androidx.compose.animation.scaleOut(tween(Motion.popOutMs, easing = Motion.easeOut), targetScale = .6f)) {
         Row(Modifier.shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f)).clip(CircleShape).background(t.card)
-            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.jump_bottom), onClick = onClick).padding(horizontal = if (unseen) 14.dp else 10.dp, vertical = 10.dp),
+            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.jump_bottom), onClick = onClick).padding(horizontal = if (label) 14.dp else 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             GlyphIcon(Glyph.ArrowUp, t.label, Modifier.graphicsLayer { rotationZ = 180f }, size = 18.dp)
-            if (unseen) { Spacer(Modifier.width(6.dp)); BasicText(stringResource(R.string.jump_new), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold)) }
+            if (label) { Spacer(Modifier.width(6.dp)); BasicText(stringResource(R.string.jump_new), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold)) }
         }
     }
 }
