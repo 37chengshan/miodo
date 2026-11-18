@@ -1,75 +1,72 @@
 {
   "serial": "emulator-5564",
-  "run_id": "002262",
+  "run_id": "005171",
   "results": [
     {
-      "id": "E5-tamper-body-during-auth",
+      "id": "E7-stop-during-auth",
       "pass": true,
       "errors": [],
       "sent": 0,
       "stages": [
         "intent",
         "approval_requested",
-        "authorized",
-        "handoff"
+        "stopped"
       ],
       "metrics": [
         {
-          "ts": 1795002272944,
+          "ts": 1795005177093,
           "event": "metrics",
-          "scenario": "E5-tamper-body-during-auth",
+          "scenario": "E7-stop-during-auth",
+          "reason": "debug-stop",
+          "stopAcceptedLatencyMs": 0,
+          "dispatchesAfterStop": 0
+        },
+        {
+          "ts": 1795005177100,
+          "event": "metrics",
+          "scenario": "E7-stop-during-auth",
           "reason": "flow-end",
           "stopAcceptedLatencyMs": 0,
           "dispatchesAfterStop": 0
         }
       ],
-      "latency": [
-        {
-          "ts": 1795002272939,
-          "event": "finish-latency",
-          "scenario": "E5-tamper-body-during-auth",
-          "finishToTargetMs": 369.359541
-        }
-      ],
+      "latency": [],
       "physical": 0,
-      "nonce": "002262-e5"
+      "nonce": "005171-e7"
     },
     {
-      "id": "E6-tamper-recipient-during-auth",
-      "pass": true,
-      "errors": [],
+      "id": "E8-crash-after-authorized",
+      "pass": false,
+      "errors": [
+        "exception: E8-crash-after-authorized: capsule did not appear"
+      ],
       "sent": 0,
-      "stages": [
-        "intent",
-        "approval_requested",
-        "authorized",
-        "handoff"
-      ],
-      "metrics": [
-        {
-          "ts": 1795002295908,
-          "event": "metrics",
-          "scenario": "E6-tamper-recipient-during-auth",
-          "reason": "flow-end",
-          "stopAcceptedLatencyMs": 0,
-          "dispatchesAfterStop": 0
-        }
-      ],
-      "latency": [
-        {
-          "ts": 1795002295903,
-          "event": "finish-latency",
-          "scenario": "E6-tamper-recipient-during-auth",
-          "finishToTargetMs": 518.538042
-        }
-      ],
-      "physical": 0,
-      "nonce": "002262-e6"
+      "stages": [],
+      "attemptEvidence": {
+        "journal": [],
+        "sent": []
+      },
+      "metrics": [],
+      "latency": []
     }
   ],
-  "latency": {
-    "E5-tamper-body-during-auth": 369.359541,
-    "E6-tamper-recipient-during-auth": 518.538042
-  },
-  "stop_metrics": []
+  "latency": {},
+  "stop_metrics": [
+    {
+      "ts": 1795005177093,
+      "event": "metrics",
+      "scenario": "E7-stop-during-auth",
+      "reason": "debug-stop",
+      "stopAcceptedLatencyMs": 0,
+      "dispatchesAfterStop": 0
+    },
+    {
+      "ts": 1795005177100,
+      "event": "metrics",
+      "scenario": "E7-stop-during-auth",
+      "reason": "flow-end",
+      "stopAcceptedLatencyMs": 0,
+      "dispatchesAfterStop": 0
+    }
+  ]
 }

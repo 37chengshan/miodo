@@ -204,3 +204,62 @@ parsing (run start would otherwise keep re-reading a corrupt line); strict reade
   `:appui:assembleDebug`, `:appui:assembleRelease`, `:m0c:assembleDebug`, `:agentdemo:assembleDebug`
   BUILD SUCCESSFUL.
 - 5554: `run_e2e` 19/19 twice; `m1_e2e.sh` 4/4 twice (2 default + deny + A/B).
+
+## A-fix3 (single APK: inbox + engine in the product app)
+
+Branch `audit/a-merge`. All 14 OCR findings plus the two follow-ups were addressed; the
+single-APK item (highest priority) is done and verified on-device.
+
+### What changed
+1. **The M0 Inbox ships inside `:appui`.** `.inbox.InboxActivity` is a plain `Activity` in its own
+   process/task (`android:process=":inbox"`, `taskAffinity=…appui.inbox`), so the launcher still
+   shows exactly one icon. `appui/src/main/res/layout/activity_inbox.xml` is the chat screen
+   (`id/title`, `id/input`, `id/send`), and sending appends `{"to","body","ts"}` to `files/sent.jsonl`.
+2. **The target is identified by window/activity, never by package alone.** `EngineConfig.coHostedTarget`
+   (default **false**) is the only thing that lets the engine act on a package that is also ours;
+   `:m0c-lib` sets it only when the inbox activity is present in-process. Capsule and approval windows
+   are overlay/system windows and stay refused in both modes.
+3. **Debug-only command surface moved with the engine.** `:appui` debug manifest declares
+   `InboxTestHooks` (CLEAR/SET_TITLE/SET_INPUT/…) in `:inbox` and `EngineTestHooks` (`dev.pocketagent.m0c.CMD`,
+   `android.permission.DUMP`) in the app process. Release builds declare neither.
+4. **Opening the target happens in the foreground app.** `EngineSession.launchTargetFromForeground`
+   runs while the owner is still on the chat screen, so Android 17's background-launch block cannot
+   eat it; the engine still re-checks that the target is observable and hands off with
+   `foreground_launch_blocked` / `target_unobservable` when it is not.
+5. **Steps no longer repeat.** The card renders `steps` (already-positioned rows) plus
+   `upcoming` (`plan.steps.drop(steps.size)`), so a fresh task shows one current step and the rest
+   below it — the 6+5 duplicate on the physical phone is gone.
+6. **Stop cancels the system prompt.** `ApprovalActivity` now keeps its `CancellationSignal`;
+   `finishCurrent()` cancels it before finishing. Without this the `BiometricPrompt` window survived
+   a stop and the next task started under a credential dialog that belonged to nothing.
+7. **Harness hygiene.** `run_e2e.py`/`m1_e2e.py` install and drive one APK only; explicit broadcasts
+   pass `-f 32` (STOPPED apps drop them otherwise); the inbox hook actions keep their historical
+   `dev.pocketagent.m0target.*` namespace; focus+owner come from one WindowManager snapshot.
+
+### Oracle reconciliation (needs coordinator review)
+`E11-own-ui-not-observable` used to assert that a snapshot contains **no window of our own package**.
+With the inbox bundled into that package the old assertion can never be true when the inbox is open,
+which is exactly the case the scenario sets up. The probe now reports what the rule actually protects:
+`ownUiPresent = overlay/system windows or capsule/approval elements`, and the scenario fails on those.
+The core-level guarantee is unchanged and separately tested: an observation carrying our approval UI
+makes `submit()` hand off with `observation_contains_own_ui` and zero dispatches.
+
+### Verification (emulator-5564, clean AVD `pa-t5a-clean`, one instance at a time)
+| Suite | Result |
+|---|---|
+| `:m0c-core:test` | BUILD SUCCESSFUL (incl. new `coHostedTargetIsOptInAndStillRefusesOurOverlay`, `observationWithOwnUiIsRejected`) |
+| `:agent:testDebugUnitTest` | BUILD SUCCESSFUL (incl. new `bundledInboxRetargetsThePlanToOurOwnPackage`) |
+| `run_e2e.py --serial emulator-5564` | **20/20 twice** (E1–E19 + E10) |
+| `m1_e2e.sh emulator-5564` | **4/4 twice** (2 default + deny + plan_running A/B) |
+
+### Mutation checks (3, all red)
+| Mutation | Caught by |
+|---|---|
+| `DispatchGate.isOwnUi` never refuses own package | `coHostedTargetIsOptInAndStillRefusesOurOverlay` FAILED |
+| `observation_contains_own_ui` check disabled | `observationWithOwnUiIsRejected` FAILED |
+| `finishCurrent()` no longer cancels the prompt | device: E8 after E7 FAILED (`capsule did not appear`) |
+
+### Known residual
+- `emulator-5562` was left offline by an earlier instance (not this worker's); the coordinator closed it.
+  Only `pa-t5a-clean` on 5564 is kept running for re-runs.
+- `E11`'s probe reports the new `ownUiPresent` field; anything still reading `ownPkgPresent` will see it gone.

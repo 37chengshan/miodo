@@ -81,3 +81,7 @@ INFO         | emulatorSetupEnvironment: Environment scene is not required
 USER_INFO    | Emulator is performing a full startup. This may take upto two minutes, or more.
 INFO         | Boot completed in 17934 ms
 INFO         | Increasing screen off timeout, logcat buffer size to 2M.
+ERROR        | bad color buffer handle 1666
+ERROR        | bad color buffer handle 2306
+ERROR        | bad color buffer handle 3143
+ERROR        | bad color buffer handle 3756

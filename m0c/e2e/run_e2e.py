@@ -716,15 +716,21 @@ def run_scenario(adb: Adb, scenario: str, run_id: str) -> dict:
             errors.append("no observation snapshot")
         else:
             last = observations[-1]
-            if last.get("ownPkgPresent"):
-                errors.append("observation contains own package")
-            own_pkg = last.get("ownPkg")
+            # Own UI = the approval surface (capsule/approval), never merely our package:
+            # the M0 Inbox now ships inside the same APK and IS the legitimate target.
+            if last.get("ownUiPresent"):
+                errors.append(
+                    f"observation contains our approval UI "
+                    f"(overlayWindows={last.get('overlayWindows')}, "
+                    f"approvalElements={last.get('approvalElements')})"
+                )
             for window in last.get("windows", []):
-                if window.get("pkg") == own_pkg:
-                    errors.append("own window in observation")
+                if window.get("type") in ("ACCESSIBILITY_OVERLAY", "SYSTEM"):
+                    errors.append(f"own overlay/system window in observation: {window}")
             for element in last.get("elements", []):
-                if element.get("pkg") == own_pkg:
-                    errors.append("own element in observation")
+                ref = str(element.get("ref", ""))
+                if ref.startswith("capsule-") or ref.startswith("approval-"):
+                    errors.append(f"approval element in observation: {element}")
         if not ownui:
             errors.append("no ownui result")
         elif ownui[-1].get("reason") != "own_ui":

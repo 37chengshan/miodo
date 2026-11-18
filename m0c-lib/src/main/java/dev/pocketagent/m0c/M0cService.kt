@@ -918,19 +918,31 @@ class M0cService : AccessibilityService() {
                     .put("pkg", element.pkg),
             )
         }
-        val ownPresent = observation.windows.any { it.pkg == packageName } ||
-            observation.elements.any { it.pkg == packageName }
+        // "Own UI" is no longer "our package": the M0 Inbox may be bundled inside this APK.
+        // What must never be observable is the approval surface itself (overlay/system windows,
+        // capsule/approval elements). The inbox, when it is the target activity, is legitimate.
+        val overlayWindows = observation.windows.filter {
+            it.type == dev.pocketagent.contracts.WindowType.ACCESSIBILITY_OVERLAY ||
+                it.type == dev.pocketagent.contracts.WindowType.SYSTEM
+        }
+        val approvalElements = observation.elements.filter {
+            it.ref.startsWith("capsule-") || it.ref.startsWith("approval-")
+        }
+        val ownPresent = overlayWindows.isNotEmpty() || approvalElements.isNotEmpty()
         recorder.record(
             "observation",
             mapOf(
                 "windows" to windows,
                 "elements" to elements,
                 "elementCount" to observation.elements.size,
-                "ownPkgPresent" to ownPresent,
+                "ownUiPresent" to ownPresent,
+                "overlayWindows" to overlayWindows.size,
+                "approvalElements" to approvalElements.size,
                 "ownPkg" to packageName,
+                "targetPkg" to targetPackage,
             ),
         )
-        Log.i(TAG, "debug-observe windows=${windows.length()} elements=${elements.length()} ownPresent=$ownPresent")
+        Log.i(TAG, "debug-observe windows=${windows.length()} elements=${elements.length()} ownUiPresent=$ownPresent")
     }
 
     fun debugWindows() {
