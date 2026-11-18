@@ -71,7 +71,7 @@ fun Modifier.glassCard(shape: androidx.compose.ui.graphics.Shape, backdrop: Back
     val t = tint
     return this.liquidGlass(backdrop, shape,
         // iOS Glass.regular: close to clear in dark (the page shows through, lifted a touch), milky in light.
-        film = if (t.dark) Color.White.copy(alpha = .05f) else Color.White.copy(alpha = .55f), rim = Color.Black.copy(alpha = if (t.dark) 0f else 0.05f),
+        film = if (t.dark) Color.White.copy(alpha = .05f) else Color.White.copy(alpha = .92f), rim = Color.Black.copy(alpha = if (t.dark) 0f else 0.05f),
         blur = 10.dp, lensHeight = 8.dp, lensAmount = 10.dp, shadow = if (t.dark) 0.dp else 12.dp, innerRim = Color.White.copy(alpha = if (t.dark) .06f else .35f), interactive = false)
         .border(0.5.dp, Color.White.copy(alpha = if (t.dark) .14f else .6f), shape)
 }

@@ -142,7 +142,7 @@ fun Composer(
         val sheet = RoundedCornerShape(radius)
         Row(
             Modifier.fillMaxWidth()
-                .liquidGlass(backdrop, sheet, film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .55f), rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
+                .liquidGlass(backdrop, sheet, film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .92f), rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
                 .chromeEdge(sheet).flowingEdge(sheet, t.dark, when { busy -> EdgeLight.Run; typing -> EdgeLight.Glow; else -> EdgeLight.Off })
                 // AUDIT C1: the whole capsule is the text field's target. The plus and send consume their own taps,
                 // so only the rest of the glass gets here; a gesture, not a clickable, so no extra a11y node.
