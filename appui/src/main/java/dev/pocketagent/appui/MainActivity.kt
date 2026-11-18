@@ -85,6 +85,9 @@ object SessionHolder {
  * Host. The real engine by default; `--ez fake true` runs the scripted gallery instead (screenshots), where
  * `--es step N` advances the script N times and the "next state" link does the same by hand.
  */
+/** How long a page takes to slide away before what is behind it moves (BCD-D D5). */
+private const val SETTINGS_OUT_MS = 320
+
 class MainActivity : ComponentActivity() {
     override fun onStart() { super.onStart(); SessionHolder.foreground = true }
     override fun onStop() { SessionHolder.foreground = false; super.onStop() }
