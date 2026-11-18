@@ -38,34 +38,12 @@ class LlmPlanner(
         const val STREAM_TIMEOUT_MS = 60_000L
 
         /**
-         * The planner's instructions. The language sentence is explicit because "think in the same
-         * language as the user" alone did not work (measured 2026-11-18: reasoning stayed English).
+         * The model's instructions, in one place and deliberately not a string resource: see [ModelPrompts].
+         * Kept as delegating members so the planner's own code reads as it did.
          */
-        /**
-         * The language the reasoning is written in, from the device's first locale. The app ships two
-         * resource sets (`values` = Chinese, `values-en` = English), so every other locale renders the
-         * Chinese default: asking for English reasoning there would contradict what the user reads.
-         */
-        fun reasoningLanguage(locale: String): String = if (locale.startsWith("en")) "en" else "zh"
+        fun reasoningLanguage(locale: String): String = ModelPrompts.reasoningLanguage(locale)
 
-        fun plannerSystemPrompt(language: String): String {
-            val chinese = language.startsWith("zh")
-            val reasoningLanguage = if (chinese) {
-                "Write all of your reasoning in Simplified Chinese (简体中文), because the user reads it."
-            } else {
-                "Write all of your reasoning in English, because the user reads it."
-            }
-            val apps = if (chinese) {
-                "你只能规划这些 App 里的任务：M0 Inbox（包名 dev.pocketagent.m0target，收件人「测试收件人」）。" +
-                    "用户要的是别的 App 时，pkg 照实填用户说的那个（不要改写成 M0 Inbox）。"
-            } else {
-                "You can only plan tasks in these apps: M0 Inbox (package dev.pocketagent.m0target, recipient \"测试收件人\")." +
-                    " If the user asks for another app, put that app's real package in pkg (do not pretend it is M0 Inbox)."
-            }
-            return "You plan one Android task. Reply with one JSON object only: " +
-                "{\"title\":string,\"app\":string,\"pkg\":string,\"to\":string,\"body\":string,\"steps\":[string]}\n" +
-                reasoningLanguage + "\n" + apps
-        }
+        fun plannerSystemPrompt(language: String): String = ModelPrompts.plannerSystem(language)
     }
 
     override fun plan(userText: String, context: PlanContext): AgentPlan {
