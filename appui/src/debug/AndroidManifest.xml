@@ -4,5 +4,7 @@
         <!-- Debug builds only: every state of the thinking row on one page, for L2 shots and L3 recordings. -->
         <activity android:name="dev.pocketagent.appui.ThinkingPreviewActivity" android:exported="true"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity android:name="dev.pocketagent.appui.VoiceCallPreviewActivity" android:exported="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
     </application>
 </manifest>
