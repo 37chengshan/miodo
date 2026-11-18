@@ -49,6 +49,17 @@ class ThoughtHistoryTest {
     }
 
     @Test
+    fun theBudgetIsMeasuredInBytesNotUtf16Units() {
+        // Chinese reasoning is three bytes per character: a document that "fits" by character count
+        // would still be three times the budget on disk.
+        val big = "中".repeat(Row.Thought.MAX_THOUGHT / 3)
+        val chats = (1..60).map { StoredChat(it.toLong(), "聊$it", it.toLong(), listOf(Row.Thought(1, big, 1, endedAt = 2))) }
+        val text = ChatCodec.encode(chats)
+        assertTrue("bytes on disk: ${text.toByteArray(Charsets.UTF_8).size}", text.toByteArray(Charsets.UTF_8).size <= ChatCodec.MAX_BYTES)
+        assertTrue("the newest chat survives", ChatCodec.decode(text).first().title == "聊1")
+    }
+
+    @Test
     fun theWholeDocumentStaysWithinItsBudget() {
         // 50 chats x 8 KB thoughts is 400 KB; the budget must also hold when every chat is maximal.
         val big = "a".repeat(Row.Thought.MAX_THOUGHT)

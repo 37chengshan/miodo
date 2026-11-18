@@ -12,7 +12,6 @@ package dev.pocketagent.agent
  * - Throttling reads [nanoTime] (monotonic): a wall-clock correction cannot stall the live row.
  */
 class ThoughtBuffer(
-    private val clock: () -> Long = System::currentTimeMillis,
     private val everyMs: Long = 250L,
     private val nanoTime: () -> Long = System::nanoTime,
 ) {

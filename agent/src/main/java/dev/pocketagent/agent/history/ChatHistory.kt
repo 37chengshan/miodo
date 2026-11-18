@@ -39,28 +39,38 @@ object ChatCodec {
      */
     const val MAX_BYTES = 4 * 1024 * 1024
 
+    /**
+     * The newest conversations that fit [MAX_BYTES] of UTF-8, oldest dropped first.
+     *
+     * Each chat is serialized once and measured in bytes: the budget is a byte budget (a Chinese
+     * thought is three bytes per character, one UTF-16 unit), and re-encoding the whole document per
+     * dropped chat would copy megabytes on the writer thread for no reason.
+     */
     fun encode(chats: List<StoredChat>): String {
-        val root = JSONObject().put("version", VERSION)
+        val encoded = chats.take(MAX_CHATS).map { chat ->
+            JSONObject()
+                .put("id", chat.id)
+                .put("title", chat.title)
+                .put("at", chat.at)
+                .put("rows", encodeRows(chat.rows.takeLast(MAX_ROWS_PER_CHAT)))
+                .toString()
+        }
+        // The document without any chat: version plus the empty array, its commas and braces.
+        val emptyBytes = JSONObject().put("version", VERSION).put("chats", JSONArray()).toString()
+            .toByteArray(Charsets.UTF_8).size
+        var bytes = emptyBytes
+        var kept = 0
+        for (entry in encoded) {
+            val size = entry.toByteArray(Charsets.UTF_8).size + if (kept > 0) 1 else 0 // the comma
+            // The newest chat always goes in, even alone and oversized: dropping it would lose the
+            // conversation the user is in for a budget no row could then honour anyway.
+            if (kept > 0 && bytes + size > MAX_BYTES) break
+            bytes += size
+            kept++
+        }
         val list = JSONArray()
-        chats.take(MAX_CHATS).forEach { chat ->
-            list.put(
-                JSONObject()
-                    .put("id", chat.id)
-                    .put("title", chat.title)
-                    .put("at", chat.at)
-                    .put("rows", encodeRows(chat.rows.takeLast(MAX_ROWS_PER_CHAT))),
-            )
-        }
-        var text = root.put("chats", list).toString()
-        // Drop oldest chats (the list is newest first) until the document fits.
-        var kept = list.length()
-        while (text.length > MAX_BYTES && kept > 1) {
-            kept--
-            val trimmed = JSONArray()
-            for (i in 0 until kept) trimmed.put(list.get(i))
-            text = JSONObject().put("version", VERSION).put("chats", trimmed).toString()
-        }
-        return text
+        for (i in 0 until kept) list.put(JSONObject(encoded[i]))
+        return JSONObject().put("version", VERSION).put("chats", list).toString()
     }
 
     /** Empty when the text is not this format; a corrupt history must never stop the app opening. */

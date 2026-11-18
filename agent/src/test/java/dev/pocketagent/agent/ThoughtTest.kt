@@ -50,7 +50,7 @@ class ThoughtTest {
 
     @Test
     fun theBufferStopsAtEightKilobytesAndSaysSo() {
-        val buffer = ThoughtBuffer(clock = { 0L })
+        val buffer = ThoughtBuffer()
         repeat(300) { buffer.append("0123456789".repeat(10)) } // 300 KB of pieces
         val text = buffer.text()
         // The budget is UTF-8 bytes (THINK-FIX1 item 7): the kept part plus the ellipsis fits in 8 KB.
@@ -61,7 +61,7 @@ class ThoughtTest {
     @Test
     fun chineseAndEmojiCountAsTheirUtf8Bytes() {
         // 3 bytes per Chinese character; a naive 8192-character cap would allow 24 KB of history.
-        val buffer = ThoughtBuffer(clock = { 0L })
+        val buffer = ThoughtBuffer()
         repeat(4_000) { buffer.append("中") }
         val text = buffer.text()
         assertTrue("bytes: ${ThoughtText.utf8Length(text)}", ThoughtText.utf8Length(text) <= Row.Thought.MAX_THOUGHT)
@@ -69,7 +69,7 @@ class ThoughtTest {
         assertTrue("no half character at the end", text.removeSuffix(Row.Thought.ELLIPSIS).all { it == '中' })
 
         // An emoji is a surrogate pair in Kotlin: the cut must not split it.
-        val emoji = ThoughtBuffer(clock = { 0L })
+        val emoji = ThoughtBuffer()
         repeat(4_000) { emoji.append("😀") }
         val cut = emoji.text().removeSuffix(Row.Thought.ELLIPSIS)
         assertTrue("no lone surrogate: ${cut.takeLast(2)}", Character.isLowSurrogate(cut.last()))
@@ -78,7 +78,7 @@ class ThoughtTest {
     @Test
     fun stoppingTheBufferNeverAddsAnEllipsis() {
         // Stop closes the buffer; the row keeps what was shown, and a closed buffer is not a cut thought.
-        val buffer = ThoughtBuffer(clock = { 0L })
+        val buffer = ThoughtBuffer()
         buffer.append("先看")
         buffer.append("任务")
         buffer.close()
@@ -89,7 +89,7 @@ class ThoughtTest {
     @Test
     fun nothingIsKeptAfterClose() {
         // A callback already in flight when Stop runs must not grow the closed row (THINK-FIX1 item 2).
-        val buffer = ThoughtBuffer(clock = { 0L }, nanoTime = { 0L })
+        val buffer = ThoughtBuffer(nanoTime = { 0L })
         assertEquals("a", buffer.append("a"))
         buffer.close()
         assertNull("no publish after close", buffer.append("late"))
@@ -100,7 +100,7 @@ class ThoughtTest {
     fun piecesFromTheWorkerAndTheSessionAreNotLost() {
         // append() runs on the client's response worker while flush()/text() run on the session's
         // dispatcher: one lock, so no piece is dropped and the builder never corrupts.
-        val buffer = ThoughtBuffer(clock = { 0L }, everyMs = 0, nanoTime = { 0L })
+        val buffer = ThoughtBuffer(everyMs = 0, nanoTime = { 0L })
         val writers = 8
         // 4 x 500 ASCII bytes + 4 x 500 Chinese (3 bytes each) = 8000, just inside the 8192 cap.
         val perWriter = 500
@@ -127,7 +127,7 @@ class ThoughtTest {
     fun anExactFitIsNotCut() {
         // 8192 bytes exactly: no ellipsis, nothing dropped.
         val piece = "a".repeat(Row.Thought.MAX_THOUGHT)
-        val buffer = ThoughtBuffer(clock = { 0L })
+        val buffer = ThoughtBuffer()
         buffer.append(piece)
         assertEquals(piece, buffer.text())
         assertFalse(buffer.text().endsWith(Row.Thought.ELLIPSIS))
@@ -146,21 +146,20 @@ class ThoughtTest {
     }
 
     @Test
-    fun aBackwardWallClockJumpDoesNotStallTheThrottle() {
+    fun theThrottleOnlyReadsTheMonotonicClock() {
+        // A wall clock that goes back ten minutes mid-request must not suppress the live row for the
+        // rest of the call, and a forward jump must not publish early: the buffer has no wall clock.
         var monotonic = 0L
-        var wall = 10_000L
-        val buffer = ThoughtBuffer(clock = { wall }, everyMs = 250, nanoTime = { monotonic })
+        val buffer = ThoughtBuffer(everyMs = 250, nanoTime = { monotonic })
         assertEquals("a", buffer.append("a"))
-        // The wall clock goes back ten minutes; the throttle must not notice.
-        wall = -600_000L
-        monotonic = 300_000_000L
+        monotonic = 300_000_000L // 300 ms later on the monotonic clock, whatever the wall clock does
         assertEquals("ab", buffer.append("b"))
     }
 
     @Test
     fun aThrottledPieceGetsItsOwnFlushDeadline() {
         var monotonic = 0L
-        val buffer = ThoughtBuffer(clock = { 0L }, everyMs = 250, nanoTime = { monotonic })
+        val buffer = ThoughtBuffer(everyMs = 250, nanoTime = { monotonic })
         assertEquals("a", buffer.append("a"))
         assertNull("nothing pending right after a publish", buffer.millisUntilNextFlush())
         monotonic = 100_000_000L
@@ -174,7 +173,7 @@ class ThoughtTest {
     fun updatesAreThrottledToFourPerSecond() {
         // The throttle runs on the monotonic clock (THINK-FIX1: a wall-clock jump must not stall it).
         var now = 0L
-        val buffer = ThoughtBuffer(clock = { 0L }, everyMs = 250, nanoTime = { now })
+        val buffer = ThoughtBuffer(everyMs = 250, nanoTime = { now })
         assertTrue("the first piece publishes at once", buffer.append("a") != null)
         now = 100_000_000L
         assertNull("100 ms later is too soon", buffer.append("b"))
