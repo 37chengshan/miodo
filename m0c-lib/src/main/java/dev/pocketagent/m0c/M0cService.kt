@@ -661,6 +661,47 @@ class M0cService : AccessibilityService() {
         Log.i(TAG, "physical-event request=${request.actionId} kind=$kind sensitive=$sensitive")
     }
 
+    /**
+     * `ACTION_SET_TEXT`, and then the truth: does the field actually hold [text] now?
+     *
+     * The action's `true` only means "accepted". WebView editors and custom IME controls accept it
+     * and keep their old content, and the engine would then report a write that never happened and
+     * press send on the old text. So the write is verified by reading the node back.
+     *
+     * **No IME fallback.** An earlier version retried through
+     * `AccessibilityInputConnection.commitText`; it was removed because `getInputMethod()` is null
+     * unless the service declares `flagInputMethodEditor`, which this service does not, so that
+     * branch was dead code. Adding the flag would also subscribe us to IME callbacks for no benefit
+     * today. If a real editor ever refuses `ACTION_SET_TEXT`, the honest answer — verified failure
+     * and the owner writes it — is better than a second path that cannot run.
+     *
+     * The read-back text is never returned, logged or journaled; only the verdict and a length are.
+     */
+    fun setTextVerified(target: dev.pocketagent.contracts.ActionTarget, node: AccessibilityNodeInfo, text: String): TextWrite {
+        val accepted = setText(node, text)
+        // A refused action is not automatically a failure: read the field before deciding, because
+        // some editors apply the text and still return false.
+        val readBack = readBack(target, node)
+        val landed = dev.pocketagent.engine.TextLanded.landed(text, readBack)
+        return TextWrite(acceptedByAction = accepted, landed = landed, readLength = readBack?.length)
+    }
+
+    /** What one verified write produced. Length only — never the text. */
+    data class TextWrite(
+        val acceptedByAction: Boolean,
+        val landed: Boolean,
+        val readLength: Int?,
+    )
+
+    /** The field's current text after refreshing the node, or null when it cannot be read. */
+    private fun readBack(target: dev.pocketagent.contracts.ActionTarget, fallback: AccessibilityNodeInfo): String? =
+        onMain {
+            val fresh = resolveNode(target) ?: fallback
+            // refresh() picks up the change without re-walking every window when the node is live.
+            runCatching { fresh.refresh() }
+            runCatching { fresh.text?.toString() }.getOrNull()
+        }
+
     fun setText(node: AccessibilityNodeInfo, text: String): Boolean {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)

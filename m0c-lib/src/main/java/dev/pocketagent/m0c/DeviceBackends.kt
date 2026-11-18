@@ -477,7 +477,9 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             is GesturePreparation -> enqueueGesture(prep)
             is TextPreparation -> {
                 val apiEntry = android.os.SystemClock.elapsedRealtimeNanos()
-                val ok = service.setText(prep.node, prep.text)
+                // The action's `true` is not proof: WebView editors accept it and keep their old
+                // content. Read the field back, retry once through the IME, then believe the field.
+                val write = service.setTextVerified(prep.request.target, prep.node, prep.text)
                 service.recorder.record(
                     "api-entry",
                     mapOf(
@@ -485,13 +487,28 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                         "kind" to "set_text",
                         "nanos" to apiEntry,
                         "ackNanos" to android.os.SystemClock.elapsedRealtimeNanos(),
+                        "accepted" to write.acceptedByAction,
+                        "landed" to write.landed,
+                        // Length only: the text itself is the owner's, not the journal's.
+                        "readLength" to write.readLength,
                     ),
                 )
-                if (ok) service.recordPhysicalEvent(prep.request, "set_text", sensitive = false)
-                ImmediateCommit(
-                    if (ok) ActionResult(ActionStatus.COMPLETED, "set_text")
-                    else ActionResult(ActionStatus.NOT_DISPATCHED, "set_text_failed"),
-                )
+                if (write.landed) {
+                    service.recordPhysicalEvent(prep.request, "set_text", sensitive = false)
+                    ImmediateCommit(ActionResult(ActionStatus.COMPLETED, "set_text"))
+                } else {
+                    // Something was typed (the action was accepted), but not what was asked for.
+                    // Dispatch status stays NOT_DISPATCHED so the engine never presses send on it.
+                    ImmediateCommit(
+                        ActionResult(
+                            status = ActionStatus.NOT_DISPATCHED,
+                            reason = "text_not_landed",
+                            evidence = dev.pocketagent.contracts.Evidence(
+                                note = "landed=false len=${write.readLength}",
+                            ),
+                        ),
+                    )
+                }
             }
 
             is ScrollPreparation -> {
