@@ -344,7 +344,11 @@ private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose
                 is Row.Task -> Dropping(row.id, fresh = row.id !in played) { TaskCard(row) }
             }
         }
-        item(key = "thinking") { AnimatedVisibility(ui.thinking, enter = fadeIn(tween(200, 150)), exit = fadeOut(tween(120))) { TypingDots() } }
+        // Until the engine sends its own thought row: a live one with the time only (THINK), in place of the old typing dots.
+        item(key = "thinking") {
+            val since = remember(ui.thinking) { System.currentTimeMillis() }
+            AnimatedVisibility(ui.thinking, enter = fadeIn(tween(200, 150)), exit = fadeOut(tween(120))) { ThoughtRow("", since, null) }
+        }
     }
     JumpToBottom(visible = !atBottom && rows.isNotEmpty(), unseen = unseen, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomPad + 4.dp)) {
         scope.launch { list.animateScrollToItem(rows.size + 1) }
@@ -412,18 +416,6 @@ private fun Bubble(text: String, outgoing: Boolean) {
             style = TextStyle(color = if (outgoing) Color.White else t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.3f))
         }
         if (!outgoing) Spacer(Modifier.width(60.dp))
-    }
-}
-
-@Composable
-private fun TypingDots() {
-    val t = tint
-    val phase = rememberInfiniteTransition(label = "dots").animateFloat(0f, 3f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "p")
-    Row(Modifier.padding(start = 6.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        repeat(3) { i ->
-            val k = (1f - kotlin.math.abs(((phase.value - i + 3f) % 3f) - 0.5f).coerceAtMost(1f))
-            Box(Modifier.size(7.dp).graphicsLayer { alpha = 0.35f + 0.65f * k; translationY = -2.dp.toPx() * k }.clip(CircleShape).background(t.secondaryLabel))
-        }
     }
 }
 
