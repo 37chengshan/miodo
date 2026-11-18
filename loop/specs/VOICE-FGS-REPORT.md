@@ -125,3 +125,77 @@ service.onEvent(MicEvent.PermissionRevoked)
 - L3 的三项（等 ask 答复）。
 - 真实来电/锁屏/路由切换的系统回调时序（P0 真机）。
 - 认证期间麦克风真的关闭的声学效果（P0）。
+
+---
+
+## §WIRE — 系统回调接进服务
+
+分支 `audit/voice-fgs`（`0d2bf95` 之上），工作区 `/tmp/pa-t`。
+只改自己的文件：`VoiceCallService.kt`、新增 `SystemSignals.kt`、新增 `VoiceCallSignalsTest.kt` / `VoiceCallStubs.kt`。
+W2 的 `Chat.kt` / `Composer.kt` / `MainActivity.kt` / `VoiceCall.kt` / `CallController.kt` 一行未碰。
+
+### W.0 验收
+
+| 命令 | 结果 |
+|---|---|
+| `./gradlew :voice:testDebugUnitTest --offline` | **251 测试 0 失败** |
+| `… :appui:testDebugUnitTest --offline` | **146 测试 0 失败**（新增 10） |
+| `… :appui:assembleDebug --offline` | **BUILD SUCCESSFUL** |
+| 变异 | **3 个实打实变红**（M1/M2/M3，达要求 ≥3）；M5/M6 存活且理由见 §W.3 |
+| 危险权限 | **0 个新增** |
+| 真机 / 真实网络 | 0 |
+
+### W.1 四个回调 → 实现
+
+| # | 回调 | 实现 | 测试 |
+|---|---|---|---|
+| 1 | 来电/通话 | `AudioManager.mode` 轮询（500 ms，`Handler`）：`MODE_IN_CALL` / `MODE_IN_COMMUNICATION` → `MicEvent.PhoneCall`；退回 `MODE_NORMAL` → `ScreenUnlocked` 解开暂停。**不用 `TelephonyCallback`**：它需要 `READ_PHONE_STATE`，为一个"该不该收音"的判断向用户要危险权限不值得 | `anIncomingCallEndsTheVoiceCall` |
+| 2 | 锁屏/解锁 | `ACTION_SCREEN_OFF` / `ACTION_USER_PRESENT` 动态注册，`Context.RECEIVER_NOT_EXPORTED`（导出会让任意 App 暂停通话） | `theScreenLockingPausesAndUnlockingResumes`、`theAdapterTurnsAScreenBroadcastIntoThePolicyEvent` |
+| 3 | 路由变化 | `AudioDeviceCallback` 增删 → `RouteChanged(Route.Headset/Speaker)`；有线/USB/蓝牙耳机都算 `Headset` | `aHeadsetArrivingPausesAndTheNewRouteResumes` |
+| 4 | 权限撤销 | 每次 `resumeIfPossible()` 前重新问一次 `CallPermissions`，没了 → `PermissionRevoked` 结束 | `aPermissionRevokedWhileRunningEndsTheCallOnTheNextResume`、`aStillGrantedPermissionResumesNormally` |
+
+**注册/注销成对**：`signals.register()` 在麦克风真正归属之后（不是 `onCreate`，也不是 `startForeground` 之后立刻）——否则一个来电会停掉一个从未启动的服务。`unregister()` 在 `stopEverything()` 与 `onDestroy()` 两处，都幂等。
+
+### W.2 `SystemSignals` 接缝
+
+```kotlin
+interface SystemSignals {
+    fun register(listener: (MicEvent) -> Unit)
+    fun unregister()          // 幂等；返回后不再有任何回调
+    val registered: Boolean
+}
+```
+
+服务只依赖接口，测试用 `FakeSignals` 推事件；生产实现 `AndroidSystemSignals` 是薄适配层。理由：这一层每件事都是 JVM 测试**无法诚实产生**的（真来电、真锁屏、真插耳机），能测的是服务的反应。
+
+接缝也顺带解决了一个真实竞态：Android 可能在 teardown 开始后仍把已排队的广播投递进来。`emit()` 在锁内读 listener，null 就丢——但**真正的第一道防线是 `unregisterReceiver`**，这条检验是第二道。
+
+### W.3 变异表
+
+| # | 变异 | 结果 | 说明 |
+|---|---|---|---|
+| M1 | 在麦克风归属之前注册 signals | **红**：`signalsAreRegisteredOnlyOnceTheMicrophoneIsOurs…`、`anIncomingCallEndsTheVoiceCall`、`aHeadsetArriving…`、`endingByPolicyUnregistersToo` | |
+| M2 | teardown 不 `unregister()` | **红**：同三条 + `aCallbackAfterTeardownIsIgnored` | |
+| M3 | resume 前不重查权限 | **红**：`aPermissionRevokedWhileRunningEndsTheCallOnTheNextResume` | |
+| M5 | mode watcher 不检查 `registered`，永远重投 | **存活**，设计如此 | 见下 |
+| M6 | `routeOf()` 总返回 null | **存活** | 见下 |
+
+**M5 存活是对的**：watcher 即使继续 post，`emit()` 在 `unregister()` 后也找不到 listener，所以没有可观测差异。`SystemSignals` 的契约是"unregister 后不再有回调"，两处都守住它——这是**冗余防御**，不是缺陷。真要让它变红，只能断言"Handler 上少了多少条待执行任务"，那是在测实现细节，不是行为。保留双重防御并在此记录。
+
+**M6 存活是我测试的缺口**：`routeOf()` 只有真实 `AudioDeviceCallback` 才会调用，Robolectric 无法伪造设备插拔；`aHeadsetArrivingPausesAndTheNewRouteResumes` 走的是 seam 而非真实回调。补一条直接测适配层的测试会需要反射调用私有方法，属于测实现。**我如实记录：`AndroidSystemSignals.routeOf()` 的类型映射没有自动化覆盖，P0 真机插耳机时验。**
+
+### W.4 接线时修掉的一个真 bug
+
+权限复查加进 `resumeIfPossible()` 后，**既有的 6 条服务测试全红**——它们用真的 `CallPermissions.System`，而 Robolectric 默认拒绝一切权限。这不是测试脆弱，而是揭示了一个真实约束：**测试必须显式安装权限桩**，否则它测的就不是这个服务的逻辑。新增 `VoiceCallStubs` 一处提供两个 seam，所有测试从它取。
+
+### W.5 刻意没做
+
+- **没有 `TelephonyCallback`**：spec 说"有 READ_PHONE_STATE 才用；没有就只靠 AudioManager"，本 App 没有该权限，也不为这个判断去要。`AudioManager.mode` + 路由回调已覆盖真电话与 VoIP。
+- **没有监听 `AUDIOFOCUS_LOSS`**：需要 `AudioFocusRequest` 与一个我们并未申请的焦点。`mode` 已覆盖同一情形，多申请一个焦点只会多一条要维护的生命周期。
+- **没碰 W2 的文件**：接线点仍等面板。
+
+### W.6 未验证
+
+- 真实来电、真锁屏、真插耳机的时序（P0 真机）。
+- `MODE_POLL_MS = 500` 是否够快（用户可感知的暂停延迟）。
+- `routeOf()` 的设备类型映射（见 §W.3 M6）。

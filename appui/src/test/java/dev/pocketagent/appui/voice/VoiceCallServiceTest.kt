@@ -135,8 +135,13 @@ class VoiceCallServiceTest {
     }
 
     /** Builds a controller-bound service without going through the OS, for the policy tests. */
-    private fun service(): VoiceCallService =
-        Robolectric.buildService(VoiceCallService::class.java).create().get()
+    /** Builds a service with the permission stub installed, since resume re-asks the OS. */
+    private fun service(): VoiceCallService {
+        val controller = Robolectric.buildService(VoiceCallService::class.java).create()
+        val service = controller.get()
+        service.install(VoiceCallStubs.signals(), permissions)
+        return service
+    }
 
     // ---- start conditions ---------------------------------------------------------------------
 
@@ -165,10 +170,7 @@ class VoiceCallServiceTest {
     @Test
     fun theServiceBecomesForegroundBeforeItTakesTheMicrophone() {
         val service = service()
-        val started = Robolectric.buildService(VoiceCallService::class.java)
-            .create()
-            .startCommand(0, 0)
-            .get()
+        val started = running()
 
         // The order the call depends on: a background capture is killed, so foreground comes first.
         assertTrue("the service is foreground", shadowOf(started).isForegroundStopped.not())
@@ -191,7 +193,7 @@ class VoiceCallServiceTest {
     @Test
     fun theNotificationIsPersistentAndItsActionEndsTheCall() {
         val service = service()
-        val built = Robolectric.buildService(VoiceCallService::class.java).create().startCommand(0, 0).get()
+        val built = running()
 
         val manager = context.getSystemService(NotificationManager::class.java)
         val posted = shadowOf(manager).getNotification(VoiceCallService.NOTIFICATION_ID)
@@ -229,7 +231,7 @@ class VoiceCallServiceTest {
 
     @Test
     fun theEndActionEndsTheRunningService() {
-        val running = Robolectric.buildService(VoiceCallService::class.java).create().startCommand(0, 0).get()
+        val running = running()
         assertEquals(MicOwner.Owner.Call, MicOwner.shared.current)
 
         // Exactly what tapping 「结束语音」 does: the same intent reaches onStartCommand.
@@ -345,8 +347,13 @@ class VoiceCallServiceTest {
         assertTrue(MicOwner.shared.acquire(MicOwner.Owner.Bar))
     }
 
-    private fun running(): VoiceCallService =
-        Robolectric.buildService(VoiceCallService::class.java).create().startCommand(0, 0).get()
+    private fun running(): VoiceCallService {
+        val controller = Robolectric.buildService(VoiceCallService::class.java).create()
+        val service = controller.get()
+        service.install(VoiceCallStubs.signals(), permissions)
+        controller.startCommand(0, 0)
+        return service
+    }
 }
 
 /**

@@ -63,13 +63,33 @@ class VoiceCallService : Service() {
 
     private var notifications: CallNotifications? = null
 
+    /** The phone's events. Null until a test or the real `onCreate` installs one. */
+    @Volatile private var signals: SystemSignals? = null
+
+    /** The permission answer to re-check before every resume. */
+    @Volatile private var permissions: VoiceCallService.CallPermissions = VoiceCallService.CallPermissions.System
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         notifications = CallNotifications(this)
+        // The real signals; a test replaces this before `onStartCommand` runs.
+        signals = AndroidSystemSignals(this)
         listener?.onServiceCreated(this)
     }
+
+    /**
+     * Installs the seams. For a test that wants to push phone events without a phone; the production
+     * path uses [AndroidSystemSignals] and never calls this.
+     */
+    internal fun install(signals: SystemSignals, permissions: VoiceCallService.CallPermissions = this.permissions) {
+        this.signals = signals
+        this.permissions = permissions
+    }
+
+    /** The phone's events, as this service sees them; exposed so a test can assert on them. */
+    internal fun signals(): SystemSignals? = signals
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -112,6 +132,9 @@ class VoiceCallService : Service() {
             return START_NOT_STICKY
         }
         phase = Phase.Listening
+        // Only now: registering before the microphone is ours would let a phone call stop a service
+        // that never started.
+        signals?.register { event -> onEvent(event) }
         listener?.onReady()
         listener?.onStateChanged(phase, null)
         onEvent(MicEvent.AppLeft)
@@ -178,6 +201,14 @@ class VoiceCallService : Service() {
     private fun resumeIfPossible() {
         if (ending || phase == Phase.Ended || phase == Phase.Starting) return
         if (pauses.isNotEmpty()) return
+        // Every resume re-asks the OS rather than trusting what was true at start: a permission can be
+        // revoked from Settings while the call runs, and resuming a microphone that is gone would
+        // reopen the device into a silent stream.
+        if (!runCatching { permissions.hasMicrophone(this) }.getOrDefault(false)) {
+            Log.w(TAG, "microphone permission is gone; ending the call")
+            onEvent(MicEvent.PermissionRevoked)
+            return
+        }
         if (!owner.availableTo(MicOwner.Owner.Call)) return
         phase = Phase.Listening
         listener?.onResume()
@@ -195,6 +226,8 @@ class VoiceCallService : Service() {
         val first = phase != Phase.Ended
         phase = Phase.Ended
         if (!first) return
+        // Stop listening to the phone first: a callback delivered during teardown must find nothing.
+        signals?.unregister()
         // Release the claim before the service dies: a stale claim would block the recorder bar until
         // the process restarted.
         owner.release(MicOwner.Owner.Call)
@@ -209,6 +242,8 @@ class VoiceCallService : Service() {
         // Every teardown path lands here; the listener is told once, by stopEverything() or by a
         // direct stopService that never ran it.
         ending = true
+        // Idempotent, and the pair to `register`: a receiver that outlives the service keeps it alive.
+        signals?.unregister()
         owner.release(MicOwner.Owner.Call)
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         val first = phase != Phase.Ended
