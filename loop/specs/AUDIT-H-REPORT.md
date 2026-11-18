@@ -184,3 +184,69 @@
 | `/tmp/bcd/f2-user-en.png` | 英文：Reply / Copy / Select text / Share |
 
 对照 FIX1：`f1-cat-light3.png`（露白矩形）、`f1-user-light3.png`（宽亮块）、`f1-user-dark.png`（蓝条）三处问题在新图中都已消失。
+
+---
+
+# §FIX3 — 遮罩对齐（像素验收）+ 去掉表情回应 + 2x 三处
+
+## FIX3.1 表情回应已删除（tt 2026-11-18 决定）
+
+Muse 的表情行前提是「模型会跟你互动」，这个 App 没有，所以长按只留菜单。
+
+删除清单（无死代码残留）：
+
+| 层 | 删掉的东西 |
+|---|---|
+| 数据 | `Row.User/Assistant.reaction` 字段、`AgentSession.react()`、`reactOn()`、`withRow()` |
+| 存储 | 写入端不再写 `reaction`；读取端**忽略**该键（`optString` 不会抛），旧会话照常打开 |
+| UI | `REACTIONS`、`ReactionBar`、`ReactionChip`、`BubbleActions.react/moreReactions`、气泡角徽标、表情 popup |
+| 无障碍 | `accessibilityActions` 里的每个 `React <emoji>` |
+| 测试 | 3 个反应测试删除；新增 2 个锁住「不提供表情」与「旧历史带 reaction 仍能打开」 |
+
+## FIX3.2 遮罩对齐：根因是**三个**叠加的错误
+
+1. **坐标系**：`boundsInWindow`（气泡在 Activity 窗口）与遮罩所在的 popup 窗口不是同一个框。改成两边都用 `localToScreen()`。
+2. **`BlendMode.Clear` + `restore()`**：清的是页面而不是图层，压暗看起来完全没画。
+3. **`usePlatformDefaultWidth = true`**：popup 是被包裹的窗口，Canvas 量到零面积。
+
+三个都修完后，像素验收通过。
+
+## FIX3.3 像素验收（`loop/tools/hole_pixels.py`）
+
+脚本比较**两张截图**（无菜单的 baseline vs 有菜单的 dimmed），因此不依赖任何绝对颜色：
+
+```
+sample          at            baseline            dimmed                  veil
+bubble centre   615,635       (1, 119, 253)       (1, 119, 253)          0.000
+outside         540,1400      (237, 239, 243)     (218, 220, 224)        0.080
+hole spared the bubble: PASS (veil 0.000, want <= 0.01)
+outside dimmed:         PASS (veil 0.080, want 0.08±0.02)
+```
+
+猫气泡（气泡内取白处，避开文字）：
+
+```
+bubble white inside  880,760   base=(255,255,255)  dim=(255,255,255)  veil=0.000
+just below bubble    880,900   base=(255,255,255)  dim=(235,235,235)  veil=0.078
+page                 540,1400  base=(237,239,243)  dim=(218,220,224)  veil=0.080
+```
+
+**两个气泡都 PASS**：气泡内 0.000，气泡外 7.8–8.0%，正是设计的 8%。
+
+## FIX3.4 2x 三处
+
+| # | 问题 | 修法 |
+|---|---|---|
+| ① | 表情条在 2x 下互相贴住、盖住提醒条 | **作废**（表情已删） |
+| ② | 「语音对话」入口悬浮在任务卡文字上，无背景 | `VoiceCallEntry` 加 `background(t.card, CircleShape)` 不透明圆底 |
+| ③ | ↓ 回到底部按钮压住「Type the message」 | 已有 `t.card` 不透明底；追加 0.5dp `t.line` 描边，浮在卡片上也读得出是按钮 |
+
+## FIX3.5 变异（3 个都红）
+
+| 变异 | 红掉 |
+|---|---|
+| 去掉 `shiftForScrim`（遮罩不按自身位置换算） | `theHoleIsShiftedByTheScrimsOwnPlace` |
+| 无障碍里塞回 `React 👍` | `theLongPressOffersNoEmojiReactions`、`aMissingActionIsNotAnnouncedAsPresent` |
+| 挖孔用直角（半径置 0） | `everyBubbleOnTheScreenIsRoundedLikeTheHole` |
+
+`:agent` + `:appui` 全量绿（`VoiceBarFixGateTest` 的 abandon 是已知时序 flake，连续两次 `--rerun-tasks` 均绿）。

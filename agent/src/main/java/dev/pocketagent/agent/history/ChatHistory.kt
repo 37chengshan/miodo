@@ -70,9 +70,9 @@ object ChatCodec {
         rows.forEach { row ->
             put(when (row) {
                 is Row.User -> JSONObject().put("k", "user").put("id", row.id).put("text", row.text).put("at", row.at)
-                    .putMaybe("reaction", row.reaction).putQuote(row.quote)
+                    .putQuote(row.quote)
                 is Row.Assistant -> JSONObject().put("k", "assistant").put("id", row.id).put("text", row.text)
-                    .putMaybe("reaction", row.reaction).putQuote(row.quote)
+                    .putQuote(row.quote)
                 is Row.Task -> JSONObject()
                     .put("k", "task")
                     .put("id", row.id)
@@ -101,12 +101,12 @@ object ChatCodec {
             when (o.optString("k")) {
                 "user" -> {
                     val text = o.optString("text")
-                    if (id != 0L && text.isNotEmpty()) rows.add(Row.User(id, text, o.optLong("at", 0L), o.reaction(), o.quote()))
+                    if (id != 0L && text.isNotEmpty()) rows.add(Row.User(id, text, o.optLong("at", 0L), o.quote()))
                 }
 
                 "assistant" -> {
                     val text = o.optString("text")
-                    if (id != 0L && text.isNotEmpty()) rows.add(Row.Assistant(id, text, o.reaction(), o.quote()))
+                    if (id != 0L && text.isNotEmpty()) rows.add(Row.Assistant(id, text, o.quote()))
                 }
 
                 "task" -> {
@@ -147,15 +147,14 @@ object ChatCodec {
 }
 
 /*
- * AUDIT-H: reactions and quotes are optional on purpose. A history written before this build has neither, and one
- * written after it must still open in a build that does not know them — so an absent key is simply "none".
+ * AUDIT-H: a quote is optional on purpose. A history written before this build has none, and one written after it
+ * must still open in a build that does not know it — an absent key is simply "none".
+ *
+ * Reactions were removed; their key needs no reader. `optJSONObject`/`optString` are never trusted for unknown
+ * fields, so an old history that still carries `reaction` opens exactly as it did before.
  */
-private fun JSONObject.putMaybe(key: String, value: String?): JSONObject = if (value.isNullOrEmpty()) this else put(key, value)
-
 private fun JSONObject.putQuote(q: Quote?): JSONObject =
     if (q == null) this else put("quote", JSONObject().put("id", q.id).put("excerpt", q.excerpt))
-
-private fun JSONObject.reaction(): String? = optString("reaction").ifEmpty { null }
 
 private fun JSONObject.quote(): Quote? {
     val q = optJSONObject("quote") ?: return null

@@ -66,7 +66,6 @@ class FakeSession(private val sc: Script = Script.zh, private val clock: () -> L
         mutable.update { it.copy(rows = dev.pocketagent.agent.quoteLastUser(it.rows, quote)) }
     }
 
-    override fun react(id: Long, emoji: String?) { mutable.update { it.copy(rows = dev.pocketagent.agent.reactOn(it.rows, id, emoji)) } }
 
     override fun close() {}
     override fun dismissHandoff() { if (state.value.waiting == Waiting.Handoff) mutable.update { it.copy(waiting = null, mood = Mood.Ready) } }

@@ -313,15 +313,6 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = home, working = working, dark = t.dark) }
             // composerH is the field alone; under it sit the gesture bar and 12 dp (C2), so the last row clears both.
             CompositionLocalProvider(LocalCardBackdrop provides ground) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
-                // AUDIT-H #1: a reaction is local (no engine) and the conversation list keeps it, so it survives a
-                // restart; the toggle-off is in the session, not here.
-                onReact = { id, emoji ->
-                    val mine = session.rows.firstOrNull { it.id == id }?.let { r -> when (r) { is Row.User -> r.reaction; is Row.Assistant -> r.reaction; else -> null } }
-                    session.react(id, if (mine == emoji) null else emoji)
-                    // The drawer saves the open conversation when it next opens; write it now as well, so a
-                    // reaction is not lost by a restart that happens before that.
-                    runCatching { saveNow?.invoke() }
-                },
                 onReply = { id, text -> replyTo = id to text },
             ) }
         }
@@ -579,7 +570,6 @@ private fun Conversation(
     ui: AgentUiState, pics: Map<Long, List<androidx.compose.ui.graphics.ImageBitmap>>,
     topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp,
     // AUDIT-H: the bubble's own actions come from the page (session, history), the list work stays here.
-    onReact: (Long, String) -> Unit = { _, _ -> },
     onReply: (Long, String) -> Unit = { _, _ -> },
 ) {
     val list = rememberLazyListState()
@@ -624,8 +614,7 @@ private fun Conversation(
                         pics[row.id]?.let { Pictures(it) }
                         if (row.text.isNotBlank()) Bubble(
                             row.text, outgoing = true,
-                            reaction = row.reaction, quote = row.quote, highlighted = litRow == row.id,
-                            onReact = { onReact(row.id, it) },
+                            quote = row.quote, highlighted = litRow == row.id,
                             onReply = { onReply(row.id, row.text) },
                             onQuoteTap = { id -> jumpToQuote(id) },
                         )
@@ -633,8 +622,7 @@ private fun Conversation(
                 }
                 is Row.Assistant -> Dropping(row.id, fresh = row.id in fresh) {
                     Bubble(
-                        row.text, outgoing = false, reaction = row.reaction, quote = row.quote, highlighted = litRow == row.id,
-                        onReact = { onReact(row.id, it) },
+                        row.text, outgoing = false, quote = row.quote, highlighted = litRow == row.id,
                         onReply = { onReply(row.id, row.text) },
                         onQuoteTap = { id -> jumpToQuote(id) },
                     )
@@ -665,7 +653,10 @@ private fun JumpToBottom(visible: Boolean, unseen: Boolean, modifier: Modifier, 
     if (visible) label = unseen
     AnimatedVisibility(visible, modifier, enter = fadeIn(tween(160, easing = Motion.easeOut)) + androidx.compose.animation.scaleIn(spring(0.7f, 600f), initialScale = .6f),
         exit = fadeOut(tween(Motion.popOutMs, easing = Motion.easeOut)) + androidx.compose.animation.scaleOut(tween(Motion.popOutMs, easing = Motion.easeOut), targetScale = .6f)) {
-        Row(Modifier.shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f)).clip(CircleShape).background(t.card)
+        // FIX3 ③: an opaque ground (the card colour is fully opaque in both modes) plus a hairline, so the pill
+        // reads as a button even when it floats over a task card's text.
+        Row(Modifier.shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f)).clip(CircleShape)
+            .background(if (t.dark) Color(0xFF2C2C2E) else Color.White).border(0.5.dp, t.line, CircleShape)
             .clickable(role = Role.Button, onClickLabel = stringResource(R.string.jump_bottom), onClick = onClick).padding(horizontal = if (label) 14.dp else 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             GlyphIcon(Glyph.ArrowUp, t.label, Modifier.graphicsLayer { rotationZ = 180f }, size = 18.dp)
@@ -694,16 +685,13 @@ private fun Dropping(id: Long, fresh: Boolean, content: @Composable () -> Unit) 
 /** MessageBubble: yours in the brand blue with the small corner bottom-right, the agent's in a white bubble with a soft shadow. */
 @Composable
 /**
- * One bubble (AUDIT-H #1/#2). A long press does two things at once — the reactions spring in above, the menu
- * (Reply / Copy / Select text / Share) grows below — and a reply carries the line it answers, which taps through
- * to the original. A single tap is deliberately *not* clickable: it used to be an empty `onClick`, a button that
- * announced itself and did nothing.
+ * One bubble (AUDIT-H #1/#2). A long press opens the menu (Reply / Copy / Select text / Share); a reply carries the
+ * line it answers, which taps through to the original. A single tap is deliberately *not* clickable: it used to be
+ * an empty `onClick`, a button that announced itself and did nothing.
  */
 private fun Bubble(
     text: String, outgoing: Boolean,
-    reaction: String? = null,
     quote: Quote? = null,
-    onReact: ((String) -> Unit)? = null,
     onReply: (() -> Unit)? = null,
     onQuoteTap: ((Long) -> Unit)? = null,
     highlighted: Boolean = false,
@@ -720,53 +708,33 @@ private fun Bubble(
     var bubbleAt by remember { mutableStateOf<androidx.compose.ui.unit.IntRect?>(null) }
     val densityNow = LocalDensity.current
     val dpPx: (androidx.compose.ui.unit.Dp) -> Int = { with(densityNow) { it.roundToPx() } }
-    val actions = remember(text, onReply, onReact) {
+    val actions = remember(text, onReply) {
         BubbleActions(
             reply = onReply,
             copy = { clip.setText(androidx.compose.ui.text.AnnotatedString(text)); haptics.performHapticFeedback(HapticFeedbackType.Confirm) },
             selectText = onReply,   // the composer is the selection surface; Reply focuses it with the text quoted
             share = { runCatching { val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text); ctxStart(i) } },
-            react = onReact,
-            moreReactions = null,
         )
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start) {
         if (outgoing) Spacer(Modifier.width(60.dp))
-        // Where the bubble is on screen, so the reactions can sit above it and the menu below it, and so the dim
-        // can leave exactly this bubble lit (AUDIT-H-FIX1 #1/#4).
+        // Where the bubble is on screen, so the menu can align to it and the dim can leave exactly this bubble lit
+        // (AUDIT-H-FIX1 #1/#4).
         Box(Modifier.onGloballyPositioned { c ->
             // AUDIT-H-FIX2: the *window* coordinates, because the scrim is drawn inside a popup whose origin is the
             // window's — page coordinates cut the hole at the wrong place and lifted a neighbour instead.
-            bubbleAt = runCatching { c.boundsInWindow() }.getOrNull()?.let { b ->
-                androidx.compose.ui.unit.IntRect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
-            }
+            // Screen coordinates on both sides (see MenuScrim): the bubble's rect and the scrim's origin are then
+            // in the same frame whatever the window insets are.
+            val o = c.localToScreen(androidx.compose.ui.geometry.Offset.Zero)
+            bubbleAt = androidx.compose.ui.unit.IntRect(
+                o.x.toInt(), o.y.toInt(), (o.x + c.size.width).toInt(), (o.y + c.size.height).toInt(),
+            )
         }) {
         Box {
         // The dim: everything but this bubble, at 8 % in light and 30 % in dark.
         MenuScrim(menu, bubbleAt, cornerDp = 19f, dark = t.dark) { menu = false }
-        // Reactions above the bubble, aligned to the bubble's own edge (right for the owner, left for the cat).
-        if (onReact != null) MenuPopup(
-            visible = menu,
-            onDismissRequest = { menu = false },
-            // It grows from the bubble's edge, not from its middle (AUDIT-H-FIX1 #1).
-            origin = androidx.compose.ui.graphics.TransformOrigin(if (outgoing) 1f else 0f, 1f),
-            positioner = positionedAt { anchor, window, _, popup ->
-                // The anchor is the whole row; the bubble's own rectangle is what these must clear.
-                val b = bubbleAt
-                val top = b?.top ?: anchor.top
-                val bottom = b?.bottom ?: anchor.bottom
-                val left = b?.left ?: anchor.left
-                val right = b?.right ?: anchor.right
-                val edge = if (outgoing) right - popup.width else left
-                val x = edge.coerceIn(dpPx(MENU_EDGE), (window.width - popup.width - dpPx(MENU_EDGE)).coerceAtLeast(dpPx(MENU_EDGE)))
-                // Above the bubble unless there is no room up there, then just under it (never clipped).
-                val y = if (top - popup.height - dpPx(8.dp) >= 0) top - popup.height - dpPx(8.dp) else bottom + dpPx(8.dp)
-                IntOffset(x, y)
-            },
-            focusable = false,
-        ) { ReactionBar(reaction, onPick = { onReact(it); menu = false; haptics.performHapticFeedback(HapticFeedbackType.Confirm) }, onMore = null) }
         // The menu below the bubble, same edge, content width.
-        if (onReply != null || onReact != null) MenuPopup(
+        if (onReply != null || actions.copy != null) MenuPopup(
             visible = menu,
             onDismissRequest = { menu = false },
             origin = androidx.compose.ui.graphics.TransformOrigin(if (outgoing) 1f else 0f, 0f),
@@ -811,12 +779,6 @@ private fun Bubble(
                         .then(if (hl > 0f) Modifier.background(t.blueSoft.copy(alpha = hl * .9f), shape) else Modifier)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     style = TextStyle(color = if (outgoing) Color.White else t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.3f))
-                // The owner's reaction sits in the bubble's corner.
-                if (reaction != null) BasicText(reaction,
-                    Modifier.align(if (outgoing) Alignment.BottomStart else Alignment.BottomEnd).offset(x = if (outgoing) (-10).dp else 10.dp, y = 8.dp)
-                        .clip(CircleShape).background(if (t.dark) Color(0xFF2C2C2E) else Color.White).padding(horizontal = 4.dp, vertical = 1.dp)
-                        .semantics { contentDescription = "reaction $reaction" },
-                    style = TextStyle(fontSize = IosType.footnote))
             }
         }
         }
@@ -946,7 +908,7 @@ internal fun renameReply(text: String, zh: Boolean): Rename? {
 /** Gap between the gesture bar and the field (tt 2026-11-18: a little higher than the first 12 dp). */
 private val FIELD_LIFT = 24.dp
 
-/** How the page saves the open conversation right away (a reaction, a reply), where the host has storage. */
+/** How the page saves the open conversation right away (a reply's quote), where the host has storage. */
 val LocalSaveChat = androidx.compose.runtime.compositionLocalOf<(() -> Unit)?> { null }
 
 /** The looks 换形象 offers: states this build already ships, so every entry really changes the cat. */

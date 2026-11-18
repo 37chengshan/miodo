@@ -7,7 +7,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -34,14 +36,14 @@ import dev.pocketagent.appui.R
 import dev.pocketagent.appui.glass.rememberReducedMotion
 
 /*
- * AUDIT-H #1: the bubble's long press. Above the bubble, the reactions (six, then "+"); below it, the menu
- * (Reply / Copy / Select text / Share). Only the *interaction pattern* is borrowed — the colours, radii and motion
- * are this app's own (white card on the #EDEFF3 page, brand blue for the pressed state, the same pop spring as
- * every other menu in the app).
+ * AUDIT-H #1: the bubble's long press — the menu (Reply / Copy / Select text / Share).
+ *
+ * The reaction row that Muse has was removed on tt's call: those emoji exist because the model reacts back, and this
+ * app has no model in the conversation. A menu is honest about what it can do; an emoji row would not be.
+ *
+ * Only the *interaction pattern* is borrowed — the colours, radii and motion are this app's own (white card on the
+ * #EDEFF3 page, brand blue for the pressed state, the same pop spring as every other menu in the app).
  */
-
-/** The six reactions a long press offers. Text, not images: one row, one asset list, and it scales with the font. */
-val REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
 
 /** What the menu can do; the page wires each to its own action. */
 data class BubbleActions(
@@ -49,64 +51,7 @@ data class BubbleActions(
     val copy: (() -> Unit)? = null,
     val selectText: (() -> Unit)? = null,
     val share: (() -> Unit)? = null,
-    val react: ((String) -> Unit)? = null,
-    val moreReactions: (() -> Unit)? = null,
 )
-
-/**
- * The reaction row. Each chip springs in a little after the one before it (from its own edge, so the row comes
- * out from the bubble), and under reduced motion they are simply there.
- */
-@Composable
-fun ReactionBar(mine: String?, onPick: (String) -> Unit, onMore: (() -> Unit)?) {
-    val t = tint
-    val reduce = rememberReducedMotion()
-    val shape = RoundedCornerShape(50)
-    Row(
-        Modifier.shadow(10.dp, shape).clip(shape)
-            .background(if (t.dark) Color(0xFF2C2C2E) else Color.White)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        REACTIONS.forEachIndexed { i, emoji ->
-            ReactionChip(emoji, chosen = emoji == mine, reduce = reduce, delayMs = i * 40) { onPick(emoji) }
-        }
-        if (onMore != null) {
-            Box(Modifier.size(34.dp).clip(CircleShape).clickable(role = Role.Button) { onMore() }
-                .semantics { contentDescription = "more" }, contentAlignment = Alignment.Center) {
-                GlyphIcon(Glyph.Plus, t.secondaryLabel, size = 14.dp, weight = 2.2.dp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReactionChip(emoji: String, chosen: Boolean, reduce: Boolean, delayMs: Int, onClick: () -> Unit) {
-    val t = tint
-    // Staggered by hand rather than six delayed transitions: the row is short, and this keeps one state.
-    var shown by remember { mutableStateOf(reduce) }
-    LaunchedEffect(Unit) {
-        if (reduce) return@LaunchedEffect
-        kotlinx.coroutines.delay(delayMs.toLong())
-        shown = true
-    }
-    val k by androidx.compose.animation.core.animateFloatAsState(
-        if (shown) 1f else 0f,
-        if (reduce) tween(0) else spring(0.55f, 700f),
-        label = "chip",
-    )
-    Box(
-        Modifier.size(34.dp).graphicsLayer { alpha = k; scaleX = 0.7f + 0.3f * k; scaleY = scaleX; transformOrigin = TransformOrigin(.5f, 1f) }
-            .clip(CircleShape)
-            .background(if (chosen) t.blueSoft else Color.Transparent)
-            .clickable(role = Role.Button, onClickLabel = emoji, onClick = onClick)
-            .semantics { contentDescription = emoji },
-        contentAlignment = Alignment.Center,
-    ) {
-        BasicText(emoji, style = TextStyle(fontSize = 19.sp, lineHeight = 22.sp))
-    }
-}
 
 /** One row of the menu: a label and, where it helps, a short glyph. All four are always present. */
 @Composable
@@ -155,7 +100,6 @@ fun accessibilityActions(actions: BubbleActions, onDismiss: () -> Unit = {}): Li
     add("Copy", actions.copy)
     add("Select text", actions.selectText)
     add("Share", actions.share)
-    actions.react?.let { r -> REACTIONS.forEach { e -> add("React $e") { r(e) } } }
 }
 
 /** AUDIT-H-FIX1: the menu's own width. Content-sized within these, so it reads as a card, not a band. */

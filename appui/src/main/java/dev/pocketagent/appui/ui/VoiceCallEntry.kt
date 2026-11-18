@@ -41,6 +41,9 @@ fun VoiceCallEntry(backdrop: Backdrop?, busy: String?, onClick: () -> Unit, modi
     // 48 dp: the minimum touch target, and the same box on the home page and in the chat.
     Box(
         modifier.size(48.dp).clip(CircleShape)
+            // FIX3 ②: over a task card the glass was invisible and the handset looked pasted on its text. An
+            // opaque card ground under the glass keeps it legible on any surface.
+            .background(t.card, CircleShape)
             .liquidGlass(backdrop, CircleShape, film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius,
                 innerRim = Chrome.innerRim, highlight = null, interactive = false)
             .chromeEdge(CircleShape)

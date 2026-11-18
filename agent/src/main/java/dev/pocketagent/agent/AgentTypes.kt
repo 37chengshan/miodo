@@ -5,16 +5,17 @@ sealed interface Row {
     val id: Long
 
     /**
-     * AUDIT-H: what a bubble carries besides its words — the owner's reaction (one emoji, or none) and the message
-     * it answers. Both are part of the conversation, so both are saved and restored with it.
+     * AUDIT-H: a bubble may answer another message. [quote] is saved and restored with the conversation.
+     *
+     * Reactions were removed on tt's call (2026-11-18): Muse's emoji row implies a model that can react back, which
+     * this app does not have. A history written while they existed still has the key; it is ignored on read.
      */
     data class User(
         override val id: Long, val text: String, val at: Long = System.currentTimeMillis(),
-        val reaction: String? = null,
         /** The id and the first line of the message this one quotes, if any. */
         val quote: Quote? = null,
     ) : Row
-    data class Assistant(override val id: Long, val text: String, val reaction: String? = null, val quote: Quote? = null) : Row
+    data class Assistant(override val id: Long, val text: String, val quote: Quote? = null) : Row
     data class Task(
         override val id: Long,
         val title: String,

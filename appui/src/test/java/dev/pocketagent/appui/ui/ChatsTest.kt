@@ -53,7 +53,6 @@ class ChatsTest {
             mutable.value = AgentUiState(rows = rows)
         }
 
-        override fun react(id: Long, emoji: String?) = Unit
         override fun quoteLast(quote: dev.pocketagent.agent.Quote) = Unit
 
         override fun reset() {

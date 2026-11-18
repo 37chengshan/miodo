@@ -1,5 +1,12 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+
 import androidx.compose.ui.unit.dp
 
 import androidx.compose.ui.graphics.nativeCanvas
@@ -83,8 +90,8 @@ fun MenuPopup(
     onDismissRequest: () -> Unit,
     positioner: PopupPositionProvider,
     origin: TransformOrigin,
-    /** AUDIT-H: a second surface shown at the same time (the reactions over the menu) must not take focus, or the
-     * two popup windows fight over the tap. */
+    /** AUDIT-H: a surface drawn *under* another popup (the dim behind a bubble's menu) must not take focus, or the
+     * two windows fight over the tap. */
     focusable: Boolean = true,
     content: @Composable () -> Unit,
 ) {
@@ -130,21 +137,32 @@ fun positionedAt(where: (anchor: IntRect, window: IntSize, layout: LayoutDirecti
 fun MenuScrim(visible: Boolean, hole: IntRect?, cornerDp: Float, dark: Boolean, onDismiss: () -> Unit) {
     if (!visible) return
     Popup(popupPositionProvider = positionedAt { _, _, _, _ -> IntOffset.Zero },
-        onDismissRequest = onDismiss, properties = PopupProperties(focusable = false)) {
-        Box(Modifier.fillMaxSize()) {
+        onDismissRequest = onDismiss,
+        // A popup with the platform default width is a *wrapped* window: its content is measured to nothing and
+        // the Canvas draws into a zero-sized area, which is why the shade never showed. Full-bleed it is.
+        properties = PopupProperties(focusable = false, usePlatformDefaultWidth = false)) {
+        // The scrim's own place in the window, so the hole can be expressed relative to it (FIX3).
+        var scrimAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+        Box(Modifier.fillMaxSize().onGloballyPositioned { scrimAt = it.localToScreen(androidx.compose.ui.geometry.Offset.Zero) }) {
             Canvas(Modifier.fillMaxSize()) {
                 val veil = if (dark) 0.30f else 0.08f
                 val shade = Color.Black.copy(alpha = veil)
                 if (hole == null) { drawRect(shade); return@Canvas }
-                val g = scrimHole(hole, cornerDp.dp.toPx()) ?: run { drawRect(shade); return@Canvas }
+                // FIX3: `boundsInWindow` is the *bubble's* window; the scrim draws inside a popup whose own window
+                // starts somewhere else (below any inset, and at its own origin). Subtracting the scrim's own
+                // position is what makes the two agree — the hole was one status-bar too low without it.
+                val g = scrimHoleFor(hole, scrimAt, cornerDp.dp.toPx()) ?: run { drawRect(shade); return@Canvas }
                 val l = g.left; val t = g.top; val w = g.width; val h = g.height; val r = g.corner
                 // One layer, then the bubble's shape punched out of it: the shade has a bubble-shaped hole rather
                 // than four bands around a rectangle, so nothing else inside that rectangle is spared.
+                // One layer: the shade fills it, then the bubble's shape is *subtracted* from that layer with
+                // DstOut. (`BlendMode.Clear` after `restore` would clear the page instead of the layer — which is
+                // why the dim looked like it had not been drawn at all.)
                 drawIntoCanvas { canvas ->
                     canvas.saveLayer(Rect(Offset.Zero, size), Paint())
                     drawRect(shade)
                     val holePath = Path().apply { addRoundRect(RoundRect(Rect(Offset(l, t), Size(w, h)), CornerRadius(r, r))) }
-                    drawPath(holePath, Color.Transparent, style = Fill, blendMode = BlendMode.Clear)
+                    drawPath(holePath, Color.Black, style = Fill, blendMode = BlendMode.DstOut)
                     canvas.restore()
                 }
             }
@@ -157,6 +175,20 @@ fun MenuScrim(visible: Boolean, hole: IntRect?, cornerDp: Float, dark: Boolean, 
  * the bubble's bounds without drawing anything.
  */
 data class ScrimHole(val left: Float, val top: Float, val width: Float, val height: Float, val corner: Float)
+
+/** FIX3: the bubble's window rect expressed relative to the scrim's own position in the window. */
+fun shiftForScrim(bounds: IntRect?, scrimAt: androidx.compose.ui.geometry.Offset): IntRect? =
+    bounds?.let {
+        IntRect(it.left - scrimAt.x.toInt(), it.top - scrimAt.y.toInt(), it.right - scrimAt.x.toInt(), it.bottom - scrimAt.y.toInt())
+    }
+
+/**
+ * The hole the shade leaves, in the shade's own coordinates: the bubble's window rect minus the scrim's own
+ * position, rounded to the bubble's corners. This is the only place that arithmetic happens, so a test can hold
+ * the whole chain — the Canvas just draws what this returns.
+ */
+fun scrimHoleFor(bubbleWindow: IntRect?, scrimAt: androidx.compose.ui.geometry.Offset, cornerPx: Float): ScrimHole? =
+    scrimHole(shiftForScrim(bubbleWindow, scrimAt), cornerPx)
 
 fun scrimHole(bounds: IntRect?, cornerPx: Float): ScrimHole? {
     if (bounds == null) return null

@@ -7,14 +7,12 @@ import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.history.ChatCodec
 import dev.pocketagent.agent.history.StoredChat
 import dev.pocketagent.agent.quoteLastUser
-import dev.pocketagent.agent.reactOn
 import dev.pocketagent.appui.ui.Accent
 import dev.pocketagent.appui.ui.AppearancePrefs
 import dev.pocketagent.appui.ui.AvatarSize
 import dev.pocketagent.appui.ui.BubbleActions
 import dev.pocketagent.appui.ui.CloudNoticePrefs
 import dev.pocketagent.appui.ui.LookPrefs
-import dev.pocketagent.appui.ui.REACTIONS
 import dev.pocketagent.appui.ui.ThemeMode
 import dev.pocketagent.appui.ui.accessibilityActions
 import dev.pocketagent.appui.ui.needsCloudNotice
@@ -33,8 +31,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * AUDIT-H L1, one block per item: the long press's actions, reactions surviving a restart, the quote on a sent
- * message, the appearance settings, the look, and the cloud notice being asked exactly once.
+ * AUDIT-H L1, one block per item: the long press's four actions, the quote on a sent message, the appearance
+ * settings, the look, and the cloud notice being asked exactly once.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -54,7 +52,6 @@ class MuseGateTest {
         var reply = 0; var copy = 0; var select = 0; var share = 0
         val a = BubbleActions(
             reply = { reply++ }, copy = { copy++ }, selectText = { select++ }, share = { share++ },
-            react = { _ -> },
         )
         a.reply!!(); a.copy!!(); a.selectText!!(); a.share!!()
         assertEquals(1, reply); assertEquals(1, copy); assertEquals(1, select); assertEquals(1, share)
@@ -62,14 +59,12 @@ class MuseGateTest {
 
     @Test
     fun talkBackGetsTheSameActionsWithoutAGesture() {
-        val actions = accessibilityActions(BubbleActions(reply = {}, copy = {}, selectText = {}, share = {}, react = {}))
+        val actions = accessibilityActions(BubbleActions(reply = {}, copy = {}, selectText = {}, share = {}))
         val labels = actions.map { it.label }
         assertTrue("reply", labels.any { it.contains("Reply") })
         assertTrue("copy", labels.any { it.contains("Copy") })
         assertTrue("select", labels.any { it.contains("Select") })
         assertTrue("share", labels.any { it.contains("Share") })
-        // Every reaction is reachable too, so a screen reader never has to discover the popup.
-        REACTIONS.forEach { e -> assertTrue("react $e", labels.any { it.contains(e) }) }
     }
 
     @Test
@@ -78,34 +73,37 @@ class MuseGateTest {
         assertEquals("only copy", listOf("Copy"), labels)
     }
 
-    // ---- #1 reactions ----
+    // ---- #1 reactions were removed on tt's call: the menu must not offer them ----
 
     @Test
-    fun aReactionGoesOnAndTheSameOneComesOff() {
-        val on = reactOn(rows(), 2, "👍")
-        assertEquals("👍", (on[1] as Row.Assistant).reaction)
-        val off = reactOn(on, 2, "👍")
-        assertNull("the same emoji again takes it off", (off[1] as Row.Assistant).reaction)
-        assertEquals("and only that row changed", 1L, off[0].id)
+    fun everyBubbleOnTheScreenIsRoundedLikeTheHole() {
+        // FIX3: the hole must be the bubble's shape, whatever the bubble's own radius; a right-angled cut would
+        // let the page's corners show through dimmed-but-square.
+        val bubble = androidx.compose.ui.unit.IntRect(0, 0, 400, 100)
+        val hole = dev.pocketagent.appui.ui.scrimHoleFor(bubble, androidx.compose.ui.geometry.Offset.Zero, 50f)!!
+        assertTrue("the hole is rounded", hole.corner > 0f)
+        assertTrue("and never more than half the short side", hole.corner <= 50f)
     }
 
     @Test
-    fun aReactionIsSavedWithTheConversation() {
-        val rows = reactOn(rows(), 1, "❤️")
-        val text = ChatCodec.encode(listOf(StoredChat(7, "妈妈", 7, rows)))
-        val back = ChatCodec.decode(text).first().rows
-        assertEquals("a restart keeps it", "❤️", (back[0] as Row.User).reaction)
-        assertNull("and nothing invents one", (back[2] as Row.User).reaction)
+    fun theLongPressOffersNoEmojiReactions() {
+        // Muse's emoji row implies a model that reacts back; this app has none, so the menu is the whole story.
+        val labels = accessibilityActions(BubbleActions(reply = {}, copy = {}, selectText = {}, share = {})).map { it.label }
+        assertEquals("four actions, no reactions", 4, labels.size)
+        assertTrue("nothing about reacting", labels.none { it.contains("React", ignoreCase = true) })
+        assertEquals("and no emoji reaches the menu", 4, labels.count { it in setOf("Reply", "Copy", "Select text", "Share") })
     }
 
     @Test
-    fun anOlderHistoryWithoutReactionsStillOpens() {
-        // What this build wrote before AUDIT-H: no `reaction`/`quote` keys at all.
+    fun anOldHistoryThatStillCarriesReactionsOpensWithoutThem() {
+        // Written while reactions existed: the key is simply ignored now, and nothing throws.
         val old = """{"version":1,"chats":[{"id":5,"title":"t","at":5,"rows":[
-            {"k":"user","id":1,"text":"hi","at":1},{"k":"assistant","id":2,"text":"hello"}]}]}"""
+            {"k":"user","id":1,"text":"hi","at":1,"reaction":"\uD83D\uDC4D"},
+            {"k":"assistant","id":2,"text":"hello","reaction":"\u2764"}]}]}"""
         val chat = ChatCodec.decode(old).first()
-        assertNull((chat.rows[0] as Row.User).reaction)
-        assertNull((chat.rows[1] as Row.Assistant).quote)
+        assertEquals(2, chat.rows.size)
+        assertEquals("hi", (chat.rows[0] as Row.User).text)
+        assertEquals("hello", (chat.rows[1] as Row.Assistant).text)
     }
 
     // ---- #2 the quote ----
@@ -238,6 +236,20 @@ class MuseGateTest {
     }
 
     @Test
+    fun theHoleIsShiftedByTheScrimsOwnPlace() {
+        // FIX3: the bubble's bounds are in the *window*, the shade is drawn in a popup whose origin sits lower
+        // (below the status bar). Without subtracting the shade's own position the hole lands one bar too low —
+        // which is exactly what the device showed.
+        val bubble = androidx.compose.ui.unit.IntRect(120, 800, 620, 1040)
+        val scrimAt = androidx.compose.ui.geometry.Offset(0f, 150f)
+        val unshifted = dev.pocketagent.appui.ui.scrimHole(bubble, 50f)!!
+        // The function the Canvas actually draws from, so a mutation at the call site cannot slip past.
+        val shifted = dev.pocketagent.appui.ui.scrimHoleFor(bubble, scrimAt, 50f)!!
+        assertEquals("the shift moves the hole up by the scrim's own top", 150f, unshifted.top - shifted.top, 0.5f)
+        assertEquals("and does not change its size", unshifted.height, shifted.height, 0.5f)
+    }
+
+    @Test
     fun aTinyBubbleCannotHaveACornerBiggerThanItself() {
         val hole = dev.pocketagent.appui.ui.scrimHole(androidx.compose.ui.unit.IntRect(0, 0, 20, 10), cornerPx = 40f)
         assertEquals("clamped to half the height", 5f, hole!!.corner, 0.01f)
@@ -254,7 +266,7 @@ class MuseGateTest {
     @Test
     fun theBubbleIsOnlyClickableBecauseALongPressExists() {
         // A single tap used to be an empty onClick; every action the menu offers is a real one here.
-        val a = BubbleActions(reply = {}, copy = {}, selectText = {}, share = {}, react = { _ -> })
-        assertEquals(5, listOf(a.reply, a.copy, a.selectText, a.share, a.react).count { it != null })
+        val a = BubbleActions(reply = {}, copy = {}, selectText = {}, share = {})
+        assertEquals(4, listOf(a.reply, a.copy, a.selectText, a.share).count { it != null })
     }
 }
