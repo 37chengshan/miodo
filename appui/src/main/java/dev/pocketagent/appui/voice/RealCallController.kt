@@ -52,6 +52,15 @@ class RealCallController(
     private var muted = false
     private var ended = false
 
+    /**
+     * Bumped by every teardown or mute. A recognition that returns with an older generation belongs to
+     * a call (or an unmuted stretch) that no longer exists, so its text is dropped rather than acted on.
+     */
+    private val generation = java.util.concurrent.atomic.AtomicLong(0)
+
+    /** True when mute or end closed the source, so `unmute` must reopen it. */
+    @Volatile private var framesStopped = false
+
     /** The approval the open window belongs to, so a button tap can end it exactly once. */
     @Volatile private var pending: Waiting.Approve? = null
 
@@ -93,28 +102,73 @@ class RealCallController(
     /** The card the open round belongs to, so an unrelated emission cannot replace it. */
     @Volatile private var currentConfirm: Waiting.Approve? = null
 
-    /** Opens the microphone and starts the two loops. Idempotent. */
+    /**
+     * Opens the microphone and starts the two loops. Idempotent, and serialised against [end].
+     *
+     * Group-4: `conversation.start()` opens `AudioRecord` and takes time. If `end()` runs in that
+     * window it stops an unopened source, the start then finishes, and the microphone stays open with
+     * nobody reading from it — the panel is closed and Android still shows the indicator. The
+     * generation check in [beginCapture] closes that recorder the moment it appears.
+     */
     fun start() {
         if (ended || pump != null) return
         // A conversation restored before the call starts is history: its lines must not be read aloud.
         spoken.adopt(session.rows)
-        conversation.start()
+        beginCapture()
         watcher = scope.launch { watchSession() }
         scope.launch { conversation.state.collect { publish() } }
         pump = scope.launch { pumpFrames() }
         publish()
     }
 
+    /**
+     * Opens capture and keeps it only if nobody tore the call down while it was opening.
+     *
+     * `conversation.start()` is the slow part; the generation is read before it and compared after,
+     * and a generation that lost the race closes the microphone immediately rather than leaking it.
+     */
+    private fun beginCapture() {
+        val atStart = generation.get()
+        val opened = conversation.start() && frames.start()
+        if (generation.get() != atStart || ended) {
+            // End (or mute) won while the device was opening: give it straight back.
+            frames.stop()
+            framesStopped = true
+            conversation.end(ConvEndReason.UserRequested)
+            return
+        }
+        if (!opened) {
+            // No microphone: the conversation already reported NoMicrophone, so the panel can say so.
+            publish()
+        }
+    }
+
     override fun level(): Float = if (muted) 0f else conversation.level()
 
+    /**
+     * Mute is a promise about the microphone, not a filter on frames.
+     *
+     * A frame filter would leave `AudioRecord` open — Android's microphone indicator stays lit, the
+     * device keeps waking the process, and an owner who pressed mute has been told something untrue.
+     * So muting stops the source, bumps the call generation (any transcription already running is
+     * discarded when it returns), and closes the spoken confirmation window, because asking someone to
+     * say a phrase into a microphone that is off is a trap.
+     *
+     * What mute deliberately does *not* do: stop the cat mid-sentence. The speaker is a separate
+     * device and the user asked to be unheard, not to be cut off — that is the stop button.
+     */
     override fun mute() {
         if (ended) return
         muted = !muted
+        generation.incrementAndGet()
         if (muted) {
             conversation.mute()
-            // The speaker keeps going: mute is about the microphone, not about silencing the cat mid-word.
+            conversation.closeConfirmWindow()
+            frames.stop()
+            framesStopped = true
         } else {
             conversation.unmute()
+            if (frames.start()) framesStopped = false
         }
         publish()
     }
@@ -122,6 +176,7 @@ class RealCallController(
     override fun end() {
         if (ended) return
         ended = true
+        generation.incrementAndGet()
         windowOpen = false
         pending = null
         pump?.cancel()
@@ -133,6 +188,13 @@ class RealCallController(
         _state.value = CallUi.Finished("对话已结束。")
     }
 
+    /**
+     * The owner pressed a button on the card showing [requestId].
+     *
+     * Group-1: the command must reach the request *that card displayed*. If the engine replaced it
+     * while the tap was in flight, this returns false and sends nothing — the alternative is approving
+     * a send the owner never saw.
+     */
     override fun allow() = answer(pending ?: currentConfirm, ConfirmAnswer.CONFIRMED)
 
     override fun deny() = answer(pending ?: currentConfirm, ConfirmAnswer.DENIED)
@@ -163,6 +225,10 @@ class RealCallController(
     private fun answer(approval: Waiting.Approve?, answer: ConfirmAnswer) {
         if (ended) return
         val target = approval ?: pending ?: return
+        // The card that was on screen must still be the pending one. A replacement (a new request with
+        // its own id) makes this tap stale, and a stale approval is exactly what must not be sent.
+        val stillPending = session.state.value.waiting as? Waiting.Approve
+        if (stillPending?.requestId != target.requestId) return
         if (!gate.consume(target, answer)) return
         windowOpen = false
         pending = null
@@ -198,9 +264,10 @@ class RealCallController(
     private suspend fun watchSession() {
         session.state.collect { agent ->
             if (ended) return@collect
-            // The unlock is over as soon as the engine stops asking: whatever the human did (allow or
-            // deny) has been applied and the session has moved on. Without this, a denied send would
-            // leave the panel pinned on Verifying forever, because no task row ever appears.
+            // The unlock is over as soon as the *approval* stops being pending — not merely when the
+            // task row says something else. A `NeedsYou` row arrives while the system prompt is still
+            // up, and treating it as "the engine moved on" would clear the latch and reopen the
+            // microphone while a human is confirming on screen (group-7).
             if (verifying && agent.waiting !is Waiting.Approve) {
                 verifying = false
                 gate.reset()
@@ -276,6 +343,10 @@ class RealCallController(
         val task = agent.rows.lastOrNull { it is Row.Task } as? Row.Task ?: return
         CallMapping.terminalLine(task) ?: return
         if (task.state == TaskState.Running) return
+        // `NeedsYou` is the row that arrives *while* the send is pending: it is not the end of the
+        // unlock. Only a real terminal state releases the latch, or the Panel resumes capturing during
+        // a system confirmation.
+        if (verifying && agent.waiting is Waiting.Approve) return
         // The task is over: whatever the unlock was doing, this is the news now.
         verifying = false
         publish()
@@ -320,14 +391,28 @@ class RealCallController(
      * new request — and only a sentence that is neither phrase becomes a new turn. This is the same
      * order [VoiceConversation.onHeard] uses, applied at the moment the text exists.
      */
+    /**
+     * Recognize a finished sentence and route the text.
+     *
+     * Two guards here are the group-3 and group-2 fixes:
+     * - the confirmation window is stamped at *capture* time, so a phrase can only answer the window it
+     *   was recorded in;
+     * - the call generation is compared after the recognizer returns, so a recognition that was in
+     *   flight when the user muted (or ended) cannot reach `onHeard` afterwards.
+     */
     private suspend fun recognizeStep(step: VoiceConversation.Step.Recognize) {
+        val atCapture = generation.get()
+        val window = conversation.confirmWindow()
         val text = try {
             asr.transcribe(step.pcm).text
         } catch (e: Exception) {
             return
         }
+        if (generation.get() != atCapture || ended || muted) return
         if (text.isBlank()) return
-        if (conversation.onConfirmHeard(text) != null) return
+        // A phrase spoken into a window answers it, even though recognizing it moved the conversation
+        // to Recognizing; a phrase spoken outside any window is ordinary input.
+        if (window != 0L && conversation.onConfirmHeard(text, window) != null) return
         conversation.onHeard(text, step.truncated)
     }
 
@@ -346,15 +431,19 @@ class RealCallController(
  */
 class ConfirmGate {
 
+    /** One lock for every read and write: see [consume]. */
+    private val lock = Any()
+
     private var sealedApproval: Waiting.Approve? = null
     private var sealedAnswer: ConfirmAnswer? = null
 
     /** True when [approval] has already been decided (either way). */
-    fun sealedFor(approval: Waiting.Approve): Boolean = sealedApproval == approval
+    fun sealedFor(approval: Waiting.Approve): Boolean = synchronized(lock) { sealedApproval == approval }
 
     /** The answer that was consumed for [approval], for a caller reconciling a late callback. */
-    fun answerFor(approval: Waiting.Approve): ConfirmAnswer? =
+    fun answerFor(approval: Waiting.Approve): ConfirmAnswer? = synchronized(lock) {
         if (sealedApproval == approval) sealedAnswer else null
+    }
 
     /**
      * Consumes one answer **for [approval]**. The first answer for a given approval wins; every later
@@ -367,19 +456,24 @@ class ConfirmGate {
      */
     fun consume(approval: Waiting.Approve, answer: ConfirmAnswer): Boolean {
         if (answer == ConfirmAnswer.TIMEOUT) return false
-        if (sealedApproval == approval) return false
-        sealedApproval = approval
-        sealedAnswer = answer
-        return true
+        // Group-6: compare-and-set, not check-then-write. A spoken yes and a tapped no can arrive on
+        // two threads (the frame pump and the UI), and a torn check would let both dispatch.
+        return synchronized(lock) {
+            if (sealedApproval == approval) return false
+            sealedApproval = approval
+            sealedAnswer = answer
+            true
+        }
     }
 
     /** The approval currently awaiting an answer, if any. */
-    val open: Waiting.Approve? get() = sealedApproval
+    val open: Waiting.Approve? get() = synchronized(lock) { sealedApproval }
 
     /** Starts a fresh window: the next answer decides again. */
-    fun reset() {
+    fun reset() = synchronized(lock) {
         sealedApproval = null
         sealedAnswer = null
+        Unit
     }
 }
 
@@ -391,6 +485,14 @@ class ConfirmGate {
  * "there will never be more" ([exhausted]) — a distinction a blocking device call cannot express.
  */
 interface FrameSourceDriver {
+    /**
+     * Opens (or reopens) the source. False when there is no microphone to open.
+     *
+     * Reopening is a first-class operation because mute genuinely stops capture: the device must close
+     * and come back, and "start" has to be idempotent for the unmute path to be safe.
+     */
+    fun start(): Boolean = true
+
     /** True once the source can never produce another frame (closed, or a fixture's end). */
     val exhausted: Boolean
 
