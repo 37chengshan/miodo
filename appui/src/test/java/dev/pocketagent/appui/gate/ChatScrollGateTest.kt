@@ -84,6 +84,7 @@ class ChatScrollGateTest {
         override fun dismissHandoff() {}
         override fun reset() {}
         override fun restore(rows: List<Row>) = false
+        override fun quoteLast(quote: dev.pocketagent.agent.Quote) {}
         override fun close() {}
     }
 
