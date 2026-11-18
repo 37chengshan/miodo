@@ -67,13 +67,30 @@ enum class ChatAction { Done, RunningNeedsStop }
  */
 class Chats(private val storage: ChatStorage = MemoryChatStorage()) {
     val list = mutableStateListOf<SavedChat>()
-    var current by mutableLongStateOf(System.currentTimeMillis()); private set
+
+    /**
+     * Ids are local to this list, and the wall clock is not enough: two conversations started in the same
+     * millisecond would share an id, and `open`/`delete` would then act on the wrong one (measured: a confirmed
+     * delete left the list untouched because it matched the previous chat). Strictly increasing instead.
+     */
+    private var lastId = 0L
+
+    private fun nextId(): Long {
+        lastId = maxOf(System.currentTimeMillis(), lastId + 1)
+        return lastId
+    }
+
+    var current by mutableLongStateOf(nextId()); private set
 
     init {
         // A restart shows yesterday's list, and nothing is open yet (the session starts empty): the
         // owner taps a conversation to reopen it. Marking the newest as open would make that tap a
         // no-op and hide why the screen is empty.
-        runCatching { storage.load() }.getOrDefault(emptyList()).forEach { list.add(SavedChat(it.id, it.title, it.at, it.rows)) }
+        runCatching { storage.load() }.getOrDefault(emptyList()).forEach {
+            list.add(SavedChat(it.id, it.title, it.at, it.rows))
+            // A reopened id must never be handed out again to a new conversation.
+            if (it.id > lastId) lastId = it.id
+        }
     }
 
     /** Writes the list out (best effort: a failure to persist never breaks the UI). */
@@ -102,7 +119,7 @@ class Chats(private val storage: ChatStorage = MemoryChatStorage()) {
         if (!confirmed && session.busy) return ChatAction.RunningNeedsStop
         keep(session)
         session.reset()
-        current = System.currentTimeMillis()
+        current = nextId()
         persist()
         return ChatAction.Done
     }
@@ -125,7 +142,7 @@ class Chats(private val storage: ChatStorage = MemoryChatStorage()) {
         list.removeAll { it.id == chat.id }
         if (isCurrent) {
             session.reset()
-            current = System.currentTimeMillis()
+            current = nextId()
         }
         persist()
         return ChatAction.Done
@@ -257,7 +274,13 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                             positioner = positionedAt { anchor, _, _, popup -> IntOffset(anchor.right - popup.width, anchor.top + (anchor.height - popup.height) / 2) },
                         ) {
                             BasicText(stringResource(R.string.drawer_delete), Modifier.shadow(12.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(t.card)
-                                .clickable(role = Role.Button) { menu = false; haptics.performHapticFeedback(HapticFeedbackType.Confirm); onDelete(c) }.padding(horizontal = 18.dp, vertical = 12.dp),
+                                // Guarded by the menu's own state: a tap that dismisses the menu and then lands on
+                                // this item (it is still fading over the row) must never delete the conversation.
+                                .clickable(role = Role.Button, enabled = menu) {
+                                    menu = false
+                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                    onDelete(c)
+                                }.padding(horizontal = 18.dp, vertical = 12.dp),
                                 style = TextStyle(color = t.red, fontSize = IosType.body))
                         }
                     }

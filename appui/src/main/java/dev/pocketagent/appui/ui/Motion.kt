@@ -9,9 +9,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -65,7 +69,9 @@ fun MenuPopup(
         popupPositionProvider = positioner,
         // A dismiss during the exit would only re-enter: the caller's state is already false.
         onDismissRequest = { if (visible) onDismissRequest() },
-        properties = PopupProperties(focusable = true),
+        // A menu on its way out is not a target: it still draws (the fade is the point) but it must not take
+        // the keyboard either, or the row underneath could not be tapped until the exit finished.
+        properties = PopupProperties(focusable = visible),
     ) {
         AnimatedVisibility(
             state,
@@ -73,7 +79,19 @@ fun MenuPopup(
                 scaleIn(spring(1f, 700f), initialScale = Motion.popScale, transformOrigin = origin),
             exit = fadeOut(tween(Motion.popOutMs, easing = Motion.easeOut)) +
                 scaleOut(tween(Motion.popOutMs, easing = Motion.easeOut), targetScale = Motion.popScale, transformOrigin = origin),
-        ) { content() }
+        ) {
+            // Closing is not a gesture in progress: an exiting menu swallows every pointer event, so the tap
+            // that dismissed it can never also land on an item that is still fading over the row. The rule is
+            // here rather than at each call site because all five menus share this popup.
+            Box(if (visible) Modifier else Modifier.pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }) { content() }
+        }
     }
 }
 

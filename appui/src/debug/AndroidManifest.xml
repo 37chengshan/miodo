@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <!-- Debug builds only: every state of the thinking row on one page, for L2 shots and L3 recordings. -->
+        <!--
+            Debug builds only: every state of the thinking row on one page, for L2 shots and L3 recordings.
+            It uses the app's real call UI, so an unrelated foreground app could put a tester in front of a
+            "pending" or "sent" state that does not exist. android.permission.DUMP is held by the shell (and by
+            adb), so `adb shell am start` still opens it while no third-party app can.
+        -->
         <activity android:name="dev.pocketagent.appui.ThinkingPreviewActivity" android:exported="true"
+            android:permission="android.permission.DUMP"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
     </application>
 </manifest>
