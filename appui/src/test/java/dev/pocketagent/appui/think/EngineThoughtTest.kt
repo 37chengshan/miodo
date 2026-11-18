@@ -88,6 +88,26 @@ class EngineThoughtTest {
     }
 
     @Test
+    fun stoppingKeepsAPieceTheThrottleHadNotPublishedYet() {
+        // The planner writes both pieces inside one 250 ms window: only the first is ever published.
+        // Stop must close the row with the buffer's text, not with the last visible slice, or the
+        // second piece is gone for good (THINK-FIX1: EngineSession Stop closes the row).
+        val planner = HoldingPlanner()
+        val session = session(planner).also { probe = it }
+        try {
+            session.send("x")
+            awaitRows { session.state.value.rows.filterIsInstance<Row.Thought>().single().text == "先想" }
+            session.stop()
+            val ended = session.state.value.rows.filterIsInstance<Row.Thought>().single()
+            assertNotNull("stop ends the row", ended.endedAt)
+            assertEquals("the throttled piece is kept", "先想一下", ended.text)
+        } finally {
+            planner.release()
+            session.close()
+        }
+    }
+
+    @Test
     fun aFailedPlanStillEndsTheThought() {
         val planner = HoldingPlanner().apply { failWith = PlannerUnavailable("no model") }
         val session = session(planner).also { probe = it }

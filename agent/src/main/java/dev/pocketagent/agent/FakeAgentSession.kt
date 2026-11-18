@@ -86,8 +86,10 @@ class FakeAgentSession(
 
     override fun restore(rows: List<Row>): Boolean {
         if (state.value.busy) return false
-        mutable.value = AgentUiState(rows = rows)
-        seq = rows.maxOfOrNull { it.id } ?: 0L
+        // History: nothing is live and the text obeys the same cap, whatever carried the rows here.
+        val restored = ThoughtRows.normalizedForRestore(rows)
+        mutable.value = AgentUiState(rows = restored)
+        seq = restored.maxOfOrNull { it.id } ?: 0L
         stage = 6
         return true
     }

@@ -99,6 +99,8 @@ class ChatsTest {
         val session = Session()
         session.send("first")
         chats.startNew(session)
+        // persist() is off the UI thread now: a restart is only observable once the write landed.
+        chats.flushWrites()
         val saved = chats.list.single()
 
         // A fresh process: a new Chats over the same storage, a fresh session.

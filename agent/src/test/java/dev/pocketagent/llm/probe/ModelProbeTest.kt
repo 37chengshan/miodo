@@ -383,12 +383,16 @@ class ModelProbeTest {
     fun aStatusLineThatEchoesTheKeyIsNotSurfaced() = runBlocking {
         // A raw socket answering with a status line containing the key: OkHttp puts that line in a
         // ProtocolException. The probe must keep only the exception family.
+        //
+        // The status code is four digits on purpose: a 3-digit 999 parses as a valid HTTP status, so
+        // the reply would become LlmError.Http (a different family) whenever the socket happened to
+        // deliver the whole line — the assertion would then depend on timing, not on redaction.
         val socket = java.net.ServerSocket(0)
         val port = socket.localPort
         val worker = Thread {
             runCatching {
                 socket.accept().use { client ->
-                    client.getOutputStream().write("HTTP/1.1 999 $key\r\n\r\n".toByteArray())
+                    client.getOutputStream().write("HTTP/1.1 2000 $key\r\n\r\n".toByteArray())
                     client.getOutputStream().flush()
                 }
             }

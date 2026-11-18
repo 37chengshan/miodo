@@ -37,6 +37,18 @@ class ThoughtHistoryTest {
     private fun ThoughtTextBytes(text: String): Int = text.toByteArray(Charsets.UTF_8).size
 
     @Test
+    fun aHandEditedFileIsCappedOnTheWayBackIn() {
+        // Encode caps, but the file can also be written by an older build or edited by hand: the
+        // decoder is the second door into the same row.
+        val big = "中".repeat(4_000)
+        val text = "{\"version\":1,\"chats\":[{\"id\":3,\"title\":\"t\",\"at\":5,\"rows\":[" +
+            "{\"k\":\"thought\",\"id\":1,\"text\":\"$big\",\"startedAt\":1,\"endedAt\":2}]}]}"
+        val thought = ChatCodec.decode(text).single().rows.single() as Row.Thought
+        assertTrue(ThoughtTextBytes(thought.text) <= Row.Thought.MAX_THOUGHT)
+        assertTrue(thought.text.endsWith(Row.Thought.ELLIPSIS))
+    }
+
+    @Test
     fun theWholeDocumentStaysWithinItsBudget() {
         // 50 chats x 8 KB thoughts is 400 KB; the budget must also hold when every chat is maximal.
         val big = "a".repeat(Row.Thought.MAX_THOUGHT)

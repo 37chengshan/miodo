@@ -135,7 +135,8 @@ object ChatCodec {
                     // A thought saved while the app died is history now: it ends when it started.
                     val startedAt = o.optLong("startedAt", 0L)
                     val endedAt = if (o.isNull("endedAt")) startedAt else o.optLong("endedAt", startedAt)
-                    rows.add(Row.Thought(id, o.optString("text"), startedAt, endedAt))
+                    // A file written by an older build (or edited by hand) still obeys the cap.
+                    rows.add(Row.Thought(id, Row.Thought.capped(o.optString("text")), startedAt, endedAt))
                 }
 
                 "task" -> {
