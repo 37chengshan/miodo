@@ -1,0 +1,13 @@
+<resources>
+    <string name="agent_unsupported_pkg">这个我暂时只能在测试 App 里做，%1$s 还不行。</string>
+    <string name="agent_busy">我还在处理上一条任务，先等它完成或点停止。</string>
+    <string name="agent_planner_unconfigured">还没有配置模型，先在设置里填好再试。</string>
+    <string name="agent_planner_network">连不上模型服务，检查网络后再试。</string>
+    <string name="agent_planner_auth">模型密钥无效，请重新保存。</string>
+    <string name="agent_planner_parse">模型回复看不懂，请再试一次。</string>
+    <string name="agent_engine_unreachable">引擎没有响应；请确认无障碍服务和引擎已开启。</string>
+    <string name="agent_rejected">引擎拒绝了这个任务：%1$s</string>
+    <string name="agent_planner_rate_limited">模型服务正忙或被限流，稍后再试。</string>
+    <string name="agent_command_not_delivered">操作没送到引擎，请确认无障碍服务后重试。</string>
+    <string name="agent_target_launch_blocked">系统拦了打开目标 App。请在系统设置里允许喵办后台弹出界面，再试一次。</string>
+</resources>

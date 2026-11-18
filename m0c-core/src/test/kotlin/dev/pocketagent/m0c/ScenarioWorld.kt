@@ -79,14 +79,28 @@ class ScenarioWorld(
     val inputBackend = FakeInputBackend { onDispatch(it) }
     val authenticator = FakeAuthenticator { onAuth(it) }
 
-    private val config = EngineConfig(
-        taskId = TASK_ID,
-        ownPackage = OWN_PKG,
-        targetPackage = TARGET_PKG,
-        epoch = 1L,
-        approvalTtlMillis = 30_000L,
-        recipientRef = "title",
-    )
+    var ownPackage: String = OWN_PKG
+        private set
+    var targetActivity: String? = null
+        private set
+
+    /** Test-only: re-point the config so the co-hosted single-APK shape can be exercised. */
+    fun useConfig(ownPackage: String = this.ownPackage, targetActivity: String? = this.targetActivity) {
+        this.ownPackage = ownPackage
+        this.targetActivity = targetActivity
+        engine = buildEngine()
+    }
+
+    private val config: EngineConfig
+        get() = EngineConfig(
+            taskId = TASK_ID,
+            ownPackage = ownPackage,
+            targetPackage = TARGET_PKG,
+            epoch = 1L,
+            approvalTtlMillis = 30_000L,
+            recipientRef = "title",
+            targetActivity = targetActivity,
+        )
 
     private val hooks = EngineHooks { _, _ -> onBeforeEnqueue?.invoke() }
 
@@ -131,6 +145,9 @@ class ScenarioWorld(
         epoch: Long = 1L,
         taskId: String = TASK_ID,
         incarnation: String = "inc-default",
+        foregroundActivity: String? = null,
+        foregroundWindowId: Int = 10,
+        extraWindowActivity: String? = null,
     ): Observation {
         val elements = mutableListOf<Element>()
         if (banner != null) {
@@ -152,7 +169,15 @@ class ScenarioWorld(
             generation = generation,
             contentVersion = contentVersion,
             incarnation = incarnation,
-            windows = listOf(Window(foregroundPkg, WindowType.APPLICATION, false)) + extraWindows,
+            windows = listOf(
+                Window(
+                    foregroundPkg,
+                    WindowType.APPLICATION,
+                    ownedByUs = false,
+                    activity = foregroundActivity,
+                    windowId = foregroundWindowId,
+                ),
+            ) + extraWindows,
             elements = elements,
             capabilities = emptyList(),
         )
@@ -450,6 +475,24 @@ class ScenarioWorld(
         expectedEffect = EffectDigests.compute(DEFAULT_RECIPIENT, DEFAULT_BODY),
         deadline = clock.now() + 60_000,
     )
+
+    /**
+     * A send tap inside our own package that names the owning activity (the single-APK
+     * whitelist shape). [activity] is what the backend attributed to that window.
+     */
+    fun sendTapInActivity(
+        activity: String,
+        actionId: String = "act-send-activity",
+        pkg: String = ownPackage,
+    ): ActionRequest = sendTap(actionId = actionId).copy(
+        target = sendTap(actionId = actionId).target.copy(pkg = pkg, activity = activity),
+    )
+
+    /** Journal stages recorded for this world's task, in order. */
+    fun stages(): List<Stage> = store.readAll().map { it.stage }
+
+    /** The gate refusal reason for [request], or null when the request may proceed. */
+    fun refusedReason(request: ActionRequest): String? = engine.submit(request).action.reason
 
     fun ownUiRequest(): ActionRequest = ActionRequest(
         actionId = "act-own-ui",

@@ -4,5 +4,28 @@
         <!-- Debug builds only: every state of the thinking row on one page, for L2 shots and L3 recordings. -->
         <activity android:name="dev.pocketagent.appui.ThinkingPreviewActivity" android:exported="true"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <!-- Debug-only hooks for the in-app inbox; release has no reachable receiver.
+             DUMP is held by the shell (adb), so the e2e harness can still send them while no other
+             app on the phone can rewrite what the inbox is about to send. -->
+        <!-- The inbox activity runs in :inbox; its hooks must share that process's static state. -->
+        <receiver
+            android:name=".inbox.InboxTestHooks"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:process=":inbox">
+            <intent-filter>
+                <action android:name="dev.pocketagent.m0target.CLEAR" />
+                <action android:name="dev.pocketagent.m0target.SET_TITLE" />
+                <action android:name="dev.pocketagent.m0target.SET_INPUT" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".inbox.EngineTestHooks"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="dev.pocketagent.m0c.CMD" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,13 +61,29 @@ class EngineSession(
         )
     }
 
-    private fun command(extras: Map<String, String?>) {
+    /** True when the in-process engine accepted the command; there is no cross-package path. */
+    private fun command(extras: Map<String, String?>): Boolean {
         val intent = Intent("dev.pocketagent.m0c.CMD").apply {
-            setClassName("dev.pocketagent.m0c", "dev.pocketagent.m0c.CommandReceiver")
             putExtra("agentPackage", context.packageName)
             extras.forEach { (k, v) -> if (v != null) putExtra(k, v) }
         }
-        context.sendBroadcast(intent)
+        val local = dev.pocketagent.m0c.M0cService.instance
+        if (local != null) {
+            local.handleDebugCommand(extras["cmd"], intent)
+            return true
+        }
+        return false
+    }
+
+    private fun failDispatch(message: String) {
+        receiptJob?.cancel()
+        // End the live task row first so `busy` clears and the next send is accepted, even
+        // though updateTask() cannot run once the plan is gone.
+        mutable.update { AgentLogic.engineAbsentState(it, clock()) }
+        plan = null
+        activeRunId = null
+        AgentRunService.stop(context)
+        say(message)
     }
 
     override fun say(text: String) {
@@ -80,7 +97,7 @@ class EngineSession(
     override fun send(text: String) {
         if (text.isBlank()) return
         if (AgentLogic.rejectsSend(state.value)) {
-            say("我还在处理上一条任务，先等它完成或点停止。")
+            say(context.getString(R.string.agent_busy))
             return
         }
         mutable.update {
@@ -90,20 +107,27 @@ class EngineSession(
         plannerJob = scope.launch {
             val result = runCatching { withContext(Dispatchers.IO) { planner.plan(text, PlanContext()) } }
             result.onSuccess { p ->
-                if (p.pkg != "dev.pocketagent.m0target") {
+                if (!AgentLogic.supportsPackage(p.pkg)) {
                     mutable.update {
                         it.copy(thinking = false, mood = Mood.Tripped,
-                            rows = it.rows + Row.Assistant(++seq, "M1 只支持目标应用 M0 Inbox，计划目标是 ${p.pkg}。"))
+                            rows = it.rows + Row.Assistant(++seq, context.getString(R.string.agent_unsupported_pkg, p.pkg)))
                     }
                     return@onSuccess
                 }
+                val p = p.copy(
+                    pkg = AgentLogic.resolvePackage(
+                        p.pkg,
+                        context.packageName,
+                        dev.pocketagent.m0c.M0cService.instance?.inboxActivityClass() != null,
+                    ),
+                )
                 plan = p
                 mutable.update { ui ->
                     ui.copy(
                         thinking = false, mood = Mood.Working,
                         rows = ui.rows + Row.Assistant(++seq, "好的，我打开${p.app}，把这条消息发给「${p.to}」。") +
                             Row.Task(++seq, p.title, p.app, p.pkg,
-                                p.steps.mapIndexed { i, s -> Step(s, if (i == 0) StepState.Current else StepState.Current) },
+                                AgentLogic.steps(p.steps, TaskState.Running, current = 0, waiting = false, doneCount = 0),
                                 p.steps.drop(1), TaskState.Running, clock()),
                     )
                 }
@@ -113,20 +137,33 @@ class EngineSession(
                 mutable.update {
                     it.copy(
                         thinking = false, mood = Mood.Tripped,
-                        rows = it.rows + Row.Assistant(++seq, "我现在没法规划这个任务：${t.message ?: "未知错误"}"),
+                        rows = it.rows + Row.Assistant(++seq, plannerMessage(t)),
                     )
                 }
             }
         }
     }
 
+    private fun plannerMessage(t: Throwable): String = when (AgentLogic.plannerFailureKind(t)) {
+        PlannerFailureKind.AUTH -> context.getString(R.string.agent_planner_auth)
+        PlannerFailureKind.NETWORK -> context.getString(R.string.agent_planner_network)
+        PlannerFailureKind.UNCONFIGURED -> context.getString(R.string.agent_planner_unconfigured)
+        PlannerFailureKind.RATE_LIMITED -> context.getString(R.string.agent_planner_rate_limited)
+        PlannerFailureKind.PARSE -> context.getString(R.string.agent_planner_parse)
+    }
+
     private fun startEngine(userText: String, p: AgentPlan) {
+        if (dev.pocketagent.m0c.M0cService.instance == null) {
+            failDispatch(context.getString(R.string.agent_engine_unreachable))
+            return
+        }
         val runId = "m1-${UUID.randomUUID().toString().take(8)}"
         activeRunId = runId
         accepted = false
         receiptJob?.cancel()
         AgentRunService.start(context)
-        command(
+        launchTargetFromForeground(p)
+        val dispatched = command(
             mapOf(
                 "cmd" to "start",
                 "scenario" to "M1-send",
@@ -135,6 +172,10 @@ class EngineSession(
                 "body" to p.body,
             ),
         )
+        if (!dispatched) {
+            failDispatch(context.getString(R.string.agent_engine_unreachable))
+            return
+        }
         receiptJob = scope.launch {
             kotlinx.coroutines.delay(6_000)
             if (AgentLogic.startTimedOut(accepted, 6_000) &&
@@ -146,10 +187,27 @@ class EngineSession(
                 updateTask(TaskState.Failed, ended = true)
                 mutable.update {
                     it.copy(mood = Mood.Tripped, thinking = false,
-                        rows = it.rows + Row.Assistant(++seq, "引擎没有响应；请确认无障碍服务和引擎已开启。"))
+                        rows = it.rows + Row.Assistant(++seq, context.getString(R.string.agent_engine_unreachable)))
                 }
             }
         }
+    }
+
+    /** appui is foreground when the owner sends, so opening the target is allowed here. */
+    private fun launchTargetFromForeground(p: AgentPlan) {
+        runCatching {
+            val activity = if (p.pkg == context.packageName) {
+                dev.pocketagent.m0c.M0cService.instance?.inboxActivityClass()
+                    ?: "${p.pkg}.inbox.InboxActivity"
+            } else {
+                "${p.pkg}.MainActivity"
+            }
+            val intent = Intent(Intent.ACTION_MAIN)
+                .setClassName(p.pkg, activity)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            context.startActivity(intent)
+        }.onFailure { Log.w("EngineSession", "target launch failed", it) }
+        Thread.sleep(600)
     }
 
     private fun onEngineEvent(event: String, payload: JSONObject) {
@@ -165,7 +223,7 @@ class EngineSession(
                 AgentRunService.stop(context)
                 updateTask(TaskState.Failed, ended = true)
                 mutable.update { it.copy(thinking = false, mood = Mood.Tripped,
-                    rows = it.rows + Row.Assistant(++seq, "引擎拒绝了这个任务：${payload.optString("reason")}")) }
+                    rows = it.rows + Row.Assistant(++seq, context.getString(R.string.agent_rejected, payload.optString("reason")))) }
             }
             "agent-step" -> {
                 val name = payload.optString("step")
@@ -206,7 +264,8 @@ class EngineSession(
                         waiting = if (taskState == TaskState.NeedsYou) Waiting.Handoff else null,
                     )
                 }
-                say(AgentLogic.terminalMessage(engineState, status, reason))
+                val message = AgentLogic.terminalMessage(engineState, status, reason)
+                say(if (message == "LAUNCH_BLOCKED") context.getString(R.string.agent_target_launch_blocked) else message)
                 if (waiting is Waiting.Approve && engineState == "STOPPED" && status == "NOT_DISPATCHED") {
                     say("这条消息没有发出去。")
                 }
@@ -235,12 +294,12 @@ class EngineSession(
 
     override fun allow() {
         if (waiting !is Waiting.Approve) return
-        command(mapOf("cmd" to "allow"))
+        if (!command(mapOf("cmd" to "allow"))) say(context.getString(R.string.agent_command_not_delivered))
     }
 
     override fun deny() {
         if (waiting !is Waiting.Approve) return
-        command(mapOf("cmd" to "deny"))
+        if (!command(mapOf("cmd" to "deny"))) say(context.getString(R.string.agent_command_not_delivered))
     }
 
     override fun dismissHandoff() {
@@ -250,10 +309,18 @@ class EngineSession(
 
     override fun stop() {
         plannerJob?.cancel()
+        val hadRun = activeRunId != null
         receiptJob?.cancel()
         // Keep activeRunId: the engine's terminal agent-flow for this run must
         // still pass the strict run filter so UNKNOWN/NOT_DISPATCHED wording is shown.
-        command(mapOf("cmd" to "stop"))
+        if (hadRun) {
+            val delivered = command(mapOf("cmd" to "stop"))
+            if (!delivered) {
+                // Keep the outcome unknown: the engine never acknowledged the stop.
+                mutable.update { it.copy(waiting = null) }
+                say(context.getString(R.string.agent_command_not_delivered))
+            }
+        }
         val runId = activeRunId
         scope.launch {
             kotlinx.coroutines.delay(15_000)
@@ -263,7 +330,7 @@ class EngineSession(
             }
         }
         val t = state.value.rows.lastOrNull { it is Row.Task } as? Row.Task
-        if (t != null && t.state !in setOf(TaskState.Done, TaskState.Stopped, TaskState.Failed)) {
+        if (hadRun && t != null && t.state !in setOf(TaskState.Done, TaskState.Stopped, TaskState.Failed)) {
             updateTask(TaskState.Stopped, ended = true)
         }
         mutable.update { it.copy(thinking = false, waiting = null, mood = Mood.Ready) }
@@ -289,8 +356,9 @@ class EngineSession(
     override fun reset() {
         plannerJob?.cancel()
         receiptJob?.cancel()
+        val runId = activeRunId
+        if (runId != null) command(mapOf("cmd" to "stop"))
         activeRunId = null
-        command(mapOf("cmd" to "stop"))
         AgentRunService.stop(context)
         mutable.value = AgentUiState()
         plan = null

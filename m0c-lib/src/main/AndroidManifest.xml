@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <permission android:name="dev.pocketagent.m0c.permission.AGENT" android:protectionLevel="signature" />
+    <permission android:name="dev.pocketagent.agent.permission.AGENT_EVENT" android:protectionLevel="signature" />
+    <uses-permission android:name="dev.pocketagent.m0c.permission.AGENT" />
+    <uses-permission android:name="dev.pocketagent.agent.permission.AGENT_EVENT" />
+
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <application
+        android:allowBackup="false"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <service
+            android:name=".M0cService"
+            android:label="@string/app_name"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <activity
+            android:name=".ApprovalActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="dev.pocketagent.m0c.approval"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
+    </application>
+
+</manifest>

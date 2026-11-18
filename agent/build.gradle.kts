@@ -6,6 +6,8 @@ android {
     namespace = "dev.pocketagent.agent"
     compileSdk = 37
 
+    buildFeatures { buildConfig = true }
+
     defaultConfig {
         minSdk = 34
         consumerProguardFiles("consumer-rules.pro")
@@ -17,6 +19,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":m0c-lib"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.1")
     compileOnly("org.json:json:20250517")

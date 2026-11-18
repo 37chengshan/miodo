@@ -30,12 +30,19 @@ class ApprovalActivity : Activity() {
         fun finishCurrent() {
             current?.let { activity ->
                 activity.runOnUiThread {
+                    activity.promptSignal.cancel()
                     if (!activity.isFinishing) activity.finish()
                 }
             }
         }
     }
 
+    /**
+     * Held so [finishCurrent] can cancel the system prompt. Without this the prompt keeps
+     * the systemui window up after we finish, and the next task starts under a credential
+     * dialog that belongs to nothing.
+     */
+    private val promptSignal = CancellationSignal()
     private val handler = Handler(Looper.getMainLooper())
     private var approvalId: String = ""
     private var demo = false
@@ -120,7 +127,7 @@ class ApprovalActivity : Activity() {
             return
         }
         try {
-            prompt.authenticate(CancellationSignal(), mainExecutor, callback)
+            prompt.authenticate(promptSignal, mainExecutor, callback)
             Log.i(M0cService.TAG, "bio-prompt-start approval=$approvalId")
             M0cService.instance?.recorder?.record("bio-prompt", mapOf("approvalId" to approvalId))
         } catch (t: Throwable) {

@@ -1,5 +1,7 @@
 package dev.pocketagent.m0c
 
+import dev.pocketagent.m0c.shell.R
+
 import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity

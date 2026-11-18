@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Miodo</string>
+    <string name="service_description">Miodo uses accessibility to run tasks you ask for</string>
     <string name="agent_name">Miodo</string>
     <string name="hello_morning">Good morning.</string>
     <string name="hello_afternoon">Good afternoon.</string>

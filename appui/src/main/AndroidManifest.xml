@@ -17,6 +17,13 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
+            android:name=".inbox.InboxActivity"
+            android:exported="false"
+            android:label="M0 Inbox"
+            android:taskAffinity="dev.pocketagent.appui.inbox"
+            android:process=":inbox"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"

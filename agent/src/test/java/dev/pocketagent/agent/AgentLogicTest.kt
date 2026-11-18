@@ -56,9 +56,39 @@ class AgentLogicTest {
         assertTrue(AgentLogic.receiptMayApply("r", "r", false))
         assertEquals(TaskState.Done, AgentLogic.terminalState("COMPLETED"))
         assertEquals(TaskState.Stopped, AgentLogic.terminalState("STOPPED"))
+        assertEquals(TaskState.Stopped, AgentLogic.terminalState("IDLE", "NOT_DISPATCHED", "auth_cancel"))
+        assertEquals(TaskState.Failed, AgentLogic.terminalState("IDLE", "NOT_DISPATCHED", "auth_fail"))
         assertEquals(TaskState.NeedsYou, AgentLogic.terminalState("NEEDS_OWNER"))
         assertEquals(TaskState.NeedsYou, AgentLogic.terminalState("NEEDS_OWNER", "NOT_DISPATCHED", "no_secure_lock"))
         assertEquals(TaskState.Failed, AgentLogic.terminalState("SOMETHING"))
+    }
+
+    @Test fun plannerFailureClassesAndPackage() {
+        assertFalse(AgentLogic.supportsPackage("com.example.other"))
+        assertTrue(AgentLogic.supportsPackage("dev.pocketagent.m0target"))
+        assertEquals(PlannerFailureKind.UNCONFIGURED, AgentLogic.plannerFailureKind(PlannerUnavailable("LLM not configured")))
+        assertEquals(PlannerFailureKind.NETWORK, AgentLogic.plannerFailureKind(dev.pocketagent.llm.LlmError.Timeout()))
+        assertEquals(PlannerFailureKind.NETWORK, AgentLogic.plannerFailureKind(dev.pocketagent.llm.LlmError.Truncated("eof")))
+        assertEquals(PlannerFailureKind.NETWORK, AgentLogic.plannerFailureKind(dev.pocketagent.llm.LlmError.Tls("cert")))
+        assertEquals(PlannerFailureKind.AUTH, AgentLogic.plannerFailureKind(dev.pocketagent.llm.LlmError.Http(401, "", 1)))
+        assertEquals(PlannerFailureKind.PARSE, AgentLogic.plannerFailureKind(PlannerUnavailable("bad json")))
+    }
+
+    @Test fun unsupportedPackageMessageUsesLocalizedResources() {
+        val zh = java.io.File("src/main/res/values/strings.xml").readText()
+        val en = java.io.File("src/main/res/values-en/strings.xml").readText()
+        val keys = listOf(
+            "agent_unsupported_pkg", "agent_busy",
+            "agent_planner_unconfigured", "agent_planner_network",
+            "agent_planner_auth", "agent_planner_parse",
+        )
+        for (key in keys) {
+            assertTrue("zh missing $key", zh.contains("name=\"$key\""))
+            assertTrue("en missing $key", en.contains("name=\"$key\""))
+        }
+        assertTrue(zh.contains("暂时只能"))
+        assertTrue(en.contains("not supported"))
+        assertFalse(zh == en)
     }
 
     @Test fun plannerValidation() {

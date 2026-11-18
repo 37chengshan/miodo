@@ -1,5 +1,6 @@
 package dev.pocketagent.appui
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -9,6 +10,7 @@ import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -124,6 +126,48 @@ class MainActivity : ComponentActivity() {
         // Each start (including a process restart) reads the saved conversations back (B3).
         if (AppStorage.chats == null) AppStorage.chats = dev.pocketagent.agent.history.FileChatStorage(applicationContext)
         val draft = intent.getStringExtra("draft").orEmpty()
+        val autoSend = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+            intent.getBooleanExtra("autoSend", false)
+        val bStart = autoSend && intent.getBooleanExtra("bStart", false)
+        if (autoSend) {
+            val probe = java.io.File(filesDir, "probe.txt")
+            lifecycleScope.launch {
+                kotlinx.coroutines.delay(800)
+                session.send(draft.ifBlank { "给测试收件人发消息" })
+                var bSent = false
+                while (true) {
+                    val st = session.state.value
+                    val task = st.rows.lastOrNull { it is dev.pocketagent.agent.Row.Task } as? dev.pocketagent.agent.Row.Task
+                    val text = buildString {
+                        append("STATE=").append(task?.state ?: "none").append('\n')
+                        append("WAITING=").append(when (st.waiting) {
+                            is dev.pocketagent.agent.Waiting.Approve -> "Approve"
+                            is dev.pocketagent.agent.Waiting.Handoff -> "Handoff"
+                            null -> "none"
+                        }).append('\n')
+                        val rejected = (session as? EngineSession)?.lastRejectedRunId ?: "none"
+                        append("LAST_REJECTED=").append(rejected).append('\n')
+                        task?.steps?.forEach { append(it.state).append(' ').append(it.text).append('\n') }
+                    }
+                    runCatching { probe.writeText(text) }
+                    if (bStart && !bSent && st.waiting is dev.pocketagent.agent.Waiting.Approve) {
+                        bSent = true
+                        val svc = dev.pocketagent.m0c.M0cService.instance
+                        if (svc != null) {
+                            svc.handleDebugCommand("start", Intent("dev.pocketagent.m0c.CMD").apply {
+                                putExtra("cmd", "start")
+                                putExtra("scenario", "M1-send")
+                                putExtra("nonce", "B")
+                                putExtra("runId", "B")
+                                putExtra("agentPackage", packageName)
+                                putExtra("body", "B-body")
+                            })
+                        }
+                    }
+                    kotlinx.coroutines.delay(200)
+                }
+            }
+        }
         setContent {
             val lang = resources.configuration.locales[0].language
             val dark = isSystemInDarkTheme()

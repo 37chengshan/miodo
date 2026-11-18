@@ -48,12 +48,14 @@ dependencies {
     implementation(project(":agent"))
     // VOICE: recorder, cloud/offline speech engines, model downloader.
     implementation(project(":voice"))
+    implementation(project(":m0c-lib"))
     testImplementation("junit:junit:4.13.2")
     implementation(platform("androidx.compose:compose-bom:2026.08.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.0")
     // Installs the Compose libraries' baseline profiles on sideloaded release builds (faster first frames, less jank).
     implementation("androidx.profileinstaller:profileinstaller:1.4.0")
     // Liquid glass (ui-37-design template): Kyant0/AndroidLiquidGlass, Apache-2.0.
