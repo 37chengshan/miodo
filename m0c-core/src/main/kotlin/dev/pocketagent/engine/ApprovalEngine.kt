@@ -307,7 +307,11 @@ class ApprovalEngine(
                     taskId,
                     request.actionId,
                     Stage.HANDOFF,
-                    mapOf("reason" to (outcome.result.reason ?: "not_dispatched")),
+                    buildMap {
+                        put("reason", outcome.result.reason ?: "not_dispatched")
+                        // A refused tap names what covered it: kind and package, never its text.
+                        outcome.result.evidence?.note?.let { put("occluder", it) }
+                    },
                 )
                 state = TaskState.NEEDS_OWNER
                 FlowResult(TaskState.NEEDS_OWNER, outcome.result)
@@ -463,7 +467,22 @@ class ApprovalEngine(
             finalCheck = finalCheck,
         )
         if (!outcome.dispatched) {
-            val refusal = outcome.refusal ?: return handoff(actionId, "enqueue_rejected", approval)
+            // A commit that refused on its own (the hit test found an occluder, the node vanished)
+            // has no gate refusal but does have a reason worth keeping: without this the owner
+            // would be told "enqueue_rejected" and never learn what covered the point.
+            val refusal = outcome.refusal ?: run {
+                journal.record(
+                    taskId,
+                    actionId,
+                    Stage.HANDOFF,
+                    buildMap {
+                        put("reason", outcome.result.reason ?: "enqueue_rejected")
+                        outcome.result.evidence?.note?.let { put("occluder", it) }
+                    },
+                )
+                state = TaskState.NEEDS_OWNER
+                return FlowResult(TaskState.NEEDS_OWNER, outcome.result, approval)
+            }
             return when (refusal.stage) {
                 Stage.STOPPED -> stopped(actionId, approval)
                 Stage.NEEDS_RECONCILE -> {
@@ -495,16 +514,9 @@ class ApprovalEngine(
                 FlowResult(state, outcome.result, approval)
             }
 
-            ActionStatus.NOT_DISPATCHED -> {
-                journal.record(
-                    taskId,
-                    actionId,
-                    Stage.HANDOFF,
-                    mapOf("reason" to (outcome.result.reason ?: "input_not_dispatched")),
-                )
-                state = TaskState.NEEDS_OWNER
-                FlowResult(TaskState.NEEDS_OWNER, outcome.result, approval)
-            }
+            // Unreachable by construction: `dispatch` reports `dispatched = false` exactly when the
+            // status is NOT_DISPATCHED, and that case returned above. Kept for exhaustiveness.
+            ActionStatus.NOT_DISPATCHED -> FlowResult(TaskState.NEEDS_OWNER, outcome.result, approval)
         }
     }
 

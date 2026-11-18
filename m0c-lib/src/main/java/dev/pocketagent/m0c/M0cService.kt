@@ -390,6 +390,55 @@ class M0cService : AccessibilityService() {
             result
         }
 
+    /**
+     * Every window that can cover a point, top-down by layer — the input to [HitTest].
+     *
+     * Deliberately **all** windows, not just application ones: the whole point is to find what
+     * is actually drawn at the pixel, and that is often a system dialog, the notification shade,
+     * the IME, or one of our own overlays. Our own windows are included too, with
+     * [dev.pocketagent.engine.OcclusionWindow.isTargetActivity] true only for the bundled inbox
+     * (the whitelist the engine already enforces); every other one of ours is an occluder.
+     */
+    fun captureOcclusionWindows(): List<dev.pocketagent.engine.OcclusionWindow> =
+        onMain {
+            val all = runCatching { windows }.getOrNull().orEmpty()
+            val out = mutableListOf<dev.pocketagent.engine.OcclusionWindow>()
+            for (window in all) {
+                val root = runCatching { window.root }.getOrNull() ?: continue
+                val pkg = root.packageName?.toString() ?: continue
+                val rect = android.graphics.Rect()
+                runCatching { window.getBoundsInScreen(rect) }.getOrElse { continue }
+                val activity = if (pkg == packageName) {
+                    resolveOwnWindowActivity(window, window.isActive || window.isFocused)
+                } else {
+                    null
+                }
+                val isTarget = pkg == packageName && inboxAffinityOk() &&
+                    activity != null && activity == inboxComponent()
+                out += dev.pocketagent.engine.OcclusionWindow(
+                    windowId = window.id,
+                    pkg = pkg,
+                    layer = window.layer,
+                    type = windowTypeOf(window.type),
+                    left = rect.left,
+                    top = rect.top,
+                    right = rect.right,
+                    bottom = rect.bottom,
+                    isTargetActivity = isTarget,
+                )
+            }
+            out
+        }
+
+    /** The contract's window kinds, from `AccessibilityWindowInfo`'s integer types. */
+    private fun windowTypeOf(type: Int): WindowType = when (type) {
+        AccessibilityWindowInfo.TYPE_APPLICATION -> WindowType.APPLICATION
+        AccessibilityWindowInfo.TYPE_INPUT_METHOD -> WindowType.INPUT_METHOD
+        AccessibilityWindowInfo.TYPE_SYSTEM -> WindowType.SYSTEM
+        AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> WindowType.ACCESSIBILITY_OVERLAY
+        else -> WindowType.SYSTEM
+    }
+
     private fun collectElements(
         root: AccessibilityNodeInfo,
         windowId: Int,
