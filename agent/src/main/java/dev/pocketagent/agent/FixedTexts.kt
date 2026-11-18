@@ -18,6 +18,7 @@ object FixedTexts : Texts {
         TextKey.PlannerParse -> "I could not understand the model reply. Please try again."
         TextKey.PlannerRateLimited -> "The model service is busy or rate-limited. Try again shortly."
         TextKey.EngineUnreachable -> "The engine is not responding. Check that accessibility and the engine are enabled."
+        TextKey.BlockedApp -> "I do not work inside %1\$s: banking, payment and password apps are off limits."
         TextKey.Rejected -> "The engine rejected this task: ${args.getOrNull(0)}"
         TextKey.CommandNotDelivered -> "That action did not reach the engine. Check accessibility and try again."
         TextKey.TargetLaunchBlocked -> "Android blocked opening the target app. Allow Miodo to open windows in the background, then try again."
