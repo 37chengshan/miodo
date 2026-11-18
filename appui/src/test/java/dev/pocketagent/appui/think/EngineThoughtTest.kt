@@ -108,6 +108,46 @@ class EngineThoughtTest {
     }
 
     @Test
+    fun openingHistoryNeverLeavesALiveThoughtRow() {
+        // Chats.startNew() keeps the still-live rows before reset(), and reopening that chat in the
+        // same process passes them straight to restore(): the codec never sees them, so restore must
+        // normalize or the reopened conversation shows "thinking" forever (THINK-FIX1 item 7).
+        val session = session(HoldingPlanner()).also { probe = it }
+        try {
+            assertTrue(
+                session.restore(
+                    listOf(
+                        Row.User(1, "x"),
+                        Row.Thought(2, "先想", startedAt = 700, endedAt = null),
+                    ),
+                ),
+            )
+            val thought = session.state.value.rows.filterIsInstance<Row.Thought>().single()
+            assertEquals("an unfinished thought is history, ended when it started", 700L, thought.endedAt)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun openingHistoryCapsAnOversizedThought() {
+        // Same door: a row from memory (or an older build) can be longer than the row may ever be.
+        val session = session(HoldingPlanner()).also { probe = it }
+        try {
+            val big = "中".repeat(6_000)
+            session.restore(listOf(Row.Thought(1, big, startedAt = 1, endedAt = 2)))
+            val thought = session.state.value.rows.single() as Row.Thought
+            assertTrue(
+                "bytes kept: ${thought.text.toByteArray(Charsets.UTF_8).size}",
+                thought.text.toByteArray(Charsets.UTF_8).size <= Row.Thought.MAX_THOUGHT,
+            )
+            assertTrue(thought.text.endsWith(Row.Thought.ELLIPSIS))
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun aFailedPlanStillEndsTheThought() {
         val planner = HoldingPlanner().apply { failWith = PlannerUnavailable("no model") }
         val session = session(planner).also { probe = it }
