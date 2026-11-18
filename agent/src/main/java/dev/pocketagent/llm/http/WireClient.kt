@@ -55,6 +55,13 @@ internal class WireClient(
 
     override fun start(request: ChatRequest): PendingTurn = PendingCall(request).start()
 
+    /**
+     * Non-streaming transport: the listener would never be called, and forwarding it silently would
+     * hide that. The request itself is still the only thing that decides (a stream request is
+     * rejected in [PendingCall.execute]); this overload only exists so the type is explicit.
+     */
+    override fun start(request: ChatRequest, listener: dev.pocketagent.llm.TurnListener): PendingTurn = start(request)
+
     private inner class PendingCall(private val request: ChatRequest) : PendingTurn {
 
         private val deadlineAt: Long = deadlineNanos(request.timeoutMs)

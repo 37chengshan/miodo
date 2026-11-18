@@ -4,6 +4,7 @@ import dev.pocketagent.agent.Row
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** THINK clause 6: a thought survives the history file, and a live one is history on the way back. */
@@ -18,6 +19,32 @@ class ThoughtHistoryTest {
         )
         val decoded = ChatCodec.decode(ChatCodec.encode(listOf(StoredChat(9, "t", 5, rows)))).single()
         assertEquals(rows, decoded.rows)
+    }
+
+    @Test
+    fun anOversizedRowIsCappedInTheFileAndOnTheWayBack() {
+        // An in-memory restore can carry a row no decoder ever capped; the file must still be 8 KB.
+        // Chinese: 3 bytes per character, so a UTF-16-based cap would write 24 KB.
+        val big = "中".repeat(6_000)
+        val text = ChatCodec.encode(listOf(StoredChat(9, "t", 5, listOf(Row.Thought(2, big, 1, endedAt = 2)))))
+        assertTrue("bytes in the file: ${text.length}", text.length < 12_000)
+        val thought = ChatCodec.decode(text).single().rows.single() as Row.Thought
+        assertTrue(ThoughtTextBytes(thought.text) <= Row.Thought.MAX_THOUGHT)
+        assertTrue(thought.text.endsWith(Row.Thought.ELLIPSIS))
+    }
+
+    /** Measured the same way the cap is: UTF-8 bytes. */
+    private fun ThoughtTextBytes(text: String): Int = text.toByteArray(Charsets.UTF_8).size
+
+    @Test
+    fun theWholeDocumentStaysWithinItsBudget() {
+        // 50 chats x 8 KB thoughts is 400 KB; the budget must also hold when every chat is maximal.
+        val big = "a".repeat(Row.Thought.MAX_THOUGHT)
+        val chats = (1..60).map { StoredChat(it.toLong(), "t$it", it.toLong(), listOf(Row.Thought(1, big, 1, endedAt = 2))) }
+        val text = ChatCodec.encode(chats)
+        assertTrue("document bytes: ${text.length}", text.length <= ChatCodec.MAX_BYTES)
+        val decoded = ChatCodec.decode(text)
+        assertTrue("the newest chats are kept", decoded.first().title == "t1")
     }
 
     @Test

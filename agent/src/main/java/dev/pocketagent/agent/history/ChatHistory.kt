@@ -32,6 +32,13 @@ object ChatCodec {
     const val MAX_CHATS = 50
     const val MAX_ROWS_PER_CHAT = 500
 
+    /**
+     * Whole-document budget. Per-thought the cap is 8 KB, but 50 chats x 500 rows would still be
+     * ~65 MiB of reasoning: the file is parsed at startup, so the oldest chats are dropped until the
+     * encoded text fits. Chat count/row count limits stay, they just cannot bound bytes.
+     */
+    const val MAX_BYTES = 4 * 1024 * 1024
+
     fun encode(chats: List<StoredChat>): String {
         val root = JSONObject().put("version", VERSION)
         val list = JSONArray()
@@ -44,7 +51,16 @@ object ChatCodec {
                     .put("rows", encodeRows(chat.rows.takeLast(MAX_ROWS_PER_CHAT))),
             )
         }
-        return root.put("chats", list).toString()
+        var text = root.put("chats", list).toString()
+        // Drop oldest chats (the list is newest first) until the document fits.
+        var kept = list.length()
+        while (text.length > MAX_BYTES && kept > 1) {
+            kept--
+            val trimmed = JSONArray()
+            for (i in 0 until kept) trimmed.put(list.get(i))
+            text = JSONObject().put("version", VERSION).put("chats", trimmed).toString()
+        }
+        return text
     }
 
     /** Empty when the text is not this format; a corrupt history must never stop the app opening. */
@@ -73,7 +89,9 @@ object ChatCodec {
                 is Row.Thought -> JSONObject()
                     .put("k", "thought")
                     .put("id", row.id)
-                    .put("text", row.text)
+                    // The cap is not a decode-only rule: an in-memory restore can carry an oversized
+                    // row, and the file must still honour 8 KB.
+                    .put("text", Row.Thought.capped(row.text))
                     .put("startedAt", row.startedAt)
                     .put("endedAt", row.endedAt ?: JSONObject.NULL)
                 is Row.Task -> JSONObject()

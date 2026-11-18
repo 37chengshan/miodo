@@ -86,6 +86,12 @@ class OkHttpChatClient(
      * read timeout, which restarts on every read — exactly "no byte for this long means dead".
      */
     private val idleTimeoutMs: Long = 0,
+    /**
+     * Absolute budget from start() to the first SSE body byte (THINK-FIX1 item 4). Separate from the
+     * idle timeout on purpose: a server can answer headers in time and then start the body late, and
+     * a per-read timeout measures the gap, not the elapsed time. Only used when [idleTimeoutMs] > 0.
+     */
+    private val firstByteTimeoutMs: Long = FIRST_BYTE_TIMEOUT_MS,
 ) : ChatClient {
 
     private val endpoint: HttpUrl = run {
@@ -107,6 +113,9 @@ class OkHttpChatClient(
 
         /** Whole-call deadline in [System.nanoTime] units, measured from start(). */
         private val deadlineAt: Long = deadlineNanos(request.timeoutMs)
+
+        /** Absolute deadline for the first SSE body byte, counted from start() (THINK-FIX1 item 4). */
+        private val firstByteDeadlineAt: Long = deadlineNanos(firstByteTimeoutMs)
 
         private val cancelled = AtomicBoolean(false)
         private val done = CountDownLatch(1)
@@ -304,6 +313,10 @@ class OkHttpChatClient(
             if (deadlineAt == NO_DEADLINE) NO_DEADLINE
             else (deadlineAt - System.nanoTime()) / 1_000_000L
 
+        /** InterruptedIOException covers SocketTimeoutException; both mean "no byte in time". */
+        private fun isTimeout(e: IOException): Boolean =
+            e is InterruptedIOException || (e.cause as? InterruptedIOException != null)
+
         private fun asLlmError(e: IOException, duringBody: Boolean): LlmError = when {
             cancelled.get() -> LlmError.Cancelled()
             e is InterruptedIOException -> LlmError.Timeout()
@@ -400,13 +413,25 @@ class OkHttpChatClient(
 
         private fun parseStream(response: Response, attempt: Int): Turn {
             val body = response.body ?: throw LlmError.Empty()
-            val reader = SseLineReader(body)
+            val reader = SseLineReader(
+                body,
+                // Headers alone do not start the stream: the first body byte has its own budget.
+                firstByteDeadlineAt = if (idleTimeoutMs > 0) firstByteDeadlineAt else NO_DEADLINE,
+            )
 
             val text = StringBuilder()
             var textSeen = false
             val reasoning = StringBuilder()
             var reasoningSeen = false
             var finishReason: String? = null
+            // A row is shown and then persisted in plaintext history: a provider (or proxy) echoing
+            // the bearer key inside reasoning must not get it there.
+            val reasoningPieces = ReasoningPieces(apiKey) { piece ->
+                reasoning.append(piece)
+                reasoningSeen = true
+                // Contract: the listener sees exactly what the Turn will hold.
+                if (!cancelled.get() && finishReason == null) runCatching { listener?.onReasoning(piece) }
+            }
             var choiceSeen = false
             var usage: Usage? = null
             val toolCalls = TreeMap<Int, ToolCallAccumulator>()
@@ -418,8 +443,10 @@ class OkHttpChatClient(
                 } catch (e: LlmError) {
                     throw e
                 } catch (e: IOException) {
-                    // Contract: a socket drop after finish_reason is a success.
-                    if (finishReason != null) break
+                    // A socket *drop* after finish_reason is a success. A read that timed out is not
+                    // a drop: the server still holds the connection and simply stopped talking,
+                    // which the idle budget exists to fail.
+                    if (finishReason != null && !isTimeout(e)) break
                     throw asLlmError(e, duringBody = true)
                 }
                 if (line == null) break
@@ -433,12 +460,13 @@ class OkHttpChatClient(
                     val chunk = try {
                         JSONObject(payload)
                     } catch (e: JSONException) {
-                        throw LlmError.Malformed("SSE data is not a JSON object: ${abbreviate(redactSecret(payload))}")
+                        // Structural only: the payload can quote reasoning, and this message becomes
+                        // an assistant row and a history line.
+                        throw LlmError.Malformed("SSE data is not a JSON object (${payload.length} bytes)")
                     }
                     if (chunk.has("error") && !chunk.isNull("error")) {
-                        throw LlmError.Malformed(
-                            "error object inside a 200 stream: ${abbreviate(redactSecret(chunk.opt("error")?.toString().orEmpty()))}",
-                        )
+                        // The provider's error text can echo reasoning (or a key): name it, not it.
+                        throw LlmError.Malformed("error object inside a 200 stream")
                     }
                     val choices = strictArrayOrNull(chunk, "choices", "chunk")
                     if (choices != null && choices.length() > 0) {
@@ -455,6 +483,9 @@ class OkHttpChatClient(
                                 required = false,
                             ) ?: 0
                             if (choiceIndex != 0) continue
+                            // A second index-0 choice in one event, after the first carried finish:
+                            // the Turn would hold reasoning the listener is forbidden to deliver.
+                            if (finishReason != null) throw LlmError.Malformed("choice delta after finish_reason")
                             val delta = strictObjectOrNull(choice, "delta", "chunk.choices[$position]")
                             if (delta != null) {
                                 val contentPiece = strictStringOrNull(delta, "content", "chunk.delta")
@@ -465,16 +496,9 @@ class OkHttpChatClient(
                                         runCatching { listener?.onText(contentPiece) }
                                     }
                                 }
-                                val reasoningPiece = strictStringOrNull(delta, "reasoning", "chunk.delta")
+                                val rawReasoning = strictStringOrNull(delta, "reasoning", "chunk.delta")
                                     ?: strictStringOrNull(delta, "reasoning_content", "chunk.delta")
-                                if (!reasoningPiece.isNullOrEmpty()) {
-                                    reasoning.append(reasoningPiece)
-                                    reasoningSeen = true
-                                    // Contract: the listener sees exactly what the Turn will hold.
-                                    if (!cancelled.get() && finishReason == null) {
-                                        runCatching { listener?.onReasoning(reasoningPiece) }
-                                    }
-                                }
+                                if (!rawReasoning.isNullOrEmpty()) reasoningPieces.onRaw(rawReasoning)
                                 strictArrayOrNull(delta, "tool_calls", "chunk.delta")?.let { fragments ->
                                     for (fragmentIndex in 0 until fragments.length()) {
                                         val fragment = fragments.opt(fragmentIndex) as? JSONObject
@@ -486,6 +510,9 @@ class OkHttpChatClient(
                                 }
                             }
                             strictStringOrNull(choice, "finish_reason", "chunk.choices[$position]")?.let {
+                                // Anything held back for redaction is published before the listener
+                                // closes: the finish chunk's own piece belongs to the Turn.
+                                reasoningPieces.finish()
                                 finishReason = it
                             }
                         }
@@ -501,6 +528,8 @@ class OkHttpChatClient(
                 // event:/id:/retry: fields carry nothing we need and are ignored.
             }
 
+            // A cancel or a cut-short reply still returns what it had already shown.
+            reasoningPieces.finish()
             val finalFinish = finishReason
             if (finalFinish != null) {
                 val calls = finalizeToolCalls(toolCalls)
@@ -691,6 +720,71 @@ private val RETRY_AFTER_SHIELD = Interceptor { chain ->
 /** Sentinel for "no whole-call deadline" (`ChatRequest.timeoutMs <= 0`). */
 private const val NO_DEADLINE = Long.MAX_VALUE
 
+/**
+ * Absolute budget for the first SSE body byte, counted from start(): headers arriving at 14 s do not
+ * buy the body another window (THINK-FIX1 item 4).
+ */
+private const val FIRST_BYTE_TIMEOUT_MS = 15_000L
+
+/**
+ * Reasoning text, redacted before it leaves the client: the row is shown, then persisted in plaintext
+ * history.
+ *
+ * Redacting each delta on its own misses a key the provider split across two deltas: the first piece
+ * ends in a key prefix short of the threshold, the second starts inside the key. So a delta is
+ * delivered as it came, unless its end looks like the start of the key — just that suffix then waits
+ * for the next delta and the two are redacted together. Piece boundaries stay exactly as the provider
+ * sent them, so `Turn.reasoning` is still the concatenation of what the listener saw.
+ */
+internal class ReasoningPieces(private val apiKey: String, private val emit: (String) -> Unit) {
+
+    private val pending = StringBuilder()
+
+    fun onRaw(piece: String) {
+        pending.append(piece)
+        if (apiKey.isEmpty()) {
+            flush(pending.length)
+            return
+        }
+        flush(pending.length - keyPrefixSuffixLength())
+    }
+
+    /** Publishes whatever is still held; called when the reply ends or is cut short. */
+    fun finish() {
+        flush(pending.length)
+    }
+
+    private fun flush(upTo: Int) {
+        if (upTo <= 0) return
+        val text = pending.substring(0, upTo)
+        pending.delete(0, upTo)
+        safe(text).takeIf { it.isNotEmpty() }?.let(emit)
+    }
+
+    /** Length of the longest suffix of [pending] that is a proper prefix of the key (0 = none). */
+    private fun keyPrefixSuffixLength(): Int {
+        val max = minOf(apiKey.length - 1, pending.length)
+        for (length in max downTo MIN_HOLD) {
+            if (pending.regionMatches(pending.length - length, apiKey, 0, length)) return length
+        }
+        return 0
+    }
+
+    private fun safe(text: String): String {
+        if (apiKey.isEmpty()) return text
+        // "The whole body may hold the key" is a diagnostic marker; dropping real reasoning would
+        // also break the Turn == listener-pieces rule, and this text is ours to keep.
+        val redacted = redactSecretValue(text, apiKey)
+        return if (redacted == OMITTED_BODY) text else redacted
+    }
+
+    /**
+     * One character is enough: per-piece redaction only notices a tail of six or more, so a key split
+     * below that would still be whole in the concatenation the row and the history keep.
+     */
+    private val MIN_HOLD = 1
+}
+
 /** Protocol limits (bytes); exceeded values are [LlmError.Malformed]. */
 private const val MAX_BODY_BYTES = 8L * 1024 * 1024
 private const val MAX_SSE_LINE_BYTES = 1024 * 1024
@@ -739,7 +833,11 @@ private class DelegatingProxySelector(private val delegate: ProxySelector) : Pro
  * total-body cap. Lines are decoded only once complete, so multi-byte characters split across
  * network flushes decode correctly.
  */
-private class SseLineReader(private val body: ResponseBody) {
+private class SseLineReader(
+    private val body: ResponseBody,
+    /** [System.nanoTime] budget for the first body byte; [NO_DEADLINE] disables it. */
+    private val firstByteDeadlineAt: Long = NO_DEADLINE,
+) {
 
     private val input: InputStream = body.byteStream()
     private val buffer = ByteArray(8 * 1024)
@@ -785,6 +883,10 @@ private class SseLineReader(private val body: ResponseBody) {
         if (position == limit) {
             val read = input.read(buffer)
             if (read == -1) return EOF
+            if (totalBytes == 0L && firstByteDeadlineAt != NO_DEADLINE && System.nanoTime() > firstByteDeadlineAt) {
+                // The provider sent headers long ago and is only now starting the body.
+                throw LlmError.Timeout()
+            }
             position = 0
             limit = read
         }

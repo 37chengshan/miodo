@@ -26,6 +26,16 @@ class ThoughtTest {
     }
 
     @Test
+    fun anEndedRowIsNeverRewritten() {
+        // The callback already in flight when Stop runs still reaches the session; the row it would
+        // grow is closed, so the update is dropped (the token check is the other half).
+        val ended = ThoughtRows.end(listOf(Row.Thought(1, "done", 0, endedAt = 5)), 1, 5).single() as Row.Thought
+        val after = ThoughtRows.withText(listOf(ended), 1, "late text").single() as Row.Thought
+        assertEquals("done", after.text)
+        assertEquals(5L, after.endedAt)
+    }
+
+    @Test
     fun stopEndsEveryLiveThought() {
         val rows = listOf(
             Row.Thought(1, "a", 0, endedAt = 5),
@@ -43,9 +53,36 @@ class ThoughtTest {
         val buffer = ThoughtBuffer(clock = { 0L })
         repeat(300) { buffer.append("0123456789".repeat(10)) } // 300 KB of pieces
         val text = buffer.text()
-        assertTrue("kept to the cap: ${text.length}", text.length <= Row.Thought.MAX_THOUGHT)
+        // The budget is UTF-8 bytes (THINK-FIX1 item 7): the kept part plus the ellipsis fits in 8 KB.
+        assertTrue("kept to the cap: ${ThoughtText.utf8Length(text)}", ThoughtText.utf8Length(text) <= Row.Thought.MAX_THOUGHT)
         assertTrue("ends with the ellipsis", text.endsWith(Row.Thought.ELLIPSIS))
-        assertEquals(Row.Thought.MAX_THOUGHT, text.length)
+    }
+
+    @Test
+    fun chineseAndEmojiCountAsTheirUtf8Bytes() {
+        // 3 bytes per Chinese character; a naive 8192-character cap would allow 24 KB of history.
+        val buffer = ThoughtBuffer(clock = { 0L })
+        repeat(4_000) { buffer.append("中") }
+        val text = buffer.text()
+        assertTrue("bytes: ${ThoughtText.utf8Length(text)}", ThoughtText.utf8Length(text) <= Row.Thought.MAX_THOUGHT)
+        assertTrue("kept a lot less than 4000 characters", text.length < 3_000)
+        assertTrue("no half character at the end", text.removeSuffix(Row.Thought.ELLIPSIS).all { it == '中' })
+
+        // An emoji is a surrogate pair in Kotlin: the cut must not split it.
+        val emoji = ThoughtBuffer(clock = { 0L })
+        repeat(4_000) { emoji.append("😀") }
+        val cut = emoji.text().removeSuffix(Row.Thought.ELLIPSIS)
+        assertTrue("no lone surrogate: ${cut.takeLast(2)}", Character.isLowSurrogate(cut.last()))
+    }
+
+    @Test
+    fun anExactFitIsNotCut() {
+        // 8192 bytes exactly: no ellipsis, nothing dropped.
+        val piece = "a".repeat(Row.Thought.MAX_THOUGHT)
+        val buffer = ThoughtBuffer(clock = { 0L })
+        buffer.append(piece)
+        assertEquals(piece, buffer.text())
+        assertFalse(buffer.text().endsWith(Row.Thought.ELLIPSIS))
     }
 
     @Test
@@ -54,21 +91,48 @@ class ThoughtTest {
         val capped = Row.Thought.capped(long)
         assertTrue(capped.startsWith("AAAA"))
         assertFalse(capped.contains("TAIL"))
-        assertEquals(Row.Thought.MAX_THOUGHT, capped.length)
+        // Measured in UTF-8 bytes (the ellipsis itself is three), not UTF-16 units.
+        assertEquals(Row.Thought.MAX_THOUGHT, ThoughtText.utf8Length(capped))
         assertTrue(capped.endsWith(Row.Thought.ELLIPSIS))
         assertTrue("under the cap is untouched", Row.Thought.capped("short") == "short")
     }
 
     @Test
+    fun aBackwardWallClockJumpDoesNotStallTheThrottle() {
+        var monotonic = 0L
+        var wall = 10_000L
+        val buffer = ThoughtBuffer(clock = { wall }, everyMs = 250, nanoTime = { monotonic })
+        assertEquals("a", buffer.append("a"))
+        // The wall clock goes back ten minutes; the throttle must not notice.
+        wall = -600_000L
+        monotonic = 300_000_000L
+        assertEquals("ab", buffer.append("b"))
+    }
+
+    @Test
+    fun aThrottledPieceGetsItsOwnFlushDeadline() {
+        var monotonic = 0L
+        val buffer = ThoughtBuffer(clock = { 0L }, everyMs = 250, nanoTime = { monotonic })
+        assertEquals("a", buffer.append("a"))
+        assertNull("nothing pending right after a publish", buffer.millisUntilNextFlush())
+        monotonic = 100_000_000L
+        assertNull("b is kept back", buffer.append("b"))
+        assertEquals("150 ms to the next boundary", 150L, buffer.millisUntilNextFlush())
+        assertEquals("ab", buffer.flush())
+        assertNull("the flush cleared it", buffer.millisUntilNextFlush())
+    }
+
+    @Test
     fun updatesAreThrottledToFourPerSecond() {
+        // The throttle runs on the monotonic clock (THINK-FIX1: a wall-clock jump must not stall it).
         var now = 0L
-        val buffer = ThoughtBuffer(clock = { now }, everyMs = 250)
+        val buffer = ThoughtBuffer(clock = { 0L }, everyMs = 250, nanoTime = { now })
         assertTrue("the first piece publishes at once", buffer.append("a") != null)
-        now = 100
+        now = 100_000_000L
         assertNull("100 ms later is too soon", buffer.append("b"))
-        now = 249
+        now = 249_000_000L
         assertNull(buffer.append("c"))
-        now = 250
+        now = 250_000_000L
         assertEquals("every piece so far publishes together", "abcd", buffer.append("d"))
         // Nothing was lost while throttled: the text always holds every piece received.
         assertEquals("abcd", buffer.text())

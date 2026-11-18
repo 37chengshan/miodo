@@ -25,6 +25,13 @@ object ProviderClients {
     /** A connectivity check asks for a few tokens, never a real answer. */
     const val PROBE_MAX_TOKENS = 16
 
+    /**
+     * Whether this provider's adapter can stream. Only the OpenAI-compatible client does; Anthropic
+     * and Gemini have no SSE path yet, so the planner must ask them for a non-stream request (their
+     * shared transport rejects `stream = true` before any HTTP).
+     */
+    fun supportsStreaming(settings: ModelSettings): Boolean = settings.spec.flavor == ApiFlavor.OpenAi
+
     /** The client the planner uses; [settings] has already been normalized or is normalized here. */
     fun create(settings: ModelSettings, apiKey: String, maxTokens: Int = PLANNER_MAX_TOKENS): ChatClient {
         val spec = settings.spec
@@ -55,8 +62,10 @@ object ProviderClients {
         apiKey: String,
         maxTokens: Int = PROBE_MAX_TOKENS,
         tokenLimitParam: String = MAX_TOKENS,
+        /** Same shape as planning: the probe must not pass where the first plan fails. */
+        stream: Boolean = false,
     ): WireRequestSpec = when (spec.flavor) {
-        ApiFlavor.OpenAi -> OpenAiRequest(apiKey, maxTokens, tokenLimitParam)
+        ApiFlavor.OpenAi -> OpenAiRequest(apiKey, maxTokens, tokenLimitParam, stream && spec.id == Providers.DEEPSEEK)
         ApiFlavor.Anthropic -> AnthropicProtocol(apiKey, maxTokens)
         ApiFlavor.Gemini -> GeminiProtocol(apiKey, maxTokens)
     }
@@ -78,6 +87,7 @@ object ProviderClients {
         private val apiKey: String,
         private val maxTokens: Int,
         private val tokenLimitParam: String,
+        private val reasoningEffort: Boolean,
     ) : WireRequestSpec {
         override fun redact(text: String): String = dev.pocketagent.llm.http.redactSecret(text, apiKey)
 
@@ -89,7 +99,9 @@ object ProviderClients {
         }
 
         override fun encode(request: ChatRequest): String {
-            val json = org.json.JSONObject(RequestJson.encode(request))
+            val json = org.json.JSONObject(
+                RequestJson.encode(request, if (reasoningEffort) REASONING_EFFORT_HIGH else null),
+            )
             if (maxTokens > 0) json.put(tokenLimitParam, maxTokens)
             return json.toString()
         }

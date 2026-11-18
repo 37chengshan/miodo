@@ -152,7 +152,14 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
         val spec = Providers.spec(provider)
         val normalizedBase = Providers.normalize(spec, baseUrl)
         val normalizedModel = Providers.normalizeModel(spec, model)
-        val protocol = ProviderClients.requestSpec(spec, key)
+        // The probe sends the production shape (streaming for the providers that stream, so a server
+        // that rejects `stream_options` fails here rather than on the first plan). The reply is read
+        // as one document either way: a 2xx SSE body still starts with "data:", which never parses
+        // as the JSON envelope the settings page requires.
+        val streaming = ProviderClients.supportsStreaming(
+            dev.pocketagent.model.ModelSettings(spec.id, normalizedBase, normalizedModel),
+        )
+        val protocol = ProviderClients.requestSpec(spec, key, stream = streaming)
         val probe = ChatRequest(
             model = normalizedModel,
             messages = listOf(
@@ -160,7 +167,7 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
                 Message.User(listOf(Part.Text("ping"))),
             ),
             tools = emptyList(),
-            stream = false,
+            stream = streaming,
             timeoutMs = PROBE_TIMEOUT_MS,
         )
         val url = runCatching {
@@ -183,6 +190,7 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
                     spec,
                     key,
                     tokenLimitParam = ProviderClients.MAX_COMPLETION_TOKENS,
+                    stream = streaming,
                 )
                 reply = roundTrip(request(url, retry, probe))
             }

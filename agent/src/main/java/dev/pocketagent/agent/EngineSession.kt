@@ -32,6 +32,17 @@ class EngineSession(
     override val state: StateFlow<AgentUiState> = mutable.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var plannerJob: Job? = null
+
+    /**
+     * Identifies the current send. Stop, reset and restore move it on, so a callback or a result
+     * belonging to an older send is dropped instead of touching the new conversation (THINK-FIX1 item 2).
+     */
+    private var sendToken = 0L
+
+    /** The buffer and row of the send in flight; stop() closes them with their real text. */
+    private var liveThought: LiveThought? = null
+
+    private class LiveThought(val token: Long, val id: Long, val buffer: ThoughtBuffer)
     private var seq = 0L
     private var plan: AgentPlan? = null
     private var activeRunId: String? = null
@@ -92,20 +103,50 @@ class EngineSession(
         val thoughtId = ++seq
         mutable.update { it.copy(rows = ThoughtRows.start(it.rows, thoughtId, clock())) }
         plannerJob?.cancel()
+        val token = ++sendToken
         plannerJob = scope.launch {
             val buffer = ThoughtBuffer()
+            val thought = LiveThought(token, thoughtId, buffer)
+            liveThought = thought
+            var flushJob: Job? = null
             val planContext = PlanContext(
-                language = context.resources.configuration.locales[0].language,
+                // The language the UI actually renders with: the first locale, mapped onto the two
+                // resource sets the app ships (a French phone shows Chinese, so it reasons in Chinese).
+                language = LlmPlanner.reasoningLanguage(context.resources.configuration.locales[0].language),
             ) { piece ->
-                // Called on the client's worker thread; state updates are thread-safe and throttled.
+                // Called on the client's worker thread. The callback may arrive after Stop (it was
+                // already in flight); the token check drops it, and nothing is ever published for an
+                // ended row (ThoughtRows.withText refuses one anyway).
+                if (token != sendToken) return@PlanContext
                 buffer.append(piece)?.let { live -> updateThought(thoughtId, live) }
+                // A piece kept back by the throttle must appear even if no more reasoning arrives.
+                if (flushJob?.isActive != true) {
+                    buffer.millisUntilNextFlush()?.let { wait ->
+                        flushJob = scope.launch {
+                            kotlinx.coroutines.delay(wait)
+                            if (token == sendToken) updateThought(thoughtId, buffer.flush())
+                        }
+                    }
+                }
             }
             val result = runCatching {
                 // runInterruptible: cancelling this job interrupts the blocking await(), which the
                 // client contract treats as cancel() — the HTTP stream really stops.
                 kotlinx.coroutines.runInterruptible(Dispatchers.IO) { planner.plan(text, planContext) }
             }
+            flushJob?.cancel()
+            // An older send (stopped, reset, replaced) must not finish, report, or start anything.
+            if (token != sendToken) return@launch
             finishThought(thoughtId, buffer)
+            if (result.isFailure) {
+                val failure = result.exceptionOrNull()
+                // Cancellation is not a failure: stop() already ended the row and the mood.
+                if (failure is kotlinx.coroutines.CancellationException || failure is dev.pocketagent.llm.LlmError.Cancelled) {
+                    liveThought = null
+                    return@launch
+                }
+            }
+            if (token != sendToken) return@launch
             result.onSuccess { p ->
                 if (p.pkg != "dev.pocketagent.m0target") {
                     mutable.update {
@@ -127,10 +168,16 @@ class EngineSession(
                 startEngine(text, p)
             }.onFailure { t ->
                 if (t is kotlinx.coroutines.CancellationException) throw t
+                // This row is saved to history, so it carries a classification, never a provider
+                // body (which can quote reasoning or an echoed key).
+                val why = when (t) {
+                    is dev.pocketagent.llm.LlmError.Http -> "服务端返回 HTTP ${t.code}"
+                    else -> t.message ?: "未知错误"
+                }
                 mutable.update {
                     it.copy(
                         thinking = false, mood = Mood.Tripped,
-                        rows = it.rows + Row.Assistant(++seq, "我现在没法规划这个任务：${t.message ?: "未知错误"}"),
+                        rows = it.rows + Row.Assistant(++seq, "我现在没法规划这个任务：$why"),
                     )
                 }
             }
@@ -142,8 +189,21 @@ class EngineSession(
         mutable.update { ui -> ui.copy(rows = ThoughtRows.withText(ui.rows, id, text)) }
     }
 
+    /**
+     * Ends the send in flight: the row closes with the buffer's full text, not the last published
+     * slice (a piece inside the 250 ms window would otherwise be lost for good), and the handle is
+     * released so a later stop cannot touch it again.
+     */
+    private fun endLiveThought() {
+        val thought = liveThought ?: return
+        liveThought = null
+        thought.buffer.close()
+        finishThought(thought.id, thought.buffer)
+    }
+
     /** Ends the thought row: every path out of planning (success, failure, stop) calls this once. */
     private fun finishThought(id: Long, buffer: ThoughtBuffer) {
+        if (liveThought?.id == id) liveThought = null
         val finalText = buffer.text().ifEmpty { null }
         val endedAt = clock()
         mutable.update { ui -> ui.copy(rows = ThoughtRows.end(ui.rows, id, endedAt, finalText)) }
@@ -278,6 +338,11 @@ class EngineSession(
     }
 
     override fun stop() {
+        // Invalidating the token first means anything already in flight (a callback parsed before
+        // cancel(), a result that wins the dispatch race) is dropped instead of reporting an error
+        // or touching the next conversation.
+        sendToken++
+        endLiveThought()
         plannerJob?.cancel()
         receiptJob?.cancel()
         // Keep activeRunId: the engine's terminal agent-flow for this run must
@@ -309,11 +374,15 @@ class EngineSession(
         // Opening history must never cancel a live task: the engine keeps running and the caller is
         // told to wait (or stop it first).
         if (!AgentLogic.mayRestoreHistory(state.value, activeRunId)) return false
+        // History replaces the conversation: the send in flight (if any) is superseded, so a late
+        // callback or result must not append to rows that no longer belong to it.
+        sendToken++
+        endLiveThought()
         plannerJob?.cancel()
         receiptJob?.cancel()
         plan = null
         // A restored conversation is history: no task in it is running, nothing is waiting.
-        val restored = rows.map { row ->
+        val restored = ThoughtRows.normalizedForRestore(rows).map { row ->
             if (row is Row.Task) row.copy(state = AgentLogic.historyTaskState(row.state), upcoming = emptyList(), endedAt = row.endedAt ?: clock())
             else row
         }
@@ -323,6 +392,8 @@ class EngineSession(
     }
 
     override fun reset() {
+        sendToken++
+        liveThought = null
         plannerJob?.cancel()
         receiptJob?.cancel()
         activeRunId = null

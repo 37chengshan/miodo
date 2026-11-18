@@ -57,7 +57,11 @@ class ModelProbeTest {
         val body = JSONObject(recorded.body.readUtf8())
         assertEquals(16, body.getInt("max_tokens"))
         assertEquals("llama3", body.getString("model"))
-        assertEquals(false, body.getBoolean("stream"))
+        // The probe mirrors planning: the OpenAI-compatible flavor streams, so a server that rejects
+        // `stream_options` fails here rather than on the first plan (THINK-FIX1 item 6). The custom
+        // flavor is OpenAI-compatible, so it shares that shape; only Anthropic/Gemini do not stream.
+        assertEquals(true, body.getBoolean("stream"))
+        assertTrue(body.has("stream_options"))
         assertTrue(body.getJSONArray("messages").length() >= 2)
     }
 

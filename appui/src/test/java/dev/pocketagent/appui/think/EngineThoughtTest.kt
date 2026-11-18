@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -115,6 +116,81 @@ class EngineThoughtTest {
             assertEquals(1_000L, ended.endedAt)
         } finally {
             planner.release()
+            session.close()
+        }
+    }
+
+    /**
+     * A planner that ignores interruption, so its reasoning callback really does arrive after Stop
+     * (that is the race the contract allows: an in-flight callback may still reach the session).
+     */
+    private class RacingPlanner : Planner {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        @Volatile var go = false
+        @Volatile var lateCallbackDelivered = false
+        val plan = AgentPlan("t", "M0 Inbox", "dev.pocketagent.m0target", "测试收件人", "b", listOf("s"))
+
+        override fun plan(userText: String, context: PlanContext): AgentPlan {
+            context.reasoning("before")
+            entered.countDown()
+            // Spin, not await(): an interrupt (the cancel) must not shorten the race window.
+            while (!go) Thread.onSpinWait()
+            context.reasoning(" after stop")
+            lateCallbackDelivered = true
+            return plan
+        }
+    }
+
+    @Test
+    fun aCallbackAlreadyInFlightWhenStopRunsNeverReachesTheRow() {
+        val planner = RacingPlanner()
+        val session = session(planner).also { probe = it }
+        try {
+            session.send("x")
+            assertTrue("the planner started", planner.entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            awaitRows { session.state.value.rows.filterIsInstance<Row.Thought>().any { it.text.isNotEmpty() } }
+            session.stop()
+            val atStop = session.state.value.rows.filterIsInstance<Row.Thought>().single()
+            assertNotNull("stop ends the row", atStop.endedAt)
+
+            planner.go = true
+            awaitRows { planner.lateCallbackDelivered }
+            // Let the (dropped) publication run, then assert nothing changed.
+            Thread.sleep(150)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val after = session.state.value.rows.filterIsInstance<Row.Thought>().single()
+            assertEquals("an ended row is never rewritten", atStop.text, after.text)
+            assertEquals(1_000L, after.endedAt)
+            assertTrue(
+                "a stopped send must not trip the mood",
+                session.state.value.mood != dev.pocketagent.agent.Mood.Tripped,
+            )
+            assertFalse(
+                "and it must not append an error row",
+                session.state.value.rows.any { it is Row.Assistant },
+            )
+        } finally {
+            planner.go = true
+            session.close()
+        }
+    }
+
+    @Test
+    fun aCancelledPlannerIsNotAFailure() {
+        // LlmError.Cancelled is what OkHttp's await() reports for a cancelled call (not a coroutine
+        // CancellationException): Stop must not turn it into "cannot plan" + Tripped.
+        val planner = object : Planner {
+            override fun plan(userText: String, context: PlanContext): AgentPlan {
+                throw dev.pocketagent.llm.LlmError.Cancelled()
+            }
+        }
+        val session = session(planner).also { probe = it }
+        try {
+            session.send("x")
+            awaitRows { session.state.value.rows.any { it is Row.Thought && it.endedAt != null } }
+            assertTrue(session.state.value.mood != dev.pocketagent.agent.Mood.Tripped)
+            assertFalse(session.state.value.rows.any { it is Row.Assistant })
+        } finally {
             session.close()
         }
     }

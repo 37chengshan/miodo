@@ -41,6 +41,13 @@ class LlmPlanner(
          * The planner's instructions. The language sentence is explicit because "think in the same
          * language as the user" alone did not work (measured 2026-11-18: reasoning stayed English).
          */
+        /**
+         * The language the reasoning is written in, from the device's first locale. The app ships two
+         * resource sets (`values` = Chinese, `values-en` = English), so every other locale renders the
+         * Chinese default: asking for English reasoning there would contradict what the user reads.
+         */
+        fun reasoningLanguage(locale: String): String = if (locale.startsWith("en")) "en" else "zh"
+
         fun plannerSystemPrompt(language: String): String {
             val chinese = language.startsWith("zh")
             val reasoningLanguage = if (chinese) {
@@ -71,6 +78,9 @@ class LlmPlanner(
         }
         val settings = pair.settings
         val client = createClient(settings, pair.key)
+        // Only the OpenAI-compatible adapter streams. Anthropic and Gemini reject stream=true before
+        // sending anything, so they plan without live reasoning; the Turn still fills the row at the end.
+        val streaming = ProviderClients.supportsStreaming(settings)
         val request = ChatRequest(
             model = settings.model,
             messages = listOf(
@@ -80,15 +90,22 @@ class LlmPlanner(
             tools = emptyList(),
             // Streaming: the reasoning arrives while the answer is being written, so the thought row
             // can show it live. A provider that sends no reasoning simply never calls the listener.
-            stream = true,
+            stream = streaming,
             timeoutMs = STREAM_TIMEOUT_MS,
         )
+        var deliveredLive = false
         val listener = object : TurnListener {
             override fun onReasoning(piece: String) {
+                deliveredLive = true
                 context.reasoning(piece)
             }
         }
-        val turn = client.start(request, listener).await()
+        val turn = if (streaming) client.start(request, listener).await() else client.start(request).await()
+        // A provider with no live pieces gets its row filled from the finished Turn, so an Anthropic
+        // or Gemini plan still shows what the model thought. A streaming provider that delivered
+        // nothing (a proxy that dropped them) is filled the same way; a streaming one that did
+        // deliver must not repeat the whole text as a second piece.
+        if (!deliveredLive) turn.reasoning?.takeIf { it.isNotEmpty() }?.let(context.reasoning)
         return PlannerJson.parse(turn.text, turn.stop, context)
     }
 }

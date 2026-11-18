@@ -22,11 +22,8 @@ sealed interface Row {
             const val MAX_THOUGHT = 8 * 1024
             const val ELLIPSIS = "…"
 
-            /** Trims [text] to the cap, keeping the first characters and marking the cut. */
-            fun capped(text: String): String {
-                if (text.length <= MAX_THOUGHT) return text
-                return text.take(MAX_THOUGHT - ELLIPSIS.length) + ELLIPSIS
-            }
+            /** Trims [text] to the cap: the one UTF-8-aware implementation, shared with the buffer. */
+            fun capped(text: String): String = ThoughtText.cap(text)
         }
     }
 
