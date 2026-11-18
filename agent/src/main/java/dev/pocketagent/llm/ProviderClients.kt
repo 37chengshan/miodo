@@ -31,7 +31,14 @@ object ProviderClients {
         val base = Providers.normalize(spec, settings.baseUrl)
         val model = Providers.normalizeModel(spec, settings.model)
         return when (spec.flavor) {
-            ApiFlavor.OpenAi -> OkHttpChatClient(base, apiKey)
+            // DeepSeek takes reasoning_effort; the other OpenAI-compatible providers must not receive
+            // an unknown field, so it is set from the provider id, not from the flavor alone.
+            ApiFlavor.OpenAi -> OkHttpChatClient(
+                base,
+                apiKey,
+                reasoningEffort = if (spec.id == Providers.DEEPSEEK) REASONING_EFFORT_HIGH else null,
+                idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS,
+            )
             ApiFlavor.Anthropic -> AnthropicChatClient(base, apiKey, maxTokens)
             ApiFlavor.Gemini -> GeminiChatClient(base, apiKey, maxTokens)
         }
@@ -56,6 +63,12 @@ object ProviderClients {
 
     const val MAX_TOKENS = "max_tokens"
     const val MAX_COMPLETION_TOKENS = "max_completion_tokens"
+
+    /** Spec clause 4: 15 s to the first byte, 15 s of silence after it (the overall cap is 60 s). */
+    const val STREAM_IDLE_TIMEOUT_MS = 15_000L
+
+    /** tt's choice for DeepSeek (measured 2026-11-18: accepted, ~1.85 s, ~730 characters of reasoning). */
+    const val REASONING_EFFORT_HIGH = "high"
 
     /**
      * The OpenAI shape, reusing the OpenAI adapter's encoder so a probe sends what a plan sends,

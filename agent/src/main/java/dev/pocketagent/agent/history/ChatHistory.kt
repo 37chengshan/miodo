@@ -70,6 +70,12 @@ object ChatCodec {
             put(when (row) {
                 is Row.User -> JSONObject().put("k", "user").put("id", row.id).put("text", row.text).put("at", row.at)
                 is Row.Assistant -> JSONObject().put("k", "assistant").put("id", row.id).put("text", row.text)
+                is Row.Thought -> JSONObject()
+                    .put("k", "thought")
+                    .put("id", row.id)
+                    .put("text", row.text)
+                    .put("startedAt", row.startedAt)
+                    .put("endedAt", row.endedAt ?: JSONObject.NULL)
                 is Row.Task -> JSONObject()
                     .put("k", "task")
                     .put("id", row.id)
@@ -104,6 +110,14 @@ object ChatCodec {
                 "assistant" -> {
                     val text = o.optString("text")
                     if (id != 0L && text.isNotEmpty()) rows.add(Row.Assistant(id, text))
+                }
+
+                "thought" -> {
+                    if (id == 0L) continue
+                    // A thought saved while the app died is history now: it ends when it started.
+                    val startedAt = o.optLong("startedAt", 0L)
+                    val endedAt = if (o.isNull("endedAt")) startedAt else o.optLong("endedAt", startedAt)
+                    rows.add(Row.Thought(id, o.optString("text"), startedAt, endedAt))
                 }
 
                 "task" -> {

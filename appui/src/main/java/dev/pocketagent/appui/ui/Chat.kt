@@ -342,6 +342,9 @@ private fun Conversation(ui: AgentUiState, pics: Map<Long, List<androidx.compose
                 is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) { Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) { pics[row.id]?.let { Pictures(it) }; if (row.text.isNotBlank()) Bubble(row.text, outgoing = true) } }
                 is Row.Assistant -> Dropping(row.id, fresh = row.id !in played) { Bubble(row.text, outgoing = false) }
                 is Row.Task -> Dropping(row.id, fresh = row.id !in played) { TaskCard(row) }
+                // The thought row's design comes from audit/think-ui (Thinking.kt); until it merges,
+                // show the engine's text so the data path is visible instead of a blank line.
+                is Row.Thought -> if (row.text.isNotEmpty()) Dropping(row.id, fresh = row.id !in played) { Bubble(row.text, outgoing = false) }
             }
         }
         item(key = "thinking") { AnimatedVisibility(ui.thinking, enter = fadeIn(tween(200, 150)), exit = fadeOut(tween(120))) { TypingDots() } }

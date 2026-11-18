@@ -11,6 +11,7 @@ import dev.pocketagent.llm.StopReason
 import dev.pocketagent.llm.ToolCall
 import dev.pocketagent.llm.ToolSpec
 import dev.pocketagent.llm.Turn
+import dev.pocketagent.llm.TurnListener
 import dev.pocketagent.llm.Usage
 import okhttp3.Call
 import okhttp3.HttpUrl
@@ -74,6 +75,17 @@ class OkHttpChatClient(
     baseUrl: String,
     private val apiKey: String,
     private val http: OkHttpClient = DEFAULT_HTTP_CLIENT,
+    /**
+     * Sent as `reasoning_effort` in the request body when set (THINK: DeepSeek takes "high"). Only
+     * the caller that knows the provider sets it: an unknown field would be rejected elsewhere.
+     */
+    private val reasoningEffort: String? = null,
+    /**
+     * Idle budget of a streaming body (THINK): 15 s to the first byte and 15 s of silence after it.
+     * 0 keeps the client's behaviour of "the whole-call deadline governs". Implemented as OkHttp's
+     * read timeout, which restarts on every read — exactly "no byte for this long means dead".
+     */
+    private val idleTimeoutMs: Long = 0,
 ) : ChatClient {
 
     private val endpoint: HttpUrl = run {
@@ -82,9 +94,16 @@ class OkHttpChatClient(
             ?: throw IllegalArgumentException("cannot resolve chat/completions against '$baseUrl'")
     }
 
-    override fun start(request: ChatRequest): PendingTurn = PendingCall(request).start()
+    override fun start(request: ChatRequest): PendingTurn = PendingCall(request, null).start()
 
-    private inner class PendingCall(private val request: ChatRequest) : PendingTurn {
+    /** A listener makes the reasoning pieces visible while the answer arrives (THINK). */
+    override fun start(request: ChatRequest, listener: TurnListener): PendingTurn =
+        PendingCall(request, listener).start()
+
+    private inner class PendingCall(
+        private val request: ChatRequest,
+        private val listener: TurnListener?,
+    ) : PendingTurn {
 
         /** Whole-call deadline in [System.nanoTime] units, measured from start(). */
         private val deadlineAt: Long = deadlineNanos(request.timeoutMs)
@@ -194,8 +213,10 @@ class OkHttpChatClient(
             if (apiKey.isEmpty()) text else redactSecretValue(text, apiKey)
 
         private fun execute(): Turn {
-            val payload = RequestJson.encode(request)
+            val payload = RequestJson.encode(request, reasoningEffort)
             val client = http.newBuilder()
+                // A streaming call fails when the provider goes silent, not only at the overall deadline.
+                .apply { if (request.stream && idleTimeoutMs > 0) readTimeout(idleTimeoutMs, TimeUnit.MILLISECONDS) }
                 // A delegating wrapper changes the selector identity, which makes OkHttp create a
                 // fresh RouteDatabase for this client. Otherwise a route marked failed by a
                 // cancelled connect is postponed for every later call sharing the caller's client
@@ -440,12 +461,19 @@ class OkHttpChatClient(
                                 if (contentPiece != null && contentPiece.isNotEmpty()) {
                                     text.append(contentPiece)
                                     textSeen = true
+                                    if (!cancelled.get() && finishReason == null) {
+                                        runCatching { listener?.onText(contentPiece) }
+                                    }
                                 }
                                 val reasoningPiece = strictStringOrNull(delta, "reasoning", "chunk.delta")
                                     ?: strictStringOrNull(delta, "reasoning_content", "chunk.delta")
                                 if (!reasoningPiece.isNullOrEmpty()) {
                                     reasoning.append(reasoningPiece)
                                     reasoningSeen = true
+                                    // Contract: the listener sees exactly what the Turn will hold.
+                                    if (!cancelled.get() && finishReason == null) {
+                                        runCatching { listener?.onReasoning(reasoningPiece) }
+                                    }
                                 }
                                 strictArrayOrNull(delta, "tool_calls", "chunk.delta")?.let { fragments ->
                                     for (fragmentIndex in 0 until fragments.length()) {
@@ -912,9 +940,11 @@ private fun abbreviate(text: String, max: Int = 200): String =
 /** Serializes [ChatRequest] into the OpenAI Chat Completions request body. */
 internal object RequestJson {
 
-    fun encode(request: ChatRequest): String {
+    fun encode(request: ChatRequest, reasoningEffort: String? = null): String {
         val body = JSONObject()
         body.put("model", request.model)
+        // Only a provider that asked for it (DeepSeek) sees this key; everyone else omits it.
+        if (!reasoningEffort.isNullOrBlank()) body.put("reasoning_effort", reasoningEffort)
         body.put("messages", JSONArray().apply {
             request.messages.forEach { message -> put(encodeMessage(message)) }
         })

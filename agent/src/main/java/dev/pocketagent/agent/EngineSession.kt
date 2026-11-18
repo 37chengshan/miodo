@@ -83,12 +83,29 @@ class EngineSession(
             say("我还在处理上一条任务，先等它完成或点停止。")
             return
         }
+        // The thought row exists from the first moment, even before any reasoning arrives: the UI
+        // shows "thinking · Ns" from it, and it ends when planning ends (whatever the outcome).
+        // Inserted after the user's line, so rows read "you said…" then "thinking…".
         mutable.update {
             it.copy(rows = it.rows + Row.User(++seq, text), thinking = true, mood = Mood.Thinking, waiting = null)
         }
+        val thoughtId = ++seq
+        mutable.update { it.copy(rows = ThoughtRows.start(it.rows, thoughtId, clock())) }
         plannerJob?.cancel()
         plannerJob = scope.launch {
-            val result = runCatching { withContext(Dispatchers.IO) { planner.plan(text, PlanContext()) } }
+            val buffer = ThoughtBuffer()
+            val planContext = PlanContext(
+                language = context.resources.configuration.locales[0].language,
+            ) { piece ->
+                // Called on the client's worker thread; state updates are thread-safe and throttled.
+                buffer.append(piece)?.let { live -> updateThought(thoughtId, live) }
+            }
+            val result = runCatching {
+                // runInterruptible: cancelling this job interrupts the blocking await(), which the
+                // client contract treats as cancel() — the HTTP stream really stops.
+                kotlinx.coroutines.runInterruptible(Dispatchers.IO) { planner.plan(text, planContext) }
+            }
+            finishThought(thoughtId, buffer)
             result.onSuccess { p ->
                 if (p.pkg != "dev.pocketagent.m0target") {
                     mutable.update {
@@ -118,6 +135,18 @@ class EngineSession(
                 }
             }
         }
+    }
+
+    /** Publishes a live reasoning update, keeping the row's identity so the UI does not re-animate. */
+    private fun updateThought(id: Long, text: String) {
+        mutable.update { ui -> ui.copy(rows = ThoughtRows.withText(ui.rows, id, text)) }
+    }
+
+    /** Ends the thought row: every path out of planning (success, failure, stop) calls this once. */
+    private fun finishThought(id: Long, buffer: ThoughtBuffer) {
+        val finalText = buffer.text().ifEmpty { null }
+        val endedAt = clock()
+        mutable.update { ui -> ui.copy(rows = ThoughtRows.end(ui.rows, id, endedAt, finalText)) }
     }
 
     private fun startEngine(userText: String, p: AgentPlan) {
@@ -266,7 +295,14 @@ class EngineSession(
         if (t != null && t.state !in setOf(TaskState.Done, TaskState.Stopped, TaskState.Failed)) {
             updateTask(TaskState.Stopped, ended = true)
         }
-        mutable.update { it.copy(thinking = false, waiting = null, mood = Mood.Ready) }
+        // Stopping mid-thought ends it: a row left live would say "thinking" forever.
+        val endedAt = clock()
+        mutable.update {
+            it.copy(
+                thinking = false, waiting = null, mood = Mood.Ready,
+                rows = ThoughtRows.endAllLive(it.rows, endedAt),
+            )
+        }
     }
 
     override fun restore(rows: List<Row>): Boolean {
