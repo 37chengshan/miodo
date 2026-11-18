@@ -56,8 +56,10 @@ class ModelPageGateTest {
         open()
         field(R.string.model_key).performTextReplacement("sk-test with space")
         compose.onAllNodesWithText(s(R.string.save)).onFirst().performClick()
-        gate.settle(300)
-        assertTrue("the save problem must be on screen", shows(s(R.string.mdl_key_chars)))
+        // The refusal is posted after the save coroutine runs; poll instead of trusting one fixed wait.
+        var seen = false
+        repeat(20) { if (!seen) { gate.settle(100); seen = shows(s(R.string.mdl_key_chars)) } }
+        assertTrue("the save problem must be on screen", seen)
     }
 
     @Test fun testingWithoutAKeyAsksForOne() {
