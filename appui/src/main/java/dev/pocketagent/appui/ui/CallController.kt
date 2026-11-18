@@ -59,20 +59,43 @@ class FakeCallController(
     private val _state = MutableStateFlow<CallUi>(CallUi.Listening())
     override val state: StateFlow<CallUi> = _state.asStateFlow()
     private var job: Job? = null
+    /** Muted is a state of its own, so the panel can draw it and TalkBack can announce it (OCR medium). */
+    private val _muted = MutableStateFlow(false)
+    val muted: StateFlow<Boolean> = _muted.asStateFlow()
+    /** Where the script had reached when it was muted, so unmute resumes instead of restarting. */
+    private var resumeAt: Int = 0
+    private var phase = -1
 
     /** A slow breathing level, so the waveform moves without a microphone. */
     override fun level(): Float = ((System.nanoTime() % 1_400_000_000L) / 1_400_000_000f)
 
     fun start() {
-        run(CallUi.Listening()) {
-            delay(phaseMs)
-            _state.value = CallUi.Thinking
-            delay(phaseMs)
-            _state.value = CallUi.Speaking("好的，我打开微信，把这条消息发给「妈妈」。")
-            delay(phaseMs)
-            _state.value = CallUi.Confirm(approve, windowOpen = false)
-            delay(phaseMs)
-            _state.value = CallUi.Confirm(approve, windowOpen = true)
+        resumeAt = 0
+        runFrom(0)
+    }
+
+    /** The scripted round, from step [from]; mute pauses it, unmute continues from where it stopped. */
+    private fun runFrom(from: Int) {
+        job?.cancel()
+        _muted.value = false
+        job = scope.launch {
+            var step = from
+            while (step < 5) {
+                phase = step
+                when (step) {
+                    0 -> _state.value = CallUi.Listening()
+                    1 -> _state.value = CallUi.Thinking
+                    2 -> _state.value = CallUi.Speaking("好的，我打开微信，把这条消息发给「妈妈」。")
+                    3 -> _state.value = CallUi.Confirm(approve, windowOpen = false)
+                    4 -> _state.value = CallUi.Confirm(approve, windowOpen = true)
+                }
+                delay(phaseMs)
+                // Muting stops the clock rather than the sound: resume where this step left off.
+                while (_muted.value) { resumeAt = step; delay(50) }
+                resumeAt = step + 1
+                step++
+            }
+            job = null
         }
     }
 
@@ -82,17 +105,25 @@ class FakeCallController(
         job = scope.launch { block() }
     }
 
+    /** Mute/unmute. Both sides work in every phase: the timer pauses and resumes, the panel reads [muted]. */
     override fun mute() {
-        if (_state.value is CallUi.Speaking) job?.cancel()
-        _state.value = CallUi.Listening()
+        val next = !_muted.value
+        _muted.value = next
+        if (next) { job?.cancel(); job = null } else if (job == null && _state.value !is CallUi.Finished) runFrom(resumeAt)
     }
 
     override fun end() {
-        job?.cancel()
+        job?.cancel(); job = null
+        ended = true
         _state.value = CallUi.Finished("对话已结束。")
     }
 
+    /** After End, a late tap (a queued Allow, a stale callback) must not overwrite the outcome. */
+    private var ended = false
+
     override fun allow() {
+        // Only a confirmation can be answered, and only once: a second queued tap must not restart the timer.
+        if (ended || _state.value !is CallUi.Confirm) return
         job?.cancel()
         _state.value = CallUi.Verifying
         job = scope.launch {
@@ -102,14 +133,18 @@ class FakeCallController(
     }
 
     override fun deny() {
+        if (ended || _state.value !is CallUi.Confirm) return
         job?.cancel()
         _state.value = CallUi.Finished("好，这条消息没有发出去。")
     }
 
-    override fun retry() { start() }
+    override fun retry() { ended = false; start() }
 
     override fun bargeIn() {
-        job?.cancel()
-        _state.value = CallUi.Listening()
+        // Only speech can be interrupted. Anywhere else (Confirm, Verifying) it is not a command, and cancelling
+        // the only job there would leave the panel "listening" forever.
+        if (_state.value !is CallUi.Speaking) return
+        // The owner spoke over the cat: stop this turn and start the next one, rather than sitting in Listening.
+        runFrom(0)
     }
 }

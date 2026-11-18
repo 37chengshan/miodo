@@ -427,15 +427,22 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         val call = callController
         if (voiceCallOpen && call != null) {
             val callState by call.state.collectAsState()
+            val muted by (call as? FakeCallController)?.muted?.collectAsState() ?: remember { mutableStateOf(false) }
             BackHandler { endCall() }
             VoiceCallPanel(
-                state = callState, level = { call.level() }, muted = false,
+                state = callState, level = { call.level() }, muted = muted,
                 onMute = { call.mute() }, onEnd = { endCall() },
                 onAllow = { call.allow() }, onDeny = { call.deny() }, onRetry = { call.retry() },
                 modifier = Modifier.fillMaxSize(),
             )
         }
         val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+        // A completed turn stays on screen (its result and its live-region announcement need to be readable);
+        // only Back or the red button dismisses it. A *failed* turn has nothing left to read.
+        LaunchedEffect(callController) {
+            val c = callController ?: return@LaunchedEffect
+            c.state.collect { if (it is CallUi.Finished && it.line.isBlank()) endCall() }
+        }
         LaunchedEffect(voiceCallOpen) {
             if (voiceCallOpen) {
                 // The call needs no field: clear focus and hide the keyboard *explicitly* (freeFocus alone leaves the

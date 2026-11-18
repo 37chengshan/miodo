@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.ui.BarPhase
+import dev.pocketagent.appui.ui.CallUi
 import dev.pocketagent.appui.voice.MicOwner
 import dev.pocketagent.appui.ui.VoiceBarRunner
 import dev.pocketagent.voice.Recorder
@@ -70,6 +71,7 @@ class VoiceBarFixGateTest {
     }
 
     private val last: BarPhase? get() = phases.lastOrNull()
+    private val testApprove = dev.pocketagent.agent.Waiting.Approve("微信", "妈妈", "我今晚晚点回家")
 
     /** Wait for the runner's own coroutines (stop + engine + delivery) to finish. */
     private fun settle(ms: Long = 2_000) {
@@ -215,6 +217,64 @@ class VoiceBarFixGateTest {
         r.finish(send = false)
         settle()
         assertTrue("a cancellation is not an ASR failure", phases.none { it is BarPhase.Failed })
+    }
+
+    // ---- the panel's controller: mute, barge-in and the guarded taps (OCR medium, all with a failure) ----
+
+    @Test
+    fun mutePausesTheScriptAndUnmuteResumesIt() {
+        val c = dev.pocketagent.appui.ui.FakeCallController(scope, approve = testApprove, phaseMs = 100)
+        c.start()
+        c.mute()
+        assertTrue("the panel can draw it", c.muted.value)
+        assertEquals(CallUi.Listening(), c.state.value)
+        // A muted script must not walk on to Speaking on its own.
+        Thread.sleep(350)
+        assertEquals("still paused", CallUi.Listening(), c.state.value)
+        c.mute()
+        assertFalse(c.muted.value)
+        Thread.sleep(250)
+        assertTrue("unmute resumes", c.state.value !is CallUi.Listening)
+        c.end()
+    }
+
+    @Test
+    fun bargeInOutsideSpeakingIsNotACommand() {
+        val c = dev.pocketagent.appui.ui.FakeCallController(scope, approve = testApprove, phaseMs = 60)
+        c.start()
+        Thread.sleep(150)                       // now Thinking
+        val before = c.state.value
+        c.bargeIn()
+        assertEquals("barge-in during thinking must change nothing", before, c.state.value)
+        c.end()
+    }
+
+    @Test
+    fun aSecondAllowTapCannotRestartTheVerification() {
+        val c = dev.pocketagent.appui.ui.FakeCallController(scope, approve = testApprove, phaseMs = 40)
+        c.start()
+        Thread.sleep(180)                       // into Confirm
+        c.allow()
+        assertEquals(CallUi.Verifying, c.state.value)
+        c.allow()                               // a queued second tap
+        assertEquals("the second tap is ignored", CallUi.Verifying, c.state.value)
+        c.end()
+        c.allow()                               // and a stale callback after End
+        assertTrue("End is final", c.state.value is CallUi.Finished)
+    }
+
+    @Test
+    fun aFinishedTurnIsNotDismissedByItsOwnResult() {
+        // The panel keeps a result on screen; only End/Back clears the controller. `end()` is that call.
+        val c = dev.pocketagent.appui.ui.FakeCallController(scope, approve = testApprove, phaseMs = 30)
+        c.start()
+        Thread.sleep(140)                    // through Listening / Thinking / Speaking into Confirm
+        assertTrue("now asking", c.state.value is CallUi.Confirm)
+        c.deny()                             // a real answer, not a stray tap
+        val result = c.state.value
+        assertTrue("the outcome is a result the owner can read", result is CallUi.Finished && result.line.isNotBlank())
+        Thread.sleep(120)
+        assertEquals("and it stays until dismissed", result, c.state.value)
     }
 
     @Test
