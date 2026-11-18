@@ -246,7 +246,15 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             // The card keeps what it showed while it leaves (ui.waiting is already null by then).
             var shownWaiting by remember { mutableStateOf<Waiting?>(null) }
             if (ui.waiting != null) shownWaiting = ui.waiting
-            AnimatedVisibility(ui.waiting != null, enter = fadeIn(tween(200)) + slideInVertically(spring(0.85f, 400f)) { it / 3 }, exit = fadeOut(tween(160)) + slideOutVertically(spring(1f, 500f)) { it / 4 }) {
+            // BCD-D D2: the card slid in behind the field but its height was there from the first frame, so the
+            // field jumped up by ~200 dp instead of moving. It now takes its height from nothing and gives it back
+            // the same way (motion-recipes §7: a fold has no transform equivalent, so height is the one layout
+            // property that moves, and it is kept short).
+            AnimatedVisibility(
+                ui.waiting != null,
+                enter = expandVertically(spring(0.9f, 400f), expandFrom = Alignment.Bottom) + fadeIn(tween(Motion.foldMs, easing = Motion.easeOut)),
+                exit = shrinkVertically(tween(Motion.foldMs, easing = Motion.easeOut), shrinkTowards = Alignment.Bottom) + fadeOut(tween(Motion.foldMs, easing = Motion.easeOut)),
+            ) {
                 CompositionLocalProvider(LocalCardBackdrop provides backdrop) {
                     when (val w = shownWaiting) {
                         is Waiting.Approve -> ApprovalCard(w, session::deny, session::allow)
