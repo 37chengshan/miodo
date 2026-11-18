@@ -31,4 +31,5 @@
     <string name="agent_demo_working">Sure, I’ll send this message.</string>
     <string name="agent_demo_approved">Sent to %1$s.</string>
     <string name="agent_demo_denied">OK, that message was not sent.</string>
+    <string name="agent_blocked_app">“%1$s” is a banking, payment or password app — I don’t work inside it.</string>
 </resources>

@@ -23,6 +23,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.PlannerParse -> R.string.agent_planner_parse
         TextKey.PlannerRateLimited -> R.string.agent_planner_rate_limited
         TextKey.EngineUnreachable -> R.string.agent_engine_unreachable
+        TextKey.BlockedApp -> R.string.agent_blocked_app
         TextKey.Rejected -> R.string.agent_rejected
         TextKey.CommandNotDelivered -> R.string.agent_command_not_delivered
         TextKey.TargetLaunchBlocked -> R.string.agent_target_launch_blocked

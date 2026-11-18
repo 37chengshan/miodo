@@ -132,4 +132,19 @@ data class Observation(
     val capabilities: List<Capability> = emptyList(),
     /** Current IME action key, when the backend can observe it. */
     val imeKey: Element? = null,
+    /**
+     * True when the window the agent would act on belongs to an app on [dev.pocketagent.engine.AppBlocklist]
+     * (banks, wallets, password managers). [elements] is then empty — the engine does not read a blocked app's
+     * screen at all — and any action aimed at that package is refused as `blocked_app`.
+     */
+    val blockedApp: Boolean = false,
 )
+
+/**
+ * APP-BLOCKLIST: the observation as the engine is allowed to see it. When the window in front belongs to a blocked
+ * app, its elements and the IME key are dropped here — not at each call site — so no path can look at them, and the
+ * rule is testable without a device.
+ */
+fun Observation.withoutBlockedApp(): Observation =
+    if (!dev.pocketagent.engine.AppBlocklist.blocked(windows.lastOrNull()?.pkg)) this
+    else copy(elements = emptyList(), imeKey = null, blockedApp = true)

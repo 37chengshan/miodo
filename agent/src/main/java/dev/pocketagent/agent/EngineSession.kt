@@ -102,6 +102,9 @@ class EngineSession(
         say(message)
     }
 
+    /** A blocked app is named by the display name the plan carries, falling back to the package id. */
+    private fun appLabelOf(p: AgentPlan): String = p.app.ifBlank { p.pkg }
+
     override fun say(text: String) {
         mutable.update { it.copy(rows = it.rows + Row.Assistant(++seq, text)) }
     }
@@ -170,6 +173,15 @@ class EngineSession(
             }
             if (token != sendToken) return@launch
             result.onSuccess { p ->
+                // App-blocklist: a plan that lands in a bank, wallet or password manager is refused here, before
+                // the target is opened and before the engine is asked to do anything inside it.
+                if (dev.pocketagent.engine.AppBlocklist.blocked(p.pkg)) {
+                    mutable.update {
+                        it.copy(thinking = false, mood = Mood.Tripped,
+                            rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.BlockedApp, appLabelOf(p))))
+                    }
+                    return@onSuccess
+                }
                 if (!AgentLogic.supportsPackage(p.pkg)) {
                     mutable.update {
                         it.copy(thinking = false, mood = Mood.Tripped,

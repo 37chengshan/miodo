@@ -72,9 +72,15 @@ internal class DispatchGate(
             target.windowType == WindowType.SYSTEM
     }
 
+    /** True when the action's target package is on the app blocklist (see [AppBlocklist]). */
+    fun isBlockedApp(request: ActionRequest): Boolean = AppBlocklist.blocked(request.target.pkg)
+
     fun precheck(request: ActionRequest): GateRefusal? {
         if (stopBlocks()) return GateRefusal(refuse("stopped"), Stage.STOPPED)
         if (isOwnUi(request)) return GateRefusal(refuse("own_ui"), Stage.REJECTED)
+        // App-blocklist: a bank, wallet or password manager is refused outright, whatever the action and whoever
+        // approved it. Fail-closed: the refusal is the answer, there is no "temporary allow" (spec item 4).
+        if (isBlockedApp(request)) return GateRefusal(refuse("blocked_app"), Stage.REJECTED)
         if (request.deadline > 0L && clock.now() > request.deadline) {
             return GateRefusal(refuse("deadline_exceeded"), Stage.REJECTED)
         }

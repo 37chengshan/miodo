@@ -23,6 +23,13 @@ interface Texts {
 enum class TextKey {
     /** "I can only do this in the test app for now; %1$s is not supported yet." */
     UnsupportedPkg,
+    /**
+     * "I don't work inside %1$s: banking, payment and password apps are off limits."
+     *
+     * Shown when the planner aims at an app on [dev.pocketagent.engine.AppBlocklist]; the engine refuses those
+     * actions as `blocked_app`, and this is the sentence the owner sees instead of a silent failure.
+     */
+    BlockedApp,
     /** "I am still working on the previous task." */
     Busy,
     PlannerUnconfigured,

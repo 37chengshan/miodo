@@ -21,6 +21,7 @@ import dev.pocketagent.contracts.InputPreparation
 import dev.pocketagent.contracts.InputPreparationResult
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationBackend
+import dev.pocketagent.contracts.withoutBlockedApp
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.engine.ObservationStability
@@ -148,6 +149,9 @@ class DeviceObservationBackend(
                 },
             ),
         )
+        // App-blocklist: a bank, wallet or password manager is never read. The rule itself lives on the
+        // observation (so it is testable without a device); this backend only supplies what it read.
+        val blocked = dev.pocketagent.engine.AppBlocklist.blocked(active?.pkg)
         return Observation(
             taskId = taskId,
             epoch = epoch,
@@ -164,10 +168,10 @@ class DeviceObservationBackend(
                 Capability("accessibility", CapabilityStatus.AVAILABLE),
                 Capability("gestures", CapabilityStatus.AVAILABLE),
             ),
-        ).also {
+        ).withoutBlockedApp().also {
             Log.i(
                 M0cService.TAG,
-                "observation inc=${incarnation.take(8)} gen=$generation active=${active?.pkg} " +
+                "observation inc=${incarnation.take(8)} gen=$generation active=${active?.pkg} blocked=${it.blockedApp} " +
                     "windows=${it.windows.joinToString(",") { w -> w.pkg }} elements=${it.elements.size}",
             )
         }
