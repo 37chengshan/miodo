@@ -10,16 +10,16 @@
 | `ANDROID_HOME=~/Library/Android/sdk ./gradlew :m0c-core:test :agent:testDebugUnitTest :voice:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks` | **BUILD SUCCESSFUL**，0 失败（数字见 §0.1） |
 | `./gradlew -p m0/llm/jvm/okhttp test --offline --rerun-tasks` | **BUILD SUCCESSFUL**：`OkHttpConformanceTest` 60/60、`StreamingListenerTest` 5/5、`StreamingRobustnessTest` **8/8** |
 | `./gradlew -p m0/llm/jvm/sdk test --offline` | 19 个 conformance 用例失败 —— **与基线逐条相同**（`5812352` 上同样是这 19 条）。`SdkChatClient` 不属 THINK 改动面，见 §5 |
-| 变异 | 9 个跑过，6 个变红；3 个没红的原因逐条写在 §6（都是"该层已被别的守卫覆盖"，不是测试漏写） |
+| 变异 | 9 个跑过，6 个变红；2 个没红的原因逐条写在 §6（都是"该层已被别的守卫覆盖"，不是测试漏写） |
 
 ### 0.1 测试数字
 
 | 模块 | 用例数 | 失败 |
 |---|---|---|
 | `m0c-core` | 99 | 0 |
-| `agent` | 283 | 0 |
+| `agent` | 287 | 0 |
 | `voice` | 76 | 0 |
-| `appui` | 71 | 0 |
+| `appui` | 73 | 0 |
 | `m0/llm/jvm/okhttp` | 73（60 conformance + 5 listener + 8 robustness） | 0 |
 
 ## 1. 逐条处置（OCR 36 条）
@@ -95,8 +95,9 @@
 | `FakeSession.kt:92-94` / `:87` / `:64`（restore 归一化、Stop 不替换文本、`thoughtId` 跨 finish/restore 残留） | 成立，**但属 UI 文件** | 未改 `FakeSession.kt`。见 §4 第 3 条。其中"Stop 不替换文本"已由**本次**对 `FakeAgentSession`（agent 模块那份）的 `normalizedForRestore` 改动覆盖同类问题。 |
 | `Chat.kt:347`（底部跟随只看 `rows.size` / `ui.thinking`；`rows.last() is Row.User` 判断发送） | 成立，**但属 UI 文件** | 未改 `Chat.kt`。见 §4 第 1 条。 |
 | `Chat.kt:347`（空 thought 占一个 item，多出 10 dp 间距） | 成立，**但属 UI 文件** | 未改 `Chat.kt`。见 §4 第 4 条。 |
+| （非 OCR，本轮实测发现）会话 id 用墙钟，同一毫秒内新建的两个会话同 id，确认删除会删错一条 | 成立 | 已修：`Chats` 用严格递增的 `nextId()`（`max(now, last+1)`），加载历史时把 `lastId` 抬到已有最大值以上。测试 `ChatsTest.twoChatsStartedInTheSameMillisecondGetDifferentIds`；`deletingTheCurrentChatWhileATaskRunsIsRefusedUntilConfirmed` 原来靠"两处都是同一毫秒"才成立，现在先显式 `open` 再删。 |
 
-**合计**：36 条 OCR 找到 30 个独立问题（一处合并了 6 对镜像重复）。修了 24 个，6 个落在主控拥有的 UI 文件里、未改并在 §4 给出精确位置与改法。
+**合计**：36 条 OCR 找到 30 个独立问题（合并了 6 对镜像重复）。修了 24 个，6 个落在主控拥有的 UI 文件里、未改并在 §4 给出精确位置与改法；另修了 1 个本轮实测新发现的会话 id 冲突（表中最后一行）。
 
 ## 2. 代码位置（全部相对 `/tmp/pa-b`）
 
@@ -144,6 +145,7 @@
 | 2 | 删掉循环内 `finishReason != null` 的拒绝 | **红**：`aSecondIndexZeroChoiceInTheFinishEventIsRefused` |
 | 3 | `ThoughtRows.withText` 允许改写已结束行 | **红**：`ThoughtTest.anEndedRowIsNeverRewritten` |
 | 4 | `ThoughtBuffer.append` 忽略 `closed` | **红**：`ThoughtTest.nothingIsKeptAfterClose` |
+| 4b | `Chats` 的 id 改回 `System.currentTimeMillis()` | **红**：`ChatsTest.twoChatsStartedInTheSameMillisecondGetDifferentIds` |
 | 5 | 去掉会话侧的合并 flush | **红**：`EngineThoughtTest.aThrottledPieceAppearsWithoutMoreReasoning` |
 | 6 | `supportsStreaming` 恒真（Anthropic/Gemini 也流式） | **红**：`LlmPlannerProviderTest` 3 条 |
 | 7 | 去掉 `PlanContext` 回调里的 `token != sendToken` | **绿（未红）** —— 见下 |
