@@ -62,7 +62,8 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
         (slideInHorizontally(tween(320)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(220))) togetherWith
             (slideOutHorizontally(tween(320)) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(160)))
     }, label = "settings") { p ->
-        val back = { go(SettingsPage.Main) }
+        // Opened straight at the model page (welcome, the notice): back returns to where it came from.
+        val back = { if (startAtModel && p == SettingsPage.Model) onClose() else go(SettingsPage.Main) }
         when (p) {
             SettingsPage.Main -> MainSettings(onClose, go, onWelcome)
             SettingsPage.Names -> NamesPage(back)

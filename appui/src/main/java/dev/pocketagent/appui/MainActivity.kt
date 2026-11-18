@@ -1,5 +1,7 @@
 package dev.pocketagent.appui
 
+import androidx.compose.foundation.background
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import android.os.Bundle
 import kotlinx.coroutines.launch
@@ -132,8 +134,17 @@ class MainActivity : ComponentActivity() {
                         androidx.compose.runtime.key(settingsAtModel) { SettingsScreen(onClose = { settings = false }, onWelcome = { settings = false; drawer = false; welcomed = false }, startAtModel = settingsAtModel) }
                     }
                     AnimatedVisibility(!welcomed, enter = fadeIn(tween(240)), exit = fadeOut(tween(300)) + scaleOut(tween(300), targetScale = 1.04f)) {
-                        if (modelFromWelcome) SettingsScreen(onClose = { modelFromWelcome = false }, onWelcome = { modelFromWelcome = false }, startAtModel = true)
-                        else Welcome(onDone = { prefs.edit().putBoolean("welcomed", true).apply(); welcomed = true }, openModel = { modelFromWelcome = true })
+                        val welcomeStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                        // AUDIT B7: the model page pushes in from the side like a settings sub-page, not a hard cut.
+                        androidx.compose.animation.AnimatedContent(modelFromWelcome, transitionSpec = {
+                            val forward = targetState
+                            (androidx.compose.animation.slideInHorizontally(tween(320)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(220))) togetherWith
+                                (androidx.compose.animation.slideOutHorizontally(tween(320)) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(160)))
+                        }, label = "welcomeModel", modifier = Modifier.fillMaxSize().background(t.page)) { atModel ->
+                            if (atModel) SettingsScreen(onClose = { modelFromWelcome = false }, onWelcome = { modelFromWelcome = false }, startAtModel = true)
+                            // Coming back lands on the page it left (the checklist), not page 1.
+                            else welcomeStates.SaveableStateProvider("welcome") { Welcome(onDone = { prefs.edit().putBoolean("welcomed", true).apply(); welcomed = true }, openModel = { modelFromWelcome = true }) }
+                        }
                     }
                 }
             }
