@@ -160,7 +160,7 @@ fun Composer(
                     .semantics { contentDescription = ctx.getString(R.string.cd_add) }, contentAlignment = Alignment.Center) {
                     GlyphIcon(Glyph.Plus, t.label, Modifier.graphicsLayer { rotationZ = turn }, size = 21.dp)
                 }
-                if (menu) PlusMenu(onDismiss = { menu = false },
+                PlusMenu(menu = menu, onDismiss = { menu = false },
                     photos = { menu = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     camera = { menu = false; cameraOpen = true },
                     files = { menu = false; files.launch(arrayOf("image/*", "application/pdf", "text/plain", "text/markdown", "application/json")) })
@@ -208,18 +208,17 @@ private fun AttachmentTile(a: Attachment, remove: () -> Unit) {
 
 /** The plus menu: Photos, Take Photo, Files — opening upward from the button, in that order. */
 @Composable
-private fun PlusMenu(onDismiss: () -> Unit, photos: () -> Unit, camera: () -> Unit, files: () -> Unit) {
+private fun PlusMenu(menu: Boolean, onDismiss: () -> Unit, photos: () -> Unit, camera: () -> Unit, files: () -> Unit) {
     val t = tint
     val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
-    Popup(popupPositionProvider = object : androidx.compose.ui.window.PopupPositionProvider {
-        override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize, layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize) =
-            IntOffset(anchorBounds.left, (anchorBounds.top - popupContentSize.height - gap).coerceAtLeast(0))
-    }, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-        // It grows out of the plus (bottom left), as iOS menus do; the rows follow one after another.
-        val k = remember { androidx.compose.animation.core.Animatable(0f) }
-        LaunchedEffect(Unit) { k.animateTo(1f, spring(.72f, 520f)) }
+    MenuPopup(
+        visible = menu,
+        onDismissRequest = onDismiss,
+        // It grows out of the plus (bottom left), as iOS menus do.
+        origin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f),
+        positioner = positionedAt { anchor, _, _, popup -> IntOffset(anchor.left, (anchor.top - popup.height - gap).coerceAtLeast(0)) },
+    ) {
         Column(Modifier.width(220.dp)
-            .graphicsLayer { transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f); scaleX = .55f + .45f * k.value; scaleY = .35f + .65f * k.value; alpha = (k.value * 1.6f).coerceAtMost(1f) }
             .shadow(18.dp, RoundedCornerShape(22.dp), ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
             .clip(RoundedCornerShape(22.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 6.dp)) {
             listOf(R.string.plus_photos to photos, R.string.plus_camera to camera, R.string.plus_files to files).forEachIndexed { i, (label, go) ->
