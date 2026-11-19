@@ -67,80 +67,65 @@ class AdbShellTransport(
     /**
      * Starts the helper and keeps a conversation with it.
      *
-     * ADB's shell is a framed multiplex protocol and this transport speaks it one command at a time,
-     * so the helper's stdin/stdout are carried by a FIFO pair on the device instead of holding one
-     * shell open: `mkfifo` two paths, start the helper with them redirected (that command returns
-     * immediately), and afterwards write/read each path with ordinary one-shot commands. A FIFO is
-     * also what the spike used (`tail -f` into stdin), and it keeps this class free of a second
-     * copy of adbd's framing rules.
+     * A device-side FIFO was tried first and the platform refuses `mkfifo` for a shell user
+     * (SELinux), so this holds one ADB `shell:` stream open instead. Commands are still serialised
+     * by the lock, and the line reader is bounded by its own deadline.
      */
     override fun open(command: String, timeoutMs: Int): ShellSession = lock.withLock {
         LocalAdbEndpoints.requireVerifiedEndpoint(host)
-        val session = FifoShellSession(prefix = "/data/local/tmp/pa-${System.nanoTime()}")
-        session.start(command, timeoutMs)
-        session
+        AdbStreamSession(AdbShell.openShell(certPem, keyPem, host, port, command, timeoutMs))
     }
 
-    /** Line conversation with a helper whose stdio are two device-side FIFOs. */
-    private inner class FifoShellSession(private val prefix: String) : ShellSession {
-        private val inPath = "$prefix-in"
-        private val outPath = "$prefix-out"
-        private val logPath = "$prefix-log"
-        private var closed = false
-        private var outOffset = 0L
-
-        fun start(command: String, timeoutMs: Int) {
-            exec("rm -f $inPath $outPath $logPath && mkfifo $inPath $outPath", timeoutMs)
-            // The helper blocks on its stdin FIFO, so this returns as soon as app_process is up.
-            exec(
-                "nohup sh -c '$command < $inPath > $outPath 2> $logPath' >/dev/null 2>&1 &",
-                timeoutMs,
-            )
-        }
+    /** A line conversation over one open `shell:` stream. */
+    private class AdbStreamSession(private val shell: AdbShell.LiveShell) : ShellSession {
+        private val pending = ByteArrayOutputStream()
+        private val readBuffer = ByteArray(8192)
+        @Volatile private var ended = false
+        @Volatile private var closed = false
 
         override fun sendLine(line: String) {
-            require(!line.contains('\n')) { "a command line must not contain a newline" }
             if (closed) throw IllegalStateException("shell session is closed")
-            // `printf` is the only writer, so the helper never sees a partial line.
-            // `timeout` keeps a dead helper from blocking the writer forever on a FIFO with no reader.
-            runCatching {
-                exec("timeout 5 sh -c \"printf '%s\\n' " + shellQuote(line) + " > $inPath\"", 8_000)
-            }.getOrElse { throw IllegalStateException("helper stdin is gone", it) }
+            // One command per line; a newline inside a command would be a second command.
+            require(!line.contains('\n')) { "a command line must not contain a newline" }
+            val bytes = (line + "\n").toByteArray()
+            shell.write(bytes, bytes.size)
         }
 
         override fun readLine(timeoutMs: Int): String? {
             val deadline = System.currentTimeMillis() + timeoutMs
-            while (System.currentTimeMillis() < deadline) {
-                val text = runCatching { exec("tail -c +${outOffset + 1} $outPath", 3_000) }.getOrNull() ?: ""
-                if (text.isNotEmpty()) {
-                    outOffset += text.length
-                    val newline = text.indexOf('\n')
-                    if (newline >= 0) {
-                        // Put back what followed the newline for the next call.
-                        val line = text.substring(0, newline).trimEnd('\r')
-                        val rest = text.substring(newline + 1)
-                        outOffset -= rest.length
-                        return line
-                    }
-                    if (text.endsWith("\n")) return text.trimEnd('\n', '\r')
-                    // A partial line: give the helper a moment instead of returning it.
-                    Thread.sleep(50)
-                } else {
-                    Thread.sleep(50)
+            while (true) {
+                val buffered = pending.toString(Charsets.UTF_8.name())
+                val newline = buffered.indexOf('\n')
+                if (newline >= 0) {
+                    val line = buffered.substring(0, newline).trimEnd('\r')
+                    val rest = buffered.substring(newline + 1)
+                    pending.reset()
+                    pending.write(rest.toByteArray())
+                    return line
                 }
+                if (System.currentTimeMillis() >= deadline || ended) {
+                    return if (buffered.isEmpty()) null else buffered.also { pending.reset() }
+                }
+                val n = try {
+                    shell.read(readBuffer, 0, readBuffer.size)
+                } catch (t: Throwable) {
+                    ended = true
+                    return if (buffered.isEmpty()) null else buffered.also { pending.reset() }
+                }
+                if (n < 0) {
+                    ended = true
+                    return if (buffered.isEmpty()) null else buffered.also { pending.reset() }
+                }
+                if (n > 0) pending.write(readBuffer, 0, n)
             }
-            return null
         }
 
-        override fun isAlive(): Boolean = !closed &&
-            runCatching { exec("test -p $inPath && echo up", 2_000).contains("up") }.getOrDefault(false)
+        override fun isAlive(): Boolean = !closed && !ended
 
         override fun close() {
             if (closed) return
             closed = true
-            runCatching { exec("rm -f $inPath $outPath $logPath", 3_000) }
+            runCatching { shell.close() }
         }
-
-        private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
     }
 }
