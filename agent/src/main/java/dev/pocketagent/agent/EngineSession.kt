@@ -35,6 +35,29 @@ class EngineSession(
     private val texts: Texts = ResourcesTexts(context),
 ) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
+
+    /**
+     * The agent's screen while it works on a virtual display, and the smooth stream when there is one.
+     *
+     * Both stay null for any run on the owner's own screen: a main-screen task must not be mirrored,
+     * because mirroring it would put the owner's other content into our window. The device layer owns
+     * the pixels; this class only publishes them.
+     */
+    private val frameFlow = MutableStateFlow<LiveFrame?>(null)
+    private val streamFlow = MutableStateFlow<LiveStream?>(null)
+
+    override val liveFrame: StateFlow<LiveFrame?> = frameFlow.asStateFlow()
+    override val liveStream: StateFlow<LiveStream?> = streamFlow.asStateFlow()
+
+    /** Set by the virtual-display runner once a lease exists; cleared whenever the run ends. */
+    fun publishFrame(frame: LiveFrame?) {
+        frameFlow.value = frame
+    }
+
+    /** Publishes the video stream for this run, or null to stop showing one. */
+    fun publishStream(stream: LiveStream?) {
+        streamFlow.value = stream
+    }
     override val state: StateFlow<AgentUiState> = mutable.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var plannerJob: Job? = null
