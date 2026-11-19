@@ -33,6 +33,8 @@ class EngineSession(
      * "pure logic is testable without Android" property and a test can pass fixed strings.
      */
     private val texts: Texts = ResourcesTexts(context),
+    /** Where the stored run mode comes from; null means Auto (previews, and any host without the setting). */
+    private val runModePreference: (() -> RunMode)? = null,
 ) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
     override val state: StateFlow<AgentUiState> = mutable.asStateFlow()
@@ -111,6 +113,20 @@ class EngineSession(
 
     override fun answer(text: String, reply: String) {
         mutable.update { it.copy(rows = it.rows + Row.User(++seq, text) + Row.Assistant(++seq, reply)) }
+    }
+
+    /**
+     * The mode this task runs in, resolved **once** when it starts (S4).
+     *
+     * A mid-run change of the stored preference must not move a task between the hidden display and the
+     * owner's screen, so the answer is frozen here and never re-read.
+     */
+    private var frozenMode: RunMode = RunMode.Auto
+
+    /** The mode the owner picked for this run, or the stored preference; resolved at task start. */
+    override fun send(text: String, options: RunOptions) {
+        frozenMode = options.resolveMode(preferredRunMode())
+        send(text)
     }
 
     override fun send(text: String) {
@@ -294,6 +310,43 @@ class EngineSession(
             }
         }
     }
+
+    /**
+     * S4: one line from the agent loop becomes one line of the task.
+     *
+     * [StepEvent.applyTo] owns the ordering rules (an appended action goes last, an interruption goes before
+     * the step it got in the way of, a late plan cannot replace what already happened), so this only has to
+     * find the row and write it back.
+     */
+    override fun applyStep(event: StepEvent) {
+        mutable.update { ui ->
+            val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
+            // A plan that arrives before the row exists creates it: the loop plans, then acts.
+            if (task == null) {
+                val planned = event.applyTo(emptyList())
+                if (planned.isEmpty()) return@update ui
+                return@update ui.copy(
+                    rows = ui.rows + Row.Task(
+                        ++seq, title = "", app = "", pkg = "", steps = planned, upcoming = emptyList(),
+                        state = TaskState.Running, startedAt = clock(),
+                    ),
+                )
+            }
+            val steps = event.applyTo(task.steps)
+            if (steps == task.steps) return@update ui
+            ui.copy(
+                rows = ui.rows.map { if (it.id == task.id) task.copy(steps = steps) else it },
+                // The loop keeps the run alive while it works; the row must say so.
+                mood = if (ui.mood == Mood.Thinking) Mood.Working else ui.mood,
+            )
+        }
+    }
+
+    /**
+     * The stored preference. appui owns the setting (`RunModePref`, SharedPreferences "app"/"run_mode"), and
+     * the engine must not depend on appui — so the host supplies it, defaulting to Auto.
+     */
+    private fun preferredRunMode(): RunMode = runModePreference?.invoke() ?: RunMode.Auto
 
     /** appui is foreground when the owner sends, so opening the target is allowed here. */
     private fun launchTargetFromForeground(p: AgentPlan) {
