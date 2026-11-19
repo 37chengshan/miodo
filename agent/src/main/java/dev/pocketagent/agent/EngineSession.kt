@@ -330,7 +330,17 @@ class EngineSession(
             val intent = Intent(Intent.ACTION_MAIN)
                 .setClassName(p.pkg, activity)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            context.startActivity(intent)
+            // VD-MB-S3 r2: a task bound to a virtual display must be opened *there*. Starting it on the default
+            // display is what pulled the inbox back to display 0 after it had been placed on the virtual one, and
+            // the observation then reported `target_unobservable` for the display the plan targets.
+            val display = dev.pocketagent.m0c.M0cService.instance?.currentTaskDisplay() ?: 0
+            if (display == 0) {
+                context.startActivity(intent)
+            } else {
+                val options = android.app.ActivityOptions.makeBasic()
+                options.setLaunchDisplayId(display)
+                context.startActivity(intent, options.toBundle())
+            }
         }.onFailure { Log.w("EngineSession", "target launch failed", it) }
         Thread.sleep(600)
     }

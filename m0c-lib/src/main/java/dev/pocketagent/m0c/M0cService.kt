@@ -867,6 +867,19 @@ class M0cService : AccessibilityService() {
         return true
     }
 
+    /**
+     * The display a newly started task runs on: the single registered virtual display, or the main display.
+     *
+     * VD-MB-S3 round 2: a task started while a lease is registered belongs to that screen — that is what makes the
+     * VD path actually used instead of silently falling back to the current-display backend.
+     */
+    private fun taskDisplayId(): Int = displayLeases.keys.minOrNull() ?: MAIN_DISPLAY_ID
+
+    /** The display the current task runs on; the session's launcher asks so it opens the target on the right one. */
+    fun currentTaskDisplay(): Int = currentTaskDisplayId
+
+    @Volatile private var currentTaskDisplayId: Int = MAIN_DISPLAY_ID
+
     /** The live binding source the engine reads at precheck, after auth and before the commit. */
     private val displayBindings = dev.pocketagent.contracts.DisplayBindings { displayId ->
         displayLeases[displayId]?.binding
@@ -1119,10 +1132,11 @@ class M0cService : AccessibilityService() {
             "scenario-start",
             mapOf("scenario" to scenario, "nonce" to nonce, "fault" to fault, "taskId" to taskId),
         )
-        val engine = newEngine(taskId)
+        val engine = newEngine(taskId, displayId = taskDisplayId())
+        currentTaskDisplayId = taskDisplayId()
         currentEngine = engine
         agentEvent("scenario-start", mapOf("scenario" to scenario, "taskId" to taskId))
-        val plan = ScriptedPlan(this, engine, scenario, nonce, taskId, plannedBody)
+        val plan = ScriptedPlan(this, engine, scenario, nonce, taskId, plannedBody, displayId = taskDisplayId())
         planThread = Thread({ plan.run() }, "m0c-plan-$scenario").apply { start() }
         Log.i(TAG, "scenario-started $scenario nonce=$nonce fault=$fault")
     }
