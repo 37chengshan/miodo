@@ -13,7 +13,7 @@
     <string name="new_chat">New conversation</string>
     <string name="cd_mascot">Miodo</string>
     <string name="needs_you">Needs you</string>
-    <string name="task_done_in">%1$s, done in ⁦%2$s⁩</string>
+    <string name="task_done_in">Done in ⁦%1$s⁩</string>
     <string name="task_failed">%1$s, didn’t finish</string>
     <string name="task_stopped">%1$s, stopped</string>
     <string name="approve_title">Check before sending</string>

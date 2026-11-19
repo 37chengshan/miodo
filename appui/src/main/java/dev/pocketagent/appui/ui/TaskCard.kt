@@ -122,7 +122,7 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null)
                 val took = ((task.endedAt ?: now) - task.startedAt).coerceAtLeast(0) / 1000
                 val clock = "%d:%02d".format(took / 60, took % 60)
                 val line = when (task.state) {
-                    TaskState.Done -> stringResource(R.string.task_done_in, task.app, clock)
+                    TaskState.Done -> stringResource(R.string.task_done_in, clock)
                     TaskState.Failed -> stringResource(R.string.task_failed, task.app)
                     TaskState.Stopped -> stringResource(R.string.task_stopped, task.app)
                     // The title already names the app: the running line is only the clock.

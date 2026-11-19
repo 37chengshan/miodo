@@ -96,7 +96,9 @@ fun FloatingLive(
 ) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
-    var collapsed by rememberSaveable { mutableStateOf(false) }
+    // At large text sizes the open window would sit on the task card's words: it starts as the capsule there.
+    val fontScale = LocalDensity.current.fontScale
+    var collapsed by rememberSaveable { mutableStateOf(fontScale >= 1.5f) }
     // Ticks once each time the task starts needing the owner.
     LaunchedEffect(status.needsYou) { if (status.needsYou) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
     BoxWithConstraints(modifier.fillMaxSize()) {

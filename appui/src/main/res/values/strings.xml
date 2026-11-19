@@ -13,7 +13,7 @@
     <string name="new_chat">新对话</string>
     <string name="cd_mascot">喵办</string>
     <string name="needs_you">需要你</string>
-    <string name="task_done_in">%1$s，用时 ⁦%2$s⁩</string>
+    <string name="task_done_in">用时 ⁦%1$s⁩</string>
     <string name="task_failed">%1$s，没完成</string>
     <string name="task_stopped">%1$s，已停止</string>
     <string name="approve_title">发送前确认</string>
