@@ -44,6 +44,12 @@
     <string name="agent_reason_engine">手机不肯执行这一步</string>
     <string name="agent_reason_uncertain">我无法确定上一步是否发生，所以没有重复它</string>
     <string name="agent_reason_no_view">我读不到 %1$s 的屏幕</string>
+    <string name="agent_reason_declined">你没有允许，这一步我就没做</string>
+    <string name="agent_reason_no_lock">这台手机没有设锁屏，我没法确认是你本人。设一个锁屏密码再试</string>
+    <string name="agent_step_tapped">点了「%1$s」</string>
+    <string name="agent_step_typed">在「%1$s」里输入</string>
+    <string name="agent_step_scrolled">滑动了一下</string>
+    <string name="agent_step_went_back">返回上一页</string>
     <string name="agent_refusal_not_installed">它没有装在这台手机上</string>
     <string name="agent_refusal_no_launcher">它没有可以打开的界面</string>
     <string name="agent_refusal_blocked">它在我永远不碰的名单里（银行、钱包、密码管理器）</string>

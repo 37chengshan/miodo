@@ -22,6 +22,17 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
     private var pendingRecord: Map<String, Any?>? = null
     /** Bumped on every show/hide/destroy; a delayed publication only runs if it still matches. */
     private var showSeq = 0
+    /** The approval card while one is pending, so it can come back when the owner leaves the chat. */
+    private var review: CapsuleState.Review? = null
+
+    init {
+        OwnChatVisibility.listener = { visible ->
+            service.onMain {
+                val card = review ?: return@onMain
+                if (visible) host.hide() else host.show(card)
+            }
+        }
+    }
 
     private val host: OverlayHost by lazy {
         OverlayHost(
@@ -45,15 +56,16 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
                 "recipient" to d.recipient,
                 "body" to d.body,
             )
-            host.show(
-                CapsuleState.Review(
-                    listOf(
-                        Fact(service.getString(R.string.capsule_fact_app), appLabel(approval.targetDigest.pkg)),
-                        Fact(service.getString(R.string.capsule_fact_recipient), d.recipient.ifBlank { null }),
-                        Fact(service.getString(R.string.capsule_fact_body), d.body.ifEmpty { null }),
-                    ),
+            val card = CapsuleState.Review(
+                listOf(
+                    Fact(service.getString(R.string.capsule_fact_app), appLabel(approval.targetDigest.pkg)),
+                    Fact(service.getString(R.string.capsule_fact_recipient), d.recipient.ifBlank { null }),
+                    Fact(service.getString(R.string.capsule_fact_body), d.body.ifEmpty { null }),
                 ),
             )
+            review = card
+            // The chat shows its own card; the capsule's is for when the owner is elsewhere.
+            if (!OwnChatVisibility.visible) host.show(card)
         }
     }
 
@@ -80,6 +92,7 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
     override fun hide() {
         service.onMain {
             newShow()
+            review = null
             pendingRecord = null
             host.hide()
         }

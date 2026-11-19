@@ -498,7 +498,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         FaultHooks.afterAdmission(actionId)
         return when (val prep = androidPreparation) {
             is BackPreparation -> {
-                val pressed = service.pressBack()
+                val pressed = service.pressBack(prep.request.target.displayId)
                 service.recorder.record(
                     "back",
                     mapOf("actionId" to prep.request.actionId, "pressed" to pressed),
@@ -622,7 +622,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         // delivered by coordinate, so our own approval sheet, a system dialog or another app's
         // window can have arrived since the screen was observed, and the tap would land on it.
         hitTestRefusal(prep)?.let { return ImmediateCommit(it) }
-        val gestureId = service.dispatchGestureAt(prep.x, prep.y)
+        val gestureId = service.dispatchGestureAt(prep.x, prep.y, prep.request.target.displayId)
         val sent = gestureId >= 0L
         if (sent) {
             service.recordPhysicalEvent(prep.request, prep.kind, prep.sensitive)

@@ -44,6 +44,12 @@
     <string name="agent_reason_engine">the phone would not carry out the step</string>
     <string name="agent_reason_uncertain">I could not tell whether the last step happened, so I did not repeat it</string>
     <string name="agent_reason_no_view">I could not read the screen of %1$s</string>
+    <string name="agent_reason_declined">you didn’t allow it, so I didn’t do it</string>
+    <string name="agent_reason_no_lock">this phone has no screen lock, so I can’t check it’s you. Set a PIN and try again</string>
+    <string name="agent_step_tapped">Tapped “%1$s”</string>
+    <string name="agent_step_typed">Typed into “%1$s”</string>
+    <string name="agent_step_scrolled">Scrolled</string>
+    <string name="agent_step_went_back">Went back</string>
     <string name="agent_refusal_not_installed">it is not installed on this phone</string>
     <string name="agent_refusal_no_launcher">it has no app to open</string>
     <string name="agent_refusal_blocked">it is on the list of apps I never touch (bank, wallet, password manager)</string>

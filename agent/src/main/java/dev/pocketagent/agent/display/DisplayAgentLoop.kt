@@ -47,6 +47,12 @@ enum class LoopHandback {
 
     /** Dispatched but unverified: nothing may be retried, because a retry could repeat a real action. */
     UNCERTAIN,
+
+    /** The owner was asked and said no (or the check of who they are did not pass). Nothing was done. */
+    DECLINED,
+
+    /** The step needs the owner to confirm it is them, and this phone has no screen lock to confirm with. */
+    NO_LOCK,
 }
 
 sealed interface LoopResult {
@@ -135,16 +141,13 @@ internal class DisplayAgentLoop(
         val done = mutableListOf<String>()
         var actionId = 0
         var interruptionReported = false
+        var blind = 0
 
         while (true) {
             if (turns >= budget.maxTurns) return LoopResult.HandedBack(LoopHandback.TURNS)
             if (elapsed.budgetNow() - startAt >= budget.maxDurationMs) return LoopResult.HandedBack(LoopHandback.TIME)
 
             val observation = observe()
-            val signature = signatureOf(observation)
-            identical = if (signature == previous) identical + 1 else 0
-            previous = signature
-            if (identical >= budget.maxIdenticalObservations - 1) return LoopResult.HandedBack(LoopHandback.STRANDED)
 
             // Something that is not the task's app is drawn over it: reported once, and never counted as one of
             // the route's steps (it is something in the way, not something the task does).
@@ -154,8 +157,21 @@ internal class DisplayAgentLoop(
                 emit(StepEvent.Inserted(runId, interruption))
             }
 
+            // A screen mid-transition (the page a tap left sliding out, the new one not laid out yet) has nothing
+            // visible to act on. That is a moment, not a verdict: let it settle, and hand back only when it stays
+            // unreadable. It does not count toward "the screen stopped changing" either.
             val view = DisplayPlanningView.from(observation, displayId, packageName)
-                ?: return LoopResult.HandedBack(LoopHandback.NO_VIEW)
+            if (view == null) {
+                if (++blind >= MAX_BLIND_READS) return LoopResult.HandedBack(LoopHandback.NO_VIEW)
+                settle()
+                continue
+            }
+            blind = 0
+
+            val signature = signatureOf(observation)
+            identical = if (signature == previous) identical + 1 else 0
+            previous = signature
+            if (identical >= budget.maxIdenticalObservations - 1) return LoopResult.HandedBack(LoopHandback.STRANDED)
 
             val result = step.run(
                 userText = userText,
@@ -194,9 +210,17 @@ internal class DisplayAgentLoop(
                             settle()
                             afterTurn()
                         }
-                        TaskState.NEEDS_OWNER, TaskState.HANDOFF ->
+                        TaskState.NEEDS_OWNER, TaskState.HANDOFF -> {
+                            val engineReason = result.flow.action.reason
+                            if (engineReason == "no_secure_lock") return LoopResult.HandedBack(LoopHandback.NO_LOCK, engineReason)
                             return LoopResult.HandedBack(LoopHandback.ENGINE, "needs_owner")
+                        }
                         else -> {
+                            // The owner's "no" is an answer, not a failure of the phone: it gets its own sentence.
+                            val engineReason = result.flow.action.reason
+                            if (engineReason == "auth_cancel" || engineReason == "auth_fail") {
+                                return LoopResult.HandedBack(LoopHandback.DECLINED, engineReason)
+                            }
                             val status = result.flow.action.status
                             val reason = if (status == ActionStatus.UNKNOWN) {
                                 // Dispatched but unverified: a retry could repeat a real action.
@@ -266,6 +290,9 @@ internal class PausableClock(private val delegate: Clock) {
         pausedAt = null
     }
 }
+
+/** How many unreadable screens in a row it takes to hand back (a transition is usually one or two). */
+internal const val MAX_BLIND_READS = 3
 
 /** A clock that never moves: the loop's budgets are exercised explicitly by the replays. */
 private val FixedClock = object : Clock {

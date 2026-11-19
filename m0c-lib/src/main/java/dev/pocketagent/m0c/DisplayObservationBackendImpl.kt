@@ -60,7 +60,9 @@ class DisplayObservationBackend(
         // backend already uses for its own waits.
         val deadline = System.currentTimeMillis() + timeoutMillis
         var captured = runCatching { service.captureAppWindowsOn(displayId) }.getOrNull().orEmpty()
-        while (captured.none { it.elements.isNotEmpty() } && System.currentTimeMillis() < deadline) {
+        // The topmost window is the one that counts: mid-transition (a tap that opened a sub-page) the new window
+        // is on top but not laid out yet, while the page under it still has content.
+        while (captured.lastOrNull()?.elements.isNullOrEmpty() && System.currentTimeMillis() < deadline) {
             if (captured.isEmpty()) break
             Thread.sleep(50)
             captured = runCatching { service.captureAppWindowsOn(displayId) }.getOrNull().orEmpty()
@@ -77,9 +79,10 @@ class DisplayObservationBackend(
         //
         // Prefer the active window, but fall back to any window that actually has elements: an empty window is
         // not a screen, and the topmost window with content is what "the screen the owner would see" means.
-        val active = captured.lastOrNull { it.active && it.elements.isNotEmpty() }
-            ?: captured.lastOrNull { it.elements.isNotEmpty() }
-            ?: captured.lastOrNull()
+        // `captured` is sorted by layer, so the last window with content is the topmost one the owner would see.
+        // The `active` flag is not used to choose: on a virtual display it can still sit on the page a tap just
+        // left, and reading that page would plan against a screen that is no longer in front.
+        val active = captured.lastOrNull { it.elements.isNotEmpty() } ?: captured.lastOrNull()
         if (active == null) {
             stamp = null
             return empty(taskId, epoch)
@@ -91,7 +94,14 @@ class DisplayObservationBackend(
             return empty(taskId, epoch)
         }
         val elements = active.elements.map { it.copy(displayId = displayId) }
-        val windows = captured.map {
+        android.util.Log.i(
+            "M0C",
+            "vd-observe display=$displayId chosen=${active.pkg}/${active.windowId} elements=${elements.size} " +
+                "windows=${captured.joinToString { "${it.pkg}/${it.windowId}:${it.elements.size}" + if (it.active) "*" else "" }}",
+        )
+        // The chosen window goes last: the planning layer takes the last application window as the foreground
+        // one and keeps only its elements, so any other order hands it a window whose elements were never read.
+        val windows = (captured.filter { it !== active } + active).map {
             Window(
                 pkg = it.pkg,
                 type = WindowType.APPLICATION,

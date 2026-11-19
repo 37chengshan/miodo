@@ -100,8 +100,8 @@ private const val WELCOME_OUT_MS = 260
 private const val SETTINGS_OUT_MS = 320
 
 class MainActivity : ComponentActivity() {
-    override fun onStart() { super.onStart(); SessionHolder.foreground = true }
-    override fun onStop() { SessionHolder.foreground = false; super.onStop() }
+    override fun onStart() { super.onStart(); SessionHolder.foreground = true; dev.pocketagent.m0c.OwnChatVisibility.set(true) }
+    override fun onStop() { SessionHolder.foreground = false; dev.pocketagent.m0c.OwnChatVisibility.set(false); super.onStop() }
     // Back from system settings, a permission dialog or the lock screen: that is when the phone's state may have
     // changed without an event we can hear. One source reads it; nothing polls.
     override fun onResume() { super.onResume(); dev.pocketagent.appui.ui.Readiness.refresh() }

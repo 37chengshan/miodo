@@ -56,7 +56,8 @@ class DisplayRunContractTest {
         val completed = StepEvent.Updated("run-1", 0, StepState.Done).applyTo(first)
         val second = StepEvent.Appended("run-1", "Check Wi-Fi").applyTo(completed)
 
-        assertEquals(listOf(Step("Find settings", StepState.Done), Step("Check Wi-Fi", StepState.Current)), second)
+        // A verified action is done the moment it is appended.
+        assertEquals(listOf(Step("Find settings", StepState.Done), Step("Check Wi-Fi", StepState.Done)), second)
         assertEquals(second, StepEvent.Planned("run-1", listOf("Old plan")).applyTo(second))
     }
 }

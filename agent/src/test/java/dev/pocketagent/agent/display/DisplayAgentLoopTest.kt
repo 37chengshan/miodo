@@ -310,4 +310,48 @@ class DisplayAgentLoopTest {
         assertEquals(1, events.count { it is dev.pocketagent.agent.StepEvent.Inserted })
         assertEquals(0, events.count { it is dev.pocketagent.agent.StepEvent.Appended })
     }
+
+    // --- a screen mid-transition --------------------------------------------------------------------------
+
+    @Test
+    fun aScreenMidTransitionIsReadAgainInsteadOfEndingTheRun() = kotlinx.coroutines.runBlocking {
+        // A tap opened a sub-page: for a moment the page that is sliding out has nothing visible and the new one
+        // is not laid out. That read is not a verdict on the task.
+        val gate = Gate()
+        val planner = DisplayPlanner { _, _, _ -> DisplayTool.Done("home-wifi") }
+        val result = loop(listOf(snapshot(1, emptyList()), settings(2)), planner, gate).run("check wifi")
+
+        assertEquals(LoopResult.Done("home-wifi"), result)
+    }
+
+    @Test
+    fun aScreenThatStaysUnreadableIsHandedBackAsNoView() = kotlinx.coroutines.runBlocking {
+        val gate = Gate()
+        val planner = DisplayPlanner { _, _, _ -> DisplayTool.Done("never") }
+        val blank = snapshot(1, emptyList())
+        val result = loop(List(MAX_BLIND_READS + 1) { blank }, planner, gate).run("check wifi")
+
+        assertEquals(LoopResult.HandedBack(LoopHandback.NO_VIEW), result)
+        assertTrue(gate.submissions.isEmpty())
+    }
+
+    // --- the owner's answer ---------------------------------------------------------------------------------
+
+    @Test
+    fun anOwnerWhoSaysNoIsToldSoAndNotThatThePhoneFailed() = kotlinx.coroutines.runBlocking {
+        val gate = Gate().apply { result = FlowResult(TaskState.IDLE, ActionResult(ActionStatus.NOT_DISPATCHED, "auth_cancel")) }
+        val planner = DisplayPlanner { _, nodes, _ -> DisplayTool.Tap(nodes.first { it.ref != null }.ref!!) }
+        val result = loop(listOf(settings(1)), planner, gate).run("check wifi")
+
+        assertEquals(LoopResult.HandedBack(LoopHandback.DECLINED, "auth_cancel"), result)
+    }
+
+    @Test
+    fun aPhoneWithoutAScreenLockIsNamedAsTheReason() = kotlinx.coroutines.runBlocking {
+        val gate = Gate().apply { result = FlowResult(TaskState.HANDOFF, ActionResult(ActionStatus.NOT_DISPATCHED, "no_secure_lock")) }
+        val planner = DisplayPlanner { _, nodes, _ -> DisplayTool.Tap(nodes.first { it.ref != null }.ref!!) }
+        val result = loop(listOf(settings(1)), planner, gate).run("check wifi")
+
+        assertEquals(LoopResult.HandedBack(LoopHandback.NO_LOCK, "no_secure_lock"), result)
+    }
 }

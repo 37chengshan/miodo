@@ -76,6 +76,18 @@ enum class TextKey {
     ReasonUncertain,
     /** "I could not read the screen of %1$s." */
     ReasonNoView,
+    /** "you didn’t allow it, so I didn’t do it" */
+    ReasonDeclined,
+    /** "this phone has no screen lock, so I can’t check it’s you…" */
+    ReasonNoLock,
+
+    // ---- a verified step, as the task card says it ----
+    /** "Tapped “%1$s”" */
+    StepTapped,
+    /** "Typed into “%1$s”" */
+    StepTyped,
+    StepScrolled,
+    StepWentBack,
 
     // ---- why an app was not opened ----
     RefusalNotInstalled,

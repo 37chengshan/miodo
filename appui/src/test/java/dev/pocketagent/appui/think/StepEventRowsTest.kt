@@ -66,9 +66,10 @@ class StepEventRowsTest {
 
             session.applyStep(StepEvent.Appended("run-1", "tap:Network & internet"))
             val steps = stepsOf(session)
-            assertEquals("the plan is kept", "打开设置", steps[0].text)
-            assertEquals("the action is last", "tap:Network & internet", steps.last().text)
-            assertEquals("and it is the current one", StepState.Current, steps.last().state)
+            assertEquals("the step under way is kept, and done", Step("打开设置", StepState.Done), steps[0])
+            assertEquals("the plan's guess gives way to what was done", 2, steps.size)
+            assertEquals("the action is last, in words", "Tapped “Network & internet”", steps.last().text)
+            assertEquals("and it is verified, so done", StepState.Done, steps.last().state)
         } finally {
             session.close()
         }

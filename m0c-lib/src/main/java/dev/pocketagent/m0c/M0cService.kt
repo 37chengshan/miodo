@@ -590,7 +590,11 @@ class M0cService : AccessibilityService() {
     fun labelOfNode(node: AccessibilityNodeInfo): String? {
         val hint = node.hintText?.toString()?.takeIf { it.isNotEmpty() }
         val raw = node.text?.toString()?.takeIf { it.isNotEmpty() && it != hint }
-        return raw ?: node.contentDescription?.toString()?.takeIf { it.isNotEmpty() }
+        val own = raw ?: node.contentDescription?.toString()?.takeIf { it.isNotEmpty() }
+        // The same rule the observation names elements by (collectElements): a clickable container with no text
+        // of its own is named by its children. Without it the label the owner approved ("发送") and the label
+        // checked at click time (none) were two different strings, and every send behind such a button was refused.
+        return own ?: if (node.isClickable && roleOf(node) != ElementRole.EDIT_TEXT) aggregateChildText(node, depth = 0) else null
     }
 
     private fun roleOf(node: AccessibilityNodeInfo): ElementRole {
@@ -817,15 +821,31 @@ class M0cService : AccessibilityService() {
      * was not shown, and it cannot submit anything. It still goes through the same gate as every other action —
      * this is only the physical injection.
      */
-    fun pressBack(): Boolean = runCatching {
-        performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
-    }.getOrDefault(false)
+    fun pressBack(displayId: Int = MAIN_DISPLAY_ID): Boolean {
+        if (displayId == MAIN_DISPLAY_ID) {
+            return runCatching {
+                performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            }.getOrDefault(false)
+        }
+        // A global action goes to the focused display, which is the owner's: pressed for a task on a virtual
+        // display it would back out of whatever the owner is looking at. The key has to be injected on the task's
+        // display, and only that display's lease shell may do it.
+        val transport = displayLeases[displayId]?.transport ?: return false
+        val output = runCatching { transport.exec("input -d $displayId keyevent 4", timeoutMs = 3_000) }
+            .getOrElse { return false }
+        return !output.contains("Error") && !output.contains("Exception")
+    }
 
-    fun dispatchGestureAt(x: Float, y: Float): Long {
+    /**
+     * Taps at ([x], [y]) on [displayId]. Without the display id the platform injects on the default display, so a
+     * tap meant for a virtual display lands on the owner's screen at the same coordinates.
+     */
+    fun dispatchGestureAt(x: Float, y: Float, displayId: Int = MAIN_DISPLAY_ID): Long {
         val gestureId = gestureCompletion.begin()
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            .setDisplayId(displayId)
             .build()
         val sent = dispatchGesture(
             gesture,
@@ -855,7 +875,7 @@ class M0cService : AccessibilityService() {
                 "nanos" to android.os.SystemClock.elapsedRealtimeNanos(),
             ),
         )
-        Log.i(TAG, "gesture-enqueue x=$x y=$y sent=$sent")
+        Log.i(TAG, "gesture-enqueue x=$x y=$y display=$displayId sent=$sent")
         if (!sent) gestureCompletion.cancelled(gestureId)
         return if (sent) gestureId else -1L
     }
@@ -1079,6 +1099,11 @@ class M0cService : AccessibilityService() {
         )
         val store: JournalStore = HookedJournalStore(JsonlJournalStore(paths.journal))
         journalStore = store
+        // The engine is this task's from here: its approval events go to the session (single APK, our package),
+        // and stop / endEngineFor find it. A loop run reaches here without startScenario, which is what left the
+        // approval unannounced in the chat and the capsule's Stop pointing at nothing.
+        currentTaskId = taskId
+        if (agentPackage == null) agentPackage = packageName
         return ApprovalEngine(
             config = config,
             observationBackend = observationBackendFor(displayId),
@@ -1089,7 +1114,7 @@ class M0cService : AccessibilityService() {
             hooks = EngineHooks { _, actionId -> FaultHooks.afterPreparation(actionId) },
             admissionHooks = AdmissionHooks { _, actionId -> FaultHooks.afterFinalObservation(actionId) },
             serviceFlight = serviceFlight,
-        )
+        ).also { currentEngine = it }
     }
 
     /**
@@ -1431,10 +1456,10 @@ class M0cService : AccessibilityService() {
         Log.i(TAG, "debug-observe windows=${windows.length()} elements=${elements.length()} ownUiPresent=$ownPresent")
     }
 
-    fun debugWindows() {
+    fun debugWindows(displayId: Int = MAIN_DISPLAY_ID) {
         val rows = JSONArray()
         onMain {
-            for (window in runCatching { windows }.getOrNull().orEmpty()) {
+            for (window in windowsForDisplay(displayId)) {
                 val root = runCatching { window.root }.getOrNull()
                 val pkg = root?.packageName?.toString()
                 val elements = JSONArray()
@@ -1454,6 +1479,9 @@ class M0cService : AccessibilityService() {
                     JSONObject()
                         .put("type", window.type)
                         .put("pkg", pkg)
+                        .put("id", window.id)
+                        .put("layer", window.layer)
+                        .put("rootNull", root == null)
                         .put("active", window.isActive)
                         .put("focused", window.isFocused)
                         .put("elements", elements),
@@ -1461,7 +1489,8 @@ class M0cService : AccessibilityService() {
             }
         }
         recorder.record("windows-dump", mapOf("windows" to rows))
-        Log.i(TAG, "windows-dump windows=${rows.length()}")
+        Log.i(TAG, "windows-dump display=$displayId windows=${rows.length()}")
+        rows.toString().chunked(900).forEach { Log.i(TAG, "windows-dump-row $it") }
     }
 
     fun debugOwnUi() {
@@ -1647,7 +1676,7 @@ class M0cService : AccessibilityService() {
                 }
             }
             "observe" -> debugObserve()
-            "windows" -> debugWindows()
+            "windows" -> debugWindows(intent.getIntExtra("display", MAIN_DISPLAY_ID))
             "ownui" -> debugOwnUi()
             "uidemo" -> debugUiDemo()
             "clear" -> debugClear()

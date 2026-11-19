@@ -28,6 +28,12 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonEngine -> R.string.agent_reason_engine
         TextKey.ReasonUncertain -> R.string.agent_reason_uncertain
         TextKey.ReasonNoView -> R.string.agent_reason_no_view
+        TextKey.ReasonDeclined -> R.string.agent_reason_declined
+        TextKey.ReasonNoLock -> R.string.agent_reason_no_lock
+        TextKey.StepTapped -> R.string.agent_step_tapped
+        TextKey.StepTyped -> R.string.agent_step_typed
+        TextKey.StepScrolled -> R.string.agent_step_scrolled
+        TextKey.StepWentBack -> R.string.agent_step_went_back
         TextKey.RefusalNotInstalled -> R.string.agent_refusal_not_installed
         TextKey.RefusalNoLauncher -> R.string.agent_refusal_no_launcher
         TextKey.RefusalBlocked -> R.string.agent_refusal_blocked

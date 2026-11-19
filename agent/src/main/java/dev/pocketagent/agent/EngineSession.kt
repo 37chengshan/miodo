@@ -386,19 +386,20 @@ class EngineSession(
             return
         }
 
-        // One launch, on the task's display, before the loop reads anything (TargetLaunch owns the decision).
-        launchTargetFromForeground(p)
-
-        val display = service.currentTaskDisplay()
-        val engineHandle = runCatching { service.newEngine(runId, displayId = display) }.getOrNull()
-        if (engineHandle == null) {
-            failDispatch(texts.text(TextKey.EngineUnreachable))
-            return
-        }
         // FIX1 P0-1: the loop blocks (approval waits, accessibility reads), so it runs on its own single thread.
         // Only the UI updates come back to Main — otherwise the approval card cannot be drawn and answered, and
         // the run deadlocks against the person it is waiting for.
         loopJob = scope.launch(LoopDispatcher.single) {
+            // One launch, on the task's display, before the loop reads anything (TargetLaunch owns the decision).
+            // It runs here and not on Main: a virtual-display launch is a round trip through the lease shell (up
+            // to its 20 s timeout), and on Main that froze the app into an ANR before the first step.
+            launchTargetFromForeground(p)
+            val display = service.currentTaskDisplay()
+            val engineHandle = runCatching { service.newEngine(runId, displayId = display) }.getOrNull()
+            if (engineHandle == null) {
+                scope.launch { if (activeRunId == runId) failDispatch(texts.text(TextKey.EngineUnreachable)) }
+                return@launch
+            }
             val run = DisplayRun(
                 engine = engineHandle,
                 planner = plannerForLoop,
@@ -439,22 +440,27 @@ class EngineSession(
         // observation backend and the pending approval of a finished one. The display lease is not ours to
         // close — it outlives a task and is released by the helper or by unregistering.
         engine()?.endEngineFor(runId)
-        updateTask(
+        // The card has to say how the run ended: a handback is a task that did not finish (the card opens on the
+        // steps it did get through), and only a question is the owner's turn. "Needs you" with nothing to answer
+        // left the card amber and closed, with no step to show.
+        endLoopTask(
             when (result) {
                 is dev.pocketagent.agent.display.LoopResult.Done -> TaskState.Done
-                else -> TaskState.NeedsYou
+                is dev.pocketagent.agent.display.LoopResult.Ask -> TaskState.YourTurn
+                // The owner said no: the task stopped because they chose so, it did not fail.
+                is dev.pocketagent.agent.display.LoopResult.HandedBack ->
+                    if (result.reason == dev.pocketagent.agent.display.LoopHandback.DECLINED) TaskState.Stopped else TaskState.Failed
             },
-            ended = true,
         )
         val line = when (result) {
             is dev.pocketagent.agent.display.LoopResult.Done -> texts.text(TextKey.LoopDone, result.answer)
             is dev.pocketagent.agent.display.LoopResult.Ask -> texts.text(TextKey.LoopAsk, result.question)
             is dev.pocketagent.agent.display.LoopResult.HandedBack -> texts.text(
                 TextKey.LoopHandedBack,
-                texts.text(LoopOutcome.reasonKey(result.reason), *LoopOutcome.reasonArgs(result.reason, p.pkg).toTypedArray()),
+                texts.text(LoopOutcome.reasonKey(result.reason), *LoopOutcome.reasonArgs(result.reason, p.app.ifBlank { p.pkg }).toTypedArray()),
             )
         }
-        mutable.update { it.copy(mood = Mood.Done, thinking = false, rows = it.rows + Row.Assistant(++seq, line)) }
+        mutable.update { it.copy(mood = Mood.Done, thinking = false, waiting = null, rows = it.rows + Row.Assistant(++seq, line)) }
     }
 
     /**
@@ -489,12 +495,26 @@ class EngineSession(
                     ),
                 )
             }
-            val steps = event.applyTo(task.steps)
+            val worded = if (event is StepEvent.Appended) event.copy(text = LoopOutcome.stepText(event.text, texts)) else event
+            val steps = worded.applyTo(task.steps)
             if (steps == task.steps) return@update ui
+            // Once the loop acts, what it did is the list: the plan's later steps were a guess made before the
+            // screen was read, and leaving them under the real actions shows two versions of the same task.
+            val upcoming = if (event is StepEvent.Appended) emptyList() else task.upcoming
+            // A verified action after an approval means the owner answered and it happened: the card is no longer
+            // waiting on them.
+            val answered = event is StepEvent.Appended && ui.waiting is Waiting.Approve
             ui.copy(
-                rows = ui.rows.map { if (it.id == task.id) task.copy(steps = steps) else it },
+                rows = ui.rows.map {
+                    if (it.id == task.id) {
+                        task.copy(steps = steps, upcoming = upcoming, state = if (answered) TaskState.Running else task.state)
+                    } else {
+                        it
+                    }
+                },
+                waiting = if (answered) null else ui.waiting,
                 // The loop keeps the run alive while it works; the row must say so.
-                mood = if (ui.mood == Mood.Thinking) Mood.Working else ui.mood,
+                mood = if (ui.mood == Mood.Thinking || answered) Mood.Working else ui.mood,
             )
         }
     }
@@ -529,7 +549,10 @@ class EngineSession(
             // application id: this app id is `...appui.proto` while the code namespace is `...appui`, so a
             // `"$pkg.inbox.InboxActivity"` is a class that does not exist and every launch fails with
             // `Error type 3` — which the caller then reports as an observation failure.
-            val activity = component.activity ?: engine()?.inboxActivityClass() ?: run {
+            // Our own package as a target means the bundled inbox, never the launcher entry: the launcher activity
+            // is the chat itself, and opening it on the task's display moved the owner's whole app off their screen.
+            val ownPackage = resolved.pkg == context.packageName
+            val activity = (if (ownPackage) engine()?.inboxActivityClass() else component.activity) ?: run {
                 Log.w("EngineSession", "inbox activity is not resolvable; refusing the launch")
                 return
             }
@@ -604,11 +627,14 @@ class EngineSession(
                 say(texts.text(TextKey.AutoApproved, to))
             }
             "agent-approval" -> {
-                val app = payload.optString("app", plan?.app ?: "M0 Inbox")
+                // The engine names the package; the card names the app the owner asked for.
+                val pkg = payload.optString("app")
+                val app = plan?.takeIf { it.pkg == pkg && it.app.isNotBlank() }?.app ?: pkg.ifBlank { plan?.app ?: "" }
                 val to = payload.optString("to", plan?.to ?: "")
                 val body = payload.optString("body", plan?.body ?: "")
                 mutable.update { it.copy(waiting = Waiting.Approve(app, to, body), mood = Mood.Waiting) }
-                updateTask(TaskState.NeedsYou, waiting = true)
+                // The loop's steps stay: rebuilding them from the plan here wiped every verified action off the card.
+                setTaskState(TaskState.NeedsYou)
             }
             "agent-flow" -> {
                 val engineState = payload.optString("state")
@@ -645,6 +671,34 @@ class EngineSession(
                     AgentRunService.stop(context)
                 }
             }
+        }
+    }
+
+    /**
+     * Ends a loop run's row. Unlike [updateTask] it keeps the steps the loop appended — rebuilding them from the
+     * plan is what wiped every verified action off the card the moment the run ended. Only the step still under
+     * way takes the outcome: done when the task is answered, failed when it was handed back.
+     */
+    /** Changes only the task's state, keeping its steps (see [endLoopTask]). */
+    private fun setTaskState(taskState: TaskState) {
+        mutable.update { ui ->
+            val old = ui.rows.lastOrNull { it is Row.Task } as? Row.Task ?: return@update ui
+            ui.copy(rows = ui.rows.map { if (it.id == old.id) old.copy(state = taskState) else it })
+        }
+    }
+
+    private fun endLoopTask(taskState: TaskState) {
+        mutable.update { ui ->
+            val old = ui.rows.lastOrNull { it is Row.Task } as? Row.Task ?: return@update ui
+            val steps = old.steps.map { step ->
+                when {
+                    step.state != StepState.Current -> step
+                    taskState == TaskState.Done -> step.copy(state = StepState.Done)
+                    taskState == TaskState.Failed -> step.copy(state = StepState.Failed)
+                    else -> step
+                }
+            }
+            ui.copy(rows = ui.rows.map { if (it.id == old.id) old.copy(steps = steps, state = taskState, endedAt = clock(), upcoming = emptyList()) else it })
         }
     }
 

@@ -100,6 +100,27 @@ public final class Main {
         return out.length() == 0 ? "(none)" : out.toString();
     }
 
+    /**
+     * An editor focused on this display (the agent typing into a field) would otherwise bring the soft keyboard up
+     * on the phone's own screen: a display without system decorations falls back to the default display for its
+     * IME. HIDE keeps it off both screens; the agent writes text through accessibility and never needs one.
+     *
+     * Silent either way: the app reads this process's first line as its reply, so nothing may be printed before
+     * "OK", and a missing API only means the old behaviour (a keyboard that shows), never a failed display.
+     */
+    private static void hideImeOn(int displayId) {
+        try {
+            Class<?> serviceManager = Class.forName("android.os.ServiceManager");
+            android.os.IBinder binder = (android.os.IBinder) serviceManager
+                    .getMethod("getService", String.class).invoke(null, "window");
+            Object wm = Class.forName("android.view.IWindowManager$Stub")
+                    .getMethod("asInterface", android.os.IBinder.class).invoke(null, binder);
+            Method set = wm.getClass().getMethod("setDisplayImePolicy", int.class, int.class);
+            set.invoke(wm, displayId, 2 /* WindowManager.DISPLAY_IME_POLICY_HIDE */);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void main(String[] args) {
         Looper.prepareMainLooper();
         try {
@@ -238,6 +259,7 @@ public final class Main {
             System.out.println("ERROR createVirtualDisplay returned null");
             System.exit(5);
         }
+        hideImeOn(display.getDisplay().getDisplayId());
         System.out.println("OK display=" + display.getDisplay().getDisplayId()
                 + " size=" + width + "x" + height);
         System.out.flush();

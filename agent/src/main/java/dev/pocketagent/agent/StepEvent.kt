@@ -30,7 +30,13 @@ internal fun StepEvent.applyTo(steps: List<Step>): List<Step> = when (this) {
     } else {
         steps
     }
-    is StepEvent.Appended -> steps + Step(text, StepState.Current)
+    // An appended step is a verified effect, so it is done the moment it arrives, and so is whatever was under way
+    // before it (the launch, or the planned step the action carried out).
+    // The planned steps still waiting were a guess made before the screen was read; once the loop acts, what it did
+    // replaces them rather than sitting under them.
+    is StepEvent.Appended -> steps.filter { it.state != StepState.Waiting }
+        .map { if (it.state == StepState.Current) it.copy(state = StepState.Done) else it } +
+        Step(text, StepState.Done)
     is StepEvent.Inserted -> {
         val kind = when (reason) {
             StepInsertionReason.Interruption -> StepKind.Inserted

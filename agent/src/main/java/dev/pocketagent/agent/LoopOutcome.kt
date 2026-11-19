@@ -41,11 +41,28 @@ object LoopOutcome {
         LoopHandback.ENGINE -> TextKey.ReasonEngine
         LoopHandback.UNCERTAIN -> TextKey.ReasonUncertain
         LoopHandback.NO_VIEW -> TextKey.ReasonNoView
+        LoopHandback.DECLINED -> TextKey.ReasonDeclined
+        LoopHandback.NO_LOCK -> TextKey.ReasonNoLock
     }
 
     /** The reason for a handback, reading `pkg` only where the sentence names the app. */
-    fun reasonArgs(handback: LoopHandback, pkg: String): List<String> =
-        if (handback == LoopHandback.NO_VIEW) listOf(pkg) else emptyList()
+    fun reasonArgs(handback: LoopHandback, app: String): List<String> =
+        if (handback == LoopHandback.NO_VIEW) listOf(app) else emptyList()
+
+    /**
+     * The line a verified step shows the owner. The loop's own line (`tap:<label>`, `type:<label>`, `scroll:…`,
+     * `back`) is for the model's history; the card says it in words.
+     */
+    fun stepText(line: String, texts: Texts): String {
+        val label = line.substringAfter(':', "")
+        return when (line.substringBefore(':')) {
+            "tap" -> texts.text(TextKey.StepTapped, label)
+            "type" -> texts.text(TextKey.StepTyped, label)
+            "scroll" -> texts.text(TextKey.StepScrolled)
+            "back" -> texts.text(TextKey.StepWentBack)
+            else -> line
+        }
+    }
 
     /** The line for a launch that was refused before anything opened. */
     fun launchRefusedLine(pkg: String, reason: LaunchTarget.Refusal): Pair<TextKey, List<String>> =
