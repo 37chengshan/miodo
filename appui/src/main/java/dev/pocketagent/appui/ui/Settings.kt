@@ -120,7 +120,7 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
                     ThemeMode.Light -> R.string.look_light
                     ThemeMode.Dark -> R.string.look_dark
                 }), onClick = { go(SettingsPage.Appearance) })
-            SettingRow(stringResource(R.string.settings_approval), value = stringResource(R.string.approval_every), last = true, onClick = { go(SettingsPage.Approval) })
+            SettingRow(stringResource(R.string.settings_approval), value = stringResource(if (remember { dev.pocketagent.m0c.HandsOffPref.get(ctx) }) R.string.approval_hands_off else R.string.approval_every), last = true, onClick = { go(SettingsPage.Approval) })
         }
         // VD mode (tt 2026-11-18): how a task runs, the wireless debugging link, and the live picture.
         Section(stringResource(R.string.settings_vd)) {
@@ -188,9 +188,19 @@ private fun NamesPage(onBack: () -> Unit) {
 
 @Composable
 private fun ApprovalPage(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    // 完全放手 (tt 2026-11-19): the engine approves for the owner; every check still runs. Read live by the engine.
+    var handsOff by remember { mutableStateOf(dev.pocketagent.m0c.HandsOffPref.get(ctx)) }
+    fun pick(on: Boolean) { handsOff = on; dev.pocketagent.m0c.HandsOffPref.set(ctx, on) }
     GroupedPage(stringResource(R.string.settings_approval), onBack) {
-        Section(footer = stringResource(R.string.approval_footer)) {
-            SettingRow(stringResource(R.string.approval_every), sub = stringResource(R.string.approval_every_sub), chevron = false, trailing = { StatusMark(true) })
+        Section(footer = stringResource(if (handsOff) R.string.approval_footer_hands_off else R.string.approval_footer)) {
+            SettingRow(stringResource(R.string.approval_every), sub = stringResource(R.string.approval_every_sub), chevron = false,
+                trailing = { if (!handsOff) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) }, onClick = { pick(false) })
+            SettingRow(stringResource(R.string.approval_hands_off), sub = stringResource(R.string.approval_hands_off_sub), chevron = false, last = true,
+                trailing = { if (handsOff) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) }, onClick = { pick(true) })
+        }
+        // How the owner confirms only matters while they are asked to.
+        if (!handsOff) Section {
             SettingRow(stringResource(R.string.approval_unlock), value = stringResource(R.string.approval_unlock_value), chevron = false, last = true)
         }
     }

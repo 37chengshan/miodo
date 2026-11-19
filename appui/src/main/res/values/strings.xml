@@ -116,7 +116,10 @@
     <string name="approval_every_sub">发消息前都会给你看内容，确认后才发</string>
     <string name="approval_unlock">确认方式</string>
     <string name="approval_unlock_value">指纹或锁屏密码</string>
-    <string name="approval_footer">现在只有这一种方式。更省事的方式（比如低风险的自动发）以后再加。</string>
+    <string name="approval_footer">选「完全放手」后，它会直接发出去，不再问你。随时可以切回来。</string>
+    <string name="approval_hands_off">完全放手</string>
+    <string name="approval_hands_off_sub">不问你，直接发；每一步照样核对，同一条只发一次</string>
+    <string name="approval_footer_hands_off">发之前不再给你看内容。按钮换了字、屏幕变了，它照样会停下来。想自己把关就切回「每次确认」。</string>
     <string name="about_port">Poki（iOS）的 Android 移植版，以 AGPL-3.0 开源。</string>
     <string name="about_license">许可证</string>
     <string name="about_oss">用到的开源项目</string>

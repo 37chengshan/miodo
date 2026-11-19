@@ -116,7 +116,10 @@
     <string name="approval_every_sub">You see each message and confirm before it is sent</string>
     <string name="approval_unlock">Confirm with</string>
     <string name="approval_unlock_value">Fingerprint or screen lock</string>
-    <string name="approval_footer">This is the only mode for now. Lighter modes (like auto-send for low-risk steps) may come later.</string>
+    <string name="approval_footer">With Hands-off, it sends straight away without asking you. You can switch back any time.</string>
+    <string name="approval_hands_off">Hands-off</string>
+    <string name="approval_hands_off_sub">Sends without asking; every step is still checked, and each message goes once</string>
+    <string name="approval_footer_hands_off">You will not see messages before they go. If a button changes or the screen moves on, it still stops. Switch back to Every time to check each one yourself.</string>
     <string name="about_port">An Android port of Poki (iOS), open source under AGPL-3.0.</string>
     <string name="about_license">License</string>
     <string name="about_oss">Open source</string>
