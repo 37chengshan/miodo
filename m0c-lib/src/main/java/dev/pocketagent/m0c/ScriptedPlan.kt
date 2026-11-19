@@ -244,11 +244,24 @@ class ScriptedPlan(
     )
 
     /** The OS may refuse a background launch (vivo/Funtouch); report it instead of a vague handoff. */
+    /**
+     * Waits until the target is the app the owner is looking at.
+     *
+     * On a bound display "the app in front" is the one in front *on that display*: the owner's screen keeps
+     * showing whatever it showed, so asking the main screen would report a target that is plainly running as
+     * blocked — and the task would be handed back before a single action ran.
+     */
     private fun awaitTargetForeground(timeoutMillis: Long = 12_000L): Boolean {
         val deadline = android.os.SystemClock.uptimeMillis() + timeoutMillis
+        val display = service.currentTaskDisplay()
         while (android.os.SystemClock.uptimeMillis() <= deadline) {
             val active = runCatching {
-                service.captureAppWindows().lastOrNull { it.active }?.pkg
+                if (display == dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
+                    service.captureAppWindows().lastOrNull { it.active }?.pkg
+                } else {
+                    // The bound display's own windows, newest first; the top one is the app in front there.
+                    service.captureAppWindowsOn(display).lastOrNull()?.pkg
+                }
             }.getOrNull()
             if (active == targetPkg) return true
             Thread.sleep(100)
@@ -256,19 +269,36 @@ class ScriptedPlan(
         return false
     }
 
+    /**
+     * Opens the target on the display this task is bound to.
+     *
+     * A plain `startActivity` with REORDER_TO_FRONT always lands on the owner's screen: the platform refuses a
+     * cross-display start from the app's uid, and the reorder then drags the task that was already on the virtual
+     * display back to the main one. The symptom is an observation that cannot see anything, which blames the
+     * observation layer for a launch that never went where the task lives. The lease's shell is the only channel
+     * that can start an activity on another display, so a bound display goes through it — and a refusal stays a
+     * refusal.
+     */
     private fun openTarget() {
+        val activity = if (targetPkg == service.packageName) {
+            service.inboxActivityClass() ?: "$targetPkg.MainActivity"
+        } else {
+            "$targetPkg.MainActivity"
+        }
+        val display = service.currentTaskDisplay()
+        if (display != dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
+            val launched = service.launchOnTaskDisplay(targetPkg, activity)
+            Log.i(M0cService.TAG, "plan-open-target display=$display launched=$launched scenario=$scenario")
+            if (launched) return
+            // No fallback: starting on the main display is what moved a task off the virtual one.
+            Log.w(M0cService.TAG, "plan-open-refused display=$display scenario=$scenario")
+            return
+        }
         val intent = Intent().apply {
-            setClassName(
-                targetPkg,
-                if (targetPkg == service.packageName) {
-                    service.inboxActivityClass() ?: "$targetPkg.MainActivity"
-                } else {
-                    "$targetPkg.MainActivity"
-                },
-            )
+            setClassName(targetPkg, activity)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         }
         service.onMain { service.startActivity(intent) }
-        Log.i(M0cService.TAG, "plan-open-target scenario=$scenario")
+        Log.i(M0cService.TAG, "plan-open-target display=0 scenario=$scenario")
     }
 }

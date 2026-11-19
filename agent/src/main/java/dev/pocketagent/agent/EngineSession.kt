@@ -449,6 +449,7 @@ class EngineSession(
                     Log.w("EngineSession", "a virtual display is registered but none resolved; refusing the launch")
                     return
                 }
+                Log.w("EngineSession", "launch-main-display-path pkg=${p.pkg} activity=$activity")
                 launcher(intent)
             } else {
                 // Starting an activity on another display is a privileged operation: an app can only do it for a
