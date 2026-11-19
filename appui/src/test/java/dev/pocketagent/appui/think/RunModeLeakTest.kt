@@ -61,12 +61,15 @@ class RunModeLeakTest {
         )
         try {
             session.send("first", RunOptions(RunMode.Foreground))
+            assertEquals("the long-pressed choice is the one this task runs in", RunMode.Foreground, session.activeRunMode)
             preference = RunMode.Auto // unchanged storage: the override was for one task only
             session.send("second")
 
-            // One resolution per task, and the second is the stored preference again.
+            // One resolution per task, and the second is the stored preference again — both what was read
+            // and what the task will actually run in.
             assertEquals("one mode resolution per task", 2, reads.size)
             assertEquals(listOf(RunMode.Auto, RunMode.Auto), reads)
+            assertEquals("the next task must not inherit the long-press", RunMode.Auto, session.activeRunMode)
         } finally {
             session.close()
         }
@@ -81,6 +84,7 @@ class RunModeLeakTest {
             session.send("b", RunOptions(RunMode.Foreground))
             session.send("c")
             assertEquals("three tasks, three resolutions", 3, reads.size)
+            assertEquals("the plain send used the stored preference", RunMode.VirtualOnly, session.activeRunMode)
             assertEquals(listOf(RunMode.VirtualOnly, RunMode.VirtualOnly, RunMode.VirtualOnly), reads)
         } finally {
             session.close()

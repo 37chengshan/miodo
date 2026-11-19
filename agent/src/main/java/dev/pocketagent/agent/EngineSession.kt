@@ -123,8 +123,14 @@ class EngineSession(
         mutable.update { it.copy(rows = it.rows + Row.User(++seq, text) + Row.Assistant(++seq, reply)) }
     }
 
-    /** The mode this task runs in: resolved once per send, never re-read afterwards. */
-    private var frozenMode: RunMode = RunMode.Auto
+    /**
+     * The mode the running task was started in, resolved once per send and never re-read afterwards.
+     *
+     * Readable because the UI has to *say* it: the owner picked a mode, and a task that quietly ignored it
+     * would look like the setting does nothing (S5 shows it on the task card).
+     */
+    var activeRunMode: RunMode = RunMode.Auto
+        private set
 
     /** A send without an override: the stored preference decides, exactly like [send] with empty options. */
     override fun send(text: String) = send(text, RunOptions())
@@ -138,7 +144,7 @@ class EngineSession(
      */
     override fun send(text: String, options: RunOptions) {
         if (text.isBlank()) return
-        frozenMode = options.resolveMode(preferredRunMode())
+        activeRunMode = options.resolveMode(preferredRunMode())
         if (AgentLogic.rejectsSend(state.value)) {
             say(texts.text(TextKey.Busy))
             return
