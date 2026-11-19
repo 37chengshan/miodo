@@ -23,7 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,7 +38,6 @@ import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -189,14 +187,11 @@ fun Composer(
                     files = { menu = false; files.launch(arrayOf("image/*", "application/pdf", "text/plain", "text/markdown", "application/json")) })
             }
             Box(Modifier.weight(1f).heightIn(min = 40.dp).padding(vertical = 9.dp), contentAlignment = Alignment.CenterStart) {
-                if (draft.isEmpty()) BasicText(if (attachments.isEmpty()) stringResource(R.string.composer_hint, agentName()) else stringResource(R.string.composer_hint_add), maxLines = 1,
-                    style = TextStyle(color = t.homePlaceholder, fontSize = IosType.body))
-                // A value with a cursor, so text put in from outside (a pill, "rename") leaves the cursor at its end.
-                var value by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length))) }
-                if (value.text != draft) value = androidx.compose.ui.text.input.TextFieldValue(draft, androidx.compose.ui.text.TextRange(draft.length))
-                BasicTextField(value, { value = it; if (it.text != draft) onDraft(it.text) }, Modifier.fillMaxWidth().heightIn(max = 140.dp).onFocusChanged { typing = it.isFocused }
-                    .focusRequester(field), maxLines = 6,
-                    textStyle = TextStyle(color = t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.25f), cursorBrush = SolidColor(t.blue))
+                // Text put in from outside (a pill, "rename") leaves the caret at its end (SoftField).
+                SoftField(draft, onDraft, Modifier.fillMaxWidth().heightIn(max = 140.dp).onFocusChanged { typing = it.isFocused }.focusRequester(field),
+                    hint = if (attachments.isEmpty()) stringResource(R.string.composer_hint, agentName()) else stringResource(R.string.composer_hint_add),
+                    hintColor = t.homePlaceholder, singleLine = false, maxLines = 6,
+                    textStyle = TextStyle(color = t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.25f))
             }
             val canSend = draft.isNotBlank() || attachments.isNotEmpty()
             // FIX1 #9: the primary action becomes Send once there is something to send, and dictation must not

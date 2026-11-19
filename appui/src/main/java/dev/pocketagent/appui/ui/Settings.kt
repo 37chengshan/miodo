@@ -15,13 +15,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -30,7 +29,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pocketagent.appui.R
@@ -150,21 +148,26 @@ internal fun FieldRow(label: String, value: String, onChange: (String) -> Unit, 
     val ime = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     // AUDIT C6: the whole row (label, padding, empty hint) focuses the field, not only the text line.
     // A gesture, not a clickable, so TalkBack still sees one node; the trailing control takes its own taps.
+    // Focus answers the tap (tt 2026-11-18): the label turns blue and a blue line draws itself under the row.
+    var focused by remember { mutableStateOf(false) }
+    val labelInk by androidx.compose.animation.animateColorAsState(if (focused) t.blue else t.secondaryLabel, tween(Motion.focusMs, easing = Motion.easeOut), label = "label")
+    val under by androidx.compose.animation.core.animateFloatAsState(if (focused) 1f else 0f, tween(if (focused) 220 else Motion.focusMs, easing = Motion.easeOut), label = "under")
     Column(Modifier.fillMaxWidth()
         .pointerInput(Unit) { detectTapGestures { runCatching { field.requestFocus() }; ime?.show() } }
         .padding(start = 16.dp, end = 16.dp, top = 10.dp)) {
-        BasicText(label, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+        BasicText(label, style = TextStyle(color = labelInk, fontSize = IosType.footnote))
         Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
-                if (value.isEmpty()) BasicText(hint, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.body))
-                BasicTextField(value, onChange, Modifier.fillMaxWidth().focusRequester(field).semantics { contentDescription = label }, singleLine = true, cursorBrush = SolidColor(t.blue),
-                    textStyle = TextStyle(color = t.label, fontSize = IosType.body),
-                    visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+                SoftField(value, onChange, Modifier.fillMaxWidth().focusRequester(field).semantics { contentDescription = label },
+                    hint = hint, textStyle = TextStyle(color = t.label, fontSize = IosType.body), secret = secret, onFocus = { focused = it },
                     keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Next, autoCorrectEnabled = false))
             }
             if (trailing != null) { Spacer(Modifier.width(8.dp)); trailing() }
         }
-        if (!last) Box(Modifier.fillMaxWidth().height(0.5.dp).background(t.line))
+        Box(Modifier.fillMaxWidth().height(1.dp)) {
+            if (!last) Box(Modifier.fillMaxWidth().height(0.5.dp).background(t.line))
+            Box(Modifier.fillMaxWidth().height(1.dp).graphicsLayer { scaleX = under; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, .5f); alpha = under }.background(t.blue))
+        }
     }
 }
 

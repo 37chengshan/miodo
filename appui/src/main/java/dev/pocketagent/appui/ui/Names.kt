@@ -10,14 +10,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -100,10 +98,10 @@ private fun NameField(label: String, value: String, hint: String, ime: ImeAction
     val t = tint
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         BasicText(label, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(t.fill).padding(horizontal = 14.dp, vertical = 12.dp)) {
-            if (value.isEmpty()) BasicText(hint, style = TextStyle(color = t.tertiaryLabel, fontSize = IosType.body))
-            BasicTextField(value, { onValue(it.take(MAX_NAME)) }, Modifier.fillMaxWidth(), singleLine = true,
-                textStyle = TextStyle(color = t.label, fontSize = IosType.body), cursorBrush = SolidColor(t.blue),
+        var focused by remember { mutableStateOf(false) }
+        Box(Modifier.fillMaxWidth().focusRing(focused, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+            SoftField(value, { onValue(it.take(MAX_NAME)) }, Modifier.fillMaxWidth(), hint = hint,
+                textStyle = TextStyle(color = t.label, fontSize = IosType.body), onFocus = { focused = it },
                 keyboardOptions = KeyboardOptions(imeAction = ime))
         }
     }
