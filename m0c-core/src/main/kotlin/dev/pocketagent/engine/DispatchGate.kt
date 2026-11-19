@@ -61,6 +61,11 @@ internal class DispatchGate(
     private val serviceFlight: ServiceFlight = ServiceFlight(),
 ) {
     private val permitCounter = AtomicLong(0L)
+
+    private companion object {
+        /** The hands-off path is a real binding too, so one comparison covers both worlds. */
+        val MAIN_BINDING = dev.pocketagent.contracts.DisplayBinding(MAIN_DISPLAY_ID, "main", "main")
+    }
     fun isOwnUi(request: ActionRequest): Boolean {
         val target = request.target
         // Whitelist: our own package is dispatchable only through the one whitelisted
@@ -76,9 +81,12 @@ internal class DispatchGate(
     /** True when the action's target package is on the app blocklist (see [AppBlocklist]). */
     fun isBlockedApp(request: ActionRequest): Boolean = AppBlocklist.blocked(request.target.pkg)
 
+    /** The binding behind [displayId] right now, or null (the main display is always "bound" to itself). */
+    fun bindingFor(displayId: Int): dev.pocketagent.contracts.DisplayBinding? =
+        if (displayId == MAIN_DISPLAY_ID) MAIN_BINDING else config.displayBindings.currentBinding(displayId)
+
     /** True for the main display, and for any other display a virtual-display backend is currently bound to. */
-    fun isDisplayDispatchable(displayId: Int): Boolean =
-        displayId == MAIN_DISPLAY_ID || displayId in config.boundDisplays
+    fun isDisplayDispatchable(displayId: Int): Boolean = bindingFor(displayId) != null
 
     fun precheck(request: ActionRequest): GateRefusal? {
         if (stopBlocks()) return GateRefusal(refuse("stopped"), Stage.STOPPED)

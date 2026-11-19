@@ -31,13 +31,13 @@ data class EngineConfig(
     val targetActivity: String? = null,
 
     /**
-     * S3: displays a [dev.pocketagent.contracts.DisplayObservationBackend] is bound to right now.
+     * S3: the live source of virtual-display bindings.
      *
-     * VD-MB-S3 replaces M-A's blanket "any non-zero display is refused" with this: a non-zero display is
-     * dispatchable **only while a backend is bound to it**, so the rule narrows without ever letting a request
-     * through that nothing can observe. Empty (the default) keeps the old behaviour exactly.
+     * It is a *source*, not a set: the engine re-reads it at precheck, after authentication and before the commit,
+     * so a lease that expires or a display id that is reused mid-approval cancels the action. [DisplayBindings.NONE]
+     * (the default) keeps the hands-off world, where only the main display is dispatchable.
      */
-    val boundDisplays: Set<Int> = emptySet(),
+    val displayBindings: dev.pocketagent.contracts.DisplayBindings = dev.pocketagent.contracts.DisplayBindings.NONE,
 
     /** Reject observations older than this many wall-clock millis. */
     val observationMaxAgeMillis: Long = 15_000L,

@@ -162,6 +162,9 @@ class ApprovalEngine(
             observedIncarnation = observation.incarnation,
             issuedElapsed = clock.elapsedRealtime(),
             ttlElapsed = clock.elapsedRealtime() + config.approvalTtlMillis,
+            // Frozen now: the two later re-checks compare the live binding against this, so a screen that is
+            // replaced or rebound mid-approval cannot inherit the permission.
+            displayBinding = gate.bindingFor(boundRequest.target.displayId),
         )
         journal.record(
             taskId = taskId,
@@ -363,6 +366,15 @@ class ApprovalEngine(
     private fun dispatchApproved(approval: Approval): FlowResult {
         val actionId = approval.action.actionId
         if (stopBlocks()) return stopped(actionId, approval)
+
+        // Round 2: the display binding is re-read here — this runs both when authentication returns and again
+        // immediately before the commit, and `mutations.skipRecheck` must not skip it: a lease that expired, a
+        // helper that exited, a link that dropped or a display id reused for a new screen all revoke the approval
+        // before any physical input.
+        val liveBinding = gate.bindingFor(approval.action.target.displayId)
+        if (liveBinding != approval.displayBinding) {
+            return handoff(actionId, "display_binding_changed", approval)
+        }
 
         val observation = observationBackend.observe(taskId, epoch)
         if (stopBlocks()) return stopped(actionId, approval)
