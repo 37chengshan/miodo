@@ -54,7 +54,32 @@ sealed interface Row {
 data class Quote(val id: Long, val excerpt: String)
 
 enum class StepState { Done, Current, Waiting, Failed }
-data class Step(val text: String, val state: StepState)
+
+/**
+ * Where a step came from (tt 2026-11-18): [Normal] is a planned step or one the loop appended after acting;
+ * [Inserted] is one the loop added mid-task to deal with something in the way (an ad, a pop-up), shown as such.
+ */
+enum class StepKind { Normal, Inserted }
+data class Step(val text: String, val state: StepState, val kind: StepKind = StepKind.Normal)
+
+/** Where a task runs (tt 2026-11-18): the owner picks one in Settings and may override it per task. */
+enum class RunMode {
+    /** On the hidden display when the app allows it, otherwise on the owner's screen after saying so. */
+    Auto,
+    /** Never takes the owner's screen: an app that refuses the hidden display fails and is handed back. */
+    VirtualOnly,
+    /** On the owner's own screen (hands-off), every step visible there. */
+    Foreground,
+}
+
+/** A point on the agent's screen as fractions of its width and height (0..1). */
+data class Tap(val x: Float, val y: Float)
+
+/**
+ * One picture of the screen the agent is working on, for the floating live window, the approval card and the
+ * result card. [seq] grows with every new picture; [tap] is the last tap the agent made before this picture.
+ */
+data class LiveFrame(val image: android.graphics.Bitmap, val seq: Long, val displayId: Int, val tap: Tap? = null)
 
 enum class TaskState { Running, NeedsYou, YourTurn, Done, Failed, Stopped }
 
@@ -69,6 +94,8 @@ sealed interface Waiting {
         val to: String,
         val body: String,
         val requestId: Long = IDS.incrementAndGet(),
+        /** The screen at the moment the approval was asked for: what exactly is being approved. */
+        val frame: LiveFrame? = null,
     ) : Waiting
 
     /** Process-local ids for pending approvals; unique per request for the life of the process. */

@@ -1,6 +1,8 @@
 package dev.pocketagent.agent
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** UI-facing session. The app reads [state]; approvals remain in M0-C. */
 interface AgentSession {
@@ -34,4 +36,12 @@ interface AgentSession {
 
 
     fun close()
+
+    /** The agent's screen while a task runs, then its last picture; null when there is nothing to show. */
+    val liveFrame: StateFlow<LiveFrame?> get() = NO_FRAME
+
+    /** The owner takes over: the task's app moves to the owner's screen and the agent waits. */
+    fun takeOver() {}
 }
+
+private val NO_FRAME: StateFlow<LiveFrame?> = MutableStateFlow<LiveFrame?>(null).asStateFlow()
