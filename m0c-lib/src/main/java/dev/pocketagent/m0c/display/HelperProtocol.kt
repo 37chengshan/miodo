@@ -1,0 +1,156 @@
+package dev.pocketagent.m0c.display
+
+/**
+ * The line protocol between the app and the helper process.
+ *
+ * The helper is a separate `app_process` started by the app over its own adb shell: the app writes
+ * one command per line to its stdin and reads one reply per line from its stdout. Keeping the
+ * parsing here (pure, no I/O) means the framing rules are testable without a device, and both the
+ * device implementation and its fakes agree on what a valid reply is.
+ *
+ * Replies are deliberately small lines; the only unbounded thing on the channel is a PNG path, so
+ * every field is length-checked before it is used.
+ */
+object HelperProtocol {
+
+    /** Largest reply line we accept, in characters. A longer line is a broken helper, not data. */
+    const val MAX_LINE_CHARS: Int = 512
+
+    /** Largest encoded frame we accept from the stream, in bytes (a key frame is ~a few hundred KB). */
+    const val MAX_FRAME_BYTES: Int = 8 * 1024 * 1024
+
+    /** Per-frame header: 1 byte flags, 4 bytes length, 8 bytes pts. */
+    const val FRAME_HEADER_BYTES: Int = 13
+
+    const val FRAME_FLAG_CONFIG: Int = 1
+    const val FRAME_FLAG_KEY: Int = 2
+
+    sealed interface Reply {
+        /** `OK display=<id> size=<w>x<h>` — the display exists. */
+        data class Ready(val displayId: Int) : Reply
+
+        /** `STREAMING <port> fps=<n>` — the H.264 encoder is listening on loopback. */
+        data class Streaming(val port: Int, val fps: Int) : Reply
+
+        /** `FRAME <path> <w>x<h>` — a PNG still was written. */
+        data class Frame(val path: String, val width: Int, val height: Int) : Reply
+
+        /** `FPS <n>` — the encoder accepted a new frame-rate ceiling. */
+        data class FpsChanged(val fps: Int) : Reply
+
+        /** `RELEASED` / `STREAMSTOPPED` — the helper acknowledged a shutdown. */
+        data class Stopped(val kind: String) : Reply
+
+        /** `NOFRAME` — no picture has arrived yet. Not an error. */
+        data object NoFrame : Reply
+
+        /** `ERROR …` / `STREAM_FAILED …` / `LAUNCH_FAILED …` — a refusal with the helper's words. */
+        data class Failed(val detail: String) : Reply
+
+        /** Anything else: unknown to this version, so callers must treat it as a failure. */
+        data class Unexpected(val line: String) : Reply
+    }
+
+    /**
+     * Parses one reply line.
+     *
+     * Unknown or malformed lines become [Reply.Unexpected] rather than being ignored: a helper that
+     * answers something we do not understand has not proved the thing we asked for.
+     */
+    fun parse(line: String): Reply {
+        val text = line.trim()
+        if (text.isEmpty()) return Reply.Unexpected("")
+        if (text.length > MAX_LINE_CHARS) return Reply.Failed("reply_too_long")
+        if (text == "NOFRAME") return Reply.NoFrame
+        if (text == "RELEASED" || text == "STREAMSTOPPED") return Reply.Stopped(text)
+        if (text.startsWith("OK display=")) {
+            val id = text.removePrefix("OK display=").substringBefore(' ').toIntOrNull()
+            return if (id == null || id <= 0) Reply.Failed("bad_display_id") else Reply.Ready(id)
+        }
+        if (text.startsWith("STREAMING ")) {
+            val port = text.removePrefix("STREAMING ").substringBefore(' ').toIntOrNull()
+            val fps = Regex("""fps=(\d+)""").find(text)?.groupValues?.get(1)?.toIntOrNull()
+            return if (port == null || port !in 1..65535) {
+                Reply.Failed("bad_stream_port")
+            } else {
+                Reply.Streaming(port, fps ?: 0)
+            }
+        }
+        if (text.startsWith("FRAME ")) {
+            val parts = text.split(' ')
+            val path = parts.getOrNull(1).orEmpty()
+            val size = parts.getOrNull(2).orEmpty().split('x')
+            val w = size.getOrNull(0)?.toIntOrNull()
+            val h = size.getOrNull(1)?.toIntOrNull()
+            return if (path.isEmpty() || w == null || h == null) {
+                Reply.Failed("bad_frame_reply")
+            } else {
+                Reply.Frame(path, w, h)
+            }
+        }
+        if (text.startsWith("FPS ")) {
+            val fps = text.removePrefix("FPS ").toIntOrNull()
+            return if (fps == null) Reply.Failed("bad_fps_reply") else Reply.FpsChanged(fps)
+        }
+        if (text.startsWith("ERROR") || text.startsWith("STREAM_FAILED") || text.startsWith("LAUNCH_FAILED")) {
+            return Reply.Failed(text)
+        }
+        return Reply.Unexpected(text)
+    }
+
+    /** The commands the app may send. Anything else must be refused before it leaves the app. */
+    fun frameCommand(path: String): String = "frame $path"
+
+    fun streamCommand(port: Int = 0): String = if (port > 0) "stream $port" else "stream"
+
+    fun fpsCommand(fps: Int): String = "fps $fps"
+
+    const val STOP_COMMAND: String = "stop"
+    const val STREAM_STOP_COMMAND: String = "streamstop"
+
+    /**
+     * A frame header read off the stream, or null when the bytes cannot be trusted.
+     *
+     * [payloadLength] is validated against [MAX_FRAME_BYTES] before the caller allocates anything.
+     */
+    data class FrameHeader(val flags: Int, val payloadLength: Int, val ptsUs: Long)
+
+    fun readHeader(bytes: ByteArray, offset: Int = 0): FrameHeader? {
+        if (bytes.size - offset < FRAME_HEADER_BYTES) return null
+        val flags = bytes[offset].toInt() and 0xFF
+        val length = ((bytes[offset + 1].toInt() and 0xFF) shl 24) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 3].toInt() and 0xFF) shl 8) or
+            (bytes[offset + 4].toInt() and 0xFF)
+        var pts = 0L
+        for (i in 0 until 8) {
+            pts = (pts shl 8) or (bytes[offset + 5 + i].toLong() and 0xFF)
+        }
+        if (length <= 0 || length > MAX_FRAME_BYTES) return null
+        return FrameHeader(flags, length, pts)
+    }
+
+    fun isKeyFrame(flags: Int): Boolean = (flags and FRAME_FLAG_KEY) != 0
+
+    fun isConfigFrame(flags: Int): Boolean = (flags and FRAME_FLAG_CONFIG) != 0
+
+    /**
+     * The frame rate the encoder should really use.
+     *
+     * The owner picks 30/60/90/120; the display panel and the encoder can be slower. The result is
+     * the smallest of the three, and never below 15 (below that a "live" window is a slideshow).
+     */
+    fun effectiveFps(requested: Int, panelRefreshRate: Float, encoderMax: Int?): Int {
+        val panel = Math.round(panelRefreshRate).takeIf { it > 0 } ?: 60
+        val candidates = listOf(requested, panel) + listOfNotNull(encoderMax?.takeIf { it > 0 })
+        return candidates.min().coerceIn(1, 240).coerceAtLeast(15)
+    }
+
+    /** A stream is only "smooth" when it actually delivered frames; this decides the verdict. */
+    fun smoothEnough(framesInWindow: Int, windowMillis: Long, expectedFps: Int): Boolean {
+        if (windowMillis <= 0) return false
+        val observed = framesInWindow * 1000.0 / windowMillis
+        // A frame budget is not a hard guarantee: allow a small margin under the asked rate.
+        return observed >= expectedFps * 0.83
+    }
+}
