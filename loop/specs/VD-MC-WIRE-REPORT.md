@@ -118,3 +118,70 @@ launch half plus the loop replays already cover.
 - `--es replayPlanner` values must not contain spaces (the label match is a substring).
 - Register the display and arm the transport **after** the accessibility service is bound; force-stopping the
   app to do either kills the process the run needs.
+
+---
+
+# FIX1
+
+Seven findings from the review, all in `5fc62776`. Tests: 975 total, 0 failures (m0c-core 216, agent 450,
+appui 300, m0c-lib 9).
+
+## P0-1 — the loop no longer runs on the main thread
+
+It blocked by design: `submit` waits for the owner, `observe` reads the accessibility tree. On Main the approval
+card could not be drawn and answered, so the run deadlocked against the person it was waiting for.
+
+`LoopDispatcher.single` — one thread, so `observe` and `submit` stay ordered — and only the UI writes return to
+Main. **Proved on the device**: `ANR in dev.pocketagent` count 0 across a full run, process alive afterwards. The
+pre-FIX1 device runs died with `ForegroundServiceDidNotStartInTimeException`.
+
+`LoopDispatcherTest`: the loop is on its own thread, the caller is not blocked while it works, and two pieces of
+work on it cannot interleave.
+
+## P0-2 — stop() cancels the loop
+
+It only told the engine, so the loop kept calling `submit`. It now cancels `loopJob` and forgets it; the engine is
+still told, because the gate is what holds an approval. `LoopStopTest` pins both halves.
+
+## P1-3 — settle waits for the screen to stop
+
+It captured again immediately, so a slow app produced three identical observations and the run was handed back as
+STRANDED. It now polls until the signature (window + visible labels) has been unchanged for 400 ms, ceiling 3 s —
+the ceiling is not an error, because a screen that never stops moving is what the loop's own identical rule
+reports.
+
+## P1-4 — the planner has history
+
+The loop keeps the verified lines it emitted and passes them as a numbered "already done" list ahead of the
+screen, so the model stops repeating itself. `LoopBudgetTest.theModelSeesWhatItAlreadyDid` asserts the first turn
+is empty and the list grows.
+
+## P1-5 — the planner is built before the app is launched
+
+Without a model the app was opened anyway, putting a window in front of the owner for a task that was already
+over. The planner comes first now.
+
+## P1-6 — the stamp check is real
+
+`stamp` read the cached observation, so the submitter's comparison could never fail. It now peeks the backend's
+real stamp (`DisplayObservationBackend.currentStamp`), which the gate then re-checks authoritatively.
+
+## P1-7 — a finished run ends its engine
+
+`M0cService.endEngineFor(taskId)` stops the engine, drops the reference and abandons any pending approval.
+`LoopStopTest.aFinishedRunEndsItsEngine` asserts it, including that the display lease is deliberately **not**
+closed — a lease outlives a task and is released by the helper or by unregistering.
+
+## Device runs
+
+AVD at `hw.ramSize=4096`: 691–879 MB free, enough for a run to finish. Details in `vd-wire/FIX1-DEVICE.md`.
+
+**Proved:** the launch half of leg A (Settings on `mDisplayId=2`, nothing on the owner's screen), the launch and
+approval path of leg B (inbox on the lease display, no send, **0 ANRs**), and P0-1/P0-2's device-observable
+consequences.
+
+**Blocked:** every leg stops at `NO_VIEW`. `captureAppWindowsOn(2)` returns nothing while both
+`dumpsys accessibility` (`displayId=2, type=TYPE_APPLICATION`) and `dumpsys window` (`mDisplayId=2`,
+`ty=BASE_APPLICATION`) report the app's window on that display. The data is in the framework and is not reaching
+`M0cService.windowsOnAllDisplays`. That is the observation layer (S2) and it has to land before any leg can
+produce steps or an answer.
