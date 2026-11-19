@@ -37,3 +37,15 @@ Changes made to the derived data:
 Apache-2.0 §4(d): this NOTICE file accompanies the derived data, and `third_party/pinky/LICENSE`
 carries the full licence text. No NOTICE file was present in the upstream project at that commit;
 the attribution above is written from its LICENSE and module metadata.
+
+PhoneGo device layer (MIT)
+--------------------------
+
+  Project:  HKUDS/PhoneGo
+  Commit:   c46fc0b
+  Text:     third_party/phonego/LICENSE
+
+  Copyright (c) 2024 xuyifan-0731
+  Copyright (c) 2025 yangqin-jiang
+
+M-A defines interfaces and fakes. The upstream device source is planned for M-B.
