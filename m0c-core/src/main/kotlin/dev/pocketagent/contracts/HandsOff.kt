@@ -15,7 +15,7 @@ object HandsOff {
     /** Broadcast from m0c-lib to the agent when a sensitive action was approved without the owner. */
     const val EVENT = "agent-approval-auto"
 
-    /** Journal stage written instead of `approval_requested` + `authorized`. */
+    /** The [dev.pocketagent.contracts.Stage] written instead of `approval_requested` + `authorized`. */
     const val JOURNAL_STAGE = "approval_auto"
 
     /** Task-card line, both languages. `%1$s` is the recipient (empty for a step that sends nothing). */

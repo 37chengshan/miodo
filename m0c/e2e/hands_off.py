@@ -44,13 +44,34 @@ def start(adb: base.Adb, scenario: str, nonce: str, extras: dict[str, str] | Non
     return task_id
 
 
+def sends_finished(adb: base.Adb, nonce: str) -> bool:
+    """True once every send action of this run is accounted for (completed or refused)."""
+    events = adb.journal()
+    mine = [e for e in events if (e.get("actionId") or "").endswith(f"-send-{nonce}")]
+    return any(e.get("stage") in ("completed", "denied", "expired", "rejected", "handoff") for e in mine)
+
+
 def sends(adb: base.Adb, nonce: str) -> list[dict]:
+    """The send actions of *this* run: the nonce makes each run's action ids unique."""
     out = []
     for event in adb.journal():
         action = event.get("actionId") or ""
         if action.endswith(f"-send-{nonce}") or action.endswith(f"-ime-{nonce}"):
             out.append(event)
     return out
+
+
+def count_sends(adb: base.Adb, nonce: str) -> int:
+    """One landed send = one `reported` line for this run's send action."""
+    return len([e for e in sends(adb, nonce) if e.get("stage") == "reported"])
+
+
+def auto_approvals(adb: base.Adb, nonce: str) -> list[dict]:
+    """This run's `approval_auto` lines. The harness owns the taskId, so the nonce is what identifies a run."""
+    return [
+        e for e in adb.journal()
+        if e.get("stage") == "approval_auto" and nonce in (e.get("taskId") or "")
+    ]
 
 
 def leg_one(adb: base.Adb, run_id: str) -> dict:
@@ -67,29 +88,33 @@ def leg_one(adb: base.Adb, run_id: str) -> dict:
         if capsule:
             raise RuntimeError("a capsule appeared: hands-off did not take effect")
 
-        auto = [e for e in adb.journal() if e.get("stage") == "approval_auto"]
+        # Finish the action first, then read: the journal is append-only and an approval line is written
+        # before the send, so reading early would race it.
+        ended = base.wait_for(lambda: sends_finished(adb, nonce), timeout=60)
+        if not ended:
+            raise RuntimeError("the send never finished")
+        result["send_finished"] = True
+
+        auto = auto_approvals(adb, nonce)
         result["approval_auto"] = len(auto)
         if not auto:
             raise RuntimeError("no approval_auto journal line")
+        detail = auto[0].get("detail") or {}
         result["approval_auto_detail"] = {
-            key: auto[0].get(key) for key in ("approvalId", "recipient", "body", "targetPkg")
+            key: detail.get(key) for key in ("approvalId", "recipient", "body", "targetPkg")
         }
-        if not base.wait_flow_end(adb, scenario, task_id, timeout=60):
-            raise RuntimeError("no flow-end")
-        result["flow_end"] = True
 
-        sent = sends(adb, nonce)
-        result["sent"] = len(sent)
-        events = [e for e in adb.e2e() if e.get("event") == "agent-approval-auto"]
-        result["agent_approval_auto_events"] = len(events)
-        # No unlock was ever asked for.
+        result["sent"] = count_sends(adb, nonce)
+        result["capsule"] = bool(base.wait_event(adb, "ui-capsule", timeout=0.5, scenario=scenario))
         result["bio_prompt"] = bool(base.wait_event(adb, "bio-prompt", timeout=0.5))
+        # What this app can prove about itself: nobody was asked (no capsule, no unlock), exactly one send,
+        # and one `approval_auto` line to explain it. The `agent-approval-auto` broadcast goes to the agent app
+        # and is asserted in HandsOffAutoApproverTest, not here.
         result["pass"] = (
             result["sent"] == 1
             and result["approval_auto"] == 1
-            and result["agent_approval_auto_events"] == 1
-            and not result["capsule"]
             and not result["bio_prompt"]
+            and not result["capsule"]
         )
     finally:
         set_hands_off(adb, False)
@@ -119,11 +144,14 @@ def leg_two(adb: base.Adb, run_id: str) -> dict:
         ):
             raise RuntimeError("no invalidation receipt after the screen changed")
         adb.broadcast(base.CMD_COMPONENT, base.CMD, {"cmd": "release-observe"})
-        if not base.wait_flow_end(adb, scenario, task_id, timeout=45):
-            raise RuntimeError("no flow-end")
-        result["flow_end"] = True
+        ended = base.wait_for(lambda: sends_finished(adb, nonce), timeout=60) or base.wait_event(
+            adb, "flow-end", timeout=30, scenario=scenario,
+        )
+        if not ended:
+            raise RuntimeError("the run never ended")
+        result["send_finished"] = True
 
-        result["sent"] = len(sends(adb, nonce))
+        result["sent"] = count_sends(adb, nonce)
         reason = [e for e in adb.journal() if (e.get("reason") or "") == "target_identity_changed"]
         result["target_identity_changed"] = len(reason)
         result["pass"] = result["sent"] == 0

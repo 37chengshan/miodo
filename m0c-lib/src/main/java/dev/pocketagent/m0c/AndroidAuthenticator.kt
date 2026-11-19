@@ -3,6 +3,7 @@ package dev.pocketagent.m0c
 import android.util.Log
 import dev.pocketagent.contracts.Approval
 import dev.pocketagent.contracts.AuthResult
+import dev.pocketagent.contracts.Clock
 import dev.pocketagent.contracts.Authenticator
 import dev.pocketagent.contracts.HandsOff
 import java.util.concurrent.CountDownLatch
@@ -79,17 +80,9 @@ class AndroidAuthenticator(
         return autoApprover.approve(approval)
     }
 
-    /**
-     * The three effects of a self-approval, in the order and at the moments the owner's unlock produces them.
-     *
-     * The journal line and the event are best-effort (a recorder that is not running must not turn an approval
-     * into a failure), while `noteAuthReturned` deliberately is not wrapped: it is the E2E's arm-the-pause hook,
-     * and a run that silently skipped it would report success for a scenario that never ran.
-     */
     private val autoApprover = HandsOffAutoApprover(
-        record = { stage, fields ->
-            runCatching { service.recorder.record(stage, fields) }
-        },
+        store = { service.journal() },
+        clock = M0cService.WallClock,
         event = { type, fields -> service.agentEvent(type, fields) },
         authReturned = { service.noteAuthReturned() },
     )

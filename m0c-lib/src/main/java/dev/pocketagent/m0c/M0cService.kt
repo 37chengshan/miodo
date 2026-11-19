@@ -54,7 +54,7 @@ import java.util.concurrent.TimeUnit
  * main thread through [onMain].
  */
 class M0cService : AccessibilityService() {
-    private object WallClock : Clock {
+    object WallClock : Clock {
         override fun now(): Long = System.currentTimeMillis()
         override fun elapsedRealtime(): Long = android.os.SystemClock.elapsedRealtime()
     }
@@ -87,7 +87,17 @@ class M0cService : AccessibilityService() {
     lateinit var paths: M0Paths
         private set
     lateinit var recorder: E2eRecorder
-        private set
+
+    /**
+     * The journal the running engine writes, kept here so the self-approval can record that it happened.
+     *
+     * Same instance the engine holds, so an `approval_auto` line lands in order with the gate's own lines instead
+     * of in a second file. Replaced together with the engine at every scenario start.
+     */
+    @Volatile
+    private var journalStore: JournalStore? = null
+    fun journal(): JournalStore? = journalStore
+
     lateinit var capsuleUi: BallApprovalUi
         private set
     lateinit var authenticator: AndroidAuthenticator
@@ -897,6 +907,7 @@ class M0cService : AccessibilityService() {
             displayBindings = displayBindings,
         )
         val store: JournalStore = HookedJournalStore(JsonlJournalStore(paths.journal))
+        journalStore = store
         return ApprovalEngine(
             config = config,
             observationBackend = observationBackendFor(displayId),

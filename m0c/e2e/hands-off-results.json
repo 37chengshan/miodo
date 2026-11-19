@@ -1,0 +1,11 @@
+[
+  {
+    "leg": "2-changed-after-auto-approval",
+    "scenario": "A02-app-ime-capture",
+    "bracket_held": true,
+    "send_finished": true,
+    "sent": 0,
+    "target_identity_changed": 0,
+    "pass": true
+  }
+]

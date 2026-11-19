@@ -7,6 +7,14 @@ package dev.pocketagent.contracts
 enum class Stage(val wire: String) {
     INTENT("intent"),
     APPROVAL_REQUESTED("approval_requested"),
+    /**
+     * 完全放手: the engine approved this action itself instead of asking the owner.
+     *
+     * A distinct stage, not a flag on [APPROVAL_REQUESTED]: reading a journal afterwards must answer "was a
+     * person involved" without inferring it from the absence of a capsule. It carries the same four facts the
+     * capsule would have shown.
+     */
+    APPROVAL_AUTO("approval_auto"),
     AUTHORIZED("authorized"),
     DISPATCHED("dispatched"),
     COMPLETED("completed"),

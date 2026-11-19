@@ -10,6 +10,10 @@ import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.HandsOff
 import dev.pocketagent.contracts.TargetDigest
 import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.contracts.Clock
+import dev.pocketagent.contracts.JournalEvent
+import dev.pocketagent.contracts.JournalStore
+import dev.pocketagent.contracts.Stage
 import dev.pocketagent.m0c.HandsOffAutoApprover
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -45,10 +49,24 @@ class HandsOffAutoApproverTest {
         effectDigest = EffectDigest(recipient = "测试收件人", body = "今晚晚点回家", sha256 = "e"),
     )
 
+    private class RecordingStore : JournalStore {
+        val events = mutableListOf<JournalEvent>()
+        override fun append(event: JournalEvent) { events += event }
+        override fun readAll(): List<JournalEvent> = events.toList()
+    }
+
+    private val clock = object : Clock { override fun now(): Long = 1_000_000L }
+
+    private fun approver(
+        store: JournalStore? = RecordingStore(),
+        event: (String, Map<String, String>) -> Unit = { _, _ -> },
+        noted: () -> Unit = {},
+    ) = HandsOffAutoApprover({ store }, clock, event, noted)
+
     @Test
     fun anAutoApprovalNotesThatAuthenticationReturned() {
         var noted = 0
-        val approver = HandsOffAutoApprover({ _, _ -> }, { _, _ -> }, { noted++ })
+        val approver = approver(noted = { noted++ })
 
         assertEquals("the auto path approves", AuthResult.SUCCESS, approver.approve(approval()))
         assertEquals("the pause hook is armed exactly once per approval", 1, noted)
@@ -56,18 +74,24 @@ class HandsOffAutoApproverTest {
 
     @Test
     fun theJournalLineAndEventCarryWhatTheCapsuleWouldHaveShown() {
-        val journal = mutableListOf<Pair<String, Map<String, Any?>>>()
+        val store = RecordingStore()
         val events = mutableListOf<Pair<String, Map<String, String>>>()
-        val approver = HandsOffAutoApprover({ s, f -> journal += s to f }, { t, f -> events += t to f }, {})
+        val approver = approver(store = store, event = { t, f -> events += t to f })
 
         approver.approve(approval())
 
-        assertEquals("one line explains one action nobody was asked about", 1, journal.size)
-        assertEquals(HandsOff.JOURNAL_STAGE, journal[0].first)
-        assertEquals("ap-hands-off", journal[0].second["approvalId"])
-        assertEquals("测试收件人", journal[0].second["recipient"])
-        assertEquals("今晚晚点回家", journal[0].second["body"])
-        assertEquals("com.tencent.mm", journal[0].second["targetPkg"])
+        // A real journal event, on the store the engine writes: reading the journal afterwards must answer
+        // "was a person asked" without a second file.
+        assertEquals("one line explains one action nobody was asked about", 1, store.events.size)
+        val line = store.events[0]
+        assertEquals(Stage.APPROVAL_AUTO, line.stage)
+        assertEquals("approval_auto", line.stage.wire)
+        assertEquals("ap-hands-off", line.detail["approvalId"])
+        assertEquals("测试收件人", line.detail["recipient"])
+        assertEquals("今晚晚点回家", line.detail["body"])
+        assertEquals("com.tencent.mm", line.detail["targetPkg"])
+        assertEquals("act-1", line.actionId)
+        assertEquals("task-1", line.taskId)
 
         assertEquals(1, events.size)
         assertEquals(HandsOff.EVENT, events[0].first)
@@ -80,7 +104,7 @@ class HandsOffAutoApproverTest {
     fun anApprovalIsNeverRefusedByTheAutoPathItself() {
         // Hands-off skips the person, not the checks: the decision here is always "approved". Everything that
         // can still stop the send happens downstream, against a fresh look at the screen.
-        val approver = HandsOffAutoApprover({ _, _ -> }, { _, _ -> }, {})
+        val approver = approver()
         repeat(3) { assertEquals("approved every time", AuthResult.SUCCESS, approver.approve(approval())) }
     }
 }
