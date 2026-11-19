@@ -1,0 +1,207 @@
+package dev.pocketagent.agent.display
+
+import dev.pocketagent.agent.StepEvent
+import dev.pocketagent.contracts.ActionStatus
+import dev.pocketagent.contracts.Clock
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.engine.ObservationFacts
+import dev.pocketagent.engine.TaskState
+
+/**
+ * What one run is allowed to spend. Whichever runs out first ends the run and hands the task back.
+ *
+ * The turn limit is a *spend* limit, not a step limit: every turn is one model call, and a model that keeps
+ * saying "wait" would otherwise cost money until the owner notices.
+ */
+data class LoopBudget(
+    val maxTurns: Int = DEFAULT_TURNS,
+    val maxDurationMs: Long = DEFAULT_DURATION_MS,
+    /** Consecutive turns that produced the same screen before we conclude nothing will change. */
+    val maxIdenticalObservations: Int = DEFAULT_IDENTICAL,
+) {
+    companion object {
+        /** 12 turns: a Settings task takes 2–3, a long app task 8–10, a runaway model stops at 12. */
+        const val DEFAULT_TURNS = 12
+        const val DEFAULT_DURATION_MS = 90_000L
+        /** PhoneGo's "stranded" rule: three identical screens mean waiting will not help. */
+        const val DEFAULT_IDENTICAL = 3
+    }
+}
+
+/** Why the loop stopped without an answer. Each one is something the owner can be told. */
+enum class LoopHandback {
+    /** The turn budget ran out. */
+    TURNS,
+
+    /** The wall-clock budget ran out. */
+    TIME,
+
+    /** The screen stopped changing, so no further turn could help. */
+    STRANDED,
+
+    /** The engine refused the action, or could not dispatch it: the loop must not invent its own outcome. */
+    ENGINE,
+
+    /** No readable screen for the task's app (closed, or no longer foreground). */
+    NO_VIEW,
+
+    /** Dispatched but unverified: nothing may be retried, because a retry could repeat a real action. */
+    UNCERTAIN,
+}
+
+sealed interface LoopResult {
+    /** The owner's question is answered. */
+    data class Done(val answer: String) : LoopResult
+
+    /** The model needs something only the owner knows. */
+    data class Ask(val question: String) : LoopResult
+
+    data class HandedBack(val reason: LoopHandback, val detail: String? = null) : LoopResult
+}
+
+/**
+ * S4: the general agent loop — observe, ask the model, act, wait, observe again.
+ *
+ * Three properties make it safe rather than clever, and each one is a replay in `DisplayAgentLoopTest`:
+ *
+ *  - **Nothing is submitted without a fresh binding.** [DisplayAgentStep] compares the stamp the plan was made
+ *    against with the stamp afterwards; a screen that changed while the model was thinking is re-read, not
+ *    acted on. A ref minted from a replaced observation can never reach the gate.
+ *  - **Nothing is submitted for a ref the model was not shown.** [DisplayPlanningView] mints a ref only for an
+ *    element that is actionable, uniquely referenced in *this* observation and not a credential field.
+ *    Duplicate refs and relabelled elements therefore have no name to name.
+ *  - **Nothing is retried after an uncertain dispatch.** [ActionStatus.UNKNOWN] ends the run: the engine's own
+ *    rule is that a maybe-performed action is never repeated.
+ *
+ * The loop never decides a run's outcome: it returns a [LoopResult] and the session turns that into rows.
+ */
+internal class DisplayAgentLoop(
+    private val observe: () -> Observation,
+    /**
+     * The backend's current stamp — a *peek*, not a new capture. This is what the step compares before and
+     * after the model call, so a screen that moved while the model was thinking is detected without paying for
+     * a second observation.
+     */
+    private val stamp: () -> dev.pocketagent.contracts.ObservationStamp?,
+    /** Waits for the screen to stop changing; the caller owns the polling policy. */
+    private val settle: () -> Observation,
+    private val step: DisplayAgentStep,
+    private val displayId: Int,
+    private val packageName: String,
+    /** A known route (from the planner): planned once up front, then the loop works the screen. */
+    private val route: List<String>?,
+    private val emit: (StepEvent) -> Unit,
+    private val budget: LoopBudget = LoopBudget(),
+    private val clock: Clock = FixedClock,
+) {
+    private val startAt = clock.now()
+
+    /** [afterTurn] runs between turns, so a caller can persist state or check for a stop. */
+    suspend fun run(userText: String, afterTurn: () -> Unit = {}): LoopResult {
+        route?.takeIf { it.isNotEmpty() }?.let { emit(StepEvent.Planned(it)) }
+        var turns = 0
+        var identical = 0
+        var previous: String? = null
+        var actionId = 0
+        var interruptionReported = false
+
+        while (true) {
+            if (turns >= budget.maxTurns) return LoopResult.HandedBack(LoopHandback.TURNS)
+            if (clock.now() - startAt >= budget.maxDurationMs) return LoopResult.HandedBack(LoopHandback.TIME)
+
+            val observation = observe()
+            val signature = signatureOf(observation)
+            identical = if (signature == previous) identical + 1 else 0
+            previous = signature
+            if (identical >= budget.maxIdenticalObservations - 1) return LoopResult.HandedBack(LoopHandback.STRANDED)
+
+            // Something that is not the task's app is drawn over it: reported once, and never counted as one of
+            // the route's steps (it is something in the way, not something the task does).
+            val interruption = interruptionOver(observation)
+            if (interruption != null && !interruptionReported) {
+                interruptionReported = true
+                emit(StepEvent.Inserted(interruption))
+            }
+
+            val view = DisplayPlanningView.from(observation, displayId, packageName)
+                ?: return LoopResult.HandedBack(LoopHandback.NO_VIEW)
+
+            val result = step.run(
+                userText = userText,
+                view = view,
+                actionId = "vd-${actionId++}",
+                deadline = budget.maxDurationMs,
+                latestStamp = stamp,
+            )
+            when (result) {
+                // The screen moved under the proposal: read it again instead of acting. Not a turn — no model
+                // call was wasted on our side, and the next one is against the new screen.
+                DisplayStepResult.Refresh -> continue
+                DisplayStepResult.Wait -> {
+                    settle()
+                    turns++
+                    afterTurn()
+                }
+                is DisplayStepResult.Done -> return LoopResult.Done(result.answer)
+                is DisplayStepResult.AskUser -> return LoopResult.Ask(result.question)
+                // The model named something it was not offered. Nothing was tapped, and the owner is told.
+                DisplayStepResult.InvalidRef -> return LoopResult.HandedBack(LoopHandback.ENGINE, "invalid_ref")
+                is DisplayStepResult.Submitted -> {
+                    turns++
+                    when (result.flow.state) {
+                        TaskState.COMPLETED -> {
+                            // Verified effect: it becomes a line of the task, in dispatch order. A line that
+                            // closed an interruption is not a route step, so it is not appended as one.
+                            if (interruption == null) emit(StepEvent.Appended(result.line))
+                            settle()
+                            afterTurn()
+                        }
+                        TaskState.NEEDS_OWNER, TaskState.HANDOFF ->
+                            return LoopResult.HandedBack(LoopHandback.ENGINE, "needs_owner")
+                        else -> {
+                            val status = result.flow.action.status
+                            val reason = if (status == ActionStatus.UNKNOWN) {
+                                // Dispatched but unverified: a retry could repeat a real action.
+                                LoopHandback.UNCERTAIN
+                            } else {
+                                LoopHandback.ENGINE
+                            }
+                            return LoopResult.HandedBack(reason, status.name.lowercase())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * What "the screen did not change" means: the foreground window and the visible labels, never the refs —
+     * those are minted per observation, so comparing them would make every frame look new.
+     */
+    private fun signatureOf(observation: Observation): String {
+        val window = ObservationFacts.foregroundWindow(observation)
+        val labels = observation.elements.filter { it.visible }.joinToString("\u0001") { "${it.role}:${it.label}" }
+        return "${window?.pkg}/${window?.windowId}/${observation.blockedApp}/$labels"
+    }
+
+    /**
+     * A window that is not the task's app drawn over it — a permission dialog, a "rate this app" card, an ad.
+     * Its label becomes the inserted step, so the owner can see what the loop had to deal with.
+     */
+    private fun interruptionOver(observation: Observation): String? {
+        val own = ObservationFacts.foregroundWindow(observation) ?: return null
+        val overlay = observation.windows.lastOrNull {
+            !it.ownedByUs && it.type != own.type && it.windowId != own.windowId && it.pkg != own.pkg
+        } ?: return null
+        val text = observation.elements
+            .filter { it.windowId == overlay.windowId && it.visible && it.label?.isNotBlank() == true }
+            .mapNotNull { it.label }
+            .firstOrNull()
+        return text ?: overlay.pkg
+    }
+}
+
+/** A clock that never moves: the loop's budgets are exercised explicitly by the replays. */
+private val FixedClock = object : Clock {
+    override fun now(): Long = 0L
+}
