@@ -321,9 +321,15 @@ class EngineSession(
     /** appui is foreground when the owner sends, so opening the target is allowed here. */
     private fun launchTargetFromForeground(p: AgentPlan) {
         runCatching {
+            // The inbox's class name is resolved from the installed package, never built by appending to the
+            // application id: this app id is `...appui.proto` while the code namespace is `...appui`, so a
+            // `"$pkg.inbox.InboxActivity"` is a class that does not exist and every launch fails with
+            // `Error type 3` — which the caller then reports as an observation failure.
             val activity = if (p.pkg == context.packageName) {
-                dev.pocketagent.m0c.M0cService.instance?.inboxActivityClass()
-                    ?: "${p.pkg}.inbox.InboxActivity"
+                dev.pocketagent.m0c.M0cService.instance?.inboxActivityClass() ?: run {
+                    Log.w("EngineSession", "inbox activity is not resolvable; refusing the launch")
+                    return
+                }
             } else {
                 "${p.pkg}.MainActivity"
             }
@@ -333,8 +339,20 @@ class EngineSession(
             // VD-MB-S3 r2: a task bound to a virtual display must be opened *there*. Starting it on the default
             // display is what pulled the inbox back to display 0 after it had been placed on the virtual one, and
             // the observation then reported `target_unobservable` for the display the plan targets.
-            val display = dev.pocketagent.m0c.M0cService.instance?.currentTaskDisplay() ?: 0
+            val service = dev.pocketagent.m0c.M0cService.instance
+            val display = service?.currentTaskDisplay() ?: 0
+            Log.i(
+                "EngineSession",
+                "target-launch-decision service=${service != null} display=$display anyVd=${service?.hasAnyVirtualDisplay()} pkg=${p.pkg}",
+            )
             if (display == 0) {
+                // No lease: this is an ordinary foreground launch. But if a lease *is* registered and it simply was
+                // not the one we resolved, starting on the main display is what silently moves an inbox that is
+                // already on the virtual display back to the owner's screen.
+                if (service?.hasAnyVirtualDisplay() == true) {
+                    Log.w("EngineSession", "a virtual display is registered but none resolved; refusing the launch")
+                    return
+                }
                 context.startActivity(intent)
             } else {
                 // Starting an activity on another display is a privileged operation: an app can only do it for a

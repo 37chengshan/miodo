@@ -838,13 +838,47 @@ class M0cService : AccessibilityService() {
      */
     private val displayLeases = java.util.concurrent.ConcurrentHashMap<Int, LeaseBinding>()
 
+    /**
+     * The shell this process may drive, when the S2/S12 device layer has established one.
+     *
+     * It is the *only* channel a virtual-display launch is allowed to use. Null means no pairing or no bridge, in
+     * which case launches onto a virtual display are refused rather than quietly happening on the main one.
+     */
+    @Volatile
+    private var shellTransport: dev.pocketagent.m0c.display.ShellTransport? = null
+
+    /** True when any virtual display is currently registered, whatever display the caller resolved. */
+    fun hasAnyVirtualDisplay(): Boolean = displayLeases.isNotEmpty()
+
+    /** Installs the shell a virtual display may be launched through. Null disarms every later launch. */
+    fun setShellTransport(transport: dev.pocketagent.m0c.display.ShellTransport?) {
+        shellTransport = transport
+    }
+
     private data class LeaseBinding(
         val leaseId: String,
         val backend: DisplayObservationBackend,
         val binding: dev.pocketagent.contracts.DisplayBinding,
+        /** The live shell that created this display; the only channel allowed to launch onto it. */
+        val transport: dev.pocketagent.m0c.display.ShellTransport?,
     )
 
-    fun registerVirtualDisplay(displayId: Int, leaseId: String): Boolean {
+    fun registerVirtualDisplay(displayId: Int, leaseId: String): Boolean =
+        registerVirtualDisplay(displayId, leaseId, shellTransport)
+
+    /**
+     * Registers a virtual display together with the shell that owns it.
+     *
+     * The transport is not optional in the sense that matters: a display registered without one still observes,
+     * but every launch onto it is refused instead of falling back to the main display. That is deliberate — the
+     * app cannot start an activity on another display itself (`ActivityOptions.setLaunchDisplayId` throws
+     * `SecurityException`), and a silent fallback is exactly how a task ends up looking at the wrong screen.
+     */
+    fun registerVirtualDisplay(
+        displayId: Int,
+        leaseId: String,
+        transport: dev.pocketagent.m0c.display.ShellTransport?,
+    ): Boolean {
         if (displayId <= dev.pocketagent.contracts.MAIN_DISPLAY_ID || leaseId.isBlank()) return false
         displayLeases[displayId]?.backend?.close()
         val backend = DisplayObservationBackend(this, displayId, leaseId, targetPackage)
@@ -852,6 +886,7 @@ class M0cService : AccessibilityService() {
             leaseId = leaseId,
             backend = backend,
             binding = dev.pocketagent.contracts.DisplayBinding(displayId, leaseId, backend.incarnation),
+            transport = transport,
         )
         Log.i(TAG, "vd-register display=$displayId lease=$leaseId incarnation=${backend.incarnation}")
         return true
@@ -885,44 +920,52 @@ class M0cService : AccessibilityService() {
     fun currentTaskDisplay(): Int = taskDisplayId()
 
     /**
-     * Opens [activity] of [pkg] on the display the current task is bound to, through the shell.
+     * Opens [activity] of [pkg] on the display the current task is bound to.
      *
-     * An app cannot start an activity on another display itself: `ActivityOptions.setLaunchDisplayId` needs
-     * permission the app does not have and throws `SecurityException`. This service runs as the app too, but it
-     * already owns the display lease and speaks to the shell bridge (S2's [dev.pocketagent.m0c.display] path uses
-     * the same `am start --display`), so the launch goes through it.
+     * Only the shell that created the display may launch onto it, so the command goes through that lease's
+     * [dev.pocketagent.m0c.display.ShellTransport]. The app cannot do this itself: `ActivityOptions.setLaunchDisplayId`
+     * throws `SecurityException`, and `am start` from the app's own process is refused because it runs as the app's
+     * uid rather than as the shell.
      *
-     * Refusals are reported rather than swallowed: a launch that silently stays on the main display is what made
-     * a whole task look like an observation failure.
+     * Fail-closed by contract. A display with no transport, a component outside the whitelist, or a failed command
+     * all return false — the caller hands the task back with `launch_refused`. There is deliberately no fallback to
+     * starting on the main display: that is how a task silently ends up observing a screen it never launched on.
      */
     fun launchOnTaskDisplay(pkg: String, activity: String): Boolean {
         val display = taskDisplayId()
         if (display == MAIN_DISPLAY_ID) return false
-        val safe = pkg.isNotBlank() && activity.isNotBlank() &&
-            safeComponentPart.matches(pkg) && safeComponentPart.matches(activity)
-        if (!safe) {
-            Log.w(TAG, "launch-refused invalid component pkg=$pkg activity=$activity")
+        val lease = displayLeases[display]
+        val (command, refusal) = dev.pocketagent.m0c.display.LeaseLaunch.command(
+            displayId = display,
+            mainDisplayId = MAIN_DISPLAY_ID,
+            leaseDisplayId = lease?.binding?.displayId,
+            hasTransport = lease?.transport != null,
+            pkg = pkg,
+            activity = activity,
+            ownPackage = packageName,
+        )
+        if (refusal != null) {
+            Log.w(TAG, "launch-refused display=$display reason=$refusal")
+            recorder.record("launch-refused", mapOf("display" to display, "reason" to refusal.name.lowercase()))
             return false
         }
-        // `--activity-clear-task`: without it the platform finds the instance already running on the main
-        // display and brings *that* one forward, so the activity never moves and the launch looks successful.
-        val command = "am start --display $display --activity-clear-task -n $pkg/$activity"
-        return runCatching {
-            val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", command))
-            val text = process.inputStream.bufferedReader().readText()
-            val finished = process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)
-            val ok = finished && process.exitValue() == 0 &&
-                !text.contains("Error:") && !text.contains("Exception")
-            Log.i(TAG, "launch-refused=$(!ok) display=$display output=${text.take(160).replace('\n', ' ')}")
-            ok
-        }.getOrElse {
-            Log.w(TAG, "launch-refused exec failed display=$display", it)
-            false
+        val transport = lease!!.transport!!
+        val output = runCatching { transport.exec(command, timeoutMs = 20_000) }.getOrElse {
+            Log.w(TAG, "launch-refused display=$display reason=shell_failed", it)
+            recorder.record("launch-refused", mapOf("display" to display, "reason" to "shell_failed"))
+            return false
         }
+        // `am start` reports "Error:" / "Exception" and still exits 0 on some builds, so the text is what counts.
+        val refused = output.contains("Error:") || output.contains("Exception")
+        Log.i(TAG, "launch display=$display refused=$refused output=${output.take(160).replace('\n', ' ')}")
+        if (refused) {
+            recorder.record("launch-refused", mapOf("display" to display, "reason" to "shell_refused"))
+            return false
+        }
+        return true
     }
 
-    /** A package or class name, restricted to the characters the shell command may carry unquoted. */
-    private val safeComponentPart = Regex("[A-Za-z0-9_.$]+")
+
 
     /** The live binding source the engine reads at precheck, after auth and before the commit. */
     private val displayBindings = dev.pocketagent.contracts.DisplayBindings { displayId ->
