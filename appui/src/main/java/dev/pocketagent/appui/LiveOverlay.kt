@@ -71,11 +71,12 @@ class LiveOverlay(context: Context) {
         PixelFormat.TRANSLUCENT,
     ).apply { gravity = Gravity.TOP or Gravity.START; title = "Miodo live" }
     private val frame = MutableStateFlow<LiveFrame?>(null)
+    private val stream = MutableStateFlow<dev.pocketagent.agent.LiveStream?>(null)
     private val status = MutableStateFlow(LiveStatus(null, 0, 0, false))
 
     fun bind(session: AgentSession, shown: StateFlow<Boolean>) {
         MainScope().launch {
-            combine(session.state, session.liveFrame, shown) { ui, f, inApp -> Triple(ui, f, inApp) }.collect { (ui, f, inApp) ->
+            combine(session.state, session.liveFrame, session.liveStream, shown) { ui, f, s, inApp -> stream.value = s; Triple(ui, f, inApp) }.collect { (ui, f, inApp) ->
                 val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
                 val live = f != null && task != null && (task.state == TaskState.Running || task.state == TaskState.NeedsYou)
                 if (!live || inApp || !allowed()) { hide(); return@collect }
@@ -114,7 +115,8 @@ class LiveOverlay(context: Context) {
                 CompositionLocalProvider(LocalTint provides Tint(isSystemInDarkTheme())) {
                     val f by frame.collectAsState()
                     val s by status.collectAsState()
-                    OverlayBody(f, s, onOpen = ::openApp)
+                    val st by stream.collectAsState()
+                    OverlayBody(f, s, st, onOpen = ::openApp)
                 }
             }
         })
@@ -195,7 +197,7 @@ private class DragFrame(ctx: Context) : android.widget.FrameLayout(ctx) {
 }
 
 @Composable
-private fun OverlayBody(frame: LiveFrame?, status: LiveStatus, onOpen: () -> Unit) {
+private fun OverlayBody(frame: LiveFrame?, status: LiveStatus, stream: dev.pocketagent.agent.LiveStream?, onOpen: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     var collapsed by remember { mutableStateOf(false) }
     LaunchedEffect(status.needsYou) { if (status.needsYou) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
@@ -203,7 +205,7 @@ private fun OverlayBody(frame: LiveFrame?, status: LiveStatus, onOpen: () -> Uni
     Box(Modifier.padding(10.dp)) {
         AnimatedContent(collapsed, transitionSpec = { (fadeIn(tween(160)) + scaleIn(spring(.8f, 500f), .85f)) togetherWith (fadeOut(tween(110)) + scaleOut(targetScale = .9f)) }, label = "overlayForm") { small ->
             if (small) LiveCapsule(status, onExpand = { collapsed = false })
-            else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true })
+            else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true }, stream = stream)
         }
     }
 }

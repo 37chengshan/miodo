@@ -50,12 +50,13 @@ class PrefsPlanner(context: Context) : dev.pocketagent.agent.Planner {
         dev.pocketagent.agent.LlmPlanner(app).plan(userText, context)
 }
 
-private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Appearance, Approval, Setup, About }
+private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Appearance, Approval, Setup, About, RunMode, Pairing, Live }
 
 @Composable
-fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boolean = false) {
-    var page by remember { mutableStateOf(if (startAtModel) SettingsPage.Model else SettingsPage.Main) }
-    var depth by remember { mutableIntStateOf(if (startAtModel) 1 else 0) }
+fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boolean = false, startAtPairing: Boolean = false) {
+    val start = if (startAtModel) SettingsPage.Model else if (startAtPairing) SettingsPage.Pairing else SettingsPage.Main
+    var page by remember { mutableStateOf(start) }
+    var depth by remember { mutableIntStateOf(if (start != SettingsPage.Main) 1 else 0) }
     val go = { p: SettingsPage -> page = p; depth = if (p == SettingsPage.Main) 0 else 1 }
     AnimatedContent(page, transitionSpec = {
         val forward = targetState != SettingsPage.Main
@@ -63,7 +64,7 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
             (slideOutHorizontally(tween(320)) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(160)))
     }, label = "settings") { p ->
         // Opened straight at the model page (welcome, the notice): back returns to where it came from.
-        val back = { if (startAtModel && p == SettingsPage.Model) onClose() else go(SettingsPage.Main) }
+        val back = { if ((startAtModel && p == SettingsPage.Model) || (startAtPairing && p == SettingsPage.Pairing)) onClose() else go(SettingsPage.Main) }
         when (p) {
             SettingsPage.Main -> MainSettings(onClose, go, onWelcome)
             SettingsPage.Names -> NamesPage(back)
@@ -75,8 +76,11 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
             SettingsPage.Shortcuts -> ShortcutsPage(back)
             SettingsPage.Appearance -> AppearancePage(back)
             SettingsPage.Approval -> ApprovalPage(back)
-            SettingsPage.Setup -> SetupPage(back, openModel = { go(SettingsPage.Model) })
+            SettingsPage.Setup -> SetupPage(back, openModel = { go(SettingsPage.Model) }, openPairing = { go(SettingsPage.Pairing) })
             SettingsPage.About -> AboutPage(back)
+            SettingsPage.RunMode -> RunModePage(back)
+            SettingsPage.Pairing -> PairingPage(back)
+            SettingsPage.Live -> LiveViewPage(back)
         }
     }
 }
@@ -98,8 +102,8 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
         }
         Section(stringResource(R.string.settings_ready)) {
             SettingRow(stringResource(R.string.setup_title),
-                value = missing.count { it in checklist }.let { n -> if (n == 0) stringResource(R.string.settings_all_set) else stringResource(R.string.settings_missing, n) },
-                valueColor = if (missing.none { it in checklist }) t.green else t.amberInk, onClick = { go(SettingsPage.Setup) })
+                value = missing.count { it in checklist && it !in optionalNeeds }.let { n -> if (n == 0) stringResource(R.string.settings_all_set) else stringResource(R.string.settings_missing, n) },
+                valueColor = if (missing.none { it in checklist && it !in optionalNeeds }) t.green else t.amberInk, onClick = { go(SettingsPage.Setup) })
             SettingRow(stringResource(R.string.settings_model), value = if (llm.hasKey) llm.model else stringResource(R.string.settings_no_key),
                 valueColor = if (llm.hasKey) null else t.amberInk, onClick = { go(SettingsPage.Model) })
             SettingRow(stringResource(R.string.settings_voice), value = voiceModeName(voiceMode), onClick = { go(SettingsPage.Voice) })
@@ -119,6 +123,17 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
                     ThemeMode.Dark -> R.string.look_dark
                 }), onClick = { go(SettingsPage.Appearance) })
             SettingRow(stringResource(R.string.settings_approval), value = stringResource(R.string.approval_every), last = true, onClick = { go(SettingsPage.Approval) })
+        }
+        // VD mode (tt 2026-11-18): how a task runs, the wireless debugging link, and the live picture.
+        Section(stringResource(R.string.settings_vd)) {
+            val runMode = remember { RunModePref.get(ctx) }
+            val link = VdLink.port?.state?.collectAsState()?.value
+            LaunchedEffect(Unit) { LiveFpsPref.load(ctx) }
+            val fps by LiveFpsPref.current.collectAsState()
+            SettingRow(stringResource(R.string.run_mode), value = stringResource(runModeName(runMode)), onClick = { go(SettingsPage.RunMode) })
+            SettingRow(stringResource(R.string.pair_title), value = pairingStateText(link),
+                valueColor = if (link is dev.pocketagent.m0c.display.DebugConnectionState.Ready) t.green else t.amberInk, onClick = { go(SettingsPage.Pairing) })
+            SettingRow(stringResource(R.string.live_view), value = stringResource(R.string.live_fps_value, fps), last = true, onClick = { go(SettingsPage.Live) })
         }
         Section {
             SettingRow(stringResource(R.string.settings_welcome_again), onClick = onWelcome)

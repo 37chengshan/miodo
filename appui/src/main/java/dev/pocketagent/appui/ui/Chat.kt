@@ -101,8 +101,11 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val t = tint
     // Compose observes the flow, not the getters on AgentSession: every read below goes through [ui].
     val ui by session.state.collectAsState()
+    // VD-UI-ALIGN v1 A: until the first task, the three things VD needs show as one ready card instead of the notice.
+    val readyShown = ui.rows.none { it is dev.pocketagent.agent.Row.Task } && vdNeeds.any { it in missing }
     // VD mode: the agent's screen, for the floating window, the voice panel and the latest result card.
     val liveFrame by session.liveFrame.collectAsState()
+    val liveStream by session.liveStream.collectAsState()
     val home = !ui.started
     // Photo thumbnails are display-only (the M1 planner never sees them), kept by the id of the row they went with.
     val pics = remember { mutableStateMapOf<Long, List<androidx.compose.ui.graphics.ImageBitmap>>() }
@@ -371,8 +374,11 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         val statusSub = "${remember(missing) { ModelPrefs(ctxStatus).model }} · ${stringResource(R.string.approval_every)}"
         TopBar(home, ui.busy, backdrop, onNew = { onNew(); draft = "" }, onRename = { renameAsk++ },
             topPlace = { topRaw = it }, bottom = { barBottom = it }, onMenu = onMenu, status = Triple(statusWord, statusColor, statusSub))
-        IssueNotice(missing, fix, Modifier.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height; issueH = it.size.height })
-        if (blocking(missing).isEmpty() && noticeH != 0) noticeH = 0
+        // VD-UI-ALIGN v1 A: on the home page the three things VD needs show as one ready card; in a conversation
+        // the one-line notice keeps asking for whatever blocks a task.
+        if (readyShown) ReadyCard(missing, fix, Modifier.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height; issueH = it.size.height })
+        else IssueNotice(missing, fix, Modifier.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height; issueH = it.size.height })
+        if (blocking(missing).isEmpty() && !readyShown && noticeH != 0) noticeH = 0
 
         // The one picture of the agent: over the greeting at 80, in the bar at 56; one view all the way.
         // Laid out at its largest and scaled while drawing: the flight reads `flight` inside offset{} and
@@ -503,13 +509,13 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             )
         }
         if (liveOn && !viewerOpen && callController == null && liveStatus != null) FloatingLive(
-            liveFrame, liveStatus, onOpen = { viewerOpen = true },
+            liveFrame, liveStream, liveStatus, onOpen = { viewerOpen = true },
             topInset = with(density) { (barBottom + if (missing.isEmpty()) 0 else issueH).toDp() } + 4.dp,
             bottomInset = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT,
         )
         if (viewerOpen && liveStatus != null && liveTask != null) {
             BackHandler { viewerOpen = false }
-            LiveViewer(liveFrame, liveTask.app, liveStatus, onClose = { viewerOpen = false },
+            LiveViewer(liveFrame, liveStream, liveTask.app, liveStatus, onClose = { viewerOpen = false },
                 onStop = { session.stop(); viewerOpen = false }, onTakeOver = { session.takeOver(); viewerOpen = false },
                 onReview = { viewerOpen = false })
         }
@@ -530,7 +536,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 state = callState, level = { live.level() }, muted = muted,
                 onMute = { live.mute() }, onEnd = { endCall() },
                 onAllow = { live.allow() }, onDeny = { live.deny() }, onRetry = { live.retry() },
-                modifier = Modifier.fillMaxSize(), frame = if (liveOn) liveFrame else null,
+                modifier = Modifier.fillMaxSize(), frame = if (liveOn) liveFrame else null, stream = if (liveOn) liveStream else null,
             )
         }
         val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current

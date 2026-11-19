@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.pocketagent.agent.LiveFrame
+import dev.pocketagent.agent.LiveStream
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import dev.pocketagent.appui.mascot.MascotState
@@ -84,6 +85,7 @@ private val EDGE = 12.dp
 @Composable
 fun FloatingLive(
     frame: LiveFrame?,
+    stream: LiveStream?,
     status: LiveStatus,
     onOpen: () -> Unit,
     topInset: androidx.compose.ui.unit.Dp,
@@ -131,7 +133,7 @@ fun FloatingLive(
         ) {
             AnimatedContent(collapsed, transitionSpec = { (fadeIn(tween(160)) + scaleIn(spring(.8f, 500f), .85f)) togetherWith (fadeOut(tween(110)) + scaleOut(targetScale = .9f)) }, label = "liveForm") { small ->
                 if (small) LiveCapsule(status, onExpand = { collapsed = false })
-                else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true })
+                else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true }, stream = stream)
             }
         }
     }
@@ -139,7 +141,7 @@ fun FloatingLive(
 
 /** The open form: the picture, a Live badge, the current step, a collapse button. */
 @Composable
-internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () -> Unit, onCollapse: () -> Unit) {
+internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () -> Unit, onCollapse: () -> Unit, stream: LiveStream? = null) {
     val t = tint
     val shape = RoundedCornerShape(18.dp)
     val ring = if (status.needsYou) t.amber else if (t.dark) Color.White.copy(alpha = .14f) else Color.Black.copy(alpha = .08f)
@@ -153,7 +155,7 @@ internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () ->
             .clickable(role = Role.Button, onClickLabel = openLabel, onClick = onOpen)
             .semantics { contentDescription = openLabel; if (status.needsYou) stateDescription = needs },
     ) {
-        FramePicture(frame, Modifier.fillMaxWidth().aspectRatio(frameAspect(frame)))
+        FramePicture(frame, Modifier.fillMaxWidth().aspectRatio(frameAspect(frame, stream)), stream = stream)
         // A soft scrim at the bottom so the step line reads over any screen.
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .72f))))
@@ -215,26 +217,55 @@ private fun LiveBadge(modifier: Modifier, amber: Boolean) {
 }
 
 /** Width over height of the agent's screen; a phone's 9:20 before the first picture arrives. */
-fun frameAspect(frame: LiveFrame?): Float =
-    frame?.image?.let { it.width.toFloat() / it.height.coerceAtLeast(1) }?.coerceIn(.3f, 1.5f) ?: (9f / 20f)
+fun frameAspect(frame: LiveFrame?, stream: LiveStream? = null): Float =
+    (stream?.let { it.width.toFloat() / it.height.coerceAtLeast(1) } ?: frame?.image?.let { it.width.toFloat() / it.height.coerceAtLeast(1) })?.coerceIn(.3f, 1.5f) ?: (9f / 20f)
+
+/** The video: a TextureView (it clips and scales with Compose, unlike a SurfaceView) whose Surface the stream draws on. */
+@Composable
+private fun StreamView(stream: LiveStream, modifier: Modifier) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val fps by dev.pocketagent.appui.ui.LiveFpsPref.current.collectAsState()
+    LaunchedEffect(Unit) { dev.pocketagent.appui.ui.LiveFpsPref.load(ctx) }
+    LaunchedEffect(stream, fps) { stream.setFps(fps) }
+    var surface by remember { mutableStateOf<android.view.Surface?>(null) }
+    DisposableEffect(stream, surface) {
+        val s = surface
+        if (s != null) stream.attach(s)
+        onDispose { if (s != null) stream.detach(s) }
+    }
+    androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
+        android.view.TextureView(c).apply {
+            surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) { surface = android.view.Surface(st) }
+                override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
+                override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean { surface?.let { stream.detach(it); it.release() }; surface = null; return true }
+                override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+            }
+        }
+    }, modifier)
+}
 
 /**
  * The picture itself, with a blue ring where the agent last tapped: the ring grows and fades once per new picture,
  * so the owner sees what was pressed.
  */
 @Composable
-fun FramePicture(frame: LiveFrame?, modifier: Modifier = Modifier, showTap: Boolean = true) {
+fun FramePicture(frame: LiveFrame?, modifier: Modifier = Modifier, showTap: Boolean = true, stream: LiveStream? = null) {
     val t = tint
     val reduce = rememberReducedMotion()
     Box(modifier.background(Color(0xFF111214)), contentAlignment = Alignment.Center) {
-        if (frame == null) {
+        if (stream != null) {
+            StreamView(stream, Modifier.fillMaxSize())
+        } else if (frame == null) {
             BasicText(stringResource(R.string.live_waiting_frame), Modifier.padding(8.dp),
                 style = TextStyle(color = Color.White.copy(alpha = .6f), fontSize = IosType.caption2))
             return@Box
         }
-        val image = remember(frame.seq) { frame.image.asImageBitmap() }
-        Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        val tap = frame.tap
+        if (stream == null && frame != null) {
+            val image = remember(frame.seq) { frame.image.asImageBitmap() }
+            Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        }
+        val tap = frame?.tap
         if (showTap && tap != null) {
             val k = remember(frame.seq) { Animatable(if (reduce) 1f else 0f) }
             LaunchedEffect(frame.seq) { if (!reduce) k.animateTo(1f, tween(900)) }
@@ -258,6 +289,7 @@ fun FramePicture(frame: LiveFrame?, modifier: Modifier = Modifier, showTap: Bool
 @Composable
 fun LiveViewer(
     frame: LiveFrame?,
+    stream: LiveStream?,
     app: String,
     status: LiveStatus,
     onClose: () -> Unit,
@@ -282,8 +314,8 @@ fun LiveViewer(
             LiveBadge(Modifier.padding(end = 12.dp), amber = status.needsYou)
         }
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-            FramePicture(frame,
-                Modifier.fillMaxHeight().aspectRatio(frameAspect(frame), matchHeightConstraintsFirst = true)
+            FramePicture(frame, stream = stream, modifier =
+                Modifier.fillMaxHeight().aspectRatio(frameAspect(frame, stream), matchHeightConstraintsFirst = true)
                     .clip(RoundedCornerShape(22.dp))
                     .graphicsLayer { scaleX = scale; scaleY = scale; translationX = pan.x; translationY = pan.y }
                     .transformable(zoom)

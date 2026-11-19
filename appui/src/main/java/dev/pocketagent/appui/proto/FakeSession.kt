@@ -45,12 +45,17 @@ class FakeSession(
     private val live = MutableStateFlow<dev.pocketagent.agent.LiveFrame?>(null)
     override val liveFrame: StateFlow<dev.pocketagent.agent.LiveFrame?> = live.asStateFlow()
     private var frameSeq = 0L
+    private val video = if (frames) FakeStream() else null
+    private val streaming = MutableStateFlow<dev.pocketagent.agent.LiveStream?>(null)
+    override val liveStream: StateFlow<dev.pocketagent.agent.LiveStream?> = streaming.asStateFlow()
     /** Whether the scripted ad has shown up, which inserts the detour step (tt 2026-11-18: steps are dynamic). */
     private var detour = false
 
     private fun frame(step: Int): dev.pocketagent.agent.LiveFrame? {
         if (!frames) return null
         val (image, tap) = FakeFrames.at(step, sc)
+        video?.picture = image
+        streaming.value = video
         return dev.pocketagent.agent.LiveFrame(image, ++frameSeq, displayId = 7, tap = tap).also { live.value = it }
     }
 
@@ -148,6 +153,7 @@ class FakeSession(
         finishThought(text = null)
         mutable.value = AgentUiState()
         live.value = null
+        streaming.value = null
         detour = false
         stage = 0
     }
@@ -179,6 +185,7 @@ class FakeSession(
         mutable.value = AgentUiState(rows = rows)
         seq = rows.maxOfOrNull { it.id } ?: 0L
         live.value = null
+        streaming.value = null
         stage = 7
         return true
     }

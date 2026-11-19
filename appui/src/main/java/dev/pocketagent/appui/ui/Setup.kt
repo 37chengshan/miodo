@@ -52,10 +52,13 @@ import kotlinx.coroutines.withContext
  */
 
 /** What must be in place, most important first. The order is the order the chat notice picks from. */
-enum class Need { Network, Accessibility, Model, Unlock, Notifications }
+enum class Need { Network, Accessibility, Model, Unlock, Notifications, Pairing, Battery, Overlay }
 
 /** The needs the checklist shows (being offline is told in the chat, not fixed in a list). */
-val checklist = listOf(Need.Accessibility, Need.Model, Need.Unlock, Need.Notifications)
+val checklist = listOf(Need.Accessibility, Need.Pairing, Need.Battery, Need.Model, Need.Unlock, Need.Notifications, Need.Overlay)
+
+/** Optional: the checklist shows it, but it never counts as missing (the notification is the fallback). */
+val optionalNeeds = setOf(Need.Overlay)
 
 /**
  * Reads the phone's settings, in one place, for everything that shows them (the chat notice, the checklist, Settings).
@@ -77,6 +80,9 @@ object Readiness {
         // A screen lock is what the approval page falls back to; fingerprint is optional on top of it.
         Need.Unlock -> ctx.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
         Need.Notifications -> Build.VERSION.SDK_INT < 33 || ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        Need.Pairing -> VdLink.paired()
+        Need.Battery -> ctx.getSystemService(android.os.PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) != false
+        Need.Overlay -> Settings.canDrawOverlays(ctx)
     }
 
     /** What is missing right now. The app reads this, never the phone, once it is started. */
@@ -131,7 +137,7 @@ fun rememberMissing(): List<Need> = Readiness.missing.collectAsState().value
 
 /** Opens the place that fixes a need. Notifications ask in place; the model opens our own page. */
 @Composable
-fun rememberFixer(openModel: () -> Unit): (Need) -> Unit {
+fun rememberFixer(openModel: () -> Unit, openPairing: (() -> Unit)? = null): (Need) -> Unit {
     val ctx = LocalContext.current
     val activity = ctx.findActivity()
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -150,6 +156,10 @@ fun rememberFixer(openModel: () -> Unit): (Need) -> Unit {
             }
             Need.Model -> openModel()
             Need.Network -> ctx.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Need.Pairing -> openPairing?.invoke() ?: ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            // The app's own page: battery ("Unrestricted") is one tap in from there on every skin we know.
+            Need.Battery -> ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Need.Overlay -> ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 }
@@ -211,13 +221,15 @@ private fun Context.findActivity(): android.app.Activity? {
 }
 
 @Composable
-private fun needTitle(n: Need) = stringResource(when (n) {
+internal fun needTitle(n: Need) = stringResource(when (n) {
     Need.Accessibility -> R.string.need_access; Need.Model -> R.string.need_model; Need.Unlock -> R.string.need_unlock; Need.Notifications -> R.string.need_notify; Need.Network -> R.string.need_network
+    Need.Pairing -> R.string.need_pairing; Need.Battery -> R.string.need_battery; Need.Overlay -> R.string.need_overlay
 })
 
 @Composable
 private fun needWhy(n: Need) = stringResource(when (n) {
     Need.Accessibility -> R.string.need_access_why; Need.Model -> R.string.need_model_why; Need.Unlock -> R.string.need_unlock_why; Need.Notifications -> R.string.need_notify_why; Need.Network -> R.string.need_network
+    Need.Pairing -> R.string.need_pairing_why; Need.Battery -> R.string.need_battery_why; Need.Overlay -> R.string.need_overlay_why
 })
 
 /** The checklist rows; each row says why, shows done or a button, and opens the fix. */
@@ -238,16 +250,19 @@ fun NeedRows(missing: List<Need>, fix: (Need) -> Unit) {
 
 /** Settings → 连接与权限: the same checklist as the last welcome page. */
 @Composable
-fun SetupPage(onBack: () -> Unit, openModel: () -> Unit) {
+fun SetupPage(onBack: () -> Unit, openModel: () -> Unit, openPairing: (() -> Unit)? = null) {
     val missing = rememberMissing()
-    val fix = rememberFixer(openModel)
+    val fix = rememberFixer(openModel, openPairing)
     GroupedPage(stringResource(R.string.setup_title), onBack) {
-        Section(footer = stringResource(if (missing.none { it in checklist }) R.string.setup_all_ok else R.string.setup_footer)) { NeedRows(missing, fix) }
+        Section(footer = stringResource(if (missing.none { it in checklist && it !in optionalNeeds }) R.string.setup_all_ok else R.string.setup_footer)) { NeedRows(missing, fix) }
     }
 }
 
 /** The needs that stop a task, in the order the chat notice picks from. Notifications never block one. */
-fun blocking(missing: List<Need>) = missing.filter { it != Need.Notifications }
+fun blocking(missing: List<Need>) = missing.filter { it != Need.Notifications && it !in vdOnly }
+
+/** Needed for the agent's own screen only: the main-screen path runs without them, so they never block a task here. */
+private val vdOnly = setOf(Need.Pairing, Need.Battery, Need.Overlay)
 
 /**
  * The chat's one-line notice: only the most important blocking need, with its fix, amber under the bar.

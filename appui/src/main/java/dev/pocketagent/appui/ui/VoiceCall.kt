@@ -84,6 +84,7 @@ fun VoiceCallPanel(
     modifier: Modifier = Modifier,
     /** The agent's screen while a task runs (VD mode); the panel shows it small under the sentence. */
     frame: dev.pocketagent.agent.LiveFrame? = null,
+    stream: dev.pocketagent.agent.LiveStream? = null,
 ) {
     val t = tint
     val reduce = rememberReducedMotion()
@@ -146,7 +147,7 @@ fun VoiceCallPanel(
             }
             // The live picture, while the task is on the agent's screen (the approval card carries its own).
             AnimatedVisibility(frame != null && state !is CallUi.Confirm, enter = fadeIn(tween(200)), exit = fadeOut(tween(140))) {
-                FramePicture(frame, Modifier.padding(top = 8.dp).width(128.dp).aspectRatio(frameAspect(frame)).clip(RoundedCornerShape(16.dp)))
+                FramePicture(frame, Modifier.padding(top = 8.dp).width(128.dp).aspectRatio(frameAspect(frame, stream)).clip(RoundedCornerShape(16.dp)), stream = stream)
             }
             Spacer(Modifier.weight(1f))
             AnimatedVisibility(state is CallUi.Confirm, enter = fadeIn(tween(200)) + slideInVertically(spring(0.85f, 380f)) { it / 3 },
