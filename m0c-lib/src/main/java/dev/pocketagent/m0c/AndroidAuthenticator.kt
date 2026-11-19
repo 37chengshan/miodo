@@ -4,6 +4,7 @@ import android.util.Log
 import dev.pocketagent.contracts.Approval
 import dev.pocketagent.contracts.AuthResult
 import dev.pocketagent.contracts.Authenticator
+import dev.pocketagent.contracts.HandsOff
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -37,6 +38,10 @@ class AndroidAuthenticator(
     }
 
     override fun requestAuth(approval: Approval): AuthResult {
+        // 完全放手 (tt 2026-11-19): read live, so switching it off takes effect for the very next request.
+        // What is skipped is the *person* — capsule, ApprovalActivity, unlock. Every check downstream still
+        // runs, which is why an auto-approval cannot send twice.
+        if (handsOffApproves(HandsOffPref.get(service))) return approveAutomatically(approval)
         val request = Pending(approval)
         synchronized(lock) {
             pending = request
@@ -61,6 +66,36 @@ class AndroidAuthenticator(
             if (pending === request) pending = null
         }
         return result
+    }
+
+    /**
+     * The self-approval path: no capsule, no activity, no unlock — one journal line and one event.
+     *
+     * The event carries exactly what the capsule would have shown (`app`, `to`, `body`), so the task card can
+     * say "approved automatically" for the same step a human would have been asked about.
+     */
+    private fun approveAutomatically(approval: Approval): AuthResult {
+        Log.i(M0cService.TAG, "approval-auto approval=${approval.approvalId}")
+        runCatching {
+            service.recorder.record(
+                HandsOff.JOURNAL_STAGE,
+                HandsOff.journalFields(
+                    approvalId = approval.approvalId,
+                    recipient = approval.effectDigest.recipient,
+                    body = approval.effectDigest.body,
+                    targetPkg = approval.action.target.pkg,
+                ),
+            )
+        }
+        service.agentEvent(
+            HandsOff.EVENT,
+            mapOf(
+                "app" to approval.action.target.pkg,
+                "to" to approval.effectDigest.recipient,
+                "body" to approval.effectDigest.body,
+            ),
+        )
+        return AuthResult.SUCCESS
     }
 
     override fun allow() {

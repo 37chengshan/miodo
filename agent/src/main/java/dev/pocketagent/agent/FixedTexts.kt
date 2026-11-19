@@ -10,6 +10,7 @@ package dev.pocketagent.agent
 object FixedTexts : Texts {
 
     override fun text(key: TextKey, vararg args: Any?): String = when (key) {
+        TextKey.AutoApproved -> "Approved automatically: to ${args.getOrNull(0)}"
         TextKey.LoopNotReady -> "I cannot drive ${args.getOrNull(0)} yet. Nothing was opened."
         TextKey.UnsupportedPkg -> "I can only do this in the test app for now; ${args.getOrNull(0)} is not supported yet."
         TextKey.Busy -> "I am still working on the previous task. Wait for it or tap stop."
