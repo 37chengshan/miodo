@@ -128,7 +128,7 @@ fun TaskCard(task: Row.Task) {
         }
         if (isOpen) {
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                task.steps.forEachIndexed { i, s -> key(i) { Entering { StepRow(s.text, s.state, tone) } } }
+                task.steps.forEachIndexed { i, s -> key(i) { Entering { StepRow(s.text, s.state, tone, inserted = s.kind == dev.pocketagent.agent.StepKind.Inserted) } } }
                 task.upcoming.forEach { StepRow(it, null, tone) }
             }
             if (!over && total > 1) {
@@ -169,7 +169,7 @@ private fun EndMark(state: TaskState) {
 
 /** A tick when done, a cross when it failed, a ring with a dot while under way, a dimmer ring for a step to come. */
 @Composable
-private fun StepRow(text: String, state: StepState?, tone: Tone) {
+private fun StepRow(text: String, state: StepState?, tone: Tone, inserted: Boolean = false) {
     val t = tint
     val ink = t.label
     val soft = t.secondaryLabel
@@ -191,7 +191,10 @@ private fun StepRow(text: String, state: StepState?, tone: Tone) {
                 null -> Canvas(Modifier.size(18.dp)) { drawCircle(soft.copy(alpha = .45f), radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.4.dp.toPx())) }
             }
         }
-        BasicText(text, style = TextStyle(color = if (state == null) soft else ink, fontSize = IosType.subheadline, fontWeight = if (state == StepState.Current || state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal))
+        BasicText(text, Modifier.weight(1f, fill = false), style = TextStyle(color = if (state == null) soft else ink, fontSize = IosType.subheadline, fontWeight = if (state == StepState.Current || state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal))
+        // A step the agent added on its own (an ad in the way): said so, quietly.
+        if (inserted) BasicText(stringResource(R.string.live_step_inserted), Modifier.clip(CircleShape).background(t.tertiaryFill).padding(horizontal = 7.dp, vertical = 2.dp),
+            style = TextStyle(color = soft, fontSize = IosType.caption2, fontWeight = FontWeight.Medium))
     }
 }
 

@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
         }
         // Debug builds only: plan every message as the fixed M0 Inbox test send (real-engine runs without a model key).
         val fixedPlanner = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && intent.getBooleanExtra("fixedPlanner", false)
-        val session = SessionHolder.get(applicationContext) { if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language), later = { ms, step -> android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(step, ms) }).also { s -> repeat(steps) { s.next() }; if (intent.getBooleanExtra("handoff", false)) s.handoff() }
+        val session = SessionHolder.get(applicationContext) { if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language), later = { ms, step -> android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(step, ms) }, frames = true).also { s -> repeat(steps) { s.next() }; if (intent.getBooleanExtra("handoff", false)) s.handoff() }
             else EngineSession(applicationContext, if (fixedPlanner) dev.pocketagent.agent.FixedPlanner(texts = dev.pocketagent.agent.ResourcesTexts(applicationContext)) else PrefsPlanner(applicationContext)) }
         val gallery = session is FakeSession && intent.getBooleanExtra("gallery", true)
         // Each start (including a process restart) reads the saved conversations back (B3).

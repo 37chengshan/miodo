@@ -27,7 +27,7 @@ class TouchTargetGateTest {
 
     private val screens: List<Pair<String, Array<Pair<String, Any>>>> = listOf(
         "home" to arrayOf("skipWelcome" to true),
-        "chat" to arrayOf("skipWelcome" to true, "step" to 4),
+        "chat" to arrayOf("skipWelcome" to true, "step" to 5),
         // Not "drawer": the chat behind it is scaled to 0.94 under a scrim, so its targets read 45dp but cannot be hit.
         "settings" to arrayOf("skipWelcome" to true, "page" to "settings"),
         "model" to arrayOf("skipWelcome" to true, "page" to "model"),

@@ -479,6 +479,34 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         // VOICE-UI2 #2: the spoken conversation is a full-page panel over the chat. Opening it releases the
         // keyboard (the field is not needed there) and the chat keeps its draft and scroll position underneath;
         // the system back gesture ends the call, exactly like the red button.
+        // VD mode (tt 2026-11-18, VD-UI-ALIGN v1): the agent's screen floats over the conversation while a task is
+        // on it — draggable, collapsible to a capsule, opened full screen with a tap. Not over the voice panel, which
+        // shows its own.
+        val liveFrame by session.liveFrame.collectAsState()
+        val liveTask = ui.rows.lastOrNull { it is dev.pocketagent.agent.Row.Task } as? dev.pocketagent.agent.Row.Task
+        val liveOn = liveFrame != null && liveTask != null &&
+            (liveTask.state == dev.pocketagent.agent.TaskState.Running || liveTask.state == dev.pocketagent.agent.TaskState.NeedsYou)
+        var viewerOpen by remember { mutableStateOf(false) }
+        LaunchedEffect(liveOn) { if (!liveOn) viewerOpen = false }
+        val liveStatus = liveTask?.let { tk ->
+            LiveStatus(
+                step = (tk.steps.lastOrNull { it.state != dev.pocketagent.agent.StepState.Done } ?: tk.steps.lastOrNull())?.text,
+                done = tk.steps.count { it.state == dev.pocketagent.agent.StepState.Done },
+                total = tk.steps.size + tk.upcoming.size,
+                needsYou = tk.state == dev.pocketagent.agent.TaskState.NeedsYou || ui.waiting != null,
+            )
+        }
+        if (liveOn && !viewerOpen && callController == null && liveStatus != null) FloatingLive(
+            liveFrame, liveStatus, onOpen = { viewerOpen = true },
+            topInset = with(density) { (barBottom + noticeH).toDp() },
+            bottomInset = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT,
+        )
+        if (viewerOpen && liveStatus != null && liveTask != null) {
+            BackHandler { viewerOpen = false }
+            LiveViewer(liveFrame, liveTask.app, liveStatus, onClose = { viewerOpen = false },
+                onStop = { session.stop(); viewerOpen = false }, onTakeOver = { session.takeOver(); viewerOpen = false },
+                onReview = { viewerOpen = false })
+        }
         if (cloudAsking) CloudNoticeCard(
             onContinue = { cloudNotice.answered = true; cloudAsking = false; beginTake() },
             onUseOnDevice = {

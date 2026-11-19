@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="live_badge">实时</string>
+    <string name="live_open">查看实时画面</string>
+    <string name="live_collapse">收起成胶囊</string>
+    <string name="live_expand">展开实时小窗</string>
+    <string name="live_close">关闭</string>
+    <string name="live_takeover">我来接手</string>
+    <string name="live_needs_you">需要你确认</string>
+    <string name="live_go_confirm">去确认</string>
+    <string name="live_title">%1$s · 实时</string>
+    <string name="live_waiting_frame">正在连接画面…</string>
+    <string name="live_step_inserted">临时处理</string>
+</resources>
