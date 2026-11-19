@@ -30,6 +30,15 @@ data class EngineConfig(
      */
     val targetActivity: String? = null,
 
+    /**
+     * S3: displays a [dev.pocketagent.contracts.DisplayObservationBackend] is bound to right now.
+     *
+     * VD-MB-S3 replaces M-A's blanket "any non-zero display is refused" with this: a non-zero display is
+     * dispatchable **only while a backend is bound to it**, so the rule narrows without ever letting a request
+     * through that nothing can observe. Empty (the default) keeps the old behaviour exactly.
+     */
+    val boundDisplays: Set<Int> = emptySet(),
+
     /** Reject observations older than this many wall-clock millis. */
     val observationMaxAgeMillis: Long = 15_000L,
     val serviceSessionId: String = "default",

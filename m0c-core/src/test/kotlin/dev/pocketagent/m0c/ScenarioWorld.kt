@@ -1,6 +1,7 @@
 package dev.pocketagent.m0c
 
 import dev.pocketagent.contracts.ActionParams
+import dev.pocketagent.contracts.MAIN_DISPLAY_ID
 import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionResult
 import dev.pocketagent.contracts.ActionStatus
@@ -91,6 +92,9 @@ class ScenarioWorld(
         engine = buildEngine()
     }
 
+    /** Displays a VD backend is bound to. Initialised before [config], which reads it. */
+    private val boundDisplays = mutableSetOf<Int>()
+
     private val config: EngineConfig
         get() = EngineConfig(
             taskId = TASK_ID,
@@ -100,6 +104,7 @@ class ScenarioWorld(
             approvalTtlMillis = 30_000L,
             recipientRef = "title",
             targetActivity = targetActivity,
+            boundDisplays = boundDisplays.toSet(),
         )
 
     private val hooks = EngineHooks { _, _ -> onBeforeEnqueue?.invoke() }
@@ -487,6 +492,43 @@ class ScenarioWorld(
     ): ActionRequest = sendTap(actionId = actionId).copy(
         target = sendTap(actionId = actionId).target.copy(pkg = pkg, activity = activity),
     )
+
+    // ---- S3: virtual-display binding -------------------------------------------------------------
+
+    /** Bind a display, and make the world's observation live on it (as a real VD backend would). */
+    fun withVirtualDisplay(displayId: Int): ScenarioWorld {
+        require(displayId != MAIN_DISPLAY_ID) { "display 0 is the hands-off path, not a virtual one" }
+        boundDisplays += displayId
+        current = current.copy(
+            displayId = displayId,
+            windows = current.windows.map { it.copy(displayId = displayId) },
+            elements = current.elements.map { it.copy(displayId = displayId) },
+        )
+        engine = buildEngine()
+        return this
+    }
+
+    /** The lease is gone: the display stops being dispatchable immediately. */
+    fun releaseVirtualDisplay() {
+        boundDisplays.clear()
+        engine = buildEngine()
+    }
+
+    /** The backend lost its stamp (invalidated) without the lease being released. */
+    fun invalidateVirtualDisplayStamp() {
+        current = current.copy(displayId = MAIN_DISPLAY_ID)
+        engine = buildEngine()
+    }
+
+    /** Reconnect: the same display id, a new backend incarnation. */
+    fun reconnectVirtualDisplay() {
+        current = current.copy(incarnation = current.incarnation + "-2", generation = current.generation + 1)
+        engine = buildEngine()
+    }
+
+    /** A tap request aimed at a display, for the binding tests. */
+    fun sendTapOnDisplay(displayId: Int, actionId: String = "act-tap-d$displayId"): ActionRequest =
+        sendTap(actionId = actionId).copy(target = sendTap(actionId = actionId).target.copy(displayId = displayId))
 
     /** Journal stages recorded for this world's task, in order. */
     fun stages(): List<Stage> = store.readAll().map { it.stage }
