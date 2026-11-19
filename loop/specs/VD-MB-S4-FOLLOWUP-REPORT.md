@@ -6,7 +6,7 @@
 
 | 项 | 结果 |
 |---|---|
-| `./gradlew :m0c-core:test :agent:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks` | **BUILD SUCCESSFUL**：m0c-core 185 / agent **357** / appui **296**，0 失败 |
+| `./gradlew :m0c-core:test :agent:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks` | **BUILD SUCCESSFUL**：m0c-core 185 / agent **359** / appui **296**，0 失败 |
 | 变异 | **1/1 红**（回归本身就是变异，见 §1） |
 | 模拟器 | **两条腿都跑了**，证据在 `loop/specs/vd-s4/`；模拟器已 kill、租约已 release |
 
