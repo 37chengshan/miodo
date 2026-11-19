@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
 android {
     namespace = "dev.pocketagent.m0c"
     compileSdk = 37
@@ -21,4 +23,91 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.13.0")
+}
+
+// ---------------------------------------------------------------- virtual-display helper
+// The shell-side helper is Java source (m0c-lib/src/main/helper). It must be compiled to dex and
+// shipped as an asset: only a `shell` process may create a hostable virtual display, and only a
+// dex on app_process's CLASSPATH can be run that way. The dex is built here, never committed.
+
+val helperSourceDir = layout.projectDirectory.dir("src/main/helper")
+val helperOutDir = layout.buildDirectory.dir("generated/helperAssets")
+
+val buildHelperDex by tasks.registering {
+    description = "Compiles the virtual-display helper and packages it as assets/pa-helper.jar"
+    group = "build"
+    // Re-run whenever the helper source changes.
+    inputs.dir(helperSourceDir)
+    outputs.dir(helperOutDir)
+
+    doLast {
+        val sdk = System.getenv("ANDROID_HOME")?.let { File(it) }
+            ?: File("${System.getProperty("user.home")}/Library/Android/sdk")
+        require(sdk.isDirectory) { "ANDROID_HOME not found: $sdk" }
+        val buildTools = sdk.resolve("build-tools").listFiles()
+            ?.filter { it.isDirectory }?.maxByOrNull { it.name }
+            ?: error("no build-tools under $sdk")
+        val platform = sdk.resolve("platforms").listFiles()
+            ?.filter { it.isDirectory }?.maxByOrNull { it.name }
+            ?: error("no platform under $sdk")
+        val androidJar = platform.resolve("android.jar")
+        require(androidJar.isFile) { "missing $androidJar" }
+        val d8 = buildTools.resolve("d8")
+        require(d8.isFile) { "missing $d8" }
+
+        val work = layout.buildDirectory.dir("helperWork").get().asFile
+        work.deleteRecursively()
+        val classes = File(work, "classes").apply { mkdirs() }
+        val dexDir = File(work, "dex").apply { mkdirs() }
+
+        val javaFiles = helperSourceDir.asFile.walkTopDown().filter { it.extension == "java" }.toList()
+        check(javaFiles.isNotEmpty()) { "no helper sources under $helperSourceDir" }
+        val javac = File(System.getProperty("java.home"), "bin/javac")
+        providers.exec {
+            commandLine(
+                javac.absolutePath, "--release", "8", "-nowarn",
+                "-classpath", androidJar.absolutePath,
+                "-d", classes.absolutePath,
+            )
+            args(javaFiles.map { it.absolutePath })
+        }.result.get().assertNormalExitValue()
+
+        val classFiles = classes.walkTopDown().filter { it.name.endsWith(".class") }.map { it.absolutePath }.toList()
+        providers.exec {
+            commandLine(d8.absolutePath, "--lib", androidJar.absolutePath, "--min-api", "29", "--output", dexDir.absolutePath)
+            args(classFiles)
+        }.result.get().assertNormalExitValue()
+
+        val assets = helperOutDir.get().asFile.apply { mkdirs() }
+        val helperJar = File(assets, "pa-helper.jar")
+        JarOutputStream(helperJar.outputStream()).use { jar ->
+            val dex = File(dexDir, "classes.dex")
+            check(dex.isFile) { "d8 produced no classes.dex" }
+            jar.putNextEntry(JarEntry("classes.dex"))
+            dex.inputStream().use { it.copyTo(jar) }
+            jar.closeEntry()
+        }
+        logger.lifecycle("helper dex: ${helperJar.length()} bytes")
+    }
+}
+
+// The helper dex is a build output, not a checked-in file. The variant API is used (the plain
+// source-set list knocks over the library plugin in this AGP version), and the merge tasks that can
+// be affected are wired to it explicitly.
+// The task's declared output, in the shape the variant assets API wants.
+val helperAssetsDir: DirectoryProperty = objects.directoryProperty().also { it.set(helperOutDir) }
+
+androidComponents {
+    onVariants { variant ->
+        if (variant.buildType == "debug" || variant.buildType == "release") {
+            variant.sources.assets?.addGeneratedSourceDirectory(buildHelperDex) { helperAssetsDir }
+        }
+    }
+}
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
+    dependsOn(buildHelperDex)
+}
+tasks.matching { it.name.startsWith("package") }.configureEach {
+    dependsOn(buildHelperDex)
 }
