@@ -1,5 +1,6 @@
 package dev.pocketagent.m0c.display
 
+import dev.pocketagent.contracts.MAIN_DISPLAY_ID
 import dev.pocketagent.engine.AppBlocklist
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +48,9 @@ class FakeVirtualDisplayDevice(
     private val helperAvailable: Boolean = true,
 ) : VirtualDisplayDevice {
     private var currentLease: VirtualDisplayLease? = null
+    private var currentTask: DisplayAppTask? = null
+    private var currentTaskDisplayId: Int? = null
+    private var nextRootTaskId = 100
 
     override suspend fun create(connection: DebugConnectionId, spec: DisplaySpec): DisplayCreation {
         if (readyConnection() != connection) return DisplayCreation.Unavailable(DisplayFailure.DISCONNECTED)
@@ -54,6 +58,8 @@ class FakeVirtualDisplayDevice(
         if (currentLease?.connection == connection) return DisplayCreation.Unavailable(DisplayFailure.DISPLAY_IN_USE)
         val lease = VirtualDisplayLease(displayId, UUID.randomUUID().toString(), connection)
         currentLease = lease
+        currentTask = null
+        currentTaskDisplayId = null
         return DisplayCreation.Created(lease)
     }
 
@@ -64,13 +70,34 @@ class FakeVirtualDisplayDevice(
         if (AppBlocklist.blocked(component.packageName)) {
             return DisplayLaunch.Refused(DisplayFailure.BLOCKED_APP)
         }
-        return DisplayLaunch.Visible
+        val task = DisplayAppTask(nextRootTaskId++, component.packageName)
+        currentTask = task
+        currentTaskDisplayId = lease.displayId
+        return DisplayLaunch.Visible(task)
+    }
+
+    override suspend fun moveTask(
+        lease: VirtualDisplayLease,
+        task: DisplayAppTask,
+        direction: TaskMoveDirection,
+    ): DisplayTaskMove {
+        if (lease != currentLease || readyConnection() != lease.connection || task != currentTask) {
+            return DisplayTaskMove.Refused
+        }
+        val source = if (direction == TaskMoveDirection.ToForeground) lease.displayId else MAIN_DISPLAY_ID
+        val destination = if (direction == TaskMoveDirection.ToForeground) MAIN_DISPLAY_ID else lease.displayId
+        if (currentTaskDisplayId != source) return DisplayTaskMove.Refused
+        currentTaskDisplayId = destination
+        return DisplayTaskMove.Moved(destination)
     }
 
     override suspend fun capturePreviewPng(lease: VirtualDisplayLease): ByteArray? = null
 
     override suspend fun close(lease: VirtualDisplayLease) {
-        if (lease == currentLease) currentLease = null
+        if (lease != currentLease) return
+        currentLease = null
+        currentTask = null
+        currentTaskDisplayId = null
     }
 
     private fun readyConnection(): DebugConnectionId? =
