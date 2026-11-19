@@ -91,7 +91,10 @@ internal class DisplayAgentLoop(
     private val packageName: String,
     /** A known route (from the planner): planned once up front, then the loop works the screen. */
     private val route: List<String>?,
+    /** Emits with the run id already attached, so a late event can be recognised as late. */
     private val emit: (StepEvent) -> Unit,
+    /** The run these steps belong to. */
+    private val runId: String = "loop",
     private val budget: LoopBudget = LoopBudget(),
     private val clock: Clock = FixedClock,
     /**
@@ -124,7 +127,7 @@ internal class DisplayAgentLoop(
 
     /** [afterTurn] runs between turns, so a caller can persist state or check for a stop. */
     suspend fun run(userText: String, afterTurn: () -> Unit = {}): LoopResult {
-        route?.takeIf { it.isNotEmpty() }?.let { emit(StepEvent.Planned(it)) }
+        route?.takeIf { it.isNotEmpty() }?.let { emit(StepEvent.Planned(runId, it)) }
         var turns = 0
         var identical = 0
         var previous: String? = null
@@ -146,7 +149,7 @@ internal class DisplayAgentLoop(
             val interruption = interruptionOver(observation)
             if (interruption != null && !interruptionReported) {
                 interruptionReported = true
-                emit(StepEvent.Inserted(interruption))
+                emit(StepEvent.Inserted(runId, interruption))
             }
 
             val view = DisplayPlanningView.from(observation, displayId, packageName)
@@ -178,7 +181,7 @@ internal class DisplayAgentLoop(
                         TaskState.COMPLETED -> {
                             // Verified effect: it becomes a line of the task, in dispatch order. A line that
                             // closed an interruption is not a route step, so it is not appended as one.
-                            if (interruption == null) emit(StepEvent.Appended(result.line))
+                            if (interruption == null) emit(StepEvent.Appended(runId, result.line))
                             settle()
                             afterTurn()
                         }

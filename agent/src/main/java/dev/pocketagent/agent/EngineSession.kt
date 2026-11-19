@@ -368,6 +368,10 @@ class EngineSession(
      * find the row and write it back.
      */
     override fun applyStep(event: StepEvent) {
+        // A late event from a run that is no longer the live one must not touch this task's row: a stopped run's
+        // model reply can land seconds later, and appending its line would show the owner an action that run
+        // never took. `activeRunId` is the same id the engine uses to accept or drop its own events.
+        if (event.runId != (activeRunId ?: event.runId)) return
         mutable.update { ui ->
             val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
             // A plan that arrives before the row exists creates it: the loop plans, then acts.
