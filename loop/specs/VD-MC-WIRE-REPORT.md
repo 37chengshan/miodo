@@ -185,3 +185,45 @@ consequences.
 `ty=BASE_APPLICATION`) report the app's window on that display. The data is in the framework and is not reaching
 `M0cService.windowsOnAllDisplays`. That is the observation layer (S2) and it has to land before any leg can
 produce steps or an answer.
+
+---
+
+# FIX2
+
+`NO_VIEW` was not one bug but two, and the first one — our own window on the task's display — is fixed.
+
+## What FIX2 changes
+
+`OwnUiDisplay` (in `m0c-core`, so it is assertable without Android) owns the rule: **our UI opens on the owner's
+display, always**, and no call site may pass its own. `M0cService.startOwnUi` pins every own-activity start,
+including the approval card, and `LiveOverlay.openApp` does the same for the chat. The task's target is
+untouched: it reaches a lease's display through the lease shell, which is the only channel that can start an
+activity there.
+
+The inbox is our package *and* a legitimate task target, so `isOwnUi` is deliberately only the predicate that
+keeps non-target UI off a lease.
+
+## Confirmed on the device
+
+```
+title=null,     displayId=0, id=45, taskId=-1,  type=TYPE_SYSTEM
+title=Miodo,    displayId=0, id=58, taskId=176, type=TYPE_APPLICATION   <- our UI, on the owner's display
+title=Settings, displayId=2, id=60, taskId=173, type=TYPE_APPLICATION   <- the task, on the lease
+```
+
+Before FIX2 the same list carried `title=Miodo, displayId=2` next to Settings; now our UI is back on display 0.
+`dumpsys activity activities` agrees — display 2 holds only `Task{...com.android.settings.root} t173`.
+
+Also on this run: `launch display=2 refused=false`, process alive, **0 ANRs**.
+
+## What is still open
+
+The run still ends with `I stopped: I could not read the screen of com.android.settings`. The window is listed by
+the platform on display 2 and is no longer covered by us, so the remaining filter is
+`runCatching { window.root }.getOrNull() ?: continue` in `captureFrom`: a null root drops the window silently, and
+`AccessibilityWindowInfo.getRoot()` returns null for a non-default display unless the service can reach that
+display's window.
+
+Legs A, B and C all stop there for that one reason. Their assertions remain covered off-device
+(`StepRunTest`, `LoopStopTest`, `TargetLaunchTest`, `OwnUiDisplayTest`) and become device-checkable as soon as
+`captureAppWindowsOn` returns the window the platform already lists.
