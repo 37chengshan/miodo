@@ -9,7 +9,7 @@ OUT=$1; shift; mkdir -p "$OUT"; rm -f "$OUT"/*.png
 STATES=${*:-home chat drawer settings welcome}
 A="adb -s $S shell"
 extras() { case $1 in
-  home) echo "--ez skipWelcome true";; chat) echo "--ez skipWelcome true --es step 4";;
+  home) echo "--ez skipWelcome true";; chat) echo "--ez skipWelcome true --es step 6";;
   drawer) echo "--ez skipWelcome true --es page drawer";; settings) echo "--ez skipWelcome true --es page settings";; model) echo "--ez skipWelcome true --es page model";;
   welcome) echo "";; *) echo "--ez skipWelcome true $1";; esac; }
 n=0

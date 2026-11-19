@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,8 +78,11 @@ fun Modifier.glassCard(shape: androidx.compose.ui.graphics.Shape, backdrop: Back
         .border(0.5.dp, Color.White.copy(alpha = if (t.dark) .14f else .6f), shape)
 }
 
+/** The live window's newest picture, for the conversation's latest task card (its result shows the last frame). */
+val LocalLiveFrame = compositionLocalOf<dev.pocketagent.agent.LiveFrame?> { null }
+
 @Composable
-fun TaskCard(task: Row.Task) {
+fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null) {
     val t = tint
     val blue = task.state == TaskState.Running
     val waits = task.state == TaskState.NeedsYou || task.state == TaskState.YourTurn
@@ -126,9 +131,11 @@ fun TaskCard(task: Row.Task) {
                 ground = if (waits && !isOpen) t.amberSoft else if (blue) t.blueSoft else t.tertiaryFill)
             if (over) EndMark(task.state)
         }
+        // VD result (tt 2026-11-18): the last frame the agent saw, and a way to see it for real on this phone.
+        if (task.state == TaskState.Done && lastFrame != null) ResultFrame(task, lastFrame)
         if (isOpen) {
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                task.steps.forEachIndexed { i, s -> key(i) { Entering { StepRow(s.text, s.state, tone) } } }
+                task.steps.forEachIndexed { i, s -> key(i) { Entering { StepRow(s.text, s.state, tone, inserted = s.kind == dev.pocketagent.agent.StepKind.Inserted) } } }
                 task.upcoming.forEach { StepRow(it, null, tone) }
             }
             if (!over && total > 1) {
@@ -140,6 +147,24 @@ fun TaskCard(task: Row.Task) {
                     BasicText(stringResource(R.string.step_of, minOf(finished + 1, total), total), style = TextStyle(color = soft, fontSize = IosType.caption, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ResultFrame(task: Row.Task, frame: dev.pocketagent.agent.LiveFrame) {
+    val t = tint
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val launch = remember(task.pkg) { ctx.packageManager.getLaunchIntentForPackage(task.pkg) }
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        FramePicture(frame, Modifier.width(76.dp).aspectRatio(frameAspect(frame)).clip(RoundedCornerShape(10.dp))
+            .border(0.5.dp, if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .08f), RoundedCornerShape(10.dp)), showTap = false)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            BasicText(stringResource(R.string.live_last_frame), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
+            if (launch != null) BasicText(stringResource(R.string.live_open_on_phone, task.app),
+                Modifier.heightIn(min = 36.dp).clip(CircleShape).background(t.tertiaryFill)
+                    .clickable(role = Role.Button) { runCatching { ctx.startActivity(launch) } }.padding(horizontal = 14.dp, vertical = 9.dp),
+                style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
         }
     }
 }
@@ -169,7 +194,7 @@ private fun EndMark(state: TaskState) {
 
 /** A tick when done, a cross when it failed, a ring with a dot while under way, a dimmer ring for a step to come. */
 @Composable
-private fun StepRow(text: String, state: StepState?, tone: Tone) {
+private fun StepRow(text: String, state: StepState?, tone: Tone, inserted: Boolean = false) {
     val t = tint
     val ink = t.label
     val soft = t.secondaryLabel
@@ -191,7 +216,10 @@ private fun StepRow(text: String, state: StepState?, tone: Tone) {
                 null -> Canvas(Modifier.size(18.dp)) { drawCircle(soft.copy(alpha = .45f), radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.4.dp.toPx())) }
             }
         }
-        BasicText(text, style = TextStyle(color = if (state == null) soft else ink, fontSize = IosType.subheadline, fontWeight = if (state == StepState.Current || state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal))
+        BasicText(text, Modifier.weight(1f, fill = false), style = TextStyle(color = if (state == null) soft else ink, fontSize = IosType.subheadline, fontWeight = if (state == StepState.Current || state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal))
+        // A step the agent added on its own (an ad in the way): said so, quietly.
+        if (inserted) BasicText(stringResource(R.string.live_step_inserted), Modifier.clip(CircleShape).background(t.tertiaryFill).padding(horizontal = 7.dp, vertical = 2.dp),
+            style = TextStyle(color = soft, fontSize = IosType.caption2, fontWeight = FontWeight.Medium))
     }
 }
 
@@ -217,8 +245,18 @@ fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit) {
             }
             TaskPill(stringResource(R.string.needs_you), t.amberInk, t.amberSoft)
         }
-        Column(Modifier.clip(RoundedCornerShape(14.dp)).background(t.fill).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Fact(stringResource(R.string.fact_app), a.app); Fact(stringResource(R.string.fact_to), a.to); Fact(stringResource(R.string.fact_body), a.body)
+        // VD (tt 2026-11-18): the screen the send will happen on, beside what will be sent. The engine leaves the
+        // picture out when the screen held anything sensitive.
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+            a.frame?.let { f ->
+                val shot = stringResource(R.string.live_approve_shot)
+                FramePicture(f, Modifier.width(72.dp).aspectRatio(frameAspect(f)).clip(RoundedCornerShape(12.dp))
+                    .border(0.5.dp, if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .08f), RoundedCornerShape(12.dp))
+                    .semantics { contentDescription = shot })
+            }
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(t.fill).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Fact(stringResource(R.string.fact_app), a.app); Fact(stringResource(R.string.fact_to), a.to); Fact(stringResource(R.string.fact_body), a.body)
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             CardButton(stringResource(R.string.deny), t.tertiaryFill, t.label, Modifier.weight(1f), deny)

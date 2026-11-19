@@ -70,7 +70,10 @@ object AppStorage {
 object SessionHolder {
     private var notifier: TaskNotifier? = null
     /** Whether our screen is showing; a task that ends while it is shows no result notification. */
-    @Volatile var foreground = false
+    private val shown = kotlinx.coroutines.flow.MutableStateFlow(false)
+    var foreground: Boolean
+        get() = shown.value
+        set(v) { shown.value = v }
     var session: AgentSession? = null
         private set
 
@@ -82,6 +85,8 @@ object SessionHolder {
         dev.pocketagent.agent.AgentRunService.notificationFactory = { n.foreground() }
         session = s
         kotlinx.coroutines.MainScope().launch { s.state.collect { n.update(it, foreground) } }
+        // VD: the live window follows the owner out of the app (falls back to the notification above).
+        LiveOverlay(app).bind(s, shown)
     }
 }
 
@@ -120,7 +125,7 @@ class MainActivity : ComponentActivity() {
         }
         // Debug builds only: plan every message as the fixed M0 Inbox test send (real-engine runs without a model key).
         val fixedPlanner = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 && intent.getBooleanExtra("fixedPlanner", false)
-        val session = SessionHolder.get(applicationContext) { if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language), later = { ms, step -> android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(step, ms) }).also { s -> repeat(steps) { s.next() }; if (intent.getBooleanExtra("handoff", false)) s.handoff() }
+        val session = SessionHolder.get(applicationContext) { if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language), later = { ms, step -> android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(step, ms) }, frames = true).also { s -> repeat(steps) { s.next() }; if (intent.getBooleanExtra("handoff", false)) s.handoff() }
             else EngineSession(applicationContext, if (fixedPlanner) dev.pocketagent.agent.FixedPlanner(texts = dev.pocketagent.agent.ResourcesTexts(applicationContext)) else PrefsPlanner(applicationContext)) }
         val gallery = session is FakeSession && intent.getBooleanExtra("gallery", true)
         // Each start (including a process restart) reads the saved conversations back (B3).
@@ -192,7 +197,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 val prefs = remember { getSharedPreferences("app", MODE_PRIVATE) }
                 var welcomed by remember { mutableStateOf(prefs.getBoolean("welcomed", false) || intent.getBooleanExtra("skipWelcome", false)) }
-                var settings by remember { mutableStateOf(intent.getStringExtra("page") in setOf("settings", "model")) }
+                var settings by remember { mutableStateOf(intent.getStringExtra("page") in setOf("settings", "model", "pairing")) }
                 // Settings opened to fix the model (or by the debug deep link) starts on the model page.
                 var settingsAtModel by remember { mutableStateOf(intent.getStringExtra("page") == "model") }
                 var drawer by remember { mutableStateOf(intent.getStringExtra("page") == "drawer") }
@@ -227,7 +232,8 @@ class MainActivity : ComponentActivity() {
                 }
                 LaunchedEffect(hint) { if (hint != null) { kotlinx.coroutines.delay(2200); hint = null } }
                 val missing = rememberMissing()
-                val fix = rememberFixer(openModel = { settingsAtModel = true; settings = true })
+                var settingsAtPairing by remember { mutableStateOf(intent.getStringExtra("page") == "pairing") }
+                val fix = rememberFixer(openModel = { settingsAtModel = true; settingsAtPairing = false; settings = true }, openPairing = { settingsAtPairing = true; settingsAtModel = false; settings = true })
                 // The chat stays composed under settings / welcome; once they have fully slid in, its motion stops.
                 var settingsCover by remember { mutableStateOf(false) }
                 var welcomeCover by remember { mutableStateOf(false) }
@@ -245,7 +251,7 @@ class MainActivity : ComponentActivity() {
                             onDelete = { chat -> if (chats.delete(session, chat) == ChatAction.RunningNeedsStop) {
                                 pending = PendingConfirm(ConfirmKind.DeleteChat) { chats.delete(session, chat, confirmed = true) }
                             } },
-                            onSettings = { settingsAtModel = false; settings = true }) },
+                            onSettings = { settingsAtModel = false; settingsAtPairing = false; settings = true }) },
                     ) {
                         CompositionLocalProvider(LocalCovered provides covered) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ (session as FakeSession).next() }) else null, initialDraft = draft,
                             onMenu = { chats.keep(session); drawer = true }, onNew = { if (session.started) requestNew() else hint = needsInput },
@@ -281,7 +287,7 @@ class MainActivity : ComponentActivity() {
                     }
                     }
                     RisingSheet(settings, onDismiss = { settings = false }, onSettled = { settingsCover = it }) {
-                        androidx.compose.runtime.key(settingsAtModel) { SettingsScreen(onClose = { settings = false }, onWelcome = { settings = false; drawer = false; welcomed = false }, startAtModel = settingsAtModel) }
+                        androidx.compose.runtime.key(settingsAtModel, settingsAtPairing) { SettingsScreen(onClose = { settings = false }, onWelcome = { settings = false; drawer = false; welcomed = false }, startAtModel = settingsAtModel, startAtPairing = settingsAtPairing) }
                     }
                     // BCD-D D1: it leaves on its own over the page colour (a fade, no scale-out over the field).
                     AnimatedVisibility(!welcomed, enter = fadeIn(tween(Motion.fadeMs, easing = Motion.easeOut))) {

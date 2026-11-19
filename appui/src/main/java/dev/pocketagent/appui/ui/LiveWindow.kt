@@ -1,0 +1,349 @@
+package dev.pocketagent.appui.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import dev.pocketagent.agent.LiveFrame
+import dev.pocketagent.agent.LiveStream
+import dev.pocketagent.appui.R
+import dev.pocketagent.appui.glass.rememberReducedMotion
+import dev.pocketagent.appui.mascot.MascotState
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/*
+ * VD mode's live window (tt 2026-11-18, loop/specs/VD-UI-ALIGN.md v1): the agent's screen as a floating window the
+ * owner can drag anywhere, collapse into a capsule (the cat + progress) and open full screen. It turns amber and
+ * ticks once when the task needs the owner. The same window is drawn inside the app (this file) and, later, as a
+ * system overlay when the owner leaves the app.
+ */
+
+/** What the floating window shows besides the picture. */
+data class LiveStatus(val step: String?, val done: Int, val total: Int, val needsYou: Boolean)
+
+/** The window's own width when open; the height follows the picture (a phone is about 9:20). */
+private val WINDOW_WIDTH = 112.dp
+private val EDGE = 12.dp
+
+/**
+ * The floating live window over the page. [topInset]/[bottomInset] keep it off the header and the message field.
+ * The window remembers where the owner put it and snaps to the nearer side when let go.
+ */
+@Composable
+fun FloatingLive(
+    frame: LiveFrame?,
+    stream: LiveStream?,
+    status: LiveStatus,
+    onOpen: () -> Unit,
+    topInset: androidx.compose.ui.unit.Dp,
+    bottomInset: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    var collapsed by rememberSaveable { mutableStateOf(false) }
+    // Ticks once each time the task starts needing the owner.
+    LaunchedEffect(status.needsYou) { if (status.needsYou) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val area = with(density) { androidx.compose.ui.geometry.Size(maxWidth.toPx(), maxHeight.toPx()) }
+        val edge = with(density) { EDGE.toPx() }
+        val top = with(density) { topInset.toPx() } + edge
+        val bottomLimit = area.height - with(density) { bottomInset.toPx() } - edge
+        var size by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+        // Where the owner left it, as fractions so a rotation keeps it on the same side.
+        var rightSide by rememberSaveable { mutableStateOf(true) }
+        var yFraction by rememberSaveable { mutableStateOf(0f) }
+        val scope = rememberCoroutineScope()
+        val pos = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+        fun rest(): Offset {
+            val x = if (rightSide) area.width - size.width - edge else edge
+            val span = (bottomLimit - size.height - top).coerceAtLeast(0f)
+            return Offset(x, top + span * yFraction)
+        }
+        LaunchedEffect(size, area, top, bottomLimit, rightSide, yFraction, collapsed) { if (size.width > 0) pos.animateTo(rest(), spring(.8f, 380f)) }
+        Box(
+            Modifier
+                .offset { IntOffset(pos.value.x.roundToInt(), pos.value.y.roundToInt()) }
+                .onSizeChanged { size = it }
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDrag = { change, delta -> change.consume(); scope.launch { pos.snapTo(pos.value + delta) } },
+                        onDragEnd = {
+                            val center = pos.value.x + size.width / 2f
+                            rightSide = center > area.width / 2f
+                            val span = (bottomLimit - size.height - top).coerceAtLeast(1f)
+                            yFraction = ((pos.value.y - top) / span).coerceIn(0f, 1f)
+                            scope.launch { pos.animateTo(rest(), spring(.75f, 420f)) }
+                        },
+                    )
+                },
+        ) {
+            AnimatedContent(collapsed, transitionSpec = { (fadeIn(tween(160)) + scaleIn(spring(.8f, 500f), .85f)) togetherWith (fadeOut(tween(110)) + scaleOut(targetScale = .9f)) }, label = "liveForm") { small ->
+                if (small) LiveCapsule(status, onExpand = { collapsed = false })
+                else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true }, stream = stream)
+            }
+        }
+    }
+}
+
+/** The open form: the picture, a Live badge, the current step, a collapse button. */
+@Composable
+internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () -> Unit, onCollapse: () -> Unit, stream: LiveStream? = null) {
+    val t = tint
+    val shape = RoundedCornerShape(18.dp)
+    val ring = if (status.needsYou) t.amber else if (t.dark) Color.White.copy(alpha = .14f) else Color.Black.copy(alpha = .08f)
+    val openLabel = stringResource(R.string.live_open)
+    val needs = stringResource(R.string.live_needs_you)
+    Box(
+        Modifier.width(WINDOW_WIDTH)
+            .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = .18f), spotColor = Color.Black.copy(alpha = .18f))
+            .clip(shape).background(Color(0xFF111214))
+            .border(if (status.needsYou) 2.dp else 0.5.dp, ring, shape)
+            .clickable(role = Role.Button, onClickLabel = openLabel, onClick = onOpen)
+            .semantics { contentDescription = openLabel; if (status.needsYou) stateDescription = needs },
+    ) {
+        FramePicture(frame, Modifier.fillMaxWidth().aspectRatio(frameAspect(frame, stream)), stream = stream)
+        // A soft scrim at the bottom so the step line reads over any screen.
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .72f))))
+            .padding(start = 8.dp, end = 8.dp, top = 18.dp, bottom = 7.dp)) {
+            BasicText(if (status.needsYou) needs else status.step.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = if (status.needsYou) t.amber else Color.White, fontSize = IosType.caption2, fontWeight = FontWeight.Medium, lineHeight = IosType.caption2 * 1.25f))
+        }
+        LiveBadge(Modifier.align(Alignment.TopStart).padding(6.dp), amber = status.needsYou)
+        // Collapse: a small mark, a full 40 dp target in the corner.
+        val collapse = stringResource(R.string.live_collapse)
+        Box(Modifier.align(Alignment.TopEnd).size(40.dp).clickable(role = Role.Button, onClickLabel = collapse, onClick = onCollapse)
+            .semantics { contentDescription = collapse }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = .45f)), contentAlignment = Alignment.Center) {
+                GlyphIcon(Glyph.Minus, Color.White, size = 12.dp, weight = 2.dp)
+            }
+        }
+    }
+}
+
+/** The collapsed form: the cat and how far it is, amber when it needs the owner. */
+@Composable
+internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit) {
+    val t = tint
+    val expand = stringResource(R.string.live_expand)
+    val needs = stringResource(R.string.live_needs_you)
+    Row(
+        Modifier.height(48.dp)
+            .shadow(14.dp, CircleShape, ambientColor = Color.Black.copy(alpha = .16f), spotColor = Color.Black.copy(alpha = .16f))
+            .clip(CircleShape).background(if (status.needsYou) t.amberSoft else t.card)
+            .border(if (status.needsYou) 1.5.dp else 0.5.dp, if (status.needsYou) t.amber else if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .06f), CircleShape)
+            .clickable(role = Role.Button, onClickLabel = expand, onClick = onExpand)
+            .semantics { contentDescription = expand; if (status.needsYou) stateDescription = needs }
+            .padding(start = 6.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(36.dp).clip(CircleShape).background(if (status.needsYou) t.amberSoft else t.blueSoft), contentAlignment = Alignment.TopCenter) {
+            MascotBust(if (status.needsYou) MascotState.Idle else MascotState.PhoneUse, 36.dp)
+        }
+        val label = when {
+            status.needsYou -> needs
+            status.total > 0 -> "${minOf(status.done + 1, status.total)}/${status.total}"
+            else -> "${status.done + 1}"
+        }
+        BasicText(label, style = TextStyle(color = if (status.needsYou) t.amberInk else t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"))
+    }
+}
+
+/** The small "Live" mark: a breathing dot and the word. */
+@Composable
+private fun LiveBadge(modifier: Modifier, amber: Boolean) {
+    val t = tint
+    val reduce = rememberReducedMotion()
+    val beat = if (reduce) 1f else rememberInfiniteTransition(label = "live").animateFloat(.35f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "dot").value
+    Row(modifier.clip(CircleShape).background(Color.Black.copy(alpha = .5f)).padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.size(6.dp).graphicsLayer { alpha = beat }.clip(CircleShape).background(if (amber) t.amber else Color(0xFFFF4D4F)))
+        BasicText(stringResource(R.string.live_badge), style = TextStyle(color = Color.White, fontSize = IosType.caption2, fontWeight = FontWeight.SemiBold))
+    }
+}
+
+/** Width over height of the agent's screen; a phone's 9:20 before the first picture arrives. */
+fun frameAspect(frame: LiveFrame?, stream: LiveStream? = null): Float =
+    (stream?.let { it.width.toFloat() / it.height.coerceAtLeast(1) } ?: frame?.image?.let { it.width.toFloat() / it.height.coerceAtLeast(1) })?.coerceIn(.3f, 1.5f) ?: (9f / 20f)
+
+/** The video: a TextureView (it clips and scales with Compose, unlike a SurfaceView) whose Surface the stream draws on. */
+@Composable
+private fun StreamView(stream: LiveStream, modifier: Modifier) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val fps by dev.pocketagent.appui.ui.LiveFpsPref.current.collectAsState()
+    LaunchedEffect(Unit) { dev.pocketagent.appui.ui.LiveFpsPref.load(ctx) }
+    LaunchedEffect(stream, fps) { stream.setFps(fps) }
+    var surface by remember { mutableStateOf<android.view.Surface?>(null) }
+    DisposableEffect(stream, surface) {
+        val s = surface
+        if (s != null) stream.attach(s)
+        onDispose { if (s != null) stream.detach(s) }
+    }
+    androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
+        android.view.TextureView(c).apply {
+            surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) { surface = android.view.Surface(st) }
+                override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
+                override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean { surface?.let { stream.detach(it); it.release() }; surface = null; return true }
+                override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+            }
+        }
+    }, modifier)
+}
+
+/**
+ * The picture itself, with a blue ring where the agent last tapped: the ring grows and fades once per new picture,
+ * so the owner sees what was pressed.
+ */
+@Composable
+fun FramePicture(frame: LiveFrame?, modifier: Modifier = Modifier, showTap: Boolean = true, stream: LiveStream? = null) {
+    val t = tint
+    val reduce = rememberReducedMotion()
+    Box(modifier.background(Color(0xFF111214)), contentAlignment = Alignment.Center) {
+        if (stream != null) {
+            StreamView(stream, Modifier.fillMaxSize())
+        } else if (frame == null) {
+            BasicText(stringResource(R.string.live_waiting_frame), Modifier.padding(8.dp),
+                style = TextStyle(color = Color.White.copy(alpha = .6f), fontSize = IosType.caption2))
+            return@Box
+        }
+        if (stream == null && frame != null) {
+            val image = remember(frame.seq) { frame.image.asImageBitmap() }
+            Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        }
+        val tap = frame?.tap
+        if (showTap && tap != null) {
+            val k = remember(frame.seq) { Animatable(if (reduce) 1f else 0f) }
+            LaunchedEffect(frame.seq) { if (!reduce) k.animateTo(1f, tween(900)) }
+            Canvas(Modifier.fillMaxSize()) {
+                val c = Offset(size.width * tap.x, size.height * tap.y)
+                val small = size.minDimension * .035f
+                val big = size.minDimension * .11f
+                val p = k.value
+                drawCircle(t.blue.copy(alpha = .9f * (1f - p * .6f)), radius = small, center = c)
+                drawCircle(t.blue.copy(alpha = 1f - p), radius = small + (big - small) * p, center = c, style = Stroke(size.minDimension * .012f))
+                drawCircle(Color.White.copy(alpha = .9f * (1f - p * .6f)), radius = small, center = c, style = Stroke(size.minDimension * .006f))
+            }
+        }
+    }
+}
+
+/**
+ * Full screen: the agent's screen to look at closely (pinch to zoom, drag to pan, double tap for 2.5×), what it is
+ * doing now, and the owner's two moves — stop, or take over (the app moves to the owner's screen).
+ */
+@Composable
+fun LiveViewer(
+    frame: LiveFrame?,
+    stream: LiveStream?,
+    app: String,
+    status: LiveStatus,
+    onClose: () -> Unit,
+    onStop: () -> Unit,
+    onTakeOver: (() -> Unit)?,
+    onReview: () -> Unit,
+) {
+    val t = tint
+    val ground = Color(0xFF0B0C0E)
+    var scale by remember { mutableFloatStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    val zoom = rememberTransformableState { z, p, _ -> scale = (scale * z).coerceIn(1f, 4f); pan = if (scale <= 1f) Offset.Zero else pan + p }
+    Column(Modifier.fillMaxSize().background(ground).systemBarsPadding()) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            val close = stringResource(R.string.live_close)
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = close, onClick = onClose)
+                .semantics { contentDescription = close }, contentAlignment = Alignment.Center) {
+                GlyphIcon(Glyph.ArrowDown, Color.White, size = 18.dp, weight = 2.dp)
+            }
+            BasicText(stringResource(R.string.live_title, app), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = Color.White, fontSize = IosType.body, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+            LiveBadge(Modifier.padding(end = 12.dp), amber = status.needsYou)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+            FramePicture(frame, stream = stream, modifier =
+                Modifier.fillMaxHeight().aspectRatio(frameAspect(frame, stream), matchHeightConstraintsFirst = true)
+                    .clip(RoundedCornerShape(22.dp))
+                    .graphicsLayer { scaleX = scale; scaleY = scale; translationX = pan.x; translationY = pan.y }
+                    .transformable(zoom)
+                    .pointerInput(Unit) { detectTapGestures(onDoubleTap = { if (scale > 1f) { scale = 1f; pan = Offset.Zero } else scale = 2.5f }) })
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (status.needsYou) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(t.amber.copy(alpha = .16f)).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    BasicText(stringResource(R.string.live_needs_you), Modifier.weight(1f), style = TextStyle(color = t.amber, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                    BasicText(stringResource(R.string.live_go_confirm), Modifier.heightIn(min = 40.dp).clip(CircleShape).background(t.amber)
+                        .clickable(role = Role.Button, onClick = onReview).padding(horizontal = 16.dp, vertical = 10.dp),
+                        style = TextStyle(color = Color.Black, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                }
+            } else if (!status.step.isNullOrBlank()) {
+                BasicText(status.step, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Color.White.copy(alpha = .9f), fontSize = IosType.subheadline))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ViewerButton(stringResource(R.string.cd_stop), Modifier.weight(1f), ink = t.red, ground = Color.White.copy(alpha = .08f), onClick = onStop)
+                if (onTakeOver != null) ViewerButton(stringResource(R.string.live_takeover), Modifier.weight(1f), ink = Color.Black, ground = Color.White, onClick = onTakeOver)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewerButton(label: String, modifier: Modifier, ink: Color, ground: Color, onClick: () -> Unit) {
+    Box(modifier.height(50.dp).clip(CircleShape).background(ground).clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+        BasicText(label, style = TextStyle(color = ink, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
+    }
+}

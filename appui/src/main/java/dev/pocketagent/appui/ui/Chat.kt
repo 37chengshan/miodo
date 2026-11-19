@@ -101,6 +101,11 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val t = tint
     // Compose observes the flow, not the getters on AgentSession: every read below goes through [ui].
     val ui by session.state.collectAsState()
+    // VD-UI-ALIGN v1 A: until the first task, the three things VD needs show as one ready card instead of the notice.
+    val readyShown = ui.rows.none { it is dev.pocketagent.agent.Row.Task } && vdNeeds.any { it in missing }
+    // VD mode: the agent's screen, for the floating window, the voice panel and the latest result card.
+    val liveFrame by session.liveFrame.collectAsState()
+    val liveStream by session.liveStream.collectAsState()
     val home = !ui.started
     // Photo thumbnails are display-only (the M1 planner never sees them), kept by the id of the row they went with.
     val pics = remember { mutableStateMapOf<Long, List<androidx.compose.ui.graphics.ImageBitmap>>() }
@@ -121,6 +126,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     var barBottom by remember { mutableFloatStateOf(0f) }
     var composerH by remember { mutableIntStateOf(0) }
     var noticeH by remember { mutableIntStateOf(0) }
+    // The notice's own height even when it does not push the conversation down: the live window stays below it.
+    var issueH by remember { mutableIntStateOf(0) }
     var draft by remember { mutableStateOf(initialDraft) }
     val attachments = remember { mutableStateListOf<Attachment>() }
     val names = LocalNames.current
@@ -318,7 +325,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = home, working = working, dark = t.dark) }
             // composerH is the field alone; under it sit the gesture bar and 12 dp (C2), so the last row clears both.
-            CompositionLocalProvider(LocalCardBackdrop provides ground) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
+            CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
                 onReply = { id, text -> replyTo = id to text },
             ) }
         }
@@ -367,8 +374,11 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         val statusSub = "${remember(missing) { ModelPrefs(ctxStatus).model }} · ${stringResource(R.string.approval_every)}"
         TopBar(home, ui.busy, backdrop, onNew = { onNew(); draft = "" }, onRename = { renameAsk++ },
             topPlace = { topRaw = it }, bottom = { barBottom = it }, onMenu = onMenu, status = Triple(statusWord, statusColor, statusSub))
-        IssueNotice(missing, fix, Modifier.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height })
-        if (blocking(missing).isEmpty() && noticeH != 0) noticeH = 0
+        // VD-UI-ALIGN v1 A: on the home page the three things VD needs show as one ready card; in a conversation
+        // the one-line notice keeps asking for whatever blocks a task.
+        if (readyShown) ReadyCard(missing, fix, Modifier.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height; issueH = it.size.height })
+        else IssueNotice(missing, fix, Modifier.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height; issueH = it.size.height })
+        if (blocking(missing).isEmpty() && !readyShown && noticeH != 0) noticeH = 0
 
         // The one picture of the agent: over the greeting at 80, in the bar at 56; one view all the way.
         // Laid out at its largest and scaled while drawing: the flight reads `flight` inside offset{} and
@@ -479,6 +489,36 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         // VOICE-UI2 #2: the spoken conversation is a full-page panel over the chat. Opening it releases the
         // keyboard (the field is not needed there) and the chat keeps its draft and scroll position underneath;
         // the system back gesture ends the call, exactly like the red button.
+        // VD mode (tt 2026-11-18, VD-UI-ALIGN v1): the agent's screen floats over the conversation while a task is
+        // on it — draggable, collapsible to a capsule, opened full screen with a tap. Not over the voice panel, which
+        // shows its own.
+        val liveTask = ui.rows.lastOrNull { it is dev.pocketagent.agent.Row.Task } as? dev.pocketagent.agent.Row.Task
+        val liveOn = liveFrame != null && liveTask != null &&
+            (liveTask.state == dev.pocketagent.agent.TaskState.Running || liveTask.state == dev.pocketagent.agent.TaskState.NeedsYou)
+        var viewerOpen by remember { mutableStateOf(false) }
+        LaunchedEffect(liveOn) { if (!liveOn) viewerOpen = false }
+        // The overlay was tapped from another app: open straight into the viewer.
+        val openAsked by dev.pocketagent.appui.LiveRequests.open.collectAsState()
+        LaunchedEffect(openAsked, liveOn) { if (openAsked) { if (liveOn) viewerOpen = true; dev.pocketagent.appui.LiveRequests.open.value = false } }
+        val liveStatus = liveTask?.let { tk ->
+            LiveStatus(
+                step = (tk.steps.lastOrNull { it.state != dev.pocketagent.agent.StepState.Done } ?: tk.steps.lastOrNull())?.text,
+                done = tk.steps.count { it.state == dev.pocketagent.agent.StepState.Done },
+                total = tk.steps.size + tk.upcoming.size,
+                needsYou = tk.state == dev.pocketagent.agent.TaskState.NeedsYou || ui.waiting != null,
+            )
+        }
+        if (liveOn && !viewerOpen && callController == null && liveStatus != null) FloatingLive(
+            liveFrame, liveStream, liveStatus, onOpen = { viewerOpen = true },
+            topInset = with(density) { (barBottom + if (missing.isEmpty()) 0 else issueH).toDp() } + 4.dp,
+            bottomInset = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT,
+        )
+        if (viewerOpen && liveStatus != null && liveTask != null) {
+            BackHandler { viewerOpen = false }
+            LiveViewer(liveFrame, liveStream, liveTask.app, liveStatus, onClose = { viewerOpen = false },
+                onStop = { session.stop(); viewerOpen = false }, onTakeOver = { session.takeOver(); viewerOpen = false },
+                onReview = { viewerOpen = false })
+        }
         if (cloudAsking) CloudNoticeCard(
             onContinue = { cloudNotice.answered = true; cloudAsking = false; beginTake() },
             onUseOnDevice = {
@@ -496,7 +536,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 state = callState, level = { live.level() }, muted = muted,
                 onMute = { live.mute() }, onEnd = { endCall() },
                 onAllow = { live.allow() }, onDeny = { live.deny() }, onRetry = { live.retry() },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize(), frame = if (liveOn) liveFrame else null, stream = if (liveOn) liveStream else null,
             )
         }
         val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -604,6 +644,8 @@ private fun Conversation(
     // first arrives; each entrance keeps its Animatable per id, so a re-composition never replays either.
     // What is drawn (and what "the bottom" is): see [shownRows].
     val shown = remember(rows) { shownRows(rows) }
+    // Only the newest task can show the live window's last picture; older results in the chat have none.
+    val lastTaskId = rows.lastOrNull { it is Row.Task }?.id
     val played = remember { HashSet<Long>().apply { rows.forEach { add(it.id) } } }
     val fresh = remember { HashSet<Long>() }
     run {
@@ -692,7 +734,7 @@ private fun Conversation(
                         onQuoteTap = { id -> jumpToQuote(id) },
                     )
                 }
-                is Row.Task -> Dropping(row.id, fresh = row.id in fresh) { TaskCard(row) }
+                is Row.Task -> Dropping(row.id, fresh = row.id in fresh) { TaskCard(row, lastFrame = if (row.id == lastTaskId) LocalLiveFrame.current else null) }
                 is Row.Thought -> ThoughtRow(row.text, row.startedAt, row.endedAt)
             }
             }

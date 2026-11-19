@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="live_badge">Live</string>
+    <string name="live_open">View live screen</string>
+    <string name="live_collapse">Collapse to capsule</string>
+    <string name="live_expand">Expand live window</string>
+    <string name="live_close">Close</string>
+    <string name="live_takeover">Take over</string>
+    <string name="live_needs_you">Needs you</string>
+    <string name="live_go_confirm">Review</string>
+    <string name="live_title">%1$s · Live</string>
+    <string name="live_waiting_frame">Connecting to the screen…</string>
+    <string name="live_step_inserted">Detour</string>
+    <string name="live_last_frame">Last screen</string>
+    <string name="live_open_on_phone">Open %1$s on my phone</string>
+    <string name="live_approve_shot">The screen it will act on</string>
+</resources>

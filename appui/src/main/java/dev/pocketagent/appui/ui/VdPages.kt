@@ -1,0 +1,242 @@
+package dev.pocketagent.appui.ui
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import dev.pocketagent.agent.RunMode
+import dev.pocketagent.appui.LiveOverlay
+import dev.pocketagent.appui.R
+import dev.pocketagent.m0c.display.DebugConnectionState
+import dev.pocketagent.m0c.display.DebugDisconnectReason
+import dev.pocketagent.m0c.display.WirelessDebugging
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+
+/*
+ * VD mode's own pages (VD-UI-ALIGN v1 A + G): the ready card in the chat, the pairing guide, how a task runs,
+ * and the diagnostics. The device side (S1) plugs into [VdLink]; until it does, the pages say so plainly.
+ */
+
+/** What the pages read from the device layer. S1 sets [port] when wireless debugging is wired in. */
+object VdLink {
+    @Volatile var port: WirelessDebugging? = null
+    /** Shown in diagnostics: the agent's display, the helper's last heartbeat and how often it reconnected. */
+    data class Diag(val displayId: Int?, val lastBeatAt: Long?, val reconnects: Int)
+    val diag = MutableStateFlow(Diag(null, null, 0))
+    /** Paired at some point: a dropped connection still counts, an unpaired or revoked one does not. */
+    fun paired(): Boolean = when (port?.state?.value) {
+        null, DebugConnectionState.Unpaired, DebugConnectionState.AuthorizationRevoked -> false
+        else -> true
+    }
+}
+
+/** The owner's stored choice of how a task runs (the agent reads it when a task starts; S4 freezes it per run). */
+object RunModePref {
+    private const val KEY = "run_mode"
+    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("app", Context.MODE_PRIVATE)
+    fun get(ctx: Context): RunMode = runCatching { RunMode.valueOf(prefs(ctx).getString(KEY, null)!!) }.getOrDefault(RunMode.Auto)
+    fun set(ctx: Context, m: RunMode) { prefs(ctx).edit().putString(KEY, m.name).apply() }
+}
+
+/** The three things VD mode needs, in the ready card (the overlay is optional and lives in Setup). */
+val vdNeeds = listOf(Need.Accessibility, Need.Pairing, Need.Battery)
+
+/**
+ * The chat's "get ready" card on the home page (replaces the one-line accessibility notice there): the three
+ * things in order, each ticked when done, each with a button straight to the place that fixes it. Folds away
+ * when all three are done.
+ */
+@Composable
+fun ReadyCard(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Modifier) {
+    val t = tint
+    val left = vdNeeds.count { it in missing }
+    AnimatedVisibility(left > 0, modifier, enter = androidx.compose.animation.fadeIn(tween(200)),
+        exit = shrinkVertically(tween(260), shrinkTowards = Alignment.Top) + fadeOut(tween(180))) {
+        val shape = RoundedCornerShape(20.dp)
+        Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().solidCard(shape).padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BasicText(stringResource(R.string.ready_title), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                BasicText(stringResource(R.string.ready_left, left), style = TextStyle(color = t.amberInk, fontSize = IosType.caption, fontWeight = FontWeight.Medium))
+            }
+            vdNeeds.forEach { n ->
+                val ok = n !in missing
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatusMark(ok)
+                    BasicText(needTitle(n), Modifier.weight(1f), style = TextStyle(color = if (ok) t.secondaryLabel else t.label, fontSize = IosType.subheadline))
+                    if (!ok) BasicText(stringResource(R.string.need_fix), Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.blueSoft)
+                        .clickable(role = Role.Button) { fix(n) }.padding(horizontal = 12.dp, vertical = 6.dp),
+                        style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+                }
+            }
+        }
+    }
+}
+
+/** Settings → 运行方式: automatic, its own screen only, or my screen. */
+@Composable
+fun RunModePage(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    var mode by remember { mutableStateOf(RunModePref.get(ctx)) }
+    GroupedPage(stringResource(R.string.run_mode), onBack) {
+        Section(footer = stringResource(R.string.run_footer)) {
+            RunMode.entries.forEachIndexed { i, m ->
+                SettingRow(stringResource(runModeName(m)), sub = stringResource(when (m) { RunMode.Auto -> R.string.run_auto_sub; RunMode.VirtualOnly -> R.string.run_virtual_sub; RunMode.Foreground -> R.string.run_foreground_sub }),
+                    last = i == RunMode.entries.lastIndex, chevron = false,
+                    trailing = { if (mode == m) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) },
+                    onClick = { mode = m; RunModePref.set(ctx, m) })
+            }
+        }
+    }
+}
+
+fun runModeName(m: RunMode) = when (m) { RunMode.Auto -> R.string.run_auto; RunMode.VirtualOnly -> R.string.run_virtual; RunMode.Foreground -> R.string.run_foreground }
+
+@Composable
+fun pairingStateText(s: DebugConnectionState?): String = stringResource(when (s) {
+    null -> R.string.pair_state_none
+    DebugConnectionState.Unpaired -> R.string.pair_state_unpaired
+    DebugConnectionState.Pairing -> R.string.pair_state_pairing
+    DebugConnectionState.Connecting -> R.string.pair_state_connecting
+    is DebugConnectionState.Ready -> R.string.pair_state_ready
+    DebugConnectionState.AuthorizationRevoked -> R.string.pair_state_revoked
+    is DebugConnectionState.Disconnected -> R.string.pair_state_down
+})
+
+/**
+ * Settings → 无线调试: where it stands (with the reason in plain words when it is down), the three-step guide with
+ * the code typed in by the owner (v1 S1: the owner starts pairing; the code only goes to the pairing channel),
+ * reconnect / pair again, the floating window switch, and diagnostics.
+ */
+@Composable
+fun PairingPage(onBack: () -> Unit) {
+    val t = tint
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val port = VdLink.port
+    val state = port?.state?.collectAsState()?.value
+    val diag by VdLink.diag.collectAsState()
+    var code by remember { mutableStateOf("") }
+    var portText by remember { mutableStateOf("") }
+    GroupedPage(stringResource(R.string.pair_title), onBack) {
+        Section {
+            val ok = state is DebugConnectionState.Ready
+            val why = when (state) {
+                is DebugConnectionState.Disconnected -> stringResource(when (state.reason) {
+                    DebugDisconnectReason.NETWORK_LOST -> R.string.pair_why_network
+                    DebugDisconnectReason.DEBUGGING_DISABLED -> R.string.pair_why_disabled
+                    DebugDisconnectReason.CONNECTION_TIMEOUT -> R.string.pair_why_timeout
+                })
+                DebugConnectionState.AuthorizationRevoked -> stringResource(R.string.pair_why_revoked)
+                null -> stringResource(R.string.pair_not_wired)
+                else -> null
+            }
+            SettingRow(stringResource(R.string.pair_title), sub = why, value = pairingStateText(state), valueColor = if (ok) t.green else t.amberInk,
+                chevron = false, leading = { StatusMark(ok) }, last = state !is DebugConnectionState.Disconnected && !VdLink.paired())
+            if (state is DebugConnectionState.Disconnected) SettingRow(stringResource(R.string.pair_reconnect), titleColor = t.blue, chevron = false, last = !VdLink.paired(),
+                onClick = { scope.launch { runCatching { port.reconnect() } } })
+            if (VdLink.paired()) SettingRow(stringResource(R.string.pair_forget), titleColor = t.red, chevron = false, last = true,
+                onClick = { scope.launch { runCatching { port?.forget() } } })
+        }
+        if (!VdLink.paired()) {
+            Section(stringResource(R.string.pair_steps)) {
+                StepRow(1, stringResource(R.string.pair_step1), stringResource(R.string.pair_step1_sub))
+                StepRow(2, stringResource(R.string.pair_step2), stringResource(R.string.pair_step2_sub))
+                StepRow(3, stringResource(R.string.pair_step3), stringResource(R.string.pair_step3_sub))
+                SettingRow(stringResource(R.string.pair_open_dev), titleColor = t.blue, chevron = false, last = true, onClick = {
+                    runCatching { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                })
+            }
+            Section(footer = stringResource(R.string.pair_footer)) {
+                FieldRow(stringResource(R.string.pair_code), code, { v -> code = v.filter { it.isDigit() }.take(6) }, hint = "123456", keyboard = KeyboardType.NumberPassword)
+                FieldRow(stringResource(R.string.pair_port), portText, { v -> portText = v.filter { it.isDigit() }.take(5) }, hint = "37000", keyboard = KeyboardType.Number, last = true)
+            }
+            Spacer(Modifier.height(16.dp))
+            val ready = port != null && code.length == 6 && portText.isNotEmpty()
+            MainButton(stringResource(R.string.pair_go), enabled = ready) {
+                val p = portText.toIntOrNull() ?: return@MainButton
+                val chars = code.toCharArray()
+                code = ""
+                scope.launch { try { runCatching { port?.pair(p, chars) } } finally { chars.fill('0') } }
+            }
+        }
+        Section(stringResource(R.string.pair_diag)) {
+            val none = stringResource(R.string.diag_none)
+            val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } }
+            SettingRow(stringResource(R.string.diag_display), value = diag.displayId?.toString() ?: none, chevron = false)
+            SettingRow(stringResource(R.string.diag_beat), value = diag.lastBeatAt?.let { stringResource(R.string.diag_ago, ((now - it) / 1000).toInt().coerceAtLeast(0)) } ?: none, chevron = false)
+            SettingRow(stringResource(R.string.diag_reconnects), value = diag.reconnects.toString(), chevron = false, last = true)
+        }
+    }
+}
+
+@Composable
+private fun StepRow(n: Int, title: String, sub: String) {
+    val t = tint
+    SettingRow(title, sub = sub, chevron = false, leading = {
+        Box(Modifier.size(24.dp).clip(CircleShape).background(t.blueSoft), contentAlignment = Alignment.Center) {
+            BasicText(n.toString(), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+        }
+    })
+}
+
+/** How smooth the live picture is (tt 2026-11-18: 60 by default; 30 / 60 / 90 / 120). The phone's own refresh rate caps it. */
+object LiveFpsPref {
+    val choices = listOf(30, 60, 90, 120)
+    private const val KEY = "live_fps"
+    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("app", Context.MODE_PRIVATE)
+    /** Read by the stream when it starts and whenever the owner changes it. */
+    val current = MutableStateFlow(60)
+    fun load(ctx: Context) { current.value = prefs(ctx).getInt(KEY, 60).takeIf { it in choices } ?: 60 }
+    fun set(ctx: Context, fps: Int) { prefs(ctx).edit().putInt(KEY, fps).apply(); current.value = fps }
+}
+
+/** Settings → 实时画面: the floating window outside the app, and the frame rate. */
+@Composable
+fun LiveViewPage(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    var overlayOn by remember { mutableStateOf(LiveOverlay.enabled(ctx)) }
+    val canOverlay = remember(Readiness.missing.collectAsState().value) { Settings.canDrawOverlays(ctx) }
+    LaunchedEffect(Unit) { LiveFpsPref.load(ctx) }
+    val fps by LiveFpsPref.current.collectAsState()
+    GroupedPage(stringResource(R.string.live_view), onBack) {
+        Section(footer = if (canOverlay) null else stringResource(R.string.overlay_need)) {
+            SettingRow(stringResource(R.string.overlay_toggle), sub = stringResource(R.string.overlay_sub), chevron = false, last = true,
+                trailing = { SwitchDot(overlayOn && canOverlay) },
+                onClick = {
+                    if (!canOverlay) runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    else { overlayOn = !overlayOn; LiveOverlay.setEnabled(ctx, overlayOn) }
+                })
+        }
+        Section(stringResource(R.string.live_fps), footer = stringResource(R.string.live_fps_footer)) {
+            LiveFpsPref.choices.forEachIndexed { i, f ->
+                SettingRow(stringResource(R.string.live_fps_value, f), last = i == LiveFpsPref.choices.lastIndex, chevron = false,
+                    trailing = { if (fps == f) GlyphIcon(Glyph.Check, tint.blue, size = 18.dp, weight = 2.2.dp) },
+                    onClick = { LiveFpsPref.set(ctx, f) })
+            }
+        }
+    }
+}
