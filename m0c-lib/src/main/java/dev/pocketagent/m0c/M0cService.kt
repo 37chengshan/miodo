@@ -1382,6 +1382,9 @@ class M0cService : AccessibilityService() {
 
     fun handleDebugCommand(command: String?, intent: Intent) {
         when (command) {
+            // 完全放手: the E2E has to be able to turn the switch on for one run and off again. Same store the
+            // settings page writes, read live per request, so this is the exact path a person would take.
+            "hands-off" -> HandsOffPref.set(this, intent.getStringExtra("on") == "true")
             "start" -> startScenario(
                 scenario = intent.getStringExtra("scenario") ?: "E1-happy-button",
                 nonce = intent.getStringExtra("nonce") ?: System.currentTimeMillis().toString(),
