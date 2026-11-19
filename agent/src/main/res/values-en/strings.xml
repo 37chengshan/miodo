@@ -46,6 +46,7 @@
     <string name="agent_reason_no_view">I could not read the screen of %1$s</string>
     <string name="agent_reason_declined">you didn’t allow it, so I didn’t do it</string>
     <string name="agent_reason_no_lock">this phone has no screen lock, so I can’t check it’s you. Set a PIN and try again</string>
+    <string name="agent_loop_stopped">Stopped.</string>
     <string name="agent_step_tapped">Tapped “%1$s”</string>
     <string name="agent_step_typed">Typed into “%1$s”</string>
     <string name="agent_step_scrolled">Scrolled</string>

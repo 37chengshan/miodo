@@ -25,6 +25,7 @@ object FixedTexts : Texts {
         TextKey.ReasonNoView -> "I could not read the screen of ${args.getOrNull(0)}"
         TextKey.ReasonDeclined -> "you didn’t allow it, so I didn’t do it"
         TextKey.ReasonNoLock -> "this phone has no screen lock, so I can’t check it’s you. Set a PIN and try again"
+        TextKey.LoopStopped -> "Stopped."
         TextKey.StepTapped -> "Tapped “${args.getOrNull(0)}”"
         TextKey.StepTyped -> "Typed into “${args.getOrNull(0)}”"
         TextKey.StepScrolled -> "Scrolled"

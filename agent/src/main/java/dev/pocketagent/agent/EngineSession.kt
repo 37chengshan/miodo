@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -422,6 +423,19 @@ class EngineSession(
                     it.javaClass.simpleName,
                 )
             }
+            // Stopped by the owner: stop() has already said so and ended the row. The loop only comes back here once
+            // the blocking call it was in (an approval wait) returns, and reporting that as the phone refusing the
+            // step would contradict the owner's own stop.
+            if (!isActive) {
+                scope.launch {
+                    if (activeRunId == runId) {
+                        activeRunId = null
+                        AgentRunService.stop(context)
+                    }
+                    engine()?.endEngineFor(runId)
+                }
+                return@launch
+            }
             if (activeRunId != runId) return@launch
             // Back on Main: the row, the mood and the task state are all UI.
             scope.launch { finishRun(runId, result, p) }
@@ -765,8 +779,12 @@ class EngineSession(
             }
         }
         val t = state.value.rows.lastOrNull { it is Row.Task } as? Row.Task
+        val wasAsking = state.value.waiting is Waiting.Approve
         if (hadRun && t != null && t.state !in setOf(TaskState.Done, TaskState.Stopped, TaskState.Failed)) {
-            updateTask(TaskState.Stopped, ended = true)
+            // The loop's verified steps stay on the card; only the one under way is cut short.
+            endLoopTask(TaskState.Stopped)
+            // One line, because the owner pressed it: a stop during an approval is the case worth spelling out.
+            say(texts.text(if (wasAsking) TextKey.TerminalStoppedNotDispatched else TextKey.LoopStopped))
         }
         // Stopping mid-thought ends it: a row left live would say "thinking" forever.
         val endedAt = clock()

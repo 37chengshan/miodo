@@ -81,6 +81,9 @@ enum class TextKey {
     /** "this phone has no screen lock, so I can’t check it’s you…" */
     ReasonNoLock,
 
+    /** "Stopped." — the owner stopped a run that was not asking anything. */
+    LoopStopped,
+
     // ---- a verified step, as the task card says it ----
     /** "Tapped “%1$s”" */
     StepTapped,

@@ -30,6 +30,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonNoView -> R.string.agent_reason_no_view
         TextKey.ReasonDeclined -> R.string.agent_reason_declined
         TextKey.ReasonNoLock -> R.string.agent_reason_no_lock
+        TextKey.LoopStopped -> R.string.agent_loop_stopped
         TextKey.StepTapped -> R.string.agent_step_tapped
         TextKey.StepTyped -> R.string.agent_step_typed
         TextKey.StepScrolled -> R.string.agent_step_scrolled
