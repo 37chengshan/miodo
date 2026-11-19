@@ -12,14 +12,11 @@
     <string name="cd_conversations">Conversations</string>
     <string name="new_chat">New conversation</string>
     <string name="cd_mascot">Miodo</string>
-    <string name="asker_you">You</string>
     <string name="needs_you">Needs you</string>
-    <string name="step_of">Step ⁦%1$d⁩ of ⁦%2$d⁩</string>
     <string name="task_done_in">%1$s, done in ⁦%2$s⁩</string>
     <string name="task_failed">%1$s, didn’t finish</string>
     <string name="task_stopped">%1$s, stopped</string>
     <string name="approve_title">Check before sending</string>
-    <string name="approve_reason">This step sends a message for you</string>
     <string name="fact_app">App</string>
     <string name="fact_to">To</string>
     <string name="fact_body">Says</string>

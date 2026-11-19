@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -93,6 +94,7 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null)
     val ink = t.label
     val soft = t.secondaryLabel
     val shape = RoundedCornerShape(if (over) 18.dp else 22.dp)
+    val needsYouCd = stringResource(R.string.needs_you)
     val total = task.steps.size + task.upcoming.size
     val finished = task.steps.count { it.state == StepState.Done }
     val now by produceState(System.currentTimeMillis(), task.state) { while (blue || waits) { value = System.currentTimeMillis(); delay(1000) } }
@@ -103,6 +105,7 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null)
             .then(if (waits) Modifier.border(1.dp, t.amberLine, shape) else Modifier)
             .then(if (over) Modifier.clickable(role = Role.Button) { open = !isOpen } else Modifier)
             .animateContentSize(spring(1f, 500f))
+            .then(if (waits) Modifier.semantics { stateDescription = needsYouCd } else Modifier)
             .padding(horizontal = if (over) 12.dp else 14.dp, vertical = if (over) 10.dp else 13.dp),
         verticalArrangement = Arrangement.spacedBy(11.dp),
     ) {
@@ -122,13 +125,11 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null)
                     TaskState.Done -> stringResource(R.string.task_done_in, task.app, clock)
                     TaskState.Failed -> stringResource(R.string.task_failed, task.app)
                     TaskState.Stopped -> stringResource(R.string.task_stopped, task.app)
-                    else -> task.app + ", " + clock
+                    // The title already names the app: the running line is only the clock.
+                    else -> clock
                 }
                 BasicText(line, maxLines = 1, style = TextStyle(color = soft, fontSize = if (over) IosType.footnote else IosType.caption))
             }
-            if (!over) TaskPill(if (waits && !isOpen) stringResource(R.string.needs_you) else stringResource(R.string.asker_you),
-                ink = if (waits && !isOpen) t.amberInk else if (blue) t.blueText else t.secondaryLabel,
-                ground = if (waits && !isOpen) t.amberSoft else if (blue) t.blueSoft else t.tertiaryFill)
             if (over) EndMark(task.state)
         }
         // VD result (tt 2026-11-18): the last frame the agent saw, and a way to see it for real on this phone.
@@ -144,7 +145,6 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null)
                     Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(t.tertiaryFill)) {
                         Box(Modifier.fillMaxHeight().fillMaxWidth(p).clip(CircleShape).background(if (blue) t.blue else t.amber))
                     }
-                    BasicText(stringResource(R.string.step_of, minOf(finished + 1, total), total), style = TextStyle(color = soft, fontSize = IosType.caption, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"))
                 }
             }
         }
@@ -156,11 +156,12 @@ private fun ResultFrame(task: Row.Task, frame: dev.pocketagent.agent.LiveFrame) 
     val t = tint
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val launch = remember(task.pkg) { ctx.packageManager.getLaunchIntentForPackage(task.pkg) }
+    val lastFrameCd = stringResource(R.string.live_last_frame)
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         FramePicture(frame, Modifier.width(76.dp).aspectRatio(frameAspect(frame)).clip(RoundedCornerShape(10.dp))
-            .border(0.5.dp, if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .08f), RoundedCornerShape(10.dp)), showTap = false)
+            .border(0.5.dp, if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .08f), RoundedCornerShape(10.dp))
+            .semantics { contentDescription = lastFrameCd }, showTap = false)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            BasicText(stringResource(R.string.live_last_frame), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
             if (launch != null) BasicText(stringResource(R.string.live_open_on_phone, task.app),
                 Modifier.heightIn(min = 36.dp).clip(CircleShape).background(t.tertiaryFill)
                     .clickable(role = Role.Button) { runCatching { ctx.startActivity(launch) } }.padding(horizontal = 14.dp, vertical = 9.dp),
@@ -199,27 +200,28 @@ private fun StepRow(text: String, state: StepState?, tone: Tone, inserted: Boole
     val ink = t.label
     val soft = t.secondaryLabel
     val accent = when (tone) { Tone.Blue -> t.blue; Tone.Amber -> t.amber; Tone.Plain -> t.green }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+    // A step the agent added on its own (an ad in the way) says so by where it sits, not with a tag: tucked in under
+    // the step it interrupted, a size down. Screen readers still hear it.
+    val detour = stringResource(R.string.live_step_inserted)
+    Row(Modifier.then(if (inserted) Modifier.padding(start = 14.dp).semantics(mergeDescendants = true) { stateDescription = detour } else Modifier),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (inserted) 7.dp else 9.dp)) {
+        Box(Modifier.size(if (inserted) 14.dp else 18.dp), contentAlignment = Alignment.Center) {
             when (state) {
-                StepState.Done -> Box(Modifier.size(18.dp).clip(CircleShape).background(t.green), contentAlignment = Alignment.Center) {
+                StepState.Done -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.green), contentAlignment = Alignment.Center) {
                     GlyphIcon(Glyph.Check, Color.White, size = 12.dp, weight = 2.dp) }
-                StepState.Failed -> Box(Modifier.size(18.dp).clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp) }
+                StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp) }
                 StepState.Current, StepState.Waiting -> {
                     val pulse by rememberInfiniteTransition(label = "now").animateFloat(.55f, 1f, infiniteRepeatable(tween(900, easing = HomeMotion.easeInOut), RepeatMode.Reverse), label = "k")
                     val c = if (state == StepState.Waiting) t.amber else accent
-                    Canvas(Modifier.size(18.dp)) {
+                    Canvas(Modifier.fillMaxSize()) {
                         drawCircle(c, radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.6.dp.toPx()))
                         drawCircle(c.copy(alpha = pulse), radius = 4.dp.toPx())
                     }
                 }
-                null -> Canvas(Modifier.size(18.dp)) { drawCircle(soft.copy(alpha = .45f), radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.4.dp.toPx())) }
+                null -> Canvas(Modifier.fillMaxSize()) { drawCircle(soft.copy(alpha = .45f), radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.4.dp.toPx())) }
             }
         }
-        BasicText(text, Modifier.weight(1f, fill = false), style = TextStyle(color = if (state == null) soft else ink, fontSize = IosType.subheadline, fontWeight = if (state == StepState.Current || state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal))
-        // A step the agent added on its own (an ad in the way): said so, quietly.
-        if (inserted) BasicText(stringResource(R.string.live_step_inserted), Modifier.clip(CircleShape).background(t.tertiaryFill).padding(horizontal = 7.dp, vertical = 2.dp),
-            style = TextStyle(color = soft, fontSize = IosType.caption2, fontWeight = FontWeight.Medium))
+        BasicText(text, Modifier.weight(1f, fill = false), style = TextStyle(color = if (state == null || inserted) soft else ink, fontSize = if (inserted) IosType.footnote else IosType.subheadline, fontWeight = if (state == StepState.Current || state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal))
     }
 }
 
@@ -241,9 +243,7 @@ fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit) {
             Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 30.dp) }
             Column(Modifier.weight(1f)) {
                 BasicText(stringResource(R.string.approve_title), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
-                BasicText(stringResource(R.string.approve_reason), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
             }
-            TaskPill(stringResource(R.string.needs_you), t.amberInk, t.amberSoft)
         }
         // VD (tt 2026-11-18): the screen the send will happen on, beside what will be sent. The engine leaves the
         // picture out when the screen held anything sensitive.
@@ -281,7 +281,6 @@ fun HandoffCard(done: () -> Unit) {
                 BasicText(stringResource(R.string.handoff_title), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 BasicText(stringResource(R.string.handoff_reason), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
             }
-            TaskPill(stringResource(R.string.needs_you), t.amberInk, t.amberSoft)
         }
         CardButton(stringResource(R.string.handoff_done), t.solid, t.onSolid, Modifier.fillMaxWidth(), done)
     }
@@ -293,7 +292,6 @@ private fun Fact(label: String, value: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         BasicText(label, Modifier.widthIn(min = 44.dp, max = 120.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
         BasicText(value, Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
-        GlyphIcon(Glyph.Check, t.green, size = 16.dp)
     }
 }
 

@@ -12,14 +12,11 @@
     <string name="cd_conversations">对话</string>
     <string name="new_chat">新对话</string>
     <string name="cd_mascot">喵办</string>
-    <string name="asker_you">你</string>
     <string name="needs_you">需要你</string>
-    <string name="step_of">第 ⁦%1$d/%2$d⁩ 步</string>
     <string name="task_done_in">%1$s，用时 ⁦%2$s⁩</string>
     <string name="task_failed">%1$s，没完成</string>
     <string name="task_stopped">%1$s，已停止</string>
     <string name="approve_title">发送前确认</string>
-    <string name="approve_reason">这一步会替你发出消息</string>
     <string name="fact_app">App</string>
     <string name="fact_to">发给</string>
     <string name="fact_body">内容</string>

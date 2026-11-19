@@ -1,5 +1,7 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -105,7 +107,8 @@ fun FloatingLive(
         var size by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
         // Where the owner left it, as fractions so a rotation keeps it on the same side.
         var rightSide by rememberSaveable { mutableStateOf(true) }
-        var yFraction by rememberSaveable { mutableStateOf(0f) }
+        // Starts low on the right, beside the task card it pictures (the newest rows), not over what was just said.
+        var yFraction by rememberSaveable { mutableStateOf(1f) }
         val scope = rememberCoroutineScope()
         val pos = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
         fun rest(): Offset {
@@ -131,9 +134,14 @@ fun FloatingLive(
                     )
                 },
         ) {
+            // While it needs the owner, the approval card in the chat carries the picture: the window shrinks away
+            // instead of saying so, and comes back once that is answered.
+            AnimatedVisibility(!status.needsYou, enter = fadeIn(tween(180)) + scaleIn(spring(.8f, 420f), .8f),
+                exit = fadeOut(tween(140)) + scaleOut(tween(180, easing = FastOutSlowInEasing), .8f)) {
             AnimatedContent(collapsed, transitionSpec = { (fadeIn(tween(160)) + scaleIn(spring(.8f, 500f), .85f)) togetherWith (fadeOut(tween(110)) + scaleOut(targetScale = .9f)) }, label = "liveForm") { small ->
                 if (small) LiveCapsule(status, onExpand = { collapsed = false })
-                else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true }, stream = stream)
+                else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true }, stream = stream, caption = false)
+            }
             }
         }
     }
@@ -141,7 +149,7 @@ fun FloatingLive(
 
 /** The open form: the picture, a Live badge, the current step, a collapse button. */
 @Composable
-internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () -> Unit, onCollapse: () -> Unit, stream: LiveStream? = null) {
+internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () -> Unit, onCollapse: () -> Unit, stream: LiveStream? = null, caption: Boolean = true) {
     val t = tint
     val shape = RoundedCornerShape(18.dp)
     val ring = if (status.needsYou) t.amber else if (t.dark) Color.White.copy(alpha = .14f) else Color.Black.copy(alpha = .08f)
@@ -156,8 +164,9 @@ internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () ->
             .semantics { contentDescription = openLabel; if (status.needsYou) stateDescription = needs },
     ) {
         FramePicture(frame, Modifier.fillMaxWidth().aspectRatio(frameAspect(frame, stream)), stream = stream)
-        // A soft scrim at the bottom so the step line reads over any screen.
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+        // A soft scrim at the bottom so the step line reads over any screen. In the app the task card already says
+        // the step, so the window there is only the picture.
+        if (caption) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .72f))))
             .padding(start = 8.dp, end = 8.dp, top = 18.dp, bottom = 7.dp)) {
             BasicText(if (status.needsYou) needs else status.step.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -209,10 +218,9 @@ private fun LiveBadge(modifier: Modifier, amber: Boolean) {
     val t = tint
     val reduce = rememberReducedMotion()
     val beat = if (reduce) 1f else rememberInfiniteTransition(label = "live").animateFloat(.35f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "dot").value
-    Row(modifier.clip(CircleShape).background(Color.Black.copy(alpha = .5f)).padding(horizontal = 6.dp, vertical = 3.dp),
+    Row(modifier.clip(CircleShape).background(Color.Black.copy(alpha = .5f)).padding(5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(Modifier.size(6.dp).graphicsLayer { alpha = beat }.clip(CircleShape).background(if (amber) t.amber else Color(0xFFFF4D4F)))
-        BasicText(stringResource(R.string.live_badge), style = TextStyle(color = Color.White, fontSize = IosType.caption2, fontWeight = FontWeight.SemiBold))
     }
 }
 

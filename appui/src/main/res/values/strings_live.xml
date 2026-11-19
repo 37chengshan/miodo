@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="live_badge">实时</string>
     <string name="live_open">查看实时画面</string>
     <string name="live_collapse">收起成胶囊</string>
     <string name="live_expand">展开实时小窗</string>
