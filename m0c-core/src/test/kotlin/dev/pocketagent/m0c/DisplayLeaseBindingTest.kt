@@ -3,8 +3,11 @@ package dev.pocketagent.m0c
 import dev.pocketagent.contracts.AuthResult
 import dev.pocketagent.contracts.DisplayBinding
 import dev.pocketagent.contracts.displayProblem
+import dev.pocketagent.contracts.observedElement
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -124,6 +127,41 @@ class DisplayLeaseBindingTest {
         assertEquals("wrong_display", world.current.displayProblem(4))
         assertEquals(null, world.current.displayProblem(0), "the main display is coherent with itself")
         assertEquals(null, world.current.copy().displayProblem(0))
+    }
+
+    // ---- SetText read-back must not read another screen (r2 item 2) ----
+
+    @Test
+    fun theSetTextReadBackOnlySeesTheTargetsOwnDisplay() {
+        val world = ScenarioWorld("readback-display")
+        val element = world.current.elements.first { it.ref == "send" }
+        val target = dev.pocketagent.contracts.ActionTarget(
+            ref = "send", pkg = element.pkg, windowId = element.windowId,
+            windowType = dev.pocketagent.contracts.WindowType.APPLICATION,
+            role = element.role, label = element.label, displayId = 0,
+        )
+
+        // The same ref exists on display 0 and on display 4. A read-back for display 0 must return display 0's.
+        val foreign = element.copy(displayId = 4, value = "别的屏上的文字")
+        val observation = world.current.copy(elements = world.current.elements + foreign)
+
+        val read = observation.observedElement(target)
+        assertNotNull(read, "the element on the target's display is found")
+        assertEquals(0, read!!.displayId, "and it is the display-0 one")
+        assertTrue(read.value != "别的屏上的文字", "the other screen's text is never read back")
+    }
+
+    @Test
+    fun aReadBackForAVirtualDisplayDoesNotFallThroughToTheMainOne() {
+        val world = ScenarioWorld("readback-vd")
+        val element = world.current.elements.first { it.ref == "send" }
+        val onVirtual = dev.pocketagent.contracts.ActionTarget(
+            ref = "send", pkg = element.pkg, windowId = element.windowId,
+            windowType = dev.pocketagent.contracts.WindowType.APPLICATION,
+            role = element.role, label = element.label, displayId = 4,
+        )
+        // Only the main-display element exists.
+        assertNull(world.current.observedElement(onVirtual), "no fallback to another display")
     }
 
     @Test

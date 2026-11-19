@@ -421,13 +421,48 @@ class EngineSession(
         if (!mayRunScripted(p.pkg)) return
         runCatching {
             val component = AgentLogic.scriptedLaunchComponent(p.pkg, context.packageName, bundledInbox()) ?: return
-            val activity = component.activity
-                ?: engine()?.inboxActivityClass()
-                ?: "${component.pkg}.inbox.InboxActivity"
+            // The inbox's class name is resolved from the installed package, never built by appending to the
+            // application id: this app id is `...appui.proto` while the code namespace is `...appui`, so a
+            // `"$pkg.inbox.InboxActivity"` is a class that does not exist and every launch fails with
+            // `Error type 3` — which the caller then reports as an observation failure.
+            val activity = component.activity ?: engine()?.inboxActivityClass() ?: run {
+                Log.w("EngineSession", "inbox activity is not resolvable; refusing the launch")
+                return
+            }
             val intent = Intent(Intent.ACTION_MAIN)
                 .setClassName(p.pkg, activity)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            launcher(intent)
+            // VD-MB-S3 r2: a task bound to a virtual display must be opened *there*. Starting it on the default
+            // display is what pulled the inbox back to display 0 after it had been placed on the virtual one, and
+            // the observation then reported `target_unobservable` for the display the plan targets.
+            val service = engine()
+            val display = service?.currentTaskDisplay() ?: 0
+            Log.i(
+                "EngineSession",
+                "target-launch-decision service=${service != null} display=$display anyVd=${service?.hasAnyVirtualDisplay()} pkg=${p.pkg}",
+            )
+            if (display == 0) {
+                // No lease: this is an ordinary foreground launch. But if a lease *is* registered and it simply was
+                // not the one we resolved, starting on the main display is what silently moves an inbox that is
+                // already on the virtual display back to the owner's screen.
+                if (service?.hasAnyVirtualDisplay() == true) {
+                    Log.w("EngineSession", "a virtual display is registered but none resolved; refusing the launch")
+                    return
+                }
+                launcher(intent)
+            } else {
+                // Starting an activity on another display is a privileged operation: an app can only do it for a
+                // task it already owns there. Without it the platform throws SecurityException, which used to be
+                // swallowed here — the task then observed an inbox that had never left the main display and failed
+                // as `target_unobservable`, blaming the observation layer for a launch that never happened.
+                //
+                // The virtual-display path therefore launches through the engine's shell bridge (S2 owns the
+                // display and can `am start --display`), and reports the refusal if that is unavailable.
+                val launched = service?.launchOnTaskDisplay(p.pkg, activity) ?: false
+                if (!launched) {
+                    Log.w("EngineSession", "target launch on display $display refused; the shell bridge is not available")
+                }
+            }
         }.onFailure { Log.w("EngineSession", "target launch failed", it) }
         Thread.sleep(600)
     }

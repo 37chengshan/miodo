@@ -58,6 +58,32 @@ object LocalAdbEndpoints {
     }
 
     /**
+     * The trust manager a *pairing* handshake uses.
+     *
+     * A first pairing has no pinned leaf yet, so the pinned-only manager would refuse the very
+     * handshake that is supposed to establish the pin. The ADB pairing protocol does not rely on the
+     * TLS certificate for server identity: the password is the code concatenated with 64 bytes of
+     * exported keying material, so a wrong code or a man in the middle fails in SPAKE2 before any
+     * credential is sent. This manager therefore accepts the handshake; the caller pins the leaf
+     * only after SPAKE2 and the peer-info exchange succeeded, and every later connection uses
+     * [trustManager].
+     */
+    val pairingTrustManager: X509TrustManager = object : X509TrustManager {
+        override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {
+            throw java.security.cert.CertificateException("client certificates are never accepted")
+        }
+
+        override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+            // Identity is established by SPAKE2 with the pairing code, not by this certificate.
+            if (chain.isEmpty()) {
+                throw java.security.cert.CertificateException("no server certificate")
+            }
+        }
+
+        override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+    }
+
+    /**
      * The trust manager both TLS users install.
      *
      * [checkServerTrusted] is called only after the platform verified the chain against the system

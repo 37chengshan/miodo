@@ -1,0 +1,21 @@
+S12-FIX item 3 — helper lifetime on emulator-5556 (pa-t5a-clean, API 34)
+
+Helper started from our own asset (/data/local/tmp/pa/pa-helper.jar, 8009 B),
+launched with app_process, stdin held open (what the product path does).
+
+CREATE:            OK display=2 size=1080x2400
+INBOX LAUNCH:      am start --display 2 -n dev.pocketagent.appui.proto/dev.pocketagent.appui.inbox.InboxActivity
+                   Starting: Intent { cmp=.../InboxActivity }
+
+t=1s   helperAlive=True   Display: mDisplayId=2   inbox task t297 on it
+t=30s  helperAlive=True   Display: mDisplayId=2   inbox task t297 still there
+t=60s  helperAlive=True   Display: mDisplayId=2   inbox task t297 still there
+
+STOP:              RELEASED
+DISPLAYS AFTER:    mDisplayId=0 only
+
+So: the helper lives for at least 60 s with the inbox on the virtual display, and
+releasing the lease removes the display. The earlier "task walks back to d0" was a
+dead helper, not a platform policy — a helper whose stdin closed exits immediately,
+which is why the transport must hold one live shell stream (see the FIFO note in
+VD-MB-S12-REPORT.md).

@@ -25,6 +25,12 @@ class ScriptedPlan(
     private val nonce: String,
     private val taskId: String,
     private val plannedBody: String? = null,
+    /**
+     * VD-MB-S3 r2: the display this run acts on. The scripted plan used to build every target with the default
+     * (main) display, so on a virtual screen the engine saw a display-2 observation and a display-0 request and
+     * refused with `observation_wrong_display` — the request has to name the screen the task is bound to.
+     */
+    private val displayId: Int = dev.pocketagent.contracts.MAIN_DISPLAY_ID,
 ) {
     private val body = plannedBody ?: "T5B-$nonce"
     private val targetPkg = service.targetPackage
@@ -81,7 +87,7 @@ class ScriptedPlan(
                 dev.pocketagent.contracts.ActionTarget(
                     ref = "$targetPkg:id/input", pkg = targetPkg,
                     windowId = 0, windowType = dev.pocketagent.contracts.WindowType.APPLICATION,
-                    activity = targetActivity,
+                    activity = targetActivity, displayId = displayId,
                 ),
             )?.hintText?.toString() }.getOrNull()
             if (plannedBody != null && plannedHint != null && plannedBody == plannedHint) {
@@ -230,6 +236,7 @@ class ScriptedPlan(
             role = role,
             label = label,
             activity = targetActivity,
+            displayId = displayId,
         ),
         params = params,
         expectedEffect = expectedEffect,

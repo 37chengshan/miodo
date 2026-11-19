@@ -20,6 +20,7 @@ import dev.pocketagent.contracts.InputPolicy
 import dev.pocketagent.contracts.InputPreparation
 import dev.pocketagent.contracts.InputPreparationResult
 import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.observedElement
 import dev.pocketagent.contracts.ObservationBackend
 import dev.pocketagent.contracts.withoutBlockedApp
 import dev.pocketagent.contracts.Window
@@ -356,14 +357,17 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         }
     }
 
+    /**
+     * The element a SetText reads back, matched **on the target's display**.
+     *
+     * This used to match package+ref only, so a ref that also existed on another display could be read back from
+     * there: the engine would report the *other* screen's text as this action's effect. The rule now lives on the
+     * contract (`observedElement`), shared with the observation-side lookups and held by tests.
+     */
     private fun findObserved(
         request: ActionRequest,
         observation: dev.pocketagent.contracts.Observation,
-    ): dev.pocketagent.contracts.Element? = observation.elements.firstOrNull {
-        it.pkg == request.target.pkg &&
-            it.ref == request.target.ref &&
-            (request.target.windowId <= 0 || it.windowId == request.target.windowId)
-    }
+    ): dev.pocketagent.contracts.Element? = observation.observedElement(request.target)
 
     private fun prepareSemantic(request: ActionRequest): InputPreparationResult {
         val node = service.resolveNode(request.target) ?: return failed("semantic_target_missing")

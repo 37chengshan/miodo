@@ -28,6 +28,7 @@ import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.InputBackend
 import dev.pocketagent.contracts.JournalStore
+import dev.pocketagent.contracts.MAIN_DISPLAY_ID
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationBackend
 import dev.pocketagent.contracts.WindowType
@@ -356,17 +357,19 @@ class M0cService : AccessibilityService() {
      * Returning an empty list is the fail-closed answer for a display that is gone or has no windows — the caller
      * turns that into "not observable" rather than into an empty-looking screen.
      */
+    /**
+     * S3: the accessibility windows of one display. `windows` is the current display only, which is why a virtual
+     * display was invisible to both the observation and the node lookup; `windowsOnAllDisplays[displayId]` is what
+     * a virtual-display path has to read. A display that is gone reads as empty (fail-closed).
+     */
+    private fun windowsForDisplay(displayId: Int): List<AccessibilityWindowInfo> {
+        if (displayId == MAIN_DISPLAY_ID) return runCatching { windows }.getOrNull().orEmpty()
+        val perDisplay = runCatching { windowsOnAllDisplays }.getOrNull()
+        return runCatching { perDisplay?.get(displayId) }.getOrNull().orEmpty()
+    }
+
     fun captureAppWindowsOn(displayId: Int): List<CapturedWindow> =
-        onMain {
-            val all = if (displayId == 0) {
-                runCatching { windows }.getOrNull().orEmpty()
-            } else {
-                // `windowsOnAllDisplays` is a SparseArray: get() returns null for a display that has gone away.
-                val perDisplay = runCatching { windowsOnAllDisplays }.getOrNull()
-                runCatching { perDisplay?.get(displayId) }.getOrNull().orEmpty()
-            }
-            captureFrom(all, displayId)
-        }
+        onMain { captureFrom(windowsForDisplay(displayId), displayId) }
 
     fun captureAppWindows(): List<CapturedWindow> = captureAppWindowsOn(0)
 
@@ -575,7 +578,10 @@ class M0cService : AccessibilityService() {
 
     fun resolveNode(target: dev.pocketagent.contracts.ActionTarget): AccessibilityNodeInfo? =
         onMain {
-            val all = runCatching { windows }.getOrNull().orEmpty()
+            // S3: a node is resolved on the display the target names. `windows` is the current display only, so a
+            // ref on a virtual screen was looked up on the wrong one (and, worse, could match a same-ref element
+            // there). Same display→windows rule as captureAppWindowsOn, kept in one helper.
+            val all = windowsForDisplay(target.displayId)
             for (window in all) {
                 if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                 val root = runCatching { window.root }.getOrNull() ?: continue
@@ -832,13 +838,90 @@ class M0cService : AccessibilityService() {
      */
     private val displayLeases = java.util.concurrent.ConcurrentHashMap<Int, LeaseBinding>()
 
+    /**
+     * The shell this process may drive, when the S2/S12 device layer has established one.
+     *
+     * It is the *only* channel a virtual-display launch is allowed to use. Null means no pairing or no bridge, in
+     * which case launches onto a virtual display are refused rather than quietly happening on the main one.
+     */
+    @Volatile
+    private var shellTransport: dev.pocketagent.m0c.display.ShellTransport? = null
+
+    /** True when any virtual display is currently registered, whatever display the caller resolved. */
+    fun hasAnyVirtualDisplay(): Boolean = displayLeases.isNotEmpty()
+
+    /** Installs the shell a virtual display may be launched through. Null disarms every later launch. */
+    fun setShellTransport(transport: dev.pocketagent.m0c.display.ShellTransport?) {
+        shellTransport = transport
+    }
+
+    /**
+     * Builds the shell a virtual display may be launched through, from the pairing this owner already made.
+     *
+     * The product path: the app talks to its own adbd over TLS with the key its pairing produced, so no
+     * host bridge and no root is involved. The endpoint is found through mDNS and the port scan because
+     * `service.adb.tls.port` is not readable by an app, and the peer is refused unless it is loopback
+     * with the certificate the pairing pinned.
+     *
+     * Returns false when there is nothing to build from — no pairing, no endpoint, or no port. The caller
+     * then has no shell, and every virtual-display launch fails closed.
+     */
+    fun armPairingTransport(): Boolean {
+        val dir = pairingStoreDir()
+        val port = runCatching { dev.pocketagent.m0c.display.AdbPortScanner.discover(this) }.getOrNull()
+        if (port == null) {
+            Log.w(TAG, "transport-arm refused reason=no_adb_port")
+            recorder.record("transport-arm", mapOf("ok" to false, "reason" to "no_adb_port"))
+            return false
+        }
+        val (certPem, keyPem) = runCatching { dev.pocketagent.m0c.display.pairing.Pairing.credentials(dir) }
+            .getOrElse {
+                Log.w(TAG, "transport-arm refused reason=no_identity", it)
+                recorder.record("transport-arm", mapOf("ok" to false, "reason" to "no_identity"))
+                return false
+            }
+        val transport = dev.pocketagent.m0c.display.PairingShellTransport(certPem, keyPem, "127.0.0.1", port, dir)
+        // One probe, so a transport that cannot speak is refused now rather than at the first launch.
+        val alive = runCatching { transport.exec("true", timeoutMs = 5_000) }.isSuccess
+        if (!alive) {
+            Log.w(TAG, "transport-arm refused reason=unreachable port=$port")
+            recorder.record("transport-arm", mapOf("ok" to false, "reason" to "unreachable", "port" to port))
+            return false
+        }
+        shellTransport = transport
+        Log.i(TAG, "transport-arm ok port=$port")
+        recorder.record("transport-arm", mapOf("ok" to true, "port" to port))
+        return true
+    }
+
+    /** Where [dev.pocketagent.m0c.display.pairing.Pairing] keeps the key and certificate it must present again. */
+    private fun pairingStoreDir(): String =
+        java.io.File(filesDir, "pairing").apply { mkdirs() }.absolutePath
+
     private data class LeaseBinding(
         val leaseId: String,
         val backend: DisplayObservationBackend,
         val binding: dev.pocketagent.contracts.DisplayBinding,
+        /** The live shell that created this display; the only channel allowed to launch onto it. */
+        val transport: dev.pocketagent.m0c.display.ShellTransport?,
     )
 
-    fun registerVirtualDisplay(displayId: Int, leaseId: String): Boolean {
+    fun registerVirtualDisplay(displayId: Int, leaseId: String): Boolean =
+        registerVirtualDisplay(displayId, leaseId, shellTransport)
+
+    /**
+     * Registers a virtual display together with the shell that owns it.
+     *
+     * The transport is not optional in the sense that matters: a display registered without one still observes,
+     * but every launch onto it is refused instead of falling back to the main display. That is deliberate — the
+     * app cannot start an activity on another display itself (`ActivityOptions.setLaunchDisplayId` throws
+     * `SecurityException`), and a silent fallback is exactly how a task ends up looking at the wrong screen.
+     */
+    fun registerVirtualDisplay(
+        displayId: Int,
+        leaseId: String,
+        transport: dev.pocketagent.m0c.display.ShellTransport?,
+    ): Boolean {
         if (displayId <= dev.pocketagent.contracts.MAIN_DISPLAY_ID || leaseId.isBlank()) return false
         displayLeases[displayId]?.backend?.close()
         val backend = DisplayObservationBackend(this, displayId, leaseId, targetPackage)
@@ -846,6 +929,7 @@ class M0cService : AccessibilityService() {
             leaseId = leaseId,
             backend = backend,
             binding = dev.pocketagent.contracts.DisplayBinding(displayId, leaseId, backend.incarnation),
+            transport = transport,
         )
         Log.i(TAG, "vd-register display=$displayId lease=$leaseId incarnation=${backend.incarnation}")
         return true
@@ -860,6 +944,71 @@ class M0cService : AccessibilityService() {
         Log.i(TAG, "vd-unregister display=$displayId lease=$leaseId")
         return true
     }
+
+    /**
+     * The display a newly started task runs on: the single registered virtual display, or the main display.
+     *
+     * VD-MB-S3 round 2: a task started while a lease is registered belongs to that screen — that is what makes the
+     * VD path actually used instead of silently falling back to the current-display backend.
+     */
+    private fun taskDisplayId(): Int = displayLeases.keys.minOrNull() ?: MAIN_DISPLAY_ID
+
+    /**
+     * The display a task started *now* would run on.
+     *
+     * It has to be answered from the live leases, not from a value recorded when the engine starts: the session
+     * opens the target **before** it sends the start command, so a value set later would still be the main display
+     * and the target would be launched — and left — on the wrong screen.
+     */
+    fun currentTaskDisplay(): Int = taskDisplayId()
+
+    /**
+     * Opens [activity] of [pkg] on the display the current task is bound to.
+     *
+     * Only the shell that created the display may launch onto it, so the command goes through that lease's
+     * [dev.pocketagent.m0c.display.ShellTransport]. The app cannot do this itself: `ActivityOptions.setLaunchDisplayId`
+     * throws `SecurityException`, and `am start` from the app's own process is refused because it runs as the app's
+     * uid rather than as the shell.
+     *
+     * Fail-closed by contract. A display with no transport, a component outside the whitelist, or a failed command
+     * all return false — the caller hands the task back with `launch_refused`. There is deliberately no fallback to
+     * starting on the main display: that is how a task silently ends up observing a screen it never launched on.
+     */
+    fun launchOnTaskDisplay(pkg: String, activity: String): Boolean {
+        val display = taskDisplayId()
+        if (display == MAIN_DISPLAY_ID) return false
+        val lease = displayLeases[display]
+        val (command, refusal) = dev.pocketagent.m0c.display.LeaseLaunch.command(
+            displayId = display,
+            mainDisplayId = MAIN_DISPLAY_ID,
+            leaseDisplayId = lease?.binding?.displayId,
+            hasTransport = lease?.transport != null,
+            pkg = pkg,
+            activity = activity,
+            ownPackage = packageName,
+        )
+        if (refusal != null) {
+            Log.w(TAG, "launch-refused display=$display reason=$refusal")
+            recorder.record("launch-refused", mapOf("display" to display, "reason" to refusal.name.lowercase()))
+            return false
+        }
+        val transport = lease!!.transport!!
+        val output = runCatching { transport.exec(command, timeoutMs = 20_000) }.getOrElse {
+            Log.w(TAG, "launch-refused display=$display reason=shell_failed", it)
+            recorder.record("launch-refused", mapOf("display" to display, "reason" to "shell_failed"))
+            return false
+        }
+        // `am start` reports "Error:" / "Exception" and still exits 0 on some builds, so the text is what counts.
+        val refused = output.contains("Error:") || output.contains("Exception")
+        Log.i(TAG, "launch display=$display refused=$refused output=${output.take(160).replace('\n', ' ')}")
+        if (refused) {
+            recorder.record("launch-refused", mapOf("display" to display, "reason" to "shell_refused"))
+            return false
+        }
+        return true
+    }
+
+
 
     /** The live binding source the engine reads at precheck, after auth and before the commit. */
     private val displayBindings = dev.pocketagent.contracts.DisplayBindings { displayId ->
@@ -1113,10 +1262,10 @@ class M0cService : AccessibilityService() {
             "scenario-start",
             mapOf("scenario" to scenario, "nonce" to nonce, "fault" to fault, "taskId" to taskId),
         )
-        val engine = newEngine(taskId)
+        val engine = newEngine(taskId, displayId = taskDisplayId())
         currentEngine = engine
         agentEvent("scenario-start", mapOf("scenario" to scenario, "taskId" to taskId))
-        val plan = ScriptedPlan(this, engine, scenario, nonce, taskId, plannedBody)
+        val plan = ScriptedPlan(this, engine, scenario, nonce, taskId, plannedBody, displayId = taskDisplayId())
         planThread = Thread({ plan.run() }, "m0c-plan-$scenario").apply { start() }
         Log.i(TAG, "scenario-started $scenario nonce=$nonce fault=$fault")
     }
@@ -1431,9 +1580,42 @@ class M0cService : AccessibilityService() {
             )
 
             // VD-MB-S3: the acceptance run registers and releases a virtual display by its lease.
+            "transport-arm" -> armPairingTransport()
+            // Emulator-only: drive the shell through the host's adb when the pairing path cannot be exercised
+            // there. Same gate as HostAdbInjection, so a release build and a disarmed debug build both refuse.
+            "transport-arm-host" -> {
+                val ok = dev.pocketagent.m0c.display.HostAdbInjection.setEnabled(true)
+                if (ok) setShellTransport(dev.pocketagent.m0c.display.HostAdbShellTransport())
+                Log.i(TAG, "transport-arm-host armed=$ok")
+                recorder.record("transport-arm", mapOf("ok" to ok, "channel" to "host"))
+            }
+            // VD-MB-S3 A: the owner's pairing, driven by the harness. Runs off the main thread because the
+            // handshake takes seconds, and records every outcome so a refusal is never silent.
+            "pair" -> {
+                val port = intent.getIntExtra("port", -1)
+                val code = intent.getStringExtra("code").orEmpty()
+                Thread({
+                    val result = runCatching {
+                        dev.pocketagent.m0c.display.pairing.Pairing.pair(
+                            host = "127.0.0.1",
+                            port = port,
+                            code = code,
+                            storeDir = pairingStoreDir(),
+                        )
+                    }.getOrElse { dev.pocketagent.m0c.display.pairing.Pairing.Result(false, it.toString()) }
+                    recorder.record(
+                        "pair",
+                        mapOf("port" to port, "ok" to result.ok, "detail" to result.detail.take(120)),
+                    )
+                    Log.i(TAG, "pair ok=${result.ok} port=$port detail=${result.detail.take(120)}")
+                }, "m0c-pair").start()
+            }
             "vd-register" -> {
                 val displayId = intent.getIntExtra("display", -1)
                 val leaseId = intent.getStringExtra("lease").orEmpty()
+                // A launch needs a shell, so bring one up before the display is registered: registering first
+                // would leave a window where the display is live and every launch on it must be refused.
+                if (shellTransport == null) armPairingTransport()
                 val ok = registerVirtualDisplay(displayId, leaseId)
                 recorder.record("vd-register", mapOf("display" to displayId, "lease" to leaseId, "ok" to ok))
             }
