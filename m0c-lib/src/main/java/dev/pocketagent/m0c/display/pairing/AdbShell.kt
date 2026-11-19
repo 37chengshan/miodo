@@ -120,6 +120,117 @@ object AdbShell {
         return Frame(command, arg0, arg1, data)
     }
 
+    /**
+     * A shell command that stays open: the helper reads stdin and answers on stdout.
+     *
+     * Uses the plain `shell:` service (not the v2 framing that [shell] uses) because a line protocol
+     * wants an undivided byte stream. The handshake is deliberately a copy of the one below: `shell`
+     * is untested on a device and touching it to share code would put two features at risk for one
+     * saved block.
+     */
+    fun openShell(
+        certPem: ByteArray,
+        keyPem: ByteArray,
+        host: String,
+        port: Int,
+        command: String,
+        timeoutMs: Int = 15000,
+    ): LiveShell {
+        val (cert, key) = identity(certPem, keyPem)
+        val tlsContext = context(cert, key)
+        val raw = Socket()
+        raw.tcpNoDelay = true
+        raw.connect(InetSocketAddress(host, port), timeoutMs)
+        raw.soTimeout = timeoutMs
+        val plainIn = DataInputStream(raw.getInputStream())
+        raw.getOutputStream().write(frame(CNXN, A_VERSION, A_MAXDATA, ("host::features=$HOST_FEATURES" + "\u0000").toByteArray()))
+        raw.getOutputStream().flush()
+        val hello = read(plainIn)
+        if (hello.command == STLS) {
+            raw.getOutputStream().write(frame(STLS, A_STLS_VERSION, 0))
+            raw.getOutputStream().flush()
+        } else if (hello.command != CNXN) {
+            runCatching { raw.close() }
+            throw IllegalStateException("expected STLS, got 0x%08x".format(hello.command))
+        }
+        raw.soTimeout = 0
+        val ssl = tlsContext.socketFactory.createSocket(raw, host, port, true) as SSLSocket
+        ssl.soTimeout = 0
+        ssl.useClientMode = true
+        runCatching { ssl.enabledProtocols = arrayOf("TLSv1.3") }
+        ssl.sslParameters = ssl.sslParameters.apply { applicationProtocols = arrayOf("adb") }
+        ssl.startHandshake()
+
+        val output: OutputStream = ssl.outputStream
+        val input = DataInputStream(ssl.inputStream)
+        // After the upgrade the device speaks first; a second CNXN would be read as another STLS.
+        val first = read(input)
+        if (first.command == AUTH) throw IllegalStateException("device asked for AUTH: key not paired")
+        if (first.command != CNXN) {
+            runCatching { ssl.close() }
+            throw IllegalStateException("expected CNXN, got 0x%08x".format(first.command))
+        }
+
+        output.write(frame(OPEN, 1, 0, ("shell:" + command + "\u0000").toByteArray()))
+        output.flush()
+        val opened = read(input)
+        if (opened.command != OKAY) {
+            runCatching { ssl.close() }
+            throw IllegalStateException("shell open refused: 0x%08x".format(opened.command))
+        }
+        val remote = opened.arg0
+        return object : LiveShell {
+            @Volatile private var closed = false
+
+            override fun write(data: ByteArray, length: Int) {
+                if (closed) throw IllegalStateException("shell is closed")
+                output.write(frame(WRTE, 1, remote, data.copyOf(length)))
+                output.flush()
+                // Every write is acknowledged; skipping the read desynchronises the stream.
+                val ack = read(input)
+                if (ack.command != OKAY) throw IllegalStateException("write refused: 0x%08x".format(ack.command))
+            }
+
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                while (true) {
+                    val f = runCatching { read(input) }.getOrElse { return -1 }
+                    when (f.command) {
+                        WRTE -> {
+                            val n = minOf(f.data.size, length)
+                            f.data.copyInto(buffer, offset, 0, n)
+                            runCatching {
+                                output.write(frame(OKAY, 1, f.arg0))
+                                output.flush()
+                            }
+                            return n
+                        }
+                        OKAY -> continue
+                        CLSE -> return -1
+                        else -> return -1
+                    }
+                }
+            }
+
+            override fun close() {
+                if (closed) return
+                closed = true
+                runCatching {
+                    output.write(frame(CLSE, 1, remote))
+                    output.flush()
+                }
+                runCatching { ssl.close() }
+            }
+        }
+    }
+
+    /** A shell command whose channels stay open; [close] releases the socket. */
+    interface LiveShell {
+        fun write(data: ByteArray, length: Int)
+        /** Reads up to [length] bytes; returns -1 at end of stream. */
+        fun read(buffer: ByteArray, offset: Int, length: Int): Int
+        fun close()
+    }
+
     /** Runs one command and returns its output together with the device banner. */
     fun shell(certPem: ByteArray, keyPem: ByteArray, host: String, port: Int, command: String, timeoutMs: Int = 15000): String {
         val (cert, key) = identity(certPem, keyPem)

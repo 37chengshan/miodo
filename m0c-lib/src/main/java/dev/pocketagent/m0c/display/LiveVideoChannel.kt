@@ -1,0 +1,129 @@
+package dev.pocketagent.m0c.display
+
+import android.view.Surface
+
+/**
+ * The video side of a virtual run: frames in, a `Surface` out.
+ *
+ * Splitting it this way keeps the safety rules testable. Decoding is platform work (MediaCodec) and
+ * cannot run in a unit test; deciding *whether* frames may be decoded, how many surfaces are live,
+ * and what a stop does can and must be tested.
+ *
+ * Rules this enforces:
+ *  - a frame is only accepted while a surface is attached: an unattached stream has nowhere to draw
+ *    and buffering it would be a leak;
+ *  - only the newest surface is fed. Two windows can watch the same run (the floating window and the
+ *    full-screen viewer); the platform decoder draws into one, so the most recently attached wins and
+ *    the others are told to expect a picture only after they attach again;
+ *  - [stop] is terminal for that stream instance: a run that ended must not paint after its result
+ *    card, and a stale stream must never be reused with a new display id;
+ *  - the frame rate is clamped between what the owner asked for and what the helper confirmed.
+ */
+class LiveVideoChannel(
+    override val width: Int,
+    override val height: Int,
+    private val decoder: VideoDecoder,
+    /** Frames per second the helper's encoder actually runs at, when known. */
+    private val encoderFps: () -> Int = { 0 },
+) : LiveStreamContract {
+
+    /** The platform decoder, kept behind an interface so the channel can be tested. */
+    interface VideoDecoder {
+        /** Prepares decoding into [surface]. Called once per attached surface. */
+        fun configure(surface: Surface, width: Int, height: Int)
+
+        /** Feeds one access unit. Returns false when the decoder rejected it. */
+        fun feed(bytes: ByteArray, presentationTimeUs: Long, keyFrame: Boolean): Boolean
+
+        /** Releases the decoder's output; the surface itself belongs to the UI. */
+        fun release()
+    }
+
+    @Volatile
+    private var currentSurface: Surface? = null
+
+    @Volatile
+    private var stopped = false
+
+    @Volatile
+    private var fps: Int = 60
+
+    private var configuredFor: Surface? = null
+
+    override fun attach(surface: Surface) {
+        if (stopped) return
+        if (currentSurface === surface) return
+        currentSurface = surface
+        // A new surface needs a fresh decoder configuration; the previous output is gone with it.
+        if (configuredFor !== surface) {
+            decoder.configure(surface, width, height)
+            configuredFor = surface
+        }
+    }
+
+    override fun detach(surface: Surface) {
+        if (currentSurface !== surface) return
+        currentSurface = null
+        // The decoder keeps a reference to the surface; without this a detached window would still
+        // be painted into.
+        configuredFor = null
+        decoder.release()
+    }
+
+    override fun setFps(fps: Int) {
+        // Never above the encoder's real rate: asking for 120 on a 60 fps display only adds latency.
+        val cap = encoderFps().takeIf { it > 0 } ?: Int.MAX_VALUE
+        this.fps = fps.coerceIn(1, cap).coerceAtLeast(1)
+    }
+
+    /** The rate the UI should show in its own status line. */
+    val effectiveFps: Int get() = fps
+
+    /** True when a picture would be visible right now. */
+    val drawing: Boolean get() = !stopped && currentSurface != null
+
+    /**
+     * Offers one access unit from the helper.
+     *
+     * Returns false when it was not decoded: no surface, the stream is stopped, or the decoder
+     * refused it. Callers use the result to count real frames (the fps verdict must not count frames
+     * that were never drawn).
+     */
+    fun offer(bytes: ByteArray, presentationTimeUs: Long, keyFrame: Boolean): Boolean {
+        if (stopped || bytes.isEmpty()) return false
+        val surface = currentSurface ?: return false
+        if (configuredFor !== surface) {
+            decoder.configure(surface, width, height)
+            configuredFor = surface
+        }
+        return decoder.feed(bytes, presentationTimeUs, keyFrame)
+    }
+
+    /**
+     * Stops painting. The run ended, the screen became sensitive or the helper died.
+     *
+     * Terminal: a stopped channel never draws again, so a late frame cannot appear after the result
+     * card or after the owner's "I'll take over".
+     */
+    fun stop() {
+        if (stopped) return
+        stopped = true
+        currentSurface = null
+        configuredFor = null
+        runCatching { decoder.release() }
+    }
+
+    val isStopped: Boolean get() = stopped
+}
+
+/**
+ * The shape [LiveVideoChannel] exposes to the UI. Declared here so the device layer does not depend
+ * on the agent module; `agent.LiveStream` is wired to this by the session.
+ */
+interface LiveStreamContract {
+    val width: Int
+    val height: Int
+    fun attach(surface: Surface)
+    fun detach(surface: Surface)
+    fun setFps(fps: Int)
+}

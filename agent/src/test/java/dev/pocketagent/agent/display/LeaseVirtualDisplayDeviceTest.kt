@@ -1,0 +1,214 @@
+package dev.pocketagent.agent.display
+
+import dev.pocketagent.m0c.display.DebugConnectionId
+import dev.pocketagent.m0c.display.DisplayCreation
+import dev.pocketagent.m0c.display.DisplayFailure
+import dev.pocketagent.m0c.display.DisplayLaunch
+import dev.pocketagent.m0c.display.DisplaySpec
+import dev.pocketagent.m0c.display.LaunchComponent
+import dev.pocketagent.m0c.display.LeaseVirtualDisplayDevice
+import dev.pocketagent.m0c.display.ShellSession
+import dev.pocketagent.m0c.display.ShellTransport
+import dev.pocketagent.m0c.display.VirtualDisplayLease
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.ArrayDeque
+
+/**
+ * Device-layer behaviour with a fake shell: the rules that matter are lease identity, cleanup and
+ * refusing to guess, none of which need a phone.
+ */
+class LeaseVirtualDisplayDeviceTest {
+
+    private class FakeSession(var reply: ArrayDeque<String>) : ShellSession {
+        val sent = mutableListOf<String>()
+        var closed = 0
+        private var alive = true
+
+        override fun sendLine(line: String) {
+            sent += line
+            // Answer the commands the device sends after the start reply.
+            when {
+                line.startsWith("frame") -> reply.addLast("FRAME /data/local/tmp/x.png 4x4")
+                line == "stop" -> { reply.addLast("RELEASED"); alive = false }
+                line == "streamstop" -> reply.addLast("STREAMSTOPPED")
+                line.startsWith("fps") -> reply.addLast("FPS " + line.removePrefix("fps ").trim())
+                line == "stream" -> reply.addLast("STREAMING 41234 fps=60")
+            }
+        }
+
+        override fun readLine(timeoutMs: Int): String? = if (reply.isEmpty()) null else reply.removeFirst()
+
+        override fun isAlive(): Boolean = alive
+
+        override fun close() { closed++ }
+    }
+
+    private class FakeTransport(
+        private val startReply: String = "OK display=4 size=1080x2400",
+        private val execReply: (String) -> String = { "" },
+    ) : ShellTransport {
+        val sessions = mutableListOf<FakeSession>()
+        val execs = mutableListOf<String>()
+        val pushed = mutableMapOf<String, ByteArray>()
+        var failPush = false
+        var fileBytes: ByteArray? = ByteArray(3) { 7 }
+
+        override fun exec(command: String, timeoutMs: Int): String {
+            execs += command
+            return execReply(command)
+        }
+
+        override fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int) {
+            if (failPush) throw IllegalStateException("no shell")
+            pushed[path] = bytes
+        }
+
+        override fun readFile(path: String, timeoutMs: Int): ByteArray? = fileBytes
+
+        override fun open(command: String, timeoutMs: Int): ShellSession =
+            FakeSession(ArrayDeque(listOf(startReply))).also { sessions += it }
+    }
+
+    private val spec = DisplaySpec(1080, 2400, 420)
+    private val conn = DebugConnectionId("conn-12345678")
+
+    private fun device(transport: FakeTransport) = LeaseVirtualDisplayDevice(
+        transport = transport,
+        helperJarPath = "/data/local/tmp/pa-helper.jar",
+        helperJarProvider = { ByteArray(16) },
+        displaySpec = spec,
+        clock = { 1000L },
+    )
+
+    @Test
+    fun creatingALeasePushesTheHelperStartsItAndKeepsTheDisplayId() = runBlocking {
+        val transport = FakeTransport()
+        val created = device(transport).create(conn, spec)
+        assertTrue(created is DisplayCreation.Created)
+        val lease = (created as DisplayCreation.Created).lease
+        assertEquals(4, lease.displayId)
+        assertEquals("the helper is pushed from our own assets", 1, transport.pushed.size)
+        assertEquals(1, transport.sessions.size)
+    }
+
+    @Test
+    fun aHelperThatCannotPushItsJarNeverStartsADisplay() = runBlocking {
+        val transport = FakeTransport().apply { failPush = true }
+        val created = device(transport).create(conn, spec)
+        assertTrue(created is DisplayCreation.Unavailable)
+        assertEquals(DisplayFailure.DISCONNECTED, (created as DisplayCreation.Unavailable).reason)
+        assertTrue("nothing may start without the helper in place", transport.sessions.isEmpty())
+    }
+
+    @Test
+    fun aHelperThatDoesNotReportADisplayIsCleanedUp() = runBlocking {
+        val transport = FakeTransport(startReply = "ERROR no usable createVirtualDisplay")
+        val created = device(transport).create(conn, spec)
+        assertTrue(created is DisplayCreation.Unavailable)
+        val session = transport.sessions.single()
+        assertTrue("the failed helper is asked to stop", session.sent.contains("stop"))
+        assertEquals(1, session.closed)
+    }
+
+    @Test
+    fun aSecondCreateWhileALeaseIsLiveIsRefused() = runBlocking {
+        val transport = FakeTransport()
+        val device = device(transport)
+        device.create(conn, spec)
+        val second = device.create(conn, spec)
+        assertTrue(second is DisplayCreation.Unavailable)
+        assertEquals(DisplayFailure.DISPLAY_IN_USE, (second as DisplayCreation.Unavailable).reason)
+    }
+
+    @Test
+    fun launchingRefusesAMalformedComponentBeforeTouchingTheShell() = runBlocking {
+        val transport = FakeTransport()
+        val device = device(transport)
+        val lease = (device.create(conn, spec) as DisplayCreation.Created).lease
+        val before = transport.execs.size
+
+        val shellInjection = LaunchComponent("com.example.app", "; rm -rf /data")
+        assertTrue(device.launch(lease, shellInjection) is DisplayLaunch.Refused)
+        val noDot = LaunchComponent("com.example", "MainActivity")
+        assertTrue(device.launch(lease, noDot) is DisplayLaunch.Refused)
+        assertEquals("neither may reach the shell", before, transport.execs.size)
+    }
+
+    @Test
+    fun launchingUsesTheLeaseDisplayAndReportsVisible() = runBlocking {
+        val transport = FakeTransport()
+        val device = device(transport)
+        val lease = (device.create(conn, spec) as DisplayCreation.Created).lease
+        val result = device.launch(lease, LaunchComponent("com.android.settings", "com.android.settings.Settings"))
+        assertTrue(result is DisplayLaunch.Visible)
+        val command = transport.execs.last { it.startsWith("am start") }
+        assertTrue("launch must target the leased display", command.contains("--display 4"))
+        assertTrue(command.contains("-n com.android.settings/com.android.settings.Settings"))
+    }
+
+    @Test
+    fun aStaleLeaseCannotCloseOrLaunchOnANewerDisplay() = runBlocking {
+        val transport = FakeTransport()
+        val device = device(transport)
+        val old = (device.create(conn, spec) as DisplayCreation.Created).lease
+        device.close(old)
+        // A second task can now use the same device instance and may get the same display id back.
+        val new = (device.create(conn, spec) as DisplayCreation.Created).lease
+        assertTrue(device.launch(old, LaunchComponent("com.android.settings", "com.android.settings.Settings")) is DisplayLaunch.Refused)
+        // Closing with the old lease must not touch the new display.
+        device.close(old)
+        assertTrue("the new lease is still usable", device.launch(new, LaunchComponent("com.android.settings", "com.android.settings.Settings")) is DisplayLaunch.Visible)
+    }
+
+    @Test
+    fun aHelperExitKillsTheLeaseAndFurtherCommands() = runBlocking {
+        val transport = FakeTransport()
+        val device = device(transport)
+        val lease = (device.create(conn, spec) as DisplayCreation.Created).lease
+        device.onHelperExited()
+        assertTrue(device.launch(lease, LaunchComponent("com.android.settings", "com.android.settings.Settings")) is DisplayLaunch.Refused)
+        assertNull("no picture from a dead lease", device.capturePreviewPng(lease))
+        assertNull("no stream from a dead lease", device.startStream(lease, 60))
+    }
+
+    @Test
+    fun closingIsIdempotentAndStopsTheHelper() = runBlocking {
+        val transport = FakeTransport()
+        val device = device(transport)
+        val lease = (device.create(conn, spec) as DisplayCreation.Created).lease
+        device.close(lease)
+        device.close(lease)
+        val session = transport.sessions.single()
+        assertEquals("the helper is closed once", 1, session.closed)
+        assertTrue(session.sent.contains("stop"))
+    }
+
+    @Test
+    fun aPreviewIsOnlyReturnedWhenTheHelperAnsweredWithAFrame() = runBlocking {
+        val transport = FakeTransport()
+        val device = device(transport)
+        val lease = (device.create(conn, spec) as DisplayCreation.Created).lease
+        val png = device.capturePreviewPng(lease)
+        assertNotNull(png)
+        assertEquals(3, png!!.size)
+
+        transport.fileBytes = null
+        assertNull("a missing file is not a frame", device.capturePreviewPng(lease))
+    }
+
+    @Test
+    fun theStreamPortIsOnlyAcceptedWhenTheHelperOpenedOne() = runBlocking {
+        val transport = FakeTransport()
+        val device = device(transport)
+        val lease = (device.create(conn, spec) as DisplayCreation.Created).lease
+        assertEquals(41234, device.startStream(lease, 60))
+        assertEquals(30, device.setStreamFps(lease, 30))
+        assertFalse(transport.sessions.isEmpty())
+    }
+}
