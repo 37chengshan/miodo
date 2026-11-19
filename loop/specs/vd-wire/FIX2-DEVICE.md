@@ -36,7 +36,17 @@ A11yWindow[AccessibilityWindowInfo[title=Settings, displayId=2, id=60, taskId=17
             layer=0, ...]]
 ```
 
-So the window exists as a `TYPE_APPLICATION` window on display 2, is not covered by our UI, and
+The authoritative window list, taken in the same run, shows the split cleanly:
+
+```
+title=null,     displayId=0, id=45, taskId=-1,  type=TYPE_SYSTEM
+title=Miodo,    displayId=0, id=58, taskId=176, type=TYPE_APPLICATION   <- our UI, on the OWNER's display
+title=Settings, displayId=2, id=60, taskId=173, type=TYPE_APPLICATION   <- the task, on the lease
+```
+
+and `dumpsys window windows` agrees (`Window #9 ... mDisplayId=0` for our package). So FIX2 does exactly what it
+was meant to: our UI is on the owner's display and the task's display carries only the task.
+
 `captureAppWindowsOn(2)` still returns nothing. The remaining filter in that path is
 `runCatching { window.root }.getOrNull() ?: continue` — a null root drops the window silently.
 
