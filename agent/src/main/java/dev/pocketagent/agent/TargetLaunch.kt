@@ -21,6 +21,14 @@ import dev.pocketagent.engine.ScreenTarget
  */
 object TargetLaunch {
 
+    /**
+     * The display our own UI belongs on, re-exported for UI modules.
+     *
+     * The rule itself lives in `m0c-core` (`OwnUiDisplay`) so it is testable without Android; `appui` depends on
+     * `agent` and not on `m0c-core` directly, so this is the handle it uses rather than a second constant.
+     */
+    const val OWN_UI_DISPLAY = dev.pocketagent.engine.OwnUiDisplay.OWNER
+
     /** What the session should do about opening the target. */
     sealed interface Decision {
         /** No lease: an ordinary foreground launch on the owner's screen. */

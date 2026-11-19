@@ -1081,6 +1081,22 @@ class M0cService : AccessibilityService() {
         )
     }
 
+    /**
+     * Starts one of our own activities, always on the owner's display.
+     *
+     * FIX2: after `am start --display N` the virtual display can become where new activities land by default, so
+     * an approval card would open on top of the very window the loop is reading — and the loop would then report
+     * the target as unobservable. Pinning to [dev.pocketagent.engine.OwnUiDisplay.OWNER] is the whole fix; the
+     * display is never taken from a caller.
+     */
+    private fun startOwnUi(intent: Intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val options = android.app.ActivityOptions.makeBasic().apply {
+            setLaunchDisplayId(dev.pocketagent.engine.OwnUiDisplay.forOwnUi())
+        }
+        startActivity(intent, options.toBundle())
+    }
+
     fun startApprovalActivity(approval: Approval) {
         val intent = Intent(this, ApprovalActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
@@ -1089,7 +1105,9 @@ class M0cService : AccessibilityService() {
             putExtra("body", approval.effectDigest.body)
             putExtra("targetPkg", approval.action.target.pkg)
         }
-        onMain { startActivity(intent) }
+        // FIX2: the approval card is our UI, so it opens on the owner's display. On a lease it would cover the
+        // very screen the loop is reading, and the run would report the target as unobservable.
+        onMain { startOwnUi(intent) }
     }
 
     fun startDemoActivity() {
@@ -1099,7 +1117,7 @@ class M0cService : AccessibilityService() {
             putExtra("demo", true)
         }
         Log.i(TAG, "uidemo-start-activity")
-        startActivity(intent)
+        startOwnUi(intent)
     }
 
     fun finishApprovalActivity() {
