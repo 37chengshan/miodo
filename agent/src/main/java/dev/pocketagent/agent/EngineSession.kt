@@ -337,9 +337,17 @@ class EngineSession(
             if (display == 0) {
                 context.startActivity(intent)
             } else {
-                val options = android.app.ActivityOptions.makeBasic()
-                options.setLaunchDisplayId(display)
-                context.startActivity(intent, options.toBundle())
+                // Starting an activity on another display is a privileged operation: an app can only do it for a
+                // task it already owns there. Without it the platform throws SecurityException, which used to be
+                // swallowed here — the task then observed an inbox that had never left the main display and failed
+                // as `target_unobservable`, blaming the observation layer for a launch that never happened.
+                //
+                // The virtual-display path therefore launches through the engine's shell bridge (S2 owns the
+                // display and can `am start --display`), and reports the refusal if that is unavailable.
+                val launched = dev.pocketagent.m0c.M0cService.instance?.launchOnTaskDisplay(p.pkg, activity) ?: false
+                if (!launched) {
+                    Log.w("EngineSession", "target launch on display $display refused; the shell bridge is not available")
+                }
             }
         }.onFailure { Log.w("EngineSession", "target launch failed", it) }
         Thread.sleep(600)

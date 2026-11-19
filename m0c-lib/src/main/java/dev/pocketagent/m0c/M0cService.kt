@@ -875,10 +875,54 @@ class M0cService : AccessibilityService() {
      */
     private fun taskDisplayId(): Int = displayLeases.keys.minOrNull() ?: MAIN_DISPLAY_ID
 
-    /** The display the current task runs on; the session's launcher asks so it opens the target on the right one. */
-    fun currentTaskDisplay(): Int = currentTaskDisplayId
+    /**
+     * The display a task started *now* would run on.
+     *
+     * It has to be answered from the live leases, not from a value recorded when the engine starts: the session
+     * opens the target **before** it sends the start command, so a value set later would still be the main display
+     * and the target would be launched — and left — on the wrong screen.
+     */
+    fun currentTaskDisplay(): Int = taskDisplayId()
 
-    @Volatile private var currentTaskDisplayId: Int = MAIN_DISPLAY_ID
+    /**
+     * Opens [activity] of [pkg] on the display the current task is bound to, through the shell.
+     *
+     * An app cannot start an activity on another display itself: `ActivityOptions.setLaunchDisplayId` needs
+     * permission the app does not have and throws `SecurityException`. This service runs as the app too, but it
+     * already owns the display lease and speaks to the shell bridge (S2's [dev.pocketagent.m0c.display] path uses
+     * the same `am start --display`), so the launch goes through it.
+     *
+     * Refusals are reported rather than swallowed: a launch that silently stays on the main display is what made
+     * a whole task look like an observation failure.
+     */
+    fun launchOnTaskDisplay(pkg: String, activity: String): Boolean {
+        val display = taskDisplayId()
+        if (display == MAIN_DISPLAY_ID) return false
+        val safe = pkg.isNotBlank() && activity.isNotBlank() &&
+            safeComponentPart.matches(pkg) && safeComponentPart.matches(activity)
+        if (!safe) {
+            Log.w(TAG, "launch-refused invalid component pkg=$pkg activity=$activity")
+            return false
+        }
+        // `--activity-clear-task`: without it the platform finds the instance already running on the main
+        // display and brings *that* one forward, so the activity never moves and the launch looks successful.
+        val command = "am start --display $display --activity-clear-task -n $pkg/$activity"
+        return runCatching {
+            val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", command))
+            val text = process.inputStream.bufferedReader().readText()
+            val finished = process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)
+            val ok = finished && process.exitValue() == 0 &&
+                !text.contains("Error:") && !text.contains("Exception")
+            Log.i(TAG, "launch-refused=$(!ok) display=$display output=${text.take(160).replace('\n', ' ')}")
+            ok
+        }.getOrElse {
+            Log.w(TAG, "launch-refused exec failed display=$display", it)
+            false
+        }
+    }
+
+    /** A package or class name, restricted to the characters the shell command may carry unquoted. */
+    private val safeComponentPart = Regex("[A-Za-z0-9_.$]+")
 
     /** The live binding source the engine reads at precheck, after auth and before the commit. */
     private val displayBindings = dev.pocketagent.contracts.DisplayBindings { displayId ->
@@ -1133,7 +1177,6 @@ class M0cService : AccessibilityService() {
             mapOf("scenario" to scenario, "nonce" to nonce, "fault" to fault, "taskId" to taskId),
         )
         val engine = newEngine(taskId, displayId = taskDisplayId())
-        currentTaskDisplayId = taskDisplayId()
         currentEngine = engine
         agentEvent("scenario-start", mapOf("scenario" to scenario, "taskId" to taskId))
         val plan = ScriptedPlan(this, engine, scenario, nonce, taskId, plannedBody, displayId = taskDisplayId())
