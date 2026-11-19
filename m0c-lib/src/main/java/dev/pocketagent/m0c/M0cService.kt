@@ -298,6 +298,14 @@ class M0cService : AccessibilityService() {
         synchronized(this) { authReturnedForPause = true }
     }
 
+    /**
+     * Whether an authentication has returned at least once since the last pause.
+     *
+     * Read-only, for tests: the "pause between app and IME" scenario arms on this flag, so a hands-off run that
+     * forgot to set it would silently skip that scenario instead of failing it.
+     */
+    fun authReturnedSeen(): Boolean = synchronized(this) { authReturnedForPause }
+
     fun pauseBetweenAppAndIme() {
         val shouldPause: Boolean
         synchronized(this) {

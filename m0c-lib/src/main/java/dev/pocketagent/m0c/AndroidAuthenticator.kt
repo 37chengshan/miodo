@@ -76,27 +76,23 @@ class AndroidAuthenticator(
      */
     private fun approveAutomatically(approval: Approval): AuthResult {
         Log.i(M0cService.TAG, "approval-auto approval=${approval.approvalId}")
-        runCatching {
-            service.recorder.record(
-                HandsOff.JOURNAL_STAGE,
-                HandsOff.journalFields(
-                    approvalId = approval.approvalId,
-                    recipient = approval.effectDigest.recipient,
-                    body = approval.effectDigest.body,
-                    targetPkg = approval.action.target.pkg,
-                ),
-            )
-        }
-        service.agentEvent(
-            HandsOff.EVENT,
-            mapOf(
-                "app" to approval.action.target.pkg,
-                "to" to approval.effectDigest.recipient,
-                "body" to approval.effectDigest.body,
-            ),
-        )
-        return AuthResult.SUCCESS
+        return autoApprover.approve(approval)
     }
+
+    /**
+     * The three effects of a self-approval, in the order and at the moments the owner's unlock produces them.
+     *
+     * The journal line and the event are best-effort (a recorder that is not running must not turn an approval
+     * into a failure), while `noteAuthReturned` deliberately is not wrapped: it is the E2E's arm-the-pause hook,
+     * and a run that silently skipped it would report success for a scenario that never ran.
+     */
+    private val autoApprover = HandsOffAutoApprover(
+        record = { stage, fields ->
+            runCatching { service.recorder.record(stage, fields) }
+        },
+        event = { type, fields -> service.agentEvent(type, fields) },
+        authReturned = { service.noteAuthReturned() },
+    )
 
     override fun allow() {
         val request = synchronized(lock) {
