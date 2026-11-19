@@ -2,6 +2,7 @@ package dev.pocketagent.m0c
 
 import dev.pocketagent.contracts.AuthResult
 import dev.pocketagent.contracts.DisplayBinding
+import dev.pocketagent.contracts.displayProblem
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -84,6 +85,45 @@ class DisplayLeaseBindingTest {
         val result = world.engine.submit(world.sendTapOnDisplay(4))
         assertTrue(result.action.reason != "display_not_bound", "a stable lease is fine")
         assertEquals(1, world.inputBackend.physicalInjections, "and exactly once")
+    }
+
+    // ---- the bound backend's own coherence (VD-MB-S3 r2 item 2) ----
+
+    @Test
+    fun aDisplayWithNoWindowsIsNotObservable() {
+        val empty = ScenarioWorld("coherent-empty").current.copy(
+            displayId = 4, windows = emptyList(), elements = emptyList(),
+        )
+        assertEquals("no_windows", empty.displayProblem(4))
+    }
+
+    @Test
+    fun aReadThatStraddlesTwoDisplaysIsNotObservable() {
+        val world = ScenarioWorld("coherent-straddle")
+        val mixed = world.current.copy(
+            displayId = 4,
+            windows = world.current.windows.map { it.copy(displayId = 4) } +
+                world.current.windows.first().copy(displayId = 0),
+            elements = world.current.elements.map { it.copy(displayId = 4) },
+        )
+        assertEquals("window_on_other_display", mixed.displayProblem(4))
+
+        // One element left behind on the main display: the read was not scoped to d4.
+        val mixedElements = world.current.copy(
+            displayId = 4,
+            windows = world.current.windows.map { it.copy(displayId = 4) },
+            elements = world.current.elements.drop(1).map { it.copy(displayId = 4) } +
+                world.current.elements.first().copy(displayId = 0),
+        )
+        assertEquals("element_on_other_display", mixedElements.displayProblem(4))
+    }
+
+    @Test
+    fun anObservationOfAnotherDisplayIsNotObservableForThisOne() {
+        val world = ScenarioWorld("coherent-wrong")
+        assertEquals("wrong_display", world.current.displayProblem(4))
+        assertEquals(null, world.current.displayProblem(0), "the main display is coherent with itself")
+        assertEquals(null, world.current.copy().displayProblem(0))
     }
 
     @Test

@@ -350,10 +350,29 @@ class M0cService : AccessibilityService() {
 
     // ---------------------------------------------------------------- observation
 
-    fun captureAppWindows(): List<CapturedWindow> =
+    /**
+     * S3: the app windows of ONE display. `windows` is the current display only, which is why a virtual display's
+     * inbox was invisible to the engine; `windowsOnAllDisplays[displayId]` is what a VD backend has to read.
+     * Returning an empty list is the fail-closed answer for a display that is gone or has no windows — the caller
+     * turns that into "not observable" rather than into an empty-looking screen.
+     */
+    fun captureAppWindowsOn(displayId: Int): List<CapturedWindow> =
+        onMain {
+            val all = if (displayId == 0) {
+                runCatching { windows }.getOrNull().orEmpty()
+            } else {
+                // `windowsOnAllDisplays` is a SparseArray: get() returns null for a display that has gone away.
+                val perDisplay = runCatching { windowsOnAllDisplays }.getOrNull()
+                runCatching { perDisplay?.get(displayId) }.getOrNull().orEmpty()
+            }
+            captureFrom(all, displayId)
+        }
+
+    fun captureAppWindows(): List<CapturedWindow> = captureAppWindowsOn(0)
+
+    private fun captureFrom(all: List<android.view.accessibility.AccessibilityWindowInfo>, displayId: Int): List<CapturedWindow> =
         onMain {
             val result = mutableListOf<CapturedWindow>()
-            val all = runCatching { windows }.getOrNull().orEmpty()
             for (window in all.sortedBy { it.layer }) {
                 if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                 val root = runCatching { window.root }.getOrNull() ?: continue
@@ -385,6 +404,7 @@ class M0cService : AccessibilityService() {
                     rootRight = rootBounds.right,
                     rootBottom = rootBounds.bottom,
                     elements = collectElements(root, window.id, pkg, allowOwnPkg = isInbox),
+                    displayId = displayId,
                 )
             }
             result
