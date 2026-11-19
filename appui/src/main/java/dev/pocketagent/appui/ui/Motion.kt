@@ -77,6 +77,10 @@ object Motion {
     const val foldMs = 200
     /** Cross-fade of a whole page or bar. */
     const val fadeMs = 180
+    /** A field taking focus: the placeholder steps aside, the label / ring turn blue (frequent, so short). */
+    const val focusMs = 160
+    /** The caret arriving at a tapped spot (never while typing: keyboard-driven moves are instant). */
+    const val caretGlideMs = 110
 
     /** A menu grows out of its anchor rather than out of its own middle (motion-recipes §2). */
     const val popScale = 0.96f

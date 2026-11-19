@@ -15,14 +15,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -66,12 +64,13 @@ fun ShortcutEditor(shortcut: Shortcut, apps: List<Shortcut>, zh: Boolean, backdr
             BasicText(stringResource(R.string.shortcut_editor_title), style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 BasicText(stringResource(R.string.shortcut_sentence), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(t.fill).padding(horizontal = 14.dp, vertical = 12.dp)) {
-                    BasicTextField(sentence, { s ->
+                var focused by remember { mutableStateOf(false) }
+                Box(Modifier.fillMaxWidth().focusRing(focused, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    SoftField(sentence, { s ->
                         sentence = s
                         // Beginning with an app's name picks that app.
                         ShortcutStore.leading(s, apps)?.let { pkg = it.first.pkg }
-                    }, Modifier.fillMaxWidth(), maxLines = 3, textStyle = TextStyle(color = t.label, fontSize = IosType.body), cursorBrush = SolidColor(t.blue))
+                    }, Modifier.fillMaxWidth(), singleLine = false, maxLines = 3, textStyle = TextStyle(color = t.label, fontSize = IosType.body), onFocus = { focused = it })
                 }
             }
             // The app row; opens in place to the choices.
