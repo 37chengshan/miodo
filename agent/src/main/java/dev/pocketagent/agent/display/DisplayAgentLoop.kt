@@ -161,7 +161,10 @@ internal class DisplayAgentLoop(
                 userText = userText,
                 view = view,
                 actionId = "vd-${actionId++}",
-                deadline = budget.maxDurationMs,
+                // FIX3: `ActionRequest.deadline` is an ABSOLUTE time (the engine compares it with its own
+                // clock), so passing the budget's duration made every action already expired and every run end
+                // with `deadline_exceeded`. It is "now plus what the run may still spend".
+                deadline = clock.now() + budget.maxDurationMs,
                 latestStamp = stamp,
                 done = done.toList(),
             )

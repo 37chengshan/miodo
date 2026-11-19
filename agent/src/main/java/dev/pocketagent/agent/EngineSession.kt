@@ -405,8 +405,11 @@ class EngineSession(
                 displayId = display,
                 packageName = p.pkg,
                 runId = runId,
+                // FIX3: the engine's own clock is `currentTimeMillis` (see M0cService.WallClock) and an action's
+                // deadline is compared with it, so the run must measure time the same way. `elapsedRealtime` is a
+                // different epoch entirely: a deadline built from it is always in the past for the gate.
                 clock = object : dev.pocketagent.contracts.Clock {
-                    override fun now(): Long = android.os.SystemClock.elapsedRealtime()
+                    override fun now(): Long = System.currentTimeMillis()
                 },
                 // Emitted from the loop thread; the row is UI state, so the write happens on Main.
                 emit = { event -> scope.launch { applyStep(event) } },
