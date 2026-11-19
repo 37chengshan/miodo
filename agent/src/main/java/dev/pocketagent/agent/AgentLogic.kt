@@ -36,6 +36,38 @@ object AgentLogic {
      */
     fun mayRunScriptedScenario(pkg: String): Boolean = pkg == "dev.pocketagent.m0target"
 
+    /**
+     * The same question, asked of a package that may already have been through [resolvePackage].
+     *
+     * In the single-APK build the inbox lives in **our own package**, so an inbox plan's `pkg` becomes
+     * `ownPackage` before the belt check in `launchTargetFromForeground` runs. A rule that only knew the
+     * planned name therefore refused the inbox itself, and the main path never launched the app it exists for.
+     *
+     * Rather than picking one call site to be right, the predicate answers the same before and after:
+     * the standalone test app, and — only when this build bundles the inbox — our own package. A foreign
+     * app is refused at either stage.
+     */
+    fun mayRunScriptedScenario(pkg: String, ownPackage: String, bundledInbox: Boolean): Boolean =
+        pkg == "dev.pocketagent.m0target" || (bundledInbox && pkg == ownPackage)
+
+    /**
+     * What the scripted path should launch, or null when nothing may be launched.
+     *
+     * Pure, and separate from launching on purpose: the question "would this plan open an app, and which one"
+     * is the one that regressed (the belt check ran on a *resolved* package), and it must be answerable
+     * without an engine, a device or an Activity.
+     */
+    fun scriptedLaunchComponent(pkg: String, ownPackage: String, bundledInbox: Boolean): LaunchComponent? = when {
+        // The standalone test app, in a build that does not bundle it.
+        pkg == "dev.pocketagent.m0target" -> LaunchComponent(pkg, "$pkg.MainActivity")
+        // The bundled inbox: in our own APK, and it is the inbox activity (resolved by the caller's list).
+        bundledInbox && pkg == ownPackage -> LaunchComponent(pkg, null)
+        else -> null
+    }
+
+    /** [activity] is null when the caller must resolve the inbox activity itself. */
+    data class LaunchComponent(val pkg: String, val activity: String?)
+
     /** What the owner is told when a plan names an app the loop cannot drive yet. */
     fun scriptedRefusal(pkg: String): TextKey = TextKey.LoopNotReady
 

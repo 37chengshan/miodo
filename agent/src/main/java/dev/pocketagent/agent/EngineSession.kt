@@ -37,6 +37,12 @@ class EngineSession(
     private val runModePreference: (() -> RunMode)? = null,
     /** Where the in-process engine comes from; null-safe for previews and injected by the tests. */
     private val engineProbe: () -> dev.pocketagent.m0c.M0cService? = { dev.pocketagent.m0c.M0cService.instance },
+    /**
+     * Starts the target activity. The engine is foreground when the owner sends, so this is allowed here; the
+     * seam exists so a test can prove *whether* a launch happened, which is the whole question the belt check
+     * answers.
+     */
+    private val launcher: (Intent) -> Unit = { context.startActivity(it) },
 ) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
     override val state: StateFlow<AgentUiState> = mutable.asStateFlow()
@@ -222,7 +228,7 @@ class EngineSession(
                 // Refused here, not inside startEngine: the announcement ("opening X, sending this to Y") and
                 // the running task row belong to the send path, and for an app that cannot be driven yet they
                 // would both be a promise the engine never keeps.
-                if (!AgentLogic.mayRunScriptedScenario(p.pkg)) {
+                if (!mayRunScripted(p.pkg)) {
                     mutable.update {
                         it.copy(thinking = false, mood = Mood.Tripped,
                             rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.LoopNotReady, appLabelOf(p))))
@@ -230,11 +236,7 @@ class EngineSession(
                     return@onSuccess
                 }
                 val p = p.copy(
-                    pkg = AgentLogic.resolvePackage(
-                        p.pkg,
-                        context.packageName,
-                        dev.pocketagent.m0c.M0cService.instance?.inboxActivityClass() != null,
-                    ),
+                    pkg = AgentLogic.resolvePackage(p.pkg, context.packageName, bundledInbox()),
                 )
                 plan = p
                 mutable.update { ui ->
@@ -379,21 +381,30 @@ class EngineSession(
      */
     private fun preferredRunMode(): RunMode = runModePreference?.invoke() ?: RunMode.Auto
 
+    /**
+     * Whether [pkg] may run the scripted scenario **in this build**.
+     *
+     * Both gates go through here, and it answers for a planned package and for a resolved one, so the belt
+     * check cannot disagree with the check it is backing up (single APK: the inbox resolves to our package).
+     */
+    private fun mayRunScripted(pkg: String): Boolean =
+        AgentLogic.mayRunScriptedScenario(pkg, context.packageName, bundledInbox())
+
+    private fun bundledInbox(): Boolean = engine()?.inboxActivityClass() != null
+
     /** appui is foreground when the owner sends, so opening the target is allowed here. */
     private fun launchTargetFromForeground(p: AgentPlan) {
         // Belt and braces: even a caller that forgot the check above cannot bring a foreign app forward.
-        if (!AgentLogic.mayRunScriptedScenario(p.pkg)) return
+        if (!mayRunScripted(p.pkg)) return
         runCatching {
-            val activity = if (p.pkg == context.packageName) {
-                dev.pocketagent.m0c.M0cService.instance?.inboxActivityClass()
-                    ?: "${p.pkg}.inbox.InboxActivity"
-            } else {
-                "${p.pkg}.MainActivity"
-            }
+            val component = AgentLogic.scriptedLaunchComponent(p.pkg, context.packageName, bundledInbox()) ?: return
+            val activity = component.activity
+                ?: engine()?.inboxActivityClass()
+                ?: "${component.pkg}.inbox.InboxActivity"
             val intent = Intent(Intent.ACTION_MAIN)
                 .setClassName(p.pkg, activity)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            context.startActivity(intent)
+            launcher(intent)
         }.onFailure { Log.w("EngineSession", "target launch failed", it) }
         Thread.sleep(600)
     }
