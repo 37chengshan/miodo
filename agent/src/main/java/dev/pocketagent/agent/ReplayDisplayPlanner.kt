@@ -58,10 +58,12 @@ class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner {
         /**
          * Parses a harness script: `tap:<label>`, `type:<label>=<text>`, `back`, `done:<answer>`, `ask:<question>`.
          *
-         * Pipe-separated, so a debug build can be driven from `am start` extras without a config file.
+         * Semicolon-separated, so a debug build can be driven from `am start` extras without a config file.
          */
         fun parse(spec: String): ReplayDisplayPlanner = ReplayDisplayPlanner(
-            spec.split("|").mapNotNull { piece ->
+            // A semicolon separates steps: a pipe cannot survive ADB's two passes through a shell, and a comma
+            // appears in labels (": " is common), so neither of those is usable here.
+            spec.split(";").mapNotNull { piece ->
                 val trimmed = piece.trim()
                 when {
                     trimmed.startsWith("tap:") -> Step.TapLabel(trimmed.removePrefix("tap:"))
