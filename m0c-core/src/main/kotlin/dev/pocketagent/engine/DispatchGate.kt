@@ -10,6 +10,7 @@ import dev.pocketagent.contracts.InputBackend
 import dev.pocketagent.contracts.InputPolicy
 import dev.pocketagent.contracts.InputCommit
 import dev.pocketagent.contracts.InputPreparationResult
+import dev.pocketagent.contracts.MAIN_DISPLAY_ID
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.Stage
 import dev.pocketagent.contracts.TargetDigest
@@ -77,6 +78,9 @@ internal class DispatchGate(
 
     fun precheck(request: ActionRequest): GateRefusal? {
         if (stopBlocks()) return GateRefusal(refuse("stopped"), Stage.STOPPED)
+        if (request.target.displayId != MAIN_DISPLAY_ID) {
+            return GateRefusal(refuse("display_not_bound"), Stage.REJECTED)
+        }
         if (isOwnUi(request)) return GateRefusal(refuse("own_ui"), Stage.REJECTED)
         // App-blocklist: a bank, wallet or password manager is refused outright, whatever the action and whoever
         // approved it. Fail-closed: the refusal is the answer, there is no "temporary allow" (spec item 4).

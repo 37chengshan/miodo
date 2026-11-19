@@ -1,5 +1,7 @@
 package dev.pocketagent.contracts
 
+const val MAIN_DISPLAY_ID = 0
+
 /**
  * Pixel bounds of an [Element] in screen coordinates.
  *
@@ -55,6 +57,7 @@ data class Element(
     val visible: Boolean = true,
     val actionable: Boolean = true,
     val sensitiveField: Boolean = false,
+    val displayId: Int = MAIN_DISPLAY_ID,
 )
 
 /** Kind of window an [Observation] can see. */
@@ -90,6 +93,7 @@ data class Window(
     val activity: String? = null,
     /** Platform window id; matches [Element.windowId] for elements of this window. */
     val windowId: Int = 0,
+    val displayId: Int = MAIN_DISPLAY_ID,
 )
 
 /** Result of probing one device capability the task needs (accessibility, IME, ...). */
@@ -138,7 +142,15 @@ data class Observation(
      * screen at all — and any action aimed at that package is refused as `blocked_app`.
      */
     val blockedApp: Boolean = false,
-)
+    /** The single display from which the backend captured this snapshot. */
+    val displayId: Int = MAIN_DISPLAY_ID,
+) {
+    fun isOnDisplay(expectedDisplayId: Int): Boolean =
+        displayId == expectedDisplayId &&
+            windows.all { it.displayId == expectedDisplayId } &&
+            elements.all { it.displayId == expectedDisplayId } &&
+            (imeKey == null || imeKey.displayId == expectedDisplayId)
+}
 
 /**
  * APP-BLOCKLIST: the observation as the engine is allowed to see it.

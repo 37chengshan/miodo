@@ -15,6 +15,7 @@ import dev.pocketagent.contracts.Evidence
 import dev.pocketagent.contracts.InputBackend
 import dev.pocketagent.contracts.JournalEvent
 import dev.pocketagent.contracts.JournalStore
+import dev.pocketagent.contracts.MAIN_DISPLAY_ID
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationBackend
 import dev.pocketagent.contracts.RecoveryDisposition
@@ -713,6 +714,9 @@ class ApprovalEngine(
         observedIncarnation: String? = null,
         allowIncarnationChange: Boolean = false,
     ): String? {
+        // M-A's Android backend is bound to the main display. Open a VD route only
+        // when observation, preparation, final admission and recovery share its lease.
+        if (!observation.isOnDisplay(MAIN_DISPLAY_ID)) return "observation_wrong_display"
         if (observation.taskId != taskId) return "observation_wrong_task"
         if (observation.epoch != epoch) return "observation_wrong_epoch"
         if (observedIncarnation != null) {

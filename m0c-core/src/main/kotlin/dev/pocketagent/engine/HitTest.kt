@@ -1,6 +1,7 @@
 package dev.pocketagent.engine
 
 import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.MAIN_DISPLAY_ID
 import dev.pocketagent.contracts.WindowType
 
 /**
@@ -20,6 +21,7 @@ data class OcclusionWindow(
     val top: Int,
     val right: Int,
     val bottom: Int,
+    val displayId: Int = MAIN_DISPLAY_ID,
 ) {
     fun contains(x: Int, y: Int): Boolean = x >= left && x < right && y >= top && y < bottom
 
@@ -50,6 +52,7 @@ data class OcclusionWindow(
             layer: Int,
             bounds: Bounds?,
             rootPkg: String?,
+            displayId: Int = MAIN_DISPLAY_ID,
         ): OcclusionWindow? {
             if (bounds == null) return null
             return OcclusionWindow(
@@ -61,6 +64,7 @@ data class OcclusionWindow(
                 top = bounds.top,
                 right = bounds.right,
                 bottom = bounds.bottom,
+                displayId = displayId,
             )
         }
 
@@ -143,30 +147,27 @@ object HitTest {
          *
          * `windowId = 0` means "not filled in" throughout the contract: `resolveNode` treats it as
          * "whichever window matches". Comparing that literal 0 against real window ids made a tap
-         * be refused by the very window it belonged to, which is the e2e failure this fixes. A
-         * missing id is answered from the element's own node; a present one is still compared
-         * strictly, and an unresolvable one is refused.
+         * be refused by the very window it belonged to. Keep this fallback for the main display.
+         * A secondary display requires a positive window id from its observed target.
          */
         resolvedTargetWindowId: Int? = null,
+        targetDisplayId: Int = MAIN_DISPLAY_ID,
     ): HitTestResult {
-        if (windows.isEmpty()) return HitTestResult.OffScreen(OFF_SCREEN)
-        val covering = windows.filter { it.contains(x, y) }
+        if (targetDisplayId < MAIN_DISPLAY_ID) return HitTestResult.OffScreen(OFF_SCREEN)
+        val covering = windows.filter { it.displayId == targetDisplayId && it.contains(x, y) }
         if (covering.isEmpty()) return HitTestResult.OffScreen(OFF_SCREEN)
         // The platform draws these in layer order; ties cannot happen for real windows, but if two
         // report the same layer the later one in the list is treated as higher (stable decision,
         // not a coin flip).
-        val top = covering.maxWithOrNull(compareBy<OcclusionWindow> { it.layer }.thenBy { windows.indexOf(it) })
+        val top = covering.withIndex().maxWithOrNull(
+            compareBy<IndexedValue<OcclusionWindow>> { it.value.layer }.thenBy { it.index },
+        )?.value
             ?: return HitTestResult.OffScreen(OFF_SCREEN)
-        // A named window is compared strictly; an unnamed one falls back to the element's own
-        // window, and stays refused when even that is unknown.
-        val expected = if (targetWindowId > 0) targetWindowId else resolvedTargetWindowId
-            ?: return HitTestResult.Occluded(
-                reason = OCCLUDED,
-                windowType = top.type,
-                pkg = top.pkg,
-                layer = top.layer,
-                windowId = top.windowId,
-            )
+        val expected = when {
+            targetWindowId > 0 -> targetWindowId
+            targetDisplayId == MAIN_DISPLAY_ID -> resolvedTargetWindowId
+            else -> null
+        }
         if (top.windowId == expected) return HitTestResult.Clear
         return HitTestResult.Occluded(
             reason = OCCLUDED,

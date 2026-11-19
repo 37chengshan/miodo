@@ -69,6 +69,8 @@ data class ActionTarget(
      * is never whitelisted.
      */
     val activity: String? = null,
+    /** Display of the observed window. Legacy requests target the main display. */
+    val displayId: Int = MAIN_DISPLAY_ID,
 )
 
 /**

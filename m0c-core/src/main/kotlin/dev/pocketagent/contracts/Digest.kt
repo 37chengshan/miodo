@@ -23,6 +23,7 @@ data class TargetDigest(
     val ref: String,
     val role: ElementRole? = null,
     val sha256: String,
+    val displayId: Int = MAIN_DISPLAY_ID,
 )
 
 /**
@@ -45,7 +46,7 @@ object EffectDigests {
 
 /**
  * Digest helper. The approval digest MUST be built from an observed [Element]
- * (package, window id, ref, role), never from the plan's [ActionTarget].
+ * (display, package, window id, ref, role), never from the plan's [ActionTarget].
  */
 object TargetDigests {
     fun compute(element: Element): TargetDigest {
@@ -56,9 +57,10 @@ object TargetDigests {
             ref = element.ref,
             role = element.role,
             sha256 = EffectDigests.sha256(
-                "pkg=${element.pkg.length}:${element.pkg};window=${element.windowId};" +
+                displayPrefix(element.displayId) + "pkg=${element.pkg.length}:${element.pkg};window=${element.windowId};" +
                     "ref=${element.ref.length}:${element.ref};role=${role.length}:$role",
             ),
+            displayId = element.displayId,
         )
     }
 
@@ -70,8 +72,12 @@ object TargetDigests {
             ref = target.ref,
             role = target.role,
             sha256 = EffectDigests.sha256(
-                "pkg=${target.pkg.length}:${target.pkg};window=${target.windowId};" +
+                displayPrefix(target.displayId) + "pkg=${target.pkg.length}:${target.pkg};window=${target.windowId};" +
                     "ref=${target.ref.length}:${target.ref};role=${target.role?.name?.length ?: 0}:${target.role?.name.orEmpty()}",
             ),
+            displayId = target.displayId,
         )
+
+    private fun displayPrefix(displayId: Int): String =
+        if (displayId == MAIN_DISPLAY_ID) "" else "display=$displayId;"
 }
