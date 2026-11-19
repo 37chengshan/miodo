@@ -26,6 +26,14 @@ interface ObservationBackend {
     fun latestContentVersion(): Long? = null
 }
 
+/** S3 observation port bound to one display for a single backend incarnation. */
+interface DisplayObservationBackend : ObservationBackend {
+    val displayId: Int
+
+    /** Null after invalidation or lease loss, until the backend captures a coherent snapshot. */
+    fun currentStamp(): ObservationStamp?
+}
+
 /**
  * Performs one action on the device. Called by the dispatch gate only, after the
  * gate has journaled `dispatched` (write-ahead). Implementations must be

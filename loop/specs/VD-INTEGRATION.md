@@ -8,7 +8,7 @@
 
 - [VD-SPIKE](/Users/cc/code/pocket-agent/loop/specs/VD-SPIKE.md) 记录 API 34 AVD 上通过 host adb 建屏、`am start --display` 启动 Settings、观察节点、单次 `ACTION_CLICK` 和 PNG 帧。helper 自带 launch 返回 UID/package 不匹配。探针直接点击节点，覆盖范围到语义点击原语为止。完整审批、微信、SetText 和 App 内配对仍待验。
 - Android API 30 起可按 display 读取交互窗口，窗口列表可能只剩模态窗及仍有输入焦点的窗。公开启动 API 受调用者、display flags 和设备功能约束。无线调试的配对授权与 mDNS 发现属于不同阶段。来源：[AccessibilityService](https://developer.android.com/reference/kotlin/android/accessibilityservice/AccessibilityService#getWindowsOnAllDisplays())、[ActivityOptions](https://developer.android.com/reference/android/app/ActivityOptions#setLaunchDisplayId(int))、[ADB](https://developer.android.com/tools/adb)。
-- 现有 `ApprovalEngine.submit` 起手重新观察，`request.observationGeneration` 目前只检查非负；审批后及 commit 前会重采并核对目标和效果。commit 还会检查内容版本、最后观察代数和 stop，并在一次物理提交前消费 token、写 journal。当前窗口、IME、坐标范围和 own-UI 归属入口依赖主屏；`EngineConfig.recipientRef` 和 `EffectVerifier` 依赖聊天结构。
+- 现有 `ApprovalEngine.submit` 起手重新观察，`request.observationGeneration` 目前只检查非负；审批后及 commit 前会重采并核对目标和效果。commit 还会检查内容版本、最后观察代数和 stop，并在一次物理提交前消费 token、写 journal。现有 target digest 不绑定按钮标签，DeviceInputBackend 记录的是 prepare 时读到的标签，而 prepare 在认证返回之后；同窗同 ref 的标签变化需要新增 VD 回归。当前窗口、IME、坐标范围和 own-UI 归属入口依赖主屏；`EngineConfig.recipientRef` 和 `EffectVerifier` 依赖聊天结构。
 
 **推断与粗概率**
 
@@ -32,9 +32,9 @@
 
 ## S1 · 配对与连接
 
-`Unpaired → Pairing → Connecting → Ready(connectionId)`。配对由用户显式开始，配对码只进内存中的配对通道。首选用户输入；若后续做系统弹窗读取，只能在用户发起的当次配对期间使用专用通道。PhoneGo 的 `PairingService` 有配对码日志及 Intent 调试参数，集成时删除它们。新私钥与证书确认 TLS 可用后落 App 私有存储，关闭备份；配对码、证书和私钥不进入普通观察、模型、状态流或日志。
+`Unpaired → Pairing → Connecting → Ready(connectionId)`。配对由用户显式开始，配对码只进内存中的配对通道。首选用户输入；若后续做系统弹窗读取，只能在用户发起的当次配对期间使用专用通道。PhoneGo 的 `PairingService` 有配对码日志及 Intent 调试参数，`Pairing` 会记录证书。集成时删除这些输出和调试入口。新私钥与证书确认 TLS 可用后落 App 私有存储，关闭备份；配对码、证书和私钥不进入普通观察、模型、状态流或日志。
 
-`Ready → Disconnected` 立即令旧 connectionId、helper、lease、ref、帧和审批失效。已配对走有限次带抖动的重连；发现只接本机 adbd，mDNS 只提供候选，连接前确认地址属于本机并用本机 TLS 检查身份。必要时仅对 loopback 做有上限的候选探测，停止后关闭所有 socket。区分网络丢失、无线调试关闭、授权被撤销和可重试超时。撤销或忘记必须先取消正在进行的连接并清除本地凭证，提示用户在系统的已配对列表撤销。所有回调带 attempt ID，过期回调不能让状态回到 Ready；每次 Ready 使用新 connectionId。按键重试或服务恢复只恢复连接，任务要重新建屏、观察和规划。
+`Ready → Disconnected` 立即令旧 connectionId、helper、lease、ref、帧和审批失效。已配对走有限次带抖动的重连；发现只接本机 adbd，mDNS 只提供候选。建立 Ready 之前要确认端点属于本机 adbd。上游 `AdbShell` 与 `Pairing` 的 trust manager 接受任意证书，TLS 成功本身无法证明端点身份。M-B 要先确定平台可验证的本机身份依据，并用假服务反例验证拒绝行为。必要时仅对 loopback 做有上限的候选探测，停止后关闭所有 socket。区分网络丢失、无线调试关闭、授权被撤销和可重试超时。撤销或忘记必须先取消正在进行的连接并清除本地凭证，提示用户在系统的已配对列表撤销。所有回调带 attempt ID，过期回调不能让状态回到 Ready；每次 Ready 使用新 connectionId。按键重试或服务恢复只恢复连接，任务要重新建屏、观察和规划。
 
 ## S2 · 建屏、启动与画面
 
@@ -48,9 +48,9 @@
 
 M-A 为 `ActionTarget`、`Observation`、`Window`、`Element`、`OcclusionWindow` 加末尾默认 `displayId = 0`；老 caller 和主屏 digest 兼容。收集路径由可信 task route 绑定 display/lease，不能从模型或 target 自动选 display。M-A 的 Android backend 仍仅支持主屏，现有 engine 拒绝非零 target 或含跨屏成员的主屏快照；M-B 要把该拒绝收窄为校验已绑定的 VD backend，完整通过以下条件才开放。
 
-1. 单个 `ObservationBackend` 实例固定一个 display/lease；helper 或连接重建即换 incarnation。应用窗、IME、遮挡窗、尺寸、resolveNode、SetText 回读和 effect verification 全部从这个范围取得。display 0 保持原路径，VD 用 `windowsOnAllDisplays[displayId]`，缺失/空/错屏时返回不可观察。平台窗口入参保留真实 display ID，并归一为当前 bottom-to-top 契约，避免反向认错 foreground。
+1. 单个 `DisplayObservationBackend` 实例固定一个 display/lease；`currentStamp()` 仅在当前快照仍有效时返回；helper 或连接重建即换 incarnation。应用窗、IME、遮挡窗、尺寸、resolveNode、SetText 回读和 effect verification 全部从这个范围取得。display 0 保持原路径，VD 用 `windowsOnAllDisplays[displayId]`，缺失/空/错屏时返回不可观察。平台窗口入参保留真实 display ID，并归一为当前 bottom-to-top 契约，避免反向认错 foreground。
 2. 命中按 `(displayId, windowId)` 比较并保留未知 owner 的遮挡窗。没有可信几何或同屏窗口时拒绝坐标路径。own-UI 归属缓存按 `(displayId, windowId)` 存，窗口消失/换 lease 即清除；只白名单已确认 display、组件、task affinity 的 Inbox。不能用另一屏的 top task 给 VD window 补归属。主屏授权弹窗不进入 VD 快照，但其事件先继续走全局保守 content fence；证明确属另一屏后才考虑降低误失效。
-3. VD 绑定真实 windowId 和同快照内唯一 ref。重复 view id、窗口缺失或跨屏只够确定 App 时都交回。目标 digest、语义 identity、preparation/rebind、最后 admission 和 journal 均绑定 display。display ID 可复用，审批还须绑定同 lease 对应 incarnation。恢复读到 VD dispatch 时必须验证原路由的可归因证据，M-B 默认交回对账；历史缺 display 字段的记录仍按主屏解释。
+3. VD 绑定真实 windowId 和同快照内唯一 ref。重复 view id、窗口缺失或跨屏只够确定 App 时都交回。目标 digest、语义 identity、preparation/rebind、最后 admission 和 journal 均绑定 display。审批时从已观察节点冻结按钮语义，认证返回与 commit 前分别核对。display ID 可复用，审批还须绑定同 lease 对应 incarnation。恢复读到 VD dispatch 时必须验证原路由的可归因证据，M-B 默认交回对账；历史缺 display 字段的记录仍按主屏解释。
 4. 通用模型只提节点操作，recipient/body 和可归因效果仍来自可信 App-specific 证据。M0 Inbox 继续现有证据规则，微信需要从同一会话窗唯一解析标题、编辑器和出站气泡，拿不到就交回。支付、删除和其它提交同样经过敏感分类，当前聊天 digest 无法描述它们时拒绝执行。
 
 ## S4 · 每步观察与提交
@@ -80,6 +80,6 @@ M-A 为 `ActionTarget`、`Observation`、`Window`、`Element`、`OcclusionWindow
 ## 里程碑
 
 - **M-A（本次）**：S1/S2 端口、状态和 Fake；S3 display 字段、匹配边界与主屏 fail-closed；S4 当步 ref 绑定和 UI 读流类型、Fake。纯 JVM/Android host 单测。生产连接、helper、设备采集和模型循环尚未接线。
-- **M-B（模拟器）**：host adb 替代配对。Settings 读结果及 M0 Inbox 审批一次只发一次；覆盖双屏同名、失效、重连、审批后改收件人/正文、stop race、ACK 丢失和已提交后重启。验收零越屏、零重发。
+- **M-B（模拟器）**：host adb 替代配对。Settings 读结果及 M0 Inbox 审批一次只发一次；覆盖双屏同名、失效、重连、审批后改收件人/正文/同 ref 按钮标签、stop race、ACK 丢失和已提交后重启。验收零越屏、零重发。
 - **M-C（tt 在场）**：API 37 App 内配对和重连，验证建屏、主屏隔离、微信的 SetText 与审批证据；输出一条可核对的成功案例或明确的 hands-off 原因。
 - **M-D**：maps、宏回放。

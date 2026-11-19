@@ -6,31 +6,17 @@ import dev.pocketagent.contracts.ActionTarget
 import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.ObservationStamp
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.withoutBlockedApp
 import dev.pocketagent.engine.FlowResult
 import dev.pocketagent.engine.ObservationFacts
 import java.util.UUID
 
-internal data class DisplayObservationStamp(
-    val taskId: String,
-    val epoch: Long,
-    val displayId: Int,
-    val incarnation: String,
-    val generation: Long,
-    val contentVersion: Long,
-) {
-    companion object {
-        fun from(observation: Observation) = with(observation) {
-            DisplayObservationStamp(taskId, epoch, displayId, incarnation, generation, contentVersion)
-        }
-    }
-}
-
 internal data class PlanningNode(val ref: String?, val role: ElementRole, val label: String?)
 
 internal class DisplayPlanningView private constructor(
-    val stamp: DisplayObservationStamp,
+    val stamp: ObservationStamp,
     private val window: Window,
     val nodes: List<PlanningNode>,
     private val targets: Map<String, Element>,
@@ -74,7 +60,7 @@ internal class DisplayPlanningView private constructor(
                 }
                 .toList()
             if (nodes.isEmpty()) return null
-            return DisplayPlanningView(DisplayObservationStamp.from(safe), window, nodes, targets)
+            return DisplayPlanningView(safe.stamp(), window, nodes, targets)
         }
     }
 }
@@ -108,9 +94,9 @@ internal fun interface DisplayPlanner {
     suspend fun next(userText: String, nodes: List<PlanningNode>): DisplayTool
 }
 
-/** The production adapter must verify [plannedAt] at ApprovalEngine ingress and use submit. */
+/** The production adapter checks the planning stamp at ApprovalEngine ingress and uses submit. */
 internal fun interface DisplayActionSubmitter {
-    fun submit(request: ActionRequest, plannedAt: DisplayObservationStamp): FlowResult
+    fun submit(request: ActionRequest, plannedAt: ObservationStamp): FlowResult
 }
 
 internal sealed interface DisplayStepResult {
@@ -132,7 +118,7 @@ internal class DisplayAgentStep(
         view: DisplayPlanningView,
         actionId: String,
         deadline: Long,
-        latestStamp: () -> DisplayObservationStamp?,
+        latestStamp: () -> ObservationStamp?,
     ): DisplayStepResult {
         if (latestStamp() != view.stamp) return DisplayStepResult.Refresh
         val tool = planner.next(userText, view.nodes)

@@ -145,12 +145,25 @@ data class Observation(
     /** The single display from which the backend captured this snapshot. */
     val displayId: Int = MAIN_DISPLAY_ID,
 ) {
+    fun stamp(): ObservationStamp =
+        ObservationStamp(taskId, epoch, displayId, incarnation, generation, contentVersion)
+
     fun isOnDisplay(expectedDisplayId: Int): Boolean =
-        displayId == expectedDisplayId &&
+        expectedDisplayId >= MAIN_DISPLAY_ID && displayId == expectedDisplayId &&
             windows.all { it.displayId == expectedDisplayId } &&
             elements.all { it.displayId == expectedDisplayId } &&
             (imeKey == null || imeKey.displayId == expectedDisplayId)
 }
+
+/** Identity of the immutable snapshot used to bind one model proposal. */
+data class ObservationStamp(
+    val taskId: String,
+    val epoch: Long,
+    val displayId: Int,
+    val incarnation: String,
+    val generation: Long,
+    val contentVersion: Long,
+)
 
 /**
  * APP-BLOCKLIST: the observation as the engine is allowed to see it.

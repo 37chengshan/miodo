@@ -8,6 +8,7 @@ import dev.pocketagent.contracts.Bounds
 import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.ObservationStamp
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.engine.FlowResult
@@ -60,7 +61,7 @@ class DisplayAgentStepTest {
         }, gate)
 
         assertEquals(DisplayStepResult.Refresh, step.run("Check Wi-Fi", view, "step-1", 2_000) { latest })
-        assertEquals(emptyList<Pair<ActionRequest, DisplayObservationStamp>>(), gate.submissions)
+        assertEquals(0, gate.submissions.size)
     }
 
     @Test
@@ -101,10 +102,10 @@ class DisplayAgentStepTest {
         checkNotNull(DisplayPlanningView.from(snapshot, 4, pkg))
 
     private class FakeSubmitter : DisplayActionSubmitter {
-        val submissions = mutableListOf<Pair<ActionRequest, DisplayObservationStamp>>()
+        val submissions = mutableListOf<Pair<ActionRequest, ObservationStamp>>()
         val result = FlowResult(TaskState.NEEDS_OWNER, ActionResult(ActionStatus.UNKNOWN, "ack_missing"))
 
-        override fun submit(request: ActionRequest, plannedAt: DisplayObservationStamp): FlowResult {
+        override fun submit(request: ActionRequest, plannedAt: ObservationStamp): FlowResult {
             submissions += request to plannedAt
             return result
         }
