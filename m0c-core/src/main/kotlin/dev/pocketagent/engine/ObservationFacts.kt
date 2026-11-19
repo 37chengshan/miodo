@@ -61,7 +61,10 @@ object ObservationFacts {
             dev.pocketagent.contracts.ActionParams.Tap -> elementsMatching(request, observation)
             is dev.pocketagent.contracts.ActionParams.TapAt -> observation.elements
                 .lastOrNull {
-                    it.visible &&
+                    // S3: bounds are only meaningful within their own display. Without this, a tap at (x, y) on
+                    // display 0 could resolve to whatever happened to sit at the same coordinates on display 4.
+                    it.displayId == request.target.displayId &&
+                        it.visible &&
                         params.x >= it.bounds.left && params.x < it.bounds.right &&
                         params.y >= it.bounds.top && params.y < it.bounds.bottom
                 }
@@ -74,7 +77,9 @@ object ObservationFacts {
         request: dev.pocketagent.contracts.ActionRequest,
         observation: Observation,
     ): Element? = observation.elements.firstOrNull {
-        it.visible &&
+        // S3: `ref` is unique only within a display, so it must match the one the request names.
+        it.displayId == request.target.displayId &&
+            it.visible &&
             it.ref == request.target.ref &&
             it.pkg == request.target.pkg &&
             (request.target.windowId <= 0 || it.windowId == request.target.windowId)

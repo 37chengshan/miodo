@@ -76,9 +76,14 @@ internal class DispatchGate(
     /** True when the action's target package is on the app blocklist (see [AppBlocklist]). */
     fun isBlockedApp(request: ActionRequest): Boolean = AppBlocklist.blocked(request.target.pkg)
 
+    /** True for the main display, and for any other display a virtual-display backend is currently bound to. */
+    fun isDisplayDispatchable(displayId: Int): Boolean =
+        displayId == MAIN_DISPLAY_ID || displayId in config.boundDisplays
+
     fun precheck(request: ActionRequest): GateRefusal? {
         if (stopBlocks()) return GateRefusal(refuse("stopped"), Stage.STOPPED)
-        if (request.target.displayId != MAIN_DISPLAY_ID) {
+        // S3: display 0 is always the hands-off path; any other display must have a bound VD backend behind it.
+        if (!isDisplayDispatchable(request.target.displayId)) {
             return GateRefusal(refuse("display_not_bound"), Stage.REJECTED)
         }
         if (isOwnUi(request)) return GateRefusal(refuse("own_ui"), Stage.REJECTED)

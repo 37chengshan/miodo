@@ -22,6 +22,12 @@ data class TargetDigest(
     val windowId: Int,
     val ref: String,
     val role: ElementRole? = null,
+    /**
+     * The label the owner saw when they approved. VD-MB-S3: it is part of the digest because the same `ref` can be
+     * re-labelled under the owner's eyes (send -> transfer, confirm -> pay); without it the approval would still
+     * match a target whose meaning had changed.
+     */
+    val label: String? = null,
     val sha256: String,
     val displayId: Int = MAIN_DISPLAY_ID,
 )
@@ -58,8 +64,9 @@ object TargetDigests {
             role = element.role,
             sha256 = EffectDigests.sha256(
                 displayPrefix(element.displayId) + "pkg=${element.pkg.length}:${element.pkg};window=${element.windowId};" +
-                    "ref=${element.ref.length}:${element.ref};role=${role.length}:$role",
+                    "ref=${element.ref.length}:${element.ref};role=${role.length}:$role" + labelPart(element.label),
             ),
+            label = element.label,
             displayId = element.displayId,
         )
     }
@@ -73,10 +80,16 @@ object TargetDigests {
             role = target.role,
             sha256 = EffectDigests.sha256(
                 displayPrefix(target.displayId) + "pkg=${target.pkg.length}:${target.pkg};window=${target.windowId};" +
-                    "ref=${target.ref.length}:${target.ref};role=${target.role?.name?.length ?: 0}:${target.role?.name.orEmpty()}",
+                    "ref=${target.ref.length}:${target.ref};role=${target.role?.name?.length ?: 0}:${target.role?.name.orEmpty()}" +
+                    labelPart(target.label),
             ),
+            label = target.label,
             displayId = target.displayId,
         )
+
+    /** Length-prefixed label, and nothing at all when there is none (so older digests stay comparable). */
+    private fun labelPart(label: String?): String =
+        if (label == null) "" else ";label=${label.length}:$label"
 
     private fun displayPrefix(displayId: Int): String =
         if (displayId == MAIN_DISPLAY_ID) "" else "display=$displayId;"

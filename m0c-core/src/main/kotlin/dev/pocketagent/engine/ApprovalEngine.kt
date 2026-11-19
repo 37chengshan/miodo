@@ -714,9 +714,11 @@ class ApprovalEngine(
         observedIncarnation: String? = null,
         allowIncarnationChange: Boolean = false,
     ): String? {
-        // M-A's Android backend is bound to the main display. Open a VD route only
-        // when observation, preparation, final admission and recovery share its lease.
-        if (!observation.isOnDisplay(MAIN_DISPLAY_ID)) return "observation_wrong_display"
+        // S3: the observation must be wholly on the display the request names — the main display for the hands-off
+        // path, or a virtual one while a backend is bound to it. It used to demand MAIN_DISPLAY_ID outright, which
+        // refused every virtual-display approval; the binding itself is checked earlier, in the gate's precheck.
+        val expectedDisplay = request?.target?.displayId ?: MAIN_DISPLAY_ID
+        if (!observation.isOnDisplay(expectedDisplay)) return "observation_wrong_display"
         if (observation.taskId != taskId) return "observation_wrong_task"
         if (observation.epoch != epoch) return "observation_wrong_epoch"
         if (observedIncarnation != null) {
