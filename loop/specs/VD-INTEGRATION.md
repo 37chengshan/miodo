@@ -1,6 +1,6 @@
 # VD-INTEGRATION v1 · 喵办虚拟屏
 
-一句话启动任务。目标 App 在独立虚拟屏运行，聊天显示实时画面和逐步结果。首验设置查 Wi-Fi，再验 M0 Inbox 单次发送，最后验微信给 tt 小号发一句话。App 无法进入虚拟屏时，用户可选主屏 hands-off。设备层采用 PhoneGo 的 Kotlin/Java 源码，循环使用 Kotlin，交付单 APK。App maps 和宏回放留到 M-D。
+一句话启动任务。目标 App 在独立虚拟屏运行，聊天展示逐步结果，悬浮窗展示实时画面。首验设置查 Wi-Fi，再验 M0 Inbox 单次发送，最后验微信给 tt 小号发一句话。App 无法进入虚拟屏时，按任务的运行方式降级。设备层采用 PhoneGo 的 Kotlin/Java 源码，循环使用 Kotlin，交付单 APK。App maps 和宏回放留到 M-D。
 
 ## 证据与判断
 
@@ -25,7 +25,7 @@
 | 不变量 | 责任层和约束 |
 |---|---|
 | I1 每次敏感写入经过现有 gate，敏感点击只做一次无障碍节点 `ACTION_CLICK` | S3 沿用 `ApprovalEngine → DispatchGate → InputBackend`，保留认证、token、journal、readback、stop 和 UNKNOWN。SetText 走节点并回读；S4 无物理输入接口。 |
-| I2 限定 shell 能力 | S1 raw transport 留在实现内部；S2 暴露建屏、关闭、显式启动、取帧。v1 的 VD 点击、设置文字、滚动均走节点。坐标和全局 Back 在首个 VD 实现禁用；若以后引入手势，需要同 display hit-test、gate 判 `NONE`、显式 display 注入和真机负例。 |
+| I2 限定 shell 能力 | S1 raw transport 留在实现内部；S2 暴露建屏、关闭、显式启动、取帧和 owner 授权的任务迁移。v1 的 VD 点击、设置文字、滚动均走节点。坐标和全局 Back 在首个 VD 实现禁用；若以后引入手势，需要同 display hit-test、gate 判 `NONE`、显式 display 注入和真机负例。 |
 | I3 display 范围内保留 hit-test、own-UI、blocklist、凭证保护 | S3 每次观察、目标、命中、归属和回读都限定同一 display；S4 只投影过滤后的节点。S2/S4 直播另设像素准入。 |
 | I4 单 APK、源码构建、凭证留在本机 | S1 私有存储、撤销清理；S2 固定上游 commit，保留版权，构建时由源码生成 helper 资源；M-A 仅有接口、Fake 和 MIT 归属。 |
 | I5 缺证据就停止 | S1/S2 失效立即作废 lease；S3 缺窗口、节点、作用域或唯一身份时拒绝；S4 无法证明效果时暂停给用户核对。 |
@@ -42,7 +42,23 @@
 
 帧按 lease 和捕获时间标识，只供当前任务的本地画面，约 2 fps、latest-only。等待目标可见才开始取帧；遇到敏感字段、系统认证/权限页、blocked 包、未知窗口、黑屏/安全内容、遮挡无法判定或 display 已变时清空。完整 display 帧在证实像素能与当前安全窗口范围关联之前，保持禁用；S2 原始像素不能直接成为 S5 数据源。帧不会进入模型、journal、云侧和历史聊天。
 
-**降级契约**。API 37 helper 不可用、明确拒绝启动或虚拟屏不可观察，先停掉 VD action admission，撤销审批和 ref，清空帧并关闭 helper。只有启动已确定未发生，或用户已核对不确定结果后，才可由用户选择 hands-off。display 0 用新 epoch、backend incarnation 和 fresh observation，沿用现有主屏路径；暂停期间不发旧 action。若已有敏感 action 进入 write-ahead/commit 或 ACK 不明确，维持 UNKNOWN 并交 owner 对账，切屏和重连都不触发重发。主屏也缺节点时只交回手动处理。
+### 运行方式和降级
+
+设置默认 `RunMode.Auto`，`RunOptions.modeOverride` 随发任务的请求临时覆盖，任务一开始就冻结本次选择。
+
+| 模式 | 初始路线及失败行为 |
+|---|---|
+| `Auto` | 首选 VD。可确认启动、关屏及在途动作都没有不确定副作用时，先通知用户再走现有主屏路径。 |
+| `VirtualOnly` | 只走已验证 App/OS 能隔离启动、任务和关闭的 VD 路线。能力缺失就失败交回，避免自动拉起主屏目标 App、迁移或启动主屏授权 Activity。需要认证时等待用户主动打开审批入口，现有认证仍必需。 |
+| `Foreground` | 直接走现有主屏路径，无线调试和 helper 不成为前置条件。 |
+
+API 37 helper 不可用、启动失败或窗口不可观察，先停 VD admission，撤销审批和 ref、清空帧，并按已验证的关屏行为回收。关屏时 App 是否会自动被重新放到主屏也属于 `VirtualOnly` 验收，需覆盖 helper 进程意外退出。launch 或 move 结果不明确，以及敏感 action 已进入 write-ahead 或 ACK 不明确，都维持 UNKNOWN，交回核对，所有模式都暂停自动切屏与重发。主屏新路线启用新 epoch、backend incarnation 和 fresh observation。
+
+### 接管与交回
+
+用户显式「我来接手」后先冻结循环。只有 S2 确认 Android root task ID、包、用户、来源 display、当前 lease 和 root 中的所有 activity 都属于这次运行，才尝试迁移。AOSP 的候选命令是先用 `am stack list` 查 root task，再执行 `am display move-stack <rootTaskId> 0`。用户「继续」时重新确认同一 root，再用 `am display move-stack <rootTaskId> <virtualDisplayId>`。这个命令移动整个 root task，涉及系统权限；AOSP Shell 声明了所需权限，API 37 OEM 支持情况待设备验证。来源：[AOSP shell 命令](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/am/ActivityManagerShellCommand.java#3449)、[权限检查](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/wm/ActivityTaskManagerService.java#3124)、[Shell 权限](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/packages/Shell/AndroidManifest.xml#178)。
+
+迁移后以 task 读回和目的屏观察共同确认，失效 lease、其他 App 混入 root、root ID 或来源不明确时关闭迁移入口。ACK 不明时暂停，等用户核对。确定不支持时降级为用户在主屏手动打开并处理。只有用户选择以新任务从头继续时才重新 launch，不能把新页面说成原会话。到达任一屏都会生成新 epoch/incarnation，旧步骤记录可见，旧 ref 和授权均过期。全虚拟模式的用户接管属显式结束本次自动运行，所有自动派发仍停着。
 
 ## S3 · 按 display 改造观察及 gate
 
@@ -60,7 +76,11 @@ M-A 为 `ActionTarget`、`Observation`、`Window`、`Element`、`OcclusionWindow
 - S4 从同一不可变观察以真实窗口/包构造 ActionRequest，填入其 generation。模型的临时 ref 只在这一轮有效。模型返回后，绑定层检查该视图与当前 task/epoch/display/incarnation/generation/contentVersion 一致，ref 唯一且窗口匹配。只要模型推理期间发生失效即丢弃提议并重新观察，禁止把旧 ref 换标新 generation。preview 不通过引擎的观察代数刷新。
 - M-B 引擎在入口再次核对计划快照身份和最新未失效版本，在自己的 fresh observation 验证 target 所在窗口、身份及提交前语义。fresh capture 可以升 generation，审批合法性由原 task/epoch/lease、重新计算的 target/effect、expiry 及最终 content fence 保证。审批 UI 引起的全局版本增长允许重新采样并核对；收件人、正文、按钮语义、窗口或 lease 已变即撤销本次授权。最后一次核对后又失效则零物理提交。
 - 只有 gate 返回 `COMPLETED` 才进入下一步，之后等待稳定和 fresh observation。approval 被拒、SetText 回读失败、stop、UNKNOWN 或无法归因均交回。write-ahead 之后退出或超时只做对账。wait/重规划要受同一总预算限制，起始建议 12 个模型回合、90 秒执行时间（认证另受现有 TTL 约束）、连续 3 个相同观察和无进展便交回。预算与卡住检测在 M-B 落实。
-- S5 通过 `AgentSession.liveFrame: StateFlow<LiveFrame?>` 读当前 Bitmap、seq、displayId 和可选的归一化 Tap，步骤沿用 `Row.Task.steps`。由主控定义这些接口。步骤状态来自 gate 结果；`AgentSession.takeOver()` 按 S2 降级契约切到主屏，stop 使用现有引擎停止机制并释放帧和任务资源。
+- **动态步骤**。S4 按 runId 依序产生 `StepEvent`。通用循环每个已发起的具体动作只追加一次 `Appended(text)`，随后 gate 事件对应 `Updated(index,state)`，认证等待用 Waiting，验证通过用 Done，未知结果交回。只有已知路线才在起始发 `Planned(list)`；检测到可处理的广告或弹窗后发 `Inserted(text, Interruption)`，新行插在当前或下一待办步骤前，旧行保留。任何关闭弹窗的动作仍走 I1/I3。插入后以新列表的索引生成后续更新事件。
+
+`EngineSession` 应在现有 `activeRunId` 检查后，对当前 `Row.Task` 用 `StepEvent.applyTo(old.steps)` 并原子写回 `old.copy(steps = ...)`。VD 运行保留该列表，避免让现有按已知 plan 重建步骤的方法覆盖动态行；旧 `agent-step` 事件仍服务原主屏路径。S5 用 `StepKind.Inserted` 标注「临时处理」。M-A 提供事件和纯 reducer，接线在 M-B。
+
+S5 通过 `AgentSession.liveFrame: StateFlow<LiveFrame?>` 读 Bitmap、seq、displayId 和可选的归一化 Tap。收到审批事件时，`Waiting.Approve.frame` 只接收和该审批快照、display/lease 对应的已准入帧，遇敏感/不确定画面时为 null，后续直播帧不得替换它。主控合同 commit `f6a6ad9` 定义这些类型及 `AgentSession.takeOver()`。接管按 S2 迁移契约执行，交回由 owner 的继续动作启动；stop 沿用现有引擎停止机制。
 
 ## 替代路线及最便宜的证伪实验
 
@@ -79,7 +99,7 @@ M-A 为 `ActionTarget`、`Observation`、`Window`、`Element`、`OcclusionWindow
 
 ## 里程碑
 
-- **M-A（本次）**：S1/S2 端口、状态和 Fake；S3 display 字段、匹配边界与主屏 fail-closed；S4 当步 ref 绑定和 UI 读流类型、Fake。纯 JVM/Android host 单测。生产连接、helper、设备采集和模型循环尚未接线。
+- **M-A（本次）**：S1/S2 端口、状态和 Fake；S3 display 字段、匹配边界与主屏 fail-closed；S4 当步 ref 绑定、运行方式策略、动态步骤事件和 Fake，复用主控 UI 合同。纯 JVM/Android host 单测。生产连接、helper、设备采集和模型循环尚未接线。
 - **M-B（模拟器）**：host adb 替代配对。Settings 读结果及 M0 Inbox 审批一次只发一次；覆盖双屏同名、失效、重连、审批后改收件人/正文/同 ref 按钮标签、stop race、ACK 丢失和已提交后重启。验收零越屏、零重发。
 - **M-C（tt 在场）**：API 37 App 内配对和重连，验证建屏、主屏隔离、微信的 SetText 与审批证据；输出一条可核对的成功案例或明确的 hands-off 原因。
 - **M-D**：maps、宏回放。
