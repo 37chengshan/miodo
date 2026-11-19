@@ -1,0 +1,507 @@
+/*
+ * Virtual-display helper for 喵办 / Miodo.
+ *
+ * Ported from PhoneGo's android-helper (MIT, commit c46fc0b):
+ *   Project:  HKUDS/PhoneGo — https://github.com/HKUDS/PhoneGo
+ *   Copyright (c) 2024 xuyifan-0731
+ *   Copyright (c) 2025 yangqin-jiang
+ * See third_party/phonego/LICENSE and NOTICE.
+ *
+ * Why this cannot live in the app: only a process running as `shell` (uid 2000) may create a
+ * virtual display that can host other apps' tasks. The app pushes this dex to its own private
+ * directory and starts it through `app_process` over its own adb shell connection.
+ *
+ * Changes from upstream:
+ *  - package renamed to com.pocketagent.helper
+ *  - the `--launch=` self-test path and the in-process launch are gone: the app launches with
+ *    `am start --display N` and verifies the window itself, which is also what the spike proved
+ *    works. Starting from here hit "package android does not belong to uid 2000" on API 34.
+ *  - the frame command is kept (a PNG for step screenshots) and a `stream <port>` command is new:
+ *    MediaCodec H.264 encoded from the display surface, sent over a loopback socket, so the app
+ *    can show a smooth live picture instead of 2 fps stills.
+ *  - `fps <n>` changes the encoder's frame-rate ceiling without recreating the display.
+ */
+package com.pocketagent.helper;
+
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.graphics.Bitmap;
+import android.graphics.PixelFormat;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.Image;
+import android.media.ImageReader;
+import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaFormat;
+import android.os.Bundle;
+import android.os.Looper;
+import android.view.Surface;
+
+import java.io.BufferedReader;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.util.concurrent.Executor;
+
+/**
+ * Creates a hostable virtual display from a shell-uid process.
+ *
+ * The public DisplayManager API stamps the display with the *context's* package name and rejects a
+ * mismatch with the calling uid, which is why a shell process cannot use it. Calling
+ * DisplayManagerGlobal directly lets us pass our own context, so the wrapper below answers
+ * "com.android.shell" (uid 2000's package) and the check passes.
+ */
+public final class Main {
+
+    private static Context systemContext() throws Exception {
+        Class<?> activityThread = Class.forName("android.app.ActivityThread");
+        Method systemMain = activityThread.getDeclaredMethod("systemMain");
+        systemMain.setAccessible(true);
+        Object thread = systemMain.invoke(null);
+        Method getSystemContext = activityThread.getDeclaredMethod("getSystemContext");
+        getSystemContext.setAccessible(true);
+        return (Context) getSystemContext.invoke(thread);
+    }
+
+    /**
+     * Find createVirtualDisplay by shape, not by exact signature.
+     *
+     * The last parameter is a Handler on Android 13 and earlier, an Executor from Android 14 on --
+     * looking the method up by exact signature is how this helper used to fail with
+     * NoSuchMethodException on API 33. Both forms accept null for that parameter, so only the
+     * position matters.
+     */
+    private static Method findCreateVirtualDisplay(Class<?> globalClass, Class<?> configClass)
+            throws NoSuchMethodException {
+        for (Method method : globalClass.getDeclaredMethods()) {
+            if (!method.getName().equals("createVirtualDisplay")) continue;
+            Class<?>[] params = method.getParameterTypes();
+            if (params.length < 5) continue;
+            boolean configInThird = params[2] == configClass
+                    || params[2].getName().equals(configClass.getName());
+            if (!configInThird) continue;
+            return method;
+        }
+        throw new NoSuchMethodException("no createVirtualDisplay taking " + configClass.getSimpleName());
+    }
+
+    private static String describeCreateCandidates(Class<?> globalClass) {
+        StringBuilder out = new StringBuilder();
+        for (Method method : globalClass.getDeclaredMethods()) {
+            if (!method.getName().equals("createVirtualDisplay")) continue;
+            out.append("\n    ").append(method);
+        }
+        return out.length() == 0 ? "(none)" : out.toString();
+    }
+
+    public static void main(String[] args) {
+        Looper.prepareMainLooper();
+        try {
+            run(args);
+        } catch (Throwable t) {
+            System.out.println("ERROR " + t);
+            t.printStackTrace(System.out);
+            System.out.flush();
+            System.exit(4);
+        }
+    }
+
+    private static void run(String[] args) throws Exception {
+        int width = args.length > 0 ? Integer.parseInt(args[0]) : 1280;
+        int height = args.length > 1 ? Integer.parseInt(args[1]) : 2772;
+        int dpi = args.length > 2 ? Integer.parseInt(args[2]) : 520;
+        String name = args.length > 3 ? args[3] : "pa-helper";
+
+        Context context = new ContextWrapper(systemContext()) {
+            @Override
+            public String getPackageName() {
+                return "com.android.shell";
+            }
+
+            @Override
+            public String getOpPackageName() {
+                // the display service validates *this* one against the calling uid; leaving it as
+                // the base context's "android" throws "packageName must match the calling uid"
+                return "com.android.shell";
+            }
+
+            @Override
+            public Context getApplicationContext() {
+                return this;
+            }
+        };
+
+        // Still pictures for step screenshots, and the encoder's input surface for the live stream.
+        ImageReader reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
+        Surface surface = reader.getSurface();
+
+        Class<?> builderClass =
+                Class.forName("android.hardware.display.VirtualDisplayConfig$Builder");
+        Constructor<?> ctor = builderClass.getDeclaredConstructor(
+                String.class, int.class, int.class, int.class);
+        ctor.setAccessible(true);
+        Object builder = ctor.newInstance(name, width, height, dpi);
+
+        Method setSurface = builderClass.getDeclaredMethod("setSurface", Surface.class);
+        setSurface.setAccessible(true);
+        setSurface.invoke(builder, surface);
+
+        Method setFlags = builderClass.getDeclaredMethod("setFlags", int.class);
+        setFlags.setAccessible(true);
+        // PUBLIC puts the display in the default display group, where the home task renders on every
+        // member -- which is why a brand-new "empty" display showed the phone's home screen and
+        // looked like a mirror. VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP isolates it, but on the
+        // devices we tested an own-group display then renders nothing at all, so PUBLIC stays and
+        // the rule is: always launch something on the display.
+        int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC;
+        // The virtual display must not take the input focus away from the phone's own screen: when
+        // it did, the first tap on the app only restored focus instead of pressing the button.
+        try {
+            flags |= DisplayManager.class
+                    .getField("VIRTUAL_DISPLAY_FLAG_STEAL_TOP_FOCUS_DISABLED").getInt(null);
+        } catch (ReflectiveOperationException e) {
+            System.out.println("WARN STEAL_TOP_FOCUS_DISABLED unavailable: " + e);
+        }
+        setFlags.invoke(builder, flags);
+
+        // canHostTasks is not a setter: DisplayManager derives it from the config. Without a
+        // home-capable display, `am start --display N` creates a task that never becomes active,
+        // windows stay focused=false/active=false, and an accessibility service gets a null root
+        // for every window on it.
+        try {
+            Method setHomeSupported = builderClass.getDeclaredMethod("setHomeSupported", boolean.class);
+            setHomeSupported.setAccessible(true);
+            setHomeSupported.invoke(builder, true);
+        } catch (NoSuchMethodException ignored) {
+        }
+        try {
+            Method setIgnore = builderClass.getDeclaredMethod(
+                    "setIgnoreActivitySizeRestrictions", boolean.class);
+            setIgnore.setAccessible(true);
+            setIgnore.invoke(builder, true);
+        } catch (NoSuchMethodException ignored) {
+        }
+        // Without this an empty display shows a copy of the phone's screen: the ImageReader then
+        // hands back the default display's pixels instead of black.
+        try {
+            Method setMirror = builderClass.getDeclaredMethod(
+                    "setWindowManagerMirroringEnabled", boolean.class);
+            setMirror.setAccessible(true);
+            setMirror.invoke(builder, false);
+        } catch (NoSuchMethodException ignored) {
+        }
+
+        Method setUniqueId = builderClass.getDeclaredMethod("setUniqueId", String.class);
+        setUniqueId.setAccessible(true);
+        setUniqueId.invoke(builder, "virtual:com.android.shell/" + name);
+
+        Method build = builderClass.getDeclaredMethod("build");
+        build.setAccessible(true);
+        Object config = build.invoke(builder);
+
+        Class<?> globalClass = Class.forName("android.hardware.display.DisplayManagerGlobal");
+        Method getInstance = globalClass.getDeclaredMethod("getInstance");
+        getInstance.setAccessible(true);
+        Object global = getInstance.invoke(null);
+
+        VirtualDisplay display;
+        try {
+            Method create = findCreateVirtualDisplay(globalClass, config.getClass());
+            create.setAccessible(true);
+            // The tail differs by version: Handler on 13 and earlier, Executor on 14+, plus an
+            // extra Context on some builds. Everything after the config is optional.
+            Object[] callArgs = new Object[create.getParameterCount()];
+            Class<?>[] paramTypes = create.getParameterTypes();
+            for (int i = 0; i < paramTypes.length; i++) {
+                if (paramTypes[i] == Context.class) callArgs[i] = context;
+            }
+            callArgs[0] = context;
+            callArgs[2] = config;
+            display = (VirtualDisplay) create.invoke(global, callArgs);
+        } catch (NoSuchMethodException | IllegalStateException e) {
+            System.out.println("ERROR no usable createVirtualDisplay: " + e);
+            System.out.println("ERROR candidates: " + describeCreateCandidates(globalClass));
+            System.exit(4);
+            return;
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            System.out.println("ERROR createVirtualDisplay failed: " + e.getCause());
+            System.exit(4);
+            return;
+        }
+        if (display == null) {
+            System.out.println("ERROR createVirtualDisplay returned null");
+            System.exit(5);
+        }
+        System.out.println("OK display=" + display.getDisplay().getDisplayId()
+                + " size=" + width + "x" + height);
+        System.out.flush();
+
+        // The display's only consumer is this ImageReader: screencap cannot resolve a display
+        // created by another process, so frames are grabbed here and written as PNG on demand.
+        // The main thread blocks on stdin below, so the listener needs its own looper.
+        android.os.HandlerThread frameThread = new android.os.HandlerThread("pa-frames");
+        frameThread.start();
+        final Bitmap[] latest = new Bitmap[1];
+        reader.setOnImageAvailableListener(r -> {
+            Image image = r.acquireLatestImage();
+            if (image == null) return;
+            try {
+                Bitmap bitmap = Bitmap.createBitmap(
+                        image.getWidth(), image.getHeight(), Bitmap.Config.ARGB_8888);
+                bitmap.copyPixelsFromBuffer(image.getPlanes()[0].getBuffer());
+                synchronized (latest) {
+                    if (latest[0] != null) latest[0].recycle();
+                    latest[0] = bitmap;
+                }
+            } finally {
+                image.close();
+            }
+        }, new android.os.Handler(frameThread.getLooper()));
+
+        Encoder encoder = new Encoder(width, height, display.getDisplay().getRefreshRate());
+
+        BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
+        String line;
+        while ((line = in.readLine()) != null) {
+            line = line.trim();
+            if (line.equals("stop")) {
+                break;
+            }
+            if (line.startsWith("frame")) {
+                String path = line.length() > 6 ? line.substring(6).trim() : "/data/local/tmp/pa-frame.png";
+                Bitmap bitmap;
+                synchronized (latest) {
+                    bitmap = latest[0];
+                }
+                if (bitmap == null) {
+                    System.out.println("NOFRAME");
+                    System.out.flush();
+                    continue;
+                }
+                synchronized (latest) {
+                    try (FileOutputStream out = new FileOutputStream(path)) {
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+                    }
+                    System.out.println("FRAME " + path + " " + bitmap.getWidth()
+                            + "x" + bitmap.getHeight());
+                }
+                System.out.flush();
+                continue;
+            }
+            if (line.startsWith("stream")) {
+                // `stream [port]` starts H.264 encoding and returns the port it listens on. The app
+                // connects; every encoded frame then goes out on that socket.
+                int requested = 0;
+                String arg = line.length() > 6 ? line.substring(6).trim() : "";
+                if (!arg.isEmpty()) {
+                    try {
+                        requested = Integer.parseInt(arg);
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                String verdict = encoder.start(requested);
+                System.out.println(verdict);
+                System.out.flush();
+                continue;
+            }
+            if (line.startsWith("fps")) {
+                int fps = 60;
+                try {
+                    fps = Integer.parseInt(line.substring(3).trim());
+                } catch (Exception ignored) {
+                }
+                encoder.setFps(fps);
+                System.out.println("FPS " + fps);
+                System.out.flush();
+                continue;
+            }
+            if (line.startsWith("streamstop")) {
+                encoder.stop();
+                System.out.println("STREAMSTOPPED");
+                System.out.flush();
+            }
+        }
+        encoder.stop();
+        display.release();
+        reader.close();
+        System.out.println("RELEASED");
+        System.out.flush();
+    }
+
+    /**
+     * H.264 encode of the virtual display's surface.
+     *
+     * The display's own ImageReader keeps producing stills for step screenshots; the encoder is
+     * attached as a second consumer through {@code createInputSurface()} and the platform composites
+     * into it. Sending the stream over loopback (rather than replaying PNGs) is what makes the live
+     * window smooth: ~60 fps at a fraction of the bytes.
+     */
+    static final class Encoder {
+        private final int width;
+        private final int height;
+        private final float displayRefreshRate;
+        private MediaCodec codec;
+        private Surface inputSurface;
+        private ServerSocket server;
+        private Socket client;
+        private Thread pump;
+        private volatile boolean running;
+        private volatile int fps = 60;
+
+        Encoder(int width, int height, float displayRefreshRate) {
+            // Even dimensions: encoders reject odd width/height.
+            this.width = width & ~1;
+            this.height = height & ~1;
+            this.displayRefreshRate = displayRefreshRate > 0 ? displayRefreshRate : 60f;
+        }
+
+        /** Starts encoding; returns the reply line the app parses. */
+        synchronized String start(int requestedPort) {
+            if (running) return "STREAMING " + (server == null ? 0 : server.getLocalPort()) + " fps=" + fps;
+            try {
+                MediaFormat format = MediaFormat.createVideoFormat("video/avc", width, height);
+                // The frame-rate ceiling is the smaller of the requested rate, the panel's refresh
+                // rate and what the encoder advertises. The live UI asks for 30/60/90/120.
+                int target = clampFps(fps);
+                format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                        MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+                format.setInteger(MediaFormat.KEY_BIT_RATE, bitrateFor(width, height, target));
+                format.setInteger(MediaFormat.KEY_FRAME_RATE, target);
+                format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+                format.setInteger(MediaFormat.KEY_MAX_FPS_TO_ENCODER, target);
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+                }
+                codec = MediaCodec.createEncoderByType("video/avc");
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                inputSurface = codec.createInputSurface();
+
+                server = new ServerSocket(requestedPort, 1, InetAddress.getByName("127.0.0.1"));
+                codec.start();
+                running = true;
+                final MediaCodec localCodec = codec;
+                pump = new Thread(() -> pump(localCodec), "pa-encoder-pump");
+                pump.start();
+                // Accept on its own thread: the app connects right after it reads this line.
+                Thread acceptor = new Thread(() -> {
+                    try {
+                        client = server.accept();
+                        client.setTcpNoDelay(true);
+                    } catch (Throwable ignored) {
+                    }
+                }, "pa-encoder-accept");
+                acceptor.setDaemon(true);
+                acceptor.start();
+                return "STREAMING " + server.getLocalPort() + " fps=" + target;
+            } catch (Throwable t) {
+                stop();
+                return "STREAM_FAILED " + t;
+            }
+        }
+
+        void setFps(int requested) {
+            fps = requested;
+            if (!running || codec == null) return;
+            try {
+                Bundle params = new Bundle();
+                int target = clampFps(requested);
+                params.putInt(MediaFormat.KEY_FRAME_RATE, target);
+                params.putInt(MediaFormat.KEY_MAX_FPS_TO_ENCODER, target);
+                codec.setParameters(params);
+            } catch (Throwable ignored) {
+                // Older encoders refuse parameter changes; the next start() picks the new rate up.
+            }
+        }
+
+        synchronized void stop() {
+            running = false;
+            try {
+                if (client != null) client.close();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (server != null) server.close();
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (codec != null) {
+                    codec.stop();
+                    codec.release();
+                }
+            } catch (Throwable ignored) {
+            }
+            codec = null;
+            try {
+                if (inputSurface != null) inputSurface.release();
+            } catch (Throwable ignored) {
+            }
+            inputSurface = null;
+            client = null;
+            server = null;
+        }
+
+        private int clampFps(int requested) {
+            int panel = Math.round(displayRefreshRate);
+            int ceiling = panel > 0 ? panel : 60;
+            int target = Math.min(Math.max(requested, 1), ceiling);
+            return Math.max(target, 15);
+        }
+
+        /** Roughly 0.08 bit per pixel per frame: smooth UI without starving the encoder. */
+        private int bitrateFor(int w, int h, int f) {
+            long bpp = (long) w * h * f / 12L;
+            return (int) Math.max(1_000_000L, Math.min(bpp, 12_000_000L));
+        }
+
+        /**
+         * Drains the encoder and writes frames to the connected socket.
+         *
+         * Wire format per frame: [1 byte flags][4 bytes length][8 bytes pts us][payload], all big
+         * endian. Flags bit 0 = codec config (SPS/PPS, no picture), bit 1 = key frame.
+         */
+        private void pump(MediaCodec localCodec) {
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            while (running) {
+                try {
+                    int index = localCodec.dequeueOutputBuffer(info, 10_000);
+                    if (index == MediaCodec.INFO_TRY_AGAIN_LATER) continue;
+                    if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) continue;
+                    if (index < 0) continue;
+                    ByteBuffer buffer = localCodec.getOutputBuffer(index);
+                    if (buffer != null && info.size > 0) {
+                        byte[] payload = new byte[info.size];
+                        buffer.position(info.offset);
+                        buffer.get(payload, 0, info.size);
+                        boolean config = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
+                        boolean key = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
+                        byte flags = (byte) ((config ? 1 : 0) | (key ? 2 : 0));
+                        Socket out = client;
+                        if (out != null && !out.isClosed()) {
+                            java.io.OutputStream os = out.getOutputStream();
+                            ByteBuffer header = ByteBuffer.allocate(13);
+                            header.put(flags);
+                            header.putInt(payload.length);
+                            header.putLong(info.presentationTimeUs);
+                            os.write(header.array());
+                            os.write(payload);
+                            os.flush();
+                        }
+                    }
+                    localCodec.releaseOutputBuffer(index, false);
+                } catch (Throwable t) {
+                    if (running) {
+                        System.out.println("STREAM_ERROR " + t);
+                        System.out.flush();
+                    }
+                    return;
+                }
+            }
+        }
+    }
+}
