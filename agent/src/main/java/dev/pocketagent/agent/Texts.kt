@@ -25,6 +25,15 @@ enum class TextKey {
     UnsupportedPkg,
     /** "I cannot drive this app yet: the general loop is not wired, so I will not open it." */
     LoopNotReady,
+
+    /**
+     * "Opening %1$s and working through what is on screen."
+     *
+     * The other announcement ([PlanReady]) names a recipient, which only a send task has. A task that asks the
+     * agent to look something up in an app has nobody to send to, and telling the owner otherwise would be a
+     * promise about a message that does not exist.
+     */
+    PlanReadyApp,
     /** "Approved automatically: to %1$s" — hands-off approved a step nobody was asked about. */
     AutoApproved,
     /**

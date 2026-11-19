@@ -1,0 +1,55 @@
+package dev.pocketagent.agent.display
+
+import dev.pocketagent.contracts.ElementRole
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * VD-MC-WIRE §4: one turn, one tool call, and no way to send the run into a different app.
+ *
+ * The tool set is the contract. `open_app` must not appear in it: the app was chosen from the owner's own
+ * sentence before the loop started, and a model that could ask for another one would be making a decision nobody
+ * approved. Everything else the model may name refers to a ref this observation minted.
+ */
+class ModelDisplayPlannerTest {
+
+    @Test
+    fun theLoopOnlyEverAsksForANodeItWasShown() {
+        val nodes = listOf(
+            PlanningNode("n0-turn", ElementRole.BUTTON, "Network & internet"),
+            PlanningNode(null, ElementRole.TEXT, "label only"),
+        )
+        val screen = dev.pocketagent.agent.ModelPrompts.displayLoopScreen(nodes)
+        assertTrue("an actionable node carries its ref", screen.contains("[n0-turn]"))
+        assertTrue("a node without a ref is shown without one", screen.contains("(not actionable)"))
+        assertFalse("no ref is invented for it", screen.contains("[null]"))
+    }
+
+    @Test
+    fun thePromptsExistInBothLanguagesAndNeverSayInbox() {
+        val zh = dev.pocketagent.agent.ModelPrompts.displayLoopSystem("zh")
+        val en = dev.pocketagent.agent.ModelPrompts.displayLoopSystem("en")
+        assertTrue(zh.isNotBlank() && en.isNotBlank())
+        assertTrue("Chinese prompt differs from English", zh != en)
+        // The loop is app-agnostic: the app was chosen before it started.
+        listOf(zh, en).forEach {
+            assertFalse("the loop prompt must not name M0 Inbox", it.contains("M0 Inbox", ignoreCase = true))
+        }
+        // Both name the tools the loop actually has.
+        assertTrue(zh.contains("done") && zh.contains("ask_user") && zh.contains("wait"))
+        assertTrue(en.contains("done") && en.contains("ask_user") && en.contains("wait"))
+    }
+
+    @Test
+    fun theOfferedToolsAreExactlyWhatTheLoopCanDoAndNoOpenApp() {
+        val names = ModelDisplayPlanner.TOOLS.map { it.name }
+        assertEquals(
+            listOf("tap", "type", "scroll", "back", "wait", "done", "ask_user"),
+            names,
+        )
+        // The one tool that must never appear: which app to open was decided before the loop started.
+        assertFalse("open_app must never be offered", names.contains("open_app"))
+    }
+}

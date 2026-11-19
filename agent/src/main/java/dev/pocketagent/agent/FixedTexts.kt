@@ -12,6 +12,7 @@ object FixedTexts : Texts {
     override fun text(key: TextKey, vararg args: Any?): String = when (key) {
         TextKey.AutoApproved -> "Approved automatically: to ${args.getOrNull(0)}"
         TextKey.LoopNotReady -> "I cannot drive ${args.getOrNull(0)} yet. Nothing was opened."
+        TextKey.PlanReadyApp -> "Opening ${args.getOrNull(0)} and working through what is on screen."
         TextKey.LoopDone -> "Done: ${args.getOrNull(0)}"
         TextKey.LoopAsk -> "I need you: ${args.getOrNull(0)}"
         TextKey.LoopHandedBack -> "I stopped: ${args.getOrNull(0)}"
