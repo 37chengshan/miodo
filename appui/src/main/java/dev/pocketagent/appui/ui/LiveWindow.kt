@@ -111,7 +111,7 @@ fun FloatingLive(
             val span = (bottomLimit - size.height - top).coerceAtLeast(0f)
             return Offset(x, top + span * yFraction)
         }
-        LaunchedEffect(size, area, rightSide, yFraction, collapsed) { if (size.width > 0) pos.animateTo(rest(), spring(.8f, 380f)) }
+        LaunchedEffect(size, area, top, bottomLimit, rightSide, yFraction, collapsed) { if (size.width > 0) pos.animateTo(rest(), spring(.8f, 380f)) }
         Box(
             Modifier
                 .offset { IntOffset(pos.value.x.roundToInt(), pos.value.y.roundToInt()) }

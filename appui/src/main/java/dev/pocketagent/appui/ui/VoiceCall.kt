@@ -23,6 +23,7 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -81,6 +82,8 @@ fun VoiceCallPanel(
     state: CallUi, level: () -> Float, muted: Boolean,
     onMute: () -> Unit, onEnd: () -> Unit, onAllow: () -> Unit, onDeny: () -> Unit, onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The agent's screen while a task runs (VD mode); the panel shows it small under the sentence. */
+    frame: dev.pocketagent.agent.LiveFrame? = null,
 ) {
     val t = tint
     val reduce = rememberReducedMotion()
@@ -105,7 +108,7 @@ fun VoiceCallPanel(
             val glow = if (speaking) t.blue else t.green
             val pulse = rememberInfiniteTransition(label = "call").animateFloat(0f, 6.2832f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "ph")
             // The cat steps back while a send waits, to give the card the room.
-            val catSize by animateDpAsState(if (state is CallUi.Confirm) 120.dp else 176.dp, spring(0.9f, 300f), label = "cat")
+            val catSize by animateDpAsState(if (state is CallUi.Confirm || frame != null) 120.dp else 176.dp, spring(0.9f, 300f), label = "cat")
             Box(Modifier.size(catSize * 1.32f).drawBehind {
                 val moving = (listening || speaking) && !reduce
                 val k = if (moving) level().coerceIn(0f, 1f) else 0f
@@ -140,6 +143,10 @@ fun VoiceCallPanel(
                 // 2x font. Ellipsizing it here meant the rest was unreachable — scrolling cannot recover clipped text.
                 BasicText(text, Modifier.fillMaxWidth(),
                     style = TextStyle(color = if (ink) t.label else t.secondaryLabel, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center))
+            }
+            // The live picture, while the task is on the agent's screen (the approval card carries its own).
+            AnimatedVisibility(frame != null && state !is CallUi.Confirm, enter = fadeIn(tween(200)), exit = fadeOut(tween(140))) {
+                FramePicture(frame, Modifier.padding(top = 8.dp).width(128.dp).aspectRatio(frameAspect(frame)).clip(RoundedCornerShape(16.dp)))
             }
             Spacer(Modifier.weight(1f))
             AnimatedVisibility(state is CallUi.Confirm, enter = fadeIn(tween(200)) + slideInVertically(spring(0.85f, 380f)) { it / 3 },

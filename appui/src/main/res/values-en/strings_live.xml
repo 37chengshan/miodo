@@ -11,4 +11,7 @@
     <string name="live_title">%1$s · Live</string>
     <string name="live_waiting_frame">Connecting to the screen…</string>
     <string name="live_step_inserted">Detour</string>
+    <string name="live_last_frame">Last screen</string>
+    <string name="live_open_on_phone">Open %1$s on my phone</string>
+    <string name="live_approve_shot">The screen it will act on</string>
 </resources>
