@@ -10,6 +10,8 @@
 | `4dc899a` | helper 行协议 + lease 生命周期（纯逻辑 + 测试） |
 | `d779c42` | `LeaseVirtualDisplayDevice`：push/start/launch/close（fake shell 测试） |
 | `b809979` | `AdbShellTransport`：基于配对 TLS 通道的真实 shell |
+| `0035a8d` | `liveFrame` / `liveStream` 接线 + `LiveVideoChannel`（视频安全规则） |
+| `526ed90` | `HostAdbInjection`：仅 debug 的 host adb 测试桥 |
 
 S1 移植（pairing / AdbShell / MdnsAdbFinder / AdbPortScanner / LocalAdbEndpoints）与 helper
 源码 + gradle dex 任务在更早的 `c89bd1f` / `ff3548f` / `f1453e7`（已在 integrate 历史里）。
@@ -24,7 +26,11 @@ S1 移植（pairing / AdbShell / MdnsAdbFinder / AdbPortScanner / LocalAdbEndpoi
 | `HelperProtocolTest` | 8 | PASS |
 | `LeaseLifecycleTest` | 9 | PASS |
 | `LeaseVirtualDisplayDeviceTest` | 11 | PASS |
-| **S12 合计** | **36** | **0 fail** |
+| `LiveVideoChannelTest` | 9 | PASS |
+| `HostAdbInjectionTest` | 4 | PASS |
+| **S12 合计** | **49** | **0 fail** |
+
+全仓（`m0c-core` + `agent`）合计 **571** 测试，0 失败；`appui` debug 与 release 均构建成功。
 
 ## 变异（各自变红）
 
@@ -35,6 +41,7 @@ S1 移植（pairing / AdbShell / MdnsAdbFinder / AdbPortScanner / LocalAdbEndpoi
 | `beginClose()` 不检查终态（close 不再幂等） | 4 个 lease 测试（exactly-once、stale、never-ready、failed-start） |
 | `onHelperExit()` 不作废 lease | `aHelperExitInvalidatesTheLeaseImmediately`、`aCloseAfterTheHelperDiedDoesNotReleaseAgain` |
 | `liveLease()` 只比 display id（丢掉 lease id） | `aStaleLeaseCannotCloseOrLaunchOnANewerDisplay` |
+| `LiveVideoChannel` 忽略 `stopped`（offer 与 attach） | 2 个（含「结果卡之后的迟到帧」） |
 
 ## 模拟器证据
 
@@ -73,7 +80,10 @@ DISPLAYS AFTER:  mDisplayId=0                                    ← 虚拟屏�
 
 ## 未解决
 
-- **60fps H.264 直播未在设备上验证**：helper 侧 `stream` 已实现（MediaCodec surface 输入、
+- **60fps H.264 解码侧**：`LiveVideoChannel` 已实现并测试（无 surface 不解码、只喂最新 surface、
+  detach 释放引用、stop 终态、fps 不超过编码器实际值），但**实际 MediaCodec 解码器绑定**与
+  「≥50fps 持续 10 秒 / 切 30 后 ≤32」的设备实测不在本分支。
+- **H.264 直播编码未在设备上验证**：helper 侧 `stream` 已实现（MediaCodec surface 输入、
   `KEY_FRAME_RATE`/`KEY_MAX_FPS_TO_ENCODER`/`KEY_LOW_LATENCY`、每帧 13 字节头），App 侧
   `LiveStream` 合同（`attach/detach/setFps`）已在 integrate，但**解码到 Surface 的实现不在本
   分支范围内**（UI 提供的 `LiveStream` 由 UI 分支持有）。因此「60fps ≥50 持续 10 秒 / 切 30
