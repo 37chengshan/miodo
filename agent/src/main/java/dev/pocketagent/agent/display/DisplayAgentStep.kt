@@ -56,11 +56,17 @@ class DisplayPlanningView private constructor(
     companion object {
         /** The caller supplies the task's trusted route and an already masked S3 observation. */
         fun from(observation: Observation, displayId: Int, packageName: String): DisplayPlanningView? {
-            if (observation.generation < 0 || observation.contentVersion < 0 || !observation.isOnDisplay(displayId)) {
+            if (observation.generation < 0 || observation.contentVersion < 0) {
+                return null
+            }
+            if (!observation.isOnDisplay(displayId)) {
                 return null
             }
             val safe = observation.withoutBlockedApp()
             if (safe.blockedApp) return null
+            // A window that is not the task's app is not a view the loop may act on. This is the check that used
+            // to live in the observation backend; keeping it here is what makes "another app is in front" a
+            // refusal at the planning layer rather than an empty screen that looks like a broken observation.
             val window = ObservationFacts.foregroundWindow(safe) ?: return null
             if (window.pkg != packageName || window.windowId <= 0) return null
 
