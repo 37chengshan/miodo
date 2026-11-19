@@ -799,6 +799,17 @@ class M0cService : AccessibilityService() {
     private val gestureCompletion = dev.pocketagent.engine.GestureCompletionRegistry()
 
     /** Enqueues exactly one physical gesture; no waits or retries. */
+    /**
+     * Presses the system back key once.
+     *
+     * Back is not sensitive: it carries no target and no text, so it cannot be used to reach an element the model
+     * was not shown, and it cannot submit anything. It still goes through the same gate as every other action —
+     * this is only the physical injection.
+     */
+    fun pressBack(): Boolean = runCatching {
+        performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+    }.getOrDefault(false)
+
     fun dispatchGestureAt(x: Float, y: Float): Long {
         val gestureId = gestureCompletion.begin()
         val path = Path().apply { moveTo(x, y) }

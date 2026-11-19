@@ -119,7 +119,8 @@ class DisplayAgentLoopTest {
             // A peek at what the backend currently holds — it does not capture anything.
             stamp = { current.stamp() },
             settle = { observations.last() },
-            step = DisplayAgentStep(planner, gate),
+            planner = planner,
+            submitter = gate,
             displayId = first.displayId,
             packageName = first.windows.single().pkg,
             emit = { },
@@ -186,7 +187,8 @@ class DisplayAgentLoopTest {
             observe = { current },
             stamp = { current.stamp() },
             settle = { current },
-            step = DisplayAgentStep(planner, gate),
+            planner = planner,
+            submitter = gate,
             displayId = display,
             packageName = pkg,
             route = null,
@@ -221,9 +223,10 @@ class DisplayAgentLoopTest {
             stamp = { current.stamp() },
             settle = { settings(2) },
             // One tap, then the model has its answer: a second tap would be a second real tap on the phone.
-            step = DisplayAgentStep(DisplayPlanner { _, nodes ->
+            planner = DisplayPlanner { _, nodes ->
                 if (taps++ == 0) DisplayTool.Tap(checkNotNull(nodes[1].ref)) else DisplayTool.Done("连的是 AndroidWifi")
-            }, gate),
+            },
+            submitter = gate,
             displayId = display,
             packageName = pkg,
             emit = { events += it },
@@ -296,7 +299,8 @@ class DisplayAgentLoopTest {
             observe = { frames.getOrElse(index++) { frames.last() } },
             stamp = { frames.last().stamp() },
             settle = { frames.last() },
-            step = DisplayAgentStep(DisplayPlanner { _, _ -> DisplayTool.Tap("ok") }, gate),
+            planner = DisplayPlanner { _, _ -> DisplayTool.Tap("ok") },
+            submitter = gate,
             displayId = display,
             packageName = pkg,
             emit = { events += it },

@@ -85,7 +85,8 @@ internal class DisplayAgentLoop(
     private val stamp: () -> dev.pocketagent.contracts.ObservationStamp?,
     /** Waits for the screen to stop changing; the caller owns the polling policy. */
     private val settle: () -> Observation,
-    private val step: DisplayAgentStep,
+    private val planner: DisplayPlanner,
+    private val submitter: DisplayActionSubmitter,
     private val displayId: Int,
     private val packageName: String,
     /** A known route (from the planner): planned once up front, then the loop works the screen. */
@@ -93,8 +94,33 @@ internal class DisplayAgentLoop(
     private val emit: (StepEvent) -> Unit,
     private val budget: LoopBudget = LoopBudget(),
     private val clock: Clock = FixedClock,
+    /**
+     * Runs [block] while the budget clock is paused. The gate blocks here when the owner has to approve
+     * something, and that wait is not the agent spending the run's time.
+     */
+
 ) {
-    private val startAt = clock.now()
+    private val elapsed = PausableClock(clock)
+
+    /**
+     * The step, built here so the budget pause is part of the loop rather than something a caller could forget.
+     *
+     * The pause brackets the gate call only: `submit` is where the run waits for a person, and that wait must not
+     * count against the run's 90 seconds. A slow *action* still does.
+     */
+    private val step = DisplayAgentStep(
+        planner = planner,
+        submitter = submitter,
+        aroundSubmit = { body ->
+            elapsed.pause()
+            try {
+                body()
+            } finally {
+                elapsed.resume()
+            }
+        },
+    )
+    private val startAt = elapsed.budgetNow()
 
     /** [afterTurn] runs between turns, so a caller can persist state or check for a stop. */
     suspend fun run(userText: String, afterTurn: () -> Unit = {}): LoopResult {
@@ -107,7 +133,7 @@ internal class DisplayAgentLoop(
 
         while (true) {
             if (turns >= budget.maxTurns) return LoopResult.HandedBack(LoopHandback.TURNS)
-            if (clock.now() - startAt >= budget.maxDurationMs) return LoopResult.HandedBack(LoopHandback.TIME)
+            if (elapsed.budgetNow() - startAt >= budget.maxDurationMs) return LoopResult.HandedBack(LoopHandback.TIME)
 
             val observation = observe()
             val signature = signatureOf(observation)
@@ -198,6 +224,34 @@ internal class DisplayAgentLoop(
             .mapNotNull { it.label }
             .firstOrNull()
         return text ?: overlay.pkg
+    }
+}
+
+/**
+ * Wall time minus the time spent waiting for a person.
+ *
+ * A turn that needs approval blocks inside `submit` until the owner answers (or the approval expires). That wait
+ * is not the agent being slow — it is the owner being asked — so counting it would end a perfectly good run with
+ * `TIME` just because the owner took their time. Pausing is explicit rather than inferred from long submits: a
+ * slow action still counts against the budget.
+ *
+ * Not thread-safe on purpose: one loop runs on one thread, and the pauses bracket a single blocking call.
+ */
+internal class PausableClock(private val delegate: Clock) {
+    private var pausedAt: Long? = null
+    private var pausedTotal: Long = 0
+
+    /** The budget's view of time: elapsed wall time with every paused stretch removed. */
+    fun budgetNow(): Long = delegate.now() - pausedTotal - (pausedAt?.let { delegate.now() - it } ?: 0L)
+
+    fun pause() {
+        if (pausedAt == null) pausedAt = delegate.now()
+    }
+
+    fun resume() {
+        val startedAt = pausedAt ?: return
+        pausedTotal += delegate.now() - startedAt
+        pausedAt = null
     }
 }
 

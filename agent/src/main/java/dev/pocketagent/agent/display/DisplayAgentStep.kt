@@ -26,6 +26,20 @@ internal class DisplayPlanningView private constructor(
      * no longer the thing the model chose. Both have no name here: [PlanningNode.ref] is null for them, so the
      * model can read the label but cannot act on it.
      */
+    /**
+     * The target a target-less action carries.
+     *
+     * Back names no element, so the fields that would identify one are empty. The display still travels, because
+     * the gate refuses a request whose display is not the task's, and the package is the app the run may touch.
+     */
+    fun backTarget(): ActionTarget = ActionTarget(
+        ref = "",
+        pkg = window.pkg,
+        windowId = window.windowId,
+        windowType = window.type,
+        displayId = window.displayId,
+    )
+
     fun target(ref: String): ActionTarget? = targets[ref]?.let { element ->
         ActionTarget(
             ref = element.ref,
@@ -82,6 +96,7 @@ internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
         is DisplayTool.Type -> "type:" + (label ?: "field")
         is DisplayTool.Scroll -> "scroll:" + tool.direction.name.lowercase()
         DisplayTool.Wait -> "wait"
+        is DisplayTool.Back -> "back"
         is DisplayTool.Done -> "done"
         is DisplayTool.AskUser -> "ask"
     }
@@ -106,6 +121,9 @@ internal sealed interface DisplayTool {
     }
 
     data object Wait : DisplayTool
+
+    /** The system back key: the one action that names no node, so it can never reach an unshown element. */
+    data object Back : DisplayTool
     data class Done(val answer: String) : DisplayTool
     data class AskUser(val question: String) : DisplayTool
 }
@@ -138,6 +156,14 @@ internal sealed interface DisplayStepResult {
 internal class DisplayAgentStep(
     private val planner: DisplayPlanner,
     private val submitter: DisplayActionSubmitter,
+    /**
+     * Brackets exactly the gate call.
+     *
+     * `submit` blocks until the owner answers, and that wait is not the agent spending the run's budget. The
+     * bracket lives here rather than around the whole step so a slow *action* still counts against the budget —
+     * only the person's thinking time is excluded.
+     */
+    private val aroundSubmit: (() -> FlowResult) -> FlowResult = { it() },
 ) {
     suspend fun run(
         userText: String,
@@ -151,6 +177,18 @@ internal class DisplayAgentStep(
         if (latestStamp() != view.stamp) return DisplayStepResult.Refresh
         return when (tool) {
             DisplayTool.Wait -> DisplayStepResult.Wait
+            // Back needs no ref and therefore needs no view lookup; it still goes through the gate.
+            DisplayTool.Back -> {
+                val request = ActionRequest(
+                    actionId = actionId,
+                    toolCallId = actionId,
+                    observationGeneration = view.stamp.generation,
+                    target = view.backTarget(),
+                    params = ActionParams.Back,
+                    deadline = deadline,
+                )
+                DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, "back")
+            }
             is DisplayTool.Done -> DisplayStepResult.Done(tool.answer)
             is DisplayTool.AskUser -> DisplayStepResult.AskUser(tool.question)
             is DisplayTool.NodeAction -> {
@@ -163,7 +201,7 @@ internal class DisplayAgentStep(
                     params = tool.params,
                     deadline = deadline,
                 )
-                DisplayStepResult.Submitted(submitter.submit(request, view.stamp), view.stepLine(tool))
+                DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, view.stepLine(tool))
             }
         }
     }
