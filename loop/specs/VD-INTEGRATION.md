@@ -60,7 +60,7 @@ M-A 为 `ActionTarget`、`Observation`、`Window`、`Element`、`OcclusionWindow
 - S4 从同一不可变观察以真实窗口/包构造 ActionRequest，填入其 generation。模型的临时 ref 只在这一轮有效。模型返回后，绑定层检查该视图与当前 task/epoch/display/incarnation/generation/contentVersion 一致，ref 唯一且窗口匹配。只要模型推理期间发生失效即丢弃提议并重新观察，禁止把旧 ref 换标新 generation。preview 不通过引擎的观察代数刷新。
 - M-B 引擎在入口再次核对计划快照身份和最新未失效版本，在自己的 fresh observation 验证 target 所在窗口、身份及提交前语义。fresh capture 可以升 generation，审批合法性由原 task/epoch/lease、重新计算的 target/effect、expiry 及最终 content fence 保证。审批 UI 引起的全局版本增长允许重新采样并核对；收件人、正文、按钮语义、窗口或 lease 已变即撤销本次授权。最后一次核对后又失效则零物理提交。
 - 只有 gate 返回 `COMPLETED` 才进入下一步，之后等待稳定和 fresh observation。approval 被拒、SetText 回读失败、stop、UNKNOWN 或无法归因均交回。write-ahead 之后退出或超时只做对账。wait/重规划要受同一总预算限制，起始建议 12 个模型回合、90 秒执行时间（认证另受现有 TTL 约束）、连续 3 个相同观察和无进展便交回。预算与卡住检测在 M-B 落实。
-- S5 用 `StateFlow<DisplayRunState>` 读步骤列表与当前帧状态。步骤使用运行时确认的状态，逐行保留，等待审批、已完成和需要核对由不同状态表达；模型描述没有成功语义。stop 使用现有引擎停止机制，暂停帧并释放任务资源。
+- S5 通过 `AgentSession.liveFrame: StateFlow<LiveFrame?>` 读当前 Bitmap、seq、displayId 和可选的归一化 Tap，步骤沿用 `Row.Task.steps`。由主控定义这些接口。步骤状态来自 gate 结果；`AgentSession.takeOver()` 按 S2 降级契约切到主屏，stop 使用现有引擎停止机制并释放帧和任务资源。
 
 ## 替代路线及最便宜的证伪实验
 
