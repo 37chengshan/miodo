@@ -47,6 +47,32 @@ enum class TextKey {
     CommandNotDelivered,
     TargetLaunchBlocked,
 
+    /** The loop finished: "Done: %1$s" — %1$s is the answer it read off the screen. */
+    LoopDone,
+
+    /** The loop needs the owner: "I need you: %1$s" — %1$s is the question the model asked. */
+    LoopAsk,
+
+    /** The loop gave up and handed the task back: "I stopped: %1$s" — %1$s is the reason. */
+    LoopHandedBack,
+
+    /** The loop could not open the app: "I did not open %1$s: %2$s" — reason is one of the LaunchTarget refusals. */
+    LoopLaunchRefused,
+
+    // ---- why a run stopped, in the owner's terms (one key each, so both languages exist) ----
+    ReasonTurns,
+    ReasonTime,
+    ReasonStranded,
+    ReasonEngine,
+    ReasonUncertain,
+    /** "I could not read the screen of %1$s." */
+    ReasonNoView,
+
+    // ---- why an app was not opened ----
+    RefusalNotInstalled,
+    RefusalNoLauncher,
+    RefusalBlocked,
+
     /** "Opening %1$s, sending this message to %2$s." */
     PlanReady,
     /** "This message was not sent." */

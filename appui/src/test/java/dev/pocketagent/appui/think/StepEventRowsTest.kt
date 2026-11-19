@@ -50,7 +50,7 @@ class StepEventRowsTest {
      * directly through the same entry point the loop uses (`applyStep(Planned)`).
      */
     private fun EngineSession.startTask(): EngineSession {
-        applyStep(StepEvent.Planned(listOf("打开设置", "查看 Wi-Fi")))
+        applyStep(StepEvent.Planned("run-1", listOf("打开设置", "查看 Wi-Fi")))
         return this
     }
 
@@ -64,7 +64,7 @@ class StepEventRowsTest {
         try {
             assertEquals(2, stepsOf(session).size)
 
-            session.applyStep(StepEvent.Appended("tap:Network & internet"))
+            session.applyStep(StepEvent.Appended("run-1", "tap:Network & internet"))
             val steps = stepsOf(session)
             assertEquals("the plan is kept", "打开设置", steps[0].text)
             assertEquals("the action is last", "tap:Network & internet", steps.last().text)
@@ -78,9 +78,9 @@ class StepEventRowsTest {
     fun anInterruptionGoesBeforeTheStepItGotInTheWayOf() {
         val session = session().let { it.first }.startTask()
         try {
-            session.applyStep(StepEvent.Updated(0, StepState.Done))
+            session.applyStep(StepEvent.Updated("run-1", 0, StepState.Done))
 
-            session.applyStep(StepEvent.Inserted("Allow notifications"))
+            session.applyStep(StepEvent.Inserted("run-1", "Allow notifications"))
 
             assertEquals(
                 listOf(
@@ -101,7 +101,7 @@ class StepEventRowsTest {
         // The answer is the owner's answer: it arrives as the assistant's line, and the task row ends.
         val session = session().let { it.first }.startTask()
         try {
-            session.applyStep(StepEvent.Updated(0, StepState.Done))
+            session.applyStep(StepEvent.Updated("run-1", 0, StepState.Done))
 
             session.say("连的是 AndroidWifi。")
 
@@ -119,7 +119,7 @@ class StepEventRowsTest {
         // The row is the card the owner watches: a blank title reads as a task with no name at all.
         val session = session().first
         try {
-            session.applyStep(StepEvent.Planned(listOf("打开设置", "查看 Wi-Fi")))
+            session.applyStep(StepEvent.Planned("run-1", listOf("打开设置", "查看 Wi-Fi")))
             val row = session.state.value.rows.filterIsInstance<Row.Task>().single()
             assertTrue("the card has a title", row.title.isNotBlank())
             assertTrue("and it names what the loop is doing: ${row.steps.map { it.text }}", row.title in row.steps.map { it.text } || row.title.isNotEmpty())
@@ -132,10 +132,10 @@ class StepEventRowsTest {
     fun aLatePlanCannotReplaceWhatAlreadyHappened() {
         val session = session().let { it.first }.startTask()
         try {
-            session.applyStep(StepEvent.Appended("tap:Network & internet"))
+            session.applyStep(StepEvent.Appended("run-1", "tap:Network & internet"))
             val before = stepsOf(session)
 
-            session.applyStep(StepEvent.Planned(listOf("A different plan")))
+            session.applyStep(StepEvent.Planned("run-1", listOf("A different plan")))
 
             assertEquals("the steps are what the loop did", before, stepsOf(session))
         } finally {
