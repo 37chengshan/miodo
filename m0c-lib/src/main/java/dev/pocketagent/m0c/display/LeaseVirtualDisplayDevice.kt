@@ -65,6 +65,7 @@ class LeaseVirtualDisplayDevice(
         val created = LeaseLifecycle(leaseId, ready.displayId)
         created.markReady()
         lease = created
+        watchHelper(created, start)
         return DisplayCreation.Created(VirtualDisplayLease(ready.displayId, leaseId, connection))
     }
 
@@ -143,6 +144,32 @@ class LeaseVirtualDisplayDevice(
             return
         }
         teardownSession()
+    }
+
+    /**
+     * Watches the helper for the whole life of the lease.
+     *
+     * A display has no other host: when the helper process ends, the platform moves the tasks that
+     * were on it back to display 0, and anything still holding the lease would then be aiming at a
+     * screen that no longer exists. Nothing else in the system reports that, so this thread is the
+     * only place that can turn "the process is gone" into "the lease is dead".
+     */
+    private fun watchHelper(current: LeaseLifecycle, session: ShellSession) {
+        val thread = Thread({
+            while (!current.terminal) {
+                try {
+                    Thread.sleep(250)
+                } catch (interrupted: InterruptedException) {
+                    return@Thread
+                }
+                if (!session.isAlive()) {
+                    onHelperExited()
+                    return@Thread
+                }
+            }
+        }, "pa-lease-${current.leaseId.take(12)}")
+        thread.isDaemon = true
+        thread.start()
     }
 
     /**

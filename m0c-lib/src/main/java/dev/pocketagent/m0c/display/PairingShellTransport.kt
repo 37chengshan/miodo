@@ -40,8 +40,20 @@ class PairingShellTransport(
             .ifEmpty { "exit=1" }
     }
 
+    /**
+     * Writes the helper dex (shipped in our own assets) to a path the shell can read.
+     *
+     * The size is read back afterwards: a truncated push would otherwise start a half dex, and the
+     * helper would fail in a way that looks like a platform problem.
+     */
     override fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int) {
-        throw UnsupportedOperationException("the pairing transport does not push files; the helper ships in assets")
+        LocalAdbEndpoints.requireVerifiedEndpoint(host)
+        val base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        exec("rm -f $path && echo '$base64' | base64 -d > $path", timeoutMs)
+        val size = exec("wc -c < $path", timeoutMs).trim().toIntOrNull()
+        if (size != bytes.size) {
+            throw IllegalStateException("helper push incomplete: wrote ${bytes.size}B, device has $size")
+        }
     }
 
     override fun readFile(path: String, timeoutMs: Int): ByteArray? = runCatching {
@@ -64,6 +76,13 @@ private class AdbShellSession(private val live: AdbShell.LiveShell) : ShellSessi
 
     private val pending = StringBuilder()
 
+    /** Set when the stream ended; [isAlive] must report that or a lease would outlive its helper. */
+    @Volatile
+    private var ended = false
+
+    @Volatile
+    private var closed = false
+
     override fun sendLine(line: String) {
         val bytes = (line + "\n").toByteArray()
         live.write(bytes, bytes.size)
@@ -73,8 +92,11 @@ private class AdbShellSession(private val live: AdbShell.LiveShell) : ShellSessi
         val deadline = System.currentTimeMillis() + timeoutMs
         val one = ByteArray(1)
         while (System.currentTimeMillis() < deadline) {
-            val n = runCatching { live.read(one, 0, 1) }.getOrElse { return null }
-            if (n <= 0) return null
+            val n = runCatching { live.read(one, 0, 1) }.getOrElse { ended = true; return null }
+            if (n <= 0) {
+                ended = true
+                return null
+            }
             val ch = one[0].toInt().toChar()
             if (ch == '\n') {
                 val line = pending.toString().trimEnd('\r')
@@ -86,7 +108,11 @@ private class AdbShellSession(private val live: AdbShell.LiveShell) : ShellSessi
         return null
     }
 
-    override fun isAlive(): Boolean = true
+    override fun isAlive(): Boolean = !closed && !ended
 
-    override fun close() = live.close()
+    override fun close() {
+        if (closed) return
+        closed = true
+        live.close()
+    }
 }

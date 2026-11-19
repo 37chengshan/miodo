@@ -201,7 +201,11 @@ object Pairing {
         return KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
     }
 
-    private fun context(keys: KeyPair, cert: X509Certificate): SSLContext {
+    private fun context(
+        keys: KeyPair,
+        cert: X509Certificate,
+        trust: Array<TrustManager> = arrayOf(LocalAdbEndpoints.trustManager),
+    ): SSLContext {
         val km = object : X509ExtendedKeyManager() {
             override fun getCertificateChain(alias: String?): Array<X509Certificate> {
                 return arrayOf(cert)
@@ -220,12 +224,16 @@ object Pairing {
             override fun getServerAliases(keyType: String?, issuers: Array<Principal>?): Array<String>? = null
             override fun chooseServerAlias(keyType: String?, issuers: Array<Principal>?, socket: Socket?): String? = null
         }
-        // The peer must be this phone's own adbd: see LocalAdbEndpoints.
-        val trust = arrayOf<TrustManager>(LocalAdbEndpoints.trustManager)
         val ctx = SSLContext.getInstance("TLS")
         ctx.init(arrayOf(km), trust, SecureRandom())
         return ctx
     }
+
+    /** Upper bound for the TCP connect itself, in milliseconds. */
+    private const val CONNECT_TIMEOUT_MS = 5_000
+
+    private fun trustManagerForPairing(): javax.net.ssl.X509TrustManager =
+        LocalAdbEndpoints.pairingTrustManager
 
     fun pair(
         host: String,
@@ -235,6 +243,7 @@ object Pairing {
         name: String = "phoneagent",
         timeoutMs: Int = 20000,
         storeDir: String? = null,
+        connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
     ): Result {
         if (code.isBlank()) return Result(false, "配对码为空")
         return try {
@@ -246,13 +255,24 @@ object Pairing {
             // match the certificate itself, so re-signing it on every pairing
             // (new serial, new validity) can never match what the device saw.
             val cert = loadOrCreateCert(keys, storeDir)
+            // The device is on loopback; anything else is not this phone's adbd.
+            if (!LocalAdbEndpoints.isLoopback(host)) {
+                return Result(false, "pairing endpoint is not loopback: $host")
+            }
             val raw = Socket()
             raw.tcpNoDelay = true
-            raw.connect(InetSocketAddress(host, port), timeoutMs)
+            // A bounded connect: soTimeout applies only after the socket is connected, so without
+            // this a second pairing can hang in connect() forever.
+            raw.connect(InetSocketAddress(host, port), connectTimeoutMs)
             raw.soTimeout = timeoutMs
-            val ssl = context(keys, cert).socketFactory.createSocket(raw, host, port, true) as SSLSocket
+            // A first pairing has nothing pinned yet; identity comes from SPAKE2 below.
+            val ssl = context(keys, cert, arrayOf(trustManagerForPairing()))
+                .socketFactory.createSocket(raw, host, port, true) as SSLSocket
             ssl.useClientMode = true
             ssl.startHandshake()
+            val peerLeaf = runCatching {
+                (ssl.session.peerCertificates.firstOrNull() as? X509Certificate)
+            }.getOrNull()
 
             // pairing password = code || 64 bytes of TLS keying material
             // BoringSSL passes the label as sizeof("adb-label"), i.e. including
@@ -292,6 +312,13 @@ object Pairing {
                 cipher.encrypt(PairingRecords.packPeerInfo(publicKeyLine)))
             val (kind2, enc) = PairingFraming.read(input)
             val (type, data) = PairingRecords.unpackPeerInfo(cipher.decrypt(enc))
+            // Only now, with SPAKE2 and the peer-info exchange behind us, is the peer's certificate
+            // something we may trust. Pinning it here is what later connections check against.
+            if (peerLeaf == null) {
+                ssl.close()
+                return Result(false, "配对成功但读不到对端证书，无法 pin")
+            }
+            LocalAdbEndpoints.pin(peerLeaf)
             ssl.close()
             Result(true, "配对成功，type=$type 设备信息=${data.take(60)}")
         } catch (t: Throwable) {

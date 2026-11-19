@@ -44,6 +44,9 @@ import javax.net.ssl.X509TrustManager
  */
 object AdbShell {
 
+    /** Upper bound for the TCP connect to loopback adbd, in milliseconds. */
+    private const val CONNECT_TIMEOUT_MS = 5_000
+
     private const val A_VERSION = 0x01000001
     private const val A_STLS_VERSION = 0x01000000
     private const val A_MAXDATA = 1048576   // what the real client advertises
@@ -140,7 +143,9 @@ object AdbShell {
         val tlsContext = context(cert, key)
         val raw = Socket()
         raw.tcpNoDelay = true
-        raw.connect(InetSocketAddress(host, port), timeoutMs)
+        // Bounded separately from [timeoutMs]: `soTimeout` only applies once connected, so a stub
+        // or a stopped adbd would otherwise hang here for the whole command budget.
+        raw.connect(InetSocketAddress(host, port), minOf(timeoutMs, CONNECT_TIMEOUT_MS))
         raw.soTimeout = timeoutMs
         val plainIn = DataInputStream(raw.getInputStream())
         raw.getOutputStream().write(frame(CNXN, A_VERSION, A_MAXDATA, ("host::features=$HOST_FEATURES" + "\u0000").toByteArray()))
@@ -239,7 +244,9 @@ object AdbShell {
         val tlsContext = context(cert, key)
         val raw = Socket()
         raw.tcpNoDelay = true
-        raw.connect(InetSocketAddress(host, port), timeoutMs)
+        // Bounded separately from [timeoutMs]: `soTimeout` only applies once connected, so a stub
+        // or a stopped adbd would otherwise hang here for the whole command budget.
+        raw.connect(InetSocketAddress(host, port), minOf(timeoutMs, CONNECT_TIMEOUT_MS))
         raw.soTimeout = timeoutMs
         // adbd speaks plain first: it answers our CNXN with STLS and only
         // then expects the TLS handshake on the same socket
