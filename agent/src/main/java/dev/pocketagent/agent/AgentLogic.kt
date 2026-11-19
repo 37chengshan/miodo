@@ -16,7 +16,15 @@ sealed interface TerminalMessage {
 }
 
 object AgentLogic {
-    fun supportsPackage(pkg: String): Boolean = pkg == "dev.pocketagent.m0target"
+    /**
+     * Whether a plan names an app the loop can act on.
+     *
+     * S4: this used to be `pkg == "dev.pocketagent.m0target"`, because a plan could only ever be the one
+     * scripted inbox task. The general loop reads any app's screen, so that rule would now refuse the very
+     * tasks it exists to run (the owner asking to check which Wi-Fi the phone is on). What still refuses an app is the blocklist
+     * ([dev.pocketagent.engine.AppBlocklist]) and the dispatch gate's own-UI rules — not this.
+     */
+    fun supportsPackage(pkg: String): Boolean = pkg.isNotBlank()
 
     /**
      * The bundled M0 Inbox lives in our own APK, so a plan that names the standalone

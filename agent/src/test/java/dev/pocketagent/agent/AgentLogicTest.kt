@@ -73,7 +73,9 @@ class AgentLogicTest {
     }
 
     @Test fun plannerFailureClassesAndPackage() {
-        assertFalse(AgentLogic.supportsPackage("com.example.other"))
+        // S4 moved this rule: any app the owner names is plannable, an empty package is not.
+        assertTrue(AgentLogic.supportsPackage("com.example.other"))
+        assertFalse(AgentLogic.supportsPackage(""))
         assertTrue(AgentLogic.supportsPackage("dev.pocketagent.m0target"))
         assertEquals(PlannerFailureKind.UNCONFIGURED, AgentLogic.plannerFailureKind(PlannerUnavailable("LLM not configured")))
         assertEquals(PlannerFailureKind.NETWORK, AgentLogic.plannerFailureKind(dev.pocketagent.llm.LlmError.Timeout()))
