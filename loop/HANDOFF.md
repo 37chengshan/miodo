@@ -3,7 +3,7 @@
 ## 2026-11-18 晚：tt 对齐后的新方向（最高优先，先读这里）
 - **主线 = 真机主干**：其余支线全部冻结（语音对话/TTS 打磨、危险词、i18n 扩展、银行 App 黑名单等）。银行黑名单已合入，不再投入。
 - 原因：核心承诺「一句话→操作别的 App」从没在真机跑通；规划器 prompt 只允许 M0 Inbox；vivo 唯一一次真跑卡在「打开目标 App」（后台启动被拦，0 次操作交回）。
-- tt 要求：操作过程要**看得见**（像 iOS 那样有步骤），不要黑盒。PhoneGo（HKUDS/PhoneGo，MIT）的虚拟屏方案有 live frame 镜像 + hands-off 主屏模式，可作后续「后台模式」候选，不是现在。
+- **tt 2026-11-18 改定：PhoneGo 模式就是要的，直接接进来**（虚拟屏执行 + 聊天里 live frame 实时画面 + hands-off 主屏模式做后备）。搬它的 Kotlin/Java 设备层（pairing/、AdbShell、MdnsAdbFinder、AdbPortScanner、android-helper/Main.java，MIT，NOTICE 写两行版权，helper 从源码构建）；agent 循环用 Kotlin 自写，以 phoneagent/core/agent.py 为设计参考；maps/macros 以后。硬规则：shell 只用于建虚拟屏/启动 App/截图/非敏感手势，敏感动作仍走无障碍节点 + 审批；hit-test 要按 display 分。第一步：模拟器 spike（app_process helper → 虚拟屏 → am start --display → screencap -d → 无障碍能否看见并 ACTION_CLICK 虚拟屏节点），结果决定 spec。参考 clone：/Users/cc/code/esp32/refs/phonego（c46fc0b）。
 - 语音入口照 iOS：输入框右侧按钮 = 停止（运行中）/ 发送（有字）/ 波形（空 = 实时语音对话）；输入框里的麦克风只做听写（设置开关）。**删掉单独的电话按钮**。
 - UI：功能完整接入后由 tt 评；如果还不行，以后 UI 一律先 Figma 设计再写。
 - 计划：
