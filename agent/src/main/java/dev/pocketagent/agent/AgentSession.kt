@@ -17,6 +17,8 @@ interface AgentSession {
     fun say(text: String)
     fun answer(text: String, reply: String)
     fun send(text: String)
+    /** Send with a one-task choice of how it runs (long press on Send); sessions without VD runs ignore it. */
+    fun send(text: String, options: RunOptions) = send(text)
     fun stop()
     fun allow()
     fun deny()

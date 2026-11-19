@@ -15,6 +15,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -114,6 +115,8 @@ fun Composer(
     onVoiceCall: (() -> Unit)? = null,
     /** Set while the other feature holds the microphone; the entry is then disabled and says why. */
     voiceCallBusy: String? = null,
+    /** Long press on Send: send this once with another run mode (tt 2026-11-18). Null: no menu. */
+    sendWith: ((dev.pocketagent.agent.RunMode) -> Unit)? = null,
 ) {
     val t = tint
     val ctx = LocalContext.current
@@ -212,8 +215,13 @@ fun Composer(
             val callBlocked = mode == 0 && voiceCallBusy != null
             val source = remember { MutableInteractionSource() }
             val ground by animateColorAsState(if (mode == 2) t.solid else t.blue.copy(alpha = if (callBlocked) .4f else 1f), tween(180), label = "btn")
+            var modeMenu by remember { mutableStateOf(false) }
+            if (sendWith != null) RunModeMenu(modeMenu, onDismiss = { modeMenu = false }) { m -> modeMenu = false; haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); sendWith(m) }
             Box(Modifier.size(40.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground)
-                .clickable(source, null, enabled = !callBlocked, role = Role.Button) { when (mode) { 1 -> { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); send() }; 2 -> stop(); else -> (onVoiceCall ?: talk)() } }
+                .combinedClickable(source, null, enabled = !callBlocked, role = Role.Button,
+                    onLongClickLabel = if (mode == 1 && sendWith != null) ctx.getString(R.string.run_once) else null,
+                    onLongClick = if (mode == 1 && sendWith != null) ({ haptics.performHapticFeedback(HapticFeedbackType.LongPress); modeMenu = true }) else null,
+                ) { when (mode) { 1 -> { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); send() }; 2 -> stop(); else -> (onVoiceCall ?: talk)() } }
                 .semantics {
                     contentDescription = ctx.getString(when { mode == 2 -> R.string.cd_stop; mode == 1 -> R.string.cd_send; onVoiceCall != null -> R.string.cd_voice_call; else -> R.string.cd_talk })
                     if (callBlocked) stateDescription = voiceCallBusy.orEmpty()
@@ -242,6 +250,41 @@ private fun AttachmentTile(a: Attachment, remove: () -> Unit) {
         }
         Box(Modifier.align(Alignment.TopEnd).offset(6.dp, (-6).dp).size(22.dp).clip(CircleShape).background(t.solid.copy(alpha = .75f)).clickable(role = Role.Button, onClick = remove)
             .semantics { contentDescription = "remove" }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, t.onSolid, size = 10.dp, weight = 1.6.dp) }
+    }
+}
+
+/**
+ * Long press on Send: "just this once" with another run mode. It grows out of the button (bottom right); the stored
+ * choice is ticked, picking a row sends at once.
+ */
+@Composable
+private fun RunModeMenu(open: Boolean, onDismiss: () -> Unit, pick: (dev.pocketagent.agent.RunMode) -> Unit) {
+    val t = tint
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
+    val stored = remember(open) { RunModePref.get(ctx) }
+    MenuPopup(
+        visible = open,
+        onDismissRequest = onDismiss,
+        origin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f),
+        positioner = positionedAt { anchor, _, _, popup -> IntOffset((anchor.right - popup.width).coerceAtLeast(0), (anchor.top - popup.height - gap).coerceAtLeast(0)) },
+    ) {
+        Column(Modifier.width(240.dp)
+            .shadow(18.dp, RoundedCornerShape(22.dp), ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
+            .clip(RoundedCornerShape(22.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 6.dp)) {
+            BasicText(stringResource(R.string.run_once), Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 4.dp),
+                style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+            dev.pocketagent.agent.RunMode.entries.forEachIndexed { i, m ->
+                val row = remember { androidx.compose.animation.core.Animatable(0f) }
+                LaunchedEffect(Unit) { kotlinx.coroutines.delay(40L + 35L * (2 - i)); row.animateTo(1f, tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+                Row(Modifier.fillMaxWidth().graphicsLayer { alpha = row.value; translationY = (1f - row.value) * 8.dp.toPx() }
+                    .clickable(role = Role.Button) { pick(m) }.padding(horizontal = 18.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    BasicText(stringResource(runModeName(m)), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
+                    if (m == stored) GlyphIcon(Glyph.Check, t.blue, size = 16.dp, weight = 2.2.dp)
+                }
+            }
+        }
     }
 }
 

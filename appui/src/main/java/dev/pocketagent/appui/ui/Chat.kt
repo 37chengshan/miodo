@@ -129,6 +129,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // The notice's own height even when it does not push the conversation down: the live window stays below it.
     var issueH by remember { mutableIntStateOf(0) }
     var draft by remember { mutableStateOf(initialDraft) }
+    /** A run mode for the next send only (long press on Send); null uses the stored setting. */
+    var runOverride by remember { mutableStateOf<dev.pocketagent.agent.RunMode?>(null) }
     val attachments = remember { mutableStateListOf<Attachment>() }
     val names = LocalNames.current
     var renameAsk by remember { mutableIntStateOf(0) }
@@ -197,6 +199,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // One send path for the button and for the bar's "stop and send", so the two can never drift apart.
     fun sendNow() {
         feel.sent()
+        // Spent by this send, whichever branch takes it.
+        val runOnce = runOverride; runOverride = null
         // AUDIT-G #5: the planner drives one app (M0 Inbox). A message for any other app is answered by the cat
         // itself — no engine call, no model call — instead of being walked into the engine's own refusal. Checked
         // before the first-launch branches too: those end in the same session.send().
@@ -232,7 +236,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             // The user's line is not the last row a send leaves behind (the live thought row follows it in the same
             // state update), so the thumbnails go on the line this send added: a photo-only send otherwise showed nothing.
             val before = session.state.value.rows.size
-            session.send(draft.trim())
+            // Long press on Send picked another run mode for this one task (tt 2026-11-18).
+            runOnce?.let { session.send(draft.trim(), dev.pocketagent.agent.RunOptions(it)) } ?: session.send(draft.trim())
             sentUserRow(session.state.value.rows, before)?.let { row -> if (thumbs.isNotEmpty()) pics[row.id] = thumbs }
             // AUDIT-H #2: the message just sent carries what it answers, and the reply strip goes away with it.
             if (quoted != null) {
@@ -458,7 +463,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             }
             Composer(draft, { draft = it }, busy = ui.busy, backdrop = backdrop,
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
-                focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { sendNow() },
+                focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { sendNow() }, sendWith = { m -> runOverride = m; sendNow() },
                 stop = session::stop,
                 // The field's own microphone turns the field into the bar in place (VOICE-UI2 #1).
                 talk = {

@@ -57,4 +57,5 @@
     <string name="live_fps">Frame rate</string>
     <string name="live_fps_value">%1$d fps</string>
     <string name="live_fps_footer">Higher is smoother but uses more battery and runs warmer; above the screen’s refresh rate it gets no smoother.</string>
+    <string name="run_once">Just this once</string>
 </resources>
