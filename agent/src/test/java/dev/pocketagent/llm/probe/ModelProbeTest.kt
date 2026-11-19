@@ -177,6 +177,8 @@ class ModelProbeTest {
     fun rateLimitAndServerErrorsKeepTheirCode() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(429))
         assertEquals(TestResult.RateLimited, probe().testConnection("custom", base(), "m", key))
+        server.enqueue(MockResponse().setResponseCode(402))
+        assertEquals(TestResult.NoCredit, probe().testConnection("deepseek", base(), "m", key))
         server.enqueue(MockResponse().setResponseCode(500))
         assertEquals(TestResult.Unexpected(500), probe().testConnection("custom", base(), "m", key))
         server.enqueue(MockResponse().setResponseCode(503))

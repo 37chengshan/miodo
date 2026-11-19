@@ -42,6 +42,9 @@ sealed interface TestResult {
     data object NotFound : TestResult
 
     data object RateLimited : TestResult
+
+    /** 402: the key works but the account has no credit left. */
+    data object NoCredit : TestResult
     data object Network : TestResult
     data object Timeout : TestResult
     data object Tls : TestResult
@@ -231,6 +234,7 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
             if (validReply(spec, reply.body)) TestResult.Ok(reply.latencyMs) else TestResult.Unexpected(reply.status)
         reply.status == 401 || reply.status == 403 -> TestResult.BadKey
         reply.status == 429 -> TestResult.RateLimited
+        reply.status == 402 -> TestResult.NoCredit
         reply.status == 404 -> TestResult.NotFound
         reply.status == 400 -> if (looksLikeBadKey(reply.body)) TestResult.BadKey else TestResult.NotFound
         else -> TestResult.Unexpected(reply.status)

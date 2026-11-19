@@ -45,6 +45,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.PlannerAuth -> R.string.agent_planner_auth
         TextKey.PlannerParse -> R.string.agent_planner_parse
         TextKey.PlannerRateLimited -> R.string.agent_planner_rate_limited
+        TextKey.PlannerNoCredit -> R.string.agent_planner_no_credit
         TextKey.EngineUnreachable -> R.string.agent_engine_unreachable
         TextKey.BlockedApp -> R.string.agent_blocked_app
         TextKey.Rejected -> R.string.agent_rejected

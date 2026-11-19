@@ -18,6 +18,7 @@
     <string name="mdl_note_custom">Any OpenAI-compatible address</string>
     <string name="mdl_test_ok">Connected · %1$d ms</string>
     <string name="mdl_test_not_found">Address or model not found</string>
+    <string name="mdl_test_no_credit">The key works, but the account is out of credit</string>
     <string name="mdl_test_rate">Rate limited; try again later</string>
     <string name="mdl_test_network">Can’t reach it; check the network</string>
     <string name="mdl_test_timeout">No answer in time</string>

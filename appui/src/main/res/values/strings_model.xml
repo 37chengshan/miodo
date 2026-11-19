@@ -19,6 +19,7 @@
     <string name="mdl_note_custom">任意 OpenAI 兼容地址</string>
     <string name="mdl_test_ok">连接成功 · %1$d ms</string>
     <string name="mdl_test_not_found">地址或模型不对</string>
+    <string name="mdl_test_no_credit">密钥没问题，但账户余额不足</string>
     <string name="mdl_test_rate">被限流了，稍后再试</string>
     <string name="mdl_test_network">连不上，检查网络</string>
     <string name="mdl_test_timeout">等太久没回应</string>

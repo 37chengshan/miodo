@@ -50,6 +50,8 @@ enum class TextKey {
     PlannerAuth,
     PlannerParse,
     PlannerRateLimited,
+    /** "The model account is out of credit…" — HTTP 402. */
+    PlannerNoCredit,
     EngineUnreachable,
     /** "The engine rejected this task: %1$s" */
     Rejected,

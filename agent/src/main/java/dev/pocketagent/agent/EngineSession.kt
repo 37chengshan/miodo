@@ -331,6 +331,7 @@ class EngineSession(
         PlannerFailureKind.AUTH -> texts.text(TextKey.PlannerAuth)
         PlannerFailureKind.NETWORK -> texts.text(TextKey.PlannerNetwork)
         PlannerFailureKind.UNCONFIGURED -> texts.text(TextKey.PlannerUnconfigured)
+        PlannerFailureKind.NO_CREDIT -> texts.text(TextKey.PlannerNoCredit)
         PlannerFailureKind.RATE_LIMITED -> texts.text(TextKey.PlannerRateLimited)
         PlannerFailureKind.PARSE -> texts.text(TextKey.PlannerParse)
     }

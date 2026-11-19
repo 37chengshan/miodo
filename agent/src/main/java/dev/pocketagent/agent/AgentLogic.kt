@@ -1,7 +1,7 @@
 package dev.pocketagent.agent
 
 /** Pure state/event decisions shared by EngineSession and unit tests. */
-enum class PlannerFailureKind { UNCONFIGURED, NETWORK, AUTH, RATE_LIMITED, PARSE }
+enum class PlannerFailureKind { UNCONFIGURED, NETWORK, AUTH, NO_CREDIT, RATE_LIMITED, PARSE }
 
 /**
  * The end of a run, as something the caller can render.
@@ -81,6 +81,8 @@ object AgentLogic {
     fun plannerFailureKind(t: Throwable): PlannerFailureKind = when (t) {
         is dev.pocketagent.llm.LlmError.Http -> when (t.code) {
             401, 403 -> PlannerFailureKind.AUTH
+            // 402 Payment Required: the key is fine, the account has run dry (DeepSeek answers this way).
+            402 -> PlannerFailureKind.NO_CREDIT
             429, 500, 502, 503, 504 -> PlannerFailureKind.RATE_LIMITED
             else -> PlannerFailureKind.PARSE
         }

@@ -112,6 +112,7 @@ class ModelPrefs(context: Context) {
             401, 403 -> TestResult.BadKey
             404 -> TestResult.NotFound
             429 -> TestResult.RateLimited
+            402 -> TestResult.NoCredit
             else -> TestResult.Unexpected(e.code)
         }
         is InterruptedIOException -> TestResult.Timeout
@@ -302,6 +303,7 @@ private fun outcomeLine(o: ProbeOutcome): Pair<String, Color> {
             TestResult.BadKey -> stringResource(R.string.model_test_bad_key) to t.red
             TestResult.NotFound -> stringResource(R.string.mdl_test_not_found) to t.red
             TestResult.RateLimited -> stringResource(R.string.mdl_test_rate) to t.amber
+            TestResult.NoCredit -> stringResource(R.string.mdl_test_no_credit) to t.amber
             TestResult.Network -> stringResource(R.string.mdl_test_network) to t.red
             TestResult.Timeout -> stringResource(R.string.mdl_test_timeout) to t.red
             TestResult.Tls -> stringResource(R.string.mdl_test_tls) to t.red

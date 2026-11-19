@@ -89,6 +89,7 @@ class ReleaseFailClosedTest {
 
     @Test fun lostRateLimitAndIOExceptionClassification() {
         assertEquals(PlannerFailureKind.RATE_LIMITED, AgentLogic.plannerFailureKind(dev.pocketagent.llm.LlmError.Http(429, "", 1)))
+        assertEquals(PlannerFailureKind.NO_CREDIT, AgentLogic.plannerFailureKind(dev.pocketagent.llm.LlmError.Http(402, "", 1)))
         assertEquals(PlannerFailureKind.RATE_LIMITED, AgentLogic.plannerFailureKind(dev.pocketagent.llm.LlmError.Http(503, "", 1)))
         assertEquals(PlannerFailureKind.NETWORK, AgentLogic.plannerFailureKind(java.io.IOException("dns")))
         assertEquals(PlannerFailureKind.PARSE, AgentLogic.plannerFailureKind(PlannerUnavailable("bad json")))
