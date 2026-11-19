@@ -1300,6 +1300,29 @@ class M0cService : AccessibilityService() {
         Log.i(TAG, "scenario-started $scenario nonce=$nonce fault=$fault")
     }
 
+    /**
+     * Ends the engine a task was using, whoever ended it.
+     *
+     * FIX1 P1-7: a task that finishes (Done, handed back, refused, or an exception in the loop) must stop the
+     * engine it created. `ApprovalEngine` holds the observation backend, the flight slot and the pending
+     * approval — leaving one behind means a later task reuses state that belongs to a finished run, and an
+     * approval still waiting on the old engine can be answered into a world that has moved on.
+     *
+     * The display lease is deliberately *not* closed here: it outlives a task by design (the helper owns it, and
+     * the owner may run another task on the same screen). It is released by `unregisterVirtualDisplay` or by the
+     * helper exiting, which is the rule S2 established.
+     */
+    fun endEngineFor(taskId: String) {
+        if (currentTaskId != taskId) return
+        runCatching { currentEngine?.stop() }
+        currentEngine = null
+        currentTaskId = null
+        authenticator.abortPending()
+        finishApprovalActivity()
+        capsuleUi.hide()
+        Log.i(TAG, "engine-ended task=$taskId")
+    }
+
     fun debugStop() {
         Log.i(TAG, "cmd-stop")
         currentEngine?.stop()

@@ -131,6 +131,8 @@ internal class DisplayAgentLoop(
         var turns = 0
         var identical = 0
         var previous: String? = null
+        // FIX1 P1-4: the verified lines, so the model can see what it already did instead of repeating it.
+        val done = mutableListOf<String>()
         var actionId = 0
         var interruptionReported = false
 
@@ -161,6 +163,7 @@ internal class DisplayAgentLoop(
                 actionId = "vd-${actionId++}",
                 deadline = budget.maxDurationMs,
                 latestStamp = stamp,
+                done = done.toList(),
             )
             when (result) {
                 // The screen moved under the proposal: read it again instead of acting. Not a turn — no model
@@ -181,7 +184,10 @@ internal class DisplayAgentLoop(
                         TaskState.COMPLETED -> {
                             // Verified effect: it becomes a line of the task, in dispatch order. A line that
                             // closed an interruption is not a route step, so it is not appended as one.
-                            if (interruption == null) emit(StepEvent.Appended(runId, result.line))
+                            if (interruption == null) {
+                                emit(StepEvent.Appended(runId, result.line))
+                                done += result.line
+                            }
                             settle()
                             afterTurn()
                         }

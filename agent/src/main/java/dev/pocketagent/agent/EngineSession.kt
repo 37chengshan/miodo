@@ -50,6 +50,14 @@ class EngineSession(
      * about *what the session does with* a refusal, not about reading a package list.
      */
     private val apps: (String) -> InstalledApps.Result = { pkg -> InstalledApps(context).resolve(pkg) },
+    /**
+     * The loop's planner.
+     *
+     * A seam for the device harness: the model leg needs a key and a live provider, and a debug build can be
+     * given a recorded script instead so the *wiring* (launch → gate → steps → answer) is what is under test.
+     * Null means "build the real one".
+     */
+    private val loopPlanner: dev.pocketagent.agent.display.DisplayPlanner? = null,
 ) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
 
@@ -363,6 +371,21 @@ class EngineSession(
         receiptJob?.cancel()
         AgentRunService.start(context)
 
+        // FIX1 P1-5: the planner comes first. Without a model the run cannot plan a screen it has not seen, and
+        // opening the app anyway would have put a window in front of the owner for a task that was already over.
+        val plannerForLoop: dev.pocketagent.agent.display.DisplayPlanner = runCatching {
+            modelDisplayPlanner()
+        }.getOrElse {
+            activeRunId = null
+            AgentRunService.stop(context)
+            updateTask(TaskState.Failed, ended = true)
+            mutable.update {
+                it.copy(mood = Mood.Tripped, thinking = false,
+                    rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.PlannerUnconfigured)))
+            }
+            return
+        }
+
         // One launch, on the task's display, before the loop reads anything (TargetLaunch owns the decision).
         launchTargetFromForeground(p)
 
@@ -372,19 +395,10 @@ class EngineSession(
             failDispatch(texts.text(TextKey.EngineUnreachable))
             return
         }
-        val plannerForLoop: dev.pocketagent.agent.display.DisplayPlanner = runCatching {
-            modelDisplayPlanner()
-        }.getOrElse {
-            // No model configured: the run cannot plan a screen it has not seen, and inventing steps is worse
-            // than saying so.
-            updateTask(TaskState.Failed, ended = true)
-            mutable.update {
-                it.copy(mood = Mood.Tripped, thinking = false,
-                    rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.PlannerUnconfigured)))
-            }
-            return
-        }
-        loopJob = scope.launch {
+        // FIX1 P0-1: the loop blocks (approval waits, accessibility reads), so it runs on its own single thread.
+        // Only the UI updates come back to Main — otherwise the approval card cannot be drawn and answered, and
+        // the run deadlocks against the person it is waiting for.
+        loopJob = scope.launch(LoopDispatcher.single) {
             val run = DisplayRun(
                 engine = engineHandle,
                 planner = plannerForLoop,
@@ -394,7 +408,8 @@ class EngineSession(
                 clock = object : dev.pocketagent.contracts.Clock {
                     override fun now(): Long = android.os.SystemClock.elapsedRealtime()
                 },
-                emit = { event -> applyStep(event) },
+                // Emitted from the loop thread; the row is UI state, so the write happens on Main.
+                emit = { event -> scope.launch { applyStep(event) } },
             )
             val result = runCatching { run.run(userText) }.getOrElse {
                 Log.w("EngineSession", "loop failed", it)
@@ -404,18 +419,23 @@ class EngineSession(
                 )
             }
             if (activeRunId != runId) return@launch
-            finishRun(runId, result, p)
+            // Back on Main: the row, the mood and the task state are all UI.
+            scope.launch { finishRun(runId, result, p) }
         }
     }
 
     /** The loop's planner, backed by whatever model the owner configured (see [ModelDisplayPlanner.from]). */
     private fun modelDisplayPlanner(): dev.pocketagent.agent.display.DisplayPlanner =
-        dev.pocketagent.agent.display.ModelDisplayPlanner.from(context)
+        loopPlanner ?: dev.pocketagent.agent.display.ModelDisplayPlanner.from(context)
 
     /** One line for how the run ended, from [LoopOutcome] so both languages have it. */
     private fun finishRun(runId: String, result: dev.pocketagent.agent.display.LoopResult, p: AgentPlan) {
         activeRunId = null
         AgentRunService.stop(context)
+        // FIX1 P1-7: the engine belongs to this run; leaving it behind would let a later task reuse the
+        // observation backend and the pending approval of a finished one. The display lease is not ours to
+        // close — it outlives a task and is released by the helper or by unregistering.
+        engine()?.endEngineFor(runId)
         updateTask(
             when (result) {
                 is dev.pocketagent.agent.display.LoopResult.Done -> TaskState.Done
@@ -662,6 +682,11 @@ class EngineSession(
         sendToken++
         endLiveThought()
         plannerJob?.cancel()
+        // FIX1 P0-2: cancelling the job is what actually stops the loop. The engine's stop is still sent (it ends
+        // the run the gate knows about), but a loop left running would keep calling submit after the owner said
+        // stop — and an approval already waiting must return stopped rather than proceed.
+        loopJob?.cancel()
+        loopJob = null
         val hadRun = activeRunId != null
         receiptJob?.cancel()
         // Keep activeRunId: the engine's terminal agent-flow for this run must

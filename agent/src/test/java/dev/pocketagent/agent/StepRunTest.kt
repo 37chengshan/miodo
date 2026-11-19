@@ -71,7 +71,7 @@ class StepRunTest {
             FlowResult(TaskState.COMPLETED, ActionResult(ActionStatus.COMPLETED, "ok"))
         }
         var turn = 0
-        val planner = DisplayPlanner { _, nodes ->
+        val planner = DisplayPlanner { _, nodes, _ ->
             when (turn++) {
                 // Two taps (each naming only a ref the planner was handed) …
                 0, 1 -> DisplayTool.Tap(checkNotNull(nodes.firstOrNull { it.ref != null }?.ref))

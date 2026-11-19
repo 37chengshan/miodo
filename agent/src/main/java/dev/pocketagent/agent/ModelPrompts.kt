@@ -71,13 +71,30 @@ object ModelPrompts {
      * A row without a ref is printed without one. That is not an omission — those elements were not actionable,
      * or two elements shared their ref, so the model may read them and cannot act on them.
      */
-    internal fun displayLoopScreen(nodes: List<dev.pocketagent.agent.display.PlanningNode>): String = nodes.joinToString("\n") { node ->
+    internal fun displayLoopScreen(
+        nodes: List<dev.pocketagent.agent.display.PlanningNode>,
+        /**
+         * FIX1 P1-4: what this run has already done, in order.
+         *
+         * Without it the model repeats itself — typing the same query again, tapping the same row — because every
+         * turn looks like the first one. These are the *verified* lines the loop emitted, so the list says what
+         * happened on the phone rather than what the model meant to do.
+         */
+        done: List<String> = emptyList(),
+    ): String = buildString {
+        if (done.isNotEmpty()) {
+            appendLine("Already done in this task (do not repeat these):")
+            done.forEachIndexed { index, line -> appendLine("  ${index + 1}. $line") }
+            appendLine("Now the screen shows:")
+        }
+        append(nodes.joinToString("\n") { node ->
         val ref = node.ref
         if (ref != null) {
             "- [${ref}] ${node.role.name.lowercase()}: ${node.label ?: ""}"
         } else {
             "- (not actionable) ${node.role.name.lowercase()}: ${node.label ?: ""}"
         }
+        })
     }
 
     fun plannerSystem(language: String): String {

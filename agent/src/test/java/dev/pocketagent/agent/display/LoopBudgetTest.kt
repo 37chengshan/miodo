@@ -73,7 +73,7 @@ class LoopBudgetTest {
             FlowResult(TaskState.COMPLETED, ActionResult(ActionStatus.COMPLETED, "ok"))
         }
         var turn = 0
-        val planner = DisplayPlanner { _, nodes ->
+        val planner = DisplayPlanner { _, nodes, _ ->
             if (turn++ < 4) {
                 DisplayTool.Tap(checkNotNull(nodes.first { it.ref != null }.ref))
             } else {
@@ -115,7 +115,7 @@ class LoopBudgetTest {
         val gate = DisplayActionSubmitter { _: ActionRequest, _: ObservationStamp ->
             FlowResult(TaskState.COMPLETED, ActionResult(ActionStatus.COMPLETED, "ok"))
         }
-        val planner = DisplayPlanner { _, nodes ->
+        val planner = DisplayPlanner { _, nodes, _ ->
             // The screen never settles and each turn burns the budget; the run must give up.
             clock.advance(40_000)
             DisplayTool.Tap(checkNotNull(nodes.first { it.ref != null }.ref))
@@ -138,5 +138,68 @@ class LoopBudgetTest {
         )
         val result = loop.run("which wifi")
         assertTrue("a run that keeps spending must end: $result", result is LoopResult.HandedBack)
+    }
+
+    @Test
+    fun theModelSeesWhatItAlreadyDid() = kotlinx.coroutines.runBlocking {
+        // FIX1 P1-4: without the done list every turn looks like the first, so the model types the same query
+        // again. The list it receives must be the verified lines from earlier turns.
+        val clock = MutableClock()
+        // A distinct screen per capture, so an action's effect is visible as a change.
+        val frames = (1..12).map { observation(it.toLong(), "step $it") }
+        var index = 0
+        var current = frames.first()
+        // The screen only moves when an action's effect is applied (settle), never between the plan and the
+        // submit — which is exactly the property the step's stamp comparison is there to check.
+        fun advance() { index = (index + 1).coerceAtMost(frames.lastIndex); current = frames[index] }
+        val gate = DisplayActionSubmitter { _: ActionRequest, _: ObservationStamp ->
+            FlowResult(TaskState.COMPLETED, ActionResult(ActionStatus.COMPLETED, "ok"))
+        }
+        val seen = mutableListOf<List<String>>()
+        val emitted = mutableListOf<dev.pocketagent.agent.StepEvent>()
+        var turn = 0
+        val planner = DisplayPlanner { _, nodes, done ->
+            seen += done
+            if (turn++ < 2) {
+                DisplayTool.Tap(checkNotNull(nodes.first { it.ref != null }.ref))
+            } else {
+                DisplayTool.Done("done")
+            }
+        }
+        val loop = DisplayAgentLoop(
+            budget = LoopBudget(),
+            clock = clock,
+            route = null,
+            observe = { current },
+            stamp = { current.stamp() },
+            // Applying the action's effect: same frame for the plan/submit window, new frame afterwards.
+            settle = { advance(); current },
+            planner = planner,
+            submitter = gate,
+            displayId = display,
+            packageName = pkg,
+            emit = { emitted += it },
+            runId = "run-1",
+        )
+        val outcome = loop.run("do it")
+
+        assertTrue("the first turn has no history: ${seen.firstOrNull()}", seen.first().isEmpty())
+        assertTrue(
+            "the second turn is told what the first did: $seen",
+            seen.getOrNull(1)?.isNotEmpty() == true,
+        )
+        assertTrue(
+            "and the history grows: $seen",
+            seen.getOrNull(2) != null && seen[2].size > seen[1].size,
+        )
+    }
+
+    @Test
+    fun theScreenIsShownAfterTheDoneList() {
+        val nodes = listOf(PlanningNode("n0", ElementRole.BUTTON, "Row"))
+        val prompt = dev.pocketagent.agent.ModelPrompts.displayLoopScreen(nodes, listOf("tap:Row"))
+        assertTrue("the history comes first", prompt.indexOf("Already done") < prompt.indexOf("[n0]"))
+        assertTrue("and the screen follows it", prompt.contains("[n0]"))
+        assertTrue("each done line is numbered", prompt.contains("1. tap:Row"))
     }
 }

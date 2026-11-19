@@ -26,12 +26,12 @@ internal class ModelDisplayPlanner(
     private val timeoutMs: Long = 60_000,
 ) : DisplayPlanner {
 
-    override suspend fun next(userText: String, nodes: List<PlanningNode>): DisplayTool {
+    override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool {
         val request = ChatRequest(
             model = model,
             messages = listOf(
                 Message.System(ModelPrompts.displayLoopSystem(language)),
-                Message.User(listOf(Part.Text(userText + "\n\n" + ModelPrompts.displayLoopScreen(nodes)))),
+                Message.User(listOf(Part.Text(userText + "\n\n" + ModelPrompts.displayLoopScreen(nodes, done)))),
             ),
             tools = TOOLS,
             stream = false,

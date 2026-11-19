@@ -43,14 +43,21 @@ internal class DisplayRun(
             clock = clock,
             route = null,
             observe = { current = engine.observeForRun(); current },
-            // Peek, not capture: the step compares the stamp it planned against with the stamp afterwards, and a
-            // capture would make every comparison look like a change.
-            stamp = { current.stamp() },
-            settle = { current = engine.observeForRun(); current },
+            // FIX1 P1-6: this is a peek at what the backend currently holds *without* capturing, which is what the
+            // step's before/after comparison needs. It used to be `current.stamp()` — the cached observation — so
+            // the submitter's check below compared a value with itself and could never fail. Asking the backend
+            // makes the comparison real; the engine's own gate still does the authoritative re-check.
+            stamp = { engine.latestStampForLoop() },
+            // FIX1 P1-3: settle must mean "the screen stopped changing", not "capture again". A slow app was
+            // being reported as STRANDED because three identical captures arrived while it was still loading.
+            settle = { current = settleStable(); current },
             planner = planner,
             submitter = DisplayActionSubmitter { request, plannedAt ->
-                // The engine re-checks the binding and the stamp itself; passing both through keeps one rule.
-                if (plannedAt != current.stamp()) {
+                // A real comparison: `plannedAt` is the stamp the view was built from, and this asks the backend
+                // what it holds *now*. A screen that moved while the model was thinking is refused here rather
+                // than being acted on; the engine's gate re-checks the same thing authoritatively.
+                val now = engine.latestStampForLoop()
+                if (now != null && plannedAt != now) {
                     FlowResult(
                         dev.pocketagent.engine.TaskState.HANDOFF,
                         dev.pocketagent.contracts.ActionResult(
@@ -69,7 +76,56 @@ internal class DisplayRun(
         )
         return loop.run(userText, afterTurn)
     }
+
+    /**
+     * Waits until the screen stops changing, then returns what it settled on.
+     *
+     * [signature] is what "changed" means: the foreground window and its visible labels, never the refs (those
+     * are minted per capture). Two consecutive equal readings are not enough — a list that redraws once between
+     * frames looks equal twice — so this requires the same signature for [STABLE_MS] with a [TIMEOUT_MS] ceiling.
+     */
+    private fun settleStable(): Observation {
+        val deadline = System.currentTimeMillis() + TIMEOUT_MS
+        var last = engine.observeForRun()
+        var lastSignature = signatureOf(last)
+        var stableSince = System.currentTimeMillis()
+        while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(POLL_MS)
+            val next = engine.observeForRun()
+            val signature = signatureOf(next)
+            if (signature == lastSignature) {
+                if (System.currentTimeMillis() - stableSince >= STABLE_MS) return next
+            } else {
+                lastSignature = signature
+                stableSince = System.currentTimeMillis()
+            }
+            last = next
+        }
+        // The ceiling is not an error: a screen that never stops moving is exactly what the loop's own
+        // identical-observation rule reports, and returning here keeps this layer from inventing an outcome.
+        return last
+    }
+
+    private fun signatureOf(observation: Observation): String {
+        val window = dev.pocketagent.engine.ObservationFacts.foregroundWindow(observation)
+        val labels = observation.elements.filter { it.visible }.joinToString("\u0001") { "${it.role}:${it.label}" }
+        return "${window?.pkg}/${window?.windowId}/${observation.blockedApp}/$labels"
+    }
+
+    private companion object {
+        /** How long the screen must be unchanged before it counts as settled. */
+        const val STABLE_MS = 400L
+
+        /** How often to look while settling. */
+        const val POLL_MS = 100L
+
+        /** The settle ceiling; after this the loop decides what a still-moving screen means. */
+        const val TIMEOUT_MS = 3_000L
+    }
 }
+
+/** The backend's current stamp, without capturing: what the gate would plan against right now. */
+private fun ApprovalEngine.latestStampForLoop(): ObservationStamp? = latestStampForRun()
 
 /** The observation this run starts from, through the engine's backend (which is already bound to the display). */
 private fun ApprovalEngine.observeForRun(): Observation = observeForLoop()

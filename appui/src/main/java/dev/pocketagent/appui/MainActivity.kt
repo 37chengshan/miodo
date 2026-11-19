@@ -135,12 +135,17 @@ class MainActivity : ComponentActivity() {
                 steps = listOf("打开$planApp"),
             )
         }
+        // Debug only: --es replayPlanner "tap:Network|done:wifi is home" drives the loop from a recording, so a
+        // device run can prove the wiring without a model key. Release builds ignore it (the flag gates both).
+        val replay = intent.getStringExtra("replayPlanner")
+            ?.takeIf { (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
         val session = SessionHolder.get(applicationContext) {
             if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language), later = { ms, step -> android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(step, ms) }, frames = true).also { s -> repeat(steps) { s.next() }; if (intent.getBooleanExtra("handoff", false)) s.handoff() }
             else EngineSession(
                 applicationContext,
                 if (fixedPlanner) dev.pocketagent.agent.FixedPlanner(fixedPlan, dev.pocketagent.agent.ResourcesTexts(applicationContext))
                 else PrefsPlanner(applicationContext),
+                loopPlanner = replay?.let { spec -> dev.pocketagent.agent.ReplayDisplayPlanner.parse(spec) },
             )
         }
         val gallery = session is FakeSession && intent.getBooleanExtra("gallery", true)

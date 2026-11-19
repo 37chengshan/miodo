@@ -13,9 +13,9 @@ import dev.pocketagent.engine.FlowResult
 import dev.pocketagent.engine.ObservationFacts
 import java.util.UUID
 
-internal data class PlanningNode(val ref: String?, val role: ElementRole, val label: String?)
+data class PlanningNode(val ref: String?, val role: ElementRole, val label: String?)
 
-internal class DisplayPlanningView private constructor(
+class DisplayPlanningView private constructor(
     val stamp: ObservationStamp,
     private val window: Window,
     val nodes: List<PlanningNode>,
@@ -102,7 +102,7 @@ internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
     }
 }
 
-internal sealed interface DisplayTool {
+sealed interface DisplayTool {
     sealed interface NodeAction : DisplayTool {
         val ref: String
         val params: ActionParams
@@ -128,18 +128,22 @@ internal sealed interface DisplayTool {
     data class AskUser(val question: String) : DisplayTool
 }
 
-internal enum class ScrollDirection(val wire: String) { FORWARD("forward"), BACKWARD("backward") }
+enum class ScrollDirection(val wire: String) { FORWARD("forward"), BACKWARD("backward") }
 
-internal fun interface DisplayPlanner {
-    suspend fun next(userText: String, nodes: List<PlanningNode>): DisplayTool
+fun interface DisplayPlanner {
+    /**
+     * @param done what this run has already verified, in order — so the model does not repeat itself. Empty on
+     *   the first turn.
+     */
+    suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool
 }
 
 /** The production adapter checks the planning stamp at ApprovalEngine ingress and uses submit. */
-internal fun interface DisplayActionSubmitter {
+fun interface DisplayActionSubmitter {
     fun submit(request: ActionRequest, plannedAt: ObservationStamp): FlowResult
 }
 
-internal sealed interface DisplayStepResult {
+sealed interface DisplayStepResult {
     data object Refresh : DisplayStepResult
     data object InvalidRef : DisplayStepResult
     data object Wait : DisplayStepResult
@@ -153,7 +157,7 @@ internal sealed interface DisplayStepResult {
 }
 
 /** S4 single-step skeleton. The caller serializes steps, budgets refreshes and settles after COMPLETED. */
-internal class DisplayAgentStep(
+class DisplayAgentStep(
     private val planner: DisplayPlanner,
     private val submitter: DisplayActionSubmitter,
     /**
@@ -171,9 +175,14 @@ internal class DisplayAgentStep(
         actionId: String,
         deadline: Long,
         latestStamp: () -> ObservationStamp?,
+        /**
+         * What this run has already verified, in order; empty on the first turn. Last so a caller that does not
+         * track history can ignore it.
+         */
+        done: List<String> = emptyList(),
     ): DisplayStepResult {
         if (latestStamp() != view.stamp) return DisplayStepResult.Refresh
-        val tool = planner.next(userText, view.nodes)
+        val tool = planner.next(userText, view.nodes, done)
         if (latestStamp() != view.stamp) return DisplayStepResult.Refresh
         return when (tool) {
             DisplayTool.Wait -> DisplayStepResult.Wait

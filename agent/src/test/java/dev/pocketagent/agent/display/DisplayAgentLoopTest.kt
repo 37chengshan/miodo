@@ -134,7 +134,7 @@ class DisplayAgentLoopTest {
         // The model read generation 1 and answers "tap net" — by the time the answer arrives the screen has
         // been re-read as generation 2, where a ref minted for generation 1 means nothing.
         val gate = Gate()
-        val planner = DisplayPlanner { _, _ -> DisplayTool.Tap("net") }
+        val planner = DisplayPlanner { _, _, _ -> DisplayTool.Tap("net") }
         val result = loop(listOf(settings(1), settings(2), settings(3)), planner, gate).run("check wifi")
 
         assertTrue("nothing may be tapped", gate.submissions.isEmpty())
@@ -154,7 +154,7 @@ class DisplayAgentLoopTest {
             ),
         )
         val gate = Gate()
-        val planner = DisplayPlanner { _, nodes ->
+        val planner = DisplayPlanner { _, nodes, _ ->
             // The model can only name a ref it was shown; none of the duplicates has one.
             assertTrue(nodes.none { it.ref != null && it.label == "Network & internet" })
             DisplayTool.Tap("row")
@@ -173,7 +173,7 @@ class DisplayAgentLoopTest {
         val gate = Gate()
         var current = settings(1, "Internet")
         var named: String? = null
-        val planner = DisplayPlanner { _, nodes ->
+        val planner = DisplayPlanner { _, nodes, _ ->
             // The model reads the row while it is still called "Internet"…
             named = named ?: nodes.firstOrNull { it.label?.startsWith("Internet") == true }?.ref
             // …and the phone relabels it before the answer arrives (a real repaint, not a test artefact).
@@ -223,7 +223,7 @@ class DisplayAgentLoopTest {
             stamp = { current.stamp() },
             settle = { settings(2) },
             // One tap, then the model has its answer: a second tap would be a second real tap on the phone.
-            planner = DisplayPlanner { _, nodes ->
+            planner = DisplayPlanner { _, nodes, _ ->
                 if (taps++ == 0) DisplayTool.Tap(checkNotNull(nodes[1].ref)) else DisplayTool.Done("连的是 AndroidWifi")
             },
             submitter = gate,
@@ -244,7 +244,7 @@ class DisplayAgentLoopTest {
     fun theTurnBudgetHandsBackInsteadOfRunningForever() = kotlinx.coroutines.runBlocking {
         // A model that keeps saying "wait" costs a call each time: the budget is what ends it.
         val gate = Gate()
-        val planner = DisplayPlanner { _, _ -> DisplayTool.Wait }
+        val planner = DisplayPlanner { _, _, _ -> DisplayTool.Wait }
         // A screen that changes every turn (a list being scrolled): the only thing that can end this is the budget.
         val frames = (1L..8L).map { settings(it, "Wi-Fi $it") }
         val result = loop(frames, planner, gate, budget = LoopBudget(maxTurns = 3)).run("wait")
@@ -258,7 +258,7 @@ class DisplayAgentLoopTest {
     fun threeIdenticalObservationsHandBackEarly() = kotlinx.coroutines.runBlocking {
         // The screen stopped changing: waiting longer cannot help, and every further call costs money.
         val gate = Gate()
-        val planner = DisplayPlanner { _, _ -> DisplayTool.Wait }
+        val planner = DisplayPlanner { _, _, _ -> DisplayTool.Wait }
         val result = loop(listOf(settings(1)), planner, gate).run("wait")
 
         assertEquals(LoopHandback.STRANDED, (result as LoopResult.HandedBack).reason)
@@ -268,7 +268,7 @@ class DisplayAgentLoopTest {
     fun theDeadlineIsCheckedBeforeEveryTurn() = kotlinx.coroutines.runBlocking {
         val gate = Gate()
         var now = 0L
-        val planner = DisplayPlanner { _, _ -> DisplayTool.Wait }
+        val planner = DisplayPlanner { _, _, _ -> DisplayTool.Wait }
         val frames = (1L..6L).map { settings(it, "Wi-Fi $it") }
         val result = loop(frames, planner, gate, budget = LoopBudget(maxDurationMs = 90_000)) { now }
             .run("wait") { now += 30_000 }
@@ -299,7 +299,7 @@ class DisplayAgentLoopTest {
             observe = { frames.getOrElse(index++) { frames.last() } },
             stamp = { frames.last().stamp() },
             settle = { frames.last() },
-            planner = DisplayPlanner { _, _ -> DisplayTool.Tap("ok") },
+            planner = DisplayPlanner { _, _, _ -> DisplayTool.Tap("ok") },
             submitter = gate,
             displayId = display,
             packageName = pkg,
