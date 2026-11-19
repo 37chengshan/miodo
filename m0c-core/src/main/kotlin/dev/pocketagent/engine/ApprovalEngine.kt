@@ -814,7 +814,7 @@ class ApprovalEngine(
     private fun stateForStage(stage: Stage): TaskState =
         when (stage) {
             Stage.INTENT -> TaskState.IDLE
-            Stage.APPROVAL_REQUESTED -> TaskState.AWAITING_APPROVAL
+            Stage.APPROVAL_REQUESTED, Stage.APPROVAL_AUTO -> TaskState.AWAITING_APPROVAL
             Stage.AUTHORIZED -> TaskState.AUTHORIZED
             Stage.DISPATCHED -> TaskState.UNKNOWN
             Stage.COMPLETED, Stage.REPORTED -> TaskState.COMPLETED

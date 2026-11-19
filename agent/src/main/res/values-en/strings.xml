@@ -33,4 +33,5 @@
     <string name="agent_demo_denied">OK, that message was not sent.</string>
     <string name="agent_blocked_app">“%1$s” is a banking, payment or password app — I don’t work inside it.</string>
     <string name="agent_loop_not_ready">I cannot drive %1$s yet. Nothing was opened.</string>
+    <string name="agent_auto_approved">Approved automatically: to %1$s</string>
 </resources>

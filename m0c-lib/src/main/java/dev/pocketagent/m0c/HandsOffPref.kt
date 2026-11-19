@@ -15,3 +15,12 @@ object HandsOffPref {
     fun get(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY, false)
     fun set(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean(KEY, on).apply() }
 }
+
+/**
+ * Whether this request may be approved by the engine itself.
+ *
+ * Read at request time and never cached: the switch must apply to the very next action, including one already
+ * queued behind a long task. Pure, so the decision is testable without a service or an Activity — the
+ * authenticator only supplies [HandsOffPref.get].
+ */
+fun handsOffApproves(enabled: Boolean): Boolean = enabled

@@ -55,7 +55,7 @@ import java.util.concurrent.TimeUnit
  * main thread through [onMain].
  */
 class M0cService : AccessibilityService() {
-    private object WallClock : Clock {
+    object WallClock : Clock {
         override fun now(): Long = System.currentTimeMillis()
         override fun elapsedRealtime(): Long = android.os.SystemClock.elapsedRealtime()
     }
@@ -88,7 +88,17 @@ class M0cService : AccessibilityService() {
     lateinit var paths: M0Paths
         private set
     lateinit var recorder: E2eRecorder
-        private set
+
+    /**
+     * The journal the running engine writes, kept here so the self-approval can record that it happened.
+     *
+     * Same instance the engine holds, so an `approval_auto` line lands in order with the gate's own lines instead
+     * of in a second file. Replaced together with the engine at every scenario start.
+     */
+    @Volatile
+    private var journalStore: JournalStore? = null
+    fun journal(): JournalStore? = journalStore
+
     lateinit var capsuleUi: BallApprovalUi
         private set
     lateinit var authenticator: AndroidAuthenticator
@@ -298,6 +308,14 @@ class M0cService : AccessibilityService() {
     fun noteAuthReturned() {
         synchronized(this) { authReturnedForPause = true }
     }
+
+    /**
+     * Whether an authentication has returned at least once since the last pause.
+     *
+     * Read-only, for tests: the "pause between app and IME" scenario arms on this flag, so a hands-off run that
+     * forgot to set it would silently skip that scenario instead of failing it.
+     */
+    fun authReturnedSeen(): Boolean = synchronized(this) { authReturnedForPause }
 
     fun pauseBetweenAppAndIme() {
         val shouldPause: Boolean
@@ -1038,6 +1056,7 @@ class M0cService : AccessibilityService() {
             displayBindings = displayBindings,
         )
         val store: JournalStore = HookedJournalStore(JsonlJournalStore(paths.journal))
+        journalStore = store
         return ApprovalEngine(
             config = config,
             observationBackend = observationBackendFor(displayId),
@@ -1523,6 +1542,9 @@ class M0cService : AccessibilityService() {
 
     fun handleDebugCommand(command: String?, intent: Intent) {
         when (command) {
+            // 完全放手: the E2E has to be able to turn the switch on for one run and off again. Same store the
+            // settings page writes, read live per request, so this is the exact path a person would take.
+            "hands-off" -> HandsOffPref.set(this, intent.getStringExtra("on") == "true")
             "start" -> startScenario(
                 scenario = intent.getStringExtra("scenario") ?: "E1-happy-button",
                 nonce = intent.getStringExtra("nonce") ?: System.currentTimeMillis().toString(),

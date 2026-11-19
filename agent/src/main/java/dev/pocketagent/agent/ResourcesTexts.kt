@@ -17,6 +17,7 @@ class ResourcesTexts(private val context: Context) : Texts {
     private fun resourceId(key: TextKey): Int = when (key) {
         TextKey.UnsupportedPkg -> R.string.agent_unsupported_pkg
         TextKey.LoopNotReady -> R.string.agent_loop_not_ready
+        TextKey.AutoApproved -> R.string.agent_auto_approved
         TextKey.Busy -> R.string.agent_busy
         TextKey.PlannerUnconfigured -> R.string.agent_planner_unconfigured
         TextKey.PlannerNetwork -> R.string.agent_planner_network

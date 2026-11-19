@@ -494,6 +494,13 @@ class EngineSession(
                 }
                 updateTask(TaskState.Running, current = done.coerceAtMost(p.steps.size - 1).coerceAtLeast(0))
             }
+            // 完全放手: the engine approved the step itself. It is not "waiting" — nobody is being asked —
+            // but the owner still reads what happened, and the step stays attributed to them.
+            "agent-approval-auto" -> {
+                val to = payload.optString("to", plan?.to ?: "")
+                mutable.update { it.copy(waiting = null, mood = Mood.Working) }
+                say(texts.text(TextKey.AutoApproved, to))
+            }
             "agent-approval" -> {
                 val app = payload.optString("app", plan?.app ?: "M0 Inbox")
                 val to = payload.optString("to", plan?.to ?: "")

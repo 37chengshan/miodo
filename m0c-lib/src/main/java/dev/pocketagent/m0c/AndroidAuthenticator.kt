@@ -3,7 +3,9 @@ package dev.pocketagent.m0c
 import android.util.Log
 import dev.pocketagent.contracts.Approval
 import dev.pocketagent.contracts.AuthResult
+import dev.pocketagent.contracts.Clock
 import dev.pocketagent.contracts.Authenticator
+import dev.pocketagent.contracts.HandsOff
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -37,6 +39,10 @@ class AndroidAuthenticator(
     }
 
     override fun requestAuth(approval: Approval): AuthResult {
+        // 完全放手 (tt 2026-11-19): read live, so switching it off takes effect for the very next request.
+        // What is skipped is the *person* — capsule, ApprovalActivity, unlock. Every check downstream still
+        // runs, which is why an auto-approval cannot send twice.
+        if (handsOffApproves(HandsOffPref.get(service))) return approveAutomatically(approval)
         val request = Pending(approval)
         synchronized(lock) {
             pending = request
@@ -62,6 +68,24 @@ class AndroidAuthenticator(
         }
         return result
     }
+
+    /**
+     * The self-approval path: no capsule, no activity, no unlock — one journal line and one event.
+     *
+     * The event carries exactly what the capsule would have shown (`app`, `to`, `body`), so the task card can
+     * say "approved automatically" for the same step a human would have been asked about.
+     */
+    private fun approveAutomatically(approval: Approval): AuthResult {
+        Log.i(M0cService.TAG, "approval-auto approval=${approval.approvalId}")
+        return autoApprover.approve(approval)
+    }
+
+    private val autoApprover = HandsOffAutoApprover(
+        store = { service.journal() },
+        clock = M0cService.WallClock,
+        event = { type, fields -> service.agentEvent(type, fields) },
+        authReturned = { service.noteAuthReturned() },
+    )
 
     override fun allow() {
         val request = synchronized(lock) {
