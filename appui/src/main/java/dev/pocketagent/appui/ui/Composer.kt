@@ -49,6 +49,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -136,9 +137,7 @@ fun Composer(
     val field = focus ?: remember { androidx.compose.ui.focus.FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-    // The entry sits beside the field, and only moves above it when there is no room (2× font, narrow window).
-    val entryAbove = onVoiceCall != null && callEntryMovesAbove(maxWidth.value, androidx.compose.ui.platform.LocalDensity.current.fontScale)
+    Box(Modifier.fillMaxWidth()) {
     Column(Modifier.fillMaxWidth().padding(horizontal = COMPOSER_EDGE).padding(top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         AnimatedVisibility(problem != null, enter = fadeIn(), exit = fadeOut()) {
             BasicText(problem.orEmpty(), Modifier.padding(horizontal = 16.dp), style = TextStyle(color = t.red, fontSize = IosType.footnote))
@@ -153,11 +152,6 @@ fun Composer(
         // VOICE-UI2 #1: while the bar is open the field becomes the bar in place — same sheet, same height, so the
         // messages above never jump. The row itself is fixed at 44 dp either way.
         val barPhase = voiceBar?.phase
-        // No room beside the field (2x font, narrow window): the same entry, one row up and right-aligned.
-        if (entryAbove) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            val open = onVoiceCall
-            if (open != null) VoiceCallEntry(backdrop, busy = voiceCallBusy, onClick = open)
-        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
             Modifier.weight(1f)
@@ -181,17 +175,6 @@ fun Composer(
             } else {
             // Plus: a plain fill (label at 12 % / 16 % dark), no glass on glass.
             if (!canAttach) Spacer(Modifier.width(4.dp))
-            // FIX1 #9: the field's own microphone, kept beside the field whether or not there is a draft. It sits
-            // left of the primary action so a typed word never hides it, and a second take can land on the first.
-            if (voiceBar == null) {
-                Box(Modifier.size(40.dp).pressableScale(remember { MutableInteractionSource() }, shape = CircleShape).clip(CircleShape)
-                    .background(t.tertiaryFill)
-                    .clickable(enabled = !busy, role = Role.Button, onClickLabel = ctx.getString(R.string.cd_talk), onClick = talk)
-                    .semantics { contentDescription = ctx.getString(R.string.cd_talk) },
-                    contentAlignment = Alignment.Center) {
-                    GlyphIcon(Glyph.Mic, if (busy) t.tertiaryLabel else t.label, size = 19.dp, weight = 2.dp)
-                }
-            }
             if (canAttach) Box {
                 val plusSource = remember { MutableInteractionSource() }
                 val turn by animateFloatAsState(if (menu) 45f else 0f, spring(.6f, 500f), label = "plusTurn")
@@ -220,11 +203,26 @@ fun Composer(
             // disappear with it — otherwise typing a word first makes the microphone unreachable, and a second take
             // after "stop" (which puts the first take into the draft) is impossible too.
             val mode = when { busy -> 2; canSend -> 1; else -> 0 }
+            // iOS parity (tt 2026-11-18): dictation is a plain microphone right of the field, before the main button,
+            // and hidden while a task runs. Words go into the draft; nothing is sent until Send.
+            if (!busy) Box(Modifier.size(40.dp).clip(CircleShape)
+                .clickable(role = Role.Button, onClickLabel = ctx.getString(R.string.cd_talk), onClick = talk)
+                .semantics { contentDescription = ctx.getString(R.string.cd_talk) },
+                contentAlignment = Alignment.Center) {
+                GlyphIcon(Glyph.Mic, t.label, size = 19.dp, weight = 2.dp)
+            }
+            // One main button, as on iOS: stop while running, send when there is something to send, and otherwise the
+            // waveform, which opens the spoken conversation. While the recording bar holds the microphone the waveform
+            // cannot start a call and says why.
+            val callBlocked = mode == 0 && voiceCallBusy != null
             val source = remember { MutableInteractionSource() }
-            val ground by animateColorAsState(if (mode == 2) t.solid else t.blue, tween(180), label = "btn")
+            val ground by animateColorAsState(if (mode == 2) t.solid else t.blue.copy(alpha = if (callBlocked) .4f else 1f), tween(180), label = "btn")
             Box(Modifier.size(40.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground)
-                .clickable(source, null, role = Role.Button) { when (mode) { 1 -> { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); send() }; 2 -> stop(); else -> talk() } }
-                .semantics { contentDescription = ctx.getString(when (mode) { 2 -> R.string.cd_stop; 1 -> R.string.cd_send; else -> R.string.cd_talk }) },
+                .clickable(source, null, enabled = !callBlocked, role = Role.Button) { when (mode) { 1 -> { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); send() }; 2 -> stop(); else -> (onVoiceCall ?: talk)() } }
+                .semantics {
+                    contentDescription = ctx.getString(when { mode == 2 -> R.string.cd_stop; mode == 1 -> R.string.cd_send; onVoiceCall != null -> R.string.cd_voice_call; else -> R.string.cd_talk })
+                    if (callBlocked) stateDescription = voiceCallBusy.orEmpty()
+                },
                 contentAlignment = Alignment.Center) {
                 AnimatedContent(mode, transitionSpec = { (fadeIn(tween(120)) + scaleIn(spring(0.7f, 600f), 0.6f)) togetherWith fadeOut(tween(90)) }, label = "glyph") { m ->
                     when (m) { 2 -> GlyphIcon(Glyph.Stop, t.onSolid, size = 17.dp); 1 -> GlyphIcon(Glyph.ArrowUp, Color.White, size = 16.dp, weight = 2.3.dp); else -> GlyphIcon(Glyph.Wave, Color.White, size = 18.dp) }
@@ -232,10 +230,6 @@ fun Composer(
             }
             }
         }
-        // VOICE-UI2 #2: the spoken conversation has its own entry beside the field, at the same place on both
-        // pages. It is never the field's microphone: that one dictates into the draft, this one opens a call.
-        // Disabled, saying why, while the recording bar holds the microphone.
-        if (!entryAbove && onVoiceCall != null) VoiceCallEntry(backdrop, busy = voiceCallBusy, onClick = onVoiceCall)
         } // the field's Row
     }
     }

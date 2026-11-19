@@ -15,10 +15,9 @@ import dev.pocketagent.appui.ui.FakeCallController
 import dev.pocketagent.appui.ui.LocalTint
 import dev.pocketagent.appui.ui.RecordingBar
 import dev.pocketagent.appui.ui.Tint
-import dev.pocketagent.appui.ui.VoiceCallEntry
+import dev.pocketagent.appui.ui.Composer
 import dev.pocketagent.appui.voice.MicOwner
 import dev.pocketagent.appui.ui.barClock
-import dev.pocketagent.appui.ui.callEntryMovesAbove
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.After
@@ -38,7 +37,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * VOICE-UI2's L1 gate: the two voice features (dictation and the spoken call) exist as two entries with two
- * meanings, they exclude each other on the microphone, and the entry knows when it has to move.
+ * meanings, and they exclude each other on the microphone.
  *
  * Everything here is a rule the UI owns; the audio itself is behind `CallController` / `Recorder` and is not
  * exercised on the JVM.
@@ -55,32 +54,44 @@ class VoiceUi2GateTest {
 
     // ---- two entries, two meanings -------------------------------------------------------------------------
 
-    /**
-     * The call entry is its own control with its own label — never the field's "talk" button. The field's button
-     * says 说话 (dictation), this one says 语音对话 (the call): a screen reader must be able to tell them apart.
-     */
-    @Test fun callEntryIsItsOwnControlWithItsOwnName() {
-        var taps = 0
+    /** The Composer with an empty draft, as the chat and home pages use it. */
+    private fun composer(busy: String?, onCall: () -> Unit, onTalk: () -> Unit) {
         compose.setContent {
-            CompositionLocalProvider(LocalTint provides Tint(false)) { VoiceCallEntry(null, busy = null, onClick = { taps++ }) }
+            CompositionLocalProvider(LocalTint provides Tint(false), dev.pocketagent.appui.ui.LocalNames provides dev.pocketagent.appui.ui.rememberNames()) {
+                Composer(draft = "", onDraft = {}, busy = false, backdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop(),
+                    attachments = emptyList(), onAttach = {}, onRemove = {}, send = {}, stop = {}, talk = onTalk,
+                    onVoiceCall = onCall, voiceCallBusy = busy)
+            }
         }
-        val label = ctx.getString(R.string.cd_voice_call)
-        val talkLabel = ctx.getString(R.string.cd_talk)
-        assertNotEquals("the call entry must not share the dictation button's name", label, talkLabel)
-        compose.onNodeWithContentDescription(label).assertExists().performClick()
-        assertEquals(1, taps)
     }
 
-    /** While the bar holds the microphone the entry cannot be pressed and says why. */
-    @Test fun callEntryIsDisabledWhileTheBarRecords() {
+    /**
+     * iOS parity (tt 2026-11-18): with nothing typed, the main button is the waveform and opens the spoken call.
+     * Dictation stays a separate microphone with its own name — a screen reader must be able to tell them apart.
+     */
+    @Test fun emptyMainButtonOpensTheCallAndDictationIsItsOwnControl() {
+        var calls = 0
+        var talks = 0
+        composer(busy = null, onCall = { calls++ }, onTalk = { talks++ })
+        val label = ctx.getString(R.string.cd_voice_call)
+        val talkLabel = ctx.getString(R.string.cd_talk)
+        assertNotEquals("the call must not share the dictation button's name", label, talkLabel)
+        compose.onNodeWithContentDescription(label).assertExists().performClick()
+        assertEquals(1, calls)
+        assertEquals("the waveform must not start dictation", 0, talks)
+        compose.onNodeWithContentDescription(talkLabel).assertExists().performClick()
+        assertEquals(1, talks)
+        assertEquals(1, calls)
+    }
+
+    /** While the bar holds the microphone the waveform cannot open the call and says why. */
+    @Test fun callIsDisabledWhileTheBarRecords() {
         MicOwner.shared.acquire(MicOwner.Feature.Bar)
-        var taps = 0
+        var calls = 0
         val why = "the recording bar is using the microphone"
-        compose.setContent {
-            CompositionLocalProvider(LocalTint provides Tint(false)) { VoiceCallEntry(null, busy = why, onClick = { taps++ }) }
-        }
+        composer(busy = why, onCall = { calls++ }, onTalk = {})
         compose.onNodeWithContentDescription(ctx.getString(R.string.cd_voice_call)).performClick()
-        assertEquals("a busy entry must not open the call", 0, taps)
+        assertEquals("a busy entry must not open the call", 0, calls)
         val nodes = compose.onAllNodes(androidx.compose.ui.test.hasContentDescription(ctx.getString(R.string.cd_voice_call))).fetchSemanticsNodes()
         val state = nodes.first().config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.StateDescription)
         assertEquals("TalkBack must hear why it is disabled", why, state)
@@ -163,15 +174,6 @@ class VoiceUi2GateTest {
         compose.onNodeWithText(ctx.getString(R.string.voice_bar_no_mic)).assertExists()
         compose.onNodeWithText(ctx.getString(R.string.voice_bar_go_settings)).performClick()
         assertEquals(1, settings)
-    }
-
-    // ---- where the entry goes --------------------------------------------------------------------------------
-
-    /** Beside the field normally; above it at 2× font or in a window too narrow to hold both. */
-    @Test fun entryMovesOnlyWhenThereIsNoRoom() {
-        assertFalse("411 dp at 1× has room beside the field", callEntryMovesAbove(411f, 1f))
-        assertTrue("2× font has none", callEntryMovesAbove(411f, 2f))
-        assertTrue("a narrow window has none either", callEntryMovesAbove(300f, 1f))
     }
 
     // ---- the call ends --------------------------------------------------------------------------------------
