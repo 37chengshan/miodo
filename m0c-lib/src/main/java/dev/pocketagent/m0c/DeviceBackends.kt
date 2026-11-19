@@ -629,14 +629,22 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         // editor's, so the tap legitimately lands in a window that is not the target's. It is not a
         // coordinate guess about screen content and is excluded.
         if (prep.kind == "ime-key") return null
-        val targetWindowId = prep.request.target.windowId
+        // `windowId = 0` means "not filled in" (see `resolveNode`), so it is answered from the
+        // element's own node. A named id is still compared strictly.
+        val resolved = if (prep.request.target.windowId > 0) {
+            null
+        } else {
+            runCatching { service.resolveNode(prep.request.target)?.windowId }.getOrNull()
+                ?.takeIf { it > 0 }
+        }
         val windows = runCatching { service.captureOcclusionWindows() }.getOrNull()
             ?: return ActionResult(ActionStatus.NOT_DISPATCHED, dev.pocketagent.engine.HitTest.OFF_SCREEN)
         val verdict = dev.pocketagent.engine.HitTest.test(
             x = prep.x.toInt(),
             y = prep.y.toInt(),
-            targetWindowId = targetWindowId,
+            targetWindowId = prep.request.target.windowId,
             windows = windows,
+            resolvedTargetWindowId = resolved,
         )
         return when (verdict) {
             is dev.pocketagent.engine.HitTestResult.Clear -> null
@@ -649,6 +657,9 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                         "windowType" to verdict.windowType.name,
                         "pkg" to verdict.pkg,
                         "layer" to verdict.layer.toString(),
+                        "occluderWindowId" to verdict.windowId.toString(),
+                        // 0 means the request carried no id and the node could not supply one.
+                        "resolvedTargetWindowId" to (resolved ?: 0).toString(),
                     ),
                 )
                 // Window type and package only: no title, no text, nothing from inside it.

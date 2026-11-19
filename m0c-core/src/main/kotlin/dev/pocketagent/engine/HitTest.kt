@@ -97,6 +97,8 @@ sealed interface HitTestResult {
         val windowType: WindowType,
         val pkg: String,
         val layer: Int,
+        /** The covering window's platform id. Not text from it; useful when diagnosing a report. */
+        val windowId: Int = 0,
     ) : HitTestResult
 
     /** The point is not inside any window we were given, or the list was empty. */
@@ -131,7 +133,22 @@ object HitTest {
      * target's, the tap is refused — including when the thing on top is one of our own overlays,
      * because "ours" is not "the one we meant to touch".
      */
-    fun test(x: Int, y: Int, targetWindowId: Int, windows: List<OcclusionWindow>): HitTestResult {
+    fun test(
+        x: Int,
+        y: Int,
+        targetWindowId: Int,
+        windows: List<OcclusionWindow>,
+        /**
+         * The window the target element is really in, when the request did not name one.
+         *
+         * `windowId = 0` means "not filled in" throughout the contract: `resolveNode` treats it as
+         * "whichever window matches". Comparing that literal 0 against real window ids made a tap
+         * be refused by the very window it belonged to, which is the e2e failure this fixes. A
+         * missing id is answered from the element's own node; a present one is still compared
+         * strictly, and an unresolvable one is refused.
+         */
+        resolvedTargetWindowId: Int? = null,
+    ): HitTestResult {
         if (windows.isEmpty()) return HitTestResult.OffScreen(OFF_SCREEN)
         val covering = windows.filter { it.contains(x, y) }
         if (covering.isEmpty()) return HitTestResult.OffScreen(OFF_SCREEN)
@@ -140,12 +157,23 @@ object HitTest {
         // not a coin flip).
         val top = covering.maxWithOrNull(compareBy<OcclusionWindow> { it.layer }.thenBy { windows.indexOf(it) })
             ?: return HitTestResult.OffScreen(OFF_SCREEN)
-        if (top.windowId == targetWindowId) return HitTestResult.Clear
+        // A named window is compared strictly; an unnamed one falls back to the element's own
+        // window, and stays refused when even that is unknown.
+        val expected = if (targetWindowId > 0) targetWindowId else resolvedTargetWindowId
+            ?: return HitTestResult.Occluded(
+                reason = OCCLUDED,
+                windowType = top.type,
+                pkg = top.pkg,
+                layer = top.layer,
+                windowId = top.windowId,
+            )
+        if (top.windowId == expected) return HitTestResult.Clear
         return HitTestResult.Occluded(
             reason = OCCLUDED,
             windowType = top.type,
             pkg = top.pkg,
             layer = top.layer,
+            windowId = top.windowId,
         )
     }
 }
