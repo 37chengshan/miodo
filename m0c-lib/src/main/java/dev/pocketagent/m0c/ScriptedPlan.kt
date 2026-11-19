@@ -256,12 +256,14 @@ class ScriptedPlan(
         val display = service.currentTaskDisplay()
         while (android.os.SystemClock.uptimeMillis() <= deadline) {
             val active = runCatching {
-                if (display == dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
-                    service.captureAppWindows().lastOrNull { it.active }?.pkg
-                } else {
-                    // The bound display's own windows, newest first; the top one is the app in front there.
-                    service.captureAppWindowsOn(display).lastOrNull()?.pkg
-                }
+                // The rule lives in TargetLaunch so it is testable without a Service: asking the owner's
+                // screen about a task on a virtual display reports "blocked" for a target that is running.
+                dev.pocketagent.engine.ScreenTarget.appInFront(
+                    displayId = display,
+                    windows = service.captureAppWindowsOn(display).map {
+                        dev.pocketagent.engine.ScreenTarget.Window(it.pkg, it.displayId, it.active, it.focused)
+                    },
+                )
             }.getOrNull()
             if (active == targetPkg) return true
             Thread.sleep(100)

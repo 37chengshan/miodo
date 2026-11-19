@@ -441,27 +441,24 @@ class EngineSession(
                 "EngineSession",
                 "target-launch-decision service=${service != null} display=$display anyVd=${service?.hasAnyVirtualDisplay()} pkg=${p.pkg}",
             )
-            if (display == 0) {
-                // No lease: this is an ordinary foreground launch. But if a lease *is* registered and it simply was
-                // not the one we resolved, starting on the main display is what silently moves an inbox that is
-                // already on the virtual display back to the owner's screen.
-                if (service?.hasAnyVirtualDisplay() == true) {
-                    Log.w("EngineSession", "a virtual display is registered but none resolved; refusing the launch")
-                    return
+            // One launch source, decided in TargetLaunch: a bound display is opened only through its lease
+            // shell, and a lease that did not resolve is a refusal rather than a fallback to the owner's
+            // screen. Both halves are regressions that shipped twice (see TargetLaunchTest).
+            when (val decision = TargetLaunch.decide(display, service?.hasAnyVirtualDisplay() == true)) {
+                TargetLaunch.Decision.Foreground -> {
+                    Log.w("EngineSession", "launch-main-display-path pkg=${p.pkg} activity=$activity")
+                    launcher(intent)
                 }
-                Log.w("EngineSession", "launch-main-display-path pkg=${p.pkg} activity=$activity")
-                launcher(intent)
-            } else {
-                // Starting an activity on another display is a privileged operation: an app can only do it for a
-                // task it already owns there. Without it the platform throws SecurityException, which used to be
-                // swallowed here — the task then observed an inbox that had never left the main display and failed
-                // as `target_unobservable`, blaming the observation layer for a launch that never happened.
-                //
-                // The virtual-display path therefore launches through the engine's shell bridge (S2 owns the
-                // display and can `am start --display`), and reports the refusal if that is unavailable.
-                val launched = service?.launchOnTaskDisplay(p.pkg, activity) ?: false
-                if (!launched) {
-                    Log.w("EngineSession", "target launch on display $display refused; the shell bridge is not available")
+                is TargetLaunch.Decision.OnLeaseDisplay -> {
+                    // Starting an activity on another display is a privileged operation: the app cannot do it,
+                    // and `am start` from the app's uid is refused, so the lease's shell is the only channel.
+                    val launched = service?.launchOnTaskDisplay(p.pkg, activity) ?: false
+                    if (!launched) {
+                        Log.w("EngineSession", "target launch on display ${decision.displayId} refused")
+                    }
+                }
+                is TargetLaunch.Decision.Refused -> {
+                    Log.w("EngineSession", "target launch refused reason=${decision.reason}")
                 }
             }
         }.onFailure { Log.w("EngineSession", "target launch failed", it) }
