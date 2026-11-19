@@ -855,6 +855,49 @@ class M0cService : AccessibilityService() {
         shellTransport = transport
     }
 
+    /**
+     * Builds the shell a virtual display may be launched through, from the pairing this owner already made.
+     *
+     * The product path: the app talks to its own adbd over TLS with the key its pairing produced, so no
+     * host bridge and no root is involved. The endpoint is found through mDNS and the port scan because
+     * `service.adb.tls.port` is not readable by an app, and the peer is refused unless it is loopback
+     * with the certificate the pairing pinned.
+     *
+     * Returns false when there is nothing to build from — no pairing, no endpoint, or no port. The caller
+     * then has no shell, and every virtual-display launch fails closed.
+     */
+    fun armPairingTransport(): Boolean {
+        val dir = pairingStoreDir()
+        val port = runCatching { dev.pocketagent.m0c.display.AdbPortScanner.discover(this) }.getOrNull()
+        if (port == null) {
+            Log.w(TAG, "transport-arm refused reason=no_adb_port")
+            recorder.record("transport-arm", mapOf("ok" to false, "reason" to "no_adb_port"))
+            return false
+        }
+        val (certPem, keyPem) = runCatching { dev.pocketagent.m0c.display.pairing.Pairing.credentials(dir) }
+            .getOrElse {
+                Log.w(TAG, "transport-arm refused reason=no_identity", it)
+                recorder.record("transport-arm", mapOf("ok" to false, "reason" to "no_identity"))
+                return false
+            }
+        val transport = dev.pocketagent.m0c.display.PairingShellTransport(certPem, keyPem, "127.0.0.1", port, dir)
+        // One probe, so a transport that cannot speak is refused now rather than at the first launch.
+        val alive = runCatching { transport.exec("true", timeoutMs = 5_000) }.isSuccess
+        if (!alive) {
+            Log.w(TAG, "transport-arm refused reason=unreachable port=$port")
+            recorder.record("transport-arm", mapOf("ok" to false, "reason" to "unreachable", "port" to port))
+            return false
+        }
+        shellTransport = transport
+        Log.i(TAG, "transport-arm ok port=$port")
+        recorder.record("transport-arm", mapOf("ok" to true, "port" to port))
+        return true
+    }
+
+    /** Where [dev.pocketagent.m0c.display.pairing.Pairing] keeps the key and certificate it must present again. */
+    private fun pairingStoreDir(): String =
+        java.io.File(filesDir, "pairing").apply { mkdirs() }.absolutePath
+
     private data class LeaseBinding(
         val leaseId: String,
         val backend: DisplayObservationBackend,
@@ -1537,9 +1580,42 @@ class M0cService : AccessibilityService() {
             )
 
             // VD-MB-S3: the acceptance run registers and releases a virtual display by its lease.
+            "transport-arm" -> armPairingTransport()
+            // Emulator-only: drive the shell through the host's adb when the pairing path cannot be exercised
+            // there. Same gate as HostAdbInjection, so a release build and a disarmed debug build both refuse.
+            "transport-arm-host" -> {
+                val ok = dev.pocketagent.m0c.display.HostAdbInjection.setEnabled(true)
+                if (ok) setShellTransport(dev.pocketagent.m0c.display.HostAdbShellTransport())
+                Log.i(TAG, "transport-arm-host armed=$ok")
+                recorder.record("transport-arm", mapOf("ok" to ok, "channel" to "host"))
+            }
+            // VD-MB-S3 A: the owner's pairing, driven by the harness. Runs off the main thread because the
+            // handshake takes seconds, and records every outcome so a refusal is never silent.
+            "pair" -> {
+                val port = intent.getIntExtra("port", -1)
+                val code = intent.getStringExtra("code").orEmpty()
+                Thread({
+                    val result = runCatching {
+                        dev.pocketagent.m0c.display.pairing.Pairing.pair(
+                            host = "127.0.0.1",
+                            port = port,
+                            code = code,
+                            storeDir = pairingStoreDir(),
+                        )
+                    }.getOrElse { dev.pocketagent.m0c.display.pairing.Pairing.Result(false, it.toString()) }
+                    recorder.record(
+                        "pair",
+                        mapOf("port" to port, "ok" to result.ok, "detail" to result.detail.take(120)),
+                    )
+                    Log.i(TAG, "pair ok=${result.ok} port=$port detail=${result.detail.take(120)}")
+                }, "m0c-pair").start()
+            }
             "vd-register" -> {
                 val displayId = intent.getIntExtra("display", -1)
                 val leaseId = intent.getStringExtra("lease").orEmpty()
+                // A launch needs a shell, so bring one up before the display is registered: registering first
+                // would leave a window where the display is live and every launch on it must be refused.
+                if (shellTransport == null) armPairingTransport()
                 val ok = registerVirtualDisplay(displayId, leaseId)
                 recorder.record("vd-register", mapOf("display" to displayId, "lease" to leaseId, "ok" to ok))
             }

@@ -122,6 +122,29 @@ object Pairing {
         return factory.generateCertificate(certDer.inputStream()) as X509Certificate
     }
 
+    /**
+     * The identity a later shell must present: the same key and certificate the pairing used.
+     *
+     * A shell that minted a new key would be a device the phone has never authorised, so this hands
+     * back exactly what [pair] stored (or the fresh identity [pair] would create, when nothing is
+     * stored yet). Nothing here is secret beyond the private key itself, which never leaves the app.
+     */
+    fun credentials(storeDir: String?): Pair<ByteArray, ByteArray> {
+        val keys = loadOrCreateIdentity(storeDir)
+        val cert = loadOrCreateCert(keys, storeDir)
+        val certPem = (
+            "-----BEGIN CERTIFICATE-----\n" +
+                Base64.encodeToString(cert.encoded, Base64.NO_WRAP) +
+                "\n-----END CERTIFICATE-----\n"
+            ).toByteArray()
+        val keyPem = (
+            "-----BEGIN PRIVATE KEY-----\n" +
+                Base64.encodeToString(keys.private.encoded, Base64.NO_WRAP) +
+                "\n-----END PRIVATE KEY-----\n"
+            ).toByteArray()
+        return certPem to keyPem
+    }
+
     /** The stored certificate if present, otherwise a freshly signed one. */
     private fun loadOrCreateCert(keys: KeyPair, storeDir: String?): X509Certificate {
         if (storeDir != null) {
