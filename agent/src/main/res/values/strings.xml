@@ -32,4 +32,5 @@
     <string name="agent_demo_approved">已经发给%1$s了。</string>
     <string name="agent_demo_denied">好，这条消息没有发出去。</string>
     <string name="agent_blocked_app">「%1$s」是银行、支付或密码类应用，我不会在里面操作。</string>
+    <string name="agent_loop_not_ready">我还不能操作%1$s。这次什么都没打开。</string>
 </resources>

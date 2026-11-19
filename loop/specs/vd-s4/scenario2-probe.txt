@@ -1,0 +1,7 @@
+STATE=NeedsYou
+WAITING=Handoff
+LAST_REJECTED=none
+Done Open M0 Inbox
+Done Type the message
+Done Wait for approval
+Current Send

@@ -20,8 +20,9 @@ class ModelPromptsTest {
         // Measured, not stylistic: without this sentence the reasoning stayed English (2026-11-18).
         val prompt = ModelPrompts.plannerSystem("zh")
         assertTrue("the reasoning language is stated", prompt.contains("Write all of your reasoning in Simplified Chinese (简体中文)"))
-        assertTrue("the supported app is named", prompt.contains("dev.pocketagent.m0target"))
-        assertTrue("another app must keep its real package", prompt.contains("不要改写成 M0 Inbox"))
+        // S4: the plan chooses the app; the example package is still named so the model knows the format.
+        assertTrue("the package format is shown", prompt.contains("dev.pocketagent.m0target"))
+        assertTrue("the package identifies the app", prompt.contains("包名"))
         assertTrue("the prompt itself is Chinese", hasCjk(prompt))
     }
 
@@ -29,10 +30,9 @@ class ModelPromptsTest {
     fun theEnglishPromptAsksForEnglishReasoning() {
         val prompt = ModelPrompts.plannerSystem("en")
         assertTrue(prompt.contains("Write all of your reasoning in English, because the user reads it."))
-        assertTrue(prompt.contains("do not pretend it is M0 Inbox"))
-        // The demo recipient is a name the model must echo exactly, so it appears verbatim in both languages.
-        assertTrue("the recipient is a name, not a translation", prompt.contains("测试收件人"))
-        assertFalse("nothing else may be Chinese", hasCjk(prompt.replace("测试收件人", "")))
+        assertTrue("the package identifies the app", prompt.contains("package name"))
+        // The prompt itself is English; the Chinese example recipient is gone with the M0-Inbox-only rule.
+        assertFalse("nothing else may be Chinese", hasCjk(prompt))
     }
 
     @Test

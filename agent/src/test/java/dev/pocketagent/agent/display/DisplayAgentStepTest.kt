@@ -40,7 +40,8 @@ class DisplayAgentStepTest {
 
         val result = step.run("Check Wi-Fi", view, "step-1", 2_000) { view.stamp }
 
-        assertEquals(DisplayStepResult.Submitted(gate.result), result)
+        // The step line comes from the dispatched request, not from the model's wording.
+        assertEquals(DisplayStepResult.Submitted(gate.result, "tap:Internet"), result)
         val (request, stamp) = gate.submissions.single()
         assertEquals(view.stamp, stamp)
         assertEquals(observation.generation, request.observationGeneration)

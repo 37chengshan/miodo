@@ -33,6 +33,16 @@ class EngineSession(
      * "pure logic is testable without Android" property and a test can pass fixed strings.
      */
     private val texts: Texts = ResourcesTexts(context),
+    /** Where the stored run mode comes from; null means Auto (previews, and any host without the setting). */
+    private val runModePreference: (() -> RunMode)? = null,
+    /** Where the in-process engine comes from; null-safe for previews and injected by the tests. */
+    private val engineProbe: () -> dev.pocketagent.m0c.M0cService? = { dev.pocketagent.m0c.M0cService.instance },
+    /**
+     * Starts the target activity. The engine is foreground when the owner sends, so this is allowed here; the
+     * seam exists so a test can prove *whether* a launch happened, which is the whole question the belt check
+     * answers.
+     */
+    private val launcher: (Intent) -> Unit = { context.startActivity(it) },
 ) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
 
@@ -101,12 +111,18 @@ class EngineSession(
     }
 
     /** True when the in-process engine accepted the command; there is no cross-package path. */
+    /**
+     * The in-process engine, or null. Everything that touches it goes through here, so a test can see whether
+     * a plan reached it at all — and so no call site has to know the service is a singleton.
+     */
+    private fun engine(): dev.pocketagent.m0c.M0cService? = engineProbe()
+
     private fun command(extras: Map<String, String?>): Boolean {
         val intent = Intent("dev.pocketagent.m0c.CMD").apply {
             putExtra("agentPackage", context.packageName)
             extras.forEach { (k, v) -> if (v != null) putExtra(k, v) }
         }
-        val local = dev.pocketagent.m0c.M0cService.instance
+        val local = engine()
         if (local != null) {
             local.handleDebugCommand(extras["cmd"], intent)
             return true
@@ -136,8 +152,28 @@ class EngineSession(
         mutable.update { it.copy(rows = it.rows + Row.User(++seq, text) + Row.Assistant(++seq, reply)) }
     }
 
-    override fun send(text: String) {
+    /**
+     * The mode the running task was started in, resolved once per send and never re-read afterwards.
+     *
+     * Readable because the UI has to *say* it: the owner picked a mode, and a task that quietly ignored it
+     * would look like the setting does nothing (S5 shows it on the task card).
+     */
+    var activeRunMode: RunMode = RunMode.Auto
+        private set
+
+    /** A send without an override: the stored preference decides, exactly like [send] with empty options. */
+    override fun send(text: String) = send(text, RunOptions())
+
+    /**
+     * The mode this task runs in, resolved **once** when it starts and never re-read: a mid-run change of the
+     * stored preference must not move a task between the hidden display and the owner's screen.
+     *
+     * Every send resolves its own, which is why the plain overload delegates here with no override — a
+     * long-press choice belongs to the one task it was made for (S4 review).
+     */
+    override fun send(text: String, options: RunOptions) {
         if (text.isBlank()) return
+        activeRunMode = options.resolveMode(preferredRunMode())
         if (AgentLogic.rejectsSend(state.value)) {
             say(texts.text(TextKey.Busy))
             return
@@ -212,12 +248,18 @@ class EngineSession(
                     }
                     return@onSuccess
                 }
+                // Refused here, not inside startEngine: the announcement ("opening X, sending this to Y") and
+                // the running task row belong to the send path, and for an app that cannot be driven yet they
+                // would both be a promise the engine never keeps.
+                if (!mayRunScripted(p.pkg)) {
+                    mutable.update {
+                        it.copy(thinking = false, mood = Mood.Tripped,
+                            rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.LoopNotReady, appLabelOf(p))))
+                    }
+                    return@onSuccess
+                }
                 val p = p.copy(
-                    pkg = AgentLogic.resolvePackage(
-                        p.pkg,
-                        context.packageName,
-                        dev.pocketagent.m0c.M0cService.instance?.inboxActivityClass() != null,
-                    ),
+                    pkg = AgentLogic.resolvePackage(p.pkg, context.packageName, bundledInbox()),
                 )
                 plan = p
                 mutable.update { ui ->
@@ -278,7 +320,7 @@ class EngineSession(
     }
 
     private fun startEngine(userText: String, p: AgentPlan) {
-        if (dev.pocketagent.m0c.M0cService.instance == null) {
+        if (engine() == null) {
             failDispatch(texts.text(TextKey.EngineUnreachable))
             return
         }
@@ -318,19 +360,74 @@ class EngineSession(
         }
     }
 
+    /**
+     * S4: one line from the agent loop becomes one line of the task.
+     *
+     * [StepEvent.applyTo] owns the ordering rules (an appended action goes last, an interruption goes before
+     * the step it got in the way of, a late plan cannot replace what already happened), so this only has to
+     * find the row and write it back.
+     */
+    override fun applyStep(event: StepEvent) {
+        mutable.update { ui ->
+            val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
+            // A plan that arrives before the row exists creates it: the loop plans, then acts.
+            if (task == null) {
+                val planned = event.applyTo(emptyList())
+                if (planned.isEmpty()) return@update ui
+                // The row is what the owner reads while the task runs, so an empty title is a blank card.
+                // The plan the loop is working is the truth; when there is none, the step itself names the app.
+                val working = plan
+                return@update ui.copy(
+                    rows = ui.rows + Row.Task(
+                        ++seq,
+                        title = working?.title?.takeIf { it.isNotBlank() } ?: planned.first().text,
+                        app = working?.app?.takeIf { it.isNotBlank() } ?: working?.pkg.orEmpty(),
+                        pkg = working?.pkg.orEmpty(),
+                        steps = planned, upcoming = emptyList(),
+                        state = TaskState.Running, startedAt = clock(),
+                    ),
+                )
+            }
+            val steps = event.applyTo(task.steps)
+            if (steps == task.steps) return@update ui
+            ui.copy(
+                rows = ui.rows.map { if (it.id == task.id) task.copy(steps = steps) else it },
+                // The loop keeps the run alive while it works; the row must say so.
+                mood = if (ui.mood == Mood.Thinking) Mood.Working else ui.mood,
+            )
+        }
+    }
+
+    /**
+     * The stored preference. appui owns the setting (`RunModePref`, SharedPreferences "app"/"run_mode"), and
+     * the engine must not depend on appui — so the host supplies it, defaulting to Auto.
+     */
+    private fun preferredRunMode(): RunMode = runModePreference?.invoke() ?: RunMode.Auto
+
+    /**
+     * Whether [pkg] may run the scripted scenario **in this build**.
+     *
+     * Both gates go through here, and it answers for a planned package and for a resolved one, so the belt
+     * check cannot disagree with the check it is backing up (single APK: the inbox resolves to our package).
+     */
+    private fun mayRunScripted(pkg: String): Boolean =
+        AgentLogic.mayRunScriptedScenario(pkg, context.packageName, bundledInbox())
+
+    private fun bundledInbox(): Boolean = engine()?.inboxActivityClass() != null
+
     /** appui is foreground when the owner sends, so opening the target is allowed here. */
     private fun launchTargetFromForeground(p: AgentPlan) {
+        // Belt and braces: even a caller that forgot the check above cannot bring a foreign app forward.
+        if (!mayRunScripted(p.pkg)) return
         runCatching {
-            val activity = if (p.pkg == context.packageName) {
-                dev.pocketagent.m0c.M0cService.instance?.inboxActivityClass()
-                    ?: "${p.pkg}.inbox.InboxActivity"
-            } else {
-                "${p.pkg}.MainActivity"
-            }
+            val component = AgentLogic.scriptedLaunchComponent(p.pkg, context.packageName, bundledInbox()) ?: return
+            val activity = component.activity
+                ?: engine()?.inboxActivityClass()
+                ?: "${component.pkg}.inbox.InboxActivity"
             val intent = Intent(Intent.ACTION_MAIN)
                 .setClassName(p.pkg, activity)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            context.startActivity(intent)
+            launcher(intent)
         }.onFailure { Log.w("EngineSession", "target launch failed", it) }
         Thread.sleep(600)
     }

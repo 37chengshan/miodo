@@ -1,0 +1,309 @@
+package dev.pocketagent.agent.display
+
+import dev.pocketagent.contracts.ActionParams
+import dev.pocketagent.contracts.ActionRequest
+import dev.pocketagent.contracts.ActionResult
+import dev.pocketagent.contracts.ActionStatus
+import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.Element
+import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.ObservationStamp
+import dev.pocketagent.contracts.Window
+import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.engine.FlowResult
+import dev.pocketagent.engine.TaskState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * VD-MB-S4: the general agent loop, replayed off-device.
+ *
+ * "脱敏回放" — the observations below are the shapes a real Settings screen produces (a list of labelled
+ * rows, one of them actionable), with the labels and refs chosen to reproduce the three ways a model
+ * proposal can go stale between "read the screen" and "act on it":
+ *
+ *  1. it names a ref from an observation that has since been replaced;
+ *  2. it names a ref that two elements share, so it cannot be resolved to one of them;
+ *  3. it names a ref whose element was relabelled in between ("Wi-Fi" turned into "Wi‑Fi"), so acting on it
+ *     would touch something the model did not choose.
+ *
+ * In all three the loop must refuse to submit anything — a wrong tap here is a tap on a real phone — and it
+ * must still hand the task back instead of spinning.
+ */
+class DisplayAgentLoopTest {
+
+    private val pkg = "com.android.settings"
+    private val display = 4
+
+    private fun element(
+        ref: String,
+        label: String?,
+        role: ElementRole = ElementRole.BUTTON,
+        actionable: Boolean = true,
+        windowId: Int = 7,
+    ) = Element(
+        ref = ref,
+        role = role,
+        label = label,
+        pkg = pkg,
+        windowId = windowId,
+        bounds = Bounds(0, 0, 50, 50),
+        actionable = actionable,
+        displayId = display,
+    )
+
+    private fun snapshot(
+        generation: Long,
+        elements: List<Element>,
+        windows: List<Window> = listOf(Window(pkg, WindowType.APPLICATION, windowId = 7, displayId = display)),
+        contentVersion: Long = generation,
+    ) = Observation(
+        taskId = "task",
+        epoch = 1,
+        capturedAt = generation * 100,
+        generation = generation,
+        contentVersion = contentVersion,
+        incarnation = "lease",
+        displayId = display,
+        windows = windows,
+        elements = elements,
+    )
+
+    /** The three-row Settings screen the replay starts from. */
+    private fun settings(generation: Long = 1L, wifiLabel: String = "Internet") = snapshot(
+        generation,
+        listOf(
+            element("net", "Network & internet"),
+            element("wifi", wifiLabel),
+            element("bt", "Bluetooth"),
+            element("about", "About phone"),
+        ),
+    )
+
+    private class Gate : DisplayActionSubmitter {
+        val submissions = mutableListOf<ActionRequest>()
+        var result = FlowResult(TaskState.COMPLETED, ActionResult(ActionStatus.COMPLETED, "ok"))
+
+        override fun submit(request: ActionRequest, plannedAt: ObservationStamp): FlowResult {
+            submissions += request
+            return result
+        }
+    }
+
+    private fun loop(
+        observations: List<Observation>,
+        planner: DisplayPlanner,
+        gate: Gate,
+        budget: LoopBudget = LoopBudget(),
+        route: List<String>? = null,
+        now: () -> Long = { 0L },
+    ): DisplayAgentLoop {
+        var index = 0
+        var current = observations.first()
+        val first = current
+        return DisplayAgentLoop(
+            budget = budget,
+            clock = object : dev.pocketagent.contracts.Clock {
+                override fun now(): Long = now()
+            },
+            route = route,
+            observe = {
+                // Each capture advances the script; the last frame repeats, like a screen that stopped moving.
+                current = observations.getOrElse(index++) { observations.last() }
+                current
+            },
+            // A peek at what the backend currently holds — it does not capture anything.
+            stamp = { current.stamp() },
+            settle = { observations.last() },
+            step = DisplayAgentStep(planner, gate),
+            displayId = first.displayId,
+            packageName = first.windows.single().pkg,
+            emit = { },
+        )
+    }
+
+    // --- the three replays -----------------------------------------------------------------------------
+
+    @Test
+    fun aRefFromTheReplacedObservationIsNeverSubmitted() = kotlinx.coroutines.runBlocking {
+        // The model read generation 1 and answers "tap net" — by the time the answer arrives the screen has
+        // been re-read as generation 2, where a ref minted for generation 1 means nothing.
+        val gate = Gate()
+        val planner = DisplayPlanner { _, _ -> DisplayTool.Tap("net") }
+        val result = loop(listOf(settings(1), settings(2), settings(3)), planner, gate).run("check wifi")
+
+        assertTrue("nothing may be tapped", gate.submissions.isEmpty())
+        assertTrue("the run is handed back, not spun", result is LoopResult.HandedBack)
+    }
+
+    @Test
+    fun aRefTwoElementsShareIsNotActionable() = kotlinx.coroutines.runBlocking {
+        // Two rows carry the same accessibility ref (a real ListView reuses ids per row template). The view
+        // must not offer either of them, and a proposal that names the shared ref cannot be resolved.
+        val duplicated = snapshot(
+            1,
+            listOf(
+                element("row", "Network & internet"),
+                element("row", "Bluetooth"),
+                element("about", "About phone"),
+            ),
+        )
+        val gate = Gate()
+        val planner = DisplayPlanner { _, nodes ->
+            // The model can only name a ref it was shown; none of the duplicates has one.
+            assertTrue(nodes.none { it.ref != null && it.label == "Network & internet" })
+            DisplayTool.Tap("row")
+        }
+        val result = loop(listOf(duplicated, duplicated, duplicated), planner, gate).run("check wifi")
+
+        assertTrue(gate.submissions.isEmpty())
+        assertTrue(result is LoopResult.HandedBack)
+    }
+
+    @Test
+    fun aRefWhoseElementWasRelabelledIsNotSubmitted() = kotlinx.coroutines.runBlocking {
+        // "Wi‑Fi" (the phone's own typography) replaces "Internet" between the moment the model read the
+        // screen and the moment it answered. Acting anyway would touch a row the model never saw: the answer
+        // is discarded and the screen read again.
+        val gate = Gate()
+        var current = settings(1, "Internet")
+        var named: String? = null
+        val planner = DisplayPlanner { _, nodes ->
+            // The model reads the row while it is still called "Internet"…
+            named = named ?: nodes.firstOrNull { it.label?.startsWith("Internet") == true }?.ref
+            // …and the phone relabels it before the answer arrives (a real repaint, not a test artefact).
+            current = settings(2, "Wi‑Fi")
+            DisplayTool.Tap(checkNotNull(named))
+        }
+        val run = DisplayAgentLoop(
+            clock = object : dev.pocketagent.contracts.Clock {
+                override fun now(): Long = 0L
+            },
+            observe = { current },
+            stamp = { current.stamp() },
+            settle = { current },
+            step = DisplayAgentStep(planner, gate),
+            displayId = display,
+            packageName = pkg,
+            route = null,
+            emit = { },
+        )
+        val result = run.run("check wifi")
+
+        assertTrue("a relabelled node must not be acted on", gate.submissions.isEmpty())
+        assertTrue(result is LoopResult.HandedBack)
+    }
+
+    // --- the loop itself ---------------------------------------------------------------------------------
+
+    @Test
+    fun eachActionAppendsExactlyOneStepAndTheLoopSubmitsOnce() = kotlinx.coroutines.runBlocking {
+        val gate = Gate()
+        var taps = 0
+        val events = mutableListOf<dev.pocketagent.agent.StepEvent>()
+        val plan = listOf("打开设置", "查看 Wi-Fi")
+        var index = 0
+        var current = settings(1)
+        val frames = listOf(settings(1), settings(2))
+        val run = DisplayAgentLoop(
+            clock = object : dev.pocketagent.contracts.Clock {
+                override fun now(): Long = 0L
+            },
+            route = plan,
+            observe = {
+                current = frames.getOrElse(index++) { frames.last() }
+                current
+            },
+            stamp = { current.stamp() },
+            settle = { settings(2) },
+            // One tap, then the model has its answer: a second tap would be a second real tap on the phone.
+            step = DisplayAgentStep(DisplayPlanner { _, nodes ->
+                if (taps++ == 0) DisplayTool.Tap(checkNotNull(nodes[1].ref)) else DisplayTool.Done("连的是 AndroidWifi")
+            }, gate),
+            displayId = display,
+            packageName = pkg,
+            emit = { events += it },
+        )
+        val result = run.run("打开设置看看连的是哪个 Wi-Fi")
+
+        assertEquals(1, gate.submissions.size)
+        assertTrue(result is LoopResult.Done)
+        // A known route is planned once; the one action the loop performed is appended once.
+        assertEquals(1, events.count { it is dev.pocketagent.agent.StepEvent.Planned })
+        assertEquals(1, events.count { it is dev.pocketagent.agent.StepEvent.Appended })
+    }
+
+    @Test
+    fun theTurnBudgetHandsBackInsteadOfRunningForever() = kotlinx.coroutines.runBlocking {
+        // A model that keeps saying "wait" costs a call each time: the budget is what ends it.
+        val gate = Gate()
+        val planner = DisplayPlanner { _, _ -> DisplayTool.Wait }
+        // A screen that changes every turn (a list being scrolled): the only thing that can end this is the budget.
+        val frames = (1L..8L).map { settings(it, "Wi-Fi $it") }
+        val result = loop(frames, planner, gate, budget = LoopBudget(maxTurns = 3)).run("wait")
+
+        assertTrue(gate.submissions.isEmpty())
+        assertTrue(result is LoopResult.HandedBack)
+        assertEquals(LoopHandback.TURNS, (result as LoopResult.HandedBack).reason)
+    }
+
+    @Test
+    fun threeIdenticalObservationsHandBackEarly() = kotlinx.coroutines.runBlocking {
+        // The screen stopped changing: waiting longer cannot help, and every further call costs money.
+        val gate = Gate()
+        val planner = DisplayPlanner { _, _ -> DisplayTool.Wait }
+        val result = loop(listOf(settings(1)), planner, gate).run("wait")
+
+        assertEquals(LoopHandback.STRANDED, (result as LoopResult.HandedBack).reason)
+    }
+
+    @Test
+    fun theDeadlineIsCheckedBeforeEveryTurn() = kotlinx.coroutines.runBlocking {
+        val gate = Gate()
+        var now = 0L
+        val planner = DisplayPlanner { _, _ -> DisplayTool.Wait }
+        val frames = (1L..6L).map { settings(it, "Wi-Fi $it") }
+        val result = loop(frames, planner, gate, budget = LoopBudget(maxDurationMs = 90_000)) { now }
+            .run("wait") { now += 30_000 }
+        assertEquals(LoopHandback.TIME, (result as LoopResult.HandedBack).reason)
+    }
+
+    @Test
+    fun anUnexpectedWindowIsReportedAsAnInsertionAndDoesNotCountAsARouteStep() = kotlinx.coroutines.runBlocking {
+        // The Settings screen got a system dialog over it (the classic "rate this app"/permission pop-up).
+        // The route's steps still describe the task; the interruption is inserted, not appended.
+        val gate = Gate()
+        val events = mutableListOf<dev.pocketagent.agent.StepEvent>()
+        val dialog = snapshot(
+            2,
+            listOf(element("ok", "OK", windowId = 9)),
+            windows = listOf(
+                Window(pkg, WindowType.APPLICATION, windowId = 7, displayId = display),
+                Window("android", WindowType.SYSTEM, windowId = 9, displayId = display),
+            ),
+        )
+        var index = 0
+        val frames = listOf(settings(1), dialog)
+        val run = DisplayAgentLoop(
+            route = listOf("打开设置", "查看 Wi-Fi"),
+            clock = object : dev.pocketagent.contracts.Clock {
+                override fun now(): Long = 0L
+            },
+            observe = { frames.getOrElse(index++) { frames.last() } },
+            stamp = { frames.last().stamp() },
+            settle = { frames.last() },
+            step = DisplayAgentStep(DisplayPlanner { _, _ -> DisplayTool.Tap("ok") }, gate),
+            displayId = display,
+            packageName = pkg,
+            emit = { events += it },
+        )
+        run.run("打开设置看看连的是哪个 Wi-Fi")
+
+        assertEquals(1, events.count { it is dev.pocketagent.agent.StepEvent.Inserted })
+        assertEquals(0, events.count { it is dev.pocketagent.agent.StepEvent.Appended })
+    }
+}

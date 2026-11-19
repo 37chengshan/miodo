@@ -17,6 +17,27 @@ interface AgentSession {
     fun say(text: String)
     fun answer(text: String, reply: String)
     fun send(text: String)
+
+    /**
+     * A send with the run's options (the owner may pick a run mode for this one task, by long-pressing send).
+     *
+     * The default ignores [options] so every existing session and test fake stays valid; implementations that
+     * run a task **freeze** the resolved mode when the task starts, and never re-read it afterwards.
+     */
+    fun send(text: String, options: RunOptions) = send(text)
+
+    /**
+     * One [StepEvent] from the agent loop (S4), written into the running task's row.
+     *
+     * The loop reports what it did; the row is the only place the owner sees it. Kept on the session rather
+     * than on the row so every event goes through one place — the task's own step list is never rewritten by a
+     * second writer.
+     *
+     * Default is a no-op: a session that does not run a loop (the gallery, previews, and the many test fakes
+     * that only need `send`) must not be forced to pretend it does.
+     */
+    fun applyStep(event: StepEvent) {}
+
     fun stop()
     fun allow()
     fun deny()

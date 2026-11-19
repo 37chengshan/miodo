@@ -21,6 +21,11 @@ internal class DisplayPlanningView private constructor(
     val nodes: List<PlanningNode>,
     private val targets: Map<String, Element>,
 ) {
+    /**
+     * A ref that two elements share cannot be resolved to one of them, and one whose element was relabelled is
+     * no longer the thing the model chose. Both have no name here: [PlanningNode.ref] is null for them, so the
+     * model can read the label but cannot act on it.
+     */
     fun target(ref: String): ActionTarget? = targets[ref]?.let { element ->
         ActionTarget(
             ref = element.ref,
@@ -65,6 +70,23 @@ internal class DisplayPlanningView private constructor(
     }
 }
 
+/**
+ * The line a verified step shows the owner. Built from the dispatched request, so it names what happened
+ * (which role, which label) rather than what the model intended to do.
+ */
+internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
+    val node = nodes.firstOrNull { it.ref == (tool as? DisplayTool.NodeAction)?.ref }
+    val label = node?.label?.takeIf { it.isNotBlank() } ?: node?.role?.name?.lowercase()
+    return when (tool) {
+        is DisplayTool.Tap -> "tap:" + (label ?: "node")
+        is DisplayTool.Type -> "type:" + (label ?: "field")
+        is DisplayTool.Scroll -> "scroll:" + tool.direction.name.lowercase()
+        DisplayTool.Wait -> "wait"
+        is DisplayTool.Done -> "done"
+        is DisplayTool.AskUser -> "ask"
+    }
+}
+
 internal sealed interface DisplayTool {
     sealed interface NodeAction : DisplayTool {
         val ref: String
@@ -103,7 +125,11 @@ internal sealed interface DisplayStepResult {
     data object Refresh : DisplayStepResult
     data object InvalidRef : DisplayStepResult
     data object Wait : DisplayStepResult
-    data class Submitted(val flow: FlowResult) : DisplayStepResult
+    /**
+     * The gate ran. [line] is what the owner reads for this step, derived from the *request* that was actually
+     * dispatched (never from what the model asked for), so a model cannot relabel a step in the UI.
+     */
+    data class Submitted(val flow: FlowResult, val line: String) : DisplayStepResult
     data class Done(val answer: String) : DisplayStepResult
     data class AskUser(val question: String) : DisplayStepResult
 }
@@ -137,7 +163,7 @@ internal class DisplayAgentStep(
                     params = tool.params,
                     deadline = deadline,
                 )
-                DisplayStepResult.Submitted(submitter.submit(request, view.stamp))
+                DisplayStepResult.Submitted(submitter.submit(request, view.stamp), view.stepLine(tool))
             }
         }
     }

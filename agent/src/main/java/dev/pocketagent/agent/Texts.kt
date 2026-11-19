@@ -23,6 +23,8 @@ interface Texts {
 enum class TextKey {
     /** "I can only do this in the test app for now; %1$s is not supported yet." */
     UnsupportedPkg,
+    /** "I cannot drive this app yet: the general loop is not wired, so I will not open it." */
+    LoopNotReady,
     /**
      * "I don't work inside %1$s: banking, payment and password apps are off limits."
      *
