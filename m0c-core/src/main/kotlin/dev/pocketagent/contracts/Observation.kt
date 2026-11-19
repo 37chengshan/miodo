@@ -205,3 +205,17 @@ fun Observation.displayProblem(displayId: Int): String? = when {
     (imeKey != null && imeKey.displayId != displayId) -> "ime_on_other_display"
     else -> null
 }
+
+/**
+ * VD-MB-S3 round 2: the element an action targets, searched **within the target's own display**.
+ *
+ * `ref` and `windowId` are only unique inside one display, so matching by package and ref alone can return an
+ * element that happens to share the name on another screen — the shape of the double-display counter-example. This
+ * is the one rule used by the observation-side lookups *and* by the SetText read-back, so they cannot drift.
+ */
+fun Observation.observedElement(target: ActionTarget): Element? = elements.firstOrNull {
+    it.displayId == target.displayId &&
+        it.pkg == target.pkg &&
+        it.ref == target.ref &&
+        (target.windowId <= 0 || it.windowId == target.windowId)
+}

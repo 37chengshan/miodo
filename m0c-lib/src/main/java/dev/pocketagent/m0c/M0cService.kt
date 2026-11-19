@@ -28,6 +28,7 @@ import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.InputBackend
 import dev.pocketagent.contracts.JournalStore
+import dev.pocketagent.contracts.MAIN_DISPLAY_ID
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationBackend
 import dev.pocketagent.contracts.WindowType
@@ -356,17 +357,19 @@ class M0cService : AccessibilityService() {
      * Returning an empty list is the fail-closed answer for a display that is gone or has no windows — the caller
      * turns that into "not observable" rather than into an empty-looking screen.
      */
+    /**
+     * S3: the accessibility windows of one display. `windows` is the current display only, which is why a virtual
+     * display was invisible to both the observation and the node lookup; `windowsOnAllDisplays[displayId]` is what
+     * a virtual-display path has to read. A display that is gone reads as empty (fail-closed).
+     */
+    private fun windowsForDisplay(displayId: Int): List<AccessibilityWindowInfo> {
+        if (displayId == MAIN_DISPLAY_ID) return runCatching { windows }.getOrNull().orEmpty()
+        val perDisplay = runCatching { windowsOnAllDisplays }.getOrNull()
+        return runCatching { perDisplay?.get(displayId) }.getOrNull().orEmpty()
+    }
+
     fun captureAppWindowsOn(displayId: Int): List<CapturedWindow> =
-        onMain {
-            val all = if (displayId == 0) {
-                runCatching { windows }.getOrNull().orEmpty()
-            } else {
-                // `windowsOnAllDisplays` is a SparseArray: get() returns null for a display that has gone away.
-                val perDisplay = runCatching { windowsOnAllDisplays }.getOrNull()
-                runCatching { perDisplay?.get(displayId) }.getOrNull().orEmpty()
-            }
-            captureFrom(all, displayId)
-        }
+        onMain { captureFrom(windowsForDisplay(displayId), displayId) }
 
     fun captureAppWindows(): List<CapturedWindow> = captureAppWindowsOn(0)
 
@@ -575,7 +578,10 @@ class M0cService : AccessibilityService() {
 
     fun resolveNode(target: dev.pocketagent.contracts.ActionTarget): AccessibilityNodeInfo? =
         onMain {
-            val all = runCatching { windows }.getOrNull().orEmpty()
+            // S3: a node is resolved on the display the target names. `windows` is the current display only, so a
+            // ref on a virtual screen was looked up on the wrong one (and, worse, could match a same-ref element
+            // there). Same display→windows rule as captureAppWindowsOn, kept in one helper.
+            val all = windowsForDisplay(target.displayId)
             for (window in all) {
                 if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                 val root = runCatching { window.root }.getOrNull() ?: continue
