@@ -92,8 +92,12 @@ class ScenarioWorld(
         engine = buildEngine()
     }
 
-    /** Displays a VD backend is bound to. Initialised before [config], which reads it. */
-    private val boundDisplays = mutableSetOf<Int>()
+    /**
+     * The live bindings, as a real backend would expose them. Initialised before [config], which reads it, and
+     * mutable afterwards so a test can swap a lease mid-approval.
+     */
+    private val bindings = mutableMapOf<Int, dev.pocketagent.contracts.DisplayBinding>()
+    private val displayBindings = dev.pocketagent.contracts.DisplayBindings { displayId -> bindings[displayId] }
 
     private val config: EngineConfig
         get() = EngineConfig(
@@ -104,7 +108,7 @@ class ScenarioWorld(
             approvalTtlMillis = 30_000L,
             recipientRef = "title",
             targetActivity = targetActivity,
-            boundDisplays = boundDisplays.toSet(),
+            displayBindings = displayBindings,
         )
 
     private val hooks = EngineHooks { _, _ -> onBeforeEnqueue?.invoke() }
@@ -496,9 +500,9 @@ class ScenarioWorld(
     // ---- S3: virtual-display binding -------------------------------------------------------------
 
     /** Bind a display, and make the world's observation live on it (as a real VD backend would). */
-    fun withVirtualDisplay(displayId: Int): ScenarioWorld {
+    fun withVirtualDisplay(displayId: Int, leaseId: String = "lease", incarnation: String = "vd"): ScenarioWorld {
         require(displayId != MAIN_DISPLAY_ID) { "display 0 is the hands-off path, not a virtual one" }
-        boundDisplays += displayId
+        bindings[displayId] = dev.pocketagent.contracts.DisplayBinding(displayId, leaseId, incarnation)
         current = current.copy(
             displayId = displayId,
             windows = current.windows.map { it.copy(displayId = displayId) },
@@ -510,7 +514,19 @@ class ScenarioWorld(
 
     /** The lease is gone: the display stops being dispatchable immediately. */
     fun releaseVirtualDisplay() {
-        boundDisplays.clear()
+        bindings.clear()
+        engine = buildEngine()
+    }
+
+    /** A different helper took the same display id: a new lease, and a new backend incarnation. */
+    fun rebindVirtualDisplay(displayId: Int, leaseId: String, incarnation: String) {
+        bindings[displayId] = dev.pocketagent.contracts.DisplayBinding(displayId, leaseId, incarnation)
+        engine = buildEngine()
+    }
+
+    /** The link dropped: the display is still named, but nothing is observing it. */
+    fun disconnectVirtualDisplay() {
+        bindings.clear()
         engine = buildEngine()
     }
 

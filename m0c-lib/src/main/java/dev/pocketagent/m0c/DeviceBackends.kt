@@ -44,6 +44,8 @@ data class CapturedWindow(
     val rootRight: Int,
     val rootBottom: Int,
     val elements: List<Element>,
+    /** S3: the display this window was read from. 0 is the main display (the hands-off path). */
+    val displayId: Int = 0,
 )
 
 /**

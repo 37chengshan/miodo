@@ -45,6 +45,14 @@ data class Approval(
     val issuedElapsed: Long = 0L,
     /** Absolute monotonic expiry instant; immune to wall-clock rollback. */
     val ttlElapsed: Long = Long.MAX_VALUE,
+    /**
+     * The virtual-display binding this approval was granted against, frozen.
+     *
+     * VD-MB-S3 round 2: the gate re-reads the live binding after authentication and again before the commit; it
+     * must still equal this, or a screen that was replaced, rebound or reused under the same display id would
+     * inherit an approval meant for its predecessor.
+     */
+    val displayBinding: dev.pocketagent.contracts.DisplayBinding? = null,
 ) {
     /** True when the monotonic TTL has elapsed at [nowElapsed]. */
     fun isExpired(nowElapsed: Long): Boolean = nowElapsed >= ttlElapsed

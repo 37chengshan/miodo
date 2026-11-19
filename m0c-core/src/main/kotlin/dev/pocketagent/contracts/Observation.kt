@@ -188,3 +188,20 @@ fun Observation.withoutBlockedApp(): Observation {
         blockedApp = droppedElements || droppedKey || blockedOnScreen,
     )
 }
+
+/**
+ * VD-MB-S3 round 2: why a virtual-display observation cannot be used, or null when it can.
+ *
+ * A backend bound to [displayId] is only usable while it is **coherent**: every window and element on that display,
+ * at least one window to look at, and the same display as the backend itself. Each of those is a way a virtual
+ * display fails — it vanished, its helper exited, the read straddled two screens — and each has to end in "not
+ * observable" rather than in an empty-looking screen the engine would happily tap into.
+ */
+fun Observation.displayProblem(displayId: Int): String? = when {
+    this.displayId != displayId -> "wrong_display"
+    windows.isEmpty() -> "no_windows"
+    windows.any { it.displayId != displayId } -> "window_on_other_display"
+    elements.any { it.displayId != displayId } -> "element_on_other_display"
+    (imeKey != null && imeKey.displayId != displayId) -> "ime_on_other_display"
+    else -> null
+}

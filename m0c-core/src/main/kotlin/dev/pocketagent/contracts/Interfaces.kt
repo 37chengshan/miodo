@@ -26,6 +26,32 @@ interface ObservationBackend {
     fun latestContentVersion(): Long? = null
 }
 
+/**
+ * What one virtual display is bound to *right now*.
+ *
+ * [leaseId] identifies the helper/connection that created the screen; [incarnation] identifies the backend
+ * instance observing it. Either changing means a different screen, even when the display id is reused — which is
+ * exactly how an approval captured against the old screen could otherwise land on the new one.
+ */
+data class DisplayBinding(val displayId: Int, val leaseId: String, val incarnation: String)
+
+/**
+ * The live source of display bindings.
+ *
+ * VD-MB-S3 round 2: the engine no longer keeps a copied set of bound displays. It asks this every time it needs
+ * the answer — at precheck, when authentication returns, and immediately before the commit — so a lease that
+ * expires, a helper that exits, a link that drops or a display id that is reused mid-approval all cancel the
+ * action instead of silently re-targeting it. Returning null means "not bound", which is the fail-closed answer.
+ */
+fun interface DisplayBindings {
+    fun currentBinding(displayId: Int): DisplayBinding?
+
+    companion object {
+        /** Nothing is bound: the hands-off world, where only the main display is dispatchable. */
+        val NONE: DisplayBindings = DisplayBindings { null }
+    }
+}
+
 /** S3 observation port bound to one display for a single backend incarnation. */
 interface DisplayObservationBackend : ObservationBackend {
     val displayId: Int
