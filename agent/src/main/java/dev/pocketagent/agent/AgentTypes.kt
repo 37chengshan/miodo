@@ -79,6 +79,19 @@ data class Tap(val x: Float, val y: Float)
  * One picture of the screen the agent is working on, for the floating live window, the approval card and the
  * result card. [seq] grows with every new picture; [tap] is the last tap the agent made before this picture.
  */
+/**
+ * The agent's screen as smooth video (tt 2026-11-18: 60 fps by default, 30/60/90/120 in Settings). The UI hands it
+ * a Surface to draw on; [LiveFrame] stays the per-step still (tap ring, approval and result pictures).
+ */
+interface LiveStream {
+    val width: Int
+    val height: Int
+    fun attach(surface: android.view.Surface)
+    fun detach(surface: android.view.Surface)
+    /** The owner's frame rate; the device side caps it at what the display and encoder can do. */
+    fun setFps(fps: Int)
+}
+
 data class LiveFrame(val image: android.graphics.Bitmap, val seq: Long, val displayId: Int, val tap: Tap? = null)
 
 enum class TaskState { Running, NeedsYou, YourTurn, Done, Failed, Stopped }

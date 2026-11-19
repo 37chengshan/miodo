@@ -39,9 +39,12 @@ interface AgentSession {
 
     /** The agent's screen while a task runs, then its last picture; null when there is nothing to show. */
     val liveFrame: StateFlow<LiveFrame?> get() = NO_FRAME
+    /** Smooth video of the agent's screen while a task runs there; null when there is none (main-screen runs). */
+    val liveStream: StateFlow<LiveStream?> get() = NO_STREAM
 
     /** The owner takes over: the task's app moves to the owner's screen and the agent waits. */
     fun takeOver() {}
 }
 
 private val NO_FRAME: StateFlow<LiveFrame?> = MutableStateFlow<LiveFrame?>(null).asStateFlow()
+private val NO_STREAM: StateFlow<LiveStream?> = MutableStateFlow<LiveStream?>(null).asStateFlow()
