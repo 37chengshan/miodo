@@ -1,4 +1,19 @@
-# 交接文档（主控 → 下一个上下文），2026-11-17 晚
+# 交接文档
+
+## 2026-11-18 晚：tt 对齐后的新方向（最高优先，先读这里）
+- **主线 = 真机主干**：其余支线全部冻结（语音对话/TTS 打磨、危险词、i18n 扩展、银行 App 黑名单等）。银行黑名单已合入，不再投入。
+- 原因：核心承诺「一句话→操作别的 App」从没在真机跑通；规划器 prompt 只允许 M0 Inbox；vivo 唯一一次真跑卡在「打开目标 App」（后台启动被拦，0 次操作交回）。
+- tt 要求：操作过程要**看得见**（像 iOS 那样有步骤），不要黑盒。PhoneGo（HKUDS/PhoneGo，MIT）的虚拟屏方案有 live frame 镜像 + hands-off 主屏模式，可作后续「后台模式」候选，不是现在。
+- 语音入口照 iOS：输入框右侧按钮 = 停止（运行中）/ 发送（有字）/ 波形（空 = 实时语音对话）；输入框里的麦克风只做听写（设置开关）。**删掉单独的电话按钮**。
+- UI：功能完整接入后由 tt 评；如果还不行，以后 UI 一律先 Figma 设计再写。
+- 计划：
+  - R0-a（worker，非 UI）：在用户点发送时由前台 MainActivity 启动目标 App，不再从后台无障碍服务启动。
+  - R0-b（worker + 主控接 UI）：通用 agent 循环 = 读屏（T6 序列化）→ 模型选一个动作（open_app / tap / type / scroll / back / done / ask）→ 经 m0c 闸门执行（敏感动作走审批卡）→ 循环，步数上限；每步在任务卡上显示一行。规划器不再限 M0 Inbox。先 advisor 审架构。
+  - R0-c（模拟器）：设置 App 只读任务 + M0 Inbox 发送。
+  - R1（真机，tt 在场）：先试 i管家「后台弹出界面 / 关联启动」；然后微信给 tt 小号发「我今晚七点到家」，审批，只发一次。
+  - R2：tt 评 UI → 不行就 Figma。
+- 已通知在跑的 worker：提交后待命（msg_42f5d4bf95d6、msg_5d5f8836c267）。W3 报 OWNUI-HITTEST-FIX2 完成（13f1bf4，根因 windowId=0），待主控验收——属于主线，保留。
+
 
 ## 最新（15:30，loop v2）：先读这里
 - 正在做 AUDIT 包（loop/specs/AUDIT-2026-11-17.md，tt 定一次性打包）。三个 worker 在跑：A=AUDIT-A（/tmp/pa-a），W1=AUDIT-F（/tmp/pa-f），W2=AUDIT-E（/tmp/pa-e）。每个都在自己的 git worktree 上，从 t10/integrate 3a7d9a6 拉的分支。
@@ -47,3 +62,10 @@ tt 2026-11-17 授权：**这个项目全权由主控开发和规划**，要求�
 - 审查用 OCR，只在里程碑/高风险改动（tt）；小 UI 改动不审。
 - 不 push、不发布、不花钱；推送前做 P0-push 隐私扫描。exam/ 永不碰；m0/out 不进 commit；角色素材 git-ignore 未定版权。
 - commit 结尾：Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+## 2026-11-18 15:30 快照（压缩后接手先看这里）
+- integrate（/Users/cc/code/pocket-agent-int，t10/integrate）已含：A 单 APK + own-UI 白名单、chats-fix1、think-engine、m1-i18n + i18n-fix1、h-muse（VOICE-UI2/AUDIT-G/AUDIT-H + 交接修复 S1-S3）。:agent/:voice/:appui 全绿。
+- 主控 UI 分支 ui/call-wire（/tmp/pa-ui）= integrate + audit/voice-wire + 接线 6ba38c0；等 W3 VOICE-WIRE-FIX1 合进来后再合 integrate，并在模拟器实测（通知、后台、结束、租约释放）。
+- 模拟器：同一时间最多一台（tt 用电池）。当前轮到 W2 跑 M1-REAL；A 已经 run_e2e 20/20，正在待命。
+- 下一步 UI（主控亲做）：按 /Users/cc/code/esp32/vibedesign-prompts/ 的 015（连续性）、012（气泡材质与动效）、004（圆角 r=R-p）改造聊天页；S4/S5 在 2× 截图里没有复现，等模拟器复核；S6（问候时不显示快捷句）判为按设计。
+- 新调研：DIYgod/pinky（Apache-2.0）= 最接近的开源项目，报告见 loop/specs/PINKY-RESEARCH.md，读完挑 top 项排进 backlog（Words.kt 多语言危险按钮、VirtualDisplay 第二屏、银行/密码 app 屏蔽、触摸即接管）。
