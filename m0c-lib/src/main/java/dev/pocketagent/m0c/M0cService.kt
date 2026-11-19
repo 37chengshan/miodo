@@ -822,7 +822,61 @@ class M0cService : AccessibilityService() {
 
     // ---------------------------------------------------------------- lifecycle
 
-    fun newEngine(taskId: String, waitForTarget: Boolean = true): ApprovalEngine {
+    /**
+     * VD-MB-S3 round 2: the one place a virtual display is registered with the engine.
+     *
+     * A lease comes in (from the S2 helper, via the display port), is registered here, and from then on the engine
+     * both *sees* that display (`DisplayObservationBackend`, whose windows come from `windowsOnAllDisplays`) and
+     * *accepts* actions on it (`EngineConfig.displayBindings`). Unregistering is the same call with the lease, and
+     * a lease that is not current cannot unregister a replacement.
+     */
+    private val displayLeases = java.util.concurrent.ConcurrentHashMap<Int, LeaseBinding>()
+
+    private data class LeaseBinding(
+        val leaseId: String,
+        val backend: DisplayObservationBackend,
+        val binding: dev.pocketagent.contracts.DisplayBinding,
+    )
+
+    fun registerVirtualDisplay(displayId: Int, leaseId: String): Boolean {
+        if (displayId <= dev.pocketagent.contracts.MAIN_DISPLAY_ID || leaseId.isBlank()) return false
+        displayLeases[displayId]?.backend?.close()
+        val backend = DisplayObservationBackend(this, displayId, leaseId, targetPackage)
+        displayLeases[displayId] = LeaseBinding(
+            leaseId = leaseId,
+            backend = backend,
+            binding = dev.pocketagent.contracts.DisplayBinding(displayId, leaseId, backend.incarnation),
+        )
+        Log.i(TAG, "vd-register display=$displayId lease=$leaseId incarnation=${backend.incarnation}")
+        return true
+    }
+
+    /** Unregister only the lease that is current: a stale close must not free a replacement display. */
+    fun unregisterVirtualDisplay(displayId: Int, leaseId: String): Boolean {
+        val current = displayLeases[displayId] ?: return false
+        if (current.leaseId != leaseId) return false
+        current.backend.close()
+        displayLeases.remove(displayId)
+        Log.i(TAG, "vd-unregister display=$displayId lease=$leaseId")
+        return true
+    }
+
+    /** The live binding source the engine reads at precheck, after auth and before the commit. */
+    private val displayBindings = dev.pocketagent.contracts.DisplayBindings { displayId ->
+        displayLeases[displayId]?.binding
+    }
+
+    /** The backend for the display the task is bound to, or null for the hands-off path. */
+    private fun observationBackendFor(displayId: Int): ObservationBackend =
+        displayId.takeIf { it != dev.pocketagent.contracts.MAIN_DISPLAY_ID }
+            ?.let { displayLeases[it]?.backend }
+            ?: DeviceObservationBackend(this, targetPackage, waitForTarget = true)
+
+    fun newEngine(
+        taskId: String,
+        waitForTarget: Boolean = true,
+        displayId: Int = dev.pocketagent.contracts.MAIN_DISPLAY_ID,
+    ): ApprovalEngine {
         val config = EngineConfig(
             taskId = taskId,
             ownPackage = packageName,
@@ -832,11 +886,12 @@ class M0cService : AccessibilityService() {
             recipientRef = "$targetPackage:id/title",
             targetActivity = if (targetPackage == packageName) inboxComponent() else null,
             serviceSessionId = serviceSessionId,
+            displayBindings = displayBindings,
         )
         val store: JournalStore = HookedJournalStore(JsonlJournalStore(paths.journal))
         return ApprovalEngine(
             config = config,
-            observationBackend = DeviceObservationBackend(this, targetPackage, waitForTarget),
+            observationBackend = observationBackendFor(displayId),
             inputBackend = DeviceInputBackend(this),
             authenticator = authenticator,
             clock = WallClock,
@@ -1374,6 +1429,20 @@ class M0cService : AccessibilityService() {
                     "state" to currentEngine?.state?.name,
                 ),
             )
+
+            // VD-MB-S3: the acceptance run registers and releases a virtual display by its lease.
+            "vd-register" -> {
+                val displayId = intent.getIntExtra("display", -1)
+                val leaseId = intent.getStringExtra("lease").orEmpty()
+                val ok = registerVirtualDisplay(displayId, leaseId)
+                recorder.record("vd-register", mapOf("display" to displayId, "lease" to leaseId, "ok" to ok))
+            }
+            "vd-unregister" -> {
+                val displayId = intent.getIntExtra("display", -1)
+                val leaseId = intent.getStringExtra("lease").orEmpty()
+                val ok = unregisterVirtualDisplay(displayId, leaseId)
+                recorder.record("vd-unregister", mapOf("display" to displayId, "lease" to leaseId, "ok" to ok))
+            }
 
             else -> Log.i(TAG, "cmd-unknown command=$command")
         }
