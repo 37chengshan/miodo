@@ -673,7 +673,9 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             runCatching { service.resolveNode(prep.request.target)?.windowId }.getOrNull()
                 ?.takeIf { it > 0 }
         }
-        val windows = runCatching { service.captureOcclusionWindows() }.getOrNull()
+        // FIX3: hit-test against the display the action belongs to. The owner's screen is a different screen.
+        val actionDisplay = prep.request.target.displayId
+        val windows = runCatching { service.captureOcclusionWindowsOn(actionDisplay) }.getOrNull()
             ?: return ActionResult(ActionStatus.NOT_DISPATCHED, dev.pocketagent.engine.HitTest.OFF_SCREEN)
         val verdict = dev.pocketagent.engine.HitTest.test(
             x = prep.x.toInt(),

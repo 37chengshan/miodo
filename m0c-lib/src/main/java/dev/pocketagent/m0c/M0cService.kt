@@ -447,9 +447,20 @@ class M0cService : AccessibilityService() {
      * No `recycle()`: `minSdk` is 34, and `AccessibilityNodeInfo.recycle()` has been a no-op since
      * API 33.
      */
-    fun captureOcclusionWindows(): List<dev.pocketagent.engine.OcclusionWindow> =
+    /**
+     * The windows that can cover a point **on one display**.
+     *
+     * FIX3: this read the owner's screen for every action, so a tap on a virtual display was hit-tested against
+     * the windows of a different screen — the task's own app looked occluded by whatever was on the phone, and
+     * every action was refused as `occluded_by_window`. Hit-testing only means something within one display.
+     */
+    fun captureOcclusionWindowsOn(displayId: Int): List<dev.pocketagent.engine.OcclusionWindow> =
         onMain {
-            val all = runCatching { windows }.getOrNull().orEmpty()
+            val all = if (displayId == MAIN_DISPLAY_ID) {
+                runCatching { windows }.getOrNull().orEmpty()
+            } else {
+                runCatching { windowsOnAllDisplays?.get(displayId) }.getOrNull().orEmpty()
+            }
             val mapped = all.map { window ->
                 val rect = android.graphics.Rect()
                 val hasBounds = runCatching { window.getBoundsInScreen(rect) }.isSuccess &&
