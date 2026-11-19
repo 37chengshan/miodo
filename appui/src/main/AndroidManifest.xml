@@ -13,6 +13,18 @@
     <!-- VD mode: the live window over other apps while the agent works on its own screen (owner-granted). -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+    <!--
+        Package visibility for the agent loop: it must be able to name any app the owner has (already limited to
+        installed apps with a launcher), and it must be able to see a launcher activity in order to start it on the
+        task's display. QUERY_ALL_PACKAGES is deliberately not used: a MAIN/LAUNCHER intent filter is exactly the
+        set of apps a person can open, which is the set the loop is allowed to drive.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
     <application
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
