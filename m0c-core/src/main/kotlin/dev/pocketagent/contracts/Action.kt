@@ -7,6 +7,15 @@ enum class ActionKind {
     SET_TEXT,
     EDITOR_ACTION,
     SCROLL,
+
+    /**
+     * The system back key.
+     *
+     * Not a navigation aid added for convenience: leaving a screen the loop opened is part of working a screen,
+     * and the alternative — tapping a guessed "up" control — is a tap on an element nobody chose. It carries no
+     * target, so it can never be used to reach something the model was not shown.
+     */
+    BACK,
 }
 
 /**
@@ -36,6 +45,9 @@ sealed interface ActionParams {
 
     /** Scroll the target container. */
     data class Scroll(val direction: String) : ActionParams
+
+    /** The system back key. Carries no target: it cannot name an element to act on. */
+    data object Back : ActionParams
 }
 
 val ActionParams.kind: ActionKind
@@ -44,6 +56,7 @@ val ActionParams.kind: ActionKind
         is ActionParams.TapAt -> ActionKind.TAP_XY
         is ActionParams.SetText -> ActionKind.SET_TEXT
         is ActionParams.EditorAction -> ActionKind.EDITOR_ACTION
+        is ActionParams.Back -> ActionKind.BACK
         is ActionParams.Scroll -> ActionKind.SCROLL
     }
 

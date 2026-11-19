@@ -32,6 +32,71 @@ object ModelPrompts {
      *
      * [language] is the app's language (`zh` or `en`, see [reasoningLanguage]).
      */
+    /**
+     * The loop's system message: one tool call per turn, chosen from what is actually on screen.
+     *
+     * Two things this text must never say: that the task is about M0 Inbox (the app was chosen before the loop
+     * started, from the owner's own sentence), and that the model should plan ahead (a plan made without seeing
+     * the screen is a guess, and the loop's whole design is to decide one step at a time).
+     *
+     * [language] is the app's language (`zh` or `en`, see [reasoningLanguage]).
+     */
+    fun displayLoopSystem(language: String): String {
+        val chinese = language.startsWith("zh")
+        val reasoning = if (chinese) {
+            "所有思考用简体中文（简体中文），因为用户读得懂。"
+        } else {
+            "Write all of your reasoning in English, because the user reads it."
+        }
+        val rules = if (chinese) {
+            "你一次只做一个动作：从工具里选一个，参数只用屏幕上给出的 ref。" +
+                "不要编 ref；拿不准就选 wait 再看一遍。" +
+                "屏幕上的东西已经做完、或者能回答问题，就用 done，把答案写清楚。" +
+                "需要只有用户才知道的信息（账号、密码、偏好），用 ask_user。" +
+                "上一个动作的结果不确定时不要重复它。"
+        } else {
+            "Do exactly one action per turn: pick one tool and use only a ref that appears on the screen." +
+                "Never invent a ref; when unsure, choose wait and look again." +
+                "When the screen already answers the owner's question, choose done and write the answer plainly." +
+                "When you need something only the owner knows (an account, a password, a preference), choose ask_user." +
+                "Never repeat an action whose outcome you could not see."
+        }
+        return "You are working one Android screen at a time, on behalf of the owner. " +
+            "Call exactly one tool.\n" + reasoning + "\n" + rules
+    }
+
+    /**
+     * The screen, as the model sees it: an ordered list of rows with the ref it may name.
+     *
+     * A row without a ref is printed without one. That is not an omission — those elements were not actionable,
+     * or two elements shared their ref, so the model may read them and cannot act on them.
+     */
+    internal fun displayLoopScreen(
+        nodes: List<dev.pocketagent.agent.display.PlanningNode>,
+        /**
+         * FIX1 P1-4: what this run has already done, in order.
+         *
+         * Without it the model repeats itself — typing the same query again, tapping the same row — because every
+         * turn looks like the first one. These are the *verified* lines the loop emitted, so the list says what
+         * happened on the phone rather than what the model meant to do.
+         */
+        done: List<String> = emptyList(),
+    ): String = buildString {
+        if (done.isNotEmpty()) {
+            appendLine("Already done in this task (do not repeat these):")
+            done.forEachIndexed { index, line -> appendLine("  ${index + 1}. $line") }
+            appendLine("Now the screen shows:")
+        }
+        append(nodes.joinToString("\n") { node ->
+        val ref = node.ref
+        if (ref != null) {
+            "- [${ref}] ${node.role.name.lowercase()}: ${node.label ?: ""}"
+        } else {
+            "- (not actionable) ${node.role.name.lowercase()}: ${node.label ?: ""}"
+        }
+        })
+    }
+
     fun plannerSystem(language: String): String {
         val chinese = language.startsWith("zh")
         val reasoning = if (chinese) {

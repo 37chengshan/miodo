@@ -36,9 +36,9 @@ class DisplayAgentStepTest {
     fun submitsOneRequestBoundToTheObservedNodeAndPropagatesGateUnknown() = runBlocking {
         val view = view()
         val gate = FakeSubmitter()
-        val step = DisplayAgentStep(DisplayPlanner { _, nodes -> DisplayTool.Tap(checkNotNull(nodes.single().ref)) }, gate)
+        val step = DisplayAgentStep(DisplayPlanner { _, nodes, _ -> DisplayTool.Tap(checkNotNull(nodes.single().ref)) }, gate)
 
-        val result = step.run("Check Wi-Fi", view, "step-1", 2_000) { view.stamp }
+        val result = step.run("Check Wi-Fi", view, "step-1", 2_000, latestStamp = { view.stamp })
 
         // The step line comes from the dispatched request, not from the model's wording.
         assertEquals(DisplayStepResult.Submitted(gate.result, "tap:Internet"), result)
@@ -56,12 +56,12 @@ class DisplayAgentStepTest {
         val view = view()
         var latest = view.stamp
         val gate = FakeSubmitter()
-        val step = DisplayAgentStep(DisplayPlanner { _, nodes ->
+        val step = DisplayAgentStep(DisplayPlanner { _, nodes, _ ->
             latest = latest.copy(contentVersion = latest.contentVersion + 1)
             DisplayTool.Tap(checkNotNull(nodes.single().ref))
         }, gate)
 
-        assertEquals(DisplayStepResult.Refresh, step.run("Check Wi-Fi", view, "step-1", 2_000) { latest })
+        assertEquals(DisplayStepResult.Refresh, step.run("Check Wi-Fi", view, "step-1", 2_000, latestStamp = { latest }))
         assertEquals(0, gate.submissions.size)
     }
 
@@ -70,11 +70,11 @@ class DisplayAgentStepTest {
         val oldRef = checkNotNull(view().nodes.single().ref)
         val refreshed = view(observation.copy(generation = 4))
         val gate = FakeSubmitter()
-        val step = DisplayAgentStep(DisplayPlanner { _, _ -> DisplayTool.Tap(oldRef) }, gate)
+        val step = DisplayAgentStep(DisplayPlanner { _, _, _ -> DisplayTool.Tap(oldRef) }, gate)
 
         assertEquals(
             DisplayStepResult.InvalidRef,
-            step.run("Check Wi-Fi", refreshed, "step-2", 2_000) { refreshed.stamp },
+            step.run("Check Wi-Fi", refreshed, "step-2", 2_000, latestStamp = { refreshed.stamp }),
         )
         assertEquals(0, gate.submissions.size)
     }

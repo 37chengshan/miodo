@@ -10,7 +10,13 @@ class ReleaseFailClosedTest {
         val src = java.io.File("src/main/java/dev/pocketagent/agent/EngineSession.kt").readText()
         assertTrue("no cross-package broadcast may exist", "sendBroadcast" !in src)
         assertTrue("no CommandReceiver fallback may exist", "CommandReceiver" !in src)
-        assertTrue("startEngine must check the engine before command()", src.indexOf("M0cService.instance == null") < src.indexOf("val dispatched = command("))
+        // VD-MC-WIRE: the send path no longer broadcasts a command at all — it runs the loop against the
+        // in-process engine — so the invariant is now "the engine is checked before anything is started".
+        assertTrue(
+            "startEngine must check the engine before starting a run",
+            src.indexOf("val service = engine()") < src.indexOf("DisplayRun("),
+        )
+        assertTrue("the session no longer sends shell commands", "val dispatched = command(" !in src)
     }
 
     @Test fun ownWindowsAreNeverTargets() {

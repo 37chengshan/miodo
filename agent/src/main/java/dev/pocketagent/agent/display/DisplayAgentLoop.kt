@@ -85,29 +85,60 @@ internal class DisplayAgentLoop(
     private val stamp: () -> dev.pocketagent.contracts.ObservationStamp?,
     /** Waits for the screen to stop changing; the caller owns the polling policy. */
     private val settle: () -> Observation,
-    private val step: DisplayAgentStep,
+    private val planner: DisplayPlanner,
+    private val submitter: DisplayActionSubmitter,
     private val displayId: Int,
     private val packageName: String,
     /** A known route (from the planner): planned once up front, then the loop works the screen. */
     private val route: List<String>?,
+    /** Emits with the run id already attached, so a late event can be recognised as late. */
     private val emit: (StepEvent) -> Unit,
+    /** The run these steps belong to. */
+    private val runId: String = "loop",
     private val budget: LoopBudget = LoopBudget(),
     private val clock: Clock = FixedClock,
+    /**
+     * Runs [block] while the budget clock is paused. The gate blocks here when the owner has to approve
+     * something, and that wait is not the agent spending the run's time.
+     */
+
 ) {
-    private val startAt = clock.now()
+    private val elapsed = PausableClock(clock)
+
+    /**
+     * The step, built here so the budget pause is part of the loop rather than something a caller could forget.
+     *
+     * The pause brackets the gate call only: `submit` is where the run waits for a person, and that wait must not
+     * count against the run's 90 seconds. A slow *action* still does.
+     */
+    private val step = DisplayAgentStep(
+        planner = planner,
+        submitter = submitter,
+        aroundSubmit = { body ->
+            elapsed.pause()
+            try {
+                body()
+            } finally {
+                elapsed.resume()
+            }
+        },
+    )
+    private val startAt = elapsed.budgetNow()
 
     /** [afterTurn] runs between turns, so a caller can persist state or check for a stop. */
     suspend fun run(userText: String, afterTurn: () -> Unit = {}): LoopResult {
-        route?.takeIf { it.isNotEmpty() }?.let { emit(StepEvent.Planned(it)) }
+        route?.takeIf { it.isNotEmpty() }?.let { emit(StepEvent.Planned(runId, it)) }
         var turns = 0
         var identical = 0
         var previous: String? = null
+        // FIX1 P1-4: the verified lines, so the model can see what it already did instead of repeating it.
+        val done = mutableListOf<String>()
         var actionId = 0
         var interruptionReported = false
 
         while (true) {
             if (turns >= budget.maxTurns) return LoopResult.HandedBack(LoopHandback.TURNS)
-            if (clock.now() - startAt >= budget.maxDurationMs) return LoopResult.HandedBack(LoopHandback.TIME)
+            if (elapsed.budgetNow() - startAt >= budget.maxDurationMs) return LoopResult.HandedBack(LoopHandback.TIME)
 
             val observation = observe()
             val signature = signatureOf(observation)
@@ -120,7 +151,7 @@ internal class DisplayAgentLoop(
             val interruption = interruptionOver(observation)
             if (interruption != null && !interruptionReported) {
                 interruptionReported = true
-                emit(StepEvent.Inserted(interruption))
+                emit(StepEvent.Inserted(runId, interruption))
             }
 
             val view = DisplayPlanningView.from(observation, displayId, packageName)
@@ -130,8 +161,12 @@ internal class DisplayAgentLoop(
                 userText = userText,
                 view = view,
                 actionId = "vd-${actionId++}",
-                deadline = budget.maxDurationMs,
+                // FIX3: `ActionRequest.deadline` is an ABSOLUTE time (the engine compares it with its own
+                // clock), so passing the budget's duration made every action already expired and every run end
+                // with `deadline_exceeded`. It is "now plus what the run may still spend".
+                deadline = clock.now() + budget.maxDurationMs,
                 latestStamp = stamp,
+                done = done.toList(),
             )
             when (result) {
                 // The screen moved under the proposal: read it again instead of acting. Not a turn — no model
@@ -152,7 +187,10 @@ internal class DisplayAgentLoop(
                         TaskState.COMPLETED -> {
                             // Verified effect: it becomes a line of the task, in dispatch order. A line that
                             // closed an interruption is not a route step, so it is not appended as one.
-                            if (interruption == null) emit(StepEvent.Appended(result.line))
+                            if (interruption == null) {
+                                emit(StepEvent.Appended(runId, result.line))
+                                done += result.line
+                            }
                             settle()
                             afterTurn()
                         }
@@ -198,6 +236,34 @@ internal class DisplayAgentLoop(
             .mapNotNull { it.label }
             .firstOrNull()
         return text ?: overlay.pkg
+    }
+}
+
+/**
+ * Wall time minus the time spent waiting for a person.
+ *
+ * A turn that needs approval blocks inside `submit` until the owner answers (or the approval expires). That wait
+ * is not the agent being slow — it is the owner being asked — so counting it would end a perfectly good run with
+ * `TIME` just because the owner took their time. Pausing is explicit rather than inferred from long submits: a
+ * slow action still counts against the budget.
+ *
+ * Not thread-safe on purpose: one loop runs on one thread, and the pauses bracket a single blocking call.
+ */
+internal class PausableClock(private val delegate: Clock) {
+    private var pausedAt: Long? = null
+    private var pausedTotal: Long = 0
+
+    /** The budget's view of time: elapsed wall time with every paused stretch removed. */
+    fun budgetNow(): Long = delegate.now() - pausedTotal - (pausedAt?.let { delegate.now() - it } ?: 0L)
+
+    fun pause() {
+        if (pausedAt == null) pausedAt = delegate.now()
+    }
+
+    fun resume() {
+        val startedAt = pausedAt ?: return
+        pausedTotal += delegate.now() - startedAt
+        pausedAt = null
     }
 }
 

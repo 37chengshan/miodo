@@ -97,6 +97,24 @@ class ApprovalEngine(
         }
     }
 
+    /**
+     * The screen this run would act on, through the same backend the gate uses.
+     *
+     * Exposed for the loop, which must plan against the observation the gate will verify against: a second
+     * backend reading the same display separately would drift, and the drift would look like a stale plan.
+     */
+    fun observeForLoop(): dev.pocketagent.contracts.Observation =
+        observationBackend.observe(taskId, config.epoch)
+
+    /**
+     * The backend's current stamp, without a capture.
+     *
+     * The loop asks this before submitting, so a screen that moved while the model was thinking is refused
+     * instead of acted on. It is a peek: capturing here would make every comparison look like a change.
+     */
+    fun latestStampForRun(): dev.pocketagent.contracts.ObservationStamp? =
+        (observationBackend as? dev.pocketagent.contracts.DisplayObservationBackend)?.currentStamp()
+
     fun submit(request: ActionRequest): FlowResult {
         require(request.observationGeneration >= 0) { "observationGeneration must be >= 0" }
         journal.record(

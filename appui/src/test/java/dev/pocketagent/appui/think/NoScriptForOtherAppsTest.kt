@@ -50,7 +50,14 @@ class NoScriptForOtherAppsTest {
      * "engine unreachable". What matters is *where* it stops: a refused plan never even asks.
      */
     private fun session(planner: Planner): EngineSession =
-        EngineSession(context, planner, clock = { 1_000L }, engineProbe = { null })
+        EngineSession(
+            context, planner, clock = { 1_000L }, engineProbe = { null },
+            // Robolectric has no package list; the app is "installed and launchable" so the case under test is
+            // the launch, not the lookup.
+            apps = { pkg -> dev.pocketagent.agent.InstalledApps.Result.Ready(
+                dev.pocketagent.agent.LaunchTarget.Resolved(pkg, "$pkg.MainActivity", pkg),
+            ) },
+        )
 
     private fun awaitPlanner(session: EngineSession, timeoutMs: Long = 3_000) {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -67,25 +74,21 @@ class NoScriptForOtherAppsTest {
         session.state.value.rows.filterIsInstance<Row.Assistant>().map { it.text }
 
     @Test
-    fun aPlanForSettingsIsRefusedWithoutOpeningItOrStartingAScript() {
+    fun aPlanForSettingsIsNotRefusedForBeingAForeignApp() {
+        // VD-MC-WIRE replaced "only the inbox" with "any app the owner has": a Settings plan must no longer be
+        // turned away by the *old* gate. Under Robolectric there is no engine and no package manager visibility,
+        // so the run still cannot start — but it must not be the "I cannot drive this app" refusal either.
         val session = session(Planned(plan("com.android.settings", "设置")))
         try {
             session.send("打开设置看看连的是哪个 Wi-Fi")
             awaitPlanner(session)
 
             val said = answers(session)
-            // The session here speaks FixedTexts (English): these cases are about effects, the wording is
-            // asserted by the copy tests.
-            assertTrue("the owner is told why: $said", said.any { it.contains("设置") })
-            assertTrue("and that nothing was opened: $said", said.any { it.contains("Nothing was opened") })
-
-            // The row exists from planning time (the owner sees the task they started), so the row is not the
-            // evidence — the *refusal* is. What must be absent is the announcement the send path makes, and
-            // the run itself: no scripted task may be running for a foreign app.
             assertFalse(
-                "no scripted task may run for a foreign app",
-                session.state.value.rows.any { it is Row.Task && it.state == dev.pocketagent.agent.TaskState.Running },
+                "the old inbox-only refusal must be gone: $said",
+                said.any { it.contains("I cannot drive") },
             )
+            // The inbox's own wording must never describe a task about Settings.
             assertFalse(
                 "the inbox send wording must not appear for another app",
                 said.any { it.contains("sending this message to") },
@@ -96,20 +99,18 @@ class NoScriptForOtherAppsTest {
     }
 
     @Test
-    fun theInboxStillRunsItsScenario() {
-        // The control: the one app the script was written for still goes down the old path. Under Robolectric
-        // there is no engine, so it ends at "engine unreachable" — but it *reached* that point, which the test
-        // above did not.
+    fun theInboxGoesThroughTheSamePathAsAnyOtherApp() {
+        // The inbox is no longer special-cased: it is one more app the loop drives. There is no engine under
+        // Robolectric, so what is asserted is that it is not refused for its package either.
         val session = session(Planned(plan("dev.pocketagent.m0target", "M0 Inbox")))
         try {
             session.send("给测试收件人发消息")
             awaitPlanner(session)
 
             val said = answers(session)
-            assertTrue("the inbox plan is announced: $said", said.any { it.contains("Opening M0 Inbox") })
             assertFalse(
-                "and it is not the 'cannot drive' refusal",
-                said.any { it.contains("Nothing was opened") },
+                "the inbox is not refused by the old gate: $said",
+                said.any { it.contains("I cannot drive") },
             )
         } finally {
             session.close()

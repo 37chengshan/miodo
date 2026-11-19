@@ -33,11 +33,11 @@ class DisplayRunContractTest {
 
     @Test
     fun insertsInterruptionBeforeTheActivePlannedStepAndKeepsCompletedSteps() {
-        val planned = StepEvent.Planned(listOf("打开设置", "查看网络")).applyTo(emptyList())
-        val done = StepEvent.Updated(0, StepState.Done).applyTo(planned)
-        val active = StepEvent.Updated(1, StepState.Current).applyTo(done)
+        val planned = StepEvent.Planned("run-1", listOf("打开设置", "查看网络")).applyTo(emptyList())
+        val done = StepEvent.Updated("run-1", 0, StepState.Done).applyTo(planned)
+        val active = StepEvent.Updated("run-1", 1, StepState.Current).applyTo(done)
 
-        val interrupted = StepEvent.Inserted("关闭提示").applyTo(active)
+        val interrupted = StepEvent.Inserted("run-1", "关闭提示").applyTo(active)
 
         assertEquals(
             listOf(
@@ -47,16 +47,16 @@ class DisplayRunContractTest {
             ),
             interrupted,
         )
-        assertEquals(interrupted, StepEvent.Inserted("关闭提示").applyTo(done))
+        assertEquals(interrupted, StepEvent.Inserted("run-1", "关闭提示").applyTo(done))
     }
 
     @Test
     fun dynamicStepsStayInDispatchOrderAndCannotBeReplacedByALatePlan() {
-        val first = StepEvent.Appended("Find settings").applyTo(emptyList())
-        val completed = StepEvent.Updated(0, StepState.Done).applyTo(first)
-        val second = StepEvent.Appended("Check Wi-Fi").applyTo(completed)
+        val first = StepEvent.Appended("run-1", "Find settings").applyTo(emptyList())
+        val completed = StepEvent.Updated("run-1", 0, StepState.Done).applyTo(first)
+        val second = StepEvent.Appended("run-1", "Check Wi-Fi").applyTo(completed)
 
         assertEquals(listOf(Step("Find settings", StepState.Done), Step("Check Wi-Fi", StepState.Current)), second)
-        assertEquals(second, StepEvent.Planned(listOf("Old plan")).applyTo(second))
+        assertEquals(second, StepEvent.Planned("run-1", listOf("Old plan")).applyTo(second))
     }
 }

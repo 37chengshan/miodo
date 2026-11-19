@@ -142,7 +142,14 @@ class LiveOverlay(context: Context) {
 
     private fun openApp() {
         LiveRequests.open.value = true
-        ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        // FIX2: our own window belongs on the owner's display, never on a lease the loop is reading.
+        val intent = Intent(ctx, MainActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP,
+        )
+        val options = android.app.ActivityOptions.makeBasic().apply {
+            setLaunchDisplayId(dev.pocketagent.agent.TargetLaunch.OWN_UI_DISPLAY)
+        }
+        runCatching { ctx.startActivity(intent, options.toBundle()) }
     }
 
     /** A window outside any activity still needs a lifecycle and saved state for Compose. */

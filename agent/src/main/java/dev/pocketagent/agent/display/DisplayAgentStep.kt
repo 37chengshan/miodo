@@ -13,9 +13,9 @@ import dev.pocketagent.engine.FlowResult
 import dev.pocketagent.engine.ObservationFacts
 import java.util.UUID
 
-internal data class PlanningNode(val ref: String?, val role: ElementRole, val label: String?)
+data class PlanningNode(val ref: String?, val role: ElementRole, val label: String?)
 
-internal class DisplayPlanningView private constructor(
+class DisplayPlanningView private constructor(
     val stamp: ObservationStamp,
     private val window: Window,
     val nodes: List<PlanningNode>,
@@ -26,6 +26,20 @@ internal class DisplayPlanningView private constructor(
      * no longer the thing the model chose. Both have no name here: [PlanningNode.ref] is null for them, so the
      * model can read the label but cannot act on it.
      */
+    /**
+     * The target a target-less action carries.
+     *
+     * Back names no element, so the fields that would identify one are empty. The display still travels, because
+     * the gate refuses a request whose display is not the task's, and the package is the app the run may touch.
+     */
+    fun backTarget(): ActionTarget = ActionTarget(
+        ref = "",
+        pkg = window.pkg,
+        windowId = window.windowId,
+        windowType = window.type,
+        displayId = window.displayId,
+    )
+
     fun target(ref: String): ActionTarget? = targets[ref]?.let { element ->
         ActionTarget(
             ref = element.ref,
@@ -42,11 +56,17 @@ internal class DisplayPlanningView private constructor(
     companion object {
         /** The caller supplies the task's trusted route and an already masked S3 observation. */
         fun from(observation: Observation, displayId: Int, packageName: String): DisplayPlanningView? {
-            if (observation.generation < 0 || observation.contentVersion < 0 || !observation.isOnDisplay(displayId)) {
+            if (observation.generation < 0 || observation.contentVersion < 0) {
+                return null
+            }
+            if (!observation.isOnDisplay(displayId)) {
                 return null
             }
             val safe = observation.withoutBlockedApp()
             if (safe.blockedApp) return null
+            // A window that is not the task's app is not a view the loop may act on. This is the check that used
+            // to live in the observation backend; keeping it here is what makes "another app is in front" a
+            // refusal at the planning layer rather than an empty screen that looks like a broken observation.
             val window = ObservationFacts.foregroundWindow(safe) ?: return null
             if (window.pkg != packageName || window.windowId <= 0) return null
 
@@ -82,12 +102,13 @@ internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
         is DisplayTool.Type -> "type:" + (label ?: "field")
         is DisplayTool.Scroll -> "scroll:" + tool.direction.name.lowercase()
         DisplayTool.Wait -> "wait"
+        is DisplayTool.Back -> "back"
         is DisplayTool.Done -> "done"
         is DisplayTool.AskUser -> "ask"
     }
 }
 
-internal sealed interface DisplayTool {
+sealed interface DisplayTool {
     sealed interface NodeAction : DisplayTool {
         val ref: String
         val params: ActionParams
@@ -106,22 +127,29 @@ internal sealed interface DisplayTool {
     }
 
     data object Wait : DisplayTool
+
+    /** The system back key: the one action that names no node, so it can never reach an unshown element. */
+    data object Back : DisplayTool
     data class Done(val answer: String) : DisplayTool
     data class AskUser(val question: String) : DisplayTool
 }
 
-internal enum class ScrollDirection(val wire: String) { FORWARD("forward"), BACKWARD("backward") }
+enum class ScrollDirection(val wire: String) { FORWARD("forward"), BACKWARD("backward") }
 
-internal fun interface DisplayPlanner {
-    suspend fun next(userText: String, nodes: List<PlanningNode>): DisplayTool
+fun interface DisplayPlanner {
+    /**
+     * @param done what this run has already verified, in order — so the model does not repeat itself. Empty on
+     *   the first turn.
+     */
+    suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool
 }
 
 /** The production adapter checks the planning stamp at ApprovalEngine ingress and uses submit. */
-internal fun interface DisplayActionSubmitter {
+fun interface DisplayActionSubmitter {
     fun submit(request: ActionRequest, plannedAt: ObservationStamp): FlowResult
 }
 
-internal sealed interface DisplayStepResult {
+sealed interface DisplayStepResult {
     data object Refresh : DisplayStepResult
     data object InvalidRef : DisplayStepResult
     data object Wait : DisplayStepResult
@@ -135,9 +163,17 @@ internal sealed interface DisplayStepResult {
 }
 
 /** S4 single-step skeleton. The caller serializes steps, budgets refreshes and settles after COMPLETED. */
-internal class DisplayAgentStep(
+class DisplayAgentStep(
     private val planner: DisplayPlanner,
     private val submitter: DisplayActionSubmitter,
+    /**
+     * Brackets exactly the gate call.
+     *
+     * `submit` blocks until the owner answers, and that wait is not the agent spending the run's budget. The
+     * bracket lives here rather than around the whole step so a slow *action* still counts against the budget —
+     * only the person's thinking time is excluded.
+     */
+    private val aroundSubmit: (() -> FlowResult) -> FlowResult = { it() },
 ) {
     suspend fun run(
         userText: String,
@@ -145,12 +181,29 @@ internal class DisplayAgentStep(
         actionId: String,
         deadline: Long,
         latestStamp: () -> ObservationStamp?,
+        /**
+         * What this run has already verified, in order; empty on the first turn. Last so a caller that does not
+         * track history can ignore it.
+         */
+        done: List<String> = emptyList(),
     ): DisplayStepResult {
         if (latestStamp() != view.stamp) return DisplayStepResult.Refresh
-        val tool = planner.next(userText, view.nodes)
+        val tool = planner.next(userText, view.nodes, done)
         if (latestStamp() != view.stamp) return DisplayStepResult.Refresh
         return when (tool) {
             DisplayTool.Wait -> DisplayStepResult.Wait
+            // Back needs no ref and therefore needs no view lookup; it still goes through the gate.
+            DisplayTool.Back -> {
+                val request = ActionRequest(
+                    actionId = actionId,
+                    toolCallId = actionId,
+                    observationGeneration = view.stamp.generation,
+                    target = view.backTarget(),
+                    params = ActionParams.Back,
+                    deadline = deadline,
+                )
+                DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, "back")
+            }
             is DisplayTool.Done -> DisplayStepResult.Done(tool.answer)
             is DisplayTool.AskUser -> DisplayStepResult.AskUser(tool.question)
             is DisplayTool.NodeAction -> {
@@ -163,7 +216,7 @@ internal class DisplayAgentStep(
                     params = tool.params,
                     deadline = deadline,
                 )
-                DisplayStepResult.Submitted(submitter.submit(request, view.stamp), view.stepLine(tool))
+                DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, view.stepLine(tool))
             }
         }
     }

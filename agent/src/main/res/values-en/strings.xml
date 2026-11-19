@@ -34,4 +34,18 @@
     <string name="agent_blocked_app">“%1$s” is a banking, payment or password app — I don’t work inside it.</string>
     <string name="agent_loop_not_ready">I cannot drive %1$s yet. Nothing was opened.</string>
     <string name="agent_auto_approved">Approved automatically: to %1$s</string>
+    <string name="agent_loop_done">Done: %1$s</string>
+    <string name="agent_loop_ask">I need you: %1$s</string>
+    <string name="agent_loop_handed_back">I stopped: %1$s</string>
+    <string name="agent_loop_launch_refused">I did not open %1$s: %2$s</string>
+    <string name="agent_reason_turns">this task has used up its steps</string>
+    <string name="agent_reason_time">this task has run out of time</string>
+    <string name="agent_reason_stranded">the screen stopped changing</string>
+    <string name="agent_reason_engine">the phone would not carry out the step</string>
+    <string name="agent_reason_uncertain">I could not tell whether the last step happened, so I did not repeat it</string>
+    <string name="agent_reason_no_view">I could not read the screen of %1$s</string>
+    <string name="agent_refusal_not_installed">it is not installed on this phone</string>
+    <string name="agent_refusal_no_launcher">it has no app to open</string>
+    <string name="agent_refusal_blocked">it is on the list of apps I never touch (bank, wallet, password manager)</string>
+    <string name="agent_plan_ready_app">Opening %1$s and working through what is on screen.</string>
 </resources>

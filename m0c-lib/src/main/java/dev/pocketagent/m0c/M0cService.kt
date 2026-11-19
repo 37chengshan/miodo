@@ -447,9 +447,20 @@ class M0cService : AccessibilityService() {
      * No `recycle()`: `minSdk` is 34, and `AccessibilityNodeInfo.recycle()` has been a no-op since
      * API 33.
      */
-    fun captureOcclusionWindows(): List<dev.pocketagent.engine.OcclusionWindow> =
+    /**
+     * The windows that can cover a point **on one display**.
+     *
+     * FIX3: this read the owner's screen for every action, so a tap on a virtual display was hit-tested against
+     * the windows of a different screen — the task's own app looked occluded by whatever was on the phone, and
+     * every action was refused as `occluded_by_window`. Hit-testing only means something within one display.
+     */
+    fun captureOcclusionWindowsOn(displayId: Int): List<dev.pocketagent.engine.OcclusionWindow> =
         onMain {
-            val all = runCatching { windows }.getOrNull().orEmpty()
+            val all = if (displayId == MAIN_DISPLAY_ID) {
+                runCatching { windows }.getOrNull().orEmpty()
+            } else {
+                runCatching { windowsOnAllDisplays?.get(displayId) }.getOrNull().orEmpty()
+            }
             val mapped = all.map { window ->
                 val rect = android.graphics.Rect()
                 val hasBounds = runCatching { window.getBoundsInScreen(rect) }.isSuccess &&
@@ -799,6 +810,17 @@ class M0cService : AccessibilityService() {
     private val gestureCompletion = dev.pocketagent.engine.GestureCompletionRegistry()
 
     /** Enqueues exactly one physical gesture; no waits or retries. */
+    /**
+     * Presses the system back key once.
+     *
+     * Back is not sensitive: it carries no target and no text, so it cannot be used to reach an element the model
+     * was not shown, and it cannot submit anything. It still goes through the same gate as every other action —
+     * this is only the physical injection.
+     */
+    fun pressBack(): Boolean = runCatching {
+        performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+    }.getOrDefault(false)
+
     fun dispatchGestureAt(x: Float, y: Float): Long {
         val gestureId = gestureCompletion.begin()
         val path = Path().apply { moveTo(x, y) }
@@ -1070,6 +1092,22 @@ class M0cService : AccessibilityService() {
         )
     }
 
+    /**
+     * Starts one of our own activities, always on the owner's display.
+     *
+     * FIX2: after `am start --display N` the virtual display can become where new activities land by default, so
+     * an approval card would open on top of the very window the loop is reading — and the loop would then report
+     * the target as unobservable. Pinning to [dev.pocketagent.engine.OwnUiDisplay.OWNER] is the whole fix; the
+     * display is never taken from a caller.
+     */
+    private fun startOwnUi(intent: Intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val options = android.app.ActivityOptions.makeBasic().apply {
+            setLaunchDisplayId(dev.pocketagent.engine.OwnUiDisplay.forOwnUi())
+        }
+        startActivity(intent, options.toBundle())
+    }
+
     fun startApprovalActivity(approval: Approval) {
         val intent = Intent(this, ApprovalActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
@@ -1078,7 +1116,9 @@ class M0cService : AccessibilityService() {
             putExtra("body", approval.effectDigest.body)
             putExtra("targetPkg", approval.action.target.pkg)
         }
-        onMain { startActivity(intent) }
+        // FIX2: the approval card is our UI, so it opens on the owner's display. On a lease it would cover the
+        // very screen the loop is reading, and the run would report the target as unobservable.
+        onMain { startOwnUi(intent) }
     }
 
     fun startDemoActivity() {
@@ -1088,7 +1128,7 @@ class M0cService : AccessibilityService() {
             putExtra("demo", true)
         }
         Log.i(TAG, "uidemo-start-activity")
-        startActivity(intent)
+        startOwnUi(intent)
     }
 
     fun finishApprovalActivity() {
@@ -1287,6 +1327,29 @@ class M0cService : AccessibilityService() {
         val plan = ScriptedPlan(this, engine, scenario, nonce, taskId, plannedBody, displayId = taskDisplayId())
         planThread = Thread({ plan.run() }, "m0c-plan-$scenario").apply { start() }
         Log.i(TAG, "scenario-started $scenario nonce=$nonce fault=$fault")
+    }
+
+    /**
+     * Ends the engine a task was using, whoever ended it.
+     *
+     * FIX1 P1-7: a task that finishes (Done, handed back, refused, or an exception in the loop) must stop the
+     * engine it created. `ApprovalEngine` holds the observation backend, the flight slot and the pending
+     * approval — leaving one behind means a later task reuses state that belongs to a finished run, and an
+     * approval still waiting on the old engine can be answered into a world that has moved on.
+     *
+     * The display lease is deliberately *not* closed here: it outlives a task by design (the helper owns it, and
+     * the owner may run another task on the same screen). It is released by `unregisterVirtualDisplay` or by the
+     * helper exiting, which is the rule S2 established.
+     */
+    fun endEngineFor(taskId: String) {
+        if (currentTaskId != taskId) return
+        runCatching { currentEngine?.stop() }
+        currentEngine = null
+        currentTaskId = null
+        authenticator.abortPending()
+        finishApprovalActivity()
+        capsuleUi.hide()
+        Log.i(TAG, "engine-ended task=$taskId")
     }
 
     fun debugStop() {

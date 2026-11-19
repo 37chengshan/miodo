@@ -48,7 +48,14 @@ class EngineThoughtTest {
         }
     }
 
-    private fun session(planner: Planner): EngineSession = EngineSession(context, planner, clock = { 1_000L })
+    // Robolectric has no package list, so the plan's app is "installed and launchable" by construction; these
+    // tests are about the thought row, not about what is on the phone.
+    private fun session(planner: Planner): EngineSession = EngineSession(
+        context, planner, clock = { 1_000L },
+        apps = { pkg -> dev.pocketagent.agent.InstalledApps.Result.Ready(
+            dev.pocketagent.agent.LaunchTarget.Resolved(pkg, "$pkg.MainActivity", pkg),
+        ) },
+    )
 
     private fun awaitRows(timeoutMs: Long = 5_000, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs

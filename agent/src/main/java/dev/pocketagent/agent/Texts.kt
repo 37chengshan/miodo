@@ -25,6 +25,15 @@ enum class TextKey {
     UnsupportedPkg,
     /** "I cannot drive this app yet: the general loop is not wired, so I will not open it." */
     LoopNotReady,
+
+    /**
+     * "Opening %1$s and working through what is on screen."
+     *
+     * The other announcement ([PlanReady]) names a recipient, which only a send task has. A task that asks the
+     * agent to look something up in an app has nobody to send to, and telling the owner otherwise would be a
+     * promise about a message that does not exist.
+     */
+    PlanReadyApp,
     /** "Approved automatically: to %1$s" — hands-off approved a step nobody was asked about. */
     AutoApproved,
     /**
@@ -46,6 +55,32 @@ enum class TextKey {
     Rejected,
     CommandNotDelivered,
     TargetLaunchBlocked,
+
+    /** The loop finished: "Done: %1$s" — %1$s is the answer it read off the screen. */
+    LoopDone,
+
+    /** The loop needs the owner: "I need you: %1$s" — %1$s is the question the model asked. */
+    LoopAsk,
+
+    /** The loop gave up and handed the task back: "I stopped: %1$s" — %1$s is the reason. */
+    LoopHandedBack,
+
+    /** The loop could not open the app: "I did not open %1$s: %2$s" — reason is one of the LaunchTarget refusals. */
+    LoopLaunchRefused,
+
+    // ---- why a run stopped, in the owner's terms (one key each, so both languages exist) ----
+    ReasonTurns,
+    ReasonTime,
+    ReasonStranded,
+    ReasonEngine,
+    ReasonUncertain,
+    /** "I could not read the screen of %1$s." */
+    ReasonNoView,
+
+    // ---- why an app was not opened ----
+    RefusalNotInstalled,
+    RefusalNoLauncher,
+    RefusalBlocked,
 
     /** "Opening %1$s, sending this message to %2$s." */
     PlanReady,

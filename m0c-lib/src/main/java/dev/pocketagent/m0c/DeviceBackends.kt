@@ -193,6 +193,16 @@ private data class SemanticPreparation(
     override val description: String = "semantic:${request.actionId}"
 }
 
+/**
+ * The system back key. It resolves nothing, so there is no target to go stale and nothing to rebind: the whole
+ * action is "press back once", which is why it is the one gesture that can be prepared without an element.
+ */
+private data class BackPreparation(
+    val request: ActionRequest,
+) : AndroidPreparation() {
+    override val description: String = "back:${request.actionId}"
+}
+
 private data class GesturePreparation(
     val request: ActionRequest,
     val sensitive: Boolean,
@@ -251,6 +261,8 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                 }
 
                 is ActionParams.EditorAction -> prepareEditor(request, sensitive, cancelled)
+                // Back names no element: nothing to resolve, nothing that can be relabelled under us.
+                ActionParams.Back -> InputPreparationResult.Ready(BackPreparation(request))
                 is ActionParams.Scroll -> {
                     val node = service.resolveNode(request.target)
                         ?: return failed("node_missing")
@@ -277,6 +289,8 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                 val target = findObserved(prep.request, finalObservation)
                 if (target == null) failed("target_missing_at_rebind") else InputPreparationResult.Ready(prep)
             }
+
+            is BackPreparation -> InputPreparationResult.Ready(prep)
 
             is SemanticPreparation -> {
                 val target = findObserved(prep.request, finalObservation)
@@ -475,6 +489,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             is GesturePreparation -> androidPreparation.request.actionId
             is TextPreparation -> androidPreparation.request.actionId
             is ScrollPreparation -> androidPreparation.request.actionId
+            is BackPreparation -> androidPreparation.request.actionId
         }
         service.recorder.record(
             "admission-entry",
@@ -482,6 +497,21 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         )
         FaultHooks.afterAdmission(actionId)
         return when (val prep = androidPreparation) {
+            is BackPreparation -> {
+                val pressed = service.pressBack()
+                service.recorder.record(
+                    "back",
+                    mapOf("actionId" to prep.request.actionId, "pressed" to pressed),
+                )
+                ImmediateCommit(
+                    if (pressed) {
+                        ActionResult(ActionStatus.COMPLETED, "back")
+                    } else {
+                        // Not pressed is not "maybe pressed": the platform refused outright, nothing happened.
+                        ActionResult(ActionStatus.NOT_DISPATCHED, "back_unavailable")
+                    },
+                )
+            }
             is SemanticPreparation -> commitSemantic(prep)
             is GesturePreparation -> enqueueGesture(prep)
             is TextPreparation -> {
@@ -643,7 +673,9 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             runCatching { service.resolveNode(prep.request.target)?.windowId }.getOrNull()
                 ?.takeIf { it > 0 }
         }
-        val windows = runCatching { service.captureOcclusionWindows() }.getOrNull()
+        // FIX3: hit-test against the display the action belongs to. The owner's screen is a different screen.
+        val actionDisplay = prep.request.target.displayId
+        val windows = runCatching { service.captureOcclusionWindowsOn(actionDisplay) }.getOrNull()
             ?: return ActionResult(ActionStatus.NOT_DISPATCHED, dev.pocketagent.engine.HitTest.OFF_SCREEN)
         val verdict = dev.pocketagent.engine.HitTest.test(
             x = prep.x.toInt(),

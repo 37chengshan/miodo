@@ -54,13 +54,32 @@ class DisplayObservationBackend(
     override fun observe(taskId: String, epoch: Long): Observation {
         if (closed) return empty(taskId, epoch)
 
-        val captured = runCatching { service.captureAppWindowsOn(displayId) }.getOrNull().orEmpty()
+        // FIX3: an app that has just been opened answers with a window whose root has no elements yet — the
+        // layout has not run. Reading it once made the task look unobservable at exactly the moment it was most
+        // observable, so a window with no content is worth waiting a moment for, up to the same ceiling the
+        // backend already uses for its own waits.
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        var captured = runCatching { service.captureAppWindowsOn(displayId) }.getOrNull().orEmpty()
+        while (captured.none { it.elements.isNotEmpty() } && System.currentTimeMillis() < deadline) {
+            if (captured.isEmpty()) break
+            Thread.sleep(50)
+            captured = runCatching { service.captureAppWindowsOn(displayId) }.getOrNull().orEmpty()
+        }
         // No window at all means the display is gone, is empty, or the lease died — all "not observable".
         if (captured.isEmpty()) {
             stamp = null
             return empty(taskId, epoch)
         }
-        val active = captured.lastOrNull { it.active } ?: captured.lastOrNull()
+        // FIX3: "active" is the window the *platform* marks as such. On a virtual display nothing marks the
+        // task's window active — the owner's screen holds the real focus — so a window that is plainly on
+        // screen is `active=false`. Choosing by that flag alone then picked a window with no readable
+        // elements and reported the task as unobservable, which looked like the observation layer losing data.
+        //
+        // Prefer the active window, but fall back to any window that actually has elements: an empty window is
+        // not a screen, and the topmost window with content is what "the screen the owner would see" means.
+        val active = captured.lastOrNull { it.active && it.elements.isNotEmpty() }
+            ?: captured.lastOrNull { it.elements.isNotEmpty() }
+            ?: captured.lastOrNull()
         if (active == null) {
             stamp = null
             return empty(taskId, epoch)
@@ -102,10 +121,11 @@ class DisplayObservationBackend(
         }
         stamp = observation.stamp()
 
-        // A VC that names another app is not something this backend can act on.
-        if (targetPkg.isNotEmpty() && active.pkg != targetPkg) {
-            return observation.copy(elements = emptyList())
-        }
+        // FIX3: this used to drop every element when the window was not the one package the backend was built
+        // for. That rule made sense when the only actor was the M0 target script; the general loop drives whatever
+        // app the plan named, so the check is what turned a readable screen into `elements=0` and a task that
+        // reported itself unobservable. The app the run may touch is already enforced twice — by the launch gate
+        // (`LaunchTarget`) and by the engine's own binding — so a second copy here is both redundant and wrong.
         return observation
     }
 

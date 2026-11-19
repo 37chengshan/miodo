@@ -34,4 +34,18 @@
     <string name="agent_blocked_app">「%1$s」是银行、支付或密码类应用，我不会在里面操作。</string>
     <string name="agent_loop_not_ready">我还不能操作%1$s。这次什么都没打开。</string>
     <string name="agent_auto_approved">已自动批准：发给 %1$s</string>
+    <string name="agent_loop_done">完成了：%1$s</string>
+    <string name="agent_loop_ask">我需要你：%1$s</string>
+    <string name="agent_loop_handed_back">我停下来了：%1$s</string>
+    <string name="agent_loop_launch_refused">我没有打开 %1$s：%2$s</string>
+    <string name="agent_reason_turns">这一任务的步骤已经用完了</string>
+    <string name="agent_reason_time">这一任务的时间用完了</string>
+    <string name="agent_reason_stranded">屏幕不再变化了</string>
+    <string name="agent_reason_engine">手机不肯执行这一步</string>
+    <string name="agent_reason_uncertain">我无法确定上一步是否发生，所以没有重复它</string>
+    <string name="agent_reason_no_view">我读不到 %1$s 的屏幕</string>
+    <string name="agent_refusal_not_installed">它没有装在这台手机上</string>
+    <string name="agent_refusal_no_launcher">它没有可以打开的界面</string>
+    <string name="agent_refusal_blocked">它在我永远不碰的名单里（银行、钱包、密码管理器）</string>
+    <string name="agent_plan_ready_app">好的，我打开%1$s，看着屏幕一步步做。</string>
 </resources>

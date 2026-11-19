@@ -43,6 +43,21 @@ class EngineSession(
      * answers.
      */
     private val launcher: (Intent) -> Unit = { context.startActivity(it) },
+    /**
+     * What the phone has installed, and whether a plan's app may be opened.
+     *
+     * A seam because the answer comes from PackageManager, which no unit test has: the tests that matter here are
+     * about *what the session does with* a refusal, not about reading a package list.
+     */
+    private val apps: (String) -> InstalledApps.Result = { pkg -> InstalledApps(context).resolve(pkg) },
+    /**
+     * The loop's planner.
+     *
+     * A seam for the device harness: the model leg needs a key and a live provider, and a debug build can be
+     * given a recorded script instead so the *wiring* (launch → gate → steps → answer) is what is under test.
+     * Null means "build the real one".
+     */
+    private val loopPlanner: dev.pocketagent.agent.display.DisplayPlanner? = null,
 ) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
 
@@ -87,6 +102,9 @@ class EngineSession(
     private var activeRunId: String? = null
     private var accepted = false
     private var receiptJob: Job? = null
+
+    /** The loop running the current task, if any. Cancelled by stop() so a stopped run stops spending. */
+    private var loopJob: Job? = null
     @Volatile
     var lastRejectedRunId: String? = null
         private set
@@ -248,15 +266,29 @@ class EngineSession(
                     }
                     return@onSuccess
                 }
-                // Refused here, not inside startEngine: the announcement ("opening X, sending this to Y") and
-                // the running task row belong to the send path, and for an app that cannot be driven yet they
-                // would both be a promise the engine never keeps.
-                if (!mayRunScripted(p.pkg)) {
-                    mutable.update {
-                        it.copy(thinking = false, mood = Mood.Tripped,
-                            rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.LoopNotReady, appLabelOf(p))))
+                // VD-MC-WIRE: any app the owner has may be driven, so the check is facts about the phone —
+                // installed, launchable, not on the blocklist — rather than a package allowlist. A refusal
+                // happens here, before anything is opened, so the announcement and the task row never promise a
+                // run that will not happen.
+                when (val resolved = apps(p.pkg)) {
+                    is InstalledApps.Result.Refused -> {
+                        val (key, args) = LoopOutcome.launchRefusedLine(
+                            appLabelOf(p),
+                            resolved.reason,
+                        )
+                        mutable.update {
+                            it.copy(
+                                thinking = false, mood = Mood.Tripped,
+                                rows = it.rows + Row.Assistant(
+                                    ++seq,
+                                    texts.text(key, *args.toTypedArray()) + " " +
+                                        texts.text(LoopOutcome.refusalKey(resolved.reason)),
+                                ),
+                            )
+                        }
+                        return@onSuccess
                     }
-                    return@onSuccess
+                    is InstalledApps.Result.Ready -> Unit
                 }
                 val p = p.copy(
                     pkg = AgentLogic.resolvePackage(p.pkg, context.packageName, bundledInbox()),
@@ -265,7 +297,15 @@ class EngineSession(
                 mutable.update { ui ->
                     ui.copy(
                         thinking = false, mood = Mood.Working,
-                        rows = ui.rows + Row.Assistant(++seq, texts.text(TextKey.PlanReady, p.app, p.to)) +
+                        rows = ui.rows + Row.Assistant(
+                            ++seq,
+                            // A send task names a recipient; anything else says what actually happens next.
+                            if (p.to.isBlank()) {
+                                texts.text(TextKey.PlanReadyApp, p.app)
+                            } else {
+                                texts.text(TextKey.PlanReady, p.app, p.to)
+                            },
+                        ) +
                             Row.Task(++seq, p.title, p.app, p.pkg,
                                 AgentLogic.steps(p.steps, TaskState.Running, current = 0, waiting = false, doneCount = 0),
                                 p.steps.drop(1), TaskState.Running, clock()),
@@ -320,44 +360,101 @@ class EngineSession(
     }
 
     private fun startEngine(userText: String, p: AgentPlan) {
-        if (engine() == null) {
+        val service = engine()
+        if (service == null) {
             failDispatch(texts.text(TextKey.EngineUnreachable))
             return
         }
         val runId = "m1-${UUID.randomUUID().toString().take(8)}"
         activeRunId = runId
-        accepted = false
+        accepted = true
         receiptJob?.cancel()
         AgentRunService.start(context)
+
+        // FIX1 P1-5: the planner comes first. Without a model the run cannot plan a screen it has not seen, and
+        // opening the app anyway would have put a window in front of the owner for a task that was already over.
+        val plannerForLoop: dev.pocketagent.agent.display.DisplayPlanner = runCatching {
+            modelDisplayPlanner()
+        }.getOrElse {
+            activeRunId = null
+            AgentRunService.stop(context)
+            updateTask(TaskState.Failed, ended = true)
+            mutable.update {
+                it.copy(mood = Mood.Tripped, thinking = false,
+                    rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.PlannerUnconfigured)))
+            }
+            return
+        }
+
+        // One launch, on the task's display, before the loop reads anything (TargetLaunch owns the decision).
         launchTargetFromForeground(p)
-        val dispatched = command(
-            mapOf(
-                "cmd" to "start",
-                "scenario" to "M1-send",
-                "nonce" to runId,
-                "runId" to runId,
-                "body" to p.body,
-            ),
-        )
-        if (!dispatched) {
+
+        val display = service.currentTaskDisplay()
+        val engineHandle = runCatching { service.newEngine(runId, displayId = display) }.getOrNull()
+        if (engineHandle == null) {
             failDispatch(texts.text(TextKey.EngineUnreachable))
             return
         }
-        receiptJob = scope.launch {
-            kotlinx.coroutines.delay(6_000)
-            if (AgentLogic.startTimedOut(accepted, 6_000) &&
-                AgentLogic.receiptMayApply(activeRunId, runId, accepted)
-            ) {
-                receiptJob?.cancel()
-                activeRunId = null
-                AgentRunService.stop(context)
-                updateTask(TaskState.Failed, ended = true)
-                mutable.update {
-                    it.copy(mood = Mood.Tripped, thinking = false,
-                        rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.EngineUnreachable)))
-                }
+        // FIX1 P0-1: the loop blocks (approval waits, accessibility reads), so it runs on its own single thread.
+        // Only the UI updates come back to Main — otherwise the approval card cannot be drawn and answered, and
+        // the run deadlocks against the person it is waiting for.
+        loopJob = scope.launch(LoopDispatcher.single) {
+            val run = DisplayRun(
+                engine = engineHandle,
+                planner = plannerForLoop,
+                displayId = display,
+                packageName = p.pkg,
+                runId = runId,
+                // FIX3: the engine's own clock is `currentTimeMillis` (see M0cService.WallClock) and an action's
+                // deadline is compared with it, so the run must measure time the same way. `elapsedRealtime` is a
+                // different epoch entirely: a deadline built from it is always in the past for the gate.
+                clock = object : dev.pocketagent.contracts.Clock {
+                    override fun now(): Long = System.currentTimeMillis()
+                },
+                // Emitted from the loop thread; the row is UI state, so the write happens on Main.
+                emit = { event -> scope.launch { applyStep(event) } },
+            )
+            val result = runCatching { run.run(userText) }.getOrElse {
+                Log.w("EngineSession", "loop failed", it)
+                dev.pocketagent.agent.display.LoopResult.HandedBack(
+                    dev.pocketagent.agent.display.LoopHandback.ENGINE,
+                    it.javaClass.simpleName,
+                )
             }
+            if (activeRunId != runId) return@launch
+            // Back on Main: the row, the mood and the task state are all UI.
+            scope.launch { finishRun(runId, result, p) }
         }
+    }
+
+    /** The loop's planner, backed by whatever model the owner configured (see [ModelDisplayPlanner.from]). */
+    private fun modelDisplayPlanner(): dev.pocketagent.agent.display.DisplayPlanner =
+        loopPlanner ?: dev.pocketagent.agent.display.ModelDisplayPlanner.from(context)
+
+    /** One line for how the run ended, from [LoopOutcome] so both languages have it. */
+    private fun finishRun(runId: String, result: dev.pocketagent.agent.display.LoopResult, p: AgentPlan) {
+        activeRunId = null
+        AgentRunService.stop(context)
+        // FIX1 P1-7: the engine belongs to this run; leaving it behind would let a later task reuse the
+        // observation backend and the pending approval of a finished one. The display lease is not ours to
+        // close — it outlives a task and is released by the helper or by unregistering.
+        engine()?.endEngineFor(runId)
+        updateTask(
+            when (result) {
+                is dev.pocketagent.agent.display.LoopResult.Done -> TaskState.Done
+                else -> TaskState.NeedsYou
+            },
+            ended = true,
+        )
+        val line = when (result) {
+            is dev.pocketagent.agent.display.LoopResult.Done -> texts.text(TextKey.LoopDone, result.answer)
+            is dev.pocketagent.agent.display.LoopResult.Ask -> texts.text(TextKey.LoopAsk, result.question)
+            is dev.pocketagent.agent.display.LoopResult.HandedBack -> texts.text(
+                TextKey.LoopHandedBack,
+                texts.text(LoopOutcome.reasonKey(result.reason), *LoopOutcome.reasonArgs(result.reason, p.pkg).toTypedArray()),
+            )
+        }
+        mutable.update { it.copy(mood = Mood.Done, thinking = false, rows = it.rows + Row.Assistant(++seq, line)) }
     }
 
     /**
@@ -368,6 +465,10 @@ class EngineSession(
      * find the row and write it back.
      */
     override fun applyStep(event: StepEvent) {
+        // A late event from a run that is no longer the live one must not touch this task's row: a stopped run's
+        // model reply can land seconds later, and appending its line would show the owner an action that run
+        // never took. `activeRunId` is the same id the engine uses to accept or drop its own events.
+        if (event.runId != (activeRunId ?: event.runId)) return
         mutable.update { ui ->
             val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
             // A plan that arrives before the row exists creates it: the loop plans, then acts.
@@ -410,17 +511,20 @@ class EngineSession(
      * Both gates go through here, and it answers for a planned package and for a resolved one, so the belt
      * check cannot disagree with the check it is backing up (single APK: the inbox resolves to our package).
      */
-    private fun mayRunScripted(pkg: String): Boolean =
-        AgentLogic.mayRunScriptedScenario(pkg, context.packageName, bundledInbox())
-
     private fun bundledInbox(): Boolean = engine()?.inboxActivityClass() != null
 
     /** appui is foreground when the owner sends, so opening the target is allowed here. */
     private fun launchTargetFromForeground(p: AgentPlan) {
-        // Belt and braces: even a caller that forgot the check above cannot bring a foreign app forward.
-        if (!mayRunScripted(p.pkg)) return
+        // Belt and braces: even a caller that forgot the check above cannot bring a blocked app forward.
+        if (dev.pocketagent.engine.AppBlocklist.blocked(p.pkg)) return
         runCatching {
-            val component = AgentLogic.scriptedLaunchComponent(p.pkg, context.packageName, bundledInbox()) ?: return
+            // The launcher activity comes from the package manager, never from the package id: an app's entry
+            // activity often has a different name, and this app's id and namespace differ.
+            val resolved = when (val r = apps(p.pkg)) {
+                is InstalledApps.Result.Ready -> r.target
+                is InstalledApps.Result.Refused -> return
+            }
+            val component = AgentLogic.LaunchComponent(resolved.pkg, resolved.activity)
             // The inbox's class name is resolved from the installed package, never built by appending to the
             // application id: this app id is `...appui.proto` while the code namespace is `...appui`, so a
             // `"$pkg.inbox.InboxActivity"` is a class that does not exist and every launch fails with
@@ -441,27 +545,24 @@ class EngineSession(
                 "EngineSession",
                 "target-launch-decision service=${service != null} display=$display anyVd=${service?.hasAnyVirtualDisplay()} pkg=${p.pkg}",
             )
-            if (display == 0) {
-                // No lease: this is an ordinary foreground launch. But if a lease *is* registered and it simply was
-                // not the one we resolved, starting on the main display is what silently moves an inbox that is
-                // already on the virtual display back to the owner's screen.
-                if (service?.hasAnyVirtualDisplay() == true) {
-                    Log.w("EngineSession", "a virtual display is registered but none resolved; refusing the launch")
-                    return
+            // One launch source, decided in TargetLaunch: a bound display is opened only through its lease
+            // shell, and a lease that did not resolve is a refusal rather than a fallback to the owner's
+            // screen. Both halves are regressions that shipped twice (see TargetLaunchTest).
+            when (val decision = TargetLaunch.decide(display, service?.hasAnyVirtualDisplay() == true)) {
+                TargetLaunch.Decision.Foreground -> {
+                    Log.w("EngineSession", "launch-main-display-path pkg=${p.pkg} activity=$activity")
+                    launcher(intent)
                 }
-                Log.w("EngineSession", "launch-main-display-path pkg=${p.pkg} activity=$activity")
-                launcher(intent)
-            } else {
-                // Starting an activity on another display is a privileged operation: an app can only do it for a
-                // task it already owns there. Without it the platform throws SecurityException, which used to be
-                // swallowed here — the task then observed an inbox that had never left the main display and failed
-                // as `target_unobservable`, blaming the observation layer for a launch that never happened.
-                //
-                // The virtual-display path therefore launches through the engine's shell bridge (S2 owns the
-                // display and can `am start --display`), and reports the refusal if that is unavailable.
-                val launched = service?.launchOnTaskDisplay(p.pkg, activity) ?: false
-                if (!launched) {
-                    Log.w("EngineSession", "target launch on display $display refused; the shell bridge is not available")
+                is TargetLaunch.Decision.OnLeaseDisplay -> {
+                    // Starting an activity on another display is a privileged operation: the app cannot do it,
+                    // and `am start` from the app's uid is refused, so the lease's shell is the only channel.
+                    val launched = service?.launchOnTaskDisplay(p.pkg, activity) ?: false
+                    if (!launched) {
+                        Log.w("EngineSession", "target launch on display ${decision.displayId} refused")
+                    }
+                }
+                is TargetLaunch.Decision.Refused -> {
+                    Log.w("EngineSession", "target launch refused reason=${decision.reason}")
                 }
             }
         }.onFailure { Log.w("EngineSession", "target launch failed", it) }
@@ -584,6 +685,11 @@ class EngineSession(
         sendToken++
         endLiveThought()
         plannerJob?.cancel()
+        // FIX1 P0-2: cancelling the job is what actually stops the loop. The engine's stop is still sent (it ends
+        // the run the gate knows about), but a loop left running would keep calling submit after the owner said
+        // stop — and an approval already waiting must return stopped rather than proceed.
+        loopJob?.cancel()
+        loopJob = null
         val hadRun = activeRunId != null
         receiptJob?.cancel()
         // Keep activeRunId: the engine's terminal agent-flow for this run must
