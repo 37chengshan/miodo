@@ -18,7 +18,17 @@ object ModelPrompts {
     fun reasoningLanguage(locale: String): String = if (locale.startsWith("en")) "en" else "zh"
 
     /**
-     * The planner's system message: one JSON object, the reasoning language, and the only app it may plan in.
+     * The planner's system message: one JSON object that names the app to open and what to say in it.
+     *
+     * Two things changed for S4 (2026-11-18) and both are deliberate:
+     *
+     *  - the plan may name **any app the owner has on their phone**; the old text forbade everything but
+     *    M0 Inbox and then told the model to write the real package anyway, which it could not do without
+     *    contradicting itself. The app is now the choice the plan makes, and `pkg` is how the loop opens it.
+     *  - it is the **start** of the task, not a script: the agent loop reads the screen and works out the
+     *    steps on screen, so asking for a full step list upfront made the model invent screen details it had
+     *    never seen. It still returns `steps` (the contract's shape does not change by app), as the first
+     *    guess it would try.
      *
      * [language] is the app's language (`zh` or `en`, see [reasoningLanguage]).
      */
@@ -30,11 +40,12 @@ object ModelPrompts {
             "Write all of your reasoning in English, because the user reads it."
         }
         val apps = if (chinese) {
-            "你只能规划这些 App 里的任务：M0 Inbox（包名 dev.pocketagent.m0target，收件人「测试收件人」）。" +
-                "用户要的是别的 App 时，pkg 照实填用户说的那个（不要改写成 M0 Inbox）。"
+            "选用户要用的那个 App：app 填它的显示名，pkg 填它的包名（例如 dev.pocketagent.m0target）。" +
+                "你看不到屏幕，所以 steps 只写你打算先做的几步；真正点击什么会在屏幕上边看边决定。"
         } else {
-            "You can only plan tasks in these apps: M0 Inbox (package dev.pocketagent.m0target, recipient \"测试收件人\")." +
-                " If the user asks for another app, put that app's real package in pkg (do not pretend it is M0 Inbox)."
+            "Pick the app the user is asking for: `app` is its display name and `pkg` is its package name " +
+                "(for example dev.pocketagent.m0target). You cannot see the screen, so `steps` is only the first " +
+                "few things you intend to try; what to tap is worked out on screen."
         }
         return "You plan one Android task. Reply with one JSON object only: " +
             "{\"title\":string,\"app\":string,\"pkg\":string,\"to\":string,\"body\":string,\"steps\":[string]}\n" +

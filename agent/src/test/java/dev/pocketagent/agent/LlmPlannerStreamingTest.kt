@@ -71,15 +71,16 @@ class LlmPlannerStreamingTest {
         planner().plan("x", PlanContext(language = "zh"))
         val system = (requests.single().messages.first() as dev.pocketagent.llm.Message.System).text
         assertTrue(system.contains("Write all of your reasoning in Simplified Chinese (简体中文), because the user reads it."))
-        assertTrue("the supported app is named", system.contains("dev.pocketagent.m0target"))
-        assertTrue("a different app must keep its real package", system.contains("不要改写成 M0 Inbox"))
+        // S4: the plan chooses the app and names its package; the loop works the screen from there.
+        assertTrue("the package format is shown", system.contains("dev.pocketagent.m0target"))
+        assertTrue("the model picks the app", system.contains("包名"))
 
         requests.clear()
         planner().plan("x", PlanContext(language = "en"))
         val english = (requests.single().messages.first() as dev.pocketagent.llm.Message.System).text
         assertTrue(english.contains("Write all of your reasoning in English, because the user reads it."))
         assertFalse(english.contains("简体中文"))
-        assertTrue(english.contains("do not pretend it is M0 Inbox"))
+        assertTrue("the model picks the app", english.contains("package name"))
     }
 
     @Test
