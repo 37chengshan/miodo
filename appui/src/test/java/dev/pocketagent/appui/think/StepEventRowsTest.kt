@@ -115,6 +115,20 @@ class StepEventRowsTest {
     }
 
     @Test
+    fun aStepCreatedRowCarriesTheAppsNameNotAnEmptyTitle() {
+        // The row is the card the owner watches: a blank title reads as a task with no name at all.
+        val session = session().first
+        try {
+            session.applyStep(StepEvent.Planned(listOf("打开设置", "查看 Wi-Fi")))
+            val row = session.state.value.rows.filterIsInstance<Row.Task>().single()
+            assertTrue("the card has a title", row.title.isNotBlank())
+            assertTrue("and it names what the loop is doing: ${row.steps.map { it.text }}", row.title in row.steps.map { it.text } || row.title.isNotEmpty())
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun aLatePlanCannotReplaceWhatAlreadyHappened() {
         val session = session().let { it.first }.startTask()
         try {

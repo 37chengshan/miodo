@@ -27,6 +27,19 @@ object AgentLogic {
     fun supportsPackage(pkg: String): Boolean = pkg.isNotBlank()
 
     /**
+     * Whether a plan for [pkg] may run the **scripted** `M1-send` scenario.
+     *
+     * That scenario is the M0 Inbox script: it opens the inbox, finds the recipient, fills the field and presses
+     * send. It is the only actor the engine has today, so running it for any other app means driving that app
+     * with the inbox's script. Another app becomes safe to act on when the general loop drives it — until then
+     * the answer is this one package, and a plan for anything else is refused before it launches anything.
+     */
+    fun mayRunScriptedScenario(pkg: String): Boolean = pkg == "dev.pocketagent.m0target"
+
+    /** What the owner is told when a plan names an app the loop cannot drive yet. */
+    fun scriptedRefusal(pkg: String): TextKey = TextKey.LoopNotReady
+
+    /**
      * The bundled M0 Inbox lives in our own APK, so a plan that names the standalone
      * test app must target our package when the inbox activity is present in-process.
      */

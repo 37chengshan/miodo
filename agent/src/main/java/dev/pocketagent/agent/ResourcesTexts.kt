@@ -16,6 +16,7 @@ class ResourcesTexts(private val context: Context) : Texts {
     /** A key's resource name is its enum name prefixed `agent_` (see agent/src/main/res/values and values-en). */
     private fun resourceId(key: TextKey): Int = when (key) {
         TextKey.UnsupportedPkg -> R.string.agent_unsupported_pkg
+        TextKey.LoopNotReady -> R.string.agent_loop_not_ready
         TextKey.Busy -> R.string.agent_busy
         TextKey.PlannerUnconfigured -> R.string.agent_planner_unconfigured
         TextKey.PlannerNetwork -> R.string.agent_planner_network

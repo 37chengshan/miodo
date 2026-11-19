@@ -35,6 +35,8 @@ class EngineSession(
     private val texts: Texts = ResourcesTexts(context),
     /** Where the stored run mode comes from; null means Auto (previews, and any host without the setting). */
     private val runModePreference: (() -> RunMode)? = null,
+    /** Where the in-process engine comes from; null-safe for previews and injected by the tests. */
+    private val engineProbe: () -> dev.pocketagent.m0c.M0cService? = { dev.pocketagent.m0c.M0cService.instance },
 ) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
     override val state: StateFlow<AgentUiState> = mutable.asStateFlow()
@@ -80,12 +82,18 @@ class EngineSession(
     }
 
     /** True when the in-process engine accepted the command; there is no cross-package path. */
+    /**
+     * The in-process engine, or null. Everything that touches it goes through here, so a test can see whether
+     * a plan reached it at all — and so no call site has to know the service is a singleton.
+     */
+    private fun engine(): dev.pocketagent.m0c.M0cService? = engineProbe()
+
     private fun command(extras: Map<String, String?>): Boolean {
         val intent = Intent("dev.pocketagent.m0c.CMD").apply {
             putExtra("agentPackage", context.packageName)
             extras.forEach { (k, v) -> if (v != null) putExtra(k, v) }
         }
-        val local = dev.pocketagent.m0c.M0cService.instance
+        val local = engine()
         if (local != null) {
             local.handleDebugCommand(extras["cmd"], intent)
             return true
@@ -115,22 +123,22 @@ class EngineSession(
         mutable.update { it.copy(rows = it.rows + Row.User(++seq, text) + Row.Assistant(++seq, reply)) }
     }
 
-    /**
-     * The mode this task runs in, resolved **once** when it starts (S4).
-     *
-     * A mid-run change of the stored preference must not move a task between the hidden display and the
-     * owner's screen, so the answer is frozen here and never re-read.
-     */
+    /** The mode this task runs in: resolved once per send, never re-read afterwards. */
     private var frozenMode: RunMode = RunMode.Auto
 
-    /** The mode the owner picked for this run, or the stored preference; resolved at task start. */
-    override fun send(text: String, options: RunOptions) {
-        frozenMode = options.resolveMode(preferredRunMode())
-        send(text)
-    }
+    /** A send without an override: the stored preference decides, exactly like [send] with empty options. */
+    override fun send(text: String) = send(text, RunOptions())
 
-    override fun send(text: String) {
+    /**
+     * The mode this task runs in, resolved **once** when it starts and never re-read: a mid-run change of the
+     * stored preference must not move a task between the hidden display and the owner's screen.
+     *
+     * Every send resolves its own, which is why the plain overload delegates here with no override — a
+     * long-press choice belongs to the one task it was made for (S4 review).
+     */
+    override fun send(text: String, options: RunOptions) {
         if (text.isBlank()) return
+        frozenMode = options.resolveMode(preferredRunMode())
         if (AgentLogic.rejectsSend(state.value)) {
             say(texts.text(TextKey.Busy))
             return
@@ -205,6 +213,16 @@ class EngineSession(
                     }
                     return@onSuccess
                 }
+                // Refused here, not inside startEngine: the announcement ("opening X, sending this to Y") and
+                // the running task row belong to the send path, and for an app that cannot be driven yet they
+                // would both be a promise the engine never keeps.
+                if (!AgentLogic.mayRunScriptedScenario(p.pkg)) {
+                    mutable.update {
+                        it.copy(thinking = false, mood = Mood.Tripped,
+                            rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.LoopNotReady, appLabelOf(p))))
+                    }
+                    return@onSuccess
+                }
                 val p = p.copy(
                     pkg = AgentLogic.resolvePackage(
                         p.pkg,
@@ -271,7 +289,7 @@ class EngineSession(
     }
 
     private fun startEngine(userText: String, p: AgentPlan) {
-        if (dev.pocketagent.m0c.M0cService.instance == null) {
+        if (engine() == null) {
             failDispatch(texts.text(TextKey.EngineUnreachable))
             return
         }
@@ -325,9 +343,16 @@ class EngineSession(
             if (task == null) {
                 val planned = event.applyTo(emptyList())
                 if (planned.isEmpty()) return@update ui
+                // The row is what the owner reads while the task runs, so an empty title is a blank card.
+                // The plan the loop is working is the truth; when there is none, the step itself names the app.
+                val working = plan
                 return@update ui.copy(
                     rows = ui.rows + Row.Task(
-                        ++seq, title = "", app = "", pkg = "", steps = planned, upcoming = emptyList(),
+                        ++seq,
+                        title = working?.title?.takeIf { it.isNotBlank() } ?: planned.first().text,
+                        app = working?.app?.takeIf { it.isNotBlank() } ?: working?.pkg.orEmpty(),
+                        pkg = working?.pkg.orEmpty(),
+                        steps = planned, upcoming = emptyList(),
                         state = TaskState.Running, startedAt = clock(),
                     ),
                 )
@@ -350,6 +375,8 @@ class EngineSession(
 
     /** appui is foreground when the owner sends, so opening the target is allowed here. */
     private fun launchTargetFromForeground(p: AgentPlan) {
+        // Belt and braces: even a caller that forgot the check above cannot bring a foreign app forward.
+        if (!AgentLogic.mayRunScriptedScenario(p.pkg)) return
         runCatching {
             val activity = if (p.pkg == context.packageName) {
                 dev.pocketagent.m0c.M0cService.instance?.inboxActivityClass()
