@@ -491,6 +491,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             (liveTask.state == dev.pocketagent.agent.TaskState.Running || liveTask.state == dev.pocketagent.agent.TaskState.NeedsYou)
         var viewerOpen by remember { mutableStateOf(false) }
         LaunchedEffect(liveOn) { if (!liveOn) viewerOpen = false }
+        // The overlay was tapped from another app: open straight into the viewer.
+        val openAsked by dev.pocketagent.appui.LiveRequests.open.collectAsState()
+        LaunchedEffect(openAsked, liveOn) { if (openAsked) { if (liveOn) viewerOpen = true; dev.pocketagent.appui.LiveRequests.open.value = false } }
         val liveStatus = liveTask?.let { tk ->
             LiveStatus(
                 step = (tk.steps.lastOrNull { it.state != dev.pocketagent.agent.StepState.Done } ?: tk.steps.lastOrNull())?.text,

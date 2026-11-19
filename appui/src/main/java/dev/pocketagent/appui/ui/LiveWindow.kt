@@ -139,7 +139,7 @@ fun FloatingLive(
 
 /** The open form: the picture, a Live badge, the current step, a collapse button. */
 @Composable
-private fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () -> Unit, onCollapse: () -> Unit) {
+internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () -> Unit, onCollapse: () -> Unit) {
     val t = tint
     val shape = RoundedCornerShape(18.dp)
     val ring = if (status.needsYou) t.amber else if (t.dark) Color.White.copy(alpha = .14f) else Color.Black.copy(alpha = .08f)
@@ -175,7 +175,7 @@ private fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () -> 
 
 /** The collapsed form: the cat and how far it is, amber when it needs the owner. */
 @Composable
-private fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit) {
+internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit) {
     val t = tint
     val expand = stringResource(R.string.live_expand)
     val needs = stringResource(R.string.live_needs_you)

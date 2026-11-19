@@ -1,0 +1,209 @@
+package dev.pocketagent.appui
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.PixelFormat
+import android.provider.Settings
+import android.view.Gravity
+import android.view.WindowManager
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import dev.pocketagent.agent.AgentSession
+import dev.pocketagent.agent.LiveFrame
+import dev.pocketagent.agent.Row
+import dev.pocketagent.agent.StepState
+import dev.pocketagent.agent.TaskState
+import dev.pocketagent.appui.ui.LiveCapsule
+import dev.pocketagent.appui.ui.LiveMiniWindow
+import dev.pocketagent.appui.ui.LiveStatus
+import dev.pocketagent.appui.ui.LocalTint
+import dev.pocketagent.appui.ui.Tint
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/** Asks the chat page to open the full-screen live viewer (the overlay was tapped from another app). */
+object LiveRequests { val open = MutableStateFlow(false) }
+
+/**
+ * The live window when the owner leaves the app (VD-UI-ALIGN v1 C): the same mini window / capsule, drawn over other
+ * apps, draggable, snapping to the nearer side. Shown only while a task runs on the agent's own screen (there is a
+ * live picture), our screen is not showing, Android allows drawing over apps, and the owner has not turned it off.
+ * Otherwise the task notification is the fallback. It sits on the owner's screen, never on the agent's display.
+ */
+class LiveOverlay(context: Context) {
+    private val ctx = context.applicationContext
+    private val wm = ctx.getSystemService(WindowManager::class.java)
+    private var view: DragFrame? = null
+    private var owner: Owner? = null
+    private var placed = false
+    /** Which side the owner last left it on; a resize (collapse/expand) keeps it against that side. */
+    private var rightSide = true
+    private val params = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT,
+    ).apply { gravity = Gravity.TOP or Gravity.START; title = "Miodo live" }
+    private val frame = MutableStateFlow<LiveFrame?>(null)
+    private val status = MutableStateFlow(LiveStatus(null, 0, 0, false))
+
+    fun bind(session: AgentSession, shown: StateFlow<Boolean>) {
+        MainScope().launch {
+            combine(session.state, session.liveFrame, shown) { ui, f, inApp -> Triple(ui, f, inApp) }.collect { (ui, f, inApp) ->
+                val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
+                val live = f != null && task != null && (task.state == TaskState.Running || task.state == TaskState.NeedsYou)
+                if (!live || inApp || !allowed()) { hide(); return@collect }
+                frame.value = f
+                status.value = LiveStatus(
+                    step = (task!!.steps.lastOrNull { it.state != StepState.Done } ?: task.steps.lastOrNull())?.text,
+                    done = task.steps.count { it.state == StepState.Done }, total = task.steps.size + task.upcoming.size,
+                    needsYou = task.state == TaskState.NeedsYou || ui.waiting != null)
+                show()
+            }
+        }
+    }
+
+    private fun allowed() = Settings.canDrawOverlays(ctx) && enabled(ctx)
+
+    private fun show() {
+        if (view != null) return
+        val dm = ctx.resources.displayMetrics
+        val edge = (12 * dm.density).roundToInt()
+        // First time on the right, a little below the top; after that wherever the owner left it.
+        if (!placed) { params.x = dm.widthPixels - ((112 + 20) * dm.density).roundToInt() - edge + (10 * dm.density).roundToInt(); params.y = (dm.heightPixels * .18f).roundToInt(); placed = true }
+        val o = Owner().also { owner = it }
+        val v = DragFrame(ctx)
+        v.onMove = { dx, dy ->
+            params.x += dx; params.y = (params.y + dy).coerceIn(0, (dm.heightPixels - v.height).coerceAtLeast(0))
+            runCatching { wm.updateViewLayout(v, params) }
+        }
+        v.onRelease = {
+            rightSide = params.x + v.width / 2 > dm.widthPixels / 2
+            snapTo(v, if (rightSide) dm.widthPixels - v.width - edge else edge)
+        }
+        v.onResize = { w -> if (rightSide) snapTo(v, dm.widthPixels - w - edge) }
+        v.setViewTreeLifecycleOwner(o); v.setViewTreeSavedStateRegistryOwner(o)
+        v.addView(ComposeView(ctx).apply {
+            setContent {
+                CompositionLocalProvider(LocalTint provides Tint(isSystemInDarkTheme())) {
+                    val f by frame.collectAsState()
+                    val s by status.collectAsState()
+                    OverlayBody(f, s, onOpen = ::openApp)
+                }
+            }
+        })
+        o.start()
+        runCatching { wm.addView(v, params) }.onSuccess { view = v }.onFailure { o.stop(); owner = null }
+    }
+
+    private fun snapTo(v: android.view.View, x: Int) {
+        // A plain animator: there is no Compose frame clock outside the composition.
+        android.animation.ValueAnimator.ofInt(params.x, x).apply {
+            duration = 260
+            interpolator = android.view.animation.DecelerateInterpolator(1.6f)
+            addUpdateListener { params.x = it.animatedValue as Int; if (v.isAttachedToWindow) runCatching { wm.updateViewLayout(v, params) } }
+            start()
+        }
+    }
+
+    private fun hide() {
+        view?.let { runCatching { wm.removeView(it) } }
+        view = null
+        owner?.stop(); owner = null
+    }
+
+    private fun openApp() {
+        LiveRequests.open.value = true
+        ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+    }
+
+    /** A window outside any activity still needs a lifecycle and saved state for Compose. */
+    private class Owner : LifecycleOwner, SavedStateRegistryOwner {
+        private val registry = LifecycleRegistry(this)
+        private val saved = SavedStateRegistryController.create(this)
+        override val lifecycle: Lifecycle get() = registry
+        override val savedStateRegistry get() = saved.savedStateRegistry
+        fun start() { saved.performRestore(null); registry.currentState = Lifecycle.State.RESUMED }
+        fun stop() { registry.currentState = Lifecycle.State.DESTROYED }
+    }
+
+    companion object {
+        private const val PREFS = "app"
+        private const val KEY = "live_overlay"
+        /** The owner's switch in Settings (on by default; Android's own "display over other apps" still applies). */
+        fun enabled(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, true)
+        fun setEnabled(ctx: Context, on: Boolean) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, on).apply()
+    }
+}
+
+/**
+ * Drags the whole overlay window by the finger's screen position. Compose's own drag reports positions relative to
+ * the window, which moves under the finger, so the move is taken here, above Compose: past the touch slop the frame
+ * takes the gesture, short touches still reach the buttons inside.
+ */
+private class DragFrame(ctx: Context) : android.widget.FrameLayout(ctx) {
+    var onMove: (Int, Int) -> Unit = { _, _ -> }
+    var onRelease: () -> Unit = {}
+    var onResize: (Int) -> Unit = {}
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { super.onSizeChanged(w, h, oldw, oldh); if (oldw != 0 && w != oldw) post { onResize(w) } }
+    private val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
+    private var downX = 0f; private var downY = 0f; private var lastX = 0f; private var lastY = 0f
+    private var dragging = false
+
+    override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; lastX = e.rawX; lastY = e.rawY; dragging = false }
+            android.view.MotionEvent.ACTION_MOVE -> if (!dragging && kotlin.math.hypot(e.rawX - downX, e.rawY - downY) > slop) { dragging = true; lastX = e.rawX; lastY = e.rawY }
+        }
+        return dragging
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_MOVE -> { onMove((e.rawX - lastX).roundToInt(), (e.rawY - lastY).roundToInt()); lastX = e.rawX; lastY = e.rawY }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { if (dragging) onRelease(); dragging = false }
+        }
+        return true
+    }
+}
+
+@Composable
+private fun OverlayBody(frame: LiveFrame?, status: LiveStatus, onOpen: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    var collapsed by remember { mutableStateOf(false) }
+    LaunchedEffect(status.needsYou) { if (status.needsYou) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+    // Room for the shadow inside the window, which clips to its own bounds.
+    Box(Modifier.padding(10.dp)) {
+        AnimatedContent(collapsed, transitionSpec = { (fadeIn(tween(160)) + scaleIn(spring(.8f, 500f), .85f)) togetherWith (fadeOut(tween(110)) + scaleOut(targetScale = .9f)) }, label = "overlayForm") { small ->
+            if (small) LiveCapsule(status, onExpand = { collapsed = false })
+            else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true })
+        }
+    }
+}

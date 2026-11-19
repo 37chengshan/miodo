@@ -70,7 +70,10 @@ object AppStorage {
 object SessionHolder {
     private var notifier: TaskNotifier? = null
     /** Whether our screen is showing; a task that ends while it is shows no result notification. */
-    @Volatile var foreground = false
+    private val shown = kotlinx.coroutines.flow.MutableStateFlow(false)
+    var foreground: Boolean
+        get() = shown.value
+        set(v) { shown.value = v }
     var session: AgentSession? = null
         private set
 
@@ -82,6 +85,8 @@ object SessionHolder {
         dev.pocketagent.agent.AgentRunService.notificationFactory = { n.foreground() }
         session = s
         kotlinx.coroutines.MainScope().launch { s.state.collect { n.update(it, foreground) } }
+        // VD: the live window follows the owner out of the app (falls back to the notification above).
+        LiveOverlay(app).bind(s, shown)
     }
 }
 
