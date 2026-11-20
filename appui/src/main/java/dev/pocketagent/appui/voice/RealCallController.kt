@@ -94,10 +94,15 @@ class RealCallController(
         // The unlock is up: the card is behind it, and nothing re-derives it while a human confirms.
         if (verifying) return
         if (confirmRound?.isActive == true && currentConfirm != null) {
-            // `windowOpen` is a fact about the *conversation's* speaker, so the round's own state is
-            // the source: the card is closed while the prompt plays and open once it finished.
-            val open = conv is ConvState.AwaitingConfirm
-            _state.value = CallUi.Confirm(currentConfirm!!, windowOpen = open)
+            // The card is derived from the *conversation's* state, and only while the conversation is in
+            // this round: `Speaking` means the prompt is being read, `AwaitingConfirm` means the window is
+            // open. Any other state means the round has not started speaking yet (or has moved on), and a
+            // card published then would be a question the owner has not been asked.
+            when (conv) {
+                is ConvState.Speaking, is ConvState.AwaitingConfirm ->
+                    _state.value = CallUi.Confirm(currentConfirm!!, windowOpen = conv is ConvState.AwaitingConfirm)
+                else -> Unit
+            }
             return
         }
         _state.value = CallMapping.ui(
@@ -325,15 +330,24 @@ class RealCallController(
         val roundRunning = confirmRound?.isActive == true && currentConfirm == pending
         if (pending == waiting || gate.sealedFor(waiting) || roundRunning) return
         pending = waiting
-        currentConfirm = waiting
-        confirmRound = scope.launch { ask(waiting) }
+        // `currentConfirm` is published by [ask], not here: until the coroutine runs, no prompt has been
+        // spoken, and a card that appears before the question is read out is a card the owner reads in
+        // silence ("the panel says confirm" while the speaker has not said anything yet).
+        val askRound = scope.launch { ask(waiting) }
+        confirmRound = askRound
     }
 
     private suspend fun ask(waiting: Waiting.Approve) {
-        // Publish the card *closed* before speaking: `speakAndAwaitConfirm` only opens the window
-        // after the whole prompt played, and this state must never say otherwise for a moment.
+        // The card belongs to this round from the moment the round actually starts: `publish` keys on
+        // [currentConfirm], and setting it here (rather than where the coroutine is launched) is what makes
+        // "the panel shows the card" and "the prompt is being spoken" the same instant.
+        currentConfirm = waiting
         windowOpen = false
-        publish(ConvState.Speaking(CallMapping.approvePrompt(waiting)))
+        // No card is published here. `speakAndAwaitConfirm` publishes the conversation's own `Speaking`
+        // (then `AwaitingConfirm`) on the same flow the controller already collects, and [publish] derives
+        // the card from it — so a card can only appear once the prompt has actually been handed to the
+        // speaker. Publishing it here first is what made the panel show a silent card for a few
+        // milliseconds: invisible alone, a failing `tts.lines.single()` under a loaded suite.
         val answer = conversation.speakAndAwaitConfirm(CallMapping.approvePrompt(waiting))
         // The conversation returns only once the window closed (answered or timed out).
         windowOpen = false

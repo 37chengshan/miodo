@@ -67,19 +67,56 @@ class VoiceBarFixGateTest {
             val app = org.robolectric.RuntimeEnvironment.getApplication()
             org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
         }
-        return VoiceBarRunner(ctx, scope, recorder, engine, onPhase = { phases += it })
+        return VoiceBarRunner(ctx, scope, recorder, engine, onPhase = { synchronized(phases) { phases += it } })
+            .also { runnerUnderTest = it }
     }
 
     private val last: BarPhase? get() = phases.lastOrNull()
     private val testApprove = dev.pocketagent.agent.Waiting.Approve("微信", "妈妈", "我今晚晚点回家")
 
-    /** Wait for the runner's own coroutines (stop + engine + delivery) to finish. */
-    private fun settle(ms: Long = 2_000) {
-        val deadline = System.currentTimeMillis() + ms
-        while (System.currentTimeMillis() < deadline) {
-            val p = synchronized(phases) { phases.lastOrNull() }
-            if (p !is BarPhase.Transcribing) { Thread.sleep(30); return }
-            Thread.sleep(20)
+    /**
+     * Waits for the runner's own work (stop + engine + delivery) by joining it, not by sleeping.
+     *
+     * The old version slept 30 ms and hoped; when the machine was loaded (a full suite runs many tests at
+     * once) the sleep ended before the leave was released, and the test failed on a correct
+     * implementation. `awaitIdle` joins the actual jobs, so the assertion afterwards is about the code.
+     */
+    private fun settle() = runBlocking { runnerUnderTest?.awaitIdle() ?: Unit }
+
+    /** The runner the last [runner] call built, so [settle] can join its work. */
+    private var runnerUnderTest: VoiceBarRunner? = null
+
+    /**
+     * Waits until the controller's panel satisfies [predicate].
+     *
+     * The scripted controllers below advance on a real timer, so a fixed sleep was a bet on how fast the
+     * machine was; polling the state the assertion is about is the same test with the bet removed.
+     */
+    /** True when the panel changed within [ms]; the negative side of "this must not happen". */
+    private fun awaitChanges(c: dev.pocketagent.appui.ui.CallController, ms: Long): Boolean {
+        val start = c.state.value
+        val deadline = System.nanoTime() + ms * 1_000_000L
+        while (System.nanoTime() < deadline) {
+            if (c.state.value != start) return true
+            Thread.sleep(5)
+        }
+        return false
+    }
+
+    private fun awaitPanel(
+        c: dev.pocketagent.appui.ui.CallController,
+        timeoutMs: Long = 5_000,
+        description: String = "",
+        predicate: (CallUi) -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (true) {
+            val now = c.state.value
+            if (predicate(now)) return
+            if (System.nanoTime() > deadline) {
+                throw AssertionError("panel stayed $now${if (description.isEmpty()) "" else " ($description)"}")
+            }
+            Thread.sleep(5)
         }
     }
 
@@ -228,13 +265,12 @@ class VoiceBarFixGateTest {
         c.mute()
         assertTrue("the panel can draw it", c.muted.value)
         assertEquals(CallUi.Listening(), c.state.value)
-        // A muted script must not walk on to Speaking on its own.
-        Thread.sleep(350)
-        assertEquals("still paused", CallUi.Listening(), c.state.value)
+        // A muted script must not walk on to Speaking on its own: give it longer than a whole phase and
+        // assert it is still Listening, then let it resume and wait for the state that proves it did.
+        assertFalse("mute must freeze the script", awaitChanges(c, 350))
         c.mute()
         assertFalse(c.muted.value)
-        Thread.sleep(250)
-        assertTrue("unmute resumes", c.state.value !is CallUi.Listening)
+        awaitPanel(c, description = "resumed") { it !is CallUi.Listening }
         c.end()
     }
 
@@ -242,7 +278,7 @@ class VoiceBarFixGateTest {
     fun bargeInOutsideSpeakingIsNotACommand() {
         val c = dev.pocketagent.appui.ui.FakeCallController(scope, approve = testApprove, phaseMs = 60)
         c.start()
-        Thread.sleep(150)                       // now Thinking
+        awaitPanel(c, description = "thinking") { it is CallUi.Speaking || it is CallUi.Confirm || it is CallUi.Thinking }
         val before = c.state.value
         c.bargeIn()
         assertEquals("barge-in during thinking must change nothing", before, c.state.value)
@@ -253,7 +289,7 @@ class VoiceBarFixGateTest {
     fun aSecondAllowTapCannotRestartTheVerification() {
         val c = dev.pocketagent.appui.ui.FakeCallController(scope, approve = testApprove, phaseMs = 40)
         c.start()
-        Thread.sleep(180)                       // into Confirm
+        awaitPanel(c, description = "confirm") { it is CallUi.Confirm }
         c.allow()
         assertEquals(CallUi.Verifying, c.state.value)
         c.allow()                               // a queued second tap
@@ -268,13 +304,12 @@ class VoiceBarFixGateTest {
         // The panel keeps a result on screen; only End/Back clears the controller. `end()` is that call.
         val c = dev.pocketagent.appui.ui.FakeCallController(scope, approve = testApprove, phaseMs = 30)
         c.start()
-        Thread.sleep(140)                    // through Listening / Thinking / Speaking into Confirm
+        awaitPanel(c, description = "confirm") { it is CallUi.Confirm }
         assertTrue("now asking", c.state.value is CallUi.Confirm)
         c.deny()                             // a real answer, not a stray tap
         val result = c.state.value
         assertTrue("the outcome is a result the owner can read", result is CallUi.Finished && result.line.isNotBlank())
-        Thread.sleep(120)
-        assertEquals("and it stays until dismissed", result, c.state.value)
+        assertFalse("and it stays until dismissed", awaitChanges(c, 120))
     }
 
     @Test
