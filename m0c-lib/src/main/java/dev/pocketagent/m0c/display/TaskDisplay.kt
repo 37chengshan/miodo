@@ -87,6 +87,15 @@ class TaskDisplay(
     private val spec: DisplaySpec,
     private val connection: DebugConnectionId = DebugConnectionId("task-display"),
     private val log: (String) -> Unit = {},
+    /**
+     * Removes a previous run's leftovers before this one creates anything.
+     *
+     * It runs after the shell exists and before `create`, which is the only window where it can help:
+     * earlier there is no way to run the cleanup, and later the new display is already competing for
+     * the same slot. A failure here is logged and ignored — cleanup must never be the reason a task
+     * does not start.
+     */
+    private val reap: ((ShellTransport) -> Unit)? = null,
 ) {
 
     /**
@@ -104,6 +113,13 @@ class TaskDisplay(
             log("task-display arm ok=$armed")
             if (armed) currentTransport() else null
         } ?: return unavailable(TaskDisplayRefusal.NO_TRANSPORT)
+
+        // A task that died without its finally (process kill) leaves a helper holding a display. Clear
+        // it now: the new display needs the slot, and nothing would ever stop the old helper.
+        reap?.let { step ->
+            runCatching { step(transport) }
+                .onFailure { log("task-display reap failed ${it.javaClass.simpleName}") }
+        }
 
         val device = newDevice(transport)
         val created = device.create(connection, spec)

@@ -59,6 +59,66 @@ import java.util.concurrent.Executor;
  */
 public final class Main {
 
+    /**
+     * True once stdout no longer accepts a byte, i.e. the app that owns this display is gone.
+     *
+     * A helper is a `app_process` child of an adb shell owned by the app's connection: when the app
+     * dies the connection drops, our next write fails, and there is nobody left who could release the
+     * display. This flag is what turns "the write failed" into "release and exit" without waiting for a
+     * `stop` that will never come.
+     */
+    private static volatile boolean outputBroken = false;
+
+    private static volatile VirtualDisplay ownedDisplay = null;
+
+    /**
+     * Writes one protocol line, and gives the display back if the write fails.
+     *
+     * Returns false when the line could not be written. Callers that only print can ignore the result;
+     * the loop stops as soon as [outputBroken] is set.
+     */
+    private static boolean emit(String line) {
+        if (outputBroken) return false;
+        try {
+            System.out.println(line);
+            System.out.flush();
+            if (System.out.checkError()) throw new java.io.IOException("stdout checkError");
+            return true;
+        } catch (Throwable t) {
+            outputBroken = true;
+            return false;
+        }
+    }
+
+    /** Gives the display back exactly once, whichever path ends this process. */
+    private static synchronized void releaseOwnedDisplay() {
+        VirtualDisplay display = ownedDisplay;
+        ownedDisplay = null;
+        if (display != null) {
+            try {
+                display.release();
+            } catch (Throwable ignored) {
+                // Already gone (the app died and that alone may have torn it down).
+            }
+        }
+    }
+
+    /**
+     * Stops the process because its owner is gone.
+     *
+     * Called when a write fails or the heartbeat fails: there is no app left to send `stop`, and a
+     * display whose helper keeps running would stay in the task's slot forever.
+     */
+    private static void abandonBecauseOwnerGone(String why) {
+        outputBroken = true;
+        releaseOwnedDisplay();
+        try {
+            Runtime.getRuntime().halt(3);
+        } catch (Throwable ignored) {
+            System.exit(3);
+        }
+    }
+
     private static Context systemContext() throws Exception {
         Class<?> activityThread = Class.forName("android.app.ActivityThread");
         Method systemMain = activityThread.getDeclaredMethod("systemMain");
@@ -126,7 +186,7 @@ public final class Main {
         try {
             run(args);
         } catch (Throwable t) {
-            System.out.println("ERROR " + t);
+            emit("ERROR " + t);
             t.printStackTrace(System.out);
             System.out.flush();
             System.exit(4);
@@ -187,7 +247,7 @@ public final class Main {
             flags |= DisplayManager.class
                     .getField("VIRTUAL_DISPLAY_FLAG_STEAL_TOP_FOCUS_DISABLED").getInt(null);
         } catch (ReflectiveOperationException e) {
-            System.out.println("WARN STEAL_TOP_FOCUS_DISABLED unavailable: " + e);
+            emit("WARN STEAL_TOP_FOCUS_DISABLED unavailable: " + e);
         }
         setFlags.invoke(builder, flags);
 
@@ -246,23 +306,24 @@ public final class Main {
             callArgs[2] = config;
             display = (VirtualDisplay) create.invoke(global, callArgs);
         } catch (NoSuchMethodException | IllegalStateException e) {
-            System.out.println("ERROR no usable createVirtualDisplay: " + e);
-            System.out.println("ERROR candidates: " + describeCreateCandidates(globalClass));
+            emit("ERROR no usable createVirtualDisplay: " + e);
+            emit("ERROR candidates: " + describeCreateCandidates(globalClass));
             System.exit(4);
             return;
         } catch (java.lang.reflect.InvocationTargetException e) {
-            System.out.println("ERROR createVirtualDisplay failed: " + e.getCause());
+            emit("ERROR createVirtualDisplay failed: " + e.getCause());
             System.exit(4);
             return;
         }
         if (display == null) {
-            System.out.println("ERROR createVirtualDisplay returned null");
+            emit("ERROR createVirtualDisplay returned null");
             System.exit(5);
         }
+        ownedDisplay = display;
         hideImeOn(display.getDisplay().getDisplayId());
-        System.out.println("OK display=" + display.getDisplay().getDisplayId()
+        emit("OK display=" + display.getDisplay().getDisplayId()
                 + " size=" + width + "x" + height);
-        System.out.flush();
+        if (outputBroken) abandonBecauseOwnerGone("ok-line");
 
         // The display's only consumer is this ImageReader: screencap cannot resolve a display
         // created by another process, so frames are grabbed here and written as PNG on demand.
@@ -288,6 +349,25 @@ public final class Main {
 
         Encoder encoder = new Encoder(width, height, display.getDisplay().getRefreshRate());
 
+        // A line a second. A helper with nothing to do otherwise writes nothing, and a closed stdout is
+        // only detectable on a write: without this, an app that died while the task sat idle left the
+        // display and this process behind forever (nothing would ever send `stop`).
+        Thread heartbeat = new Thread(() -> {
+            while (!outputBroken) {
+                try {
+                    Thread.sleep(1_000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                if (!emit("HB " + display.getDisplay().getDisplayId())) {
+                    abandonBecauseOwnerGone("heartbeat");
+                    return;
+                }
+            }
+        }, "pa-heartbeat");
+        heartbeat.setDaemon(true);
+        heartbeat.start();
+
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
         String line;
         while (true) {
@@ -296,6 +376,7 @@ public final class Main {
             // after printing nothing — which looked, from the app, exactly like a helper that never
             // started. The display is alive and its owner is still there; only an explicit `stop` or a
             // broken stdout ends this loop.
+            if (outputBroken) abandonBecauseOwnerGone("before-read");
             line = in.readLine();
             if (line == null) {
                 try {
@@ -303,6 +384,7 @@ public final class Main {
                 } catch (InterruptedException e) {
                     break;
                 }
+                // The heartbeat owns "the app is gone" detection: this loop merely must not exit on EOF.
                 continue;
             }
             line = line.trim();
@@ -316,7 +398,7 @@ public final class Main {
                     bitmap = latest[0];
                 }
                 if (bitmap == null) {
-                    System.out.println("NOFRAME");
+                    emit("NOFRAME");
                     System.out.flush();
                     continue;
                 }
@@ -324,7 +406,7 @@ public final class Main {
                     try (FileOutputStream out = new FileOutputStream(path)) {
                         bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
                     }
-                    System.out.println("FRAME " + path + " " + bitmap.getWidth()
+                    emit("FRAME " + path + " " + bitmap.getWidth()
                             + "x" + bitmap.getHeight());
                 }
                 System.out.flush();
@@ -342,7 +424,7 @@ public final class Main {
                     }
                 }
                 String verdict = encoder.start(requested);
-                System.out.println(verdict);
+                emit(verdict);
                 System.out.flush();
                 continue;
             }
@@ -353,21 +435,20 @@ public final class Main {
                 } catch (Exception ignored) {
                 }
                 encoder.setFps(fps);
-                System.out.println("FPS " + fps);
+                emit("FPS " + fps);
                 System.out.flush();
                 continue;
             }
             if (line.startsWith("streamstop")) {
                 encoder.stop();
-                System.out.println("STREAMSTOPPED");
+                emit("STREAMSTOPPED");
                 System.out.flush();
             }
         }
         encoder.stop();
-        display.release();
+        releaseOwnedDisplay();
         reader.close();
-        System.out.println("RELEASED");
-        System.out.flush();
+        emit("RELEASED");
     }
 
     /**
@@ -532,7 +613,7 @@ public final class Main {
                     localCodec.releaseOutputBuffer(index, false);
                 } catch (Throwable t) {
                     if (running) {
-                        System.out.println("STREAM_ERROR " + t);
+                        emit("STREAM_ERROR " + t);
                         System.out.flush();
                     }
                     return;

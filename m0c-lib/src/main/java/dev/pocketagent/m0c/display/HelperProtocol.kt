@@ -44,6 +44,15 @@ object HelperProtocol {
         /** `NOFRAME` — no picture has arrived yet. Not an error. */
         data object NoFrame : Reply
 
+        /**
+         * `HB <displayId>` — the helper's once-a-second sign of life.
+         *
+         * It exists so a dead app is detectable with no command in flight: the helper only learns its
+         * stdout is gone by writing to it. A reply reader must skip these rather than treat one as the
+         * answer it was waiting for.
+         */
+        data class Heartbeat(val displayId: Int) : Reply
+
         /** `ERROR …` / `STREAM_FAILED …` / `LAUNCH_FAILED …` — a refusal with the helper's words. */
         data class Failed(val detail: String) : Reply
 
@@ -62,6 +71,12 @@ object HelperProtocol {
         if (text.isEmpty()) return Reply.Unexpected("")
         if (text.length > MAX_LINE_CHARS) return Reply.Failed("reply_too_long")
         if (text == "NOFRAME") return Reply.NoFrame
+        if (text == "HB" || text.startsWith("HB ")) {
+            // A heartbeat that cannot name its display is a broken helper, not an answer: reporting it
+            // as unknown would let a reader treat it as an unexpected (passthrough) reply.
+            val id = text.removePrefix("HB").trim().toIntOrNull()
+            return if (id == null || id <= 0) Reply.Failed("bad_heartbeat") else Reply.Heartbeat(id)
+        }
         if (text == "RELEASED" || text == "STREAMSTOPPED") return Reply.Stopped(text)
         if (text.startsWith("OK display=")) {
             val id = text.removePrefix("OK display=").substringBefore(' ').toIntOrNull()

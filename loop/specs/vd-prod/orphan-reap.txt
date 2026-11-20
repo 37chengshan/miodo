@@ -1,0 +1,22 @@
+# A task's owner being killed does not orphan its display
+scenario: vd-selftest created a display + helper, then `am force-stop` on the app (a crash/kill, no finally runs)
+
+## heartbeat failure is what ends the helper (5 s window)
+caught: helper=2 virtual=3
+--- am force-stop at 20:28:02 ---
+t=1s virtual=3 helper=2
+t=2s virtual=0 helper=1
+t=3s virtual=0 helper=0
+t=4s virtual=0 helper=0
+t=5s virtual=0 helper=0
+
+## the helper's own log of that window
+11-19 20:28:01.894 19529 19529 D PrefCtrlListHelper: Could not find Context-only controller for pref: com.android.settings.accounts.TopLevelAccountEntryPreferenceController
+11-19 20:28:01.894 19529 19529 D PrefCtrlListHelper: Could not find Context-only controller for pref: com.android.settings.deviceinfo.aboutphone.TopLevelAboutDevicePreferenceController
+11-19 20:28:01.894 19529 19529 D PrefCtrlListHelper: Could not find Context-only controller for pref: com.android.settings.support.SupportPreferenceController
+11-19 20:28:03.342   561   585 E ActivityTaskManager: setVisibility=false while transition is not collecting or finishing ActivityRecord{a35d436 u0 com.android.chrome/org.chromium.chrome.browser.firstrun.FirstRunActivity t21} caller=com.android.server.wm.ActivityRecord.setVisibility:5287 com.android.server.wm.ActivityRecord.makeInvisible:6077 com.android.server.wm.EnsureActivitiesVisibleHelper.setActivityVisibilityState:226 com.android.server.wm.EnsureActivitiesVisibleHelper.process:144 com.android.server.wm.TaskFragment.updateActivityVisibilities:1157 com.android.server.wm.Task.lambda$ensureActivitiesVisible$20:4878 com.android.server.wm.Task.$r8$lambda$glAS06h6u0gde7lZWW7SuxTbP1w:0 com.android.server.wm.Task$$ExternalSyntheticLambda16.accept:0 
+
+## defence 2: a task makes room for itself
+planted (a killed app's leftover): helpers=2 virtual=3
+11-19 20:31:15.397 10524 11521 I M0C     : helper-reap killed=true remaining=0
+11-19 20:31:15.991 10524 11521 I M0C     : vd-selftest create ok=true display=23 lease=lease-task-dis-1795149075403-1
