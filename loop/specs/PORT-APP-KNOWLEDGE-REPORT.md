@@ -78,8 +78,8 @@ Mika 用**构建期**扫目录生成 `knowledge/index.json`，再由 `GuideCatal
 
 ## 验收
 
-四模块 `--rerun-tasks`，真实退出码 **EXIT=0**：**1157 tests / 0 failures**
-（m0c-core 218、m0c-lib 59、agent 567、appui 313）。
+四模块 `--rerun-tasks`，真实退出码 **EXIT=0**：**1159 tests / 0 failures**
+（m0c-core 218、m0c-lib 59、agent 569、appui 313）。
 
 约束核对：未改任何 Compose 页面/布局（`git status` 无 appui 改动）；未调用真实模型（全部 fixture / 假 planner）；
 未使用 5560；文案走资源（`KnowledgePrompt.kt` 是**模型参数**，与 `ModelPrompts.kt` 同类，已加入
