@@ -731,7 +731,14 @@ class EngineSession(
      */
     private fun sendInternal(text: String, options: RunOptions, addUserRow: Boolean, plannerInput: String = text) {
         if (text.isBlank()) return
+        // A run frozen on a question takes the next line as its answer: it is the reply the card asked for, not a new
+        // task to queue behind the run that is waiting for it (which would wait forever). Checked before the queue.
         activeRunMode = options.resolveMode(preferredRunMode())
+        if (addUserRow && waitingFlow.value?.actions?.contains(WaitingForOwner.Action.Answer) == true) {
+            mutable.update { it.copy(rows = it.rows + Row.User(++seq, text)) }
+            answerOwner(text)
+            return
+        }
         if (AgentLogic.rejectsSend(state.value)) {
             // A send during a running task is queued, not refused: the running task finishes and this one starts
             // (Mika's rule, and the reason `agent_busy` is no longer what the owner reads on this path). It also
