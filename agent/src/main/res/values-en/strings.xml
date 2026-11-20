@@ -118,4 +118,18 @@
     <string name="agent_owner_finished_answer">You finished it on the phone.</string>
     <string name="agent_owner_still_waiting">Still waiting on you: %1$s</string>
     <string name="agent_resume_already_done">Picking up where I stopped: %1$s steps were already done, do not repeat them:\n%2$s</string>
+    <!-- W4a: memory the owner asked for by talking. -->
+    <string name="agent_memory_saved">Saved: %1$s</string>
+    <string name="agent_memory_updated">Saved: %1$s (that replaced what I had)</string>
+    <string name="agent_memory_forgotten">I forgot: %1$s</string>
+    <string name="agent_memory_nothing_to_forget">I could not tell which one you meant; say a few more words.</string>
+    <string name="agent_memory_refused">I did not save that: %1$s</string>
+    <string name="agent_memory_refused_password">I never remember passwords or codes — keep them somewhere safe.</string>
+    <string name="agent_memory_refused_payment">I never remember card or ID numbers — keep them somewhere safe.</string>
+    <string name="agent_memory_refused_api_key">I never remember API keys or tokens.</string>
+    <string name="agent_memory_refused_too_long">That is too long for one memory.</string>
+    <string name="agent_memory_refused_empty">There is nothing there to store.</string>
+    <string name="agent_memory_refused_full">My memory is full — delete something on the memory page first.</string>
+    <string name="agent_memory_undo_expired">The time to undo that has passed.</string>
+    <string name="agent_memory_cleared">Cleared %1$s memories.</string>
 </resources>

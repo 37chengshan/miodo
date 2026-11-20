@@ -122,6 +122,19 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.OwnerFinishedAnswer -> R.string.agent_owner_finished_answer
         TextKey.OwnerStillWaiting -> R.string.agent_owner_still_waiting
         TextKey.ResumeAlreadyDone -> R.string.agent_resume_already_done
+        TextKey.MemorySaved -> R.string.agent_memory_saved
+        TextKey.MemoryUpdated -> R.string.agent_memory_updated
+        TextKey.MemoryForgotten -> R.string.agent_memory_forgotten
+        TextKey.MemoryNothingToForget -> R.string.agent_memory_nothing_to_forget
+        TextKey.MemoryRefused -> R.string.agent_memory_refused
+        TextKey.MemoryRefusedPassword -> R.string.agent_memory_refused_password
+        TextKey.MemoryRefusedPayment -> R.string.agent_memory_refused_payment
+        TextKey.MemoryRefusedApiKey -> R.string.agent_memory_refused_api_key
+        TextKey.MemoryRefusedTooLong -> R.string.agent_memory_refused_too_long
+        TextKey.MemoryRefusedEmpty -> R.string.agent_memory_refused_empty
+        TextKey.MemoryRefusedFull -> R.string.agent_memory_refused_full
+        TextKey.MemoryUndoExpired -> R.string.agent_memory_undo_expired
+        TextKey.MemoryCleared -> R.string.agent_memory_cleared
         TextKey.DemoTitle -> R.string.agent_demo_title
         TextKey.DemoApp -> R.string.agent_demo_app
         TextKey.DemoTo -> R.string.agent_demo_to

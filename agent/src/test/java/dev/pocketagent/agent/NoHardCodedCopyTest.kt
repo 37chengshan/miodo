@@ -38,6 +38,11 @@ class NoHardCodedCopyTest {
         // will search for and what the provider calls itself; translating them would make the list harder to read,
         // not easier. The sentence around them lives in res/values.
         "ProviderProfiles.kt",
+        // The words a *memory request* is recognised by: 记住 / remember and their politeness prefixes. They are
+        // matched against what the owner typed, so translating them changes which sentences the feature sees, not
+        // which language the app speaks — the same rule as KnownApps. The parsing *logic* is in MemoryCommands.kt,
+        // which is still scanned.
+        "MemoryWords.kt",
     )
 
     /** A single line may be waived inline, with the reason written next to it. */

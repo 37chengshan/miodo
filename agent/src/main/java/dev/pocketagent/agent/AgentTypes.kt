@@ -199,6 +199,16 @@ data class PlanContext(
      * parameter after it would silently capture those lambdas.
      */
     val knowledge: String? = null,
+    /**
+     * W4a: the memories to put in this plan, already rendered and capped by `MemoryContext`.
+     *
+     * A string for the same reason as [knowledge]: the planner must not know how memories are stored or selected,
+     * and rendering before the call keeps the prompt prefix byte-identical across the turns of one conversation
+     * (which is what a provider's context cache hits on).
+     *
+     * Empty (the default) produces no block at all rather than a blank line — see `ModelPrompts.memoryBlock`.
+     */
+    val memory: String? = null,
     val reasoning: (String) -> Unit = {},
 )
 
