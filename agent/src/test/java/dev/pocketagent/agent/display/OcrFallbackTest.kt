@@ -180,6 +180,56 @@ class OcrFallbackTest {
     }
 
     @Test
+    fun `a screen that cannot be captured ends as the owner's, not as a retry`() {
+        // The blind allowance running out on a screen nothing can read is not "try again": the frame is a flat
+        // colour (FLAG_SECURE) and the tree gave nothing, so the run is handed back with a reason saying so.
+        val fallback = fallback(blank = true)
+        // No window at all: the page hands out nothing, which is NO_SCREEN and spends the blind allowance. A page
+        // that merely has nothing *actionable* is the loading case, tested elsewhere, and waits instead.
+        val hidden = {
+            Observation(
+                taskId = "t", epoch = 1, capturedAt = 700, displayId = display, incarnation = "lease",
+                generation = 7, contentVersion = 7, windows = emptyList(), elements = emptyList(),
+            )
+        }
+        val loop = DisplayAgentLoop(
+            budget = LoopBudget(maxTurns = 8, maxDurationMs = 600_000L),
+            clock = object : dev.pocketagent.contracts.Clock { override fun now(): Long = 0L },
+            route = null,
+            observe = { hidden() },
+            stamp = { hidden().stampForPlan() },
+            settle = { hidden() },
+            planner = object : DisplayPlanner, TextScreenPlanner {
+                override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>) = DisplayTool.Wait
+                override suspend fun nextFromText(
+                    userText: String,
+                    lines: List<OcrLineView>,
+                    quality: dev.pocketagent.agent.display.ocr.TreeCheck?,
+                    done: List<String>,
+                ) = DisplayTool.Wait
+            },
+            submitter = RecordingGate(),
+            displayId = display,
+            packageName = pkg,
+            ocrFallback = { fallback.viewFor(hidden(), display, pkg) },
+            fallbackRefusal = {
+                if (fallback.protected) {
+                    dev.pocketagent.agent.display.LoopHandback.PROTECTED_SCREEN
+                } else {
+                    null
+                }
+            },
+            emit = { },
+        )
+        val result = kotlinx.coroutines.runBlocking { loop.run("看看余额") }
+        assertTrue(result is dev.pocketagent.agent.display.LoopResult.HandedBack)
+        assertEquals(
+            dev.pocketagent.agent.display.LoopHandback.PROTECTED_SCREEN,
+            (result as dev.pocketagent.agent.display.LoopResult.HandedBack).reason,
+        )
+    }
+
+    @Test
     fun `an invented line index is refused instead of tapping somewhere else`() {
         val textView = DisplayPlanningView.fromText(
             stamp = observation().stampForPlan(), packageName = pkg, windowId = 770,
