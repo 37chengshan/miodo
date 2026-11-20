@@ -110,6 +110,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         dev.pocketagent.appui.ui.Readiness.start(applicationContext)
+        // VD-PROD-B: one link for the whole process, created here rather than per page — two instances would
+        // mean two different answers to "is wireless debugging connected". Idempotent, so a resume is free.
+        dev.pocketagent.appui.ui.VdLink.port = dev.pocketagent.m0c.display.VdPairing.install(applicationContext)
         val steps = intent.getStringExtra("step")?.toIntOrNull() ?: 0
         val fake = intent.getBooleanExtra("fake", false)
         // Old builds kept the key in plaintext prefs (`llm`); move it into the keystore-backed store.

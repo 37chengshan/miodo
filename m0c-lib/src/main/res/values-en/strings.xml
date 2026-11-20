@@ -13,4 +13,23 @@
     <string name="capsule_cd_verified">Verified</string>
     <string name="capsule_cd_unverified">Not verified</string>
     <string name="capsule_cd_ball">pocket-agent bubble</string>
+    <string name="vd_pair_channel">Wireless debugging pairing</string>
+    <string name="vd_pair_searching">Looking for the phone\'s pairing service…</string>
+    <string name="vd_pair_searching_hint">Tap “Pair device with pairing code” in settings</string>
+    <string name="vd_pair_found">Found the pairing service — enter the code</string>
+    <string name="vd_pair_found_hint">Type the 6-digit code shown in settings</string>
+    <string name="vd_pair_hint_label">Pairing code</string>
+    <string name="vd_pair_working">Pairing…</string>
+    <string name="vd_pair_working_hint">Leave the dialog in settings open</string>
+    <string name="vd_pair_ok">Paired</string>
+    <string name="vd_pair_ok_hint">Connected to this phone\'s own debugging channel</string>
+    <string name="vd_pair_code_wrong">That code is not right</string>
+    <string name="vd_pair_code_wrong_hint">Check the 6-digit code in settings and enter it again</string>
+    <string name="vd_pair_no_port">No pairing port found</string>
+    <string name="vd_pair_no_port_hint">Keep “Pair device with pairing code” open, then tap retry</string>
+    <string name="vd_pair_other">Pairing did not go through</string>
+    <string name="vd_pair_other_hint">Close the dialog, tap “Pair device with pairing code” again</string>
+    <string name="vd_pair_retry">Retry</string>
+    <string name="vd_pair_cancelled">Pairing cancelled</string>
+    <string name="vd_pair_forgotten">Unpaired — the key is deleted</string>
 </resources>

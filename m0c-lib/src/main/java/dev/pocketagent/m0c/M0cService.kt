@@ -159,6 +159,9 @@ class M0cService : AccessibilityService() {
                 AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
         }
         recorder.record("svc-connected", mapOf("pid" to android.os.Process.myPid()))
+        // VD-PROD-B: a pairing made in an earlier session is armed from here, on a worker thread. With no key
+        // this does nothing at all, which is what keeps an unpaired phone quiet instead of logging failures.
+        runCatching { dev.pocketagent.m0c.display.VdPairing.attachService(this) }
         Thread({ recoverIfNeeded() }, "m0c-recovery").start()
     }
 
