@@ -18,7 +18,11 @@ TAG enable-wireless-debugging
 $A root >/dev/null 2>&1 || true
 $A shell setprop persist.adb.tls_server.enable 1
 $A shell setprop service.adb.tls.port "" 2>/dev/null || true
-$A shell "stop adbd; start adbd" >/dev/null 2>&1 || true
+# `stop adbd; start adbd` kills the shell that carries the command, so adb never comes back (2026-11-19: it
+# left 5560 offline with the emulator still running). `ctl.restart` hands the restart to init, which is the only
+# way back over the same connection.
+$A shell setprop ctl.restart adbd >/dev/null 2>&1 || true
+$A wait-for-device >/dev/null 2>&1 || true
 sleep 3
 $A shell getprop service.adb.tls.port | tr -d '\r' | sed 's/^/service.adb.tls.port=/'
 
