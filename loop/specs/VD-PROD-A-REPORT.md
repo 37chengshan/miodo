@@ -168,3 +168,37 @@ task-display released display=17
 之后：virtual after stop=0，helper after stop=0
 ```
 
+
+## 9. 孤儿 helper（主控后续，两条都做）
+
+背景：helper 现在 stdin EOF 只等待（那是「helper 什么都没说」的修法），于是 App 被杀时永远等不到
+`stop`，VD 和 helper 会孤儿化。
+
+**防线 1 — helper 自己发现主人不在了**（`Main.java`）
+- 所有协议输出收口到 `emit()`：一次 `println` + `flush` + `System.out.checkError()`，写失败即
+  `outputBroken = true`，因为「写不出去」就是连接没了。
+- 每 1 秒写一行 `HB <displayId>`；心跳写失败 → `releaseOwnedDisplay()` + `Runtime.halt(3)`。没有命令
+  在飞的时候也能发现断开，这正是原来发现不了的场景。
+- `ownedDisplay` 单点持有，`stop`/心跳/异常三条路径都走同一个 release。
+- 协议侧：`HB <id>` 解析为 `Reply.Heartbeat`，`readReply` 跳过它 —— 否则一次 `frame` 或 `stop`
+  会被心跳应答（后者会让 teardown 白等一个超时）。畸形 `HB` 是 `Failed`，不是 `Unexpected`。
+
+**防线 2 — 新任务自己清场**（`OrphanReaper` + `TaskDisplay.reap`）
+- arm 成功之后、`create` 之前执行（更早没有 shell，更晚已经在抢同一个槽位）。
+- 只杀 `app_process / com.pocketagent.helper.Main`；只认我们自己 `pa-lease-` 前缀的 display。
+- 清理失败只记日志，绝不让它成为任务起不来的原因。
+- 计数用 `grep -c 'app_process / [c]om...'`：设备上 `ps | grep -c` 会数到 grep 和 sh 自己，
+  干净的环境报 `remaining=2`（实机踩到并修掉）。
+
+**设备验证**（`loop/specs/vd-prod/orphan-reap.txt`）
+
+| 防线 | 场景 | 结果 |
+|---|---|---|
+| 1 | selftest 建屏后 `am force-stop` | t=1s helper=2 virtual=3 → **t=2s virtual=0** → **t=3s helper=0**，5s 内达标 |
+| 2 | 手工埋一个孤儿（helpers=2 virtual=3）后跑一次任务 | `helper-reap killed=true remaining=0`，随后 `create ok=true display=23` |
+
+**新增测试**：`HelperOrphanTest`（11 条，含心跳解析、只杀自己人、清理顺序、清理失败不致任务失败、
+心跳不会被当成命令应答）。变异 4 条全 caught：心跳当应答、清理挪到 create 之后、`pkill` 匹配放宽到
+`helper`、清理失败直接抛。计数那次是实机发现后补的测试（`theCountItselfDoesNotMatchTheCountingProcess`）。
+
+**四模块**：agent 504 / appui 306 / m0c-core 218 / m0c-lib 43，全绿（`--rerun-tasks`）。

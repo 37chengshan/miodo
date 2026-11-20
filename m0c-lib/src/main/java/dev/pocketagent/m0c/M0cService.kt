@@ -1065,6 +1065,14 @@ class M0cService : AccessibilityService() {
             unregister = { displayId, leaseId -> unregisterVirtualDisplay(displayId, leaseId) },
             spec = mainDisplaySpec(),
             log = { line -> Log.i(TAG, line); recorder.record("task-display", mapOf("line" to line)) },
+            reap = { transport ->
+                // Orphans only exist when a previous task died without its finally (a process kill), so
+                // this is the one place that can find them: the shell is armed, and nothing is created
+                // for this task yet.
+                val left = dev.pocketagent.m0c.display.OrphanReaper.reap { command -> transport.exec(command, 5_000) }
+                Log.i(TAG, "helper-reap killed=${left == 0} remaining=$left")
+                recorder.record("helper-reap", mapOf("remaining" to left))
+            },
         )
 
     /**

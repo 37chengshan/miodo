@@ -195,7 +195,8 @@ class LeaseVirtualDisplayDevice(
         val deadline = clock() + 2_000
         while (clock() < deadline && active.isAlive()) {
             val line = runCatching { active.readLine(200) }.getOrNull()
-            if (line != null && HelperProtocol.parse(line) is HelperProtocol.Reply.Stopped) break
+            val parsed = line?.let { HelperProtocol.parse(it) }
+            if (parsed is HelperProtocol.Reply.Stopped) break
         }
         runCatching { active.close() }
     }
@@ -208,11 +209,21 @@ class LeaseVirtualDisplayDevice(
         return current
     }
 
+    /**
+     * Reads until a reply that is an *answer*, skipping the heartbeat.
+     *
+     * The helper sends `HB <id>` every second. It arrives between commands as often as during one, so a
+     * reader that returned the first line it saw would answer a `frame` with a heartbeat — or, worse,
+     * answer a `stop` with one and then wait out the full timeout for a `RELEASED` that had already
+     * gone by.
+     */
     private fun readReply(session: ShellSession, timeoutMs: Int): HelperProtocol.Reply? {
         val deadline = clock() + timeoutMs
         while (clock() < deadline) {
             val line = runCatching { session.readLine(250) }.getOrNull() ?: continue
-            return HelperProtocol.parse(line)
+            val reply = HelperProtocol.parse(line)
+            if (reply is HelperProtocol.Reply.Heartbeat) continue
+            return reply
         }
         return null
     }
