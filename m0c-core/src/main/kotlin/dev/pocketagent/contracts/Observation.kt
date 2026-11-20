@@ -144,6 +144,17 @@ data class Observation(
     val blockedApp: Boolean = false,
     /** The single display from which the backend captured this snapshot. */
     val displayId: Int = MAIN_DISPLAY_ID,
+    /**
+     * The frame this observation was drawn from, when one was kept.
+     *
+     * Null is the normal case: the loop reads trees, not pictures, and a frame costs a capture. It is populated
+     * by the text fallback (a page with no tree) and by anything that already had to capture the display, because
+     * capturing twice for one observation would be the waste this field exists to avoid.
+     *
+     * The frame is **not** part of the stamp: two observations of an unchanged screen may carry different bytes
+     * (a blinking caret), and the step's movement check must not fail because of that.
+     */
+    val frame: FrameSample? = null,
 ) {
     fun stamp(): ObservationStamp =
         ObservationStamp(taskId, epoch, displayId, incarnation, generation, contentVersion)
@@ -156,6 +167,37 @@ data class Observation(
 }
 
 /** Identity of the immutable snapshot used to bind one model proposal. */
+/**
+ * A captured frame, and whether it may leave the phone.
+ *
+ * Screenshots may now be shown to a vision model, with exceptions the owner set (2026-11-19): payment, password
+ * and system-auth pages, a black FLAG_SECURE capture, an app on the blocklist, and a screen holding a sensitive
+ * field. The *judgement* belongs next to the capture, once: a caller that re-derives it will drift from this rule,
+ * and the cost of drifting is sending a payment screen to a model.
+ */
+data class FrameSample(
+    /** The PNG bytes of the display the observation came from. */
+    val png: ByteArray,
+    /** The display's size in pixels, so a vision model can be told what "centre of this line" means. */
+    val width: Int,
+    val height: Int,
+    /**
+     * Whether these bytes may be attached to a model call.
+     *
+     * False for every exception above. A caller must not send a frame whose verdict is false, and must not
+     * re-decide: [reason] says *why* it was refused, which is what the owner is told when a page cannot be read.
+     */
+    val shareable: Boolean,
+    /** Why the frame may not be shared; null when it may. */
+    val reason: FrameRefusal? = null,
+) {
+    data class FrameRefusal(val wire: String)
+
+    // A frame is big and identity is about *which* frame this is; comparing contents would be a memcmp per step.
+    override fun equals(other: Any?): Boolean = this === other
+    override fun hashCode(): Int = System.identityHashCode(this)
+}
+
 data class ObservationStamp(
     val taskId: String,
     val epoch: Long,
