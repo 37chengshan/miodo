@@ -93,9 +93,9 @@ dump 恰好失败的应用。所以连续 3 次读不到 → `DisplayLaunch.Unce
 
 ## 7. 验收
 
-四模块 ，真实退出码 **EXIT=0**：**1191 tests / 0 failures**
+四模块 `--rerun-tasks`，真实退出码 **EXIT=0**：**1191 tests / 0 failures**
 （m0c-core 218、m0c-lib 81、agent 579、appui 313）。本轮新增 30 条。
 
-约束核对：未改任何 Compose 页面/布局；未改 ； 只在规划
+约束核对：未改任何 Compose 页面/布局；未改 `DisplayObservationBackendImpl`；`EngineSession` 只在规划
 产出处加了一段（未碰发送入口，C 在那里改）；未调用真实模型；未使用 5560。
-文案：新增的中文串都是**App 名字**（数据），已在  里逐项注明理由。
+文案：新增的中文串都是 **App 名字**（数据），已在 `NoHardCodedCopyTest` 里逐项注明理由。
