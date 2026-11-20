@@ -207,3 +207,13 @@ Changes made while porting (each is also stated in the file it affects):
 
 No upstream NOTICE file existed at that commit; this attribution was written from its LICENSE and its
 per-file headers.
+
+Portions derived from Mika (Apache-2.0) — W3
+---------------------------------------------
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    core/src/main/kotlin/com/wangzan101/mika/core/verify/EvidenceLedger.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/verify/Grounding.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/agent/StopSummary.kt
+                                                          → m0c-core/.../engine/{EvidenceLedger,Grounding,StopSummary}.kt
