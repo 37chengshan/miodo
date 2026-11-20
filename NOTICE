@@ -164,3 +164,46 @@ Portions derived from Mika (Apache-2.0) — W1b
                                                           → m0c-core/.../engine/ActionEffect.kt
             app/src/main/java/com/wangzan101/mika/cap/phone/a11y/ClickFallback.kt
                                                           → m0c-core/.../engine/ClickFallback.kt
+
+W1d device care: unlock gate, accessibility repair, mute ledger (Apache-2.0 / MIT)
+-----------------------------------------------------------------------------------
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Text:     third_party/mika/LICENSE
+
+The task wake lock itself is the port recorded above (`agent/.../KeepAwake.kt`), and it stays the only
+copy: W1d reuses it rather than porting a second one. What this section covers is everything else that
+keeps a task alive end to end:
+
+  Files:    app/src/main/java/com/wangzan101/mika/task/DeviceStateWatcher.kt (LockState and the polling rule)
+            app/src/main/java/com/wangzan101/mika/task/TaskGate.kt           (the locked branch only)
+            core/src/main/kotlin/com/wangzan101/mika/core/shell/AccessibilityRepair.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/shell/RecoveryPolicy.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/shell/RecoveryPermissions.kt
+              (AccessibilityList, PermissionCommands, restartAccessibility)
+            app/src/main/java/com/wangzan101/mika/cap/phone/shell/AudioMuteLedger.kt
+            app/src/main/java/com/wangzan101/mika/task/AppMuter.kt
+            app/src/main/java/com/wangzan101/mika/task/TaskRecovery.kt           (AudioMute)
+  Also:     HKUDS/PhoneGo (MIT, c46fc0b), android-app/app/src/main/java/com/phoneagent/app/AgentService.kt
+            — the thirty-minute partial CPU wake lock, held alongside the screen lock above.
+
+Where the port lives:
+
+  m0c-lib/src/main/java/dev/pocketagent/m0c/care/      DeviceState.kt, DeviceGate.kt, Accessibility.kt,
+                                                      Audio.kt, WakeLock.kt (the CPU lock only), DeviceCare.kt
+
+Changes made while porting (each is also stated in the file it affects):
+
+  - the accessibility auto-repair is **off by default and never silent**. It reports what it saw, and only
+    restarts the service when the owner has turned the switch on. Reason: vivo's iManager treats an app that
+    re-enables its own accessibility service as suspicious (INV-MIKA-CORE #6), and a silent self-heal is
+    exactly that pattern;
+  - the mute ledger records the user id and refuses to write a mode it did not read, so a failed read can
+    never be "restored" to a guessed value;
+  - waiting for the unlock is charged to nobody: the loop pauses its own budget clock around it, the same
+    rule the approval gate already follows;
+  - no binder shell: every command goes through the pairing shell this app already owns.
+
+No upstream NOTICE file existed at that commit; this attribution was written from its LICENSE and its
+per-file headers.

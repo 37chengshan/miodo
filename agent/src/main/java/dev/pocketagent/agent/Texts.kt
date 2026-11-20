@@ -95,6 +95,9 @@ enum class TextKey {
     /** "this phone has no screen lock, so I can’t check it’s you…" */
     ReasonNoLock,
 
+    /** "you did not unlock the phone, so I stopped; unlock it and ask me again" — the W1d locked-phone stop. */
+    ReasonLocked,
+
     /**
      * The model service failed, one key per cause.
      *
@@ -128,6 +131,25 @@ enum class TextKey {
 
     /** "Stopped." — the owner stopped a run that was not asking anything. */
     LoopStopped,
+
+    /**
+     * "I could not silence %1$s, so it may still make sounds."
+     *
+     * Said once when a mute was wanted and did not take (an app the owner has open, a shell that went away): a
+     * task that beeps in a meeting reads as a task that does not work, and silence about it would hide why.
+     */
+    MuteFailed,
+
+    /**
+     * The phone-control helper (the accessibility service) is switched off, so nothing can be driven.
+     *
+     * Four keys, because the four situations need four different next steps: ask the owner to allow the repair,
+     * say it worked, say it failed, and say this phone has no paired channel to write the setting through.
+     */
+    AccessibilityOff,
+    AccessibilityRepaired,
+    AccessibilityRepairFailed,
+    AccessibilityNoChannel,
 
     // ---- a verified step, as the task card says it ----
     /** "Tapped “%1$s”" */
