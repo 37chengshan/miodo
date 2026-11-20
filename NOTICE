@@ -49,3 +49,27 @@ PhoneGo device layer (MIT)
   Copyright (c) 2025 yangqin-jiang
 
 M-A defines interfaces and fakes. The upstream device source is planned for M-B.
+
+Portions derived from wangzan101/Mika (Apache-2.0)
+--------------------------------------------------
+
+The screen-reading rules for a page whose accessibility tree is withheld are derived from:
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    core/src/main/kotlin/com/wangzan101/mika/core/uistate/TreeQuality.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/uistate/VisibleText.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/uistate/ScreenMap.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/uistate/ScreenPort.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/uistate/ScreenSession.kt (the OCR-wait policy)
+            app/src/main/java/com/wangzan101/mika/cap/phone/a11y/PhoneOcr.kt
+            core/src/main/resources/prompts/tools/phone_observe.md
+  Licence:  Apache License 2.0
+  Text:     third_party/mika/LICENSE
+
+Copyright 2026 wangzan101 (see third_party/mika/NOTICE.txt).
+
+The Kotlin was translated into this code base's own types (`OcrScreen`, `OcrNode`, `VisibleTextLine`,
+pixel bounds instead of Mika's 0-999 grid) rather than copied as-is; each derived file states its upstream
+source and the changes made. The thresholds — how many missing lines make a tree "partial", which lines OCR
+noise looks like, when a screen is too small to judge — are Mika's measured values, deliberately unchanged.
