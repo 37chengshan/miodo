@@ -110,4 +110,18 @@
     <string name="agent_schedule_in_hours">%1$s 小时后</string>
     <string name="agent_schedule_reminder_with_condition">提醒和条件只能选一个，你想哪个？</string>
     <string name="agent_schedule_too_long">这条计划太长了，我记不下</string>
+    <!-- W4a: memory the owner asked for by talking. -->
+    <string name="agent_memory_saved">记住了：%1$s</string>
+    <string name="agent_memory_updated">记住了：%1$s（更新了原来那条）</string>
+    <string name="agent_memory_forgotten">忘了：%1$s</string>
+    <string name="agent_memory_nothing_to_forget">我不确定你指的是哪一条，再多说几个字？</string>
+    <string name="agent_memory_refused">这个我没存：%1$s</string>
+    <string name="agent_memory_refused_password">密码和验证码我不记，请另找地方保存</string>
+    <string name="agent_memory_refused_payment">银行卡号和证件号我不记，请另找地方保存</string>
+    <string name="agent_memory_refused_api_key">API 密钥和令牌我不记</string>
+    <string name="agent_memory_refused_too_long">这条太长了，一条记忆放不下</string>
+    <string name="agent_memory_refused_empty">没看到要记的内容</string>
+    <string name="agent_memory_refused_full">我记满了，去记忆页删掉一些再记</string>
+    <string name="agent_memory_undo_expired">撤销的时间过了</string>
+    <string name="agent_memory_cleared">已清空 %1$s 条记忆</string>
 </resources>

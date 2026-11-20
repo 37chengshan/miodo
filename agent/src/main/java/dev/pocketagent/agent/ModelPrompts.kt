@@ -77,6 +77,19 @@ object ModelPrompts {
         knowledge?.takeIf { it.isNotBlank() }?.let { "\n\n$it" }.orEmpty()
 
     /**
+     * The memory segment (W4a), in one fixed position: after knowledge, before the screen or the request.
+     *
+     * Both segments are owner-specific context and both are arranged the same way — appended to the system prompt,
+     * after every instruction, so the *instructions* are a stable prefix that a second turn can cache. The order
+     * between them is fixed (knowledge first) so adding a memory never shifts the guide's bytes.
+     *
+     * Empty input produces empty output: not a stray blank line, which would still be a byte that changes when a
+     * store happens to be empty.
+     */
+    private fun memoryBlock(memory: String?): String =
+        memory?.takeIf { it.isNotBlank() }?.let { "\n\n$it" }.orEmpty()
+
+    /**
      * The screen, as the model sees it: an ordered list of rows with the ref it may name.
      *
      * A row without a ref is printed without one. That is not an omission — those elements were not actionable,
@@ -108,7 +121,7 @@ object ModelPrompts {
         })
     }
 
-    fun plannerSystem(language: String, knowledge: String? = null): String {
+    fun plannerSystem(language: String, knowledge: String? = null, memory: String? = null): String {
         val chinese = language.startsWith("zh")
         val reasoning = if (chinese) {
             "Write all of your reasoning in Simplified Chinese (简体中文), because the user reads it."
@@ -133,7 +146,8 @@ object ModelPrompts {
         }
         return "You plan one Android task. Reply with one JSON object only: " +
             "{\"title\":string,\"app\":string,\"pkg\":string,\"to\":string,\"body\":string,\"steps\":[string]}\n" +
-            reasoning + "\n" + apps + "\n" + sendFields + scheduleBlock(chinese) + knowledgeBlock(knowledge)
+            reasoning + "\n" + apps + "\n" + sendFields + scheduleBlock(chinese) +
+            knowledgeBlock(knowledge) + memoryBlock(memory)
     }
 
     /**

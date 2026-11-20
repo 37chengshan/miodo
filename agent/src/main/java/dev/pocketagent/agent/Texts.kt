@@ -253,6 +253,34 @@ enum class TextKey {
     /** "That plan is too long for me to keep." */
     ScheduleTooLong,
 
+    // ---- W4a: memory the owner asked for by talking ----
+    /** "Saved: %1$s" — the confirmation after storing one memory. */
+    MemorySaved,
+    /** "Saved: %1$s (replacing what I had)" — said when the same content was already there. */
+    MemoryUpdated,
+    /** "I forgot: %1$s" / the line a successful forget ends with. */
+    MemoryForgotten,
+    /** "I could not tell which one you meant; say a few more words." */
+    MemoryNothingToForget,
+    /** "I did not save that: %1$s" — with the reason fragment appended. */
+    MemoryRefused,
+    /** "I cannot remember passwords or codes — please keep them somewhere else." */
+    MemoryRefusedPassword,
+    /** "I cannot remember card or ID numbers — please keep them somewhere else." */
+    MemoryRefusedPayment,
+    /** "I cannot remember API keys or tokens." */
+    MemoryRefusedApiKey,
+    /** "That is too long for one memory." */
+    MemoryRefusedTooLong,
+    /** "There is nothing there to store." */
+    MemoryRefusedEmpty,
+    /** "My memory is full — delete something on the memory page first." */
+    MemoryRefusedFull,
+    /** "Time to undo has passed." */
+    MemoryUndoExpired,
+    /** "Those memories are gone." — after clear-all, with the count as %1$d. */
+    MemoryCleared,
+
     /** The preview/demo plan [FixedPlanner] and [FakeAgentSession] hand out. */
     DemoTitle,
     DemoApp,

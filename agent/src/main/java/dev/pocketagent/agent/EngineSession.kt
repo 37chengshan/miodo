@@ -136,6 +136,15 @@ class EngineSession(
         dev.pocketagent.m0c.M0cService.instance?.care
             ?: dev.pocketagent.m0c.care.DeviceCare.installForApp(context)
     },
+    /**
+     * W4a: the memory store a request writes to and a plan reads.
+     *
+     * A seam because the real one is encrypted with the AndroidKeyStore, which no unit test has. Null means "no
+     * store": a memory request is then answered with a refusal and every plan gets the same prompt it got before
+     * W4a, which is the correct behaviour on a build whose keystore is unavailable.
+     */
+    private val memory: dev.pocketagent.agent.memory.MemoryPort? =
+        runCatching { dev.pocketagent.agent.memory.MemoryRuntime.of(context.applicationContext) }.getOrNull(),
 ) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
 
@@ -473,6 +482,13 @@ class EngineSession(
             enqueue(text, QueuedSource.Explicit)
             return
         }
+        // W4a: "记住…" and "忘掉…" are answered here, before the model is asked. They are not tasks — nothing is
+        // opened and no screen is read — and asking the planner first would cost a call and then have to undo
+        // whatever the model invented. A sentence this does not recognise falls through exactly as before.
+        if (dev.pocketagent.agent.memory.MemoryCommands.parse(text) != null) {
+            memoryCommand(text)
+            return
+        }
         // The thought row exists from the first moment, even before any reasoning arrives: the UI
         // shows "thinking · Ns" from it, and it ends when planning ends (whatever the outcome).
         // Inserted after the user's line, so rows read "you said…" then "thinking…".
@@ -499,6 +515,10 @@ class EngineSession(
                 // Resolved from the owner's own sentence, before any screen exists: the planner cannot know the
                 // package yet, and the name or alias they used is exactly what a guide is keyed on.
                 knowledge = AppKnowledge.forText(context, text, planLanguage),
+                // W4a: the memories relevant to this sentence, capped and rendered. Read here rather than cached:
+                // a memory stored a second ago must be usable by this plan, and the block is recomputed from a few
+                // dozen items — cheaper than keeping an index in sync with the file.
+                memory = runCatching { memoryRuntime()?.block(text, appPackage = null)?.text }.getOrNull(),
                 reasoning = { piece ->
                 // Called on the client's worker thread. The callback may arrive after Stop (it was
                 // already in flight); the token check drops it, and nothing is ever published for an
@@ -1106,6 +1126,58 @@ class EngineSession(
             is dev.pocketagent.m0c.care.AccessibilityNotice.RepairFailed -> texts.text(TextKey.AccessibilityRepairFailed)
             dev.pocketagent.m0c.care.AccessibilityNotice.NoChannel -> texts.text(TextKey.AccessibilityNoChannel)
         }
+    }
+
+    private fun memoryRuntime(): dev.pocketagent.agent.memory.MemoryPort? = memory
+
+    /**
+     * Answers one memory request and ends the send there.
+     *
+     * No task row, no engine, no model: this is a store-and-say operation, and running it through the task path
+     * would make an ordinary sentence's machinery pretend a task was done.
+     *
+     * The sentence is stored as its own `quote`, so a memory the owner later disagrees with can be traced back to
+     * what they actually said.
+     */
+    private fun memoryCommand(text: String) {
+        val runtime = memoryRuntime()
+        val command = dev.pocketagent.agent.memory.MemoryCommands.parse(text)
+        val reply = when {
+            runtime == null -> texts.text(TextKey.MemoryRefused, texts.text(TextKey.MemoryRefusedEmpty))
+            command is dev.pocketagent.agent.memory.MemoryCommand.Remember -> {
+                // The app this is about is not known before planning (there is no plan): a memory said in the chat
+                // is about the owner, and a memory about an app is stored from the app's own sentence next time.
+                when (val edit = runtime.remember(command.content, command.quote)) {
+                    is dev.pocketagent.memory.MemoryEdit.Stored ->
+                        if (edit.replacedExisting) texts.text(TextKey.MemoryUpdated, edit.item.content)
+                        else texts.text(TextKey.MemorySaved, edit.item.content)
+                    is dev.pocketagent.memory.MemoryEdit.RefusedSensitive -> texts.text(
+                        TextKey.MemoryRefused,
+                        when (edit.sensitivity.kind) {
+                            dev.pocketagent.memory.SensitiveKind.PASSWORD,
+                            dev.pocketagent.memory.SensitiveKind.ONE_TIME_CODE,
+                            -> texts.text(TextKey.MemoryRefusedPassword)
+                            dev.pocketagent.memory.SensitiveKind.PAYMENT,
+                            dev.pocketagent.memory.SensitiveKind.ID_NUMBER,
+                            -> texts.text(TextKey.MemoryRefusedPayment)
+                            dev.pocketagent.memory.SensitiveKind.API_KEY -> texts.text(TextKey.MemoryRefusedApiKey)
+                        },
+                    )
+                    is dev.pocketagent.memory.MemoryEdit.RefusedEmpty ->
+                        if (edit.tooLong) texts.text(TextKey.MemoryRefusedTooLong) else texts.text(TextKey.MemoryRefusedEmpty)
+                    dev.pocketagent.memory.MemoryEdit.RefusedFull -> texts.text(TextKey.MemoryRefusedFull)
+                    else -> texts.text(TextKey.MemoryRefused, texts.text(TextKey.MemoryRefusedEmpty))
+                }
+            }
+            command is dev.pocketagent.agent.memory.MemoryCommand.Forget -> when (val edit = runtime.forget(command.query)) {
+                is dev.pocketagent.memory.MemoryEdit.Forgotten -> texts.text(TextKey.MemoryForgotten, edit.item.content)
+                dev.pocketagent.memory.MemoryEdit.NothingToForget -> texts.text(TextKey.MemoryNothingToForget)
+                else -> texts.text(TextKey.MemoryNothingToForget)
+            }
+            command is dev.pocketagent.agent.memory.MemoryCommand.ForgetUnnamed -> texts.text(TextKey.MemoryNothingToForget)
+            else -> texts.text(TextKey.MemoryNothingToForget)
+        }
+        mutable.update { it.copy(mood = Mood.Done, thinking = false, waiting = null, rows = it.rows + Row.Assistant(++seq, reply)) }
     }
 
     /** The reason a handback gives, as one sentence, from the shared table. */

@@ -247,3 +247,44 @@ Changes made while porting, each stated in the file it affects:
     value that is not a clock at all is left as written so the editor's refusal names it;
   - an unreadable weekday is a refusal, never a silent widening to every day;
   - the confirmation is composed from the *saved* plan, so it cannot name a time the alarm is not set for.
+
+W4a memory: explicit "remember this", encrypted at rest (Apache-2.0 / MIT)
+-----------------------------------------------------------------------
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Text:     third_party/mika/LICENSE
+
+  Files:    core/src/main/kotlin/com/wangzan101/mika/core/memory/MemoryItem.kt      (the item and its source)
+            core/src/main/kotlin/com/wangzan101/mika/core/memory/SensitiveFilter.kt (the credential rules)
+            core/src/main/kotlin/com/wangzan101/mika/core/memory/MemoryIndex.kt     (tokenising and BM25)
+            core/src/main/kotlin/com/wangzan101/mika/core/memory/MemoryContext.kt   (the block and its budgets)
+            app/src/main/java/com/wangzan101/mika/memory/EncryptedMemoryFile.kt     (atomic encrypted file,
+                                                                                     move-aside on a bad read)
+
+  Also:     HKUDS/PhoneGo (MIT, c46fc0b), phoneagent/core/memory.py — the four choices stated in its
+            header (fixed prefix over retrieval, a two-sided sensitive filter, a procedure is not a fact,
+            every item keeps the sentence it came from) and the "auto: everything if it fits" rule.
+
+Where the port lives:
+
+  m0c-core/src/main/kotlin/dev/pocketagent/memory/   MemoryItem.kt, SensitiveGate.kt, MemoryIndex.kt,
+                                                    MemoryContext.kt, MemoryStore.kt
+  agent/src/main/java/dev/pocketagent/agent/memory/  EncryptedMemoryFile.kt, MemoryRuntime.kt,
+                                                    MemoryCommands.kt
+
+Changes made while porting (each is also stated in the file it affects):
+
+  - **no automatic extraction.** Mika's `MemoryExtractor` and PhoneGo's post-task extraction are not ported;
+    this app only stores what the owner explicitly asked it to remember, which is what W4a scopes. An item is
+    therefore saved with `source = userSaid` and the sentence it came from, and there is no inferred kind to
+    distinguish;
+  - the credential gate is *ours*: it calls `CredentialFields` (the same OTP/password vocabulary the engine's
+    gate uses) instead of a second word list, and adds `RiskWords`-based payment-credential terms. One source
+    of truth for "this is a secret" matters more than a slightly larger table;
+  - there is no `pending` status: a `procedure` was only pending in Mika because a model had inferred it. The
+    owner saying "以后点外卖默认不要辣" is an instruction, not an inference, so it is active immediately;
+  - the injection block is rendered after `knowledgeBlock` in one fixed position and is capped both by item
+    count and by characters (not tokens: this app has no tokeniser, and a character cap is the honest bound);
+  - `lastUsedAt`/`useCount` are not written on every plan. They would rewrite the encrypted file on each send
+    for a field only the memory page displays, so the counter is in memory only.
