@@ -25,6 +25,27 @@ import java.util.UUID
  * command surface, and mirrors journal/approval events into UI rows. M0-C keeps
  * the approval authority and the actual input dispatch.
  */
+/**
+ * Gives a task's display back even when the task is being cancelled.
+ *
+ * This is the one line that has to be right in a `finally`: `stop()` cancels the loop job, and a
+ * suspended call in the finally of a cancelled job throws before it does anything. Without
+ * [kotlinx.coroutines.NonCancellable] the display and its helper process would outlive the task with
+ * nobody driving them — silently, because the exception is the normal cancellation of a stopped run.
+ *
+ * Extracted from the session so the rule is testable with a cancelling coroutine instead of an
+ * emulator: `EngineSession` needs a Context, a service and a shell, and none of those change what
+ * "the release still runs" means.
+ */
+internal suspend fun releaseDisplayRegardlessOfCancellation(
+    release: (suspend () -> Unit)?,
+    warn: (String) -> Unit = {},
+) {
+    withContext(kotlinx.coroutines.NonCancellable) {
+        runCatching { release?.invoke() }.onFailure { warn("display release failed: ${it.javaClass.simpleName}") }
+    }
+}
+
 class EngineSession(
     private val context: Context,
     private val planner: Planner = LlmPlanner(context),
@@ -59,6 +80,15 @@ class EngineSession(
      * Null means "build the real one".
      */
     private val loopPlanner: dev.pocketagent.agent.display.DisplayPlanner? = null,
+    /**
+     * Where a task's display comes from.
+     *
+     * A seam because the device layer needs a Context, a shell and a helper process, none of which a unit
+     * test has: what the tests here prove is *ordering* — the display exists before anything is launched
+     * onto it, and it is released on every way out — not that a helper starts.
+     */
+    private val taskDisplays: ((dev.pocketagent.m0c.display.DisplayMode) -> dev.pocketagent.m0c.display.TaskDisplay?)? =
+        null,
 ) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
 
@@ -391,56 +421,125 @@ class EngineSession(
         // FIX1 P0-1: the loop blocks (approval waits, accessibility reads), so it runs on its own single thread.
         // Only the UI updates come back to Main — otherwise the approval card cannot be drawn and answered, and
         // the run deadlocks against the person it is waiting for.
+        val mode = activeRunMode
         loopJob = scope.launch(LoopDispatcher.single) {
-            // One launch, on the task's display, before the loop reads anything (TargetLaunch owns the decision).
-            // It runs here and not on Main: a virtual-display launch is a round trip through the lease shell (up
-            // to its 20 s timeout), and on Main that froze the app into an ANR before the first step.
-            launchTargetFromForeground(p)
-            val display = service.currentTaskDisplay()
-            val engineHandle = runCatching { service.newEngine(runId, displayId = display) }.getOrNull()
-            if (engineHandle == null) {
-                scope.launch { if (activeRunId == runId) failDispatch(texts.text(TextKey.EngineUnreachable)) }
-                return@launch
-            }
-            val run = DisplayRun(
-                engine = engineHandle,
-                planner = plannerForLoop,
-                displayId = display,
-                packageName = p.pkg,
-                runId = runId,
-                // FIX3: the engine's own clock is `currentTimeMillis` (see M0cService.WallClock) and an action's
-                // deadline is compared with it, so the run must measure time the same way. `elapsedRealtime` is a
-                // different epoch entirely: a deadline built from it is always in the past for the gate.
-                clock = object : dev.pocketagent.contracts.Clock {
-                    override fun now(): Long = System.currentTimeMillis()
-                },
-                // Emitted from the loop thread; the row is UI state, so the write happens on Main.
-                emit = { event -> scope.launch { applyStep(event) } },
-            )
-            val result = runCatching { run.run(userText) }.getOrElse {
-                Log.w("EngineSession", "loop failed", it)
-                dev.pocketagent.agent.display.LoopResult.HandedBack(
-                    dev.pocketagent.agent.display.LoopHandback.ENGINE,
-                    it.javaClass.simpleName,
-                )
-            }
-            // Stopped by the owner: stop() has already said so and ended the row. The loop only comes back here once
-            // the blocking call it was in (an approval wait) returns, and reporting that as the phone refusing the
-            // step would contradict the owner's own stop.
-            if (!isActive) {
-                scope.launch {
-                    if (activeRunId == runId) {
-                        activeRunId = null
-                        AgentRunService.stop(context)
-                    }
-                    engine()?.endEngineFor(runId)
+            // The task's screen is created *here*, before anything else, and released in the finally below.
+            // Order matters both ways: a launch before the display exists lands on the owner's screen (and the
+            // observation then reports a screen the task is not on), and a display outliving the task keeps a
+            // shell process and a hidden window alive with nobody driving them.
+            var release: (suspend () -> Unit)? = null
+            try {
+                val screen = startTaskDisplay(mode, runId)
+                if (!screen.run) return@launch
+                release = screen.release
+                // One launch, on the task's display, before the loop reads anything (TargetLaunch owns the decision).
+                // It runs here and not on Main: a virtual-display launch is a round trip through the lease shell (up
+                // to its 20 s timeout), and on Main that froze the app into an ANR before the first step.
+                launchTargetFromForeground(p)
+                val displayId = service.currentTaskDisplay()
+                val engineHandle = runCatching { service.newEngine(runId, displayId = displayId) }.getOrNull()
+                if (engineHandle == null) {
+                    scope.launch { if (activeRunId == runId) failDispatch(texts.text(TextKey.EngineUnreachable)) }
+                    return@launch
                 }
-                return@launch
+                val run = DisplayRun(
+                    engine = engineHandle,
+                    planner = plannerForLoop,
+                    displayId = displayId,
+                    packageName = p.pkg,
+                    runId = runId,
+                    // FIX3: the engine's own clock is `currentTimeMillis` (see M0cService.WallClock) and an action's
+                    // deadline is compared with it, so the run must measure time the same way. `elapsedRealtime` is a
+                    // different epoch entirely: a deadline built from it is always in the past for the gate.
+                    clock = object : dev.pocketagent.contracts.Clock {
+                        override fun now(): Long = System.currentTimeMillis()
+                    },
+                    // Emitted from the loop thread; the row is UI state, so the write happens on Main.
+                    emit = { event -> scope.launch { applyStep(event) } },
+                )
+                val result = runCatching { run.run(userText) }.getOrElse {
+                    Log.w("EngineSession", "loop failed", it)
+                    dev.pocketagent.agent.display.LoopResult.HandedBack(
+                        dev.pocketagent.agent.display.LoopHandback.ENGINE,
+                        it.javaClass.simpleName,
+                    )
+                }
+                // Stopped by the owner: stop() has already said so and ended the row. The loop only comes back here
+                // once the blocking call it was in (an approval wait) returns, and reporting that as the phone
+                // refusing the step would contradict the owner's own stop.
+                if (!isActive) {
+                    scope.launch {
+                        if (activeRunId == runId) {
+                            activeRunId = null
+                            AgentRunService.stop(context)
+                        }
+                        engine()?.endEngineFor(runId)
+                    }
+                    return@launch
+                }
+                if (activeRunId != runId) return@launch
+                // Back on Main: the row, the mood and the task state are all UI.
+                scope.launch { finishRun(runId, result, p) }
+            } finally {
+                // Every way out of a task passes here: done, ask, handback, stop, an exception. The release is
+                // idempotent, so a path that already ended the display costs nothing.
+                //
+                // NonCancellable is not cosmetic: stop() cancels this job, and a suspended call in a finally
+                // of a cancelled job throws before it does anything — the display and its helper would then
+                // outlive the task with nobody driving them. Everything inside must run to completion.
+                releaseDisplayRegardlessOfCancellation(release) { line -> Log.w("EngineSession", line) }
             }
-            if (activeRunId != runId) return@launch
-            // Back on Main: the row, the mood and the task state are all UI.
-            scope.launch { finishRun(runId, result, p) }
         }
+    }
+
+    /**
+     * Whether this task runs at all, and what ends its screen.
+     *
+     * [release] is null for a run on the owner's own screen (Foreground, or Auto that fell back): there is
+     * nothing to give back, because nothing was made.
+     */
+    private class TaskScreen(val run: Boolean, val release: (suspend () -> Unit)? = null)
+
+    /**
+     * Makes the task's screen and says so when it could not.
+     *
+     * Auto that cannot get a display still runs — on the owner's screen — and the card says one line about
+     * it, because a task that silently appears in front of someone is worse than one that explains itself.
+     * VirtualOnly does not run at all: taking the owner's screen is the one thing that mode forbids.
+     */
+    private suspend fun startTaskDisplay(mode: RunMode, runId: String): TaskScreen {
+        val source = taskDisplays ?: { m: dev.pocketagent.m0c.display.DisplayMode -> engine()?.taskDisplay(m) }
+        val displayMode = mode.toDisplayMode()
+        // No device layer at all (a preview, or a build without the service) is the same decision as a
+        // display that could not be made, so both go through one place and cannot disagree.
+        val started = runCatching { source(displayMode) }.getOrNull()?.start()
+            ?: dev.pocketagent.m0c.display.TaskDisplayStart.unavailable(
+                displayMode,
+                dev.pocketagent.m0c.display.TaskDisplayRefusal.NO_TRANSPORT,
+            )
+        return when (started) {
+            is dev.pocketagent.m0c.display.TaskDisplayStart.OnVirtual -> TaskScreen(run = true, release = started.release)
+            // Foreground by request: the owner's own screen, and nothing to release.
+            dev.pocketagent.m0c.display.TaskDisplayStart.OnMain -> TaskScreen(run = true)
+            is dev.pocketagent.m0c.display.TaskDisplayStart.FellBackToMain -> {
+                scope.launch { if (activeRunId == runId) say(texts.text(TextKey.VirtualFellBack)) }
+                TaskScreen(run = true)
+            }
+            is dev.pocketagent.m0c.display.TaskDisplayStart.HandedBack ->
+                refuseRun(runId, TextKey.VirtualUnavailable, detail = started.reason.name.lowercase())
+        }
+    }
+
+    /** Ends a task before it starts: one line, the row closed, and nothing left running. */
+    private fun refuseRun(runId: String, key: TextKey, detail: String?): TaskScreen {
+        scope.launch {
+            if (activeRunId != runId) return@launch
+            mutable.update { it.copy(mood = Mood.Tripped) }
+            say(texts.text(key))
+            if (detail != null) Log.w("EngineSession", "task display refused reason=$detail")
+            failDispatch(texts.text(TextKey.EngineUnreachable))
+        }
+        return TaskScreen(run = false)
     }
 
     /** The loop's planner, backed by whatever model the owner configured (see [ModelDisplayPlanner.from]). */
@@ -539,6 +638,18 @@ class EngineSession(
      * the engine must not depend on appui — so the host supplies it, defaulting to Auto.
      */
     private fun preferredRunMode(): RunMode = runModePreference?.invoke() ?: RunMode.Auto
+
+    /**
+     * The device layer's own three answers for the same question.
+     *
+     * Declared in one place because the two enums exist for a reason: the session may grow modes the device
+     * layer must not know about, and a second mapping somewhere else is how a task ends up on the wrong screen.
+     */
+    private fun RunMode.toDisplayMode(): dev.pocketagent.m0c.display.DisplayMode = when (this) {
+        RunMode.Auto -> dev.pocketagent.m0c.display.DisplayMode.Auto
+        RunMode.VirtualOnly -> dev.pocketagent.m0c.display.DisplayMode.VirtualOnly
+        RunMode.Foreground -> dev.pocketagent.m0c.display.DisplayMode.Foreground
+    }
 
     /**
      * Whether [pkg] may run the scripted scenario **in this build**.

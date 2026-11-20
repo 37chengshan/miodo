@@ -21,21 +21,31 @@ class PairingShellTransport(
     private val host: String,
     private val port: Int,
     private val storeDir: String? = null,
+    /**
+     * How this connection proves its peer is adbd before it may run anything.
+     *
+     * Required, not optional, and that is deliberate: a default of null would be a fail-open switch,
+     * and the one place that would use it — a transport whose first command has to go out before the
+     * peer is known good — does not exist. The proof runs on the same connection (its own local
+     * channel id), so even the proof command travels through a gate.
+     */
+    private val proof: ShellProofGate,
 ) : ShellTransport {
 
     /** Rebuilt from [Pairing] so a re-pair with a new key is picked up instead of the old bytes. */
-    constructor(storeDir: String?, host: String, port: Int) : this(
+    constructor(storeDir: String?, host: String, port: Int, proof: ShellProofGate) : this(
         certPem = Pairing.credentials(storeDir).first,
         keyPem = Pairing.credentials(storeDir).second,
         host = host,
         port = port,
         storeDir = storeDir,
+        proof = proof,
     )
 
     override fun exec(command: String, timeoutMs: Int): String {
         // Only this phone's own adbd: a paired endpoint that resolved elsewhere is refused before a byte is sent.
         LocalAdbEndpoints.requireVerifiedEndpoint(host)
-        return AdbShell.shell(certPem, keyPem, host, port, command, timeoutMs)
+        return AdbShell.shell(certPem, keyPem, host, port, command, timeoutMs, proof)
             .substringBefore("\n--\nexit=")
             .ifEmpty { "exit=1" }
     }
@@ -48,12 +58,9 @@ class PairingShellTransport(
      */
     override fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int) {
         LocalAdbEndpoints.requireVerifiedEndpoint(host)
-        val base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-        exec("rm -f $path && echo '$base64' | base64 -d > $path", timeoutMs)
-        val size = exec("wc -c < $path", timeoutMs).trim().toIntOrNull()
-        if (size != bytes.size) {
-            throw IllegalStateException("helper push incomplete: wrote ${bytes.size}B, device has $size")
-        }
+        // Chunked and size-checked: one echo of the whole dex exceeds what a command line carries,
+        // and a truncated dex starts a helper that fails in a way that looks like a platform bug.
+        ChunkedPush.write(path, bytes) { command -> exec(command, timeoutMs) }
     }
 
     override fun readFile(path: String, timeoutMs: Int): ByteArray? = runCatching {
@@ -62,7 +69,12 @@ class PairingShellTransport(
     }.getOrNull()
 
     override fun open(command: String, timeoutMs: Int): ShellSession =
-        AdbShellSession(AdbShell.openShell(certPem, keyPem, host, port, command, timeoutMs))
+        AdbShellSession(AdbShell.openShell(certPem, keyPem, host, port, command, timeoutMs, proof))
+
+    private companion object {
+        /** Bytes of the *decoded* file per appended chunk: 3 KiB encodes to 4 KiB of command line. */
+        const val CHUNK_BYTES = 3 * 1024
+    }
 }
 
 /**
@@ -72,7 +84,7 @@ class PairingShellTransport(
  * line-oriented), so the framing lives here: writing appends the newline the protocol expects, and
  * reading assembles a line the way the helper's reader does.
  */
-private class AdbShellSession(private val live: AdbShell.LiveShell) : ShellSession {
+internal class AdbShellSession(private val live: AdbShell.LiveShell) : ShellSession {
 
     private val pending = StringBuilder()
 
@@ -90,22 +102,36 @@ private class AdbShellSession(private val live: AdbShell.LiveShell) : ShellSessi
 
     override fun readLine(timeoutMs: Int): String? {
         val deadline = System.currentTimeMillis() + timeoutMs
-        val one = ByteArray(1)
-        while (System.currentTimeMillis() < deadline) {
-            val n = runCatching { live.read(one, 0, 1) }.getOrElse { ended = true; return null }
-            if (n <= 0) {
-                ended = true
-                return null
-            }
-            val ch = one[0].toInt().toChar()
-            if (ch == '\n') {
-                val line = pending.toString().trimEnd('\r')
-                pending.setLength(0)
+        val chunk = ByteArray(512)
+        while (true) {
+            // Whatever is already buffered first: a previous read can leave a whole line plus part of
+            // the next one, and consuming it byte by byte is how a line loses its tail.
+            val newline = pending.indexOf('\n')
+            if (newline >= 0) {
+                val line = pending.substring(0, newline).trimEnd('\r')
+                pending.delete(0, newline + 1)
                 return line
             }
-            pending.append(ch)
+            if (ended) return pending.takeIf { it.isNotEmpty() }?.also { pending.setLength(0) }?.toString()?.trimEnd('\r')
+            if (System.currentTimeMillis() >= deadline) return null
+            val n = runCatching { live.read(chunk, 0, chunk.size) }.getOrElse { ended = true; return null }
+            // 0 is "nothing arrived within the read's own window", not end of stream: the helper is
+            // allowed to be quiet while the caller still has time left.
+            if (n == 0) continue
+            if (n < 0) {
+                ended = true
+                // End of stream with a partial line buffered: hand it back rather than dropping it. A
+                // command that printed without a trailing newline would otherwise look like it printed
+                // nothing at all.
+                if (pending.isNotEmpty()) {
+                    val line = pending.toString().trimEnd('\r')
+                    pending.setLength(0)
+                    return line
+                }
+                return null
+            }
+            pending.append(String(chunk, 0, n))
         }
-        return null
     }
 
     override fun isAlive(): Boolean = !closed && !ended

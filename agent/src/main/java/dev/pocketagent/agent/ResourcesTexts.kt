@@ -22,6 +22,8 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.LoopAsk -> R.string.agent_loop_ask
         TextKey.LoopHandedBack -> R.string.agent_loop_handed_back
         TextKey.LoopLaunchRefused -> R.string.agent_loop_launch_refused
+        TextKey.VirtualFellBack -> R.string.agent_virtual_fell_back
+        TextKey.VirtualUnavailable -> R.string.agent_virtual_unavailable
         TextKey.ReasonTurns -> R.string.agent_reason_turns
         TextKey.ReasonTime -> R.string.agent_reason_time
         TextKey.ReasonStranded -> R.string.agent_reason_stranded

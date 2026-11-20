@@ -41,6 +41,7 @@ import dev.pocketagent.engine.EngineHooks
 import dev.pocketagent.engine.Mutations
 import dev.pocketagent.engine.ServiceFlight
 import dev.pocketagent.engine.TaskState
+import dev.pocketagent.m0c.display.ArmPolicy
 import dev.pocketagent.journal.JsonlJournalStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -68,6 +69,12 @@ class M0cService : AccessibilityService() {
         const val TARGET_PROCESS = "dev.pocketagent.appui.proto:inbox"
         const val ACTION_CMD = "dev.pocketagent.m0c.CMD"
         const val OWN_PKG = "dev.pocketagent.m0c"
+
+        /** Where the helper dex is pushed. A path the shell can read and a task cannot race us on. */
+        const val HELPER_JAR_PATH = "/data/local/tmp/pa-helper.jar"
+
+        /** The helper dex inside our own assets; built by `:m0c-lib:buildHelperDex`. */
+        const val HELPER_ASSET = "pa-helper.jar"
 
         @Volatile
         var instance: M0cService? = null
@@ -933,8 +940,26 @@ class M0cService : AccessibilityService() {
      * then has no shell, and every virtual-display launch fails closed.
      */
     fun armPairingTransport(): Boolean {
+        // Arming is a TLS handshake plus a shell round trip. On Main that is NetworkOnMainThreadException
+        // at best and an ANR at worst, both of which have happened, so a caller on Main is told no and
+        // the reason is recorded instead of being left to look like "this phone has no adbd".
+        if (ArmPolicy.isMainThread(android.os.Looper.myLooper(), android.os.Looper.getMainLooper())) {
+            Log.w(TAG, "transport-arm refused reason=main_thread")
+            recorder.record("transport-arm", mapOf("ok" to false, "reason" to "main_thread"))
+            return false
+        }
+        return ArmPolicy.retrying(
+            arm = { armOnce() },
+            onAttempt = { attempt, ok ->
+                recorder.record("transport-arm-attempt", mapOf("attempt" to attempt, "ok" to ok))
+            },
+        )
+    }
+
+    /** One arming attempt: find the port, build the shell, and prove it with `id`. */
+    private fun armOnce(): Boolean {
         val dir = pairingStoreDir()
-        val port = runCatching { dev.pocketagent.m0c.display.AdbPortScanner.discover(this) }.getOrNull()
+        val port = discoverAdbPort()
         if (port == null) {
             Log.w(TAG, "transport-arm refused reason=no_adb_port")
             recorder.record("transport-arm", mapOf("ok" to false, "reason" to "no_adb_port"))
@@ -946,14 +971,35 @@ class M0cService : AccessibilityService() {
                 recorder.record("transport-arm", mapOf("ok" to false, "reason" to "no_identity"))
                 return false
             }
-        val transport = dev.pocketagent.m0c.display.PairingShellTransport(certPem, keyPem, "127.0.0.1", port, dir)
-        // One probe, so a transport that cannot speak is refused now rather than at the first launch.
-        val probe = runCatching { transport.exec("true", timeoutMs = 5_000) }
-        if (probe.isFailure) {
-            // The cause is the whole diagnosis (pin mismatch, refused, timeout), so it is never swallowed.
+        // The proof gate is what makes this channel trustworthy: an unproven leaf must deliver a
+        // nonce only a shell can send (see ShellProofGate) before any command of ours may run.
+        val gate = dev.pocketagent.m0c.display.ShellProofGate(
+            receiver = "$packageName/${dev.pocketagent.m0c.display.ShellProof.RECEIVER_CLASS}",
+        )
+        val transport = dev.pocketagent.m0c.display.PairingShellTransport(
+            certPem = certPem,
+            keyPem = keyPem,
+            host = "127.0.0.1",
+            port = port,
+            storeDir = dir,
+            proof = gate,
+        )
+        // Success is the shell's own identity, not "the socket answered": a loopback listener can
+        // finish a TLS handshake and still be nothing. Only uid 2000 is this phone's adbd.
+        val probe = runCatching { transport.exec("id", timeoutMs = 8_000) }
+        val output = probe.getOrNull()
+        if (output == null || !ArmPolicy.isShellIdentity(output)) {
             val cause = probe.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message?.take(160)}" }
-            Log.w(TAG, "transport-arm refused reason=unreachable port=$port cause=$cause")
-            recorder.record("transport-arm", mapOf("ok" to false, "reason" to "unreachable", "port" to port, "cause" to cause))
+            Log.w(TAG, "transport-arm refused reason=not_shell port=$port cause=$cause output=${output?.take(80)}")
+            recorder.record(
+                "transport-arm",
+                mapOf(
+                    "ok" to false,
+                    "reason" to if (output == null) "unreachable" else "not_shell",
+                    "port" to port,
+                    "cause" to cause,
+                ),
+            )
             return false
         }
         shellTransport = transport
@@ -961,6 +1007,73 @@ class M0cService : AccessibilityService() {
         recorder.record("transport-arm", mapOf("ok" to true, "port" to port))
         return true
     }
+
+    /**
+     * The port adbd listens on, mDNS first and the scan as a fallback.
+     *
+     * mDNS is the cheap answer when the record is fresh, and the scan is the one that still works
+     * when it is not: the record outlives a toggle and has been seen naming a port that was already
+     * gone. [MdnsAdbFinder.findLivePort] refuses both a foreign address and a port nobody listens on,
+     * so a stale record costs one discovery rather than a wrong connection.
+     */
+    private fun discoverAdbPort(): Int? {
+        val advertised = runCatching {
+            dev.pocketagent.m0c.display.MdnsAdbFinder.findLivePort(this, timeoutMs = 4_000)
+        }.getOrNull()
+        if (advertised != null) {
+            Log.i(TAG, "adb-port source=mdns port=$advertised")
+            recorder.record("adb-port", mapOf("source" to "mdns", "port" to advertised))
+            return advertised
+        }
+        val scanned = runCatching { dev.pocketagent.m0c.display.AdbPortScanner.discover(this) }.getOrNull()
+        if (scanned != null) {
+            Log.i(TAG, "adb-port source=scan port=$scanned")
+            recorder.record("adb-port", mapOf("source" to "scan", "port" to scanned))
+        }
+        return scanned
+    }
+
+    /** The main screen's size and density, which is what a task display copies (the spec says so). */
+    fun mainDisplaySpec(): dev.pocketagent.m0c.display.DisplaySpec {
+        val density = resources.displayMetrics.densityDpi
+        val (width, height) = realDisplaySize()
+        return dev.pocketagent.m0c.display.DisplaySpec(width, height, density)
+    }
+
+    /**
+     * Builds the thing that gives a task its display.
+     *
+     * One constructor for both the production loop and `vd-selftest`, so the self-test cannot pass on
+     * a path the product does not take (which is the whole reason it exists).
+     */
+    fun taskDisplay(mode: dev.pocketagent.m0c.display.DisplayMode): dev.pocketagent.m0c.display.TaskDisplay =
+        dev.pocketagent.m0c.display.TaskDisplay(
+            mode = mode,
+            armTransport = { armPairingTransport() },
+            currentTransport = { shellTransport },
+            newDevice = { transport ->
+                dev.pocketagent.m0c.display.LeaseVirtualDisplayDevice(
+                    transport = transport,
+                    helperJarPath = HELPER_JAR_PATH,
+                    helperJarProvider = { helperJarBytes() },
+                    displaySpec = mainDisplaySpec(),
+                )
+            },
+            register = { displayId, leaseId, transport ->
+                registerVirtualDisplay(displayId, leaseId, transport)
+            },
+            unregister = { displayId, leaseId -> unregisterVirtualDisplay(displayId, leaseId) },
+            spec = mainDisplaySpec(),
+            log = { line -> Log.i(TAG, line); recorder.record("task-display", mapOf("line" to line)) },
+        )
+
+    /**
+     * The helper dex, straight out of our own assets.
+     *
+     * It is a build output (see `m0c-lib/build.gradle.kts`), so a missing one is a broken build rather
+     * than something to work around: the caller gets an exception and the create fails closed.
+     */
+    fun helperJarBytes(): ByteArray = assets.open(HELPER_ASSET).use { it.readBytes() }
 
     /** Where [dev.pocketagent.m0c.display.pairing.Pairing] keeps the key and certificate it must present again. */
     private fun pairingStoreDir(): String =
@@ -1640,6 +1753,75 @@ class M0cService : AccessibilityService() {
         sendBroadcast(intent, "dev.pocketagent.agent.permission.AGENT_EVENT")
     }
 
+    /**
+     * The device self-test for a task display: create, launch, observe, release — the product path.
+     *
+     * It calls [taskDisplay] rather than building a lease itself, so a green self-test is evidence about
+     * the code the loop runs, not about a parallel copy of it. Every step is recorded separately, so a
+     * failure names the step instead of the whole run (a "display did not work" tells nobody whether the
+     * push, the helper, the launch or the observation was the problem).
+     *
+     * Runs on its own thread: every step is a shell round trip, and on Main that is a network exception.
+     */
+    fun vdSelfTest(component: String?, requestedRunId: String?) {
+        Thread({
+            val results = org.json.JSONArray()
+            fun step(name: String, ok: Boolean, detail: String = "") {
+                results.put(org.json.JSONObject().put("step", name).put("ok", ok).put("detail", detail.take(200)))
+                Log.i(TAG, "vd-selftest $name ok=$ok ${detail.take(160)}")
+            }
+            var release: (suspend () -> Unit)? = null
+            try {
+                val display = kotlinx.coroutines.runBlocking {
+                    taskDisplay(dev.pocketagent.m0c.display.DisplayMode.VirtualOnly).start()
+                }
+                if (display !is dev.pocketagent.m0c.display.TaskDisplayStart.OnVirtual) {
+                    step("create", false, display.toString())
+                    recorder.record("vd-selftest", mapOf("ok" to false, "results" to results.toString()))
+                    return@Thread
+                }
+                release = display.release
+                step("create", true, "display=${display.lease.displayId} lease=${display.lease.leaseId}")
+
+                val target = component ?: "${targetPackage}/${inboxActivityClass() ?: ".MainActivity"}"
+                val pkg = target.substringBefore('/')
+                val activity = target.substringAfter('/')
+                val launched = launchOnTaskDisplay(pkg, activity)
+                step("launch", launched, target)
+                Thread.sleep(600)
+
+                val displayId = display.lease.displayId
+                val windows = windowsForDisplay(displayId)
+                val apps = windows.count { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                step(
+                    "observe",
+                    apps > 0,
+                    "display=$displayId appWindows=$apps resumed=${windows.firstOrNull()?.let { runCatching { it.root?.packageName }.getOrNull() }}",
+                )
+                // The spec's own acceptance line: the activity must be on a display that is not 0.
+                val settingsOk = runCatching {
+                    transportOf(display.lease)?.exec("am start --display $displayId -a android.settings.SETTINGS", 20_000)
+                }.getOrNull()
+                step("am-start-settings", settingsOk != null, settingsOk?.take(120).orEmpty())
+            } catch (t: Throwable) {
+                step("exception", false, "${t.javaClass.simpleName}: ${t.message}")
+            } finally {
+                runCatching { kotlinx.coroutines.runBlocking { release?.invoke() } }
+                val released = runCatching { hasAnyVirtualDisplay() }.getOrDefault(true).not()
+                step("release", released, "anyVirtualDisplay=${!released}")
+                recorder.record(
+                    "vd-selftest",
+                    mapOf("ok" to results.let { list -> (0 until list.length()).all { list.getJSONObject(it).getBoolean("ok") } },
+                        "results" to results.toString(), "runId" to requestedRunId),
+                )
+            }
+        }, "m0c-vd-selftest").start()
+    }
+
+    /** The transport of a registered lease, for the self-test's own launch. */
+    private fun transportOf(lease: dev.pocketagent.m0c.display.VirtualDisplayLease) =
+        displayLeases[lease.displayId]?.transport
+
     fun handleDebugCommand(command: String?, intent: Intent) {
         when (command) {
             // 完全放手: the E2E has to be able to turn the switch on for one run and off again. Same store the
@@ -1733,6 +1915,11 @@ class M0cService : AccessibilityService() {
                     Log.i(TAG, "pair ok=${result.ok} port=$port detail=${result.detail.take(120)}")
                 }, "m0c-pair").start()
             }
+            // VD-PROD-A item 5: the same create → launch → observe → release sequence the loop runs.
+            "vd-selftest" -> vdSelfTest(
+                intent.getStringExtra("component"),
+                intent.getStringExtra("runId"),
+            )
             // VD-PROD-B device legs: drive beginPairing / cancelPairing / reconnect / forget without the UI,
             // which the coordinator owns this round. Same entry points the settings page will call.
             "vd-pair-begin" -> {
@@ -1760,11 +1947,15 @@ class M0cService : AccessibilityService() {
             "vd-register" -> {
                 val displayId = intent.getIntExtra("display", -1)
                 val leaseId = intent.getStringExtra("lease").orEmpty()
-                // A launch needs a shell, so bring one up before the display is registered: registering first
-                // would leave a window where the display is live and every launch on it must be refused.
-                if (shellTransport == null) armPairingTransport()
-                val ok = registerVirtualDisplay(displayId, leaseId)
-                recorder.record("vd-register", mapOf("display" to displayId, "lease" to leaseId, "ok" to ok))
+                // Off the caller's thread: this handler runs on Main, where arming is a network round trip
+                // and arming it by hand from a test used to be the ANR the product path was fixed for.
+                Thread({
+                    // A launch needs a shell, so bring one up before the display is registered: registering
+                    // first would leave a window where the display is live and every launch on it is refused.
+                    if (shellTransport == null) armPairingTransport()
+                    val ok = registerVirtualDisplay(displayId, leaseId)
+                    recorder.record("vd-register", mapOf("display" to displayId, "lease" to leaseId, "ok" to ok))
+                }, "m0c-vd-register").start()
             }
             "vd-unregister" -> {
                 val displayId = intent.getIntExtra("display", -1)

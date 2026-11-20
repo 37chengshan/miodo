@@ -1,0 +1,11 @@
+# ReplayDisplayPlanner task on a virtual display, then a clean end
+11-19 20:02:29.720 17705 17835 I M0C     : task-display arm ok=true
+11-19 20:02:30.219 17705 17835 I M0C-lease: helper-reply=Ready raw=Ready(displayId=13)
+11-19 20:02:30.221 17705 17835 I M0C     : task-display ok display=13 lease=lease-task-dis-1795147349721-1
+11-19 20:02:30.223 17705 17835 I EngineSession: target-launch-decision service=true display=13 anyVd=true pkg=com.android.settings
+11-19 20:02:32.965 17705 17835 I M0C     : task-display released display=13
+
+## after the task ended
+type VIRTUAL count: 0
+helper procs: 0
+display 13 present: 0

@@ -314,7 +314,7 @@ object Pairing {
     private fun context(
         keys: KeyPair,
         cert: X509Certificate,
-        trust: Array<TrustManager> = arrayOf(LocalAdbEndpoints.trustManager),
+        trust: Array<TrustManager> = arrayOf(dev.pocketagent.m0c.display.ShellTrustManager),
     ): SSLContext {
         val km = object : X509ExtendedKeyManager() {
             override fun getCertificateChain(alias: String?): Array<X509Certificate> {
@@ -342,8 +342,15 @@ object Pairing {
     /** Upper bound for the TCP connect itself, in milliseconds. */
     private const val CONNECT_TIMEOUT_MS = 5_000
 
+    /**
+     * The manager the pairing handshake uses.
+     *
+     * The pairing endpoint's certificate is *not* the connect endpoint's certificate and no later
+     * connection may rely on it, so nothing is learned from it here. Identity comes from SPAKE2 with
+     * the pairing code: a wrong code or a man in the middle fails before any credential is sent.
+     */
     private fun trustManagerForPairing(): javax.net.ssl.X509TrustManager =
-        LocalAdbEndpoints.pairingTrustManager
+        dev.pocketagent.m0c.display.ShellTrustManager
 
     fun pair(
         host: String,
@@ -381,10 +388,6 @@ object Pairing {
                 .socketFactory.createSocket(raw, host, port, true) as SSLSocket
             ssl.useClientMode = true
             ssl.startHandshake()
-            val peerLeaf = runCatching {
-                (ssl.session.peerCertificates.firstOrNull() as? X509Certificate)
-            }.getOrNull()
-
             // pairing password = code || 64 bytes of TLS keying material
             // BoringSSL passes the label as sizeof("adb-label"), i.e. including
             // its NUL; Conscrypt may or may not preserve that, so try both and
@@ -423,13 +426,10 @@ object Pairing {
                 cipher.encrypt(PairingRecords.packPeerInfo(publicKeyLine)))
             val (kind2, enc) = PairingFraming.read(input)
             val (type, data) = PairingRecords.unpackPeerInfo(cipher.decrypt(enc))
-            // Only now, with SPAKE2 and the peer-info exchange behind us, is the peer's certificate
-            // something we may trust. Pinning it here is what later connections check against.
-            if (peerLeaf == null) {
-                ssl.close()
-                return Result(false, "配对成功但读不到对端证书，无法 pin")
-            }
-            LocalAdbEndpoints.pin(peerLeaf)
+            // Deliberately no pin: the pairing certificate is a different one from the connect
+            // endpoint's (and both change when wireless debugging is toggled), so a pinned leaf could
+            // never validate a later shell. Trust for later connections is established by the shell
+            // proof, not by anything this handshake saw.
             ssl.close()
             Result(true, "配对成功，type=$type 设备信息=${data.take(60)}")
         } catch (t: Throwable) {

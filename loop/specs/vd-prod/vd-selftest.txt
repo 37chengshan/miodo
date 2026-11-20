@@ -1,0 +1,12 @@
+# vd-selftest: the product path, on device
+11-19 20:00:37.639 15502 15502 I M0C     : cmd-received command=vd-selftest
+11-19 20:00:38.192 15502 16123 I M0C-lease: helper-reply=Ready raw=Ready(displayId=12)
+11-19 20:00:38.195 15502 16123 I M0C     : vd-selftest create ok=true display=12 lease=lease-task-dis-1795147237647-1
+11-19 20:00:38.275 15502 16123 I M0C     : vd-selftest launch ok=true com.android.settings/.Settings
+11-19 20:00:38.924 15502 16123 I M0C     : vd-selftest observe ok=true display=12 appWindows=1 resumed=com.android.settings
+11-19 20:00:38.975 15502 16123 I M0C     : vd-selftest am-start-settings ok=true Starting: Intent { act=android.settings.SETTINGS }
+11-19 20:00:39.201 15502 16123 I M0C     : vd-selftest release ok=true anyVirtualDisplay=false
+
+## after release: no virtual display, no helper
+type VIRTUAL count: 0
+helper procs: 0

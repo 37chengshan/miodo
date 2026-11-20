@@ -31,6 +31,20 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
+        <!--
+            The shell proof (see ShellProof): the only way a connection can show it is this phone's
+            adbd. Exported because the sender is the shell, not us; DUMP is what stops any other app
+            from sending it, and that is exactly what makes it proof rather than assertion.
+        -->
+        <receiver
+            android:name=".ShellProofReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="dev.pocketagent.SHELL_PROOF" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".display.PairingForegroundService"
             android:enabled="true"

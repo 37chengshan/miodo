@@ -1,0 +1,137 @@
+package dev.pocketagent.m0c.display
+
+/**
+ * Which screen a task is allowed to use.
+ *
+ * Declared here rather than reusing the agent module's `RunMode` because the device layer must not
+ * depend on the session layer (the dependency runs the other way), and because the *device* only needs
+ * three answers. The agent maps its own mode onto this one in a single line, so there is still exactly
+ * one implementation of "create a display and give it back".
+ */
+enum class DisplayMode {
+    /** The hidden display when it can be made; otherwise the owner's screen, with a sentence saying so. */
+    Auto,
+
+    /** Only the hidden display. If it cannot be made, the task does not run. */
+    VirtualOnly,
+
+    /** The owner's own screen, always. No display is created. */
+    Foreground,
+}
+
+/** Why a task could not have a virtual display, in terms a sentence can be built from. */
+enum class TaskDisplayRefusal {
+    /** There is no shell: no pairing, no adbd port, or a peer that never proved itself. */
+    NO_TRANSPORT,
+
+    /** A shell existed but the display itself did not become usable (push, start, or helper refusal). */
+    DISPLAY_FAILED,
+}
+
+/** How a task's screen was decided. */
+sealed interface TaskDisplayStart {
+    /** The task runs on a virtual display; [release] is the only thing that ends it. */
+    data class OnVirtual(
+        val lease: VirtualDisplayLease,
+        val transport: ShellTransport,
+        /** Ends the display. Suspending because the device's close is; callers run it in a coroutine. */
+        val release: suspend () -> Unit,
+    ) : TaskDisplayStart
+
+    /** Foreground mode: the owner's own screen, by request, and nothing was created. */
+    data object OnMain : TaskDisplayStart
+
+    /** Auto: the virtual display was not available, so the task runs on the main screen and says why. */
+    data class FellBackToMain(val reason: TaskDisplayRefusal) : TaskDisplayStart
+
+    /** VirtualOnly: the task does not run at all rather than take the owner's screen. */
+    data class HandedBack(val reason: TaskDisplayRefusal) : TaskDisplayStart
+
+    companion object {
+        /**
+         * What "no display" means for a mode.
+         *
+         * One function on purpose: this is the difference between a task that quietly appears in front of
+         * the owner (Auto) and one that refuses to run where it was not allowed (VirtualOnly). Two copies
+         * of that decision — one here, one in the session — is how the two would eventually disagree.
+         */
+        fun unavailable(mode: DisplayMode, reason: TaskDisplayRefusal): TaskDisplayStart =
+            if (mode == DisplayMode.VirtualOnly) HandedBack(reason) else FellBackToMain(reason)
+    }
+}
+
+/**
+ * Gives a task its screen, exactly once, and takes it away exactly once.
+ *
+ * The rules the spec fixes, each of which a test drives:
+ *  - **Foreground never creates a display.** That mode is defined by the owner watching their own
+ *    screen; a hidden display there would be one nobody can see, and every action would land on the
+ *    wrong screen. It is decided before any shell work, so it costs nothing.
+ *  - **No transport is not an error, it is a mode decision.** Auto says one line and runs on the main
+ *    screen; VirtualOnly hands the task back. Nothing silently moves a task between screens.
+ *  - **Creation is attempted once per task.** A second attempt after a half-created display is how two
+ *    helpers end up owning two displays and the task ends up observing neither.
+ *  - **Release is idempotent and runs on every path** — done, ask, handback, stop, exception — because
+ *    a lease that outlives its task keeps a shell process and a display alive with nothing driving it.
+ *
+ * The device, the registration and the clock are injected: on a phone they are
+ * [LeaseVirtualDisplayDevice] and `M0cService.registerVirtualDisplay`, and both are fakes in a test.
+ */
+class TaskDisplay(
+    private val mode: DisplayMode,
+    private val armTransport: () -> Boolean,
+    private val currentTransport: () -> ShellTransport?,
+    private val newDevice: (ShellTransport) -> VirtualDisplayDevice,
+    private val register: (displayId: Int, leaseId: String, transport: ShellTransport) -> Boolean,
+    private val unregister: (displayId: Int, leaseId: String) -> Unit,
+    private val spec: DisplaySpec,
+    private val connection: DebugConnectionId = DebugConnectionId("task-display"),
+    private val log: (String) -> Unit = {},
+) {
+
+    /**
+     * Creates the task's display, or explains why it does not have one.
+     */
+    suspend fun start(): TaskDisplayStart {
+        if (mode == DisplayMode.Foreground) {
+            log("task-display skipped mode=Foreground")
+            return TaskDisplayStart.OnMain
+        }
+        // Arm here when the caller has not yet: a task started before any pairing attempt would
+        // otherwise fall back for a reason that is not about the display at all.
+        val transport = currentTransport() ?: run {
+            val armed = runCatching { armTransport() }.getOrDefault(false)
+            log("task-display arm ok=$armed")
+            if (armed) currentTransport() else null
+        } ?: return unavailable(TaskDisplayRefusal.NO_TRANSPORT)
+
+        val device = newDevice(transport)
+        val created = device.create(connection, spec)
+        if (created !is DisplayCreation.Created) {
+            log("task-display create failed reason=${(created as DisplayCreation.Unavailable).reason}")
+            return unavailable(TaskDisplayRefusal.DISPLAY_FAILED)
+        }
+        val lease = created.lease
+        // Registration is what makes the engine *see* and *act on* this display; a lease without it is
+        // a helper running for nobody, so a refusal here is a failed start, not a partial success.
+        if (!register(lease.displayId, lease.leaseId, transport)) {
+            log("task-display register refused display=${lease.displayId}")
+            device.close(lease)
+            return unavailable(TaskDisplayRefusal.DISPLAY_FAILED)
+        }
+        log("task-display ok display=${lease.displayId} lease=${lease.leaseId}")
+        val released = java.util.concurrent.atomic.AtomicBoolean(false)
+        return TaskDisplayStart.OnVirtual(lease, transport) {
+            // Idempotent by construction: every ending path may call this and only the first releases.
+            if (released.compareAndSet(false, true)) {
+                unregister(lease.displayId, lease.leaseId)
+                device.close(lease)
+                log("task-display released display=${lease.displayId}")
+            }
+        }
+    }
+
+    /** Auto keeps the task alive on the owner's screen; VirtualOnly refuses to run where it was not asked to. */
+    private fun unavailable(reason: TaskDisplayRefusal): TaskDisplayStart =
+        TaskDisplayStart.unavailable(mode, reason)
+}

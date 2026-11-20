@@ -1,6 +1,7 @@
 package dev.pocketagent.agent.display
 
 import dev.pocketagent.m0c.display.HostAdbInjection
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -43,12 +44,13 @@ class HostAdbInjectionTest {
     }
 
     @Test
-    fun disablingTheBridgeAlsoDropsThePinnedEndpoint() {
-        // Pinning is what makes a TLS peer acceptable; disarming must not leave that behind.
+    fun disablingTheBridgeAlsoDropsEveryProvenPeer() {
+        // A proof is what makes a TLS peer acceptable; disarming must not leave one behind, or a later
+        // run would reuse a fact about a connection this process no longer has.
         HostAdbInjection.setEnabled(true)
-        dev.pocketagent.m0c.display.LocalAdbEndpoints.forget()
+        dev.pocketagent.m0c.display.LocalAdbEndpoints.markProven("ab".repeat(32))
         HostAdbInjection.setEnabled(false)
-        assertFalse(dev.pocketagent.m0c.display.LocalAdbEndpoints.hasAnchor)
+        assertEquals(0, dev.pocketagent.m0c.display.LocalAdbEndpoints.provenCount)
     }
 
     @Test
