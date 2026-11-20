@@ -95,6 +95,89 @@ object LaunchVerify {
     }
 
     /**
+     * The package in front **on one display**, or null when that display's section says nothing usable.
+     *
+     * The display scoping is the whole point, and getting it wrong is dangerous rather than merely wrong: a
+     * `grep -m1 mCurrentFocus` over the whole dump returns the *first* display, which is the owner's own screen.
+     * On a real phone that screen usually shows this app itself, so the read says "another package is in front"
+     * — and the caller's next step is to press Back, on the owner's screen, for every launch.
+     *
+     * So: find the section that describes [displayId], read only that section, and return null when no such
+     * section is present. **Never** fall back to another display: a missing section is "I could not read this
+     * display", which the caller reports as uncertain, while a fallback would silently answer about the wrong
+     * screen.
+     *
+     * Both dumps are accepted because both are what a device actually prints for one display:
+     * `Display #33` sections in `dumpsys activity activities`, and `Display: mDisplayId=33` sections in
+     * `dumpsys window displays`.
+     */
+    fun frontOnDisplay(dump: String, displayId: Int): String? {
+        val section = sectionFor(dump, displayId) ?: return null
+        return section.lineSequence()
+            .firstNotNullOfOrNull { line ->
+                if (line.contains("mCurrentFocus") || line.contains("mFocusedApp") ||
+                    line.contains("topResumedActivity") || line.contains("ResumedActivity")
+                ) {
+                    pkgFromFocusLine(line)
+                } else {
+                    null
+                }
+            }
+    }
+
+    /**
+     * The slice of a dump that describes [displayId], or null.
+     *
+     * A section starts at its header and runs to the next display header or the end. A dump with no display
+     * headers at all is a dump that cannot answer the question — not a dump about display 0 — because deciding
+     * that would be the fallback this whole function exists to avoid.
+     */
+    private fun sectionFor(dump: String, displayId: Int): String? {
+        val header = DISPLAY_HEADERS
+        val lines = dump.lines()
+        // containsMatchIn, not matches: the header line continues after the id
+        // ("Display #33 (activities from top to bottom):"), and requiring the whole line to match made every
+        // section invisible.
+        val start = lines.indexOfFirst { header.containsMatchIn(it) && headerDisplayId(it) == displayId }
+        if (start < 0) return null
+        val end = ((start + 1 until lines.size).firstOrNull { header.containsMatchIn(lines[it]) }) ?: lines.size
+        return lines.subList(start + 1, end).joinToString("\n")
+    }
+
+    /** `Display #33` or `Display: mDisplayId=33`. */
+    private val DISPLAY_HEADERS = Regex(
+        "^(\\s*)Display\\s+#(\\d+)|^(\\s*)Display:\\s+mDisplayId=(\\d+)",
+    )
+
+    private fun headerDisplayId(line: String): Int? {
+        val m = DISPLAY_HEADERS.find(line) ?: return null
+        return (m.groupValues[2].takeIf { it.isNotEmpty() } ?: m.groupValues[4]).toIntOrNull()
+    }
+
+    /**
+     * Whether a Back press is safe on what the caller read.
+     *
+     * Unwinding is only allowed when the blocking package is on **this** display and is an ordinary app: an
+     * own-UI window (our own sheets) and a system authentication page are screens the owner is looking at, and
+     * backing out of either is an action on their screen rather than on the task's.
+     */
+    fun mayUnwind(pkg: String): Boolean {
+        if (!pkg.contains('.')) return false
+        if (pkg in NEVER_UNWIND) return false
+        return OWN_UI.none { pkg.startsWith(it) }
+    }
+
+    /** Our own package prefixes, and the system surfaces a task must never back out of. */
+    private val OWN_UI = listOf("dev.pocketagent.")
+    private val NEVER_UNWIND = setOf(
+        "com.android.systemui",
+        "com.android.settings.biometrics",
+        "com.android.settings.Biometric",
+        "com.google.android.settings.biometrics",
+        "com.android.keyguard",
+    )
+
+    /**
      * The package named on a `mCurrentFocus`/`mFocusedApp` line, or null when the line has none.
      *
      * Two shapes are in the wild: `Window{abc u0 com.x/com.x.Main}` and `ActivityRecord{abc u0 com.x/.Main t12}`.
@@ -153,4 +236,14 @@ object LaunchVerify {
 
     /** Up to three back presses, per upstream: measured on a page that handed the screen over twice. */
     const val MAX_UNWIND_PRESSES = 3
+
+    /**
+     * How many times the front is read before the caller gives up.
+     *
+     * A cold start draws its first window after a measurable delay (Settings measured at 2.7 s on the device),
+     * so the reads have to span seconds rather than milliseconds: ten looks two hundred and fifty milliseconds
+     * apart is two and a half seconds of patience, which is the same order as upstream's wait.
+     */
+    const val MAX_LOOKS = 10
+    const val LOOK_INTERVAL_MILLIS = 250L
 }

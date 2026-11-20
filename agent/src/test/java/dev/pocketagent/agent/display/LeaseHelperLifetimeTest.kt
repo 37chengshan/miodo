@@ -43,10 +43,16 @@ class LeaseHelperLifetimeTest {
 
     private class FakeTransport(val session: ControllableSession) : ShellTransport {
         override fun exec(command: String, timeoutMs: Int): String =
-            // W1c verifies a launch against what is in front; a shell that answers nothing makes every launch
-            // uncertain. This models the app having come up.
-            if (command.contains("dumpsys window")) {
-                "  mCurrentFocus=Window{a1b2 u0 com.android.settings/com.android.settings.Settings}"
+            // W1c verifies a launch against what is in front **on the lease's display**, read from the
+            // per-display sections of `dumpsys activity activities`. The owner's screen shows our own app; the
+            // leased one (id 2, from this fake's start reply) shows the app that was launched.
+            if (command.contains("dumpsys activity activities")) {
+                """
+                |  Display #0 (activities from top to bottom):
+                |    topResumedActivity=ActivityRecord{a1 u0 dev.pocketagent.appui.proto/.MainActivity t1}
+                |  Display #2 (activities from top to bottom):
+                |    topResumedActivity=ActivityRecord{b2 u0 com.android.settings/com.android.settings.Settings t2}
+                """.trimMargin()
             } else {
                 ""
             }

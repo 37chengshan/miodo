@@ -97,6 +97,54 @@ class LaunchVerifyTest {
     }
 
     @Test
+    fun theFrontIsReadFromItsOwnDisplayOnly() {
+        // The exact shape the review asked to be pinned: display 0 (the owner's screen) shows our own app, and the
+        // leased display shows the app we launched. Reading display 0 would say "another package is in front" and
+        // the next step would be Back — on the owner's screen, for every launch.
+        val dump = """
+              Display #0 (activities from top to bottom):
+                topResumedActivity=ActivityRecord{a1 u0 dev.pocketagent.appui.proto/.MainActivity t1}
+              Display #33 (activities from top to bottom):
+                topResumedActivity=ActivityRecord{b2 u0 com.android.settings/com.android.settings.Settings t2}
+        """.trimIndent()
+
+        assertEquals("com.android.settings", LaunchVerify.frontOnDisplay(dump, 33))
+        assertEquals("dev.pocketagent.appui.proto", LaunchVerify.frontOnDisplay(dump, 0))
+    }
+
+    @Test
+    fun aDisplayWithNoSectionIsUnreadableNotAnotherDisplay() {
+        // Never fall back: a fallback answers about the wrong screen, which is how Back ends up on the owner's.
+        val dump = """
+              Display #0 (activities from top to bottom):
+                topResumedActivity=ActivityRecord{a1 u0 dev.pocketagent.appui.proto/.MainActivity t1}
+        """.trimIndent()
+        assertNull("no section for 33 must not answer about display 0", LaunchVerify.frontOnDisplay(dump, 33))
+        assertNull("a dump with no display headers must not answer at all", LaunchVerify.frontOnDisplay("mCurrentFocus=null", 33))
+    }
+
+    @Test
+    fun theWindowDumpShapeAlsoWorks() {
+        val dump = """
+            Display: mDisplayId=33
+              mCurrentFocus=Window{c3 u0 com.android.settings/com.android.settings.Settings}
+            Display: mDisplayId=0
+              mCurrentFocus=Window{d4 u0 dev.pocketagent.appui.proto/.MainActivity}
+        """.trimIndent()
+        assertEquals("com.android.settings", LaunchVerify.frontOnDisplay(dump, 33))
+    }
+
+    @Test
+    fun unwindingIsRefusedForOurOwnUiAndForSystemAuth() {
+        // Back on our own sheet or on a biometric prompt is an action on the owner's screen.
+        assertTrue(LaunchVerify.mayUnwind("com.android.settings"))
+        assertTrue(LaunchVerify.mayUnwind("com.android.phone"))
+        assertTrue(!LaunchVerify.mayUnwind("dev.pocketagent.appui.proto"))
+        assertTrue(!LaunchVerify.mayUnwind("com.android.systemui"))
+        assertTrue(!LaunchVerify.mayUnwind("com.android.keyguard"))
+    }
+
+    @Test
     fun theChooserBoxIsRecognisedAndTheOriginalIsPreferred() {
         // 「选择要使用的应用」: the app's name appears on both rows, one of them belongs to the clone.
         val controls = listOf(

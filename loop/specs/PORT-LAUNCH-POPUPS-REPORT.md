@@ -99,3 +99,47 @@ dump 恰好失败的应用。所以连续 3 次读不到 → `DisplayLaunch.Unce
 约束核对：未改任何 Compose 页面/布局；未改 `DisplayObservationBackendImpl`；`EngineSession` 只在规划
 产出处加了一段（未碰发送入口，C 在那里改）；未调用真实模型；未使用 5560。
 文案：新增的中文串都是 **App 名字**（数据），已在 `NoHardCodedCopyTest` 里逐项注明理由。
+
+## 8. FIX1（主控审查：前台核对读到 display 0，Back 打到用户屏）
+
+**两个都是真 bug，而且叠加起来会在用户主屏上按返回。** 我原来用
+`dumpsys window displays | grep -m1 -E 'mCurrentFocus|mFocusedApp'` —— 那是整份 dump 的**第一条**，
+也就是 display 0，用户的屏。用户屏上通常是喵办自己，于是判成「别的包在前台」→ Unwind；而 Back 用的是
+`input keyevent 4`，没带 `-d`，落到焦点屏，也就是用户屏。**每次启动都可能在用户屏上按一次返回。**
+
+### 改法
+
+1. **按 display 分段解析**：`LaunchVerify.frontOnDisplay(dump, displayId)` 找到
+   `Display #<id>` / `Display: mDisplayId=<id>` 那一段，只读段内。**找不到该 display 段返回 null**，
+   绝不回落到别的 display —— 回落会拿错误的屏回答问题，那正是这个 bug 的成因。
+2. **所有按键带 `-d <displayId>`**：`backOn(displayId)` 发 `input -d N keyevent 4`。
+3. **冷启动要等**：`MAX_LOOKS = 10` × `LOOKS_INTERVAL = 250 ms` ≈ 2.5 s（实测 Settings 2.7 s 才出窗口）。
+   读到「还没有」不再立刻按 Back。
+4. **Unwind 加限制**：`mayUnwind(pkg)` 只允许普通 App；喵办自己的 UI（`dev.pocketagent.` 前缀）、
+   systemui、keyguard、生物识别页都拒绝，改为 `Uncertain`。按在我们自己的面板或系统认证页上，是在
+   用户屏上做动作。
+
+### 测试（新增 6）
+
+- `theFrontIsReadFromItsOwnDisplayOnly`：display 0 是 `dev.pocketagent.appui.proto`、display 33 是
+  `com.android.settings` → 判 33 为 `com.android.settings`，判 0 为我们自己。
+- `aDisplayWithNoSectionIsUnreadableNotAnotherDisplay`：没有 33 段 → null，不回落。
+- `theWindowDumpShapeAlsoWorks`：`Display: mDisplayId=33` 那种形状也认。
+- `unwindingIsRefusedForOurOwnUiAndForSystemAuth`：普通 App 可退；我们自己的 UI / systemui / keyguard 不行。
+- `displayZeroShowingOurOwnAppDoesNotCauseABackPress`（主控要求的场景）→ 判 `Visible`，且
+  **一条 keyevent 都不发**。
+- `everyKeyPressIsScopedToTheVirtualDisplay`：弹窗宿主在本屏 → 确实按了 Back，且**每条** keyevent 命令
+  都含 `-d 4`。
+
+### 一处没做到，说清楚
+
+主控要求「能拿到无障碍窗口就优先用它」。**这一轮没有做到**：这一层手里只有 shell，没有
+`AccessibilityService`；要从这里读 `windowsOnAllDisplays` 就要依赖 A 正在改的那个后端。我用的是
+`dumpsys activity activities` 的按 display 分段 —— 它自己就带 display 归属，且范围锁死在本屏，不会答错屏。
+切换成无障碍窗口是更好的数据源，**改动点就在 `readFront` 这一个方法**，等 A 的后端定下来再接。
+我把文档里那句「优先用无障碍窗口」改成了事实描述，不留一句说假话的注释。
+
+### 回归
+
+四模块 `--rerun-tasks`：**EXIT=0**，**1197 tests / 0 failures**
+（m0c-core 218、m0c-lib 85、agent 581、appui 313）。本轮 FIX1 新增 6 条。
