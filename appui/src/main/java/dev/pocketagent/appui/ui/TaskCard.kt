@@ -82,6 +82,15 @@ fun Modifier.glassCard(shape: androidx.compose.ui.graphics.Shape, backdrop: Back
 /** The live window's newest picture, for the conversation's latest task card (its result shows the last frame). */
 val LocalLiveFrame = compositionLocalOf<dev.pocketagent.agent.LiveFrame?> { null }
 
+/**
+ * How the card opens a settings page to fix what ended the task.
+ *
+ * The chat already has this: the ready card's "fix" runs the same navigation (`rememberFixer`). Reusing
+ * it means a failed task's action lands exactly where the setup card's does, and the app keeps one way
+ * into the model page rather than growing a second.
+ */
+val LocalFix = compositionLocalOf<((dev.pocketagent.appui.ui.Need) -> Unit)?> { null }
+
 @Composable
 fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null) {
     val t = tint
@@ -121,16 +130,36 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null)
                 BasicText(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 val took = ((task.endedAt ?: now) - task.startedAt).coerceAtLeast(0) / 1000
                 val clock = "%d:%02d".format(took / 60, took % 60)
-                val line = when (task.state) {
-                    TaskState.Done -> stringResource(R.string.task_done_in, clock)
-                    TaskState.Failed -> stringResource(R.string.task_failed, task.app)
-                    TaskState.Stopped -> stringResource(R.string.task_stopped, task.app)
+                val reasonText = task.reason
+                val line: String = when {
+                    // The reason leads: "the model service rejected the key" is the thing to read, and the
+                    // old line ("Settings, not finished") repeated the title and explained nothing.
+                    reasonText != null && task.state == TaskState.Failed -> reasonText
+                    task.state == TaskState.Done -> stringResource(R.string.task_done_in, clock)
+                    task.state == TaskState.Failed -> stringResource(R.string.task_failed, task.app)
+                    task.state == TaskState.Stopped -> stringResource(R.string.task_stopped, task.app)
                     // The title already names the app: the running line is only the clock.
                     else -> clock
                 }
                 BasicText(line, maxLines = 1, style = TextStyle(color = soft, fontSize = if (over) IosType.footnote else IosType.caption))
             }
             if (over) EndMark(task.state)
+        }
+        // A failure the owner can fix: one tap to the page that fixes it, using the navigation the setup
+        // card already has. Only for reasons that have such a page (a key, an empty account).
+        task.suggestion?.let { suggestion ->
+            val fix = LocalFix.current
+            val openCd = stringResource(R.string.agent_open_model_and_key_ui)
+            if (fix != null) {
+                val need = when (suggestion) {
+                    dev.pocketagent.agent.ModelSuggestion.ModelAndKey -> Need.Model
+                }
+                BasicText(openCd, Modifier.heightIn(min = 36.dp).clip(CircleShape).background(t.tertiaryFill)
+                    .clickable(role = Role.Button) { fix(need) }
+                    .semantics { contentDescription = openCd }
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                    style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
+            }
         }
         // VD result (tt 2026-11-18): the last frame the agent saw, and a way to see it for real on this phone.
         if (task.state == TaskState.Done && lastFrame != null) ResultFrame(task, lastFrame)

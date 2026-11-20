@@ -58,4 +58,11 @@
     <string name="agent_refusal_no_launcher">它没有可以打开的界面</string>
     <string name="agent_refusal_blocked">它在我永远不碰的名单里（银行、钱包、密码管理器）</string>
     <string name="agent_plan_ready_app">好的，我打开%1$s，看着屏幕一步步做。</string>
+    <string name="agent_reason_model_key">模型服务拒绝了这个密钥，去「模型与密钥」里检查一下</string>
+    <string name="agent_reason_model_credit">模型账户余额不足，去服务商那里充值</string>
+    <string name="agent_reason_model_rate">模型服务正在限流，稍等一下再试</string>
+    <string name="agent_reason_model_server">模型服务那边出错了，稍后再试</string>
+    <string name="agent_reason_model_unreachable">连不上模型服务，检查一下网络</string>
+    <string name="agent_reason_model_reply">模型回了一句我看不懂的内容，再试一次</string>
+    <string name="agent_open_model_and_key">打开「模型与密钥」</string>
 </resources>

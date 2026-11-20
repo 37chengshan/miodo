@@ -330,7 +330,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = home, working = working, dark = t.dark) }
             // composerH is the field alone; under it sit the gesture bar and 12 dp (C2), so the last row clears both.
-            CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
+            CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame, LocalFix provides fix) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
                 onReply = { id, text -> replyTo = id to text },
             ) }
         }

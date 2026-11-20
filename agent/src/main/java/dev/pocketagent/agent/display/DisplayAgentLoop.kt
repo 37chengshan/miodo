@@ -53,6 +53,21 @@ enum class LoopHandback {
 
     /** The step needs the owner to confirm it is them, and this phone has no screen lock to confirm with. */
     NO_LOCK,
+
+    /**
+     * The model call failed, in one of five ways the owner can act on.
+     *
+     * These are *not* [ENGINE]. A key the provider rejected, an account out of money, a rate limit, the
+     * provider's own 5xx or a network that cannot reach it are all facts about the model service; telling
+     * the owner "the phone would not carry out the step" sends them to look at the wrong thing entirely
+     * (that was the bug). One value per cause, so each has its own sentence and its own next step.
+     */
+    MODEL_KEY,
+    MODEL_CREDIT,
+    MODEL_RATE,
+    MODEL_SERVER,
+    MODEL_UNREACHABLE,
+    MODEL_REPLY,
 }
 
 sealed interface LoopResult {
@@ -173,17 +188,29 @@ internal class DisplayAgentLoop(
             previous = signature
             if (identical >= budget.maxIdenticalObservations - 1) return LoopResult.HandedBack(LoopHandback.STRANDED)
 
-            val result = step.run(
-                userText = userText,
-                view = view,
-                actionId = "vd-${actionId++}",
-                // FIX3: `ActionRequest.deadline` is an ABSOLUTE time (the engine compares it with its own
-                // clock), so passing the budget's duration made every action already expired and every run end
-                // with `deadline_exceeded`. It is "now plus what the run may still spend".
-                deadline = clock.now() + budget.maxDurationMs,
-                latestStamp = stamp,
-                done = done.toList(),
-            )
+            // The model call is the one step that can fail for reasons that have nothing to do with this
+            // phone. A key the provider rejected used to escape from here and be reported by the caller as
+            // "the phone would not carry out the step", which points the owner at the wrong thing; it is
+            // classified here, where it happened, and handed back as a model failure.
+            val result = try {
+                step.run(
+                    userText = userText,
+                    view = view,
+                    actionId = "vd-${actionId++}",
+                    // FIX3: `ActionRequest.deadline` is an ABSOLUTE time (the engine compares it with its own
+                    // clock), so passing the budget's duration made every action already expired and every run
+                    // end with `deadline_exceeded`. It is "now plus what the run may still spend".
+                    deadline = clock.now() + budget.maxDurationMs,
+                    latestStamp = stamp,
+                    done = done.toList(),
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                val cause = dev.pocketagent.agent.ModelFailure.of(t)
+                    ?: return LoopResult.HandedBack(LoopHandback.ENGINE, t.javaClass.simpleName)
+                return LoopResult.HandedBack(cause.handback, t.javaClass.simpleName)
+            }
             when (result) {
                 // The screen moved under the proposal: read it again instead of acting. Not a turn — no model
                 // call was wasted on our side, and the next one is against the new screen.

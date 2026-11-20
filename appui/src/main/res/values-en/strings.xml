@@ -215,4 +215,5 @@
     <string name="look_preview_name">Preview</string>
     <string name="look_preview_out">Something you said</string>
     <string name="look_preview_in">The cat\'s answer</string>
+    <string name="agent_open_model_and_key_ui">Open Model &amp; key</string>
 </resources>

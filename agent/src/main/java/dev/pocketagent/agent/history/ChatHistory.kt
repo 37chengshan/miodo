@@ -116,6 +116,8 @@ object ChatCodec {
                     .put("state", row.state.name)
                     .put("startedAt", row.startedAt)
                     .put("endedAt", row.endedAt ?: JSONObject.NULL)
+                    .put("reason", row.reason ?: JSONObject.NULL)
+                    .put("suggestion", row.suggestion?.name ?: JSONObject.NULL)
                     .put("upcoming", JSONArray(row.upcoming))
                     .put("steps", JSONArray().apply {
                         row.steps.forEach { step ->
@@ -177,6 +179,8 @@ object ChatCodec {
                             state = state,
                             startedAt = o.optLong("startedAt", 0L),
                             endedAt = if (o.isNull("endedAt")) null else o.optLong("endedAt", 0L),
+                            reason = o.optString("reason").takeIf { it.isNotEmpty() && !o.isNull("reason") },
+                            suggestion = enumOr<dev.pocketagent.agent.ModelSuggestion>(o.optString("suggestion")),
                         ),
                     )
                 }

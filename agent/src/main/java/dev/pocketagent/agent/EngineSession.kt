@@ -571,11 +571,35 @@ class EngineSession(
             is dev.pocketagent.agent.display.LoopResult.Ask -> texts.text(TextKey.LoopAsk, result.question)
             is dev.pocketagent.agent.display.LoopResult.HandedBack -> texts.text(
                 TextKey.LoopHandedBack,
-                texts.text(LoopOutcome.reasonKey(result.reason), *LoopOutcome.reasonArgs(result.reason, p.app.ifBlank { p.pkg }).toTypedArray()),
+                handbackReason(result.reason, p),
             )
+        }
+        // The card leads with the reason when the run failed: a failed task's first line used to be
+        // "Settings, not finished", and a wrong key was only explained in the chat below it. The reason is
+        // also what carries the way to fix it, so the card and its action cannot disagree.
+        if (result is dev.pocketagent.agent.display.LoopResult.HandedBack) {
+            val reason = handbackReason(result.reason, p)
+            mutable.update { ui ->
+                ui.copy(
+                    rows = ui.rows.map { row ->
+                        if (row is Row.Task && row.id == (ui.rows.lastOrNull { it is Row.Task } as? Row.Task)?.id) {
+                            row.copy(reason = reason, suggestion = LoopOutcome.actionKey(result.reason))
+                        } else {
+                            row
+                        }
+                    },
+                )
+            }
         }
         mutable.update { it.copy(mood = Mood.Done, thinking = false, waiting = null, rows = it.rows + Row.Assistant(++seq, line)) }
     }
+
+    /** The reason a handback gives, as one sentence, from the shared table. */
+    private fun handbackReason(reason: dev.pocketagent.agent.display.LoopHandback, p: AgentPlan): String =
+        texts.text(
+            LoopOutcome.reasonKey(reason),
+            *LoopOutcome.reasonArgs(reason, p.app.ifBlank { p.pkg }).toTypedArray(),
+        )
 
     /**
      * S4: one line from the agent loop becomes one line of the task.

@@ -78,22 +78,25 @@ object AgentLogic {
     fun resolvePackage(planned: String, ownPackage: String, bundledInbox: Boolean): String =
         if (bundledInbox && planned == "dev.pocketagent.m0target") ownPackage else planned
 
-    fun plannerFailureKind(t: Throwable): PlannerFailureKind = when (t) {
-        is dev.pocketagent.llm.LlmError.Http -> when (t.code) {
-            401, 403 -> PlannerFailureKind.AUTH
-            // 402 Payment Required: the key is fine, the account has run dry (DeepSeek answers this way).
-            402 -> PlannerFailureKind.NO_CREDIT
-            429, 500, 502, 503, 504 -> PlannerFailureKind.RATE_LIMITED
+    /**
+     * What a failed plan should say.
+     *
+     * The provider's own failures come from [ModelFailure], the one table the display loop also uses: a
+     * 401 means "the key was rejected" whether it arrived during planning or in the middle of a task, and
+     * two tables would eventually disagree about that. Only the values that make no sense while planning
+     * are mapped here (an unconfigured model, an unreadable reply).
+     */
+    fun plannerFailureKind(t: Throwable): PlannerFailureKind = when (val cause = ModelFailure.of(t)) {
+        ModelFailure.KEY -> PlannerFailureKind.AUTH
+        ModelFailure.CREDIT -> PlannerFailureKind.NO_CREDIT
+        ModelFailure.RATE, ModelFailure.SERVER -> PlannerFailureKind.RATE_LIMITED
+        ModelFailure.UNREACHABLE -> PlannerFailureKind.NETWORK
+        ModelFailure.REPLY -> PlannerFailureKind.PARSE
+        null -> when (t) {
+            is PlannerUnavailable ->
+                if (t.message?.contains("configured") == true) PlannerFailureKind.UNCONFIGURED else PlannerFailureKind.PARSE
             else -> PlannerFailureKind.PARSE
         }
-        is java.io.IOException -> PlannerFailureKind.NETWORK
-        is dev.pocketagent.llm.LlmError.Timeout,
-        is dev.pocketagent.llm.LlmError.Truncated,
-        is dev.pocketagent.llm.LlmError.Tls,
-        -> PlannerFailureKind.NETWORK
-        is PlannerUnavailable ->
-            if (t.message?.contains("configured") == true) PlannerFailureKind.UNCONFIGURED else PlannerFailureKind.PARSE
-        else -> PlannerFailureKind.PARSE
     }
 
     fun acceptsRun(activeRunId: String?, incomingRunId: String): Boolean =

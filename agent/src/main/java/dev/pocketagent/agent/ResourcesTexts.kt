@@ -32,6 +32,13 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonNoView -> R.string.agent_reason_no_view
         TextKey.ReasonDeclined -> R.string.agent_reason_declined
         TextKey.ReasonNoLock -> R.string.agent_reason_no_lock
+        TextKey.ReasonModelKey -> R.string.agent_reason_model_key
+        TextKey.ReasonModelCredit -> R.string.agent_reason_model_credit
+        TextKey.ReasonModelRate -> R.string.agent_reason_model_rate
+        TextKey.ReasonModelServer -> R.string.agent_reason_model_server
+        TextKey.ReasonModelUnreachable -> R.string.agent_reason_model_unreachable
+        TextKey.ReasonModelReply -> R.string.agent_reason_model_reply
+        TextKey.OpenModelAndKey -> R.string.agent_open_model_and_key
         TextKey.LoopStopped -> R.string.agent_loop_stopped
         TextKey.StepTapped -> R.string.agent_step_tapped
         TextKey.StepTyped -> R.string.agent_step_typed

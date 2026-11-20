@@ -95,6 +95,29 @@ enum class TextKey {
     /** "this phone has no screen lock, so I can’t check it’s you…" */
     ReasonNoLock,
 
+    /**
+     * The model service failed, one key per cause.
+     *
+     * These exist because every one of them used to be reported as "the phone would not carry out the
+     * step": five different next steps (fix the key, top up, wait, wait longer, check the connection)
+     * flattened into one sentence that pointed at the phone. Each names what the owner can do.
+     */
+    /** "the model service rejected the key — check it under Model & key" */
+    ReasonModelKey,
+    /** "the model account is out of credit" */
+    ReasonModelCredit,
+    /** "the model service is rate-limiting requests — try again in a moment" */
+    ReasonModelRate,
+    /** "the model service returned an error on its side" */
+    ReasonModelServer,
+    /** "I could not reach the model service" */
+    ReasonModelUnreachable,
+    /** "the model sent a reply I could not use" */
+    ReasonModelReply,
+
+    /** The action on a task card that opens the model page: "Open Model & key". */
+    OpenModelAndKey,
+
     /** "Stopped." — the owner stopped a run that was not asking anything. */
     LoopStopped,
 
