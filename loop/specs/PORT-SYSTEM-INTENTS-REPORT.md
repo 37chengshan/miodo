@@ -80,3 +80,53 @@ Mika 的做法我保留并改了一处：闹钟能不能算成功，看系统自
    时 `not_supported` 长什么样」需要一次真机跑。
 3. **`alarmLanded` 目前没有调用方**：它是判定规则，接进 `DeviceBackends.commitIntent` 之后需要一个「读系统下一个
    闹钟」的端口，那个端口属于观察层旁边的东西，A 在改那片。
+
+## 9. FIX1（主控审查：VD 模式下「系统确认」等于「模型替你确认」）
+
+**审查成立，而且这是我本轮最该自己发现的一个安全漏洞。**
+
+我原来的理由是「`ACTION_INSERT` 打开的日历编辑页本身就是确认」。这条在**虚拟屏**上不成立：编辑页开在
+主人看不见的那块屏上，而模型还能自己点那页的「保存」——`保存/完成/Save/Done` **都不在** `RiskLabels` 的外发词表里
+（我加了测试钉住这一点）。于是「系统确认」悄悄变成了「模型替你确认」。
+
+### 改法
+
+1. **`ApprovalNeed.SYSTEM_CONFIRMS` → `OWNER_CARD`**：日历事件在 intent **发出之前**就过我们自己的审批卡，卡片上
+   写标题（recipient 行）与时间+地点（body 行）。`SystemIntents.cardFacts()` 产出这两行，闸门与卡片读同一处。
+2. **发完之后不再让模型碰编辑页**（审查给的两个选项里选了更简单可靠的那个）：`SystemIntents.handsOverAfterSending`
+   对日历为 true，step 在 intent 成功后直接 `Done("已提交到日历，请在日历里确认保存。")`，任务在那里结束。
+   另一个选项（允许一次「保存」点击）需要把 per-task 允许额度穿过闸门——那是有状态、会写错的东西——而且仍然让
+   模型自己决定点哪个控件。结束动作是一条无状态的规则。
+3. **不分模式**：前台任务同样过卡片。理由与显示器无关——主人确认的是事件本身。
+
+### 引擎里必须改的四处（否则卡片根本到不了）
+
+这三处都是「要求动作有一个可观察元素」，而 intent 没有：
+
+| 位置 | 原来的结果 | 现在 |
+|---|---|---|
+| `observationProblem` 的 `target_unobservable` | intent 在建卡片**之前**就被 `handoff` | intents 豁免：它命名的是事件，不是元素 |
+| 审批后 `verifySensitive` 的 target/effect 比对 | `effect_changed_at_commit` | intents 在这里通过；上面已查过 stop / 观察问题 / 前台 |
+| `verifyAfterDispatch` 找聊天气泡 | `effect_unverified` → NEEDS_OWNER | `finishIntent`：按**平台自己的答复**结束，成功即 COMPLETED |
+| 主分发前 `observedTarget` 的空检查 | `target_unobservable` | intents 豁免 |
+
+**`finishIntent` 不下「已验证」这种断言**：它记的是后端对 intent 的答复（`intent_sent` / `not_supported` /
+`launch_failed`）。闹钟更强的证据（系统下一个闹钟变了）需要读时钟 App 自己的状态，那是观察层的事，本层不假装有。
+
+### 测试（新增 7 条，`SystemIntentApprovalTest`，全部走真引擎）
+
+日历必须先过卡片（`asked == 1`）且批准后只发一次；**拒绝时一个 intent 都不发**且不会出现 `APPROVAL_AUTO`
+（引擎自己批准日历事件是不可能发生的事）；卡片与 journal 携带事件的标题与时间地点；闹钟与设置页不问主人；
+前台模式同样问；`保存` 确实不在风险词表里（钉住本轮漏洞的前提）。
+
+一处测试自查：我最初把「display 4」直接塞进 `ScenarioWorld`，但那个 display 没有 lease，闸门在更早的地方就拒了——
+那是对的，是我的测试模型不对。改成「策略层断言 + 引擎在 display 0 上真的问了一次」。
+
+### 验收（FIX1 之后）
+
+四模块分别 `--rerun-tasks`，**每个都 exit=0，全仓 1685 tests / 0 failures**
+（m0c-core 494、m0c-lib 147、agent 704、appui 340）。
+
+**说明**：一次性跑四模块连续三次被 OS `SIGKILL`（exit=137）或 Gradle daemon 被外部 `stop command received`，
+机器上同时有别的 worker 的构建在跑，内存顶不住。改成**逐个模块串行**跑，四个都 exit=0 且零 FAILED。
+这不是测试失败，日志里没有任何 FAILED —— 这一点写在这里而不是含糊成「偶发」。

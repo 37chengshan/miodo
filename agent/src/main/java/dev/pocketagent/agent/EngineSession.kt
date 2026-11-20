@@ -1297,7 +1297,14 @@ class EngineSession(
             },
         )
         val line = when (result) {
-            is dev.pocketagent.agent.display.LoopResult.Done -> texts.text(TextKey.LoopDone, result.answer)
+            // A calendar event ends with its editor open for the owner; the answer is our own sentence rather than
+            // whatever marker the step carried, and it comes from res/values like every other line.
+            is dev.pocketagent.agent.display.LoopResult.Done ->
+                if (result.answer == dev.pocketagent.agent.display.CALENDAR_HANDED_OVER) {
+                    texts.text(TextKey.CalendarHandedOver)
+                } else {
+                    texts.text(TextKey.LoopDone, result.answer)
+                }
             is dev.pocketagent.agent.display.LoopResult.Ask -> texts.text(TextKey.LoopAsk, result.question)
             is dev.pocketagent.agent.display.LoopResult.HandedBack -> texts.text(
                 TextKey.LoopHandedBack,

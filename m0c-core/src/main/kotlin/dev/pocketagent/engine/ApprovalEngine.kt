@@ -162,6 +162,16 @@ class ApprovalEngine(
             return dispatchWithoutApproval(request, observation)
         }
 
+        // A system intent has no element: the whole reason it is sensitive is what it would do, not what is on
+        // screen. It therefore cannot take the element-bound path below (that would hand off as
+        // `target_unobservable`), and it needs its own: the owner confirms the event on our card, and what binds
+        // the ticket is the intent itself.
+        (request.params as? ActionParams.System)?.let { sys ->
+            if (reason == SensitivityReason.OUTWARD_INTENT) {
+                return requestIntentApproval(request, sys.intent, observation)
+            }
+        }
+
         val observedTarget = candidateTarget
             ?: return handoff(request.actionId, "target_unobservable", approval = null)
         val effectDigest = ObservationFacts.effect(observation, request.target.pkg, config.recipientRef)
@@ -205,6 +215,71 @@ class ApprovalEngine(
         return handleAuth(approval.copy(authResult = authResult), authResult)
     }
 
+    /**
+     * Asks the owner to confirm a system intent.
+     *
+     * Deliberately **not** the element-bound path above, because an intent names no element: there is no target to
+     * bind, no digest to revalidate against a fresh observation, and no display binding to recheck — nothing on any
+     * screen changes what "post this event" means.
+     *
+     * What the owner is confirming is the event itself, so that is what the ticket carries: the card shows the
+     * title in the recipient row and the time and place in the body row, and [Approval.effectDigest] is computed
+     * from those same strings. Re-reading them from the approval — rather than from the request — is what makes the
+     * ticket describe what was shown even if the request is somehow reused.
+     */
+    private fun requestIntentApproval(
+        request: ActionRequest,
+        intent: dev.pocketagent.sysintent.SystemIntent,
+        observation: Observation,
+    ): FlowResult {
+        val (what, whenWhere) = dev.pocketagent.sysintent.SystemIntents.cardFacts(intent)
+            ?: return reject(request.actionId, "intent_card_facts_missing", approval = null)
+        val effectDigest = EffectDigests.compute(recipient = what, body = whenWhere)
+        val approval = Approval(
+            approvalId = "ap-$taskId-${++approvalCounter}",
+            taskId = taskId,
+            epoch = epoch,
+            serviceSessionId = config.serviceSessionId,
+            ttl = clock.now() + config.approvalTtlMillis,
+            action = request,
+            // No element to identify. The digests below are what the revalidation compares, and they are built from
+            // the event rather than from a screen, which is the honest equivalent.
+            targetDigest = dev.pocketagent.contracts.TargetDigest(
+                pkg = request.target.pkg,
+                windowId = request.target.windowId,
+                ref = "",
+                role = null,
+                label = null,
+                sha256 = EffectDigests.sha256("intent=${request.params::class.simpleName}"),
+            ),
+            effectDigest = effectDigest,
+            observedGeneration = observation.generation,
+            observedIncarnation = observation.incarnation,
+            issuedElapsed = clock.elapsedRealtime(),
+            ttlElapsed = clock.elapsedRealtime() + config.approvalTtlMillis,
+            displayBinding = gate.bindingFor(request.target.displayId),
+        )
+        journal.record(
+            taskId = taskId,
+            actionId = request.actionId,
+            stage = Stage.APPROVAL_REQUESTED,
+            detail = mapOf(
+                "approvalId" to approval.approvalId,
+                // The same two facts a send carries, which is what makes the card and the journal describe the same
+                // thing.
+                "recipient" to effectDigest.recipient,
+                "body" to effectDigest.body,
+                "targetPkg" to request.target.pkg,
+                "kind" to "system_intent",
+                "generation" to observation.generation.toString(),
+                "reason" to SensitivityReason.OUTWARD_INTENT.name.lowercase(),
+            ),
+        )
+        state = TaskState.AWAITING_APPROVAL
+        val authResult = authenticator.requestAuth(approval)
+        return handleAuth(approval.copy(authResult = authResult), authResult)
+    }
+
     private fun bindToObserved(request: ActionRequest, element: Element): ActionRequest =
         request.copy(
             target = request.target.copy(
@@ -244,7 +319,12 @@ class ApprovalEngine(
                     Stage.NEEDS_RECONCILE,
                 )
             }
-            if (ObservationFacts.observedTarget(request, fresh) == null) {
+            // A system intent has no element to re-check, and that is not a gap: what could change under it is the
+            // task's ownership of the screen, which the foreground check above already covers. The event it posts
+            // is whatever the owner approved, and that was fixed when the card was shown.
+            if (request.params !is ActionParams.System &&
+                ObservationFacts.observedTarget(request, fresh) == null
+            ) {
                 return EnqueueRevalidation.Cancel(
                     ActionResult(ActionStatus.UNKNOWN, "target_unobservable_at_commit"),
                     Stage.NEEDS_RECONCILE,
@@ -409,23 +489,37 @@ class ApprovalEngine(
             if (ObservationFacts.foregroundPackage(observation) != approval.action.target.pkg) {
                 return handoff(actionId, "foreground_mismatch", approval)
             }
-            val observedTarget = ObservationFacts.observedTarget(approval.action, observation)
-                ?: return handoff(actionId, "target_unobservable", approval)
-            if (TargetDigests.compute(observedTarget) != approval.targetDigest) {
-                return handoff(actionId, "target_identity_changed", approval)
+            // An intent is not bound to an element, so there is nothing to re-read and no effect digest to
+            // recompute: the owner approved a specific event and that is fixed in the ticket. What this pass still
+            // proves for it is what is above — the display binding, the epoch and the task's ownership of the
+            // foreground — which is everything an intent can change under.
+            val isIntent = approval.action.params is ActionParams.System
+            val observedTarget = if (isIntent) {
+                null
+            } else {
+                ObservationFacts.observedTarget(approval.action, observation)
+                    ?: return handoff(actionId, "target_unobservable", approval)
             }
-            val effect = ObservationFacts.effect(observation, observedTarget.pkg, config.recipientRef)
-                ?: return handoff(actionId, "effect_unobservable", approval)
-            if (effect != approval.effectDigest) {
-                return handoff(actionId, "effect_digest_mismatch", approval)
+            if (!isIntent) {
+                if (TargetDigests.compute(observedTarget!!) != approval.targetDigest) {
+                    return handoff(actionId, "target_identity_changed", approval)
+                }
+                val effect = ObservationFacts.effect(observation, observedTarget.pkg, config.recipientRef)
+                    ?: return handoff(actionId, "effect_unobservable", approval)
+                if (effect != approval.effectDigest) {
+                    return handoff(actionId, "effect_digest_mismatch", approval)
+                }
             }
             observedTarget
         } else {
             null
         }
-        val observedEffect = if (!mutations.skipRecheck) {
+        val isIntentAction = approval.action.params is ActionParams.System
+        val observedEffect = if (!mutations.skipRecheck && !isIntentAction) {
             ObservationFacts.effect(observation, approval.action.target.pkg, config.recipientRef)!!
         } else {
+            // For an intent there is no on-screen effect to read; the ticket's own digest is what was approved, and
+            // the gate compares against it below like it does for any other action.
             approval.effectDigest
         }
         val baselineBubbles = if (!mutations.skipRecheck) {
@@ -459,6 +553,9 @@ class ApprovalEngine(
                     Stage.NEEDS_RECONCILE,
                 )
             }
+            // An intent has no element and no screen effect: the checks above (stop, observation problem, foreground)
+            // are the whole set of things that can change under it.
+            if (approval.action.params is ActionParams.System) return EnqueueRevalidation.Ok(fresh)
             val freshTarget = ObservationFacts.observedTarget(approval.action, fresh)
             val freshEffect = ObservationFacts.effect(fresh, approval.action.target.pkg, config.recipientRef)
             if (freshTarget == null || TargetDigests.compute(freshTarget) != approval.targetDigest ||
@@ -557,6 +654,12 @@ class ApprovalEngine(
         inputResult: ActionResult,
     ): FlowResult {
         val actionId = approval.action.actionId
+        // An intent does not change the screen: its proof is that the platform accepted it (and, for an alarm, that
+        // the phone's own next-alarm report moved — see SystemIntents.alarmLanded). Looking for a chat bubble here
+        // would always fail, and reporting "could not confirm" for an alarm that was set is worse than useless.
+        (approval.action.params as? ActionParams.System)?.let { sys ->
+            return finishIntent(approval, sys.intent, inputResult)
+        }
         val after = observationBackend.observe(taskId, epoch)
         val problem = observationProblem(
             after,
@@ -596,6 +699,55 @@ class ApprovalEngine(
                 ActionResult(ActionStatus.UNKNOWN, problem ?: "effect_unverified", evidence),
                 approval,
             )
+        }
+    }
+
+    /**
+     * Ends an intent action.
+     *
+     * The input backend already said what happened, and that is the strongest evidence an intent has: it is the
+     * platform's answer to the intent, not a claim by this app. A silent alarm's stronger proof (the next-alarm
+     * report moving) is not available from here — that is a read of the clock app's own state, which the loop can do
+     * afterwards if it wants — so this reports what was actually sent rather than inventing a verification.
+     */
+    private fun finishIntent(
+        approval: Approval,
+        intent: dev.pocketagent.sysintent.SystemIntent,
+        inputResult: ActionResult,
+    ): FlowResult {
+        val actionId = approval.action.actionId
+        val evidence = Evidence(
+            observedAt = clock.now(),
+            generation = approval.observedGeneration,
+            digest = approval.effectDigest.sha256,
+            note = "intent:${inputResult.reason}",
+        )
+        return if (inputResult.status == ActionStatus.COMPLETED) {
+            journal.record(
+                taskId,
+                actionId,
+                Stage.COMPLETED,
+                mapOf(
+                    "digest" to approval.effectDigest.sha256,
+                    "kind" to intent.javaClass.simpleName,
+                    "recipient" to approval.effectDigest.recipient,
+                ),
+            )
+            journal.record(taskId, actionId, Stage.REPORTED)
+            state = TaskState.COMPLETED
+            FlowResult(TaskState.COMPLETED, ActionResult(ActionStatus.COMPLETED, "intent_sent", evidence), approval)
+        } else {
+            // `not_supported` and `launch_failed` are the backend's own words and are what the loop needs to decide
+            // between "do it on the screen" and "this phone cannot".
+            journal.record(
+                taskId,
+                actionId,
+                Stage.HANDOFF,
+                mapOf("reason" to (inputResult.reason ?: "intent_failed"), "kind" to intent.javaClass.simpleName),
+            )
+            journal.record(taskId, actionId, Stage.REPORTED)
+            state = TaskState.HANDOFF
+            FlowResult(TaskState.HANDOFF, inputResult, approval)
         }
     }
 
@@ -785,7 +937,10 @@ class ApprovalEngine(
         ) {
             return "observation_contains_own_ui"
         }
+        // A tap needs an element to land on. A system intent does not: it names an alarm, an event or a page, and
+        // requiring a target here refused every intent before the code that knows what to do with them could run.
         if (request != null && request.params !is ActionParams.TapAt &&
+            request.params !is ActionParams.System &&
             ObservationFacts.observedTarget(request, observation) == null
         ) {
             return "target_unobservable"

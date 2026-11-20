@@ -34,11 +34,47 @@ class SystemIntentTest {
     }
 
     @Test
-    fun aCalendarEventIsConfirmedByTheEditorRatherThanByASecondPrompt() {
-        // The composer the insert intent opens IS the confirmation: the owner sees the title and time and saves.
-        // Asking again would be two confirmations for one action, and the second is the one people tap through.
+    fun aCalendarEventNeedsTheOwnersCardBeforeItIsSent() {
+        // The calendar's own composer cannot be the confirmation: on a virtual display it opens where the owner
+        // cannot see it, and the model can tap its save button — so "the system confirmed" would mean "the model
+        // confirmed on the owner's behalf".
         val need = SystemIntents.need(SystemIntent.AddEvent(title = "开会", beginMs = 1_700_000_000_000))
-        assertEquals(ApprovalNeed.SYSTEM_CONFIRMS, need)
+        assertEquals(ApprovalNeed.OWNER_CARD, need)
+    }
+
+    @Test
+    fun theCardShowsTheTitleAndWhenAndWhere() {
+        // Two fact rows, and they are the right two: what is being created, and when/where.
+        val (what, whenWhere) = SystemIntents.cardFacts(
+            SystemIntent.AddEvent(
+                title = "季度会",
+                beginMs = 1_700_000_000_000,
+                location = "会议室 A",
+            ),
+        )!!
+        assertEquals("季度会", what)
+        assertTrue(whenWhere.contains("会议室 A"), whenWhere)
+        assertTrue(whenWhere.contains(":"), "the card must show a readable time, not an epoch: $whenWhere")
+    }
+
+    @Test
+    fun aCalendarEventEndsTheTasksControlOverTheEditor() {
+        // The simpler of the two options the review offered, and the one with no state: if the model could still act
+        // on the editor, 保存 is not an outward-facing word, so nothing else would stop it tapping the button that
+        // makes the event real.
+        assertTrue(SystemIntents.handsOverAfterSending(SystemIntent.AddEvent("x", 1)))
+        // An alarm and a timer leave nothing for the model to finish, so they do not end the task.
+        assertFalse(SystemIntents.handsOverAfterSending(SystemIntent.SetAlarm(7, 30)))
+        assertFalse(SystemIntents.handsOverAfterSending(SystemIntent.SetTimer(60)))
+        assertFalse(SystemIntents.handsOverAfterSending(SystemIntent.OpenSettings(SettingsPage.WIFI)))
+    }
+
+    @Test
+    fun saveIsNotAnOutwardFacingWordWhichIsExactlyTheHole() {
+        // Pins the premise of the review: nothing in the risk vocabulary would have stopped the model from pressing
+        // save on the calendar editor, so the fix has to be that the model never gets there.
+        assertNull(dev.pocketagent.engine.RiskLabels.find("保存"))
+        assertNull(dev.pocketagent.engine.RiskLabels.find("Save"))
     }
 
     @Test

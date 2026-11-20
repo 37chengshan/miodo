@@ -98,14 +98,18 @@ enum class ApprovalNeed {
     NONE,
 
     /**
-     * The system's own editor confirms it.
+     * The owner must confirm before the intent is sent — on this app's own card, in both display modes.
      *
-     * A calendar event is outward-facing — someone else may receive an invitation — but the composer the intent
-     * opens *is* the confirmation: the owner sees the title, the time and the guests, and nothing is saved until they
-     * press save. Asking here as well would mean two confirmations for one action, and the second one is the one
-     * people tap through without reading.
+     * A calendar event is outward-facing, so somebody has to say yes. **The calendar's own composer cannot be that
+     * somebody**: on a virtual display it opens on a screen the owner never sees, and the model can then tap its
+     * save button (which is not an outward-facing word, so nothing else stops it). "The system confirms" would
+     * quietly mean "the model confirms on the owner's behalf", which is the exact thing the approval card exists to
+     * prevent.
+     *
+     * So the confirmation happens *before* the intent is sent, where the owner can see it and nothing can act for
+     * them — and, as it happens, that also gives them the title, the time and the place on the card.
      */
-    SYSTEM_CONFIRMS,
+    OWNER_CARD,
 
     /** The action would leave the phone with nobody to ask: not offered, and refused if it arrives. */
     NEVER,
@@ -120,7 +124,39 @@ object SystemIntents {
      */
     fun need(intent: SystemIntent): ApprovalNeed = when (intent) {
         is SystemIntent.SetAlarm, is SystemIntent.SetTimer, is SystemIntent.OpenSettings -> ApprovalNeed.NONE
-        is SystemIntent.AddEvent -> ApprovalNeed.SYSTEM_CONFIRMS
+        is SystemIntent.AddEvent -> ApprovalNeed.OWNER_CARD
+    }
+
+    /**
+     * The two facts the approval card shows for an intent.
+     *
+     * The card has two rows, and they are the right two: what is being created and when/where. Returning them here
+     * rather than at the call site is what lets the card show a calendar event without the UI learning what an
+     * intent is.
+     */
+    fun cardFacts(intent: SystemIntent): Pair<String, String>? = when (intent) {
+        is SystemIntent.AddEvent -> intent.title to listOfNotNull(
+            formatTime(intent.beginMs, intent.endMs, intent.allDay),
+            intent.location?.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+        else -> null
+    }
+
+    /** A short local time for the card: the owner recognises a time, not an epoch. */
+    private fun formatTime(beginMs: Long, endMs: Long?, allDay: Boolean): String {
+        val zone = java.util.TimeZone.getDefault().toZoneId()
+        val begin = java.time.Instant.ofEpochMilli(beginMs).atZone(zone)
+        val pattern = if (allDay) "yyyy-MM-dd" else "yyyy-MM-dd HH:mm"
+        val fmt = java.time.format.DateTimeFormatter.ofPattern(pattern)
+        val start = begin.format(fmt)
+        if (allDay || endMs == null) return start
+        val end = java.time.Instant.ofEpochMilli(endMs).atZone(zone)
+        // Same day: show the times only, which is how a person says it.
+        return if (begin.toLocalDate() == end.toLocalDate()) {
+            "$start–${end.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))}"
+        } else {
+            "$start–${end.format(fmt)}"
+        }
     }
 
     /**
@@ -152,6 +188,20 @@ object SystemIntents {
         // owner re-set an alarm that exists, the other tells them it worked when it did not.
         return null
     }
+
+    /**
+     * Whether this intent **ends the task's control over what it opened**.
+     *
+     * True for the calendar: the editor it opens is a screen the owner (or the system) finishes, and leaving the
+     * model able to act there is the hole this whole change closes — `保存` is not an outward-facing word, so nothing
+     * else would stop it from tapping the button that makes the event real on the owner's behalf.
+     *
+     * The alternative was to allow exactly one tap on a save-word after the intent, and that is worse on both counts:
+     * it needs a per-task allowance threaded through the gate (state that can be got wrong), and it still lets the
+     * model choose *which* control it means. Ending the action is one rule with no state: after this intent the loop
+     * reports what happened and stops.
+     */
+    fun handsOverAfterSending(intent: SystemIntent): Boolean = intent is SystemIntent.AddEvent
 
     /** The timer case: a timer that started shows up as a running timer, which the system reports. */
     fun timerLanded(timerRegisteredAfter: Boolean?): Boolean? = timerRegisteredAfter

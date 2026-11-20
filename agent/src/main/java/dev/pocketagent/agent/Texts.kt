@@ -61,6 +61,15 @@ enum class TextKey {
     /** The loop finished: "Done: %1$s" — %1$s is the answer it read off the screen. */
     LoopDone,
 
+    /**
+     * "Sent to the calendar — confirm it there."
+     *
+     * The loop's answer when a calendar intent was handed over: the editor is open on the task's display, and
+     * saving it is the owner's (or the calendar app's) act, not this app's. It is a sentence rather than the intent's
+     * own words because what the owner needs to know is that one more tap is expected somewhere.
+     */
+    CalendarHandedOver,
+
     /** The loop needs the owner: "I need you: %1$s" — %1$s is the question the model asked. */
     LoopAsk,
 

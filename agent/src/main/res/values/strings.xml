@@ -132,4 +132,5 @@
     <string name="agent_memory_refused_full">我记满了，去记忆页删掉一些再记</string>
     <string name="agent_memory_undo_expired">撤销的时间过了</string>
     <string name="agent_memory_cleared">已清空 %1$s 条记忆</string>
+    <string name="agent_calendar_handed_over">已提交到日历，请在日历里确认保存。</string>
 </resources>
