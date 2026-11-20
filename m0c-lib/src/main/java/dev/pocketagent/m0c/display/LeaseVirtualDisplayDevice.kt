@@ -23,6 +23,14 @@ class LeaseVirtualDisplayDevice(
     private val helperJarProvider: () -> ByteArray,
     private val displaySpec: DisplaySpec,
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * Where the capture path says what it did.
+     *
+     * Injected rather than calling `android.util.Log` directly: this class is unit-tested on the JVM, where that
+     * call throws (`Method i in android.util.Log not mocked`), and a diagnostic line must never be the reason a
+     * test of the *behaviour* fails. The device passes [AndroidsLog]; tests keep the default.
+     */
+    private val log: (String) -> Unit = {},
 ) : VirtualDisplayDevice {
 
     /** The lease this device is currently serving; a second [create] is refused while it is live. */
@@ -123,17 +131,17 @@ class LeaseVirtualDisplayDevice(
     override suspend fun capturePreviewPng(lease: VirtualDisplayLease): ByteArray? {
         val current = liveLease(lease)
         if (current == null) {
-            android.util.Log.i("M0C", "frame-refused why=no_live_lease asked=${lease.leaseId}")
+            log("frame-refused why=no_live_lease asked=${lease.leaseId}")
             return null
         }
         if (!current.usable) {
-            android.util.Log.i("M0C", "frame-refused why=not_usable lease=${current.leaseId}")
+            log("frame-refused why=not_usable lease=${current.leaseId}")
             return null
         }
         val path = "/data/local/tmp/pa-frame-${current.leaseId}.png"
         val active = session
         if (active == null) {
-            android.util.Log.i("M0C", "frame-refused why=no_session lease=${current.leaseId}")
+            log("frame-refused why=no_session lease=${current.leaseId}")
             return null
         }
         // Remove the previous image first: a stale file of the right shape would answer for the new request.
@@ -148,7 +156,7 @@ class LeaseVirtualDisplayDevice(
             // a refused write was followed by the frame appearing 37 s later). Waiting for the file is the honest
             // answer; the wait costs nothing when nothing arrives, and re-sending would only queue more work on
             // a helper that is already behind.
-            android.util.Log.i("M0C", "frame-send-refused, waiting for the file anyway: ${sent.exceptionOrNull()?.message?.take(50)}")
+            log("frame-send-refused, waiting for the file anyway: ${sent.exceptionOrNull()?.message?.take(50)}")
         }
         return awaitFrameFile(path, timeoutMs = 45_000)
     }
@@ -158,7 +166,12 @@ class LeaseVirtualDisplayDevice(
         val deadline = clock() + timeoutMs
         var lastSize = -1L
         var stableSince = 0L
-        while (clock() < deadline) {
+        // A count as well as a deadline: the wait is measured on an injected clock, and a clock that never
+        // advances (a test double, a stalled monotonic source) would otherwise turn "no picture" into a loop
+        // that never returns.
+        var polls = 0
+        while (clock() < deadline && polls < MAX_FRAME_POLLS) {
+            polls++
             val size = runCatching {
                 transport.exec("stat -c %s $path 2>/dev/null", 2_000).trim().toLongOrNull()
             }.getOrNull() ?: -1L
@@ -184,13 +197,13 @@ class LeaseVirtualDisplayDevice(
             if (clock() - stableSince >= 1_200) {
                 val bytes = transport.readFile(path)
                 if (bytes != null && bytes.size >= 8 && isPng(bytes)) {
-                    android.util.Log.i("M0C", "frame-ok lease-path=$path bytes=${bytes.size}")
+                    log("frame-ok lease-path=$path bytes=${bytes.size}")
                     return bytes
                 }
             }
             kotlinx.coroutines.delay(150)
         }
-        android.util.Log.i("M0C", "frame-refused why=file_never_appeared path=$path")
+        log("frame-refused why=file_never_appeared path=$path")
         return null
     }
 
@@ -210,6 +223,9 @@ class LeaseVirtualDisplayDevice(
          * not" without being a size the layout can drift under.
          */
         const val MIN_FRAME_BYTES = 8_192L
+
+        /** 45 s of real waiting, at ~150 ms a poll. The backstop for a clock that does not advance. */
+        const val MAX_FRAME_POLLS = 320
     }
 
     private fun isPng(bytes: ByteArray): Boolean {

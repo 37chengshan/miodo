@@ -57,10 +57,21 @@ class LeaseVirtualDisplayDeviceTest {
         val execs = mutableListOf<String>()
         val pushed = mutableMapOf<String, ByteArray>()
         var failPush = false
-        var fileBytes: ByteArray? = ByteArray(3) { 7 }
+        /**
+         * The file the helper would have written.
+         *
+         * A whole PNG, because the capture now refuses anything that is not one: the file is the channel the
+         * picture actually arrives on, and a half-written or blank file is what a broken capture looks like.
+         */
+        var fileBytes: ByteArray? = pngOf(9_000)
 
         override fun exec(command: String, timeoutMs: Int): String {
             execs += command
+            // The capture asks for the file's size before reading it; a fake that answered "" would look like
+            // "the helper never wrote it".
+            if (command.startsWith("stat")) {
+                return (fileBytes?.size ?: 0).toString()
+            }
             return execReply(command)
         }
 
@@ -75,16 +86,42 @@ class LeaseVirtualDisplayDeviceTest {
             FakeSession(ArrayDeque(listOf(startReply))).also { sessions += it }
     }
 
+    private companion object {
+        /** A byte array that passes the capture's "this is a whole PNG" test without being a real image. */
+        fun pngOf(size: Int): ByteArray {
+            val bytes = ByteArray(size) { 0x41 }
+            bytes[0] = 0x89.toByte()
+            bytes[1] = 0x50
+            bytes[2] = 0x4E
+            bytes[3] = 0x47
+            bytes[size - 8] = 'I'.code.toByte()
+            bytes[size - 7] = 'E'.code.toByte()
+            bytes[size - 6] = 'N'.code.toByte()
+            bytes[size - 5] = 'D'.code.toByte()
+            return bytes
+        }
+    }
+
     private val spec = DisplaySpec(1080, 2400, 420)
     private val conn = DebugConnectionId("conn-12345678")
 
-    private fun device(transport: FakeTransport) = LeaseVirtualDisplayDevice(
-        transport = transport,
-        helperJarPath = "/data/local/tmp/pa-helper.jar",
-        helperJarProvider = { ByteArray(16) },
-        displaySpec = spec,
-        clock = { 1000L },
-    )
+    /**
+     * The device under test, with a clock that moves.
+     *
+     * The capture waits for the picture's file to stop growing, and that wait is measured on the clock — a fixed
+     * one makes "stable for 1.2 s" unreachable, which is a property of the *clock*, not of the capture. Each call
+     * advances by a poll interval so the deadlines and the stability window both behave as they do on a phone.
+     */
+    private fun device(transport: FakeTransport): LeaseVirtualDisplayDevice {
+        var now = 1_000L
+        return LeaseVirtualDisplayDevice(
+            transport = transport,
+            helperJarPath = "/data/local/tmp/pa-helper.jar",
+            helperJarProvider = { ByteArray(16) },
+            displaySpec = spec,
+            clock = { now += 200; now },
+        )
+    }
 
     @Test
     fun creatingALeasePushesTheHelperStartsItAndKeepsTheDisplayId() = runBlocking {
@@ -196,7 +233,7 @@ class LeaseVirtualDisplayDeviceTest {
         val lease = (device.create(conn, spec) as DisplayCreation.Created).lease
         val png = device.capturePreviewPng(lease)
         assertNotNull(png)
-        assertEquals(3, png!!.size)
+        assertEquals(9_000, png!!.size)
 
         transport.fileBytes = null
         assertNull("a missing file is not a frame", device.capturePreviewPng(lease))

@@ -283,16 +283,22 @@ internal class DisplayAgentLoop(
             // still filling in never reaches this line: it `continue`s above as NOTHING_ACTIONABLE, so its
             // identical-looking reads cannot accumulate into STRANDED. That is deliberate — loading looks
             // identical precisely because it is loading.
-            // A screen read from its picture has no elements to compare, so the tree's signature would never
-            // change and the run would be declared STRANDED on a page that is merely waiting for the model. What
-            // the picture says *is* the screen on such a page, so its lines are what "stopped changing" means.
-            val signature = if (view.textLines.isEmpty()) {
-                signatureOf(observation)
-            } else {
-                "text:" + view.textLines.joinToString("\u0001") { "${it.text}@${it.x},${it.y}" }
+            // A page read from its picture does not take part in this check at all.
+            //
+            // "The screen stopped changing" is a verdict about a page the loop can act on through its tree: it
+            // catches the case where a tap did nothing and the same rows keep coming back. A page with no tree
+            // has no rows to compare, and a picture of an idle page is identical every time by definition — so
+            // counting those reads would declare a run STRANDED while it was simply waiting for its turn, which
+            // is what the turn budget is for (measured on 5560: the run ended STRANDED on the Wi-Fi page after
+            // two OCR reads of a screen that had not moved because nothing had asked it to).
+            if (view.textLines.isEmpty()) {
+                val signature = signatureOf(observation)
+                identical = if (signature == previous) identical + 1 else 0
+                previous = signature
+                if (identical >= budget.maxIdenticalObservations - 1) {
+                    return LoopResult.HandedBack(LoopHandback.STRANDED)
+                }
             }
-            identical = if (signature == previous) identical + 1 else 0
-            previous = signature
             if (identical >= budget.maxIdenticalObservations - 1) {
                 return LoopResult.HandedBack(LoopHandback.STRANDED)
             }

@@ -1,0 +1,39 @@
+# VD-PROD-A / vd/ocr-fallback — device evidence, 5560 (Android 14, xiaopiao-phone-4)
+# Captured 2026-11-19 from `logcat -s M0C:I`, replayPlanner only (no model, no key).
+
+## The page: 设置 → Network & internet → Internet, whose window hands out no root
+vd-observe display=19 empty after 8000ms; not observable known=0:[w456=com.android.systemui/3 w463=android/3],19:[w469=-/1] capture=w469=no_root
+# Tree: 0 elements, window listed but no root — this is Android 14's accessibilityDataSensitive page.
+# Before this branch the run ended here with "I cannot read the screen of 设置".
+
+## The picture, captured through the helper
+frame-ok lease-path=/data/local/tmp/pa-frame-lease-task-dis-1795189506296-1.png bytes=119349
+# 119 KB PNG of a drawn 1080x2400 page (blank frames measured 4.4 KB; the floor is 8 KB).
+
+## The recogniser reading it, on the device (ML Kit, bundled models, nothing uploaded)
+ocr-fallback display=19 outcome=readable lines=15 quality=adequate lines=个 | Internet | T-Mobile | 3G | Wi-Fi | AndroidWifi | Connected | Searching for networks.. | + Add network | Network preferences | Wi-Fi turns back on automatically | Saved networks | 1 network | Non-carrier data usage | 438 MB used Oct 23 - Nov 20
+# Reproduced three times in the same run (07:45:47, 07:46:00, 07:46:19).
+# 15 lines, top to bottom, and treeQuality=adequate because the tree had nothing to miss.
+
+## The frame itself
+shots/a-ocr-noroot-page.png   — 1080x2400, 119304 bytes, the Internet page as captured
+shots/a-ocr-noroot-first.png  — the first capture of the same page, 118661 bytes
+
+## What the run did with it
+Done tap:Network & internet
+Done Tapped "Network & internet…"
+Done Tapped "Internet…"
+gesture-enqueue x=540.0 y=757.5 display=19 sent=true   (Network & internet, from the tree)
+gesture-enqueue x=540.0 y=573.0 display=19 sent=true   (Internet, from the tree)
+# The third step (tapText:AndroidWifi) is the one this branch exists for: the model/replay names a line by
+# its index, and the point comes from that line's own bounds. See REPORT for what is still unproven there.
+
+## Defects this run found in the capture path (all fixed in 4a65837)
+# 1. The helper's stdout stops after startup: the `OK` it prints was delivered, and nothing after it was —
+#    not the heartbeat, not `FRAME`. The PNG was written every time. The old code waited for that line, so
+#    every step screenshot in the app was broken; nobody had checked it on a device.
+# 2. The helper compressed the PNG on the loop that reads its stdin, so the next command was refused
+#    (`write refused: 0x45545257`) while a frame was being written.
+# 3. The bitmap was read outside the lock the ImageReader recycles it under.
+# 4. The flat-colour test that recognises FLAG_SECURE sampled 96 points; a white settings page hit only its
+#    background and divider shade, so a readable screen was refused as `secure_capture`.

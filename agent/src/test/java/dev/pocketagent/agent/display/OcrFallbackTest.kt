@@ -230,6 +230,56 @@ class OcrFallbackTest {
     }
 
     @Test
+    fun `a page with no tree is not called stranded just because its tree never changes`() {
+        // The movement check compares the screen between turns. On a no-tree page the tree is empty forever, so
+        // comparing *it* would declare the run STRANDED on a page that is simply waiting for the model. What the
+        // picture says is what the screen is on such a page.
+        val lines = listOf(OcrLineView("Internet", 200, 130))
+        val textView = DisplayPlanningView.fromText(
+            stamp = observation().stampForPlan(), packageName = pkg, windowId = 770,
+            windowType = WindowType.APPLICATION, displayId = display, lines = lines,
+        )
+        val gate = RecordingGate()
+        var asked = 0
+        val loop = DisplayAgentLoop(
+            budget = LoopBudget(maxTurns = 6, maxDurationMs = 600_000L, maxIdenticalObservations = 3),
+            clock = object : dev.pocketagent.contracts.Clock { override fun now(): Long = 0L },
+            route = null,
+            observe = { observation() },
+            stamp = { observation().stampForPlan() },
+            settle = { observation() },
+            planner = object : DisplayPlanner, TextScreenPlanner {
+                override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>) = DisplayTool.Wait
+                override suspend fun nextFromText(
+                    userText: String,
+                    lines: List<OcrLineView>,
+                    quality: dev.pocketagent.agent.display.ocr.TreeCheck?,
+                    done: List<String>,
+                ): DisplayTool {
+                    asked++
+                    // The picture keeps showing the same words: the screen has not moved, and the run has not
+                    // stalled either — it is waiting, which the budget's turns are for.
+                    return DisplayTool.Wait
+                }
+            },
+            submitter = gate,
+            displayId = display,
+            packageName = pkg,
+            ocrFallback = { textView },
+            emit = { },
+        )
+        val result = kotlinx.coroutines.runBlocking { loop.run("看看 wifi") }
+        // However it ended, it must not be "the screen never changed" — that verdict is about the tree, and this
+        // page has none.
+        assertFalse(
+            result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
+                (result as dev.pocketagent.agent.display.LoopResult.HandedBack).reason ==
+                dev.pocketagent.agent.display.LoopHandback.STRANDED,
+        )
+        assertTrue("the text planner was asked", asked > 0)
+    }
+
+    @Test
     fun `an invented line index is refused instead of tapping somewhere else`() {
         val textView = DisplayPlanningView.fromText(
             stamp = observation().stampForPlan(), packageName = pkg, windowId = 770,

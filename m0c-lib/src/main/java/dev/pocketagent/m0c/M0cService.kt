@@ -1130,6 +1130,7 @@ class M0cService : AccessibilityService() {
                     helperJarPath = HELPER_JAR_PATH,
                     helperJarProvider = { helperJarBytes() },
                     displaySpec = mainDisplaySpec(),
+                    log = { line -> android.util.Log.i("M0C", line) },
                 ).also { taskDevice = it }
             },
             register = { displayId, leaseId, transport ->
