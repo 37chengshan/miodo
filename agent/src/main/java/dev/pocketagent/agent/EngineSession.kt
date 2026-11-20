@@ -46,6 +46,30 @@ internal suspend fun releaseDisplayRegardlessOfCancellation(
     }
 }
 
+/**
+ * The bundled app guides, loaded once per process.
+ *
+ * Knowledge is an enhancement: any failure here answers null, and the task runs exactly as it did before the
+ * guides existed. It must never be the reason a task cannot start.
+ */
+private object AppKnowledge {
+    @Volatile
+    private var store: dev.pocketagent.agent.knowledge.KnowledgeStore? = null
+
+    fun forText(context: android.content.Context, text: String, language: String): String? {
+        if (text.isBlank()) return null
+        val loaded = store ?: dev.pocketagent.agent.knowledge.KnowledgeStore
+            .load(dev.pocketagent.agent.knowledge.AssetKnowledgeSource(context.applicationContext.assets))
+            .also { store = it }
+        // The owner's sentence is matched against names and aliases; a package is not known yet.
+        val pkg = dev.pocketagent.agent.knowledge.KnowledgePrompt
+            .matchPackage(loaded, text)
+            ?: return null
+        return dev.pocketagent.agent.knowledge.KnowledgePrompt
+            .forTask(loaded, pkg = pkg, nameOrAlias = null, language = language)
+    }
+}
+
 class EngineSession(
     private val context: Context,
     private val planner: Planner = LlmPlanner(context),
@@ -245,11 +269,15 @@ class EngineSession(
             val thought = LiveThought(token, thoughtId, buffer)
             liveThought = thought
             var flushJob: Job? = null
+            val planLanguage = LlmPlanner.reasoningLanguage(context.resources.configuration.locales[0].language)
             val planContext = PlanContext(
                 // The language the UI actually renders with: the first locale, mapped onto the two
                 // resource sets the app ships (a French phone shows Chinese, so it reasons in Chinese).
-                language = LlmPlanner.reasoningLanguage(context.resources.configuration.locales[0].language),
-            ) { piece ->
+                language = planLanguage,
+                // Resolved from the owner's own sentence, before any screen exists: the planner cannot know the
+                // package yet, and the name or alias they used is exactly what a guide is keyed on.
+                knowledge = AppKnowledge.forText(context, text, planLanguage),
+                reasoning = { piece ->
                 // Called on the client's worker thread. The callback may arrive after Stop (it was
                 // already in flight); the token check drops it, and nothing is ever published for an
                 // ended row (ThoughtRows.withText refuses one anyway).
@@ -264,7 +292,8 @@ class EngineSession(
                         }
                     }
                 }
-            }
+                },
+            )
             val result = runCatching {
                 // runInterruptible: cancelling this job interrupts the blocking await(), which the
                 // client contract treats as cancel() — the HTTP stream really stops.
@@ -411,7 +440,7 @@ class EngineSession(
         // FIX1 P1-5: the planner comes first. Without a model the run cannot plan a screen it has not seen, and
         // opening the app anyway would have put a window in front of the owner for a task that was already over.
         val plannerForLoop: dev.pocketagent.agent.display.DisplayPlanner = runCatching {
-            modelDisplayPlanner()
+            modelDisplayPlanner(plan?.pkg)
         }.getOrElse {
             activeRunId = null
             AgentRunService.stop(context)
@@ -547,9 +576,15 @@ class EngineSession(
         return TaskScreen(run = false)
     }
 
-    /** The loop's planner, backed by whatever model the owner configured (see [ModelDisplayPlanner.from]). */
-    private fun modelDisplayPlanner(): dev.pocketagent.agent.display.DisplayPlanner =
-        loopPlanner ?: dev.pocketagent.agent.display.ModelDisplayPlanner.from(context)
+    /**
+     * The loop's planner, backed by whatever model the owner configured (see [ModelDisplayPlanner.from]).
+     *
+     * [pkg] is the app this run will drive, resolved before the loop starts. It is passed so the bundled guide
+     * for *that* app is what goes into the prompt: knowledge for a different app would describe a screen the
+     * loop is not looking at, which is worse than no guide at all.
+     */
+    private fun modelDisplayPlanner(pkg: String?): dev.pocketagent.agent.display.DisplayPlanner =
+        loopPlanner ?: dev.pocketagent.agent.display.ModelDisplayPlanner.from(context, pkg)
 
     /** One line for how the run ended, from [LoopOutcome] so both languages have it. */
     private fun finishRun(runId: String, result: dev.pocketagent.agent.display.LoopResult, p: AgentPlan) {

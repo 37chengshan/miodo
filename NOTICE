@@ -49,3 +49,19 @@ PhoneGo device layer (MIT)
   Copyright (c) 2025 yangqin-jiang
 
 M-A defines interfaces and fakes. The upstream device source is planned for M-B.
+
+Portions derived from Mika (Apache-2.0)
+--------------------------------------
+
+The bundled app knowledge in `agent/src/main/assets/knowledge/` is copied from:
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    core/src/main/resources/knowledge/apps/**   (36 apps, APP.md plus references/)
+            core/src/main/resources/knowledge/sites/**  (site descriptions)
+
+The loader and prompt segment in `agent/src/main/java/dev/pocketagent/agent/knowledge/`
+are derived from Mika's core/knowledge (FrontMatter.kt, Knowledge.kt, KnowledgeStore.kt,
+SiteMatch.kt) at the same commit. Each file carries a header naming its origin.
+
+Copyright Mika authors. Licensed under the Apache License, Version 2.0.

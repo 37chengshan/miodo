@@ -43,7 +43,8 @@ class LlmPlanner(
          */
         fun reasoningLanguage(locale: String): String = ModelPrompts.reasoningLanguage(locale)
 
-        fun plannerSystemPrompt(language: String): String = ModelPrompts.plannerSystem(language)
+        fun plannerSystemPrompt(language: String, knowledge: String? = null): String =
+            ModelPrompts.plannerSystem(language, knowledge)
     }
 
     override fun plan(userText: String, context: PlanContext): AgentPlan {
@@ -62,7 +63,7 @@ class LlmPlanner(
         val request = ChatRequest(
             model = settings.model,
             messages = listOf(
-                Message.System(plannerSystemPrompt(context.language)),
+                Message.System(plannerSystemPrompt(context.language, context.knowledge)),
                 Message.User(listOf(Part.Text(userText))),
             ),
             tools = emptyList(),

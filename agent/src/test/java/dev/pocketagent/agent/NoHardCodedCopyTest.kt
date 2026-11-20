@@ -26,6 +26,11 @@ class NoHardCodedCopyTest {
      */
     private val exemptFiles = setOf(
         "ModelPrompts.kt",
+        // The knowledge segment is *arguments to the model*, exactly like ModelPrompts: it tells the model what
+        // an app is, and translating it would change what the model does rather than which language the app
+        // speaks. The guide text it wraps is English markdown from the upstream catalogue, which no translation
+        // layer could meaningfully touch either.
+        "KnowledgePrompt.kt",
     )
 
     /** A single line may be waived inline, with the reason written next to it. */

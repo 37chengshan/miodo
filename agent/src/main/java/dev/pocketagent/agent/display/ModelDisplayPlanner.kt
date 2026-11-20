@@ -24,13 +24,21 @@ internal class ModelDisplayPlanner(
     private val model: String,
     private val language: String,
     private val timeoutMs: Long = 60_000,
+    /**
+     * The bundled guide for the app this task drives, or null when there is none.
+     *
+     * Resolved once when the loop is built, not per turn: the segment must be byte-identical across turns for the
+     * provider's prefix cache to hold, and re-resolving per turn would also mean re-reading an asset on every
+     * step. Null (the default) keeps every existing caller and test working unchanged.
+     */
+    private val knowledge: String? = null,
 ) : DisplayPlanner {
 
     override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool {
         val request = ChatRequest(
             model = model,
             messages = listOf(
-                Message.System(ModelPrompts.displayLoopSystem(language)),
+                Message.System(ModelPrompts.displayLoopSystem(language, knowledge)),
                 Message.User(listOf(Part.Text(userText + "\n\n" + ModelPrompts.displayLoopScreen(nodes, done)))),
             ),
             tools = TOOLS,
@@ -82,7 +90,11 @@ internal class ModelDisplayPlanner(
          * Settings and key are read now, so a newly saved model takes effect on the next task; an unusable
          * configuration throws rather than falling back to a default nobody chose.
          */
-        internal fun from(context: android.content.Context): ModelDisplayPlanner {
+        internal fun from(
+            context: android.content.Context,
+            /** The app this loop will drive; its bundled guide is resolved once here, not per turn. */
+            pkg: String? = null,
+        ): ModelDisplayPlanner {
             val config = dev.pocketagent.model.ModelStorage.config(context)
             val secrets = dev.pocketagent.model.ModelStorage.secrets(context)
             val pair = when (val state = dev.pocketagent.model.ModelPair.state(config, secrets)) {
@@ -95,7 +107,24 @@ internal class ModelDisplayPlanner(
                 language = dev.pocketagent.agent.ModelPrompts.reasoningLanguage(
                     context.resources.configuration.locales[0].language,
                 ),
+                knowledge = knowledgeFor(context, pkg),
             )
+        }
+
+        /** Loaded once per process; the asset tree does not change while the app runs. */
+        @Volatile
+        private var store: dev.pocketagent.agent.knowledge.KnowledgeStore? = null
+
+        private fun knowledgeFor(context: android.content.Context, pkg: String?): String? {
+            if (pkg.isNullOrBlank()) return null
+            val loaded = store ?: dev.pocketagent.agent.knowledge.KnowledgeStore
+                .load(dev.pocketagent.agent.knowledge.AssetKnowledgeSource(context.assets))
+                .also { store = it }
+            val language = dev.pocketagent.agent.ModelPrompts.reasoningLanguage(
+                context.resources.configuration.locales[0].language,
+            )
+            return dev.pocketagent.agent.knowledge.KnowledgePrompt
+                .forTask(loaded, pkg = pkg, nameOrAlias = null, language = language)
         }
 
         /**

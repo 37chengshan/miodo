@@ -179,6 +179,16 @@ data class PlanContext(
     val defaultTo: String = "",
     /** App UI language: the reasoning must be written in it (spec: say so explicitly). */
     val language: String = "zh",
+    /**
+     * The bundled guide that matches the owner's request, already rendered, or null when none does.
+     *
+     * A string rather than the store: the planner must not know how knowledge is loaded (assets, disk, a test
+     * triple), and rendering it before the call is what keeps the prompt prefix identical across turns.
+     *
+     * Deliberately *not* last: `reasoning` is passed as a trailing lambda at several call sites, and a new
+     * parameter after it would silently capture those lambdas.
+     */
+    val knowledge: String? = null,
     val reasoning: (String) -> Unit = {},
 )
 
