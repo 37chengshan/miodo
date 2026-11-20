@@ -40,13 +40,22 @@ class AgentLocaleGateTest {
 
     private fun texts(tag: String): Texts = ResourcesTexts(contextFor(tag))
 
+    /**
+     * The arguments every key is rendered with.
+     *
+     * Four, because the weekly schedule sentence names days, a clock, a goal and the next run; the gate's question is
+     * whether the *copy* is right (no Han in English, no key name shown), and a template with more placeholders than
+     * arguments cannot answer it at all.
+     */
+    private val sampleArgs = arrayOf<Any?>("X", "Y", "Z", "W")
+
     /** What a "CJK character" means for this gate: Han script, the marks that only Chinese copy carries. */
     private fun hasCjk(text: String): Boolean = text.any { it.code in 0x4E00..0x9FFF || it.code in 0x3400..0x4DBF }
 
     @Test
     fun englishCopyHasNoChinese() {
         val en = texts("en")
-        val offenders = TextKey.entries.map { it to en.text(it, "X", "Y") }.filter { (_, s) -> hasCjk(s) }
+        val offenders = TextKey.entries.map { it to en.text(it, *sampleArgs) }.filter { (_, s) -> hasCjk(s) }
         assertTrue("keys still Chinese in English: ${offenders.map { it.first }}", offenders.isEmpty())
     }
 
@@ -61,9 +70,9 @@ class AgentLocaleGateTest {
         val properNouns = setOf(TextKey.DemoApp)
         val untranslated = TextKey.entries
             .filterNot { it in properNouns }
-            .filter { key -> zh.text(key, "X", "Y") == en.text(key, "X", "Y") }
+            .filter { key -> zh.text(key, *sampleArgs) == en.text(key, *sampleArgs) }
         assertTrue("keys that are not translated: $untranslated", untranslated.isEmpty())
-        assertTrue("a proper noun is still spellable", properNouns.all { en.text(it, "X", "Y").isNotBlank() })
+        assertTrue("a proper noun is still spellable", properNouns.all { en.text(it, *sampleArgs).isNotBlank() })
     }
 
     @Test
@@ -73,7 +82,7 @@ class AgentLocaleGateTest {
         for (tag in listOf("en", "zh")) {
             val t = texts(tag)
             for (key in TextKey.entries) {
-                val shown = t.text(key, "X", "Y")
+                val shown = t.text(key, *sampleArgs)
                 assertFalse("$tag shows the enum name for $key: $shown", shown.contains("TextKey") || shown.contains(key.name))
                 assertFalse("$tag shows the resource name for $key: $shown", shown.contains("agent_"))
             }
@@ -151,7 +160,7 @@ class AgentLocaleGateTest {
         // And the fixed fallback agrees with the English resources (it is the no-Android default).
         val en = texts("en")
         for (key in TextKey.entries) {
-            assertEquals("en/$key", FixedTexts.text(key, "X", "Y"), en.text(key, "X", "Y"))
+            assertEquals("en/$key", FixedTexts.text(key, *sampleArgs), en.text(key, *sampleArgs))
         }
     }
 

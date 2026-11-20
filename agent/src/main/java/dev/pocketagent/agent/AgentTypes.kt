@@ -151,6 +151,16 @@ data class AgentPlan(
     val to: String,
     val body: String,
     val steps: List<String>,
+    /**
+     * W1f: when the owner asked for this *later*, the schedule the planner read out of their sentence.
+     *
+     * Null is the ordinary case — run it now. A non-null value means the session saves a plan instead of starting
+     * a task, so the two outcomes can never both appear for one send (see `EngineSession.sendInternal`).
+     *
+     * Default null keeps every existing construction site (the demo plan, the debug `--es planPkg` plan, every
+     * test fake) valid without pretending to schedule anything.
+     */
+    val schedule: dev.pocketagent.agent.scheduling.ScheduleRequest? = null,
 ) {
     /**
      * Whether this plan sends something to a recipient.

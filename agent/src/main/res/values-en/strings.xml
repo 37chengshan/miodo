@@ -83,4 +83,31 @@
     <string name="agent_accessibility_repaired">The phone-control helper was off; I switched it back on.</string>
     <string name="agent_accessibility_repair_failed">The phone-control helper is off and I could not switch it on. Open Settings › Accessibility.</string>
     <string name="agent_accessibility_no_channel">The phone-control helper is off. This phone has no paired channel for me to switch it on, so open Settings › Accessibility.</string>
+    <!-- W1f: making a scheduled task by talking to the app. -->
+    <string name="agent_schedule_once">Set for %1$s: %2$s.</string>
+    <string name="agent_schedule_interval">Set, every %1$s: %2$s. Next: %3$s.</string>
+    <string name="agent_schedule_daily">Set, every day at %1$s: %2$s. Next: %3$s.</string>
+    <string name="agent_schedule_weekly">Set, every %1$s at %2$s: %3$s. Next: %4$s.</string>
+    <string name="agent_schedule_reminder_once">I will remind you %1$s: %2$s.</string>
+    <string name="agent_schedule_reminder_interval">I will remind you every %1$s: %2$s.</string>
+    <string name="agent_schedule_reminder_daily">I will remind you every day at %1$s: %2$s.</string>
+    <string name="agent_schedule_reminder_weekly">I will remind you every %1$s at %2$s: %3$s.</string>
+    <string name="agent_schedule_condition_each_time">I will check each time, and do this whenever it holds.</string>
+    <string name="agent_schedule_condition_on_change">I will tell you when it changes.</string>
+    <string name="agent_schedule_alarm_late">Saved — but this phone does not allow exact alarms, so it may start late.</string>
+    <string name="agent_schedule_not_saved">I did not save that plan: %1$s.</string>
+    <string name="agent_schedule_needs_time">When should I do that? Give me a time, like “tomorrow at 8” or “every day at 8”.</string>
+    <string name="agent_schedule_bad_time">I could not read that time</string>
+    <string name="agent_schedule_time_past">that time has already passed</string>
+    <string name="agent_schedule_bad_clock">I could not read that clock time</string>
+    <string name="agent_schedule_bad_weekdays">I could not read those days</string>
+    <string name="agent_schedule_bad_interval">that repeat interval does not work</string>
+    <string name="agent_schedule_bad_zone">I could not read that time zone</string>
+    <string name="agent_schedule_bad_cooldown">that cooldown does not work</string>
+    <string name="agent_schedule_empty_goal">there is nothing to do when the time comes</string>
+    <string name="agent_schedule_tomorrow">tomorrow %1$s</string>
+    <string name="agent_schedule_in_minutes">in %1$sm</string>
+    <string name="agent_schedule_in_hours">in %1$sh</string>
+    <string name="agent_schedule_reminder_with_condition">a reminder cannot also be a condition — tell me which one you want</string>
+    <string name="agent_schedule_too_long">that plan is too long for me to keep</string>
 </resources>

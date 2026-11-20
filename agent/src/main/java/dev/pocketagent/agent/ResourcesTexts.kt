@@ -88,6 +88,32 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.TriggerReminderTitle -> R.string.agent_trigger_reminder_title
         TextKey.TriggerNotStarted -> R.string.agent_trigger_not_started
         TextKey.TriggerFinished -> R.string.agent_trigger_finished
+        TextKey.ScheduleOnce -> R.string.agent_schedule_once
+        TextKey.ScheduleInterval -> R.string.agent_schedule_interval
+        TextKey.ScheduleDaily -> R.string.agent_schedule_daily
+        TextKey.ScheduleWeekly -> R.string.agent_schedule_weekly
+        TextKey.ScheduleReminderOnce -> R.string.agent_schedule_reminder_once
+        TextKey.ScheduleReminderInterval -> R.string.agent_schedule_reminder_interval
+        TextKey.ScheduleReminderDaily -> R.string.agent_schedule_reminder_daily
+        TextKey.ScheduleReminderWeekly -> R.string.agent_schedule_reminder_weekly
+        TextKey.ScheduleConditionEachTime -> R.string.agent_schedule_condition_each_time
+        TextKey.ScheduleConditionOnChange -> R.string.agent_schedule_condition_on_change
+        TextKey.ScheduleAlarmLate -> R.string.agent_schedule_alarm_late
+        TextKey.ScheduleTomorrow -> R.string.agent_schedule_tomorrow
+        TextKey.ScheduleInMinutes -> R.string.agent_schedule_in_minutes
+        TextKey.ScheduleInHours -> R.string.agent_schedule_in_hours
+        TextKey.ScheduleNotSaved -> R.string.agent_schedule_not_saved
+        TextKey.ScheduleNeedsTime -> R.string.agent_schedule_needs_time
+        TextKey.ScheduleBadTime -> R.string.agent_schedule_bad_time
+        TextKey.ScheduleTimePast -> R.string.agent_schedule_time_past
+        TextKey.ScheduleBadClock -> R.string.agent_schedule_bad_clock
+        TextKey.ScheduleBadWeekdays -> R.string.agent_schedule_bad_weekdays
+        TextKey.ScheduleBadInterval -> R.string.agent_schedule_bad_interval
+        TextKey.ScheduleBadZone -> R.string.agent_schedule_bad_zone
+        TextKey.ScheduleBadCooldown -> R.string.agent_schedule_bad_cooldown
+        TextKey.ScheduleEmptyGoal -> R.string.agent_schedule_empty_goal
+        TextKey.ScheduleReminderWithCondition -> R.string.agent_schedule_reminder_with_condition
+        TextKey.ScheduleTooLong -> R.string.agent_schedule_too_long
         TextKey.DemoTitle -> R.string.agent_demo_title
         TextKey.DemoApp -> R.string.agent_demo_app
         TextKey.DemoTo -> R.string.agent_demo_to

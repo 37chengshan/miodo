@@ -133,6 +133,71 @@ object ModelPrompts {
         }
         return "You plan one Android task. Reply with one JSON object only: " +
             "{\"title\":string,\"app\":string,\"pkg\":string,\"to\":string,\"body\":string,\"steps\":[string]}\n" +
-            reasoning + "\n" + apps + "\n" + sendFields + knowledgeBlock(knowledge)
+            reasoning + "\n" + apps + "\n" + sendFields + scheduleBlock(chinese) + knowledgeBlock(knowledge)
+    }
+
+    /**
+     * The scheduling half of the plan (W1f).
+     *
+     * The tool description of Mika's `schedule_task` is the source of these rules, restated as instructions for a
+     * model that returns one JSON object instead of calling a tool. Three of them are load-bearing and each was a
+     * bug somewhere: **do not claim a plan is arranged** (only the save can say that), **ask instead of guessing a
+     * time**, and **a fixed reminder is not a task** (a reminder is delivered as text and runs no model, so
+     * "提醒我" must not become a task that opens an app).
+     */
+    private fun scheduleBlock(chinese: Boolean): String {
+        val fields = if (chinese) {
+            "\"schedule\" 这个键：要建定时任务或条件任务时才填，其它情况整块省略（不要写 null，也不要写成空对象）。" +
+                "schedule = {\"goal\":string（到点要做的事；定时提醒时是给用户看的那句话的简述）, " +
+                "\"reminder\":string（可选：要原样显示给用户的提醒文字；有它就不跑模型，不打开任何 App）, " +
+                "\"at\":string（可选：ISO 8601 带时区，如 2026-11-21T15:00:00+08:00）, " +
+                "\"repeatAt\":string（可选：每天的本机时刻 HH:mm）, " +
+                "\"repeatTimes\":[string]（可选：一天里几个 HH:mm）, " +
+                "\"zone\":string（可选：IANA 时区，默认本机）, " +
+                "\"weekdays\":[string]（可选：MON,TUE,…,省略即每天）, " +
+                "\"intervalMinutes\":number（可选：每 N 分钟）, " +
+                "\"condition\":string（可选：先只读地检查这句话，成立才做 goal）, " +
+                "\"notifyWhen\":\"becomes_met\"|\"each_time_met\"（可选，默认 becomes_met）, " +
+                "\"cooldownMinutes\":number（可选）, \"whenIdle\":boolean（可选）}。"
+        } else {
+            "A \"schedule\" key: fill it only when the owner is asking for something to happen later; otherwise omit " +
+                "it entirely (not null, and not an empty object). " +
+                "schedule = {\"goal\":string (what to do when the time arrives; for a reminder, a short description), " +
+                "\"reminder\":string (optional: the exact text to show the owner; with this no model runs and no app opens), " +
+                "\"at\":string (optional: ISO 8601 with an offset, e.g. 2026-11-21T15:00:00+08:00), " +
+                "\"repeatAt\":string (optional: one local clock HH:mm), " +
+                "\"repeatTimes\":[string] (optional: several HH:mm clocks in one plan), " +
+                "\"zone\":string (optional IANA zone, defaults to this phone), " +
+                "\"weekdays\":[string] (optional MON,TUE,…; omit for every day), " +
+                "\"intervalMinutes\":number (optional: every N minutes), " +
+                "\"condition\":string (optional: a read-only check; goal runs only when it holds), " +
+                "\"notifyWhen\":\"becomes_met\"|\"each_time_met\" (optional, default becomes_met), " +
+                "\"cooldownMinutes\":number (optional), \"whenIdle\":boolean (optional)}."
+        }
+        val rules = if (chinese) {
+            "定时任务的规矩：到点那一刻还没到之前，绝不要说「已经安排好了」——只有保存成功才算。" +
+                "用户没说清什么时候（「提醒我买牛奶」），不要把时间猜成早上九点：schedule 里只写 goal，" +
+                "让程序去问一次。" +
+                "「提醒我…」用 reminder（原样显示给用户的那句话），goal 写简述；" +
+                "「帮我看看…」「如果…告诉我」这种要用 App 去做的，不要填 reminder，写 goal。" +
+                "每天/每周固定时刻用 repeatAt 或 repeatTimes（本机时钟，跨夏令时不会漂移），不要换算成 at。" +
+                "「如果…」用 condition；想看每一次的结果用 notifyWhen=each_time_met，只想知道变化（降价、有货）" +
+                "留默认 becomes_met。" +
+                "计划里仍然要给出 title/app/pkg/steps（这个任务的第一次会按它跑），app 和 pkg 是到点要打开的那个 App。"
+        } else {
+            "Scheduling rules: never say a future task is arranged before it is saved — only a successful save " +
+                "means arranged. " +
+                "When the owner did not say when (\"remind me to buy milk\"), do NOT guess nine in the morning: " +
+                "put only the goal in `schedule` and let the app ask once. " +
+                "\"Remind me to …\" uses `reminder` (the exact sentence to show) with a short goal; \"check … for " +
+                "me\" or \"tell me if …\" needs an app, so leave `reminder` out and write the goal. " +
+                "A daily or weekly clock time uses `repeatAt`/`repeatTimes` (local clock, so a daylight-saving " +
+                "change does not shift it) rather than an `at` computed by you. " +
+                "\"If …\" is `condition`; to hear about every check set notifyWhen=each_time_met, to hear only about " +
+                "a change (a price drop, back in stock) keep the default becomes_met. " +
+                "The plan still needs title/app/pkg/steps — they are how the first run of the goal will start — and " +
+                "app/pkg name the app to open when the time arrives."
+        }
+        return fields + rules
     }
 }
