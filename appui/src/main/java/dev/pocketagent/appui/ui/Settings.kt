@@ -48,7 +48,7 @@ class PrefsPlanner(context: Context) : dev.pocketagent.agent.Planner {
         dev.pocketagent.agent.LlmPlanner(app).plan(userText, context)
 }
 
-private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Appearance, Approval, Setup, About, RunMode, Pairing, Live }
+private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Appearance, Approval, Setup, About, RunMode, Pairing, Live, Schedules }
 
 @Composable
 fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boolean = false, startAtPairing: Boolean = false) {
@@ -79,6 +79,7 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
             SettingsPage.RunMode -> RunModePage(back)
             SettingsPage.Pairing -> PairingPage(back)
             SettingsPage.Live -> LiveViewPage(back)
+            SettingsPage.Schedules -> SchedulesPage(dev.pocketagent.appui.SessionHolder.session?.scheduled, back)
         }
     }
 }
@@ -114,6 +115,8 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             val mode = remember { AppearancePrefs(ctx) }.mode
             SettingRow(stringResource(R.string.settings_call), value = stringResource(R.string.call_settings_voice_name, callVoice), onClick = { go(SettingsPage.Call) })
             SettingRow(stringResource(R.string.settings_shortcuts), value = stringResource(R.string.shortcuts_rows_value, shortcutRows), onClick = { go(SettingsPage.Shortcuts) })
+            val plans = dev.pocketagent.appui.SessionHolder.session?.scheduled?.plans?.collectAsState()?.value?.triggers?.size ?: 0
+            SettingRow(stringResource(R.string.settings_schedules), value = if (plans == 0) stringResource(R.string.schedules_none) else stringResource(R.string.schedules_count, plans), onClick = { go(SettingsPage.Schedules) })
             SettingRow(stringResource(R.string.call_settings_appearance), value = stringResource(
                 when (mode) {
                     ThemeMode.System -> R.string.look_follow_system

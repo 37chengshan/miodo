@@ -365,7 +365,8 @@ class RealCallControllerTest {
         controller.start()
 
         session.waiting(approve())
-        awaitUi(controller) { it is CallUi.Confirm }
+        // The card and the prompt's first line arrive on different threads: wait for both, not just the card.
+        awaitUi(controller) { it is CallUi.Confirm && tts.lines.isNotEmpty() }
         // The prompt is speaking: the card is up but the window is closed.
         val speaking = controller.state.value as CallUi.Confirm
         assertFalse("the window opens only after the prompt played", speaking.windowOpen)
