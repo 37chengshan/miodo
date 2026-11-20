@@ -51,6 +51,11 @@ class FakeWirelessDebugging : WirelessDebugging {
         }
     }
 
+    /** Screenshot hook: put the page in any state directly (fake mode only). */
+    fun show(state: DebugConnectionState) {
+        mutableState.value = state
+    }
+
     fun revokeAuthorization() {
         mutableState.value = DebugConnectionState.AuthorizationRevoked
     }

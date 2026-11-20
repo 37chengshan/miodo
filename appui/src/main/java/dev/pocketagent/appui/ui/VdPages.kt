@@ -20,11 +20,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.pocketagent.agent.RunMode
 import dev.pocketagent.appui.LiveOverlay
 import dev.pocketagent.appui.R
@@ -160,8 +162,8 @@ fun PairingPage(onBack: () -> Unit) {
                 null -> stringResource(R.string.pair_not_wired)
                 else -> null
             }
-            SettingRow(stringResource(R.string.pair_title), sub = why, value = pairingStateText(state), valueColor = if (ok) t.green else t.amberInk,
-                chevron = false, leading = { StatusMark(ok) }, last = state !is DebugConnectionState.Disconnected && !VdLink.paired())
+            StatusRow(stringResource(R.string.pair_title), pairingStateText(state), if (ok) t.green else t.amberInk, why, ok,
+                last = state !is DebugConnectionState.Disconnected && !VdLink.paired())
             if (state is DebugConnectionState.Disconnected) SettingRow(stringResource(R.string.pair_reconnect), titleColor = t.blue, chevron = false, last = !VdLink.paired(),
                 onClick = { scope.launch { runCatching { port.reconnect() } } })
             if (VdLink.paired()) SettingRow(stringResource(R.string.pair_forget), titleColor = t.red, chevron = false, last = true,
@@ -208,11 +210,37 @@ private fun openWirelessDebugging(ctx: Context) {
     }
 }
 
+/**
+ * The pairing status: mark, title and state on one line, the reason under them at full width. As a SettingRow the
+ * reason was squeezed between the title and the state value, and at 2x font it wrapped to five or six lines.
+ */
+@Composable
+private fun StatusRow(title: String, value: String, valueColor: androidx.compose.ui.graphics.Color, why: String?, ok: Boolean, last: Boolean) {
+    val t = tint
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)) {
+            // The mark sits on the title's line, not centred on the whole block.
+            Box(Modifier.heightIn(min = with(LocalDensity.current) { 22.sp.toDp() }), contentAlignment = Alignment.Center) { StatusMark(ok) }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BasicText(title, Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
+                    BasicText(value, Modifier.padding(start = 12.dp), maxLines = 1, style = TextStyle(color = valueColor, fontSize = IosType.body))
+                }
+                if (why != null) BasicText(why, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 16.sp))
+            }
+        }
+        if (!last) Box(Modifier.padding(start = 60.dp).fillMaxWidth().height(0.5.dp).background(t.line))
+    }
+}
+
 @Composable
 private fun StepRow(n: Int, title: String, sub: String, last: Boolean = false) {
     val t = tint
     SettingRow(title, sub = sub, chevron = false, last = last, leading = {
-        Box(Modifier.size(24.dp).clip(CircleShape).background(t.blueSoft), contentAlignment = Alignment.Center) {
+        // Sized in sp so the circle grows with the number it holds: at 2x font a 24dp circle vanished behind its digit.
+        val d = with(LocalDensity.current) { 24.sp.toDp() }
+        Box(Modifier.size(d).clip(CircleShape).background(t.blueSoft), contentAlignment = Alignment.Center) {
             BasicText(n.toString(), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
         }
     })

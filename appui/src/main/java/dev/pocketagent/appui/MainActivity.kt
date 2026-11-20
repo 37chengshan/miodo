@@ -115,7 +115,16 @@ class MainActivity : ComponentActivity() {
         val steps = intent.getStringExtra("step")?.toIntOrNull() ?: 0
         val fake = intent.getBooleanExtra("fake", false)
         // The scripted (fake) mode drives the pages without a device layer, so it gets the in-memory link.
-        dev.pocketagent.appui.ui.VdLink.port = if (fake) dev.pocketagent.m0c.display.FakeWirelessDebugging()
+        dev.pocketagent.appui.ui.VdLink.port = if (fake) dev.pocketagent.m0c.display.FakeWirelessDebugging().also { f ->
+                // --es pairState waiting|ready|link|disabled|revoked: renders each pairing-page state for screenshots.
+                when (intent.getStringExtra("pairState")) {
+                    "waiting" -> f.show(dev.pocketagent.m0c.display.DebugConnectionState.Pairing)
+                    "ready" -> f.show(dev.pocketagent.m0c.display.DebugConnectionState.Ready(dev.pocketagent.m0c.display.DebugConnectionId("shot")))
+                    "link" -> f.show(dev.pocketagent.m0c.display.DebugConnectionState.Disconnected(dev.pocketagent.m0c.display.DebugDisconnectReason.LINK_FAILED))
+                    "disabled" -> f.show(dev.pocketagent.m0c.display.DebugConnectionState.Disconnected(dev.pocketagent.m0c.display.DebugDisconnectReason.DEBUGGING_DISABLED))
+                    "revoked" -> f.show(dev.pocketagent.m0c.display.DebugConnectionState.AuthorizationRevoked)
+                }
+            }
             else dev.pocketagent.m0c.display.VdPairing.install(applicationContext)
         // Old builds kept the key in plaintext prefs (`llm`); move it into the keystore-backed store.
         dev.pocketagent.model.LegacyModelMigration.migrateFrom(applicationContext)
