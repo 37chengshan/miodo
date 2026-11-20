@@ -7,6 +7,15 @@ import java.io.File
 /** App-private files used by the E2E oracle: journal/e2e pulled via `run-as`. */
 class M0Paths(context: Context) {
     val journal: File = File(context.filesDir, "journal.jsonl")
+
+    /**
+     * Where one run's record is stored (W3a), one file per session.
+     *
+     * A directory rather than a file per run name: `RunRecord.sessions` lists what is there, so a record that was
+     * never written (a build that does not write them, or a run the process died before finishing) simply does not
+     * appear — which is the honest state, and what the diagnostics report shows.
+     */
+    val runRecords: File = File(context.filesDir, "runs")
     val e2e: File = File(context.filesDir, "e2e.jsonl")
     val activeTask: File = File(context.filesDir, "active_task.json")
 

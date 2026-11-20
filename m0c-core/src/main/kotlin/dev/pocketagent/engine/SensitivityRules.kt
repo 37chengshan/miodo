@@ -128,12 +128,15 @@ object SensitivityRules {
         }
         if (observation == null) {
             return when (request.params) {
-                ActionParams.Tap, is ActionParams.TapAt -> SensitivityReason.UNKNOWN
+                ActionParams.Tap, is ActionParams.TapAt, ActionParams.LongPress -> SensitivityReason.UNKNOWN
                 else -> SensitivityReason.NONE
             }
         }
         return when (val params = request.params) {
             ActionParams.Tap -> classifyElementTap(request, observation, skipObservedSemantics, unknownAsSafe)
+            // A hold is *more* consequential than a tap on the same element (a row menu can offer delete), so it is
+            // classified exactly like the tap on that element rather than being waved through.
+            ActionParams.LongPress -> classifyElementTap(request, observation, skipObservedSemantics, unknownAsSafe)
             is ActionParams.TapAt -> classifyPointTap(
                 params.x,
                 params.y,
