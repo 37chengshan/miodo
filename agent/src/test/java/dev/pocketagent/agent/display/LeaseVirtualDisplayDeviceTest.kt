@@ -55,12 +55,24 @@ class LeaseVirtualDisplayDeviceTest {
     ) : ShellTransport {
         val sessions = mutableListOf<FakeSession>()
         val execs = mutableListOf<String>()
+        private val launched = mutableListOf<String>()
         val pushed = mutableMapOf<String, ByteArray>()
         var failPush = false
         var fileBytes: ByteArray? = ByteArray(3) { 7 }
 
         override fun exec(command: String, timeoutMs: Int): String {
             execs += command
+            // W1c: a launch is verified against what is in front, so the shell has to answer the dump. The
+            // default models a phone where whatever was launched did come to the front; a test that wants a
+            // prompt, or another app holding the screen, overrides this.
+            if (command.contains("am start")) {
+                command.substringAfter("-n ", "").substringBefore('/').takeIf { it.isNotEmpty() }
+                    ?.let { launched += it }
+            }
+            if (command.contains("dumpsys window")) {
+                val started = launched.lastOrNull() ?: "dev.pocketagent.m0target"
+                return "  mCurrentFocus=Window{a1b2 u0 $started/$started.MainActivity}"
+            }
             return execReply(command)
         }
 

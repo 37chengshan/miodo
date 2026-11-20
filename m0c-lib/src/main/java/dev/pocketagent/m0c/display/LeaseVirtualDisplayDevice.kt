@@ -84,7 +84,53 @@ class LeaseVirtualDisplayDevice(
         if (output.contains("Error:") || output.contains("Exception")) {
             return DisplayLaunch.Refused(DisplayFailure.LAUNCH_DENIED)
         }
-        return DisplayLaunch.Visible(movableTask = null)
+        // `am start` exiting 0 is not the app coming up: an existing task elsewhere wins the launch, and the front
+        // stays on whatever was there. Verified the way PhoneGo does it — look, dismiss a prompt, and once retry
+        // after a hard stop and an unwind (see LaunchVerify for why each step is there).
+        return verifyReachedFront(current, component.packageName)
+    }
+
+    /**
+     * Confirms the app really came to the front on this display, applying [LaunchVerify]'s plan.
+     *
+     * The verdict that is *not* a refusal matters as much as the others: an unreadable dump is reported as
+     * [DisplayLaunch.Uncertain], because "I could not read the screen" is not evidence about the app, and treating
+     * it as a failed launch refused apps whose dumps merely happened to fail.
+     */
+    private fun verifyReachedFront(
+        lease: LeaseLifecycle,
+        targetPackage: String,
+    ): DisplayLaunch {
+        var unreadable = 0
+        repeat(LaunchVerify.MAX_UNWIND_PRESSES) {
+            when (val verdict = readFront(targetPackage)) {
+                is LaunchVerify.Verdict.Visible -> return DisplayLaunch.Visible(movableTask = null)
+                is LaunchVerify.Verdict.Dismiss -> {
+                    // A launch-time prompt takes the front; back closes it and the app is re-checked.
+                    runCatching { transport.exec("input keyevent 4", timeoutMs = 8_000) }
+                }
+                is LaunchVerify.Verdict.Unwind -> {
+                    runCatching { transport.exec("input keyevent 4", timeoutMs = 8_000) }
+                }
+                LaunchVerify.Verdict.Unreadable -> unreadable++
+            }
+        }
+        if (unreadable >= LaunchVerify.UNREADABLE_GIVE_UP) return DisplayLaunch.Uncertain
+        // Nothing came to the front and the screen was readable throughout: the app genuinely cannot come up here,
+        // which is what a singleTask activity on another task guarantees.
+        return DisplayLaunch.Refused(DisplayFailure.LAUNCH_DENIED)
+    }
+
+    /** What is in front on this display, as [LaunchVerify] understands it. */
+    private fun readFront(targetPackage: String): LaunchVerify.Verdict {
+        val out = runCatching {
+            transport.exec(
+                "dumpsys window displays | grep -m1 -E 'mCurrentFocus|mFocusedApp'",
+                timeoutMs = 8_000,
+            )
+        }.getOrElse { return LaunchVerify.Verdict.Unreadable }
+        val pkg = LaunchVerify.pkgFromFocusLine(out) ?: return LaunchVerify.Verdict.Unreadable
+        return LaunchVerify.judge(targetPackage, LaunchVerify.Front.On(pkg))
     }
 
     override suspend fun moveTask(

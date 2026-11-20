@@ -15,6 +15,38 @@ import android.content.pm.ResolveInfo
  */
 class InstalledApps(private val context: Context) {
 
+    /** Every app with a launcher icon, as the resolver wants them. */
+    fun installed(): List<dev.pocketagent.agent.knowledge.AppNameResolver.InstalledApp> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return runCatching {
+            context.packageManager.queryIntentActivities(intent, 0).mapNotNull { info ->
+                val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+                val label = runCatching {
+                    context.packageManager.getApplicationLabel(info.activityInfo.applicationInfo).toString()
+                }.getOrDefault(pkg)
+                dev.pocketagent.agent.knowledge.AppNameResolver.InstalledApp(pkg, label)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * The package for the app the owner named, replacing the plan's guess.
+     *
+     * This is Poki's `find_app` rebuilt for Android (INV-POKI #9). The planner used to write `pkg` itself, and a
+     * task about an app the model had never heard of produced a guessed id: the run then failed at launch with
+     * "not installed", which blames the phone for the planner's mistake.
+     *
+     * Returns the plan unchanged when the owner named nothing, or when the name cannot be resolved — a plan that
+     * already carries a working package must not be broken by a table that does not know the app.
+     */
+    fun resolveNamed(
+        said: String,
+        knowledge: dev.pocketagent.agent.knowledge.KnowledgeStore? = null,
+    ): dev.pocketagent.agent.knowledge.AppNameResolver.Result? {
+        if (said.isBlank()) return null
+        return dev.pocketagent.agent.knowledge.AppNameResolver.resolve(said, installed(), knowledge)
+    }
+
     /** Resolves the plan's app, or reports why it may not be opened. */
     fun resolve(pkg: String): Result {
         if (dev.pocketagent.engine.AppBlocklist.blocked(pkg)) {

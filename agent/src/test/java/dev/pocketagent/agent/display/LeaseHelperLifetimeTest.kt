@@ -42,7 +42,14 @@ class LeaseHelperLifetimeTest {
     }
 
     private class FakeTransport(val session: ControllableSession) : ShellTransport {
-        override fun exec(command: String, timeoutMs: Int): String = ""
+        override fun exec(command: String, timeoutMs: Int): String =
+            // W1c verifies a launch against what is in front; a shell that answers nothing makes every launch
+            // uncertain. This models the app having come up.
+            if (command.contains("dumpsys window")) {
+                "  mCurrentFocus=Window{a1b2 u0 com.android.settings/com.android.settings.Settings}"
+            } else {
+                ""
+            }
         override fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int) {}
         override fun readFile(path: String, timeoutMs: Int): ByteArray? = null
         override fun open(command: String, timeoutMs: Int): ShellSession {

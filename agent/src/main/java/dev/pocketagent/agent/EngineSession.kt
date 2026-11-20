@@ -117,6 +117,14 @@ class EngineSession(
     private val mutable = MutableStateFlow(AgentUiState())
 
     /**
+     * The installed-app list, used to turn a name the owner said into a package.
+     *
+     * A property rather than a re-constructed [InstalledApps] at the call site: the intervention sits in the
+     * planning path, and a test replaces this to answer without a phone.
+     */
+    internal var appsForNaming: InstalledApps? = InstalledApps(context)
+
+    /**
      * The agent's screen while it works on a virtual display, and the smooth stream when there is one.
      *
      * Both stay null for any run on the owner's own screen: a main-screen task must not be mirrored,
@@ -353,8 +361,15 @@ class EngineSession(
                     }
                     is InstalledApps.Result.Ready -> Unit
                 }
+                // Poki's find_app, applied where it changes an outcome: the planner writes `pkg` itself, and a
+                // task about an app the model has never heard of produces a guessed id whose only symptom is
+                // "not installed" at launch. When the owner named an app that is actually installed, that name
+                // wins over the guess. No name, or an unresolvable one, leaves the plan exactly as it was.
+                val named = runCatching { appsForNaming?.resolveNamed(p.app) }.getOrNull()
+                    ?: runCatching { appsForNaming?.resolveNamed(text) }.getOrNull()
                 val p = p.copy(
-                    pkg = AgentLogic.resolvePackage(p.pkg, context.packageName, bundledInbox()),
+                    pkg = (named as? dev.pocketagent.agent.knowledge.AppNameResolver.Result.Resolved)?.pkg
+                        ?: AgentLogic.resolvePackage(p.pkg, context.packageName, bundledInbox()),
                 )
                 plan = p
                 mutable.update { ui ->
