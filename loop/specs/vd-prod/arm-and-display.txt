@@ -1,0 +1,21 @@
+# VD-PROD-A device evidence (emulator-5560, API 34, userdebug)
+
+## transport-arm: shell proof + id=uid 2000
+
+## virtual display created by our own code (owner=shell, uid 2000)
+owner com.android.shell (uid 2000)
+owner com.android.shell (uid 2000)
+owner com.android.shell (uid 2000)
+
+## helper process
+27226 sh -c CLASSPATH=/data/local/tmp/pa-helper.jar app_process / com.pocketagent.helper.Main 1080 2400 420 pa-lease-task-dis-1795145767487-1
+27229 app_process / com.pocketagent.helper.Main 1080 2400 420 pa-lease-task-dis-1795145767487-1
+## transport-arm ok=true (shell proof passed, id=uid 2000(shell))
+{"ts":1795145505301,"event":"transport-arm","ok":false,"reason":"not_shell","port":39499}
+{"ts":1795145715839,"event":"transport-arm","ok":true,"port":39499}
+{"ts":1795145736944,"event":"transport-arm","ok":true,"port":39499}
+
+## adbd saw a TLS client and let it run a shell (id returned 2000)
+11-19 19:36:07.639 22267 27217 I adbd    : [server]: Handshake succeeded.
+11-19 19:36:07.660 22267 27224 I adbd    : adbd_tls_verify_cert: auth not required
+11-19 19:36:07.660 22267 27224 I adbd    : [server]: Handshake succeeded.

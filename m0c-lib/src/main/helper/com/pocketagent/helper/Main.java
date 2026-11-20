@@ -290,7 +290,21 @@ public final class Main {
 
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in));
         String line;
-        while ((line = in.readLine()) != null) {
+        while (true) {
+            // EOF on stdin is not a shutdown order. adbd closes the child's stdin depending on how the
+            // shell service was opened, and treating that as "stop" made the helper exit immediately
+            // after printing nothing — which looked, from the app, exactly like a helper that never
+            // started. The display is alive and its owner is still there; only an explicit `stop` or a
+            // broken stdout ends this loop.
+            line = in.readLine();
+            if (line == null) {
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException e) {
+                    break;
+                }
+                continue;
+            }
             line = line.trim();
             if (line.equals("stop")) {
                 break;

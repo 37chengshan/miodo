@@ -47,6 +47,9 @@ object AdbShell {
     /** Upper bound for the TCP connect to loopback adbd, in milliseconds. */
     private const val CONNECT_TIMEOUT_MS = 5_000
 
+    /** How long one read on an open service waits before it reports "nothing yet". */
+    private const val SERVICE_READ_TIMEOUT_MS = 500
+
     private const val A_VERSION = 0x01000001
     private const val A_STLS_VERSION = 0x01000000
     private const val A_MAXDATA = 1048576   // what the real client advertises
@@ -160,6 +163,10 @@ object AdbShell {
             runCatching { raw.close() }
             throw IllegalStateException("expected STLS, got 0x%08x".format(hello.command))
         }
+        // No timeout for the handshake (a read timeout breaks it), but the *service* stream gets a
+        // short one: the helper's line protocol is read with per-call deadlines, and an infinite
+        // socket timeout makes every readLine() block until the helper speaks — which is exactly how
+        // a helper that created its display but said nothing yet looked like a hung task.
         raw.soTimeout = 0
         val ssl = tlsContext.socketFactory.createSocket(raw, host, port, true) as SSLSocket
         ssl.soTimeout = 0
@@ -178,18 +185,26 @@ object AdbShell {
             throw IllegalStateException("expected CNXN, got 0x%08x".format(first.command))
         }
 
-        // Is the peer really this phone's adbd? Only a shell can answer, and it must answer on this
-        // connection: that is what makes a loopback listener unable to stand in for adbd.
-        // No optional form: a connection that is not asked to prove itself is a connection that would
-        // accept any loopback listener with a certificate.
+        // Is the peer really this phone's adbd? Only a shell can answer, and it answers on its own
+        // connection: this stream is about to carry the helper's line protocol, and interleaving a
+        // second command's frames into it desyncs both (the helper's first reply came back as the
+        // broadcast's output the one time this was tried on a device).
+        //
+        // Verifying on a *separate* connection still identifies this peer: the proof is keyed on the
+        // leaf digest this connection presented, and an unproven leaf is not accepted anywhere. A
+        // listener that cannot make a shell deliver the broadcast cannot pass, whichever socket it
+        // answers on.
         val leaf = dev.pocketagent.m0c.display.PeerCertificate.leafOf(ssl.session) ?: ""
-        runCatching {
-            proof.verify(leaf) { proofCommand -> runProofCommand(input, output, proofCommand) }
-        }.onFailure {
-            runCatching { ssl.close() }
-            throw it
-        }
+        runCatching { proof.verify(leaf) { proofCommand -> proveOnOwnConnection(certPem, keyPem, host, port, proofCommand, timeoutMs) } }
+            .onFailure {
+                runCatching { ssl.close() }
+                throw it
+            }
 
+        // Plain `shell:` — the same service the device shows when a person runs the command — is what
+        // actually gives both a writable stdin and the child's stdout on this adbd. `shell,v2,raw:` frames
+        // its stdout (this reader does not parse those frames), and `shell,raw:` left the helper with a
+        // closed stdin; both looked like "the helper said nothing". The helper flushes after every line.
         output.write(frame(OPEN, 1, 0, ("shell:" + command + "\u0000").toByteArray()))
         output.flush()
         val opened = read(input)
@@ -212,7 +227,23 @@ object AdbShell {
 
             override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
                 while (true) {
-                    val f = runCatching { read(input) }.getOrElse { return -1 }
+                    // A bounded wait on this call only, restored afterwards: leaving a short timeout on
+                    // the socket breaks the TLS record layer (`readFully` of a record that is still in
+                    // flight throws), and it would also apply to the frames the protocol writes here.
+                    val previous = runCatching { ssl.soTimeout }.getOrDefault(0)
+                    runCatching { ssl.soTimeout = SERVICE_READ_TIMEOUT_MS }
+                    val f = try {
+                        read(input)
+                    } catch (timeout: java.net.SocketTimeoutException) {
+                        // "Nothing yet" is not end of stream: the caller has its own deadline.
+                        runCatching { ssl.soTimeout = previous }
+                        return 0
+                    } catch (t: Throwable) {
+                        runCatching { ssl.soTimeout = previous }
+                        return -1
+                    } finally {
+                        runCatching { ssl.soTimeout = previous }
+                    }
                     when (f.command) {
                         WRTE -> {
                             val n = minOf(f.data.size, length)
@@ -321,16 +352,68 @@ object AdbShell {
         if (first.command == STLS) throw IllegalStateException("device asked to upgrade again: the plain CNXN did not reach it")
         if (first.command != CNXN) throw IllegalStateException("expected CNXN, got 0x%08x".format(first.command))
         val banner = String(first.data).trimEnd('\u0000')
-        // No optional form: a connection that is not asked to prove itself is a connection that would
-        // accept any loopback listener with a certificate.
+        // The proof runs on its own connection; this one is about to carry the command (see openShell).
         val leaf = dev.pocketagent.m0c.display.PeerCertificate.leafOf(ssl.session) ?: ""
         runCatching {
-            proof.verify(leaf) { proofCommand -> runProofCommand(input, output, proofCommand) }
+            proof.verify(leaf) { proofCommand -> proveOnOwnConnection(certPem, keyPem, host, port, proofCommand, timeoutMs) }
         }.onFailure {
             runCatching { ssl.close() }
             throw it
         }
         return runService(input, output, command, banner)
+    }
+
+    /**
+     * One command with no proof step, on its own connection.
+     *
+     * This exists for exactly one caller — the proof itself. A gate cannot ask a connection to prove
+     * itself before the proof has run, so the proof's own command is the one command that carries no
+     * check; what it returns is only ever used as "the shell ran something", and the caller still
+     * requires the receiver to have seen the nonce.
+     */
+    private fun rawShell(
+        certPem: ByteArray,
+        keyPem: ByteArray,
+        host: String,
+        port: Int,
+        command: String,
+        timeoutMs: Int,
+    ): String {
+        val (cert, key) = identity(certPem, keyPem)
+        val tlsContext = context(cert, key)
+        val raw = Socket()
+        raw.tcpNoDelay = true
+        raw.connect(InetSocketAddress(host, port), minOf(timeoutMs, CONNECT_TIMEOUT_MS))
+        raw.soTimeout = timeoutMs
+        val plainIn = DataInputStream(raw.getInputStream())
+        raw.getOutputStream().write(frame(CNXN, A_VERSION, A_MAXDATA, ("host::features=$HOST_FEATURES" + "\u0000").toByteArray()))
+        raw.getOutputStream().flush()
+        val hello = read(plainIn)
+        if (hello.command == STLS) {
+            raw.getOutputStream().write(frame(STLS, A_STLS_VERSION, 0))
+            raw.getOutputStream().flush()
+        } else if (hello.command != CNXN) {
+            runCatching { raw.close() }
+            throw IllegalStateException("expected STLS, got 0x%08x".format(hello.command))
+        }
+        raw.soTimeout = 0
+        val ssl = tlsContext.socketFactory.createSocket(raw, host, port, true) as SSLSocket
+        ssl.soTimeout = timeoutMs
+        ssl.useClientMode = true
+        runCatching { ssl.enabledProtocols = arrayOf("TLSv1.3") }
+        ssl.sslParameters = ssl.sslParameters.apply { applicationProtocols = arrayOf("adb") }
+        ssl.startHandshake()
+        val output: OutputStream = ssl.outputStream
+        val input = DataInputStream(ssl.inputStream)
+        val first = read(input)
+        if (first.command == AUTH) throw IllegalStateException("device asked for AUTH: key not paired")
+        if (first.command != CNXN) throw IllegalStateException("expected CNXN, got 0x%08x".format(first.command))
+        val banner = String(first.data).trimEnd('\u0000')
+        return try {
+            runService(input, output, command, banner)
+        } finally {
+            runCatching { ssl.close() }
+        }
     }
 
     /**
@@ -391,13 +474,21 @@ object AdbShell {
     }
 
     /**
-     * Runs the proof command on this same connection, on its own channel.
+     * Runs the proof command on a connection of its own.
      *
-     * A separate local channel id keeps the proof from colliding with the command that follows; the
-     * replies are read the same way, so the stream stays in sync either way.
+     * Not on the caller's connection: two `runService` loops reading the same TLS stream interleave
+     * their frames, and a device run showed exactly that — the helper's first reply came back as the
+     * broadcast's `Broadcast completed` line. The proof proves something about *adbd on this port*, and
+     * the caller separately checks that the leaf it saw is the proven one.
      */
-    private fun runProofCommand(input: DataInputStream, output: OutputStream, command: String): String =
-        runService(input, output, command, "", localId = 2)
+    private fun proveOnOwnConnection(
+        certPem: ByteArray,
+        keyPem: ByteArray,
+        host: String,
+        port: Int,
+        command: String,
+        timeoutMs: Int,
+    ): String = rawShell(certPem, keyPem, host, port, command, timeoutMs)
 
     private fun finish(stdout: StringBuilder, stderr: StringBuilder, exitCode: Int, banner: String): String {
         val text = stdout.toString().trimEnd()

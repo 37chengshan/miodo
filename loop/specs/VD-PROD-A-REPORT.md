@@ -106,6 +106,65 @@ session 与 device 层都调它，所以 Auto/VirtualOnly 的差别不可能两�
 | finally 去掉 `NonCancellable` | 红 |
 | proof 恢复可空 | 编译失败（比测试更强） |
 
-## 8. 设备验收
+## 8. 设备验收（emulator-5560，API 34 userdebug）
 
-见下节（跑完补）。
+证据：`loop/specs/vd-prod/`。
+
+**零、设备腿发现并修掉的三个真 bug（都不在 plan 里，是跑起来才暴露的）**
+
+这三个都不是猜测，是设备上一条一条测出来的，且每个都配了会红的回归测试
+（`m0c-lib: ShellStreamLineTest`，变异三条全 caught）：
+
+1. **证明命令和历史命令抢同一条连接**：证明走独立通道 id=2，但和后面真正的命令共用同一个
+   TLS 流，两段 `runService` 交错读帧，`id` 读回来的是广播的 `Broadcast completed: result=0`
+   → 判成 `not_shell`。改：证明在**自己的连接**上跑（`rawShell`），结果按叶证书摘要绑定。
+2. **stdin EOF 被当成停机令**：adbd 关掉子进程 stdin 后 helper 立刻退出，看起来像「没起来」。
+   改：helper 对 stdin EOF 只等待，只有 `stop` 或 stdout 断开才结束。
+3. **长连接读流的三个缺陷**：`soTimeout=0` 让 `readLine(250)` 永不超时（读卡死）；EOF 丢弃
+   缓冲里的半行（`helper-reply=null` 的元凶）；逐字节读会丢行尾（`hi-from-stream` 读成 `h`）。
+   改：每次读设 500ms 局部超时、0 视为「暂无数据」、按块读并在 EOF 返回残留行。
+
+**a) pair → arm**
+
+| 检查 | 结果 |
+|---|---|
+| `transport-arm` 首轮（证明修好前） | `ok=false reason=not_shell` — 上面 bug 1 |
+| `transport-arm`（修好后，扫描） | **`ok=true port=39499`** |
+| `transport-arm`（修好后，mDNS） | **`ok=true port=39499`**，`adb-port source=mdns` |
+| 判据 | `id` 返回 `uid=2000(shell)`；adbd 侧 `Handshake succeeded` + `adbd_tls_verify_cert: auth not required` |
+
+配对本身（系统「使用配对码配对设备」弹窗）**在这台 AVD 上不可用**：该 userdebug 镜像的
+Developer options 被产品裁剪，没有 Wireless debugging 入口，配对端口因此从未开启；我用
+`am start` / 组件名 / 设置搜索三种方式都确认了入口不存在。所以 a 的「重新 pair」一段没跑，
+但 arm 的**信任链**（无 pin、证明通过才建立 shell）在设备上完整验证了。这一点需要主控裁决：
+要么换一台带开发者选项的镜像，要么用 B 分支的 `VdPairing.beginPairing`（它的配对服务是
+我们自己的 FGS，不依赖系统弹窗）。
+
+**b) vd-selftest**（`loop/specs/vd-prod/vd-selftest.txt`）
+
+```
+create ok=true display=12 lease=lease-task-dis-1795147237647-1
+launch ok=true com.android.settings/.Settings
+observe ok=true display=12 appWindows=1 resumed=com.android.settings
+am-start-settings ok=true
+release ok=true anyVirtualDisplay=false
+```
+`display=12 ≠ 0`，且建屏由第 4 条同一段代码完成（`TaskDisplay`）。
+
+**c) ReplayDisplayPlanner 任务**（`loop/specs/vd-prod/task-display-lifecycle.txt`）
+
+```
+task-display ok display=13 lease=lease-task-dis-1795147349721-1
+EngineSession: target-launch-decision service=true display=13 anyVd=true pkg=com.android.settings
+task-display released display=13
+之后：type VIRTUAL count=0，helper procs=0，display 13 present=0
+```
+
+**d) 期间点停止**（主控要求）
+
+```
+display up (poll 2): virtual=3
+task-display released display=17
+之后：virtual after stop=0，helper after stop=0
+```
+

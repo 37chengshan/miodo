@@ -84,7 +84,7 @@ class PairingShellTransport(
  * line-oriented), so the framing lives here: writing appends the newline the protocol expects, and
  * reading assembles a line the way the helper's reader does.
  */
-private class AdbShellSession(private val live: AdbShell.LiveShell) : ShellSession {
+internal class AdbShellSession(private val live: AdbShell.LiveShell) : ShellSession {
 
     private val pending = StringBuilder()
 
@@ -102,22 +102,36 @@ private class AdbShellSession(private val live: AdbShell.LiveShell) : ShellSessi
 
     override fun readLine(timeoutMs: Int): String? {
         val deadline = System.currentTimeMillis() + timeoutMs
-        val one = ByteArray(1)
-        while (System.currentTimeMillis() < deadline) {
-            val n = runCatching { live.read(one, 0, 1) }.getOrElse { ended = true; return null }
-            if (n <= 0) {
-                ended = true
-                return null
-            }
-            val ch = one[0].toInt().toChar()
-            if (ch == '\n') {
-                val line = pending.toString().trimEnd('\r')
-                pending.setLength(0)
+        val chunk = ByteArray(512)
+        while (true) {
+            // Whatever is already buffered first: a previous read can leave a whole line plus part of
+            // the next one, and consuming it byte by byte is how a line loses its tail.
+            val newline = pending.indexOf('\n')
+            if (newline >= 0) {
+                val line = pending.substring(0, newline).trimEnd('\r')
+                pending.delete(0, newline + 1)
                 return line
             }
-            pending.append(ch)
+            if (ended) return pending.takeIf { it.isNotEmpty() }?.also { pending.setLength(0) }?.toString()?.trimEnd('\r')
+            if (System.currentTimeMillis() >= deadline) return null
+            val n = runCatching { live.read(chunk, 0, chunk.size) }.getOrElse { ended = true; return null }
+            // 0 is "nothing arrived within the read's own window", not end of stream: the helper is
+            // allowed to be quiet while the caller still has time left.
+            if (n == 0) continue
+            if (n < 0) {
+                ended = true
+                // End of stream with a partial line buffered: hand it back rather than dropping it. A
+                // command that printed without a trailing newline would otherwise look like it printed
+                // nothing at all.
+                if (pending.isNotEmpty()) {
+                    val line = pending.toString().trimEnd('\r')
+                    pending.setLength(0)
+                    return line
+                }
+                return null
+            }
+            pending.append(String(chunk, 0, n))
         }
-        return null
     }
 
     override fun isAlive(): Boolean = !closed && !ended
