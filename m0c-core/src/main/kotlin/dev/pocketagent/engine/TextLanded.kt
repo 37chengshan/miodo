@@ -1,3 +1,9 @@
+/*
+ * The retry and send-check rules are ported from Poki — https://github.com/poki/poki, commit 1d27f306
+ *   Original: native/ios/PokiCore/Sources/PokiCore/Computer.swift (recoverType ~1615-1650, sendCheck ~1320)
+ *   AGPL-3.0. Logic only; the Swift was rewritten for Android's tree and this repo's [TextLanded] comparison.
+ * See NOTICE at the repository root.
+ */
 package dev.pocketagent.engine
 
 /**
@@ -54,6 +60,69 @@ object TextLanded {
             .lines()
             .joinToString("\n") { it.trimEnd() }
             .trim()
+
+    /**
+     * What to do after a type that failed or timed out — the three rules from Poki's `recoverType`.
+     *
+     * The situation: the write reported an error, but the field may hold the text anyway (the runner answered
+     * late, or reported an error after typing). Reading the field is what turns that into a decision instead of
+     * a guess, and the guess has two failure modes that are both bad: typing again doubles the message, and
+     * giving up loses text the owner already dictated.
+     *
+     *  - **All of it is there** → it counts as typed. Nothing else to do.
+     *  - **The field is empty** (a placeholder is not text) → retry once. A second try cannot double anything,
+     *    and this is what the README's "type it again" expectation is based on.
+     *  - **Anything else** — someone else's text, a half-typed field, an unreadable one → **do not type again**.
+     *    The caller reports what the field holds; retyping here is how an app ends up with the message twice.
+     */
+    enum class AfterFailure {
+        /** The text is in the field: the action counts as done. */
+        AlreadyThere,
+
+        /** The field is empty, so one more attempt is safe. */
+        RetryOnce,
+
+        /** Something else is in the field: never type again. */
+        DoNotRetype,
+    }
+
+    fun afterFailure(expected: String, readBack: String?): AfterFailure = when {
+        readBack == null -> AfterFailure.DoNotRetype
+        compare(expected, readBack) == Verdict.Landed -> AfterFailure.AlreadyThere
+        normalize(readBack).isEmpty() -> AfterFailure.RetryOnce
+        else -> AfterFailure.DoNotRetype
+    }
+
+    /**
+     * Whether a send really went out, after Return in a chat app — Poki's `sendCheck`.
+     *
+     * The signal is the input field: after a successful send the message field is cleared, because the text moved
+     * into a bubble. A field that still holds the text means the Return did not send it.
+     *
+     * What this deliberately does **not** claim is that the message arrived. A send that failed and one that is
+     * still in flight look identical in the tree, and no app has been checked for the marks that separate them —
+     * so the answer is "it left the field", and the caller looks at the screen again for the rest.
+     */
+    enum class SendCheck {
+        /** The field no longer holds the text: the send left the composer. */
+        LeftTheField,
+
+        /** The field still holds the text: Return did not send it. */
+        StillInTheField,
+    }
+
+    fun afterSend(typed: String, fieldNow: String?): SendCheck {
+        if (fieldNow == null) return SendCheck.StillInTheField
+        if (normalize(fieldNow).isEmpty()) return SendCheck.LeftTheField
+        // Some apps keep the text and send anyway; the honest read is "still there", not a guess about bubbles.
+        return if (compare(typed, fieldNow) == Verdict.Landed) {
+            SendCheck.StillInTheField
+        } else {
+            // Different text in the field: the composer was cleared and something new was typed (or a draft was
+            // restored). The message left.
+            SendCheck.LeftTheField
+        }
+    }
 
     /**
      * How many characters of [readBack] may be recorded.

@@ -67,16 +67,45 @@ class DeleteRaceGateTest {
     private fun deleteLabel() = gate.context.getString(R.string.drawer_delete)
 
     /** Control: the same item, tapped while its menu is open, does delete — the guard is not a dead button. */
+    /**
+     * Waits until the storage holds [size] chats, or gives up.
+     *
+     * Polling the thing the assertion is about removes the timing bet without weakening it: the test still fails
+     * if the delete never happens, it just no longer fails because a busy machine needed another 100 ms.
+     */
+    private fun awaitStorageSize(size: Int, timeoutMs: Long = 5_000): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (System.nanoTime() < deadline) {
+            if (storage.load().size == size) return true
+            // The compose frame clock is virtual, so advancing it is what lets the menu's exit and the delete
+            // job run at all; sleeping alone would spin forever.
+            gate.settle(50)
+        }
+        return storage.load().size == size
+    }
+
+    /** Waits until [matcher] is on screen: the drawer and its menu animate in, and a busy run needs longer. */
+    private fun awaitNode(matcher: androidx.compose.ui.test.SemanticsMatcher, timeoutMs: Long = 5_000) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (System.nanoTime() < deadline && compose.onAllNodes(matcher).fetchSemanticsNodes().isEmpty()) gate.settle(50)
+    }
+
     @Test
     fun theItemItselfStillDeletes() {
         val title = "要删掉的对话"
         openDrawerWithOneChat(title)
 
+        awaitNode(hasClickAction() and hasText(title))
         compose.onAllNodes(hasClickAction() and hasText(title)).onFirst().performTouchInput { longClick(center) }
-        gate.settle(300)
+        awaitNode(hasText(deleteLabel()))
         compose.onAllNodes(hasText(deleteLabel())).onFirst().performClick()
-        gate.settle(900)
 
-        assertEquals("an intentional tap still deletes", 0, storage.load().size)
+        // Waits for the delete to be *observable*, not for a duration to elapse. The old fixed 900 ms was a bet
+        // on how fast the machine got through the menu's exit animation plus the delete; under a full test run
+        // that bet sometimes lost and the assertion then read the storage before the write.
+        assertTrue(
+            "an intentional tap still deletes",
+            awaitStorageSize(0),
+        )
     }
 }

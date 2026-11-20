@@ -115,7 +115,8 @@ class HistoryGateTest {
         gate.settle(400)
         val delete = ApplicationProvider.getApplicationContext<android.content.Context>().getString(R.string.drawer_delete)
         compose.onNode(hasText(delete)).performClick()
-        gate.settle(600)
+        // The delete is written off the main thread: wait for the file, not for a fixed time.
+        runCatching { compose.waitUntil(5_000) { storage().load().isEmpty() } }
 
         assertTrue("the next launch has nothing to show", storage().load().isEmpty())
     }

@@ -159,6 +159,9 @@ class DisplayPlanningView private constructor(
  * The line a verified step shows the owner. Built from the dispatched request, so it names what happened
  * (which role, which label) rather than what the model intended to do.
  */
+/** A search target on the step line: enough to recognise it, never the whole text of a long label. */
+private fun labelize(text: String): String = if (text.length <= 24) text else text.take(22) + "…"
+
 internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
     val node = nodes.firstOrNull { it.ref == (tool as? DisplayTool.NodeAction)?.ref }
     val label = node?.label?.takeIf { it.isNotBlank() } ?: node?.role?.name?.lowercase()
@@ -170,6 +173,8 @@ internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
         is DisplayTool.Back -> "back"
         is DisplayTool.Done -> "done"
         is DisplayTool.AskUser -> "ask"
+        is DisplayTool.ScrollTo -> "scroll_to:" + labelize(tool.text)
+        is DisplayTool.WaitUntil -> "wait_until:" + labelize(tool.text) + if (tool.gone) " (gone)" else ""
     }
 }
 
@@ -192,6 +197,22 @@ sealed interface DisplayTool {
     }
 
     data object Wait : DisplayTool
+
+    /**
+     * Scroll until the text is on screen.
+     *
+     * A separate tool rather than `scroll` repeated by the model: the loop is read → swipe → read, and a model
+     * doing it by hand spends a turn per swipe and can act on a screen it has not read since the move.
+     */
+    data class ScrollTo(val text: String, val maxSwipes: Int = 12) : DisplayTool
+
+    /**
+     * Wait until the text is on screen, or gone from it.
+     *
+     * [gone] is the "wait until the spinner is gone" case, which is a different wait from "wait until it appears":
+     * on a screen with no spinner the first is already satisfied, and the second would time out.
+     */
+    data class WaitUntil(val text: String, val gone: Boolean = false, val timeoutMs: Long = 10_000) : DisplayTool
 
     /** The system back key: the one action that names no node, so it can never reach an unshown element. */
     data object Back : DisplayTool
@@ -271,6 +292,41 @@ class DisplayAgentStep(
             }
             is DisplayTool.Done -> DisplayStepResult.Done(tool.answer)
             is DisplayTool.AskUser -> DisplayStepResult.AskUser(tool.question)
+            // A search for something already on screen needs no gesture: the loop reads again and the model sees
+            // it, which is the "read before deciding" half of the rule.
+            is DisplayTool.ScrollTo -> {
+                if (view.nodes.any { it.label?.contains(tool.text, ignoreCase = true) == true }) {
+                    DisplayStepResult.Refresh
+                } else {
+                    // One swipe per turn, on the list container. Submitting it (rather than looping here) keeps
+                    // the swipe behind the same gate as any other action, and the loop's next read is what makes
+                    // the search "read, swipe, read" instead of "swipe, swipe, swipe".
+                    // The contract's roles are coarse (TEXT / BUTTON / LIST_ITEM / OTHER, no container role),
+                    // so the scroll target is the first list item with a ref: scrolling it moves the list it
+                    // belongs to, which is how a real gesture works anyway.
+                    val list = view.nodes.firstOrNull { it.role == ElementRole.LIST_ITEM }?.ref
+                        ?: view.nodes.firstOrNull { it.role == ElementRole.OTHER && it.ref != null }?.ref
+                    if (list == null) {
+                        // No list on screen: there is nothing to scroll, and swiping a random point would act on
+                        // an element the model never named.
+                        DisplayStepResult.Refresh
+                    } else {
+                        val target = view.target(list) ?: return DisplayStepResult.InvalidRef
+                        val request = ActionRequest(
+                            actionId = actionId,
+                            toolCallId = actionId,
+                            observationGeneration = view.stamp.generation,
+                            target = target,
+                            params = ActionParams.Scroll(ScrollDirection.FORWARD.wire),
+                            deadline = deadline,
+                        )
+                        DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, view.stepLine(tool))
+                    }
+                }
+            }
+            // A wait submits nothing and is satisfied by the loop reading again: there is no gesture to make, and
+            // the deadline belongs to the loop, which is the only place that sees it.
+            is DisplayTool.WaitUntil -> DisplayStepResult.Refresh
             is DisplayTool.NodeAction -> {
                 val target = view.target(tool.ref) ?: return DisplayStepResult.InvalidRef
                 val request = ActionRequest(

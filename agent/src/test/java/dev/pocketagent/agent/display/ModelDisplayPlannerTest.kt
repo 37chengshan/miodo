@@ -46,7 +46,10 @@ class ModelDisplayPlannerTest {
     fun theOfferedToolsAreExactlyWhatTheLoopCanDoAndNoOpenApp() {
         val names = ModelDisplayPlanner.TOOLS.map { it.name }
         assertEquals(
-            listOf("tap", "type", "scroll", "back", "wait", "done", "ask_user"),
+            // W1b added scroll_to and wait_until: a search and a wait each need several reads, and letting the
+            // model do them by hand costs a turn per swipe and lets it act on a screen it has not read since the
+            // move. Both submit gestures through the same gate as any other action.
+            listOf("tap", "type", "scroll", "back", "wait", "scroll_to", "wait_until", "done", "ask_user"),
             names,
         )
         // The one tool that must never appear: which app to open was decided before the loop started.
