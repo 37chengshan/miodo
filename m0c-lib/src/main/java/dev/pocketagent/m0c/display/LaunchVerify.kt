@@ -241,9 +241,11 @@ object LaunchVerify {
      * How many times the front is read before the caller gives up.
      *
      * A cold start draws its first window after a measurable delay (Settings measured at 2.7 s on the device),
-     * so the reads have to span seconds rather than milliseconds: ten looks two hundred and fifty milliseconds
-     * apart is two and a half seconds of patience, which is the same order as upstream's wait.
+     * so the reads have to span seconds rather than milliseconds. 2.5 s (upstream's order) is shorter than that
+     * measured start, and slow apps on a real phone take 5–8 s: the window is 48 looks 250 ms apart = 12 s, the
+     * same allowance as the loop's own cold-start budget (BLIND_BEFORE_FIRST_VIEW_MS). A visible target still
+     * returns on the first look that sees it, so a fast launch pays nothing for the longer ceiling.
      */
-    const val MAX_LOOKS = 10
+    const val MAX_LOOKS = 48
     const val LOOK_INTERVAL_MILLIS = 250L
 }
