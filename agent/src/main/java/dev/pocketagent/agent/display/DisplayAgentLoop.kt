@@ -156,7 +156,13 @@ internal class DisplayAgentLoop(
         val done = mutableListOf<String>()
         var actionId = 0
         var interruptionReported = false
-        var blind = 0
+        /** False until the first screen of this run is readable: that first one may be a cold app start. */
+        var firstViewSeen = false
+        // When the current run of unreadable screens started, in budget time. Null means "the screen is
+        // readable"; the first screen after launch gets a much longer allowance than a mid-run transition.
+        var blindSince: Long? = null
+        /** Reads spent on the current unreadable stretch; the backstop for a clock that does not move. */
+        var blindReads = 0
 
         while (true) {
             if (turns >= budget.maxTurns) return LoopResult.HandedBack(LoopHandback.TURNS)
@@ -177,11 +183,29 @@ internal class DisplayAgentLoop(
             // unreadable. It does not count toward "the screen stopped changing" either.
             val view = DisplayPlanningView.from(observation, displayId, packageName)
             if (view == null) {
-                if (++blind >= MAX_BLIND_READS) return LoopResult.HandedBack(LoopHandback.NO_VIEW)
+                // Time, not a count of reads. A cold start is the case this exists for: on the device the
+                // target's first window appeared 2.4 s after `am start` and the old three-read budget gave up
+                // at ~2.3 s, so a run that was about to work reported "I cannot read the screen". Reads are
+                // the wrong unit anyway: how long one takes depends on the backend, and the thing the owner
+                // waits for is wall time.
+                val now = elapsed.budgetNow()
+                val since = blindSince ?: now.also { blindSince = it }
+                val allowance = if (firstViewSeen) BLIND_AFTER_FIRST_VIEW_MS else BLIND_BEFORE_FIRST_VIEW_MS
+                // The ceiling is a count as well as a time, and deliberately so: the budget is measured on an
+                // injected clock, and a clock that never advances (a test double, a device whose monotonic
+                // source stalls) would otherwise turn "the screen is not there" into an infinite loop. Reads
+                // are a poor unit for the *allowance* — that is what the bug was about — but they are an
+                // adequate backstop for "this will never end".
+                blindReads++
+                if (now - since >= allowance || blindReads > MAX_BLIND_READS_CEILING) {
+                    return LoopResult.HandedBack(LoopHandback.NO_VIEW)
+                }
                 settle()
                 continue
             }
-            blind = 0
+            blindSince = null
+            blindReads = 0
+            firstViewSeen = true
 
             val signature = signatureOf(observation)
             identical = if (signature == previous) identical + 1 else 0
@@ -318,8 +342,38 @@ internal class PausableClock(private val delegate: Clock) {
     }
 }
 
-/** How many unreadable screens in a row it takes to hand back (a transition is usually one or two). */
-internal const val MAX_BLIND_READS = 3
+/**
+ * How long a run may go without a single readable screen *before it has ever seen one*.
+ *
+ * This is the cold-start allowance, and it is the fix for a device bug: `launch` at 02:15:06.056, the loop
+ * gave up at 02:15:08.391, and the target's first window (`SettingsHomepageActivity`) only appeared at
+ * 02:15:08.803. The run reported "I cannot read the screen" about half a second before the screen existed.
+ *
+ * 12 s is chosen from measurements, not taste: the emulator's cold Settings start is ~2.7 s and the observed
+ * total here was 2.75 s, while a slow app on a real phone takes 5–8 s. A ceiling well above the slowest
+ * observed start leaves room for a first-run app (dexopt, a profile-less first launch) without letting a
+ * genuinely broken run hang: the caller's own wall-clock budget still applies, and this is only the point at
+ * which the loop stops waiting *on its own*.
+ */
+internal const val BLIND_BEFORE_FIRST_VIEW_MS = 12_000L
+
+/**
+ * How long a run may go without a readable screen once it has seen one.
+ *
+ * A mid-run blank is a transition (a page sliding out, a dialog closing) or a crash; both resolve or do not
+ * within a couple of seconds, and waiting longer on a dead screen only makes the failure slower to report.
+ */
+internal const val BLIND_AFTER_FIRST_VIEW_MS = 3_000L
+
+/**
+ * A hard ceiling on reads spent on one unreadable stretch, independent of the clock.
+ *
+ * The allowance above is time, which is the right unit: the device bug was three reads expiring at ~2.3 s
+ * just before the screen appeared at 2.75 s. But the time comes from an injected [Clock], so a clock that
+ * never advances must not mean "wait forever" — this is the backstop that turns a stalled clock into a
+ * reported NO_VIEW instead of a loop that never returns.
+ */
+internal const val MAX_BLIND_READS_CEILING = 120
 
 /** A clock that never moves: the loop's budgets are exercised explicitly by the replays. */
 private val FixedClock = object : Clock {

@@ -112,8 +112,16 @@ object ModelPrompts {
                 "(for example dev.pocketagent.m0target). You cannot see the screen, so `steps` is only the first " +
                 "few things you intend to try; what to tap is worked out on screen."
         }
+        val sendFields = if (chinese) {
+            "to / body 只有「替用户把一条消息发出去」的任务才填（to 是收件人，body 是正文）。" +
+                "其它任务（打开某个 App 看看、改设置之类）把 to 和 body 留空字符串，不要编一个。"
+        } else {
+            "`to` and `body` are for a task that sends a message for the user (a recipient and the text). " +
+                "For any other task (open an app and look, change a setting) leave both as empty strings — " +
+                "do not invent a recipient."
+        }
         return "You plan one Android task. Reply with one JSON object only: " +
             "{\"title\":string,\"app\":string,\"pkg\":string,\"to\":string,\"body\":string,\"steps\":[string]}\n" +
-            reasoning + "\n" + apps
+            reasoning + "\n" + apps + "\n" + sendFields
     }
 }

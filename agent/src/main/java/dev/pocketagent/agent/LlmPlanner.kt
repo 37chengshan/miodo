@@ -120,8 +120,24 @@ object PlannerJson {
             if (value !is String || value.isBlank()) throw PlannerUnavailable("planner missing $name")
             return value
         }
-        val body = required("body")
-        val to = required("to")
+
+        /** A field only some tasks have: absent, null or blank all mean "this task does not have one". */
+        fun optional(name: String): String = (json.opt(name) as? String)?.trim().orEmpty()
+        // `to` and `body` belong to a *send* task, and only a send task may name a recipient.
+        //
+        // Both used to be required, so a model asked to "open Settings and look at Wi-Fi" had to invent a
+        // recipient to satisfy the schema — and the session then announced the task as a message being sent
+        // to "Wi-Fi settings screen showing the currently connected network". The schema is what decides:
+        // a plan without a recipient is an app task, and the announcement follows the plan, not the model's
+        // willingness to leave a field blank.
+        val to = optional("to")
+        val body = optional("body")
+        // A send task is one with something to send. That is the only field that distinguishes it: a recipient
+        // without a body is a lookup that the model answered with a sentence instead of a person (the device
+        // run had `to="Wi-Fi settings screen showing the currently connected network"`, `body=""`). Clearing
+        // the recipient here — rather than hoping the model leaves it blank — is what keeps the announcement,
+        // and every later line that names a recipient, from describing an app task as a message.
+        val sendsMessage = body.isNotEmpty() && to.isNotEmpty()
         val stepsArr = json.optJSONArray("steps") ?: throw PlannerUnavailable("planner missing steps")
         if (stepsArr.length() == 0) throw PlannerUnavailable("planner has no steps")
         val steps = (0 until stepsArr.length()).map {
@@ -133,8 +149,8 @@ object PlannerJson {
             title = required("title"),
             app = required("app"),
             pkg = required("pkg"),
-            to = to,
-            body = body,
+            to = if (sendsMessage) to else "",
+            body = if (sendsMessage) body else "",
             steps = steps,
         )
     }

@@ -331,7 +331,9 @@ class EngineSession(
                         rows = ui.rows + Row.Assistant(
                             ++seq,
                             // A send task names a recipient; anything else says what actually happens next.
-                            if (p.to.isBlank()) {
+                            // `sendsMessage` is the plan's own answer (see AgentPlan), so this cannot be
+                            // decided by a field the model filled in to satisfy a schema.
+                            if (!p.sendsMessage) {
                                 texts.text(TextKey.PlanReadyApp, p.app)
                             } else {
                                 texts.text(TextKey.PlanReady, p.app, p.to)
