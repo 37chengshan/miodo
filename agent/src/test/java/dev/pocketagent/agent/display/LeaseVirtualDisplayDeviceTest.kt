@@ -55,13 +55,44 @@ class LeaseVirtualDisplayDeviceTest {
     ) : ShellTransport {
         val sessions = mutableListOf<FakeSession>()
         val execs = mutableListOf<String>()
+        private val launched = mutableListOf<String>()
         val pushed = mutableMapOf<String, ByteArray>()
         var failPush = false
         var fileBytes: ByteArray? = ByteArray(3) { 7 }
 
         override fun exec(command: String, timeoutMs: Int): String {
             execs += command
-            return execReply(command)
+            // W1c: a launch is verified against what is in front, so the shell has to answer the dump. The
+            // default models a phone where whatever was launched did come to the front; a test that wants a
+            // prompt, or another app holding the screen, overrides this.
+            if (command.contains("am start")) {
+                command.substringAfter("-n ", "").substringBefore('/').takeIf { it.isNotEmpty() }
+                    ?.let { launched += it }
+            }
+            // An explicit reply wins over the modelled one: a test that wants a prompt host or another app in
+            // front must be able to say so without rewriting the default.
+            val explicit = execReply(command)
+            if (explicit.isNotEmpty()) return explicit
+            if (command.contains("dumpsys activity activities")) {
+                // W1c reads the dump per display: the owner's screen (display 0) shows our own app, and the
+                // leased display shows whatever was launched. Getting this wrong is what made the launch check
+                // press Back on the owner's screen for every launch.
+                val started = launched.lastOrNull() ?: "dev.pocketagent.m0target"
+                // The leased display id comes from this fake's own start reply, so a test with another id works
+                // without editing two places.
+                val id = Regex("""display=(\d+)""").find(startReply)?.groupValues?.get(1) ?: "4"
+                return """
+                    |  Display #0 (activities from top to bottom):
+                    |    topResumedActivity=ActivityRecord{a1 u0 dev.pocketagent.appui.proto/.MainActivity t1}
+                    |  Display #$id (activities from top to bottom):
+                    |    topResumedActivity=ActivityRecord{b2 u0 $started/$started.MainActivity t2}
+                """.trimMargin()
+            }
+            if (command.contains("dumpsys window")) {
+                val started = launched.lastOrNull() ?: "dev.pocketagent.m0target"
+                return "  mCurrentFocus=Window{a1b2 u0 $started/$started.MainActivity}"
+            }
+            return explicit
         }
 
         override fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int) {
@@ -150,6 +181,52 @@ class LeaseVirtualDisplayDeviceTest {
         val command = transport.execs.last { it.startsWith("am start") }
         assertTrue("launch must target the leased display", command.contains("--display 4"))
         assertTrue(command.contains("-n com.android.settings/com.android.settings.Settings"))
+    }
+
+    @Test
+    fun displayZeroShowingOurOwnAppDoesNotCauseABackPress() = runBlocking {
+        // The review's exact case: the owner's screen (display 0) shows this app itself, the leased display shows
+        // the app we launched. A whole-dump `grep -m1 mCurrentFocus` reads display 0, decides "another package is
+        // in front", and the next step presses Back — on the owner's screen, for every launch.
+        val transport = FakeTransport()
+        val device = device(transport)
+        val lease = (device.create(conn, spec) as DisplayCreation.Created).lease
+
+        val result = device.launch(lease, LaunchComponent("com.android.settings", "com.android.settings.Settings"))
+
+        assertTrue("the launch must be visible from the leased display", result is DisplayLaunch.Visible)
+        val keys = transport.execs.filter { it.contains("keyevent") }
+        assertTrue("no Back may be pressed when the app is already in front: $keys", keys.isEmpty())
+    }
+
+    @Test
+    fun everyKeyPressIsScopedToTheVirtualDisplay() = runBlocking {
+        // The other half of the same invariant: when a Back is needed, it must carry `-d <displayId>`, or it lands
+        // on the owner's screen. A prompt host on our display is the case that produces a press.
+        val transport = FakeTransport(
+            execReply = { command ->
+                if (command.contains("dumpsys activity")) {
+                    """
+                    |  Display #0 (activities from top to bottom):
+                    |    topResumedActivity=ActivityRecord{a1 u0 dev.pocketagent.appui.proto/.MainActivity t1}
+                    |  Display #4 (activities from top to bottom):
+                    |    topResumedActivity=ActivityRecord{b2 u0 com.android.permissioncontroller/.GrantPermissions t2}
+                    """.trimMargin()
+                } else {
+                    ""
+                }
+            },
+        )
+        val device = device(transport)
+        val lease = (device.create(conn, spec) as DisplayCreation.Created).lease
+
+        device.launch(lease, LaunchComponent("com.android.settings", "com.android.settings.Settings"))
+
+        val keys = transport.execs.filter { it.contains("keyevent") }
+        assertTrue("this case must produce at least one Back so the assertion means something: $transport", keys.isNotEmpty())
+        keys.forEach { command ->
+            assertTrue("a key press without -d 4 goes to the owner's screen: $command", command.contains("-d 4"))
+        }
     }
 
     @Test

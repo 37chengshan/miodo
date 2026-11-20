@@ -31,6 +31,9 @@ class NoHardCodedCopyTest {
         // speaks. The guide text it wraps is English markdown from the upstream catalogue, which no translation
         // layer could meaningfully touch either.
         "KnowledgePrompt.kt",
+        // App *names*, not copy: "饿了么" is the string a person says and the string the phone's launcher shows.
+        // Translating the table would make it stop matching what the owner typed, which is the entire function.
+        "KnownApps.kt",
     )
 
     /** A single line may be waived inline, with the reason written next to it. */

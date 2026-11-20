@@ -65,3 +65,26 @@ are derived from Mika's core/knowledge (FrontMatter.kt, Knowledge.kt, KnowledgeS
 SiteMatch.kt) at the same commit. Each file carries a header naming its origin.
 
 Copyright Mika authors. Licensed under the Apache License, Version 2.0.
+
+Portions derived from PhoneGo (MIT)
+-----------------------------------
+
+The launch verification in `m0c-lib/src/main/java/dev/pocketagent/m0c/display/LaunchVerify.kt`
+is derived from:
+
+  Project:  HKUDS/PhoneGo — https://github.com/HKUDS/PhoneGo
+  Commit:   fd08dc8
+  Files:    phoneagent/devices/virtual.py (Device.launch, lines 572-746), apps.py
+
+Portions derived from Poki (AGPL-3.0)
+-------------------------------------
+
+Logic and data only; the Swift sources were rewritten in Kotlin. No iOS bundle identifiers are used.
+
+  Project:  poki/poki — https://github.com/poki/poki
+  Commit:   1d27f306
+  Files:    native/ios-app/Shared/KnownApps.swift          → agent/.../knowledge/KnownApps.kt
+            native/ios-app/Poki/App/InstalledApps.swift   → agent/.../knowledge/AppNameResolver.kt
+            native/ios/PokiCore/Sources/PokiCore/Repair.swift
+            native/ios/PokiCore/Sources/PokiCore/Routines.swift (the close loop, ~1200-1280)
+                                                          → m0c-lib/.../display/PopupDismiss.kt
