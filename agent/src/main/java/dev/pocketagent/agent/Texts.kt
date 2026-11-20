@@ -70,6 +70,18 @@ enum class TextKey {
     /** The loop could not open the app: "I did not open %1$s: %2$s" — reason is one of the LaunchTarget refusals. */
     LoopLaunchRefused,
 
+    /**
+     * Auto could not get a hidden screen, so the task runs on the owner's screen: "I couldn't open a hidden
+     * screen, so this one runs on yours."
+     *
+     * Said before the first step, because a task that quietly appears in front of the owner looks like the
+     * setting did nothing — and it is the one thing Auto is allowed to fall back to, so it must be visible.
+     */
+    VirtualFellBack,
+
+    /** Virtual-only has nowhere to run: "I can only run this on a hidden screen, and I couldn't open one." */
+    VirtualUnavailable,
+
     // ---- why a run stopped, in the owner's terms (one key each, so both languages exist) ----
     ReasonTurns,
     ReasonTime,

@@ -26,6 +26,7 @@ class AdbShellTransport(
     private val keyPem: ByteArray,
     private val host: String = "127.0.0.1",
     private val port: Int,
+    private val proof: ShellProofGate? = null,
 ) : ShellTransport {
 
     private val lock = ReentrantLock()
@@ -33,7 +34,7 @@ class AdbShellTransport(
     override fun exec(command: String, timeoutMs: Int): String = lock.withLock {
         // Refuse a remote endpoint before anything is sent: only this phone's own adbd may be used.
         LocalAdbEndpoints.requireVerifiedEndpoint(host)
-        val output = AdbShell.shell(certPem, keyPem, host, port, command, timeoutMs)
+        val output = AdbShell.shell(certPem, keyPem, host, port, command, timeoutMs, proof)
         val exit = Regex("""exit=(-?\d+)""").find(output)?.groupValues?.get(1)?.toIntOrNull()
         if (exit != null && exit != 0) {
             throw IllegalStateException("shell command failed (exit=$exit): $output")
@@ -42,20 +43,14 @@ class AdbShellTransport(
     }
 
     override fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int) {
-        // The helper jar is small (one dex) and must never be truncated: write it through a here-doc
-        // that is checked by size afterwards, which also proves the push landed.
-        val base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-        exec("rm -f $path && echo '$base64' | base64 -d > $path", timeoutMs)
-        val size = exec("wc -c < $path", timeoutMs).trim().toIntOrNull()
-        if (size != bytes.size) {
-            throw IllegalStateException("helper push incomplete: wrote ${bytes.size}B, device has $size")
-        }
+        // Chunked and size-checked: one echo of the whole dex exceeds what a command line carries.
+        ChunkedPush.write(path, bytes) { command -> exec(command, timeoutMs) }
     }
 
     override fun readFile(path: String, timeoutMs: Int): ByteArray? = lock.withLock {
         return try {
             LocalAdbEndpoints.requireVerifiedEndpoint(host)
-            val base64 = AdbShell.shell(certPem, keyPem, host, port, "base64 -w0 $path", timeoutMs)
+            val base64 = AdbShell.shell(certPem, keyPem, host, port, "base64 -w0 $path", timeoutMs, proof)
                 .substringBefore("\n--\nexit=")
                 .filter { !it.isWhitespace() }
             if (base64.isEmpty()) null else android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
@@ -73,7 +68,7 @@ class AdbShellTransport(
      */
     override fun open(command: String, timeoutMs: Int): ShellSession = lock.withLock {
         LocalAdbEndpoints.requireVerifiedEndpoint(host)
-        AdbStreamSession(AdbShell.openShell(certPem, keyPem, host, port, command, timeoutMs))
+        AdbStreamSession(AdbShell.openShell(certPem, keyPem, host, port, command, timeoutMs, proof))
     }
 
     /** A line conversation over one open `shell:` stream. */

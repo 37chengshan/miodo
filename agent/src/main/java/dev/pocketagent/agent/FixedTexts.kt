@@ -17,6 +17,8 @@ object FixedTexts : Texts {
         TextKey.LoopAsk -> "I need you: ${args.getOrNull(0)}"
         TextKey.LoopHandedBack -> "I stopped: ${args.getOrNull(0)}"
         TextKey.LoopLaunchRefused -> "I did not open ${args.getOrNull(0)}: ${args.getOrNull(1)}"
+        TextKey.VirtualFellBack -> "I could not open a hidden screen, so this task runs on yours."
+        TextKey.VirtualUnavailable -> "I can only run this on a hidden screen, and I could not open one."
         TextKey.ReasonTurns -> "this task has used up its steps"
         TextKey.ReasonTime -> "this task has run out of time"
         TextKey.ReasonStranded -> "the screen stopped changing"

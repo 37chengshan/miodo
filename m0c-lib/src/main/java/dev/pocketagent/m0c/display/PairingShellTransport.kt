@@ -21,21 +21,30 @@ class PairingShellTransport(
     private val host: String,
     private val port: Int,
     private val storeDir: String? = null,
+    /**
+     * Whether this connection has to prove the peer is adbd before it may run anything.
+     *
+     * Null is for a transport the *proof itself* runs through (the first command has to be sent
+     * before the peer is known good); every other transport must carry it, or a loopback listener
+     * that answers TLS would be a shell.
+     */
+    private val proof: ShellProofGate? = null,
 ) : ShellTransport {
 
     /** Rebuilt from [Pairing] so a re-pair with a new key is picked up instead of the old bytes. */
-    constructor(storeDir: String?, host: String, port: Int) : this(
+    constructor(storeDir: String?, host: String, port: Int, proof: ShellProofGate? = null) : this(
         certPem = Pairing.credentials(storeDir).first,
         keyPem = Pairing.credentials(storeDir).second,
         host = host,
         port = port,
         storeDir = storeDir,
+        proof = proof,
     )
 
     override fun exec(command: String, timeoutMs: Int): String {
         // Only this phone's own adbd: a paired endpoint that resolved elsewhere is refused before a byte is sent.
         LocalAdbEndpoints.requireVerifiedEndpoint(host)
-        return AdbShell.shell(certPem, keyPem, host, port, command, timeoutMs)
+        return AdbShell.shell(certPem, keyPem, host, port, command, timeoutMs, proof)
             .substringBefore("\n--\nexit=")
             .ifEmpty { "exit=1" }
     }
@@ -48,12 +57,9 @@ class PairingShellTransport(
      */
     override fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int) {
         LocalAdbEndpoints.requireVerifiedEndpoint(host)
-        val base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-        exec("rm -f $path && echo '$base64' | base64 -d > $path", timeoutMs)
-        val size = exec("wc -c < $path", timeoutMs).trim().toIntOrNull()
-        if (size != bytes.size) {
-            throw IllegalStateException("helper push incomplete: wrote ${bytes.size}B, device has $size")
-        }
+        // Chunked and size-checked: one echo of the whole dex exceeds what a command line carries,
+        // and a truncated dex starts a helper that fails in a way that looks like a platform bug.
+        ChunkedPush.write(path, bytes) { command -> exec(command, timeoutMs) }
     }
 
     override fun readFile(path: String, timeoutMs: Int): ByteArray? = runCatching {
@@ -62,7 +68,12 @@ class PairingShellTransport(
     }.getOrNull()
 
     override fun open(command: String, timeoutMs: Int): ShellSession =
-        AdbShellSession(AdbShell.openShell(certPem, keyPem, host, port, command, timeoutMs))
+        AdbShellSession(AdbShell.openShell(certPem, keyPem, host, port, command, timeoutMs, proof))
+
+    private companion object {
+        /** Bytes of the *decoded* file per appended chunk: 3 KiB encodes to 4 KiB of command line. */
+        const val CHUNK_BYTES = 3 * 1024
+    }
 }
 
 /**

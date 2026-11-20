@@ -91,8 +91,9 @@ object AdbShell {
             override fun getServerAliases(keyType: String?, issuers: Array<Principal>?): Array<String>? = null
             override fun chooseServerAlias(keyType: String?, issuers: Array<Principal>?, socket: Socket?): String? = null
         }
-        // The peer must be this phone's own adbd: see LocalAdbEndpoints.
-        val trust = arrayOf<TrustManager>(LocalAdbEndpoints.trustManager)
+        // The handshake only records the leaf; whether the peer *is* adbd is decided by the shell
+        // proof after it (see ShellProofGate). A certificate cannot answer that question here.
+        val trust = arrayOf<TrustManager>(dev.pocketagent.m0c.display.ShellTrustManager)
         return SSLContext.getInstance("TLS").apply { init(arrayOf<KeyManager>(km), trust, null) }
     }
 
@@ -138,6 +139,7 @@ object AdbShell {
         port: Int,
         command: String,
         timeoutMs: Int = 15000,
+        proof: dev.pocketagent.m0c.display.ShellProofGate? = null,
     ): LiveShell {
         val (cert, key) = identity(certPem, keyPem)
         val tlsContext = context(cert, key)
@@ -174,6 +176,18 @@ object AdbShell {
         if (first.command != CNXN) {
             runCatching { ssl.close() }
             throw IllegalStateException("expected CNXN, got 0x%08x".format(first.command))
+        }
+
+        // Is the peer really this phone's adbd? Only a shell can answer, and it must answer on this
+        // connection: that is what makes a loopback listener unable to stand in for adbd.
+        if (proof != null) {
+            val leaf = dev.pocketagent.m0c.display.PeerCertificate.leafOf(ssl.session) ?: ""
+            runCatching {
+                proof.verify(leaf) { proofCommand -> runProofCommand(input, output, proofCommand) }
+            }.onFailure {
+                runCatching { ssl.close() }
+                throw it
+            }
         }
 
         output.write(frame(OPEN, 1, 0, ("shell:" + command + "\u0000").toByteArray()))
@@ -237,7 +251,15 @@ object AdbShell {
     }
 
     /** Runs one command and returns its output together with the device banner. */
-    fun shell(certPem: ByteArray, keyPem: ByteArray, host: String, port: Int, command: String, timeoutMs: Int = 15000): String {
+    fun shell(
+        certPem: ByteArray,
+        keyPem: ByteArray,
+        host: String,
+        port: Int,
+        command: String,
+        timeoutMs: Int = 15000,
+        proof: dev.pocketagent.m0c.display.ShellProofGate? = null,
+    ): String {
         val (cert, key) = identity(certPem, keyPem)
         // build the context up front: adbd appears to time out quickly if the
         // ClientHello is late after STLS
@@ -299,6 +321,15 @@ object AdbShell {
         if (first.command == STLS) throw IllegalStateException("device asked to upgrade again: the plain CNXN did not reach it")
         if (first.command != CNXN) throw IllegalStateException("expected CNXN, got 0x%08x".format(first.command))
         val banner = String(first.data).trimEnd('\u0000')
+        if (proof != null) {
+            val leaf = dev.pocketagent.m0c.display.PeerCertificate.leafOf(ssl.session) ?: ""
+            runCatching {
+                proof.verify(leaf) { proofCommand -> runProofCommand(input, output, proofCommand) }
+            }.onFailure {
+                runCatching { ssl.close() }
+                throw it
+            }
+        }
         return runService(input, output, command, banner)
     }
 
@@ -309,8 +340,13 @@ object AdbShell {
      * packets inside each WRTE instead of handing us one undifferentiated
      * byte stream, so we learn the exit status of the command too.
      */
-    private fun runService(input: DataInputStream, output: OutputStream, command: String, banner: String): String {
-        val localId = 1
+    private fun runService(
+        input: DataInputStream,
+        output: OutputStream,
+        command: String,
+        banner: String,
+        localId: Int = 1,
+    ): String {
         var remoteId = 0
         output.write(frame(OPEN, localId, 0, "shell,v2,raw:$command\u0000".toByteArray()))
         output.flush()
@@ -353,6 +389,15 @@ object AdbShell {
             }
         }
     }
+
+    /**
+     * Runs the proof command on this same connection, on its own channel.
+     *
+     * A separate local channel id keeps the proof from colliding with the command that follows; the
+     * replies are read the same way, so the stream stays in sync either way.
+     */
+    private fun runProofCommand(input: DataInputStream, output: OutputStream, command: String): String =
+        runService(input, output, command, "", localId = 2)
 
     private fun finish(stdout: StringBuilder, stderr: StringBuilder, exitCode: Int, banner: String): String {
         val text = stdout.toString().trimEnd()

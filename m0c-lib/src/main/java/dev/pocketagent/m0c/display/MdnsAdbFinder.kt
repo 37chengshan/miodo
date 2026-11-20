@@ -82,15 +82,85 @@ null
     }
 
     /**
-     * Port plus a sanity check.
+     * Port plus the two sanity checks Shizuku's `AdbMdns` makes, which matter here because an mDNS
+     * record is not evidence that *this* phone has a shell.
      *
-     * The record can outlive a toggle-off, so a port is only accepted once
-     * something actually answers the ADB pre-TLS greeting on it.
+     *  - **The advertised address must be one of this phone's own interfaces.** A record can be
+     *    resolved on a Wi-Fi network to another machine's adbd; connecting to it would hand our
+     *    pairing certificate to a stranger.
+     *  - **Something must be listening on 127.0.0.1 at that port.** The connect port is bound to
+     *    loopback, so a port that answers nothing locally is a stale record (they outlive a toggle).
      */
     fun findLivePort(context: Context, timeoutMs: Long = 6000): Int? {
-        val port = findPort(context, timeoutMs) ?: return null
+        val resolved = findResolved(context, timeoutMs) ?: return null
+        if (!isOwnAddress(resolved.first)) return null
+        val port = resolved.second
+        if (!listeningOnLoopback(port)) return null
         return if (speaksAdb(port)) port else null
     }
+
+    /** Address and port from the first resolved record, without the sanity checks. */
+    fun findResolved(context: Context, timeoutMs: Long = 6000): Pair<String, Int>? {
+        val nsd = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return null
+        val latch = CountDownLatch(1)
+        val found = java.util.concurrent.atomic.AtomicReference<Pair<String, Int>?>(null)
+        val resolving = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        val resolve = object : NsdManager.ResolveListener {
+            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) { latch.countDown() }
+
+            override fun onServiceResolved(info: NsdServiceInfo) {
+                val address = info.host?.hostAddress
+                if (address != null && info.port in 1..65535) found.set(address to info.port)
+                latch.countDown()
+            }
+        }
+
+        val discovery = object : NsdManager.DiscoveryListener {
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) { latch.countDown() }
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+            override fun onDiscoveryStarted(serviceType: String) {}
+            override fun onDiscoveryStopped(serviceType: String) {}
+            override fun onServiceLost(info: NsdServiceInfo) {}
+
+            override fun onServiceFound(info: NsdServiceInfo) {
+                if (!info.serviceType.startsWith(SERVICE)) return
+                if (!resolving.compareAndSet(false, true)) return
+                runCatching { nsd.resolveService(info, resolve) }
+            }
+        }
+
+        return try {
+            nsd.discoverServices(SERVICE, NsdManager.PROTOCOL_DNS_SD, discovery)
+            latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+            found.get()
+        } catch (t: Throwable) {
+            null
+        } finally {
+            runCatching { nsd.stopServiceDiscovery(discovery) }
+        }
+    }
+
+    /**
+     * True when [address] is an address of one of this phone's interfaces.
+     *
+     * Loopback counts: adbd's wireless-debugging record is published on the phone's own interfaces,
+     * and a phone talking to itself resolves the same name to 127.0.0.1.
+     */
+    fun isOwnAddress(address: String): Boolean = runCatching {
+        if (LocalAdbEndpoints.isLoopback(address)) return true
+        java.net.NetworkInterface.getNetworkInterfaces().toList().any { nic ->
+            nic.inetAddresses.toList().any { it.hostAddress == address }
+        }
+    }.getOrDefault(false)
+
+    /** True when 127.0.0.1:[port] accepts a connection, i.e. adbd is really bound there. */
+    fun listeningOnLoopback(port: Int): Boolean = runCatching {
+        java.net.Socket().use { socket ->
+            socket.connect(java.net.InetSocketAddress("127.0.0.1", port), 400)
+            true
+        }
+    }.getOrDefault(false)
 
     /** True if the TCP endpoint answers our plain CNXN with STLS. */
     fun speaksAdb(port: Int): Boolean {
