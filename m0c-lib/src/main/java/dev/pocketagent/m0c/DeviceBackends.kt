@@ -260,6 +260,13 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                     InputPreparationResult.Ready(TextPreparation(request, node, params.text))
                 }
 
+                // A long press is the same coordinate path as a tap (same hit test, same occlusion refusal, same
+                // display), with one rule added: it is refused entirely for a sensitive target. A held touch is a
+                // second primitive the semantic-click policy has not blessed, so a sensitive act must not get it.
+                ActionParams.LongPress -> when {
+                    sensitive -> failed("sensitive_long_press_refused")
+                    else -> prepareLongPress(request, cancelled)
+                }
                 is ActionParams.EditorAction -> prepareEditor(request, sensitive, cancelled)
                 // Back names no element: nothing to resolve, nothing that can be relabelled under us.
                 ActionParams.Back -> InputPreparationResult.Ready(BackPreparation(request))
@@ -428,6 +435,25 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             node = service.resolveNode(request.target) ?: node
         }
         return failed("bounds_unavailable")
+    }
+
+    /**
+     * Centre of the target, held.
+     *
+     * `kind` is what the commit turns into a hold: [enqueueGesture] passes it to the service, and the gesture's
+     * own duration is chosen from it — one place, so the kind cannot say "tap" while the finger holds.
+     */
+    private fun prepareLongPress(
+        request: ActionRequest,
+        cancelled: () -> Boolean,
+    ): InputPreparationResult {
+        if (!service.settleBeforeCommit(cancelled)) return failed("cancelled_before_commit")
+        val node = service.resolveNode(request.target) ?: return failed("node_missing")
+        val bounds = service.boundsOf(node)
+        if (!service.isOnScreen(bounds)) return failed("long_press_target_offscreen")
+        return InputPreparationResult.Ready(
+            GesturePreparation(request, sensitive = false, x = bounds.exactCenterX(), y = bounds.exactCenterY(), kind = "long_press"),
+        )
     }
 
     private fun prepareTapAt(
@@ -622,7 +648,10 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         // delivered by coordinate, so our own approval sheet, a system dialog or another app's
         // window can have arrived since the screen was observed, and the tap would land on it.
         hitTestRefusal(prep)?.let { return ImmediateCommit(it) }
-        val gestureId = service.dispatchGestureAt(prep.x, prep.y, prep.request.target.displayId)
+        // The kind decides how long the finger stays down: a "long_press" gesture that used the tap duration would
+        // report a hold it never made.
+        val holdMs = if (prep.kind == "long_press") M0cService.LONG_PRESS_MS else M0cService.TAP_MS
+        val gestureId = service.dispatchGestureAt(prep.x, prep.y, prep.request.target.displayId, holdMs)
         val sent = gestureId >= 0L
         if (sent) {
             service.recordPhysicalEvent(prep.request, prep.kind, prep.sensitive)
