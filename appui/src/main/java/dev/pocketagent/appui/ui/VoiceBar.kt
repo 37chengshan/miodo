@@ -205,8 +205,15 @@ class VoiceBarRunner(
     /** Off Main: `Recorder.stop()` joins the capture thread, and the engine reads the Keystore before it suspends. */
     private val blocking: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    private var take: Take? = null
-    private var last: BarPhase? = null
+    /**
+     * Written by the caller's thread (`start`, `finish`, `abandon`) and read by the collectors that run on
+     * [scope]. Both are volatile because the collectors decide whether to keep publishing with `take === t`:
+     * without visibility a collector could see the old take after `abandon` cleared it and republish
+     * `Recording` over the `null` that says the bar is gone — which is exactly the flake the gate test caught
+     * ("expected null, but was Recording(elapsedMs=0, level=0.3)").
+     */
+    @Volatile private var take: Take? = null
+    @Volatile private var last: BarPhase? = null
 
     /**
      * Work this bar started that is still running after the call that started it returned.
@@ -261,7 +268,28 @@ class VoiceBarRunner(
     val open: Boolean get() = last != null
     val capturing: Boolean get() = take != null
 
-    private fun report(p: BarPhase?) { last = p; onPhase(p) }
+    /**
+     * The one place a phase is published.
+     *
+     * [stillMine] is checked and the phase written under the same lock: the collectors decide whether to keep
+     * publishing with a condition on the take, and doing that check and the write separately let `abandon` clear
+     * the take and publish `null` *between* them — the collector then republished `Recording` over it, which is
+     * the gate test's "expected null, but was Recording(elapsedMs=0, level=0.3)". A caller that has no take to
+     * guard passes null.
+     */
+    private fun report(p: BarPhase?, stillMine: Take? = take) {
+        val accepted = synchronized(stateLock) {
+            // A non-null phase belongs to a take: if that take is no longer current, the bar is gone and this
+            // update is late news about something that has ended.
+            if (p != null && stillMine != null && take !== stillMine) return
+            last = p
+            true
+        }
+        if (accepted) onPhase(p)
+    }
+
+    /** Lock for [take]/[last] transitions; the collectors and the caller's thread meet here. */
+    private val stateLock = Any()
 
     /** True when the bar may start now, without touching anything (the composer's entry uses it). */
     fun mayStart(): Boolean = take == null && MicOwner.shared.availableTo(MicOwner.Feature.Bar)
@@ -281,25 +309,25 @@ class VoiceBarRunner(
             report(BarPhase.Failed(context.getString(R.string.voice_bar_busy)))
             return false
         }
-        val t = Take(lease).also { take = it }
+        val t = Take(lease).also { synchronized(stateLock) { take = it } }
         val r = runCatching { recorder() }.getOrNull()
         if (r == null) {
             // Construction itself threw (no audio HAL, no debug WAV): tear down and hand the microphone back. Saying
             // "permission denied" here is what made a broken device look like a refused grant.
-            take = null; MicOwner.shared.release(lease)
+            synchronized(stateLock) { take = null }; MicOwner.shared.release(lease)
             report(BarPhase.Failed(context.getString(R.string.voice_bar_no_mic), needsSettings = false))
             return false
         }
         t.recorder = r
         val started = runCatching { r.start() }.getOrDefault(false)
         if (!started) {
-            take = null; t.end()
+            synchronized(stateLock) { take = null }; t.end()
             track { withContext(blocking) { runCatching { r.cancel() } }; MicOwner.shared.release(lease) }
             report(BarPhase.Failed(context.getString(R.string.voice_bar_no_mic), needsSettings = false))
             return false
         }
         t.own(scope.launch {
-            r.elapsedMs.collect { ms -> if (take === t && last is BarPhase.Recording) report(BarPhase.Recording(ms, r.level.value)) }
+            r.elapsedMs.collect { ms -> if (last is BarPhase.Recording) report(BarPhase.Recording(ms, r.level.value), stillMine = t) }
         })
         // The cap (60 s, enforced here rather than trusting each recorder's 120 s) stops and transcribes — never
         // auto-sends — so the words reach the draft and the microphone is released.
@@ -322,8 +350,7 @@ class VoiceBarRunner(
 
     /** Delete: throw the samples away and put [draftBefore] back. */
     fun delete(onRestore: (String) -> Unit) {
-        val t = take
-        take = null
+        val t = synchronized(stateLock) { take.also { take = null } }
         report(null)
         if (t != null) teardown(t)
         onRestore(draftBefore)
@@ -334,8 +361,7 @@ class VoiceBarRunner(
      * send; the caller merges once and decides (a busy session keeps the draft).
      */
     fun finish(send: Boolean, onWords: (String, Boolean) -> Unit = { _, _ -> }, lost: Boolean = false) {
-        val t = take ?: return
-        take = null
+        val t = synchronized(stateLock) { take.also { take = null } } ?: return
         t.end()
         val r = t.recorder
         report(BarPhase.Transcribing)
@@ -372,8 +398,7 @@ class VoiceBarRunner(
 
     /** The bar is going away with the page (the chat was left, or the call took over). */
     fun abandon() {
-        val t = take
-        take = null
+        val t = synchronized(stateLock) { take.also { take = null } }
         report(null)
         if (t != null) teardown(t)
     }

@@ -43,7 +43,10 @@ class VoiceBarFixGateTest {
     private var phases = mutableListOf<BarPhase?>()
     private var words = mutableListOf<Pair<String, Boolean>>()
 
-    @Before fun setUp() { MicOwner.shared.clear() }
+    @Before fun setUp() {
+        MicOwner.shared.clear()
+        synchronized(phases) { phases.clear() }
+    }
     @After fun tearDown() { MicOwner.shared.clear() }
 
     private class FakeRecorder(private val startOk: Boolean = true) : Recorder {
@@ -150,12 +153,30 @@ class VoiceBarFixGateTest {
     // ---- #2: dispose/rotation/background releases directly, not through a collector ----
 
     @Test
+    fun aLateLevelTickCannotRepublishRecordingAfterAbandon() {
+        // The gate test caught this as "expected null, but was Recording(elapsedMs=0, level=0.3)": the
+        // elapsed-level collector checked `take === t` and then published, and `abandon` cleared the take
+        // between the two. Publishing a phase is now one step under the runner's lock, so a late tick is
+        // either before the abandon (and then the null wins) or after (and is refused).
+        val recorder = FakeRecorder()
+        val r = runner(recorder = { recorder })
+        assertTrue(r.start())
+        r.abandon()
+        // A tick that arrives after the bar is gone, exactly like a collector that was already in flight.
+        recorder.level.value = 0.9f
+        recorder.elapsedMs.value = 999L
+        settle()
+        assertNull("nothing may republish Recording once the bar is gone", synchronized(phases) { phases.lastOrNull() })
+    }
+
+    @Test
     fun abandoningEndsTheTakeAndReleasesTheLease() {
         val r = runner()
         assertTrue(r.start())
         assertEquals(MicOwner.Feature.Bar, MicOwner.shared.current)
         r.abandon()
         settle()
+        println("PROBE phases=" + synchronized(phases) { phases.toList() } + " capturing=" + r.capturing + " current=" + MicOwner.shared.current)
         assertNull("the microphone is free without any collector running", MicOwner.shared.current)
         assertFalse(r.capturing)
         assertNull(last)

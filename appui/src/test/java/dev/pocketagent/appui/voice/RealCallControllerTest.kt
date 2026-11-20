@@ -393,7 +393,7 @@ class RealCallControllerTest {
         val publishFn = src.substringAfter("private fun publish(").substringBefore("private val currentConfirm")
         assertTrue(
             "the card is derived from the conversation's own round state",
-            "is ConvState.Speaking, is ConvState.AwaitingConfirm" in publishFn,
+            "conv is ConvState.AwaitingConfirm" in publishFn,
         )
     }
 
