@@ -370,7 +370,8 @@ class RealCallControllerTest {
         // — which is how this test failed intermittently under a full run while passing alone.
         var spoke: String? = null
         awaitUi(controller, description = "card up, window still closed, prompt spoken") {
-            if (it is CallUi.Confirm && !it.windowOpen) {
+            // The card and the prompt's first line arrive on different threads: both, not just the card.
+            if (it is CallUi.Confirm && !it.windowOpen && tts.lines.isNotEmpty()) {
                 spoke = tts.lines.firstOrNull()
                 true
             } else {

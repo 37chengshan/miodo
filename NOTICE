@@ -247,3 +247,13 @@ Changes made while porting, each stated in the file it affects:
     value that is not a clock at all is left as written so the editor's refusal names it;
   - an unreadable weekday is a refusal, never a silent widening to every day;
   - the confirmation is composed from the *saved* plan, so it cannot name a time the alarm is not set for.
+
+Portions derived from Mika (Apache-2.0) — W5e
+---------------------------------------------
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    core/src/main/kotlin/com/wangzan101/mika/core/selfcheck/{SelfCheck,SelfCheckRunner}.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/record/Redactor.kt
+            app/src/main/java/com/wangzan101/mika/about/DiagnosticsCollector.kt (shape only)
+                                                          → m0c-core/.../selfcheck/, m0c-core/.../diagnostics/
