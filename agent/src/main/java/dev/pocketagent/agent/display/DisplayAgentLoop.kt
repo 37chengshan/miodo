@@ -1,6 +1,7 @@
 package dev.pocketagent.agent.display
 
 import dev.pocketagent.agent.StepEvent
+import dev.pocketagent.obstacle.HumanReason
 import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.contracts.Clock
 import dev.pocketagent.contracts.Observation
@@ -119,6 +120,20 @@ internal class DisplayAgentLoop(
     private val budget: LoopBudget = LoopBudget(),
     private val clock: Clock = FixedClock,
     /**
+     * Where a run that needs the owner waits instead of ending.
+     *
+     * Before this existed, `ask_user` ended the run and the answer came back as a new send: the screen the model
+     * was looking at was gone, and the task started over. PhoneGo's `_ask` and Mika's `WaitingTakeover` keep the run
+     * alive, which is what "wait for me here" means to the owner. Null (the default) keeps the old behaviour, so
+     * every existing replay and test is unaffected.
+     */
+    private val waitForOwner: WaitForOwner? = null,
+    /**
+     * How long one wait may last before the run is handed back. An hour: long enough for a person to find their
+     * phone and a code, short enough that a task nobody is watching does not hold a screen forever.
+     */
+    private val waitTimeoutMs: Long = DEFAULT_WAIT_MS,
+    /**
      * Runs [block] while the budget clock is paused. The gate blocks here when the owner has to approve
      * something, and that wait is not the agent spending the run's time.
      */
@@ -154,6 +169,9 @@ internal class DisplayAgentLoop(
         var previous: String? = null
         // FIX1 P1-4: the verified lines, so the model can see what it already did instead of repeating it.
         val done = mutableListOf<String>()
+        // Questions the owner answered while this run waited, so the next model turn learns what they said
+        // instead of asking again. Kept out of [done]: nothing happened on screen.
+        val answered = mutableListOf<Pair<String, String>>()
         var actionId = 0
         var interruptionReported = false
         /** False until the first screen of this run is readable: that first one may be a cold app start. */
@@ -255,7 +273,7 @@ internal class DisplayAgentLoop(
             // classified here, where it happened, and handed back as a model failure.
             val result = try {
                 step.run(
-                    userText = userText,
+                    userText = if (answered.isEmpty()) userText else answered.joinToString("\n") { (q, a) -> "Q: $q\nA: $a" } + "\n" + userText,
                     view = view,
                     actionId = "vd-${actionId++}",
                     // FIX3: `ActionRequest.deadline` is an ABSOLUTE time (the engine compares it with its own
@@ -282,7 +300,22 @@ internal class DisplayAgentLoop(
                     afterTurn()
                 }
                 is DisplayStepResult.Done -> return LoopResult.Done(result.answer)
-                is DisplayStepResult.AskUser -> return LoopResult.Ask(result.question)
+                is DisplayStepResult.AskUser -> {
+                    // The owner's answer, if there is one, becomes the next thing the model reads: the run keeps
+                    // its screen, its budget and its verified steps, which is the whole point of waiting here.
+                    val answer = awaitOwner(null, result.question)
+                        ?: return LoopResult.Ask(result.question)
+                    if (answer is OwnerAnswer.FinishedMyself) return LoopResult.Done(OWNER_FINISHED)
+                    settle()
+                    // The question and its answer are not a step of the task (nothing happened on screen), so they
+                    // are not appended; the next model turn is given the answer instead.
+                    answered += if (answer is OwnerAnswer.Said) {
+                        result.question to answer.text
+                    } else {
+                        result.question to OWNER_HANDLED
+                    }
+                    afterTurn()
+                }
                 // The model named something it was not offered. Nothing was tapped, and the owner is told.
                 DisplayStepResult.InvalidRef -> return LoopResult.HandedBack(LoopHandback.ENGINE, "invalid_ref")
                 is DisplayStepResult.Submitted -> {
@@ -300,8 +333,23 @@ internal class DisplayAgentLoop(
                         }
                         TaskState.NEEDS_OWNER, TaskState.HANDOFF -> {
                             val engineReason = result.flow.action.reason
+                            // A phone with no screen lock cannot be checked by a person either: that is a real
+                            // handback, not something waiting fixes.
                             if (engineReason == "no_secure_lock") return LoopResult.HandedBack(LoopHandback.NO_LOCK, engineReason)
-                            return LoopResult.HandedBack(LoopHandback.ENGINE, "needs_owner")
+                            // The gate refused the step and wants the owner. Waiting is the point: the run keeps
+                            // the screen, and the owner's "handled it" re-reads it rather than starting over.
+                            val answer = awaitOwner(engineReason?.let(::reasonFor), null)
+                                ?: return LoopResult.HandedBack(LoopHandback.ENGINE, "needs_owner")
+                            when (answer) {
+                                OwnerAnswer.FinishedMyself -> return LoopResult.Done(OWNER_FINISHED)
+                                OwnerAnswer.Skipped, OwnerAnswer.Handled, is OwnerAnswer.Said -> {
+                                    // The screen may have changed under the owner's hands: settle, then let the
+                                    // model look again. Nothing is re-dispatched from here.
+                                    turns++
+                                    settle()
+                                    afterTurn()
+                                }
+                            }
                         }
                         else -> {
                             // The owner's "no" is an answer, not a failure of the phone: it gets its own sentence.
@@ -322,6 +370,32 @@ internal class DisplayAgentLoop(
                 }
             }
         }
+    }
+
+    /**
+     * Waits for the owner with the budget paused, or answers null when there is nowhere to wait.
+     *
+     * The pause is what makes waiting safe: an owner who takes ten minutes to find a verification code must not
+     * cost the run its 90 seconds, which is exactly the bug `PausableClock` already solves for approvals. A
+     * cancellation (Stop) propagates out of the wait and out of the run, unchanged.
+     */
+    private suspend fun awaitOwner(reason: HumanReason?, question: String?): OwnerAnswer? {
+        val port = waitForOwner ?: return null
+        elapsed.pause()
+        return try {
+            port.await(reason, question, waitTimeoutMs)
+        } finally {
+            elapsed.resume()
+        }
+    }
+
+    /** The reason a gate refusal is a hand-over, in the owner's terms. */
+    private fun reasonFor(engineReason: String): HumanReason? = when (engineReason.lowercase()) {
+        "captcha", "challenge" -> HumanReason.CAPTCHA
+        "payment", "payment_required" -> HumanReason.PAYMENT
+        "login", "sign_in" -> HumanReason.LOGIN
+        "verification_code" -> HumanReason.VERIFICATION_CODE
+        else -> null
     }
 
     /**
@@ -425,6 +499,20 @@ internal const val EMPTY_PAGE_MS = 12_000L
  * reported NO_VIEW instead of a loop that never returns.
  */
 internal const val MAX_BLIND_READS_CEILING = 120
+
+/**
+ * What the run says when the owner reports they finished the task themselves.
+ *
+ * Not a sentence for the owner (they know what they did): it is the answer the run records, and the session's own
+ * copy is what gets shown. Kept as a constant so the two cannot drift.
+ */
+private const val OWNER_FINISHED = "the owner finished it"
+
+/** What the model is told when the owner handled an obstacle: the screen changed, read it again. */
+private const val OWNER_HANDLED = "I handled it on the phone. Read the screen again and carry on."
+
+/** How long one wait for the owner may last before the run is handed back. One hour. */
+private const val DEFAULT_WAIT_MS = 60L * 60 * 1000
 
 /** A clock that never moves: the loop's budgets are exercised explicitly by the replays. */
 private val FixedClock = object : Clock {

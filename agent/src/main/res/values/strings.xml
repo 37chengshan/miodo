@@ -77,4 +77,12 @@
     <string name="agent_trigger_reminder_title">提醒</string>
     <string name="agent_trigger_not_started">这条定时任务没能开始：%1$s</string>
     <string name="agent_trigger_finished">定时任务已完成。</string>
+    <string name="agent_owner_reason_captcha">这一步需要你验证一下。</string>
+    <string name="agent_owner_reason_payment">这一步需要你支付。</string>
+    <string name="agent_owner_reason_login">在手机上登录一下，我就接着做。</string>
+    <string name="agent_owner_reason_code">我需要验证码。</string>
+    <string name="agent_owner_move_failed">没法把 App 挪到你的屏幕上。用实时画面在这里处理，然后点「我处理好了」。</string>
+    <string name="agent_owner_finished_answer">你在手机上自己做完了。</string>
+    <string name="agent_owner_still_waiting">还在等你：%1$s</string>
+    <string name="agent_resume_already_done">接着上次停下的地方：已经做完 %1$s 步，不要重复：\n%2$s</string>
 </resources>

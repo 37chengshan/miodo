@@ -142,3 +142,57 @@ carries a header naming its source. Changes made while porting (each is also sta
 
 No upstream NOTICE file existed at that commit; this attribution was written from its LICENSE and its
 per-file headers.
+
+Portions derived from wangzan101/Mika and HKUDS/PhoneGo (W2a: hand-over and resume)
+-----------------------------------------------------------------------------------
+
+Waiting for the owner, naming what needs a person, and the per-app challenge cooldown are derived from:
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    app/src/main/java/com/wangzan101/mika/takeover/Takeover.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/uistate/ScreenDiagnosis.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/general/HandleObstacle.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/observation/Untrusted.kt (already credited above)
+            app/src/main/java/com/wangzan101/mika/task/RunRecovery.kt
+            app/src/main/java/com/wangzan101/mika/task/TaskRecovery.kt (the write-ahead ledger idea)
+  Licence:  Apache License 2.0
+  Where:    m0c-core/src/main/kotlin/dev/pocketagent/obstacle/ScreenDiagnosis.kt
+            m0c-core/src/main/kotlin/dev/pocketagent/obstacle/HandOver.kt
+            m0c-core/src/main/kotlin/dev/pocketagent/resume/Checkpoints.kt
+            agent/src/main/java/dev/pocketagent/agent/display/WaitForOwner.kt
+            agent/src/main/java/dev/pocketagent/agent/WaitingForOwner.kt
+
+  Project:  HKUDS/PhoneGo — https://github.com/HKUDS/PhoneGo
+  Commit:   c46fc0b
+  Files:    phoneagent/devices/virtual.py (hand_over, task_on, pull_back, has_task_on)
+            phoneagent/risk.py
+            phoneagent/core/agent.py (CHALLENGE_RE, ask_user/hand_over waiting in one run)
+  Licence:  MIT, Copyright (c) 2024 xuyifan-0731, Copyright (c) 2025 yangqin-jiang
+  Text:     third_party/phonego/LICENSE
+  Where:    m0c-core/src/main/kotlin/dev/pocketagent/obstacle/RiskLedger.kt
+            m0c-lib/src/main/java/dev/pocketagent/m0c/display/TaskMove.kt
+            m0c-core/src/main/kotlin/dev/pocketagent/obstacle/ScreenDiagnosis.kt (the challenge words)
+
+  Project:  poki/poki — https://github.com/poki/poki
+  Commit:   1d27f30698d434d0170df49aef1e54029ecc6fdf
+  Files:    native/ios-app/Poki/Sessions/SessionStore.swift — `enum ChatContinuation`
+  Licence:  AGPL-3.0 (this repository's own licence)
+  Where:    m0c-core/src/main/kotlin/dev/pocketagent/resume/Continuation.kt
+
+Changes made while porting (each is also stated in the file that carries it):
+
+  - Mika's `Takeover` timer and its web-tab branch are not ported: the reminder deadline is a value the session
+    checks (so the rule is testable without a clock), and this app has no built-in browser. Its
+    `TakeoverQueue` (several tasks taking turns on the owner's screen) is not ported either: one task runs at a
+    time here, so "only one thing on the owner's screen" holds by construction.
+  - Mika's `RunRecovery` never resumes from the middle, and neither does this port. What is kept is the durable
+    record of what a run had verified and the rule that a run without an ending is *interrupted*, never done.
+    The outbox/delivery half is not ported (no channel layer).
+  - PhoneGo's `pull_back` retry and its 1.2 s sleep are dropped: a move whose outcome is unknown must not be sent
+    twice. The listing is `cmd activity stack list` (the spelling `DisplayTaskRemoval` already uses) rather than
+    `dumpsys activity activities`.
+  - `ScreenDiagnosis` lists Chinese terms in both scripts instead of folding traditional into simplified: this
+    code base has no `Hant` table and one check does not justify importing one.
+  - Poki's resolver is adapted to this app's one conversation: candidates are the interrupted runs, not saved
+    sessions, and a time-bound goal needs a confirmation before it is resumed (which Poki does not do).

@@ -28,6 +28,11 @@ internal class DisplayRun(
     private val clock: Clock,
     private val emit: (StepEvent) -> Unit,
     private val budget: LoopBudget = LoopBudget(),
+    /**
+     * Where the run waits for the owner instead of ending (W2a). Null keeps the old behaviour, which is what every
+     * replay and every test that does not ask for waiting gets.
+     */
+    private val waitForOwner: dev.pocketagent.agent.display.WaitForOwner? = null,
 ) {
 
     /**
@@ -73,6 +78,7 @@ internal class DisplayRun(
             packageName = packageName,
             emit = emit,
             runId = runId,
+            waitForOwner = waitForOwner,
         )
         return loop.run(userText, afterTurn)
     }

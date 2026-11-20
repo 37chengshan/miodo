@@ -280,6 +280,15 @@ class RealCallControllerTest {
         }
     }
 
+    /** Waits for a condition outside the UI state (the fake's own recordings), for the same reason [awaitUi] exists. */
+    private fun awaitTrue(what: String, timeoutMs: Long = 5_000, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (!condition()) {
+            if (System.nanoTime() > deadline) throw AssertionError("timed out waiting for $what")
+            Thread.sleep(5)
+        }
+    }
+
     private fun awaitUi(
         controller: RealCallController,
         timeoutMs: Long = 5_000,
@@ -369,6 +378,12 @@ class RealCallControllerTest {
         // The prompt is speaking: the card is up but the window is closed.
         val speaking = controller.state.value as CallUi.Confirm
         assertFalse("the window opens only after the prompt played", speaking.windowOpen)
+        // Wait for the prompt to be *spoken* rather than reading `lines` the instant the card appears: the card and
+        // the sentence are published by two steps of the same round, and `single()` on the earlier one is a race
+        // (it failed intermittently under load, on a test this change does not touch). Waiting for the line does not
+        // weaken the rule: the assertion is still that the window is closed *while* it speaks.
+        awaitTrue("the prompt is spoken") { tts.lines.isNotEmpty() }
+        assertFalse("the window stays closed while the prompt plays", (controller.state.value as CallUi.Confirm).windowOpen)
         assertTrue("the prompt reads the recipient and body", tts.lines.single().contains("妈妈"))
 
         tts.finishAll()

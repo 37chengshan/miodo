@@ -1261,6 +1261,47 @@ class M0cService : AccessibilityService() {
 
 
 
+    /**
+     * Runs one shell command on the task's display lease, or returns null when there is no lease to run it on.
+     *
+     * The lease's shell is the only channel with the privileges these commands need (`am display move-stack`
+     * requires MOVE_TASKS in the caller's uid); the app's own process cannot do it. Null is the honest answer for a
+     * task on the owner's screen too: there is no lease, and nothing to move.
+     */
+    fun runOnTaskDisplay(command: String, timeoutMs: Int = 15_000): String? {
+        val display = taskDisplayId()
+        if (display == MAIN_DISPLAY_ID) return null
+        val transport = displayLeases[display]?.transport ?: return null
+        return runCatching { transport.exec(command, timeoutMs) }.getOrNull()
+    }
+
+    /**
+     * Moves the root task [rootTaskId] to [toDisplayId] and proves it landed there.
+     *
+     * `am display move-stack` is unverified on API 37 and on OEM builds (VD-INTEGRATION S2 says the same), so this
+     * is built to fail: a refusal, a throw, or a listing that still shows the task where it was all answer false,
+     * and the caller keeps the task where it is rather than believing it moved.
+     *
+     * The command and its verification live in [dev.pocketagent.m0c.display.TaskMove] so they are testable without
+     * a device; this method is only the wiring.
+     */
+    fun moveTask(rootTaskId: Int, toDisplayId: Int): dev.pocketagent.m0c.display.TaskMove.MoveOutcome {
+        // The lease of the display the task is arriving at, else the one it is leaving: both are leases we hold,
+        // and either shell may run the command. With neither, `TaskMove.move` reports the refusal.
+        val transport = displayLeases[toDisplayId]?.transport ?: displayLeases[taskDisplayId()]?.transport
+        val run: (String) -> String = { command ->
+            if (transport == null) throw IllegalStateException("no_lease_shell")
+            transport.exec(command, timeoutMs = 20_000)
+        }
+        return dev.pocketagent.m0c.display.TaskMove.move(rootTaskId, toDisplayId, run)
+    }
+
+    /** Every root task, from the lease shell's own listing; null when there is no lease to ask. */
+    fun listRootTasks(): List<dev.pocketagent.m0c.display.TaskMove.RootTask>? {
+        val listing = runOnTaskDisplay(dev.pocketagent.m0c.display.TaskMove.listCommand()) ?: return null
+        return dev.pocketagent.m0c.display.TaskMove.rootTasks(listing)
+    }
+
     /** The live binding source the engine reads at precheck, after auth and before the commit. */
     private val displayBindings = dev.pocketagent.contracts.DisplayBindings { displayId ->
         displayLeases[displayId]?.binding
