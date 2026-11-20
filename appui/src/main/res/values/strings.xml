@@ -203,6 +203,12 @@
     <string name="queue_title">接下来做 · %d</string>
     <string name="queue_cancel">撤回：%s</string>
     <string name="queue_clear">全部撤回</string>
+    <string name="care_title">任务进行时</string>
+    <string name="care_awake">保持亮屏</string>
+    <string name="care_mute">静音正在操作的 App</string>
+    <string name="care_footer">屏幕一黑，点按就会失效。锁屏时任务会暂停，解锁后接着做。</string>
+    <string name="care_repair">无障碍被关时自动重开</string>
+    <string name="care_repair_footer">关闭时只提醒你。打开后会通过无线调试重新开启，需要先配对。</string>
     <string name="schedules_title">定时任务</string>
     <string name="settings_schedules">定时任务</string>
     <string name="schedules_count">%d 个</string>

@@ -48,7 +48,7 @@ class PrefsPlanner(context: Context) : dev.pocketagent.agent.Planner {
         dev.pocketagent.agent.LlmPlanner(app).plan(userText, context)
 }
 
-private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Appearance, Approval, Setup, About, RunMode, Pairing, Live, Schedules }
+private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Appearance, Approval, Setup, About, RunMode, Pairing, Live, Schedules, Care }
 
 @Composable
 fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boolean = false, startAtPairing: Boolean = false) {
@@ -79,6 +79,7 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
             SettingsPage.RunMode -> RunModePage(back)
             SettingsPage.Pairing -> PairingPage(back)
             SettingsPage.Live -> LiveViewPage(back)
+            SettingsPage.Care -> CarePage(back)
             SettingsPage.Schedules -> SchedulesPage(dev.pocketagent.appui.SessionHolder.session?.scheduled, back)
         }
     }
@@ -134,7 +135,8 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             SettingRow(stringResource(R.string.run_mode), value = stringResource(runModeName(runMode)), onClick = { go(SettingsPage.RunMode) })
             SettingRow(stringResource(R.string.pair_title), value = pairingStateText(link),
                 valueColor = if (link is dev.pocketagent.m0c.display.DebugConnectionState.Ready) t.green else t.amberInk, onClick = { go(SettingsPage.Pairing) })
-            SettingRow(stringResource(R.string.live_view), value = stringResource(R.string.live_fps_value, fps), last = true, onClick = { go(SettingsPage.Live) })
+            SettingRow(stringResource(R.string.live_view), value = stringResource(R.string.live_fps_value, fps), onClick = { go(SettingsPage.Live) })
+            SettingRow(stringResource(R.string.care_title), last = true, onClick = { go(SettingsPage.Care) })
         }
         Section {
             SettingRow(stringResource(R.string.settings_welcome_again), onClick = onWelcome)

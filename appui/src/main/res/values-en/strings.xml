@@ -203,6 +203,12 @@
     <string name="queue_title">Up next · %d</string>
     <string name="queue_cancel">Withdraw: %s</string>
     <string name="queue_clear">Withdraw all</string>
+    <string name="care_title">While a task runs</string>
+    <string name="care_awake">Keep the screen on</string>
+    <string name="care_mute">Mute the app being used</string>
+    <string name="care_footer">Taps stop working once the screen goes dark. A locked phone pauses the task until you unlock it.</string>
+    <string name="care_repair">Turn accessibility back on</string>
+    <string name="care_repair_footer">Off: you only get a reminder. On: it is turned back on over wireless debugging, which needs pairing first.</string>
     <string name="schedules_title">Scheduled</string>
     <string name="settings_schedules">Scheduled tasks</string>
     <string name="schedules_count">%d</string>
