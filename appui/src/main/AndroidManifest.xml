@@ -58,5 +58,7 @@
             android:name=".voice.VoiceCallService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+        <!-- W2b: the task notification's buttons. Only our own PendingIntents reach it. -->
+        <receiver android:name=".NotificationActions" android:exported="false" />
     </application>
 </manifest>

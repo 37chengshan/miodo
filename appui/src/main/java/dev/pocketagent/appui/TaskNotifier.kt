@@ -10,12 +10,16 @@ import dev.pocketagent.agent.AgentUiState
 import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.TaskState
 import dev.pocketagent.agent.Waiting
+import dev.pocketagent.agent.WaitingForOwner
 
 /*
  * The one notification a task keeps while it runs (merged spec S34/S36, Android M1 cut):
  * - running: "Using <app>" + "Step n of m · <step>", with a timer; step changes never alert;
  * - approval: text changes, stays silent (M0-C is already asking); handoff: "needs you" channel, alerts once;
- *   no actions on either — the M0-C approval page stays the only place that can allow a send;
+ *   no actions on an approval — the M0-C approval page stays the only place that can allow a send (it authenticates);
+ * - W2b: a running task has Stop; a run waiting on the owner (W2a) has the actions its card offers that need no
+ *   screen — Handled / Skip, or a reply field for a question — so after a take-over the owner can carry on from
+ *   wherever they are. Every action carries the wait's key, and a stale one does nothing (NotificationActions).
  * - over: if the app is in the background, one quiet result line; in the foreground it just goes away.
  * The lock screen sees only the app and the state, never the recipient or the message.
  */
@@ -39,7 +43,7 @@ class TaskNotifier(context: Context) {
         ))
     }
 
-    fun update(ui: AgentUiState, foreground: Boolean) {
+    fun update(ui: AgentUiState, foreground: Boolean, owner: WaitingForOwner? = null) {
         val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
         if (task == null) { cancel(); return }
         if (task.state == TaskState.NeedsYou && ui.waiting == null) { if (shownTask == task.id) { cancel(); shownTask = null }; return }  // handoff read
@@ -53,15 +57,16 @@ class TaskNotifier(context: Context) {
         }
         val step = task.steps.indexOfLast { it.state != dev.pocketagent.agent.StepState.Done }.let { if (it < 0) task.steps.size - 1 else it }
         val total = task.steps.size + task.upcoming.size
-        val needsYou = ui.waiting != null || task.state == TaskState.NeedsYou || task.state == TaskState.YourTurn
+        val needsYou = ui.waiting != null || owner != null || task.state == TaskState.NeedsYou || task.state == TaskState.YourTurn
         // Approval is already being asked by M0-C's ball and approval page (S36: alert only when nothing else asks),
         // so it only changes the text; a handoff is the one state nothing else announces.
-        val alert = ui.waiting == Waiting.Handoff || task.state == TaskState.YourTurn
-        val key = "${task.id}|$needsYou|$step|${ui.waiting?.javaClass?.simpleName}"
+        // A run frozen on the owner rings too: after a take-over they are in another app, and this is how they hear.
+        val alert = ui.waiting == Waiting.Handoff || task.state == TaskState.YourTurn || owner != null
+        val key = "${task.id}|$needsYou|$step|${ui.waiting?.javaClass?.simpleName}|${owner?.waitKey}|${owner?.problem}"
         if (key == lastKey) return
         lastKey = key
         shownTask = task.id
-        val (title, text) = when (val w = ui.waiting) {
+        val (title, text) = if (owner != null) ownerLines(owner) else when (val w = ui.waiting) {
             is Waiting.Approve -> ctx.getString(R.string.notif_approve) to ctx.getString(R.string.notif_approve_text, w.to)
             Waiting.Handoff -> ctx.getString(R.string.notif_handoff) to ctx.getString(R.string.notif_handoff_text)
             null -> ctx.getString(R.string.notif_working, task.app) to
@@ -77,6 +82,7 @@ class TaskNotifier(context: Context) {
             .setWhen(task.startedAt).setUsesChronometer(!needsYou).setShowWhen(true)
             .setCategory(if (alert) Notification.CATEGORY_REMINDER else Notification.CATEGORY_PROGRESS)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public)
+            .also { b -> actionsFor(ui, owner).forEach(b::addAction) }
             .build()
         lastMain = n
         post(ID_PROGRESS, n)
@@ -84,6 +90,49 @@ class TaskNotifier(context: Context) {
             .setTimeoutAfter(10_000).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public).build())
         else nm.cancel(ID_ATTENTION)
     }
+
+    /** What the owner reads when a run waits on them: why, and the detail (the question, the captcha's words). */
+    private fun ownerLines(w: WaitingForOwner): Pair<String, String> {
+        val title = ctx.getString(when (w.kind) {
+            WaitingForOwner.Kind.Captcha -> R.string.owner_title_captcha
+            WaitingForOwner.Kind.Login -> R.string.owner_title_login
+            WaitingForOwner.Kind.Payment -> R.string.owner_title_payment
+            WaitingForOwner.Kind.Question -> R.string.owner_title_question
+            WaitingForOwner.Kind.Blocked -> R.string.owner_title_blocked
+        })
+        val text = when {
+            w.problem == WaitingForOwner.Problem.MoveToMainFailed -> ctx.getString(R.string.owner_move_failed)
+            !w.detail.isNullOrBlank() -> w.detail!!
+            else -> ctx.getString(R.string.notif_owner_text)
+        }
+        return title to text
+    }
+
+    /**
+     * The buttons: at most three, and none on an approval (that page authenticates; a notification cannot).
+     * A waiting run gets what its card offers without needing a screen; a running one gets Stop.
+     */
+    private fun actionsFor(ui: AgentUiState, owner: WaitingForOwner?): List<Notification.Action> {
+        if (ui.waiting is Waiting.Approve) return emptyList()
+        val out = ArrayList<Notification.Action>()
+        if (owner != null) {
+            val a = owner.actions
+            if (WaitingForOwner.Action.Answer in a) {
+                val input = android.app.RemoteInput.Builder(NotificationActions.EXTRA_REPLY)
+                    .setLabel(ctx.getString(R.string.owner_answer_hint)).build()
+                out += Notification.Action.Builder(null, ctx.getString(R.string.notif_reply),
+                    NotificationActions.pending(ctx, NotificationActions.ANSWER, owner.waitKey, mutable = true))
+                    .addRemoteInput(input).build()
+            }
+            if (WaitingForOwner.Action.Handled in a) out += action(R.string.owner_handled, NotificationActions.HANDLED, owner.waitKey)
+            if (WaitingForOwner.Action.Skip in a && out.size < 2) out += action(R.string.owner_skip, NotificationActions.SKIP, owner.waitKey)
+        }
+        out += action(R.string.notif_stop, NotificationActions.STOP, owner?.waitKey ?: -1)
+        return out.take(3)
+    }
+
+    private fun action(label: Int, what: String, key: Int) =
+        Notification.Action.Builder(null, ctx.getString(label), NotificationActions.pending(ctx, what, key, mutable = false)).build()
 
     fun cancel() { nm.cancel(ID_PROGRESS); nm.cancel(ID_ATTENTION); lastKey = null; lastMain = null }
 

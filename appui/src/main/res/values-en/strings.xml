@@ -220,6 +220,9 @@
     <string name="owner_no_display">The task’s screen is gone.</string>
     <string name="owner_answer_below">Just answer in the field below.</string>
     <string name="owner_answer_hint">Type your answer</string>
+    <string name="notif_owner_text">Open the app to see what’s needed</string>
+    <string name="notif_reply">Reply</string>
+    <string name="notif_stop">Stop</string>
     <string name="care_title">While a task runs</string>
     <string name="care_awake">Keep the screen on</string>
     <string name="care_mute">Mute the app being used</string>
