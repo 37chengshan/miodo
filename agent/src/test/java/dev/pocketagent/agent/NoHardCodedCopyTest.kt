@@ -34,6 +34,10 @@ class NoHardCodedCopyTest {
         // App *names*, not copy: "饿了么" is the string a person says and the string the phone's launcher shows.
         // Translating the table would make it stop matching what the owner typed, which is the entire function.
         "KnownApps.kt",
+        // Provider *names* as the services themselves spell them: 智谱 GLM, 百炼 DashScope. These are what the owner
+        // will search for and what the provider calls itself; translating them would make the list harder to read,
+        // not easier. The sentence around them lives in res/values.
+        "ProviderProfiles.kt",
     )
 
     /** A single line may be waived inline, with the reason written next to it. */
