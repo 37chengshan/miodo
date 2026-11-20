@@ -22,17 +22,18 @@ class PairingShellTransport(
     private val port: Int,
     private val storeDir: String? = null,
     /**
-     * Whether this connection has to prove the peer is adbd before it may run anything.
+     * How this connection proves its peer is adbd before it may run anything.
      *
-     * Null is for a transport the *proof itself* runs through (the first command has to be sent
-     * before the peer is known good); every other transport must carry it, or a loopback listener
-     * that answers TLS would be a shell.
+     * Required, not optional, and that is deliberate: a default of null would be a fail-open switch,
+     * and the one place that would use it — a transport whose first command has to go out before the
+     * peer is known good — does not exist. The proof runs on the same connection (its own local
+     * channel id), so even the proof command travels through a gate.
      */
-    private val proof: ShellProofGate? = null,
+    private val proof: ShellProofGate,
 ) : ShellTransport {
 
     /** Rebuilt from [Pairing] so a re-pair with a new key is picked up instead of the old bytes. */
-    constructor(storeDir: String?, host: String, port: Int, proof: ShellProofGate? = null) : this(
+    constructor(storeDir: String?, host: String, port: Int, proof: ShellProofGate) : this(
         certPem = Pairing.credentials(storeDir).first,
         keyPem = Pairing.credentials(storeDir).second,
         host = host,

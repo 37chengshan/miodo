@@ -25,6 +25,27 @@ import java.util.UUID
  * command surface, and mirrors journal/approval events into UI rows. M0-C keeps
  * the approval authority and the actual input dispatch.
  */
+/**
+ * Gives a task's display back even when the task is being cancelled.
+ *
+ * This is the one line that has to be right in a `finally`: `stop()` cancels the loop job, and a
+ * suspended call in the finally of a cancelled job throws before it does anything. Without
+ * [kotlinx.coroutines.NonCancellable] the display and its helper process would outlive the task with
+ * nobody driving them — silently, because the exception is the normal cancellation of a stopped run.
+ *
+ * Extracted from the session so the rule is testable with a cancelling coroutine instead of an
+ * emulator: `EngineSession` needs a Context, a service and a shell, and none of those change what
+ * "the release still runs" means.
+ */
+internal suspend fun releaseDisplayRegardlessOfCancellation(
+    release: (suspend () -> Unit)?,
+    warn: (String) -> Unit = {},
+) {
+    withContext(kotlinx.coroutines.NonCancellable) {
+        runCatching { release?.invoke() }.onFailure { warn("display release failed: ${it.javaClass.simpleName}") }
+    }
+}
+
 class EngineSession(
     private val context: Context,
     private val planner: Planner = LlmPlanner(context),
@@ -462,7 +483,11 @@ class EngineSession(
             } finally {
                 // Every way out of a task passes here: done, ask, handback, stop, an exception. The release is
                 // idempotent, so a path that already ended the display costs nothing.
-                runCatching { release?.invoke() }.onFailure { Log.w("EngineSession", "display release failed", it) }
+                //
+                // NonCancellable is not cosmetic: stop() cancels this job, and a suspended call in a finally
+                // of a cancelled job throws before it does anything — the display and its helper would then
+                // outlive the task with nobody driving them. Everything inside must run to completion.
+                releaseDisplayRegardlessOfCancellation(release) { line -> Log.w("EngineSession", line) }
             }
         }
     }

@@ -26,7 +26,8 @@ class AdbShellTransport(
     private val keyPem: ByteArray,
     private val host: String = "127.0.0.1",
     private val port: Int,
-    private val proof: ShellProofGate? = null,
+    /** How this connection shows its peer is adbd; required, so an unverified shell cannot be built. */
+    private val proof: ShellProofGate,
 ) : ShellTransport {
 
     private val lock = ReentrantLock()

@@ -205,6 +205,28 @@ class ShellProofTest {
     }
 
     @Test
+    fun noTransportCanBeBuiltWithoutAProof() {
+        // The review's second finding: a `proof` parameter with a default of null is a fail-open switch
+        // in the one place where fail-open is a shell for any loopback listener. It is now required at
+        // every layer, so this is a *compile-time* rule — the assertion here is that it stays that way.
+        val shell = java.io.File("../m0c-lib/src/main/java/dev/pocketagent/m0c/display/pairing/AdbShell.kt").readText()
+        val pairing = java.io.File("../m0c-lib/src/main/java/dev/pocketagent/m0c/display/PairingShellTransport.kt").readText()
+        val adb = java.io.File("../m0c-lib/src/main/java/dev/pocketagent/m0c/display/AdbShellTransport.kt").readText()
+        listOf(shell to "AdbShell", pairing to "PairingShellTransport", adb to "AdbShellTransport").forEach { (src, name) ->
+            assertFalse(
+                "$name must not allow a null proof",
+                Regex("proof:\\s*[^,\\n]*ShellProofGate\\?").containsMatchIn(src),
+            )
+        }
+        // And the shell entry points really take it, rather than looking it up somewhere else.
+        assertEquals(
+            "both AdbShell entry points must take the gate",
+            2,
+            Regex("proof: dev\\.pocketagent\\.m0c\\.display\\.ShellProofGate,").findAll(shell).count(),
+        )
+    }
+
+    @Test
     fun theProofCommandNamesTheReceiverAndCarriesTheNonce() {
         val command = ShellProof.broadcastCommand("dev.pocketagent.appui.proto/dev.pocketagent.m0c.ShellProofReceiver", "abc123")
         assertEquals(

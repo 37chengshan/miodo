@@ -47,11 +47,16 @@ class EngineDisplayOrderTest {
     @Test
     fun everyWayOutOfARunReleasesTheDisplay() {
         // The release lives in a finally, which is the only shape that covers done, ask, handback,
-        // stop and an exception without each path having to remember it.
+        // stop and an exception without each path having to remember it — and it goes through the
+        // non-cancellable helper, because stop() cancels this very job (see DisplayReleaseOnStopTest).
         val finallyAt = loopBody.indexOf("} finally {")
         assertTrue("the loop ends in a finally", finallyAt >= 0)
         val tail = loopBody.substring(finallyAt)
-        assertTrue("the finally releases the display", "release?.invoke()" in tail)
+        assertTrue(
+            "the finally releases the display through the non-cancellable helper",
+            "releaseDisplayRegardlessOfCancellation(release)" in tail,
+        )
+        assertTrue("and never calls the release directly", "release?.invoke()" !in tail)
     }
 
     @Test

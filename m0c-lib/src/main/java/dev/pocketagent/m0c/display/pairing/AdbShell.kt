@@ -139,7 +139,7 @@ object AdbShell {
         port: Int,
         command: String,
         timeoutMs: Int = 15000,
-        proof: dev.pocketagent.m0c.display.ShellProofGate? = null,
+        proof: dev.pocketagent.m0c.display.ShellProofGate,
     ): LiveShell {
         val (cert, key) = identity(certPem, keyPem)
         val tlsContext = context(cert, key)
@@ -180,14 +180,14 @@ object AdbShell {
 
         // Is the peer really this phone's adbd? Only a shell can answer, and it must answer on this
         // connection: that is what makes a loopback listener unable to stand in for adbd.
-        if (proof != null) {
-            val leaf = dev.pocketagent.m0c.display.PeerCertificate.leafOf(ssl.session) ?: ""
-            runCatching {
-                proof.verify(leaf) { proofCommand -> runProofCommand(input, output, proofCommand) }
-            }.onFailure {
-                runCatching { ssl.close() }
-                throw it
-            }
+        // No optional form: a connection that is not asked to prove itself is a connection that would
+        // accept any loopback listener with a certificate.
+        val leaf = dev.pocketagent.m0c.display.PeerCertificate.leafOf(ssl.session) ?: ""
+        runCatching {
+            proof.verify(leaf) { proofCommand -> runProofCommand(input, output, proofCommand) }
+        }.onFailure {
+            runCatching { ssl.close() }
+            throw it
         }
 
         output.write(frame(OPEN, 1, 0, ("shell:" + command + "\u0000").toByteArray()))
@@ -258,7 +258,7 @@ object AdbShell {
         port: Int,
         command: String,
         timeoutMs: Int = 15000,
-        proof: dev.pocketagent.m0c.display.ShellProofGate? = null,
+        proof: dev.pocketagent.m0c.display.ShellProofGate,
     ): String {
         val (cert, key) = identity(certPem, keyPem)
         // build the context up front: adbd appears to time out quickly if the
@@ -321,14 +321,14 @@ object AdbShell {
         if (first.command == STLS) throw IllegalStateException("device asked to upgrade again: the plain CNXN did not reach it")
         if (first.command != CNXN) throw IllegalStateException("expected CNXN, got 0x%08x".format(first.command))
         val banner = String(first.data).trimEnd('\u0000')
-        if (proof != null) {
-            val leaf = dev.pocketagent.m0c.display.PeerCertificate.leafOf(ssl.session) ?: ""
-            runCatching {
-                proof.verify(leaf) { proofCommand -> runProofCommand(input, output, proofCommand) }
-            }.onFailure {
-                runCatching { ssl.close() }
-                throw it
-            }
+        // No optional form: a connection that is not asked to prove itself is a connection that would
+        // accept any loopback listener with a certificate.
+        val leaf = dev.pocketagent.m0c.display.PeerCertificate.leafOf(ssl.session) ?: ""
+        runCatching {
+            proof.verify(leaf) { proofCommand -> runProofCommand(input, output, proofCommand) }
+        }.onFailure {
+            runCatching { ssl.close() }
+            throw it
         }
         return runService(input, output, command, banner)
     }
