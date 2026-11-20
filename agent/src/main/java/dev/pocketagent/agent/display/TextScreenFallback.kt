@@ -152,7 +152,9 @@ class TextScreenFallback(
                 log(
                     "ocr-fallback display=$displayId outcome=readable lines=${result.lines.size} " +
                         "quality=${result.quality.quality?.wire ?: "unknown"} " +
-                        "first=${result.lines.take(3).joinToString(" | ") { it.text }}",
+                        // Every line, not a sample: this is the only record of what the picture said, and a manual run
+                        // has nothing else to compare the model's choice against.
+                        "lines=${result.lines.joinToString(" | ") { it.text }}",
                 )
                 result.view
             }
@@ -205,17 +207,35 @@ internal fun bitmapIsSingleColour(png: ByteArray): Boolean {
     return runCatching { bitmap.isSingleColour() }.getOrDefault(false).also { bitmap.recycle() }
 }
 
-/** True when every sampled pixel of the picture is the same colour. */
+/**
+ * True when the picture has no detail at all — what FLAG_SECURE gives a capturer.
+ *
+ * The first rule here was "every sampled pixel is identical", and it was wrong in a way a device found
+ * immediately: a drawn settings page sampled on a 8x12 grid hit only its white background and its faint
+ * divider shade, so a perfectly readable screen was refused as secure (2026-11-19, 5560). A secure capture is
+ * *one* colour; a real page has tens, even when most of it is white. So the test is "almost nothing varies",
+ * over many more points: a flat frame has one or two distinct values, and a page with a single line of text
+ * has far more.
+ */
 private fun android.graphics.Bitmap.isSingleColour(): Boolean {
     if (width <= 0 || height <= 0) return true
-    val first = getPixel(0, 0)
-    // Sampling a grid is enough for "flat colour" and keeps a 1080x2400 frame cheap; a secure window is uniform
-    // over all of it, and a real screen never is at this many points.
-    val xs = (0 until 8).map { (it * (width - 1) / 7) }
-    val ys = (0 until 12).map { (it * (height - 1) / 11) }
-    for (x in xs) for (y in ys) if (getPixel(x, y) != first) return false
+    val seen = HashSet<Int>()
+    // 40 x 60 = 2400 points: enough that a page's text and icons are hit, cheap enough for a 1080x2400 frame.
+    for (xi in 0 until 40) {
+        val x = xi * (width - 1) / 39
+        for (yi in 0 until 60) {
+            val y = yi * (height - 1) / 59
+            seen += quantise(getPixel(x, y))
+            // Three distinct shades is already a drawn screen; stop as soon as that is proven.
+            if (seen.size > 2) return false
+        }
+    }
     return true
 }
+
+/** Drops the low bits: a gradient is one colour to the eye and must not count as detail. */
+private fun quantise(colour: Int): Int = colour and 0xF8F8F8
+
 
 /** The stamp a plan is built against, from the observation itself. */
 internal fun Observation.stampForPlan(): dev.pocketagent.contracts.ObservationStamp =

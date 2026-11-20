@@ -283,7 +283,14 @@ internal class DisplayAgentLoop(
             // still filling in never reaches this line: it `continue`s above as NOTHING_ACTIONABLE, so its
             // identical-looking reads cannot accumulate into STRANDED. That is deliberate — loading looks
             // identical precisely because it is loading.
-            val signature = signatureOf(observation)
+            // A screen read from its picture has no elements to compare, so the tree's signature would never
+            // change and the run would be declared STRANDED on a page that is merely waiting for the model. What
+            // the picture says *is* the screen on such a page, so its lines are what "stopped changing" means.
+            val signature = if (view.textLines.isEmpty()) {
+                signatureOf(observation)
+            } else {
+                "text:" + view.textLines.joinToString("\u0001") { "${it.text}@${it.x},${it.y}" }
+            }
             identical = if (signature == previous) identical + 1 else 0
             previous = signature
             if (identical >= budget.maxIdenticalObservations - 1) {
