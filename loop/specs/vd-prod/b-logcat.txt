@@ -1,0 +1,7 @@
+11-19 18:15:30.303 13125 13125 I M0C-VD-PAIR: onStartCommand action=null hasResults=false
+11-19 18:15:42.219 13125 13125 I M0C-VD-LINK: arm skipped: no pairing key
+11-19 18:16:02.235 13125 13125 I M0C-VD-PAIR: onStartCommand action=dev.pocketagent.m0c.VD_PAIR_REPLY hasResults=true
+11-19 18:16:02.263 13125 14205 I M0C-VD-PAIR: pairing attempt port=32917
+11-19 18:16:03.145 13125 14206 I M0C-VD-LINK: pair port=32917 ok=true detail=配对成功，type=1 设备信息=adb-EMULATOR37X2X12X0-HOvo75
+11-19 18:16:03.157 13125 14206 I M0C-VD-PAIR: pairing attempt finished
+11-19 18:16:03.347 13125 14217 W M0C     : transport-arm refused reason=unreachable port=35569 cause=SSLHandshakeException: peer certificate is not the pinned local adbd certificate (peer 08d9fb377a8a, pinned 2f7aaa44df1f)

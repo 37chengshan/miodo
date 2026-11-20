@@ -24,6 +24,17 @@ sealed interface DebugConnectionState {
 interface WirelessDebugging {
     val state: StateFlow<DebugConnectionState>
 
+    /**
+     * Starts looking for the system's pairing service and, once found, asks the owner for the code.
+     *
+     * Non-suspending on purpose: the wait for a code is a person, not work, and it must survive the screen
+     * being rotated or the app being backgrounded. The outcome arrives through [state] and a notification.
+     */
+    fun beginPairing()
+
+    /** Stops any in-flight pairing attempt and drops the code. A no-op once [state] is Ready. */
+    fun cancelPairing()
+
     /** User-initiated local pairing. Supports caller cancellation; the caller clears [code]. */
     suspend fun pair(port: Int, code: CharArray)
 

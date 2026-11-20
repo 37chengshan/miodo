@@ -1,0 +1,17 @@
+{"ts":1795138881418,"event":"vd-pair-state","state":"Unpaired","key":"false"}
+{"ts":1795138911063,"event":"vd-pair-begin","state":"Unpaired"}
+{"ts":1795139062515,"event":"vd-pair-begin","state":"Unpaired"}
+{"ts":1795139243628,"event":"vd-pair-begin","state":"Unpaired"}
+{"ts":1795139526864,"event":"vd-pair-begin","state":"Unpaired"}
+{"ts":1795139789661,"event":"vd-pair-begin","state":"Unpaired"}
+{"ts":1795139988614,"event":"vd-pair-begin","state":"Unpaired"}
+{"ts":1795140063629,"event":"vd-pair-state","state":"Disconnected(reason=CONNECTION_TIMEOUT)","key":"false"}
+{"ts":1795140394821,"event":"vd-pair-begin","state":"Unpaired"}
+{"ts":1795140473505,"event":"vd-pair-state","state":"Disconnected(reason=CONNECTION_TIMEOUT)","key":"true"}
+{"ts":1795140900407,"event":"vd-state","from":"none","to":"Unpaired"}
+{"ts":1795140930275,"event":"vd-pair-begin","state":"Unpaired"}
+{"ts":1795140930280,"event":"vd-state","from":"Unpaired","to":"Pairing"}
+{"ts":1795140963160,"event":"vd-state","from":"Pairing","to":"Connecting"}
+{"ts":1795140963349,"event":"vd-state","from":"Connecting","to":"Disconnected(reason=CONNECTION_TIMEOUT)"}
+{"ts":1795141044071,"event":"vd-state","from":"Disconnected(reason=CONNECTION_TIMEOUT)","to":"Unpaired"}
+{"ts":1795141044083,"event":"vd-pair-forget","state":"Unpaired"}

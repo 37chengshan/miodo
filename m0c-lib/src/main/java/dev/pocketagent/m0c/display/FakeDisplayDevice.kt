@@ -18,6 +18,25 @@ class FakeWirelessDebugging : WirelessDebugging {
         connect()
     }
 
+    /** Test hook: what a beginPairing() call did, so a test need not drive a service. */
+    var beganPairing: Int = 0
+        private set
+    /** Test hook: the code a cancelled attempt would have dropped. */
+    var cancelled: Int = 0
+        private set
+
+    override fun beginPairing() {
+        beganPairing++
+        if (state.value == DebugConnectionState.Unpaired || state.value is DebugConnectionState.AuthorizationRevoked) {
+            mutableState.value = DebugConnectionState.Pairing
+        }
+    }
+
+    override fun cancelPairing() {
+        cancelled++
+        if (state.value == DebugConnectionState.Pairing) mutableState.value = DebugConnectionState.Unpaired
+    }
+
     override suspend fun reconnect() {
         if (state.value is DebugConnectionState.Disconnected) connect()
     }
