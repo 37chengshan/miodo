@@ -41,7 +41,7 @@ object ModelPrompts {
      *
      * [language] is the app's language (`zh` or `en`, see [reasoningLanguage]).
      */
-    fun displayLoopSystem(language: String): String {
+    fun displayLoopSystem(language: String, knowledge: String? = null): String {
         val chinese = language.startsWith("zh")
         val reasoning = if (chinese) {
             "所有思考用简体中文（简体中文），因为用户读得懂。"
@@ -62,8 +62,19 @@ object ModelPrompts {
                 "Never repeat an action whose outcome you could not see."
         }
         return "You are working one Android screen at a time, on behalf of the owner. " +
-            "Call exactly one tool.\n" + reasoning + "\n" + rules
+            "Call exactly one tool.\n" + reasoning + "\n" + rules + knowledgeBlock(knowledge)
     }
+
+    /**
+     * The knowledge segment, in one fixed position: after every instruction, before the screen or the request.
+     *
+     * Fixed on purpose. Providers cache on an unchanged prefix, so a segment that moved between turns (or that
+     * came before the rules on one call and after on another) would invalidate the cache for everything after it,
+     * which here is the whole prompt. Empty input produces empty output — not a stray blank line, which would
+     * still be a byte that changes when an app happens to have no guide.
+     */
+    private fun knowledgeBlock(knowledge: String?): String =
+        knowledge?.takeIf { it.isNotBlank() }?.let { "\n\n$it" }.orEmpty()
 
     /**
      * The screen, as the model sees it: an ordered list of rows with the ref it may name.
@@ -97,7 +108,7 @@ object ModelPrompts {
         })
     }
 
-    fun plannerSystem(language: String): String {
+    fun plannerSystem(language: String, knowledge: String? = null): String {
         val chinese = language.startsWith("zh")
         val reasoning = if (chinese) {
             "Write all of your reasoning in Simplified Chinese (简体中文), because the user reads it."
@@ -122,6 +133,6 @@ object ModelPrompts {
         }
         return "You plan one Android task. Reply with one JSON object only: " +
             "{\"title\":string,\"app\":string,\"pkg\":string,\"to\":string,\"body\":string,\"steps\":[string]}\n" +
-            reasoning + "\n" + apps + "\n" + sendFields
+            reasoning + "\n" + apps + "\n" + sendFields + knowledgeBlock(knowledge)
     }
 }
