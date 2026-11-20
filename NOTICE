@@ -88,3 +88,25 @@ Logic and data only; the Swift sources were rewritten in Kotlin. No iOS bundle i
             native/ios/PokiCore/Sources/PokiCore/Repair.swift
             native/ios/PokiCore/Sources/PokiCore/Routines.swift (the close loop, ~1200-1280)
                                                           → m0c-lib/.../display/PopupDismiss.kt
+
+Portions derived from Poki (AGPL-3.0) — W1b
+-------------------------------------------
+
+Logic only; the Swift sources were rewritten in Kotlin.
+
+  Project:  poki/poki — https://github.com/poki/poki
+  Commit:   1d27f306
+  Files:    native/ios/PokiCore/Sources/PokiCore/Computer.swift (recoverType, sendCheck)
+                                                          → m0c-core/.../engine/TextLanded.kt
+            native/ios/PokiCore/Sources/PokiCore/Actions.swift (scroll_to, wait_until)
+                                                          → m0c-core/.../engine/ScreenSearch.kt
+
+Portions derived from Mika (Apache-2.0) — W1b
+---------------------------------------------
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    core/src/main/kotlin/com/wangzan101/mika/core/uistate/ActionEffect.kt, EffectTuning.kt
+                                                          → m0c-core/.../engine/ActionEffect.kt
+            app/src/main/java/com/wangzan101/mika/cap/phone/a11y/ClickFallback.kt
+                                                          → m0c-core/.../engine/ClickFallback.kt

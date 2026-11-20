@@ -365,11 +365,19 @@ class RealCallControllerTest {
         controller.start()
 
         session.waiting(approve())
-        awaitUi(controller) { it is CallUi.Confirm }
-        // The prompt is speaking: the card is up but the window is closed.
-        val speaking = controller.state.value as CallUi.Confirm
-        assertFalse("the window opens only after the prompt played", speaking.windowOpen)
-        assertTrue("the prompt reads the recipient and body", tts.lines.single().contains("妈妈"))
+        // The assertion has to be *inside* the wait. Reading `state.value` again after `awaitUi` returns is a
+        // second snapshot taken at a later moment, and the controller may have advanced past Confirm in between
+        // — which is how this test failed intermittently under a full run while passing alone.
+        var spoke: String? = null
+        awaitUi(controller, description = "card up, window still closed, prompt spoken") {
+            if (it is CallUi.Confirm && !it.windowOpen) {
+                spoke = tts.lines.firstOrNull()
+                true
+            } else {
+                false
+            }
+        }
+        assertTrue("the prompt reads the recipient and body", spoke.orEmpty().contains("妈妈"))
 
         tts.finishAll()
         awaitUi(controller) { it is CallUi.Confirm && it.windowOpen }
