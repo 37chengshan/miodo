@@ -173,6 +173,7 @@ internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
         is DisplayTool.Back -> "back"
         is DisplayTool.Done -> "done"
         is DisplayTool.AskUser -> "ask"
+        is DisplayTool.SystemAction -> "system:" + tool.intent.javaClass.simpleName
         is DisplayTool.ScrollTo -> "scroll_to:" + labelize(tool.text)
         is DisplayTool.WaitUntil -> "wait_until:" + labelize(tool.text) + if (tool.gone) " (gone)" else ""
     }
@@ -204,6 +205,14 @@ sealed interface DisplayTool {
      * A separate tool rather than `scroll` repeated by the model: the loop is read → swipe → read, and a model
      * doing it by hand spends a turn per swipe and can act on a screen it has not read since the move.
      */
+    /**
+     * A system action: an alarm, a timer, a calendar event, a settings page.
+     *
+     * Its own tool because it is its own kind of thing — it does not look at the screen and does not touch a ref.
+     * Reusing `tap` for it would make the gate judge a target that does not exist.
+     */
+    data class SystemAction(val intent: dev.pocketagent.sysintent.SystemIntent) : DisplayTool
+
     data class ScrollTo(val text: String, val maxSwipes: Int = 12) : DisplayTool
 
     /**
@@ -327,6 +336,19 @@ class DisplayAgentStep(
             // A wait submits nothing and is satisfied by the loop reading again: there is no gesture to make, and
             // the deadline belongs to the loop, which is the only place that sees it.
             is DisplayTool.WaitUntil -> DisplayStepResult.Refresh
+            // A system action goes through the gate like everything else. It names no element, so its target is the
+            // window as it stands — which is what the gate needs to record, and what a reviewer reads afterwards.
+            is DisplayTool.SystemAction -> {
+                val request = ActionRequest(
+                    actionId = actionId,
+                    toolCallId = actionId,
+                    observationGeneration = view.stamp.generation,
+                    target = view.backTarget(),
+                    params = ActionParams.System(tool.intent),
+                    deadline = deadline,
+                )
+                DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, view.stepLine(tool))
+            }
             is DisplayTool.NodeAction -> {
                 val target = view.target(tool.ref) ?: return DisplayStepResult.InvalidRef
                 val request = ActionRequest(

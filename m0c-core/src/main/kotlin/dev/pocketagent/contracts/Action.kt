@@ -16,6 +16,14 @@ enum class ActionKind {
      * target, so it can never be used to reach something the model was not shown.
      */
     BACK,
+
+    /**
+     * A system intent: an alarm, a timer, a calendar event, a settings page.
+     *
+     * Its own kind rather than a flavour of tap: it has no target, no element and no screen, and every rule that
+     * reads a target has to be able to say so instead of inventing one.
+     */
+    SYSTEM_INTENT,
 }
 
 /**
@@ -48,6 +56,15 @@ sealed interface ActionParams {
 
     /** The system back key. Carries no target: it cannot name an element to act on. */
     data object Back : ActionParams
+
+    /**
+     * A system intent, as an action the gate can judge.
+     *
+     * It carries no target element because there is nothing on screen to name — that is the point of the intent.
+     * Modelling it as a tap on some control would be a lie about what was asked, and the gate would then judge a
+     * target that does not exist.
+     */
+    data class System(val intent: dev.pocketagent.sysintent.SystemIntent) : ActionParams
 }
 
 val ActionParams.kind: ActionKind
@@ -58,6 +75,7 @@ val ActionParams.kind: ActionKind
         is ActionParams.EditorAction -> ActionKind.EDITOR_ACTION
         is ActionParams.Back -> ActionKind.BACK
         is ActionParams.Scroll -> ActionKind.SCROLL
+        is ActionParams.System -> ActionKind.SYSTEM_INTENT
     }
 
 /**

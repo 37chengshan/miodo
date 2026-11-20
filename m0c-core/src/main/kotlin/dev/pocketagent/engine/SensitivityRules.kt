@@ -30,6 +30,15 @@ enum class SensitivityReason {
      */
     SENSITIVE_FIELD,
 
+    /**
+     * A system action that would leave the phone with nothing to confirm it.
+     *
+     * Its own reason rather than one borrowed from the tap list: this is not "the label looks like a send", it is
+     * "the platform would do this silently". Nothing the owner can tap changes it, so it is refused rather than
+     * approved.
+     */
+    SYSTEM_UNCONFIRMED,
+
     NONE,
 }
 
@@ -125,6 +134,17 @@ object SensitivityRules {
         // Before anything else about the observation: a credential field is refused, not approved.
         if (request.params is ActionParams.SetText && observation != null && isCredentialTarget(request, observation)) {
             return SensitivityReason.SENSITIVE_FIELD
+        }
+        // A system intent is judged by what it would do, not by what is on screen: there is no screen.
+        (request.params as? ActionParams.System)?.let { sys ->
+            return when (dev.pocketagent.sysintent.SystemIntents.need(sys.intent)) {
+                // The calendar editor is the confirmation: the owner sees the event and saves it. Asking again here
+                // would be two confirmations for one action, and the second is the one people tap through.
+                dev.pocketagent.sysintent.ApprovalNeed.SYSTEM_CONFIRMS,
+                dev.pocketagent.sysintent.ApprovalNeed.NONE -> SensitivityReason.NONE
+                // Nothing would ask, so this apprefuses rather than sending it.
+                dev.pocketagent.sysintent.ApprovalNeed.NEVER -> SensitivityReason.SYSTEM_UNCONFIRMED
+            }
         }
         if (observation == null) {
             return when (request.params) {
