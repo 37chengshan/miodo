@@ -1,0 +1,121 @@
+package dev.pocketagent.m0c.display
+
+import android.content.Context
+import android.util.Log
+import dev.pocketagent.m0c.M0cService
+import dev.pocketagent.m0c.display.pairing.Pairing
+import kotlinx.coroutines.launch
+import java.io.File
+
+/**
+ * VD-PROD-B: builds the one wireless-debugging link this app has, and arms it when there is a pairing.
+ *
+ * Two things have to be true for a task to run on a virtual display, and this is where both are decided:
+ * the owner paired once (a key in `files/pairing`), and a shell was built from that key by
+ * [M0cService.armPairingTransport]. Nothing here invents a credential: a missing key means there is nothing to
+ * arm, and the app says so instead of failing later in the middle of a task.
+ *
+ * [install] is idempotent and is meant to be called once from the app's start-up, so `VdLink.port` and this
+ * object are the same instance rather than a new one per page (two instances would mean two different answers
+ * to "is it connected").
+ */
+object VdPairing {
+
+    private const val TAG = "M0C-VD-LINK"
+
+    @Volatile
+    private var link: PairingWirelessDebugging? = null
+
+    /** Where a state change is recorded, so the device legs can point at a transition instead of a log line. */
+    @Volatile
+    private var record: ((String, Map<String, Any?>) -> Unit)? = null
+
+    /** Called once with the service's recorder when the app starts; null in a unit test. */
+    fun observeWith(recorder: (event: String, fields: Map<String, Any?>) -> Unit) {
+        record = recorder
+    }
+
+    /**
+     * Registers [service] as where an arm should install its shell.
+     *
+     * Called when the accessibility service connects: arming needs it, so until then there is nothing to arm
+     * into. Kept separate from [install] because the app can start long before accessibility is granted.
+     */
+    @Volatile
+    private var service: M0cService? = null
+
+    fun attachService(service: M0cService) {
+        this.service = service
+        // A pairing made in an earlier session is armed here, once the shell has somewhere to go.
+        armIfPaired()
+    }
+
+    fun install(context: Context): PairingWirelessDebugging {
+        link?.let { return it }
+        return synchronized(this) {
+            link ?: build(context).also { subject ->
+                link = subject
+                PairingForegroundService.bind(subject)
+                // Every transition, recorded: "did it reach Connecting" is otherwise only visible in a log
+                // line that the next run overwrites.
+                val seen = java.util.concurrent.atomic.AtomicReference<DebugConnectionState>()
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    subject.state.collect { state ->
+                        val previous = seen.getAndSet(state)
+                        if (previous != state) {
+                            record?.invoke(
+                                "vd-state",
+                                mapOf("from" to (previous?.toString() ?: "none"), "to" to state.toString()),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun current(): PairingWirelessDebugging? = link
+
+    /**
+     * One bounded arm attempt, on a worker thread, and only when a pairing key exists.
+     *
+     * The key is what makes this cheap to call: with no key there is nothing to try, and calling [arm] anyway
+     * would build a transport that can only be refused.
+     */
+    fun armIfPaired() {
+        val subject = link ?: return
+        val svc = service ?: return
+        if (!subject.hasPairingKey()) {
+            Log.i(TAG, "arm skipped: no pairing key")
+            return
+        }
+        if (subject.state.value is DebugConnectionState.Ready) return
+        Thread({
+            val ok = svc.armPairingTransport()
+            Log.i(TAG, "arm at start ok=$ok")
+        }, "vd-arm-start").start()
+    }
+
+    private fun build(context: Context): PairingWirelessDebugging {
+        val app = context.applicationContext
+        val dir = { File(app.filesDir, "pairing").apply { mkdirs() }.absolutePath }
+        return PairingWirelessDebugging(
+            pairingDir = dir,
+            pairer = { host, port, code, storeDir ->
+                val result = Pairing.pair(host = host, port = port, code = code, storeDir = storeDir ?: dir())
+                // The detail never contains the code (Pairing builds it from exception text only), and without
+                // it a failed attempt is indistinguishable from a wrong code.
+                Log.i(TAG, "pair port=$port ok=${result.ok} detail=${result.detail.take(140)}")
+                result
+            },
+            arm = {
+                // The shell must be built and installed by the service; without it nothing can launch.
+                val svc = service
+                svc != null && svc.armPairingTransport()
+            },
+            startPairingService = { PairingForegroundService.start(app) },
+            stopPairingService = { PairingForegroundService.cancel(app) },
+            notice = { PairingForegroundService.post(app, it) },
+        )
+    }
+}

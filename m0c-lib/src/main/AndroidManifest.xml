@@ -8,6 +8,9 @@
     <uses-permission android:name="dev.pocketagent.agent.permission.AGENT_EVENT" />
 
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SHORT_SERVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="false"
@@ -41,6 +44,12 @@
                 <action android:name="dev.pocketagent.SHELL_PROOF" />
             </intent-filter>
         </receiver>
+
+        <service
+            android:name=".display.PairingForegroundService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
 
         <activity
             android:name=".ApprovalActivity"

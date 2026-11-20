@@ -54,7 +54,7 @@ object LoopOutcome {
      * `back`) is for the model's history; the card says it in words.
      */
     fun stepText(line: String, texts: Texts): String {
-        val label = line.substringAfter(':', "")
+        val label = shortLabel(line.substringAfter(':', ""))
         return when (line.substringBefore(':')) {
             "tap" -> texts.text(TextKey.StepTapped, label)
             "type" -> texts.text(TextKey.StepTyped, label)
@@ -63,6 +63,22 @@ object LoopOutcome {
             else -> line
         }
     }
+
+    /**
+     * A row's label as the card shows it. Accessibility merges a row's title and summary into one label
+     * ("Network & internet Mobile, Wi-Fi, hotspot"); the title is what the owner recognises. Counted in code
+     * points so Chinese and emoji are never split, and cut at the last space inside the limit when there is one.
+     */
+    internal fun shortLabel(label: String, max: Int = STEP_LABEL_MAX): String {
+        if (label.codePointCount(0, label.length) <= max) return label
+        val end = label.offsetByCodePoints(0, max)
+        val head = label.substring(0, end)
+        // A space right after the limit means the limit already ends on a whole word.
+        val cut = if (label[end] == ' ') end else head.lastIndexOf(' ').takeIf { it > 0 } ?: end
+        return head.substring(0, cut).trimEnd() + "…"
+    }
+
+    private const val STEP_LABEL_MAX = 18
 
     /** The line for a launch that was refused before anything opened. */
     fun launchRefusedLine(pkg: String, reason: LaunchTarget.Refusal): Pair<TextKey, List<String>> =

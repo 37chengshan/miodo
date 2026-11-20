@@ -48,6 +48,17 @@ class LoopOutcomeTest {
     }
 
     @Test
+    fun aMergedRowLabelShowsOnlyItsTitleOnTheCard() {
+        assertEquals("Network & internet…", LoopOutcome.shortLabel("Network & internet Mobile, Wi-Fi, hotspot"))
+        assertEquals("网络和互联网…", LoopOutcome.shortLabel("网络和互联网 移动网络、WLAN、热点、流量"))
+        assertEquals("短标签不动", LoopOutcome.shortLabel("短标签不动"))
+        // No space inside the limit: cut at the limit, never inside a surrogate pair.
+        val emoji = "😀".repeat(30)
+        val cut = LoopOutcome.shortLabel(emoji)
+        assertEquals(18, cut.removeSuffix("…").codePointCount(0, cut.length - 1))
+    }
+
+    @Test
     fun everyLaunchRefusalHasItsOwnBilingualSentence() {
         val keys = LaunchTarget.Refusal.entries.map { LoopOutcome.refusalKey(it) }
         assertEquals(LaunchTarget.Refusal.entries.size, keys.toSet().size)
