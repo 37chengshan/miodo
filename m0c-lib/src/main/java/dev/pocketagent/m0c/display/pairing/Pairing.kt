@@ -130,24 +130,84 @@ object Pairing {
      * stored yet). Nothing here is secret beyond the private key itself, which never leaves the app.
      */
     fun credentials(storeDir: String?): Pair<ByteArray, ByteArray> {
-        val keys = loadOrCreateIdentity(storeDir)
-        val cert = loadOrCreateCert(keys, storeDir)
-        // Persist before handing the identity out. `loadOrCreate*` generate but never wrote, so the key lived
-        // only in the caller's memory: a reinstall or a reboot then started unpaired, and the "pairing key is in
-        // files/pairing" the product relies on did not exist. Writing here means the identity used for a
-        // handshake is always the one on disk.
-        persistIdentity(storeDir, keys, cert)
+        // No writing here: [identity] persists when it creates, so whatever it returns is what is on disk.
+        val (keys, cert) = resolvedIdentity(storeDir)
         val certPem = (
             "-----BEGIN CERTIFICATE-----\n" +
-                Base64.encodeToString(cert.encoded, Base64.NO_WRAP) +
+                java.util.Base64.getEncoder().encodeToString(cert.encoded) +
                 "\n-----END CERTIFICATE-----\n"
             ).toByteArray()
         val keyPem = (
             "-----BEGIN PRIVATE KEY-----\n" +
-                Base64.encodeToString(keys.private.encoded, Base64.NO_WRAP) +
+                java.util.Base64.getEncoder().encodeToString(keys.private.encoded) +
                 "\n-----END PRIVATE KEY-----\n"
             ).toByteArray()
         return certPem to keyPem
+    }
+
+    /** A key and the self-signed certificate that signs for it, as one unit because adbd matches the pair. */
+    data class Identity(val keys: KeyPair, val cert: X509Certificate)
+
+    /**
+     * The identity this phone presents: the stored one, or a fresh one that is **stored before it is returned**.
+     *
+     * This exists because the two callers had drifted apart: [pair] generated a key in memory, while
+     * [credentials] (used by every later arm) generated *another* one and wrote that to disk. adbd authorises the
+     * key it was paired with, so the first pairing produced a phone that could never connect — every handshake
+     * failed as "certificate unknown", which reads exactly like a wrong pairing code.
+     *
+     * Resolving through one function is what makes the invariant checkable: whatever a pairing used is already
+     * on disk, and whatever a later arm reads is what that pairing used.
+     */
+    fun resolvedIdentity(storeDir: String?): Identity {
+        loadIdentity(storeDir)?.let { return it }
+        val keys = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val cert = selfSigned(keys)
+        // Before returning, not after: a crash between "generated" and "written" must not leave a key that
+        // exists only in this process.
+        persistIdentity(storeDir, keys, cert)
+        return Identity(keys, cert)
+    }
+
+    /**
+     * The identity on disk, or null when there is none usable.
+     *
+     * Both files are required and must agree: a key without its certificate (or a certificate for another key)
+     * cannot produce a working handshake, so a half-written store is treated as absent rather than half-trusted.
+     */
+    private fun loadIdentity(storeDir: String?): Identity? {
+        if (storeDir == null) return null
+        val dir = java.io.File(storeDir)
+        val keyFile = java.io.File(dir, "pair-key.pem")
+        val certFile = java.io.File(dir, "pair-cert.pem")
+        if (!keyFile.exists() || !certFile.exists()) {
+            // Drop a partial pair so the next resolve starts clean instead of mixing old and new halves.
+            runCatching { keyFile.delete() }
+            runCatching { certFile.delete() }
+            return null
+        }
+        return runCatching {
+            val der = java.util.Base64.getMimeDecoder().decode(
+                String(keyFile.readBytes()).substringAfter("-----BEGIN PRIVATE KEY-----")
+                    .substringBefore("-----END PRIVATE KEY-----"),
+            )
+            val key = java.security.KeyFactory.getInstance("RSA")
+                .generatePrivate(java.security.spec.PKCS8EncodedKeySpec(der))
+            val certDer = java.util.Base64.getMimeDecoder().decode(
+                String(certFile.readBytes()).substringAfter("-----BEGIN CERTIFICATE-----")
+                    .substringBefore("-----END CERTIFICATE-----"),
+            )
+            val cert = java.security.cert.CertificateFactory.getInstance("X.509")
+                .generateCertificate(certDer.inputStream()) as X509Certificate
+            // The two halves must belong together: a certificate for another key makes every handshake fail,
+            // so a mismatched pair is treated as absent and regenerated rather than half-trusted. The public
+            // half is derived from the private key, which is the only way to compare them.
+            val rsaKey = key as? java.security.interfaces.RSAPrivateCrtKey ?: return@runCatching null
+            val publicKey = java.security.KeyFactory.getInstance("RSA").generatePublic(
+                java.security.spec.RSAPublicKeySpec(rsaKey.modulus, rsaKey.publicExponent),
+            )
+            if (cert.publicKey != publicKey) null else Identity(KeyPair(publicKey, rsaKey), cert)
+        }.getOrNull()
     }
 
     /**
@@ -158,18 +218,37 @@ object Pairing {
      */
     private fun persistIdentity(storeDir: String?, keys: KeyPair, cert: X509Certificate) {
         if (storeDir == null) return
-        runCatching {
-            val dir = java.io.File(storeDir).apply { mkdirs() }
-            java.io.File(dir, "pair-key.pem").writeText(
-                "-----BEGIN PRIVATE KEY-----\n" +
-                    Base64.encodeToString(keys.private.encoded, Base64.NO_WRAP) +
-                    "\n-----END PRIVATE KEY-----\n",
-            )
-            java.io.File(dir, "pair-cert.pem").writeText(
-                "-----BEGIN CERTIFICATE-----\n" +
-                    Base64.encodeToString(cert.encoded, Base64.NO_WRAP) +
-                    "\n-----END CERTIFICATE-----\n",
-            )
+        // Deliberately not swallowed: a store that cannot be written means the next arm will mint a different
+        // key and every handshake will fail as "certificate unknown". Failing here names the real problem at
+        // the moment it happens instead of turning it into a confusing pairing failure later.
+        val dir = java.io.File(storeDir).apply { mkdirs() }
+        writeAtomically(java.io.File(dir, "pair-key.pem")) {
+            "-----BEGIN PRIVATE KEY-----\n" +
+                java.util.Base64.getEncoder().encodeToString(keys.private.encoded) +
+                "\n-----END PRIVATE KEY-----\n"
+        }
+        writeAtomically(java.io.File(dir, "pair-cert.pem")) {
+            "-----BEGIN CERTIFICATE-----\n" +
+                java.util.Base64.getEncoder().encodeToString(cert.encoded) +
+                "\n-----END CERTIFICATE-----\n"
+        }
+    }
+
+    /**
+     * Writes through a temporary file and renames.
+     *
+     * A pairing that crashes mid-write must not leave half a key on disk: the next resolve would read it as
+     * "present", mix it with a new half, and every handshake would fail. The rename is the atomic step, so a
+     * reader sees either the old file or the complete new one.
+     */
+    private fun writeAtomically(target: java.io.File, body: () -> String) {
+        val tmp = java.io.File(target.parentFile, target.name + ".tmp")
+        tmp.writeText(body())
+        if (!tmp.renameTo(target)) {
+            // Rename fails on some file systems when the target exists; delete then rename keeps the window small
+            // and still never leaves a partial file under the real name.
+            target.delete()
+            check(tmp.renameTo(target)) { "could not store ${target.name}" }
         }
     }
 
@@ -275,14 +354,15 @@ object Pairing {
     ): Result {
         if (code.isBlank()) return Result(false, "配对码为空")
         return try {
-            // Reuse the stored identity when there is one: every pairing must
-            // present the same key, otherwise the device ends up holding a key
-            // we no longer have and rejects our certificate.
-            val keys = identity ?: loadOrCreateIdentity(storeDir)
-            // Reuse the stored certificate when there is one: adbd appears to
-            // match the certificate itself, so re-signing it on every pairing
-            // (new serial, new validity) can never match what the device saw.
-            val cert = loadOrCreateCert(keys, storeDir)
+            // The same resolve the later arm uses, so the key adbd authorises here is the key every later
+            // connection presents. A caller-supplied identity still wins (tests, and a re-pair with a known key).
+            val resolved = if (identity != null) {
+                Identity(identity, loadOrCreateCert(identity, storeDir))
+            } else {
+                resolvedIdentity(storeDir)
+            }
+            val keys = resolved.keys
+            val cert = resolved.cert
             // The device is on loopback; anything else is not this phone's adbd.
             if (!LocalAdbEndpoints.isLoopback(host)) {
                 return Result(false, "pairing endpoint is not loopback: $host")

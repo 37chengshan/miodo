@@ -116,3 +116,40 @@ transport-arm refused reason=unreachable port=35569 cause=SSLHandshakeException:
 3. **Composable / 配对页未改**：按 spec 由主控做，`VdLink.port` 已经是一个真实现的单例，页面直接读即可。
 4. `appui` 的 `RealCallControllerTest.aSpokenConfirmAllowsExactlyOnce` 在四模块并行满载时偶发红（
    `expected Verifying but was Confirm`），**单跑与重跑均绿**，与本次改动无关（未触碰 voice）。
+
+## 6. FIX1（主控审查 ea7ff9b）
+
+**审查成立，且比我在报告里写的更严重。** 我上一版只在 `credentials()` 里补了落盘，而 `pair()` 在
+`identity == null` 时仍走 `loadOrCreateIdentity`（生成后只返回、不写）。后果是：**首次配对用 K1，之后
+arm 从空目录生成 K2 并写盘** —— adbd 只授权了 K1，所以这台手机永远连不上，且失败信息是
+`SSLV3_ALERT_CERTIFICATE_UNKNOWN`，看起来和「配对码错」一模一样。我的设备证据只证明了「文件存在」，
+没证明「就是配对那把」，这是证据设计上的漏洞，不只是代码漏洞。
+
+### 改法（按审查）
+
+抽出 `Pairing.resolvedIdentity(storeDir): Identity`：
+
+- 有盘 → 读；`loadIdentity` 要求**两个文件都在且证书与私钥匹配**，半写状态（崩在两次写之间）视为不存在并清掉，
+  而不是半信半疑地复用一半；
+- 没有 → 生成后**先原子落盘再返回**（`writeAtomically`：写 `.tmp` 再 rename）；
+- `pair()` 与 `credentials()` 都只走它，`credentials()` 不再每次重写。
+
+同时去掉 `persistIdentity` 里原来的 `runCatching`：落盘失败必须当场暴露，否则下一次 arm 会静默换一把钥匙，
+把「写不进去」伪装成「配对失败」。存储路径改用 `java.util.Base64`（`android.util.Base64` 在 JVM 测试里是 stub，
+而这段是纯文件 I/O，没有理由依赖它）。
+
+合并注意：A 的 `Pairing.kt` 改动只在 pin/trust 部分，本次只动 identity 相关函数，未触碰 `LocalAdbEndpoints`。
+
+### 测试（`PairingIdentityTest`，纯文件，5 条）
+
+| 测试 | 证明 |
+|---|---|
+| `aFreshDirectoryYieldsOneIdentityAndStoresIt` | 空目录 → 返回值已经在盘上 |
+| `theSecondResolveReturnsTheSameKeyNotAFreshOne` | 第二次解析拿到同一公钥（这条正是原 bug） |
+| `credentialsAndResolvedIdentityAgree` | shell 要展示的身份 == 配对用的身份，且 `credentials()` 不重写 |
+| `aHalfWrittenStoreIsRegeneratedNotHalfTrusted` | 只有 key 没有 cert → 重新生成，不复用一半 |
+| `aCertificateForAnotherKeyIsRejected` | cert 与 key 不匹配 → 不发放，且返回值内部自洽 |
+
+**变异**：去掉 `resolvedIdentity` 创建时的 `persistIdentity` → 上面 5 条全红。还原后全绿。
+
+回归：`m0c-core` / `m0c-lib` / `agent` / `appui` 四模块 `--rerun-tasks` 全绿。
