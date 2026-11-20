@@ -227,6 +227,43 @@ class EngineSession(
     private var closed = false
 
     /**
+     * W4b: saved routes for this session — recording a successful run, and proposing one before planning.
+     *
+     * Both switches default off (`RoutineSettings`), so this changes nothing until the owner turns either on. The store
+     * lives beside the run records rather than inside them: deleting logs must not delete the owner's routes.
+     */
+    private val routineRepository = dev.pocketagent.m0c.routines.RoutineRepository(
+        File(context.filesDir, "routines"),
+        clock,
+    )
+
+    private val routineRecorder = dev.pocketagent.m0c.routines.RoutineRecorderHook(
+        dev.pocketagent.routines.RoutineStore(File(context.filesDir, "routines"), clock),
+        clock,
+    )
+
+    private val routines = dev.pocketagent.agent.routines.RoutinesForTasks(
+        repository = routineRepository,
+        recorder = routineRecorder,
+        settings = ::routineSettings,
+    )
+
+    /**
+     * The two W4b switches, read from the same preferences file appui writes (`"app"`).
+     *
+     * Read on every call rather than cached: the owner flips them on the settings page, and a cached value would keep
+     * replaying after they turned it off — which is the one thing a switch like this must not do.
+     */
+    private fun routineSettings(): dev.pocketagent.m0c.routines.RoutineSettings {
+        val prefs = context.getSharedPreferences("app", android.content.Context.MODE_PRIVATE)
+        return dev.pocketagent.m0c.routines.RoutineSettings(
+            replayEnabled = prefs.getBoolean(dev.pocketagent.m0c.routines.RoutinePreferenceKeys.REPLAY_ENABLED, false),
+            recordEnabled = prefs.getBoolean(dev.pocketagent.m0c.routines.RoutinePreferenceKeys.RECORD_ENABLED, false),
+        )
+    }
+
+
+    /**
      * The screen stays lit while a task works.
      *
      * A dark screen makes the system discard injected touches and then locks, so an agent working in the
@@ -1047,6 +1084,8 @@ class EngineSession(
     }
 
     private fun startEngine(userText: String, p: AgentPlan) {
+        // W4b: a new run's log starts empty, so a route is never built from two runs' steps.
+        runCatching { routines.runStarted() }
         val service = engine()
         if (service == null) {
             failDispatch(texts.text(TextKey.EngineUnreachable))
@@ -1294,6 +1333,9 @@ class EngineSession(
         // The card has to say how the run ended: a handback is a task that did not finish (the card opens on the
         // steps it did get through), and only a question is the owner's turn. "Needs you" with nothing to answer
         // left the card amber and closed, with no step to show.
+        // W4b: a run that completed is the only one worth keeping as a route; the recording hook refuses every other
+        // result itself, so this cannot save a half-finished sequence.
+        runCatching { routines.runFinished(result, p) }
         endLoopTask(
             when (result) {
                 is dev.pocketagent.agent.display.LoopResult.Done -> TaskState.Done
@@ -1522,6 +1564,8 @@ class EngineSession(
             // A verified action is what "already happened" means for recovery: it is recorded *after* the gate said
             // it happened, never before, so a resumed task is never told a step happened that did not.
             if (event is StepEvent.Appended) runCatching { recordCheckpointStep(event.text) }
+            // W4b: the same verified line is what a saved route is made of. Off unless the owner turned recording on.
+            if (event is StepEvent.Appended) runCatching { routines.stepVerified(event.text) }
             ui.copy(
                 rows = ui.rows.map {
                     if (it.id == task.id) {

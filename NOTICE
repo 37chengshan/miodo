@@ -373,3 +373,31 @@ One change reaches the shared action contract, because the check needs a primiti
     sensitive act uses exactly one semantic ACTION_CLICK and a held touch is a second, unproven primitive.
     `SensitivityRules` classifies a hold exactly like a tap on the same element, and with no observation it is
     UNKNOWN (the safe answer) rather than NONE.
+
+W4b saved routes (recording and replay)
+---------------------------------------
+
+Portions derived from Poki (AGPL-3.0).
+
+  Source:   https://github.com/JosssphZhou/poki
+  Commit:   1d27f306 (refs/poki-latest, read at that commit)
+  Path:     native/ios/PokiCore/Sources/PokiCore/Routines.swift
+  Files:    native/ios/PokiCore/Sources/PokiCore/Routines.swift (last changed at 68dcf875)
+  Licence:  AGPL-3.0 — see the project's LICENSE; this app is AGPL-3.0, so the code is compatible.
+
+What was taken: the shape of a saved route (a target named by type, label, identifier and a recorded place; steps with
+an expectation and a secret flag), the rule that a replay stops at the first screen that does not match, resolution by
+identifier first and label-and-type second with containers excluded, the staleness rule (two stops in a row), and the
+term-overlap scoring that decides which route fits a task.
+
+What was changed, each because this app's safety model requires it:
+
+  1. **parameter values are never stored.** Poki keeps `params: [name: value]`; this app stores names only, and redacts
+     the recorded values out of the route's own name and title at record time.
+  2. **no `dismiss` list and no `optional` steps.** Both let a saved route take an input path the owner did not approve
+     for that screen. A step whose target is missing here stops the replay and hands back to the model.
+  3. **every replayed action goes through `ApprovalEngine.submit`.** A route cannot approve, and a step the gate wants
+     the owner for stops the replay.
+  4. **no batch `do`.** One step per gate submission, as everywhere else in this app.
+
+Portions of the term tokenizer's stopword lists are Poki's (`tokens`, Routines.swift 876-930), trimmed.
