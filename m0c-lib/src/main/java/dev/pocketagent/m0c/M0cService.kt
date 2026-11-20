@@ -161,7 +161,10 @@ class M0cService : AccessibilityService() {
         recorder.record("svc-connected", mapOf("pid" to android.os.Process.myPid()))
         // VD-PROD-B: a pairing made in an earlier session is armed from here, on a worker thread. With no key
         // this does nothing at all, which is what keeps an unpaired phone quiet instead of logging failures.
-        runCatching { dev.pocketagent.m0c.display.VdPairing.attachService(this) }
+        runCatching {
+            dev.pocketagent.m0c.display.VdPairing.observeWith { event, fields -> recorder.record(event, fields) }
+            dev.pocketagent.m0c.display.VdPairing.attachService(this)
+        }
         Thread({ recoverIfNeeded() }, "m0c-recovery").start()
     }
 
@@ -1730,6 +1733,30 @@ class M0cService : AccessibilityService() {
                     Log.i(TAG, "pair ok=${result.ok} port=$port detail=${result.detail.take(120)}")
                 }, "m0c-pair").start()
             }
+            // VD-PROD-B device legs: drive beginPairing / cancelPairing / reconnect / forget without the UI,
+            // which the coordinator owns this round. Same entry points the settings page will call.
+            "vd-pair-begin" -> {
+                val link = dev.pocketagent.m0c.display.VdPairing.install(this)
+                recorder.record("vd-pair-begin", mapOf("state" to link.state.value.toString()))
+                link.beginPairing()
+            }
+            "vd-pair-cancel" -> dev.pocketagent.m0c.display.VdPairing.current()?.cancelPairing()
+            "vd-pair-reconnect" -> Thread({
+                val link = dev.pocketagent.m0c.display.VdPairing.install(this)
+                kotlinx.coroutines.runBlocking { link.reconnect() }
+            }, "vd-pair-reconnect").start()
+            "vd-pair-forget" -> Thread({
+                val link = dev.pocketagent.m0c.display.VdPairing.install(this)
+                kotlinx.coroutines.runBlocking { link.forget() }
+                recorder.record("vd-pair-forget", mapOf("state" to link.state.value.toString()))
+            }, "vd-pair-forget").start()
+            "vd-pair-state" -> recorder.record(
+                "vd-pair-state",
+                mapOf(
+                    "state" to (dev.pocketagent.m0c.display.VdPairing.current()?.state?.value?.toString() ?: "none"),
+                    "key" to dev.pocketagent.m0c.display.VdPairing.current()?.hasPairingKey().toString(),
+                ),
+            )
             "vd-register" -> {
                 val displayId = intent.getIntExtra("display", -1)
                 val leaseId = intent.getStringExtra("lease").orEmpty()

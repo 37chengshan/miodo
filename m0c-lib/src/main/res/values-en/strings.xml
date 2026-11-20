@@ -32,4 +32,5 @@
     <string name="vd_pair_retry">Retry</string>
     <string name="vd_pair_cancelled">Pairing cancelled</string>
     <string name="vd_pair_forgotten">Unpaired — the key is deleted</string>
+    <string name="vd_pair_enter">Enter code</string>
 </resources>

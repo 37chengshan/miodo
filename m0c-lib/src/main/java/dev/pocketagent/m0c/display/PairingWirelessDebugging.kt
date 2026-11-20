@@ -104,8 +104,14 @@ class PairingWirelessDebugging(
         notice(PairingNotice.PortFound(port))
     }
 
-    /** The owner finished typing the code. The code lives only for this call. */
-    fun submitCode(port: Int, code: CharArray) {
+    /**
+     * The owner finished typing the code. The code lives only for this call.
+     *
+     * [onFinished] runs on the worker thread once the attempt is over — success or failure. The service uses it
+     * to stay in the foreground until then: stopping before the pairing finishes leaves the process cached and
+     * killable, and the attempt then dies silently with no key and no notice.
+     */
+    fun submitCode(port: Int, code: CharArray, onFinished: () -> Unit = {}) {
         val target = if (port in 1..65535) port else pairingPort
         if (target !in 1..65535) {
             notice(PairingNotice.Failed(PairingFailure.NO_PORT))
@@ -123,7 +129,11 @@ class PairingWirelessDebugging(
                 // Drop the code the moment it has been used: nothing below can hold it.
                 code.fill('\u0000')
             }
-            finishPairing(target, result)
+            try {
+                finishPairing(target, result)
+            } finally {
+                onFinished()
+            }
         }
     }
 
@@ -216,8 +226,14 @@ class PairingWirelessDebugging(
     }
 
     companion object {
-        private const val PAIRED_KEY = "adbkey"
-        private const val PAIRED_CERT = "adbcert"
+        /**
+         * The names [Pairing] itself writes into its store directory.
+         *
+         * They are not ours to choose: `Pairing.credentials(dir)` reads exactly these, so a forget that deleted
+         * a differently-named file would leave the pairing intact while reporting it gone.
+         */
+        private const val PAIRED_KEY = "pair-key.pem"
+        private const val PAIRED_CERT = "pair-cert.pem"
     }
 }
 

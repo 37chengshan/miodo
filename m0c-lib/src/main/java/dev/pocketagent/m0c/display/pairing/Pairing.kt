@@ -132,6 +132,11 @@ object Pairing {
     fun credentials(storeDir: String?): Pair<ByteArray, ByteArray> {
         val keys = loadOrCreateIdentity(storeDir)
         val cert = loadOrCreateCert(keys, storeDir)
+        // Persist before handing the identity out. `loadOrCreate*` generate but never wrote, so the key lived
+        // only in the caller's memory: a reinstall or a reboot then started unpaired, and the "pairing key is in
+        // files/pairing" the product relies on did not exist. Writing here means the identity used for a
+        // handshake is always the one on disk.
+        persistIdentity(storeDir, keys, cert)
         val certPem = (
             "-----BEGIN CERTIFICATE-----\n" +
                 Base64.encodeToString(cert.encoded, Base64.NO_WRAP) +
@@ -143,6 +148,29 @@ object Pairing {
                 "\n-----END PRIVATE KEY-----\n"
             ).toByteArray()
         return certPem to keyPem
+    }
+
+    /**
+     * Writes the key and certificate so a later process presents the same identity.
+     *
+     * Both go together: adbd matches the certificate it was paired with, and a key without its certificate
+     * (or the reverse) can only produce a handshake that fails as "certificate unknown".
+     */
+    private fun persistIdentity(storeDir: String?, keys: KeyPair, cert: X509Certificate) {
+        if (storeDir == null) return
+        runCatching {
+            val dir = java.io.File(storeDir).apply { mkdirs() }
+            java.io.File(dir, "pair-key.pem").writeText(
+                "-----BEGIN PRIVATE KEY-----\n" +
+                    Base64.encodeToString(keys.private.encoded, Base64.NO_WRAP) +
+                    "\n-----END PRIVATE KEY-----\n",
+            )
+            java.io.File(dir, "pair-cert.pem").writeText(
+                "-----BEGIN CERTIFICATE-----\n" +
+                    Base64.encodeToString(cert.encoded, Base64.NO_WRAP) +
+                    "\n-----END CERTIFICATE-----\n",
+            )
+        }
     }
 
     /** The stored certificate if present, otherwise a freshly signed one. */

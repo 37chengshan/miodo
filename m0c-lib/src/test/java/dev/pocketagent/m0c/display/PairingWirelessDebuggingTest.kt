@@ -18,7 +18,7 @@ import java.io.File
 class PairingWirelessDebuggingTest {
 
     private val tmp: File = kotlin.io.path.createTempDirectory("vd-pairing").toFile()
-    private val keyFile: File get() = File(tmp, "adbkey")
+    private val keyFile: File get() = File(tmp, "pair-key.pem")
 
     private fun paired(onDisk: Boolean = true): Unit {
         if (onDisk) keyFile.writeText("PRIVATE KEY")
@@ -190,14 +190,14 @@ class PairingWirelessDebuggingTest {
     @Test
     fun forgetDeletesBothFilesAndSaysUnpaired() {
         paired()
-        File(tmp, "adbcert").writeText("CERT")
+        File(tmp, "pair-cert.pem").writeText("CERT")
         val h = harness(keyOnDisk = true)
         val job = Thread { kotlinx.coroutines.runBlocking { h.subject.forget() } }
         job.start(); job.join(2000)
 
         assertEquals(DebugConnectionState.Unpaired, h.subject.state.value)
         assertFalse("the key must be deleted, not just forgotten", keyFile.exists())
-        assertFalse(File(tmp, "adbcert").exists())
+        assertFalse(File(tmp, "pair-cert.pem").exists())
     }
 
     @Test

@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import dev.pocketagent.m0c.M0cService
 import dev.pocketagent.m0c.display.pairing.Pairing
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -25,6 +26,15 @@ object VdPairing {
     @Volatile
     private var link: PairingWirelessDebugging? = null
 
+    /** Where a state change is recorded, so the device legs can point at a transition instead of a log line. */
+    @Volatile
+    private var record: ((String, Map<String, Any?>) -> Unit)? = null
+
+    /** Called once with the service's recorder when the app starts; null in a unit test. */
+    fun observeWith(recorder: (event: String, fields: Map<String, Any?>) -> Unit) {
+        record = recorder
+    }
+
     /**
      * Registers [service] as where an arm should install its shell.
      *
@@ -43,9 +53,23 @@ object VdPairing {
     fun install(context: Context): PairingWirelessDebugging {
         link?.let { return it }
         return synchronized(this) {
-            link ?: build(context).also {
-                link = it
-                PairingForegroundService.bind(it)
+            link ?: build(context).also { subject ->
+                link = subject
+                PairingForegroundService.bind(subject)
+                // Every transition, recorded: "did it reach Connecting" is otherwise only visible in a log
+                // line that the next run overwrites.
+                val seen = java.util.concurrent.atomic.AtomicReference<DebugConnectionState>()
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    subject.state.collect { state ->
+                        val previous = seen.getAndSet(state)
+                        if (previous != state) {
+                            record?.invoke(
+                                "vd-state",
+                                mapOf("from" to (previous?.toString() ?: "none"), "to" to state.toString()),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -78,7 +102,11 @@ object VdPairing {
         return PairingWirelessDebugging(
             pairingDir = dir,
             pairer = { host, port, code, storeDir ->
-                Pairing.pair(host = host, port = port, code = code, storeDir = storeDir ?: dir())
+                val result = Pairing.pair(host = host, port = port, code = code, storeDir = storeDir ?: dir())
+                // The detail never contains the code (Pairing builds it from exception text only), and without
+                // it a failed attempt is indistinguishable from a wrong code.
+                Log.i(TAG, "pair port=$port ok=${result.ok} detail=${result.detail.take(140)}")
+                result
             },
             arm = {
                 // The shell must be built and installed by the service; without it nothing can launch.

@@ -41,6 +41,7 @@ class PairingForegroundService : Service() {
     private val finder by lazy { PairingPortFinder(this) }
     private var cancelSearch: Runnable? = null
     private var port: Int = -1
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
@@ -59,6 +60,11 @@ class PairingForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Log.i(TAG, "onStartCommand action=${intent?.action} hasResults=${intent?.let { RemoteInput.getResultsFromIntent(it) != null }}")
+        // The reply can arrive in a fresh process: the foreground service was stopped after the port was
+        // found, and the process died with it, so nothing has bound the holder yet. Without this the code
+        // would be typed, sent, and silently dropped.
+        runCatching { VdPairing.install(applicationContext) }
         when (intent?.action) {
             ACTION_REPLY -> {
                 // The port is the one this notice was built for; a missing extra is a failure, not a guess.
@@ -110,8 +116,13 @@ class PairingForegroundService : Service() {
         if (port > 0) return
         cancelSearch = finder.find(SEARCH_TIMEOUT_MS) { found ->
             port = found
-            // The port goes into the reply intent here, so a process death before the code arrives is survivable.
-            manager.notify(ID, found(found))
+            // This runs on the NsdManager thread, where an exception takes the whole process down. A platform
+            // refusal to post (or anything else about the notice) must not do that: the owner still has the
+            // dialog open and can retry.
+            runCatching {
+                // The port goes into the reply intent, so a process death before the code arrives is survivable.
+                manager.notify(ID, found(found))
+            }.onFailure { Log.w(TAG, "pair notice failed: ${it.javaClass.simpleName}: ${it.message}") }
         }
         // Keep the service (and its foreground slot) alive until a port is found or the timeout fires.
         promptAgain()
@@ -123,19 +134,23 @@ class PairingForegroundService : Service() {
 
     private fun onCode(replyPort: Int, code: String) {
         manager.notify(ID, working())
-        // The pairing runs in its own thread: SPAKE2 does socket I/O and must never block the main thread.
+        // Stay in the foreground for the whole attempt: a service that stops here leaves the process cached,
+        // and a cached process is one the system may kill mid-handshake — which looks exactly like a wrong code.
         Thread({
-            val subject = PairingHolder.current()
+            val subject = PairingHolder.current() ?: runCatching {
+                VdPairing.install(applicationContext)
+            }.getOrNull()
             if (subject == null) {
-                stopSelfCleanly()
+                Log.w(TAG, "no link to pair into; this should be unreachable")
+                handler.post { stopSelfCleanly() }
                 return@Thread
             }
-            try {
-                // `submitCode` zeroes this array and never keeps the string.
-                val chars = code.toCharArray()
-                subject.submitCode(replyPort, chars)
-            } finally {
-                stopSelfCleanly()
+            // `submitCode` zeroes this array and never keeps the string.
+            val chars = code.toCharArray()
+            Log.i(TAG, "pairing attempt port=$replyPort")
+            subject.submitCode(replyPort, chars) {
+                Log.i(TAG, "pairing attempt finished")
+                handler.post { stopSelfCleanly() }
             }
         }, "vd-pair-code").start()
     }
@@ -176,13 +191,16 @@ class PairingForegroundService : Service() {
             Intent(this, PairingForegroundService::class.java)
                 .setAction(ACTION_REPLY)
                 .putExtra(EXTRA_PORT, foundPort),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            // MUTABLE is required by the platform whenever an action carries a RemoteInput: the system has to
+            // attach the typed text to the Intent, which an immutable PendingIntent would silently refuse
+            // (observed as "Not posted. PendingIntents attached to actions with remote inputs must be mutable").
+            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val input = RemoteInput.Builder(EXTRA_CODE)
             .setLabel(getString(R.string.vd_pair_hint_label))
             .setAllowFreeFormInput(true)
             .build()
-        return Notification.Action.Builder(null, getString(R.string.vd_pair_retry), reply)
+        return Notification.Action.Builder(null, getString(R.string.vd_pair_enter), reply)
             .addRemoteInput(input)
             .build()
     }
