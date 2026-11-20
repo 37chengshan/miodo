@@ -1,0 +1,79 @@
+package dev.pocketagent.appui.gate
+
+import android.Manifest
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import dev.pocketagent.appui.R
+import dev.pocketagent.appui.ui.VdLink
+import dev.pocketagent.m0c.display.FakeWirelessDebugging
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * VD-PROD: the pairing page is Shizuku's flow. The code is typed in our notification (leaving the system dialog
+ * kills its pairing service), so the page has no code or port field, asks for notifications first, and one tap
+ * both starts listening and opens Developer options.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
+class PairingPageGateTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val gate = Gate(compose)
+    @After fun tearDown() = gate.close()
+
+    private fun s(id: Int) = gate.context.getString(id)
+    private fun button(id: Int) = compose.onNode(hasClickAction() and hasText(s(id)))
+    private fun shows(id: Int) = compose.onAllNodesWithText(s(id)).fetchSemanticsNodes().isNotEmpty()
+    private fun open() = gate.launch("skipWelcome" to true, "page" to "pairing")
+    private fun allowNotifications() =
+        shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+
+    @Test fun thereIsNoFieldForTheCodeOrThePort() {
+        allowNotifications()
+        open()
+        assertTrue(compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun withoutNotificationsTheOnlyActionIsToAllowThem() {
+        open()
+        assertTrue(shows(R.string.pair_allow_notify))
+        assertFalse(shows(R.string.pair_start))
+        button(R.string.pair_allow_notify).performClick()
+        gate.settle(300)
+        assertEquals("pairing must not start before the code has somewhere to go", 0, (VdLink.port as FakeWirelessDebugging).beganPairing)
+    }
+
+    @Test fun startListensThenCancelStops() {
+        allowNotifications()
+        open()
+        val port = VdLink.port as FakeWirelessDebugging
+        button(R.string.pair_start).performClick()
+        gate.settle(500)
+        assertEquals(1, port.beganPairing)
+                assertTrue("while waiting, the button reopens Developer options", shows(R.string.pair_open_dev))
+        assertTrue(shows(R.string.pair_why_waiting))
+        // Reopening Developer options must not start a second listener.
+        button(R.string.pair_open_dev).performClick()
+        gate.settle(300)
+        assertEquals(1, port.beganPairing)
+        button(R.string.pair_cancel).performClick()
+        gate.settle(500)
+        assertEquals(1, port.cancelled)
+        assertTrue(shows(R.string.pair_start))
+    }
+}

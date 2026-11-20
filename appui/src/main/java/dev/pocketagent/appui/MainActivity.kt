@@ -112,9 +112,11 @@ class MainActivity : ComponentActivity() {
         dev.pocketagent.appui.ui.Readiness.start(applicationContext)
         // VD-PROD-B: one link for the whole process, created here rather than per page — two instances would
         // mean two different answers to "is wireless debugging connected". Idempotent, so a resume is free.
-        dev.pocketagent.appui.ui.VdLink.port = dev.pocketagent.m0c.display.VdPairing.install(applicationContext)
         val steps = intent.getStringExtra("step")?.toIntOrNull() ?: 0
         val fake = intent.getBooleanExtra("fake", false)
+        // The scripted (fake) mode drives the pages without a device layer, so it gets the in-memory link.
+        dev.pocketagent.appui.ui.VdLink.port = if (fake) dev.pocketagent.m0c.display.FakeWirelessDebugging()
+            else dev.pocketagent.m0c.display.VdPairing.install(applicationContext)
         // Old builds kept the key in plaintext prefs (`llm`); move it into the keystore-backed store.
         dev.pocketagent.model.LegacyModelMigration.migrateFrom(applicationContext)
         // Debug only: --es voiceWav <path> feeds a WAV file through the real recognition chain.

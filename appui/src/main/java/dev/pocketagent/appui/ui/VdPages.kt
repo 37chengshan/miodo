@@ -24,7 +24,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.pocketagent.agent.RunMode
 import dev.pocketagent.appui.LiveOverlay
@@ -48,7 +47,8 @@ object VdLink {
     val diag = MutableStateFlow(Diag(null, null, 0))
     /** Paired at some point: a dropped connection still counts, an unpaired or revoked one does not. */
     fun paired(): Boolean = when (port?.state?.value) {
-        null, DebugConnectionState.Unpaired, DebugConnectionState.AuthorizationRevoked -> false
+        // Pairing is the attempt itself, not a pairing: the steps and the button must stay while it waits.
+        null, DebugConnectionState.Unpaired, DebugConnectionState.AuthorizationRevoked, DebugConnectionState.Pairing -> false
         else -> true
     }
 }
@@ -127,9 +127,10 @@ fun pairingStateText(s: DebugConnectionState?): String = stringResource(when (s)
 })
 
 /**
- * Settings → 无线调试: where it stands (with the reason in plain words when it is down), the three-step guide with
- * the code typed in by the owner (v1 S1: the owner starts pairing; the code only goes to the pairing channel),
- * reconnect / pair again, the floating window switch, and diagnostics.
+ * Settings → 无线调试, the Shizuku way: the code is never typed on this page. Leaving the system's pairing
+ * dialog closes its pairing service, so the code goes into our notification instead (the shade opens over the
+ * dialog without dismissing it). This page only says where things stand, the three steps, and one button that
+ * starts listening and opens Developer options in the same tap.
  */
 @Composable
 fun PairingPage(onBack: () -> Unit) {
@@ -139,8 +140,9 @@ fun PairingPage(onBack: () -> Unit) {
     val port = VdLink.port
     val state = port?.state?.collectAsState()?.value
     val diag by VdLink.diag.collectAsState()
-    var code by remember { mutableStateOf("") }
-    var portText by remember { mutableStateOf("") }
+    // The code arrives through a notification, so without them pairing cannot finish; Readiness re-reads on resume.
+    val notifyOff = Need.Notifications in Readiness.missing.collectAsState().value
+    val fix = rememberFixer(openModel = {})
     GroupedPage(stringResource(R.string.pair_title), onBack) {
         Section {
             val ok = state is DebugConnectionState.Ready
@@ -151,6 +153,7 @@ fun PairingPage(onBack: () -> Unit) {
                     DebugDisconnectReason.CONNECTION_TIMEOUT -> R.string.pair_why_timeout
                 })
                 DebugConnectionState.AuthorizationRevoked -> stringResource(R.string.pair_why_revoked)
+                DebugConnectionState.Pairing -> stringResource(R.string.pair_why_waiting)
                 null -> stringResource(R.string.pair_not_wired)
                 else -> null
             }
@@ -162,26 +165,26 @@ fun PairingPage(onBack: () -> Unit) {
                 onClick = { scope.launch { runCatching { port?.forget() } } })
         }
         if (!VdLink.paired()) {
-            Section(stringResource(R.string.pair_steps)) {
+            Section(stringResource(R.string.pair_steps), footer = stringResource(R.string.pair_footer)) {
                 StepRow(1, stringResource(R.string.pair_step1), stringResource(R.string.pair_step1_sub))
                 StepRow(2, stringResource(R.string.pair_step2), stringResource(R.string.pair_step2_sub))
-                StepRow(3, stringResource(R.string.pair_step3), stringResource(R.string.pair_step3_sub))
-                SettingRow(stringResource(R.string.pair_open_dev), titleColor = t.blue, chevron = false, last = true, onClick = {
-                    runCatching { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                })
-            }
-            Section(footer = stringResource(R.string.pair_footer)) {
-                FieldRow(stringResource(R.string.pair_code), code, { v -> code = v.filter { it.isDigit() }.take(6) }, hint = "123456", keyboard = KeyboardType.NumberPassword)
-                FieldRow(stringResource(R.string.pair_port), portText, { v -> portText = v.filter { it.isDigit() }.take(5) }, hint = "37000", keyboard = KeyboardType.Number, last = true)
+                StepRow(3, stringResource(R.string.pair_step3), stringResource(R.string.pair_step3_sub), last = true)
             }
             Spacer(Modifier.height(16.dp))
-            val ready = port != null && code.length == 6 && portText.isNotEmpty()
-            MainButton(stringResource(R.string.pair_go), enabled = ready) {
-                val p = portText.toIntOrNull() ?: return@MainButton
-                val chars = code.toCharArray()
-                code = ""
-                scope.launch { try { runCatching { port?.pair(p, chars) } } finally { chars.fill('0') } }
+            val waiting = state == DebugConnectionState.Pairing
+            MainButton(stringResource(when {
+                notifyOff -> R.string.pair_allow_notify
+                waiting -> R.string.pair_open_dev
+                else -> R.string.pair_start
+            }), enabled = port != null) {
+                if (notifyOff) { fix(Need.Notifications); return@MainButton }
+                if (!waiting) port?.beginPairing()
+                openWirelessDebugging(ctx)
             }
+            if (waiting) BasicText(stringResource(R.string.pair_cancel),
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button) { port?.cancelPairing() }
+                    .wrapContentHeight(Alignment.CenterVertically),
+                style = TextStyle(color = t.blue, fontSize = IosType.body, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
         }
         Section(stringResource(R.string.pair_diag)) {
             val none = stringResource(R.string.diag_none)
@@ -193,10 +196,19 @@ fun PairingPage(onBack: () -> Unit) {
     }
 }
 
+/** Developer options, scrolled to Wireless debugging where the skin honours the highlight key (AOSP does). */
+private fun openWirelessDebugging(ctx: Context) {
+    runCatching {
+        ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+            .putExtra(":settings:fragment_args_key", "toggle_adb_wireless")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
 @Composable
-private fun StepRow(n: Int, title: String, sub: String) {
+private fun StepRow(n: Int, title: String, sub: String, last: Boolean = false) {
     val t = tint
-    SettingRow(title, sub = sub, chevron = false, leading = {
+    SettingRow(title, sub = sub, chevron = false, last = last, leading = {
         Box(Modifier.size(24.dp).clip(CircleShape).background(t.blueSoft), contentAlignment = Alignment.Center) {
             BasicText(n.toString(), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
         }
