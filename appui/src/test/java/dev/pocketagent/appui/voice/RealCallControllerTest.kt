@@ -270,6 +270,16 @@ class RealCallControllerTest {
         return Triple(controller, conversation, tts)
     }
 
+    /** Waits until the conversation has a confirm window open, which is what a heard phrase is attributed to. */
+    private fun awaitWindow(conversation: VoiceConversation, timeoutMs: Long = 5_000) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (true) {
+            if (conversation.confirmWindow() != 0L) return
+            if (System.nanoTime() > deadline) throw AssertionError("no confirm window opened")
+            Thread.sleep(2)
+        }
+    }
+
     private fun awaitUi(
         controller: RealCallController,
         timeoutMs: Long = 5_000,
@@ -393,12 +403,14 @@ class RealCallControllerTest {
         val (controller, conversation, tts) = controller(session)
         controller.start()
         session.waiting(approve())
+        // Wait for the *conversation's* window, not for the panel's: `onConfirmHeard` is attributed to
+        // `openWindowId`, and the card can be painted a moment before that id exists. Speaking into the gap
+        // returned null, nothing was allowed, and the test then waited out its whole timeout for an unlock
+        // that was never going to happen — which is how this failed about once in three runs.
+        awaitWindow(conversation)
         awaitUi(controller) { it is CallUi.Confirm && it.windowOpen }
 
-        // The phrase arrives through the conversation's confirm window. Wait for the *panel* state the
-        // assertion is about, not for a side effect that could land before the panel is repainted: the
-        // controller sets the panel first and then allows, so waiting on `allows` alone raced the very
-        // line under test when the machine was busy.
+        // The phrase arrives through the conversation's confirm window.
         conversation.onConfirmHeard("确认发送")
         awaitUi(controller, description = "unlock up") { it == CallUi.Verifying }
         assertEquals(1, session.allows)

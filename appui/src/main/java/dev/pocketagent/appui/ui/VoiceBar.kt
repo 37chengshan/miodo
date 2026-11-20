@@ -217,9 +217,22 @@ class VoiceBarRunner(
      */
     private val inFlight = java.util.Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
 
-    private fun track(block: suspend () -> Unit): kotlinx.coroutines.Job =
-        scope.launch { try { block() } finally { inFlight.removeAll { it.isCompleted } } }
-            .also { job -> inFlight += job }
+    private fun track(block: suspend () -> Unit): kotlinx.coroutines.Job {
+        // Registered before it can run, so `awaitIdle` can never observe "nothing in flight" for a job that
+        // exists. Launching first and adding afterwards left that window: on a fast worker the job finished
+        // (and pruned itself from the list) before the add, and a join that ran in between returned early —
+        // the test then asserted the microphone was free while its release was still pending.
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                block()
+            } finally {
+                inFlight.removeAll { it === this || it.isCompleted }
+            }
+        }
+        inFlight += job
+        job.start()
+        return job
+    }
 
 
     /** True while anything this bar started is still running. */
