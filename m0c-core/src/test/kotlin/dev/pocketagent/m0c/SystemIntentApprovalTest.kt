@@ -156,6 +156,25 @@ class SystemIntentApprovalTest {
     }
 
     @Test
+    fun anUnapprovedCalendarEventNeverReachesTheDevice() {
+        // The review's second requirement, at the point where it actually matters: if the owner has not said yes, the
+        // backend must never be asked to start the intent — so no display is opened and nothing appears anywhere.
+        val world = ScenarioWorld("calendar-unapproved")
+        world.onAuth = { AuthResult.CANCEL }
+        world.onDispatch = {
+            dev.pocketagent.contracts.ActionResult(dev.pocketagent.contracts.ActionStatus.COMPLETED, "intent")
+        }
+
+        world.engine.submit(request(SystemIntent.AddEvent(title = "不该发", beginMs = 1_700_000_000_000)))
+
+        assertEquals(0, world.inputBackend.prepared.size, "an unapproved intent must not even be prepared")
+        assertTrue(
+            world.store.readAll().none { it.stage == Stage.DISPATCHED },
+            "nothing may be dispatched: ${world.store.readAll().map { it.stage }}",
+        )
+    }
+
+    @Test
     fun anIntentWithNoCardFactsIsRefusedRatherThanApproved() {
         // Defensive: if a future intent is marked OWNER_CARD but cannot describe itself, the honest answer is a
         // refusal — a card with nothing on it is a yes the owner cannot evaluate.

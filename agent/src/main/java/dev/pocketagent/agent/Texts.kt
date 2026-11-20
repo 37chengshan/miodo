@@ -62,7 +62,7 @@ enum class TextKey {
     LoopDone,
 
     /**
-     * "Sent to the calendar — confirm it there."
+     * "The calendar is open on your screen — confirm the save there."
      *
      * The loop's answer when a calendar intent was handed over: the editor is open on the task's display, and
      * saving it is the owner's (or the calendar app's) act, not this app's. It is a sentence rather than the intent's

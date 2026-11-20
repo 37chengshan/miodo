@@ -174,6 +174,36 @@ class SystemIntentTest {
     }
 
     @Test
+    fun aCalendarEditorOpensOnTheOwnersScreenEvenWhenTheTaskIsOnAVirtualOne() {
+        // The consequence the review named: an editor opened on the task's display disappears with it when the task
+        // ends — the owner never sees it, saves nothing, and the event they approved never exists, while we report
+        // that it was handed over. So this one goes to the owner's display.
+        assertEquals(
+            0,
+            SystemIntents.targetDisplay(SystemIntent.AddEvent("x", 1), taskDisplayId = 33),
+        )
+        assertEquals(
+            0,
+            SystemIntents.targetDisplay(SystemIntent.AddEvent("x", 1), taskDisplayId = 0),
+        )
+    }
+
+    @Test
+    fun aSettingsPageStaysOnTheTasksDisplayBecauseTheModelWorksInIt() {
+        // The other side of the judgement: a settings page is the loop's workspace, not a message to the owner. It
+        // should live and die with the task's display, exactly like any screen the model drives.
+        assertEquals(33, SystemIntents.targetDisplay(SystemIntent.OpenSettings(SettingsPage.WIFI), 33))
+        assertEquals(0, SystemIntents.targetDisplay(SystemIntent.OpenSettings(SettingsPage.WIFI), 0))
+    }
+
+    @Test
+    fun anAlarmHasNoEditorToKeepAlive() {
+        // Nothing to finish, and the clock app is asked for no UI at all — so the task's display is irrelevant.
+        assertEquals(33, SystemIntents.targetDisplay(SystemIntent.SetAlarm(7, 30), 33))
+        assertEquals(33, SystemIntents.targetDisplay(SystemIntent.SetTimer(60), 33))
+    }
+
+    @Test
     fun anIntentActionHasNoElementTarget() {
         // The whole reason it is its own params kind: modelling it as a tap would have the gate judge a target that
         // does not exist.

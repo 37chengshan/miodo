@@ -203,6 +203,32 @@ object SystemIntents {
      */
     fun handsOverAfterSending(intent: SystemIntent): Boolean = intent is SystemIntent.AddEvent
 
+    /**
+     * Which display an intent's UI must appear on.
+     *
+     * Most intents have no UI at all, and the settings pages exist **for the model to work in** — those belong on the
+     * task's display, where the loop can see and act on them, and where they disappear with the display when the task
+     * ends.
+     *
+     * The calendar is the exception, and the reason is the whole point of FIX1: its editor is a screen **the owner**
+     * finishes, not the model. An editor opened on the task's display vanishes the moment the task ends — the owner
+     * never sees it, saves nothing, and the event they approved never exists, while this app reports "handed to the
+     * calendar". So the calendar's editor goes to the owner's own display: an explicit handover of something they
+     * just confirmed.
+     *
+     * This does not weaken the "a virtual display never takes the owner's screen" rule: that rule is about the
+     * model's own actions. Opening the owner's calendar editor is the one thing here that is the owner's act, made
+     * with their approval and visible to them.
+     */
+    fun targetDisplay(intent: SystemIntent, taskDisplayId: Int): Int = when (intent) {
+        // The owner finishes this one, so it must outlive the task's display.
+        is SystemIntent.AddEvent -> dev.pocketagent.contracts.MAIN_DISPLAY_ID
+        // An alarm and a timer have no editor to finish (and ask for no UI at all when the clock app honours it).
+        is SystemIntent.SetAlarm, is SystemIntent.SetTimer -> taskDisplayId
+        // A settings page is the model's workspace, not a message to the owner.
+        is SystemIntent.OpenSettings -> taskDisplayId
+    }
+
     /** The timer case: a timer that started shows up as a running timer, which the system reports. */
     fun timerLanded(timerRegisteredAfter: Boolean?): Boolean? = timerRegisteredAfter
 

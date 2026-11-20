@@ -758,13 +758,22 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             service.recorder.record("intent", mapOf("actionId" to prep.request.actionId, "result" to "unsupported"))
             return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "not_supported"))
         }
-        val started = runCatching { service.startActivity(built) }
+        // The display is stated, not left to the platform's default. It matters for the calendar: its editor belongs
+        // to the owner, and an editor that opened on the task's display would vanish with it when the task ends —
+        // the owner would never see it, save nothing, and the event they approved would never exist.
+        val displayId = dev.pocketagent.sysintent.SystemIntents.targetDisplay(
+            prep.intent,
+            prep.request.target.displayId,
+        )
+        val options = android.app.ActivityOptions.makeBasic().apply { launchDisplayId = displayId }
+        val started = runCatching { service.startActivity(built, options.toBundle()) }
         val ok = started.isSuccess
         service.recorder.record(
             "intent",
             mapOf(
                 "actionId" to prep.request.actionId,
                 "action" to built.action.orEmpty(),
+                "display" to displayId,
                 "ok" to ok,
                 // The failure's class only: its message can carry the intent's extras, which are the owner's data.
                 "cause" to started.exceptionOrNull()?.javaClass?.simpleName,
