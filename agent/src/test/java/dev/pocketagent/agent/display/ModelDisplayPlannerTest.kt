@@ -45,8 +45,10 @@ class ModelDisplayPlannerTest {
     @Test
     fun theOfferedToolsAreExactlyWhatTheLoopCanDoAndNoOpenApp() {
         val names = ModelDisplayPlanner.TOOLS.map { it.name }
+        // `tap_text` is the one action a page with no accessibility tree allows: the model taps a recognised
+        // line's centre, and the gate dispatches it as a coordinate tap (TAP_XY), never as a semantic click.
         assertEquals(
-            listOf("tap", "type", "scroll", "back", "wait", "done", "ask_user"),
+            listOf("tap_text", "tap", "type", "scroll", "back", "wait", "done", "ask_user"),
             names,
         )
         // The one tool that must never appear: which app to open was decided before the loop started.
