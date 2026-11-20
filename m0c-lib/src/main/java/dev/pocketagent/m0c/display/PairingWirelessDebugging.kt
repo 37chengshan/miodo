@@ -62,8 +62,16 @@ class PairingWirelessDebugging(
     private var pairing = false
 
     private fun initialState(): DebugConnectionState =
-        if (hasPairingKey()) DebugConnectionState.Disconnected(DebugDisconnectReason.CONNECTION_TIMEOUT)
-        else DebugConnectionState.Unpaired
+        if (hasPairingKey()) lastLinkedState() else DebugConnectionState.Unpaired
+
+    /**
+     * What to say about a paired link that is not currently up.
+     *
+     * Not a timeout: nothing expired. The honest state is "paired, link not established yet", which is what
+     * the first arm after start-up will replace.
+     */
+    private fun lastLinkedState(): DebugConnectionState =
+        DebugConnectionState.Disconnected(DebugDisconnectReason.LINK_FAILED)
 
     /** A pairing key on disk means this phone was paired, even if the link is down right now. */
     fun hasPairingKey(): Boolean = runCatching {
@@ -85,7 +93,8 @@ class PairingWirelessDebugging(
         pairingPort = -1
         stopPairingService()
         mutableState.value = if (hasPairingKey()) {
-            DebugConnectionState.Disconnected(DebugDisconnectReason.CONNECTION_TIMEOUT)
+            // A cancel says nothing about the link; keep the last known truth instead of inventing a failure.
+            lastLinkedState()
         } else {
             DebugConnectionState.Unpaired
         }
@@ -151,7 +160,8 @@ class PairingWirelessDebugging(
             stopPairingService()
             val failure = classify(result)
             mutableState.value = if (hasPairingKey()) {
-                DebugConnectionState.Disconnected(DebugDisconnectReason.CONNECTION_TIMEOUT)
+                // A failed attempt does not disconnect an existing pairing.
+                lastLinkedState()
             } else {
                 DebugConnectionState.Unpaired
             }
@@ -171,7 +181,8 @@ class PairingWirelessDebugging(
             mutableState.value = if (ok) {
                 DebugConnectionState.Ready(DebugConnectionId(UUID.randomUUID().toString()))
             } else {
-                DebugConnectionState.Disconnected(DebugDisconnectReason.CONNECTION_TIMEOUT)
+                // Not a timeout: the pairing stands, this app just could not build its shell.
+                DebugConnectionState.Disconnected(DebugDisconnectReason.LINK_FAILED)
             }
         }
     }

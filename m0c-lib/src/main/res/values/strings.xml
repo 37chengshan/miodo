@@ -36,4 +36,5 @@
     <string name="vd_pair_cancelled">已取消配对</string>
     <string name="vd_pair_forgotten">已取消配对，钥匙已删除</string>
     <string name="vd_pair_enter">输入配对码</string>
+    <string name="vd_pair_cancel_action">取消配对</string>
 </resources>

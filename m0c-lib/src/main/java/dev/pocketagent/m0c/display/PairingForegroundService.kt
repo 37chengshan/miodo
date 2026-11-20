@@ -65,6 +65,11 @@ class PairingForegroundService : Service() {
         // found, and the process died with it, so nothing has bound the holder yet. Without this the code
         // would be typed, sent, and silently dropped.
         runCatching { VdPairing.install(applicationContext) }
+        if (intent?.action == null || intent.action == ACTION_RETRY) {
+            // A new attempt starts from a clean slate: a leftover "unpaired" result next to a fresh "found the
+            // pairing service" prompt reads as if the pairing had already failed.
+            manager.cancel(ID_RESULT)
+        }
         when (intent?.action) {
             ACTION_REPLY -> {
                 // The port is the one this notice was built for; a missing extra is a failure, not a guess.
@@ -208,7 +213,8 @@ class PairingForegroundService : Service() {
     private fun cancelAction(): Notification.Action =
         Notification.Action.Builder(
             null,
-            getString(R.string.vd_pair_cancelled),
+            // An action is a verb; `vd_pair_cancelled` is the result sentence and reads wrong as a button.
+            getString(R.string.vd_pair_cancel_action),
             PendingIntent.getService(
                 this,
                 REQUEST_CODE_CANCEL,
