@@ -53,6 +53,15 @@ object HelperProtocol {
          */
         data class Heartbeat(val displayId: Int) : Reply
 
+        /**
+         * `NOTE <text>` — a diagnostic line the helper emits while starting up.
+         *
+         * The helper reports what it decided (which flags, whether a fallback is in use) on stdout
+         * before the display exists. Those lines are not answers: a reader that returned the first
+         * line it saw would report "the helper is unsupported" for a helper that is working perfectly.
+         */
+        data class Note(val text: String) : Reply
+
         /** `ERROR …` / `STREAM_FAILED …` / `LAUNCH_FAILED …` — a refusal with the helper's words. */
         data class Failed(val detail: String) : Reply
 
@@ -71,6 +80,7 @@ object HelperProtocol {
         if (text.isEmpty()) return Reply.Unexpected("")
         if (text.length > MAX_LINE_CHARS) return Reply.Failed("reply_too_long")
         if (text == "NOFRAME") return Reply.NoFrame
+        if (text.startsWith("NOTE ")) return Reply.Note(text.removePrefix("NOTE "))
         if (text == "HB" || text.startsWith("HB ")) {
             // A heartbeat that cannot name its display is a broken helper, not an answer: reporting it
             // as unknown would let a reader treat it as an unexpected (passthrough) reply.

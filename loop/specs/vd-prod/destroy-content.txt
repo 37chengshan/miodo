@@ -1,0 +1,29 @@
+# The virtual display's task must not land on display 0 (integrate cca8bc2 finding)
+emulator-5560, API 35 userdebug; adbd already shell; no root used
+
+## normal end: replay leg (tap:Network → done), display released
+11-19 22:09:51.573 18012 18114 I M0C     : task-display ok display=6 lease=lease-task-dis-1795154990901-1
+11-19 22:09:54.606 18012 18114 I M0C     : display-tasks-release display=6 removed=1 tasks=[51]
+11-19 22:09:56.620 18012 18114 I M0C     : task-display released display=6
+
+## after the task
+display 0 topResumedActivity:     topResumedActivity=ActivityRecord{99b88c2 u0 dev.pocketagent.appui.proto/dev.pocketagent.appui.MainActivity t59}
+display 0 focus:   mCurrentFocus=Window{6b07e9 u0 dev.pocketagent.appui.proto/dev.pocketagent.appui.MainActivity}
+settings window visible: 0
+virtual displays: 0
+helpers: 0
+
+## the heartbeat path: app killed while the display is live
+both up at poll 10 (virtual=3 helper=2) -> am force-stop
+t=1s virtual=3 helper=2 top=com.android.chrome/...FirstRunActivity
+t=2s virtual=0 helper=1 top=com.android.chrome/...FirstRunActivity
+t=3s virtual=0 helper=0 top=com.android.chrome/...FirstRunActivity
+t=5s virtual=0 helper=0 top=com.android.chrome/...FirstRunActivity
+(the owner's own app stayed in front the whole time; Settings never appeared on display 0)
+
+## flags actually set by the helper (from its stdout, NOTE line)
+(the helper's own stdout for one run:)
+  NOTE destroy_content_on_removal=1 flags=65793
+  OK display=9 size=1080x2400
+  HB 9
+  flags=65793 = 0x10101 = PUBLIC(1) | STEAL_TOP_FOCUS_DISABLED(0x10000) | DESTROY_CONTENT_ON_REMOVAL(0x100)

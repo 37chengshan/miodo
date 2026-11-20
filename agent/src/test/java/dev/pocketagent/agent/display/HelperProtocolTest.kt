@@ -26,6 +26,17 @@ class HelperProtocolTest {
     }
 
     @Test
+    fun aStartupNoteIsItsOwnKindOfLine() {
+        // Notes are status, not answers. If a reader confuses them, a helper that reports its flags is
+        // reported as unsupported (that happened in a device run).
+        assertEquals(
+            HelperProtocol.Reply.Note("destroy_content_on_removal=1 flags=65793"),
+            HelperProtocol.parse("NOTE destroy_content_on_removal=1 flags=65793"),
+        )
+        assertTrue(HelperProtocol.parse("NOTE") is HelperProtocol.Reply.Unexpected)
+    }
+
+    @Test
     fun theStreamReplyCarriesAUsableLoopbackPort() {
         val reply = HelperProtocol.parse("STREAMING 41234 fps=60")
         assertEquals(HelperProtocol.Reply.Streaming(41234, 60), reply)

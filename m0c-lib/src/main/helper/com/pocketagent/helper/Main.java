@@ -247,7 +247,22 @@ public final class Main {
             flags |= DisplayManager.class
                     .getField("VIRTUAL_DISPLAY_FLAG_STEAL_TOP_FOCUS_DISABLED").getInt(null);
         } catch (ReflectiveOperationException e) {
-            emit("WARN STEAL_TOP_FOCUS_DISABLED unavailable: " + e);
+            emit("NOTE steal_top_focus_disabled unavailable: " + e);
+        }
+        // The tasks on this display belong to the task that made it. When the display goes away the
+        // platform's default is to move them back to display 0 — so a task that just finished puts
+        // its app on top of whatever the owner was reading. This flag destroys that content instead,
+        // and it is a hidden one (1 << 8): a shell process may use it, an app may not.
+        //
+        // The flag is reported either way. If a build ignores it, the app's release path still removes
+        // the display's tasks first (see TaskDisplay): two defences, and the log says which one ran.
+        try {
+            java.lang.reflect.Field destroy = DisplayManager.class
+                    .getField("VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL");
+            flags |= destroy.getInt(null);
+            emit("NOTE destroy_content_on_removal=1 flags=" + flags);
+        } catch (ReflectiveOperationException e) {
+            emit("NOTE destroy_content_on_removal unavailable: " + e);
         }
         setFlags.invoke(builder, flags);
 
