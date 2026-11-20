@@ -420,9 +420,16 @@ class RealCallControllerTest {
 
         // The phrase arrives through the conversation's confirm window.
         conversation.onConfirmHeard("确认发送")
-        awaitUi(controller, description = "unlock up") { it == CallUi.Verifying }
-        assertEquals(1, session.allows)
-        assertEquals("the panel says the unlock is up", CallUi.Verifying, controller.state.value)
+        // The assertion is inside the wait. Reading `state.value` again afterwards is a later snapshot, and the
+        // controller can have moved on from Verifying in between — the same shape as the flake above.
+        awaitUi(controller, description = "unlock up") {
+            if (it == CallUi.Verifying) {
+                assertEquals(1, session.allows)
+                true
+            } else {
+                false
+            }
+        }
 
         // A second phrase, and a button press: neither may send again.
         conversation.onConfirmHeard("确认发送")

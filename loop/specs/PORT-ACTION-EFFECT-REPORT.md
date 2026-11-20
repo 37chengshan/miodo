@@ -8,9 +8,12 @@
 跑完之前就读了 storage。改成轮询 storage 的尺寸（同时推进 compose 的虚拟帧时钟，否则只 sleep 会空转），
 断言没有被放宽 —— 真没删仍然会红，只是不再因为机器慢 100 ms 而红。
 
-**连跑中发现第二个偶发**：`RealCallControllerTest.aWaitingApprovalIsReadOutAndTheWindowOpensOnlyAfterThePrompt`
-在 `awaitUi` 返回之后**又读了一次** `state.value`，那是更晚的第二个快照，控制器可能已经走过 `Confirm`。
-断言改到等待的 predicate 里面，同一时刻取状态与 TTS 行。
+**连跑中发现同型的第二、第三个偶发**，都在 `RealCallControllerTest`，成因完全一样：`awaitUi` 等待的是
+**一个瞬时**状态（`Confirm`、`Verifying`），而返回之后**又读了一次** `state.value` —— 那是更晚的第二个快照，
+控制器已经走过那个状态。两处都把断言搬进 wait 的 predicate 里，同一时刻取状态与它的伴随事实。
+
+这三处合起来是同一个教训：**等待本身不是同步点**，只有「等待时读到的那个值」才是。所以我先只改了
+`DeleteRaceGateTest` 就跑 5 次，第 4 次换了个测试红；改完第二个又跑，第 5 次红了第三个。逐个修完再跑才算数。
 
 ## 1. 动作效果判定（Mika ActionEffect，Apache-2.0）
 
@@ -72,3 +75,23 @@
 
 `ModelDisplayPlannerTest` 的**工具白名单**按新工具更新（那条测试本来就在守护「只提供循环真能做的工具」，
 加工具是有意的契约变更，`open_app` 仍然禁止）。
+
+## 6. 验收
+
+- **appui 全量 `--rerun-tasks` 连跑 5 次：5/5 exit=0**（三处偶发逐个修完后才算数）。
+- 四模块 `--rerun-tasks`，真实退出码 **EXIT=0**：**1226 tests / 0 failures**
+  （m0c-core 247、m0c-lib 85、agent 581、appui 313）。本轮新增 28 条。
+
+约束核对：未改 Compose 页面/布局；未碰 `DisplayObservationBackendImpl` / `DisplayPlanningView`；
+`ModelDisplayPlanner` 只加了两个 ToolSpec 与解析分支（提示词正文未动，留给主控解冲突）；
+未调用真实模型；未使用 5560。Poki 与 Mika 的来源已在文件头与根 `NOTICE` 写明。
+
+## 7. 没做 / 需要主控知道
+
+1. **效果判定尚未接到循环的下一轮**：`ActionEffect` / `feedback()` 是判定与文案，把 `effect.*` 真正塞进给
+   模型的下一轮需要改 `DisplayAgentLoop` 的观察与反馈通道，而 A 正在改观察层。这是「接线」不是「实现」，
+   判定本身有 14 条测试。
+2. **`wait_until` 的 `settled` 分支没有接**：`ScreenSearch.settled` 有测试，但工具参数里只暴露了
+   `text` / `gone` / `timeout_ms`。原因同上：要「等静止」得连续读两屏，那是循环的事。
+3. **`scroll_to` 的预算跨轮计数**在本层没有持久化：step 每轮独立，滑了几次由循环记。当前实现每轮滑一次、
+   读到目标就停；预算上限 `maxSwipes` 由模型参数给出但没有跨轮账本。
