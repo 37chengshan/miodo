@@ -81,6 +81,14 @@ class EngineSession(
      */
     private val loopPlanner: dev.pocketagent.agent.display.DisplayPlanner? = null,
     /**
+     * The plan a replay run uses instead of asking a model.
+     *
+     * A device harness proves the *wiring* — right display, every action through the gate, steps on the row —
+     * and a model leg would need a key on a machine that must not have one. When a replay planner is supplied,
+     * the route it walks is supplied too; otherwise the harness would still need a model for the first turn.
+     */
+    private val replayPlan: AgentPlan? = null,
+    /**
      * Where a task's display comes from.
      *
      * A seam because the device layer needs a Context, a shell and a helper process, none of which a unit
@@ -268,7 +276,8 @@ class EngineSession(
             val result = runCatching {
                 // runInterruptible: cancelling this job interrupts the blocking await(), which the
                 // client contract treats as cancel() — the HTTP stream really stops.
-                kotlinx.coroutines.runInterruptible(Dispatchers.IO) { planner.plan(text, planContext) }
+                // A replay run has its route already; asking a model for one would make the harness need a key.
+                replayPlan ?: kotlinx.coroutines.runInterruptible(Dispatchers.IO) { planner.plan(text, planContext) }
             }
             flushJob?.cancel()
             // An older send (stopped, reset, replaced) must not finish, report, or start anything.
