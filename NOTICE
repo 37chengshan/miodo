@@ -88,3 +88,57 @@ Logic and data only; the Swift sources were rewritten in Kotlin. No iOS bundle i
             native/ios/PokiCore/Sources/PokiCore/Repair.swift
             native/ios/PokiCore/Sources/PokiCore/Routines.swift (the close loop, ~1200-1280)
                                                           → m0c-lib/.../display/PopupDismiss.kt
+
+Portions derived from wangzan101/Mika (Apache-2.0)
+------------------------------------------------
+
+The follow-up queue, the scheduled/conditional task engine and the screen wake lock are derived from:
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    app/src/main/java/com/wangzan101/mika/task/FollowUpQueue.kt
+            app/src/main/java/com/wangzan101/mika/task/TaskRegistry.kt   (TaskCenter's queue rules)
+            app/src/main/java/com/wangzan101/mika/task/TaskService.kt     (queue, its drain, and the
+                                                                          scheduled-run entry)
+            app/src/main/java/com/wangzan101/mika/task/TriggerRuntime.kt
+            app/src/main/java/com/wangzan101/mika/task/LocalScheduleAdmin.kt
+            app/src/main/java/com/wangzan101/mika/task/FileTriggerStore.kt
+            app/src/main/java/com/wangzan101/mika/task/KeepAwake.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/trigger/Triggers.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/trigger/ConditionCheck.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/trigger/ConditionOutcome.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/trigger/PlanEditor.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/trigger/ScheduleAdmin.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/observation/Untrusted.kt
+  Tests:    app/src/test/java/com/wangzan101/mika/task/FollowUpQueueTest.kt
+            app/src/test/java/com/wangzan101/mika/task/FileFollowUpStoreTest.kt
+            app/src/test/java/com/wangzan101/mika/task/FollowUpDrainTest.kt
+            core/src/test/kotlin/com/wangzan101/mika/core/trigger/*.kt
+  Licence:  Apache License 2.0
+
+Where the port lives:
+
+  m0c-core/src/main/kotlin/dev/pocketagent/trigger/   Triggers.kt, ConditionCheck.kt, ConditionOutcome.kt,
+                                                     PlanEditor.kt, ScheduleAdmin.kt, TriggerCodec.kt,
+                                                     FileTriggerStore.kt, Untrusted.kt
+  agent/src/main/java/dev/pocketagent/agent/queue/   FollowUpQueue.kt
+  agent/src/main/java/dev/pocketagent/agent/trigger/ TriggerRuntime.kt
+  agent/src/main/java/dev/pocketagent/agent/       KeepAwake.kt
+
+The tests that came across are named after Mika's originals and keep their assertions; each ported file
+carries a header naming its source. Changes made while porting (each is also stated in the file it affects):
+
+  - kotlinx.serialization is not introduced. `:m0c-core` is plain JVM with its own strict JSON tree, so the
+    plan format lives in `TriggerCodec` and the queue's format in `FollowUpQueue`. Mika's primary-file /
+    `.conditions` sidecar split is therefore gone: it existed so an older release could still read the main
+    file, and there is no older release of this app.
+  - Mika's `TaskCenter` capacity queue, parallel slots, `ResourceScheduler` and channel (`RunProvenance` /
+    `ChannelPeer`) layers are not ported: this app runs one task at a time in one conversation, and has no
+    channel layer. The queue rules that survive that cut are in `FollowUpQueue` and `TaskCenterState`'s
+    equivalent, `EngineSession` (one run, the rest queued, drained on every way a run ends).
+  - the scheduled entry calls this app's `EngineSession` through `TriggerHost` rather than Mika's
+    `TaskService`.
+  - `KeepAwake` drops `TaskState.Held` (there is no capacity queue), so "still working" is `Running`.
+
+No upstream NOTICE file existed at that commit; this attribution was written from its LICENSE and its
+per-file headers.

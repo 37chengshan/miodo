@@ -20,8 +20,10 @@ android {
 
 dependencies {
     implementation(project(":m0c-lib"))
-    // App-blocklist lives in the engine core, and the session refuses a blocked plan before dispatch.
-    implementation(project(":m0c-core"))
+    // App-blocklist lives in the engine core, and the session refuses a blocked plan before dispatch. `api`: the
+    // scheduling contract the app's plans page implements names core types (TriggerDefinition, TriggerSnapshot),
+    // so a host must see them to implement or read it.
+    api(project(":m0c-core"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.1")
     compileOnly("org.json:json:20250517")

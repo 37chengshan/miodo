@@ -1,5 +1,7 @@
 package dev.pocketagent.agent
 
+import dev.pocketagent.agent.queue.QueuedFollowUp
+import dev.pocketagent.agent.trigger.ScheduledTasks
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,7 +67,35 @@ interface AgentSession {
 
     /** The owner takes over: the task's app moves to the owner's screen and the agent waits. */
     fun takeOver() {}
+
+    // ---- the queue of tasks waiting behind the running one ----
+
+    /**
+     * Lines the owner sent while a task was running, in order, plus lines a scheduled task could not start.
+     *
+     * This is the whole UI contract for the queue: render [QueuedFollowUp.text] newest-last, hide anything with
+     * [QueuedFollowUp.claimed], and offer [cancelQueued] on the rest. A session that has no queue (the scripted
+     * gallery, test fakes) keeps the empty default.
+     */
+    val queued: StateFlow<List<QueuedFollowUp>> get() = NO_QUEUE
+
+    /** Cancels a line that has not started yet. False when it already started (the owner stops that run instead). */
+    fun cancelQueued(id: String): Boolean = false
+
+    /** Drops every waiting line for this conversation. */
+    fun clearQueue() {}
+
+    // ---- scheduled and conditional tasks ----
+
+    /**
+     * The plans page's data and operations; null in a session that does not schedule (the gallery, test fakes).
+     *
+     * The UI reads [ScheduledTasks.plans] (every plan plus the window ledger, so a plan's last result can be
+     * shown) and [ScheduledTasks.upcomingTimes] for the editor's "next three runs" preview.
+     */
+    val scheduled: ScheduledTasks? get() = null
 }
 
+private val NO_QUEUE: StateFlow<List<QueuedFollowUp>> = MutableStateFlow(emptyList<QueuedFollowUp>()).asStateFlow()
 private val NO_FRAME: StateFlow<LiveFrame?> = MutableStateFlow<LiveFrame?>(null).asStateFlow()
 private val NO_STREAM: StateFlow<LiveStream?> = MutableStateFlow<LiveStream?>(null).asStateFlow()

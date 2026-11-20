@@ -48,7 +48,8 @@ class AgentRunService : Service() {
         super.onDestroy()
     }
 
-    private fun ensureChannel() {
+    /** Creates the run channel if it is missing. Also used by scheduled-task notices, which share it. */
+    fun ensureChannel() {
         if (Build.VERSION.SDK_INT < 26) return
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL) == null) {
@@ -59,6 +60,17 @@ class AgentRunService : Service() {
     }
 
     companion object {
+        /** Creates this service's notification channel on a host that only needs to notify (a reminder). */
+        fun ensureChannel(context: Context) {
+            if (Build.VERSION.SDK_INT < 26) return
+            val nm = context.getSystemService(NotificationManager::class.java)
+            if (nm.getNotificationChannel(CHANNEL) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL, "Agent task", NotificationManager.IMPORTANCE_LOW),
+                )
+            }
+        }
+
         const val CHANNEL = "agent_run"
         const val DEFAULT_NOTIFICATION_ID = 0x4147454e
         private const val TAG = "AgentRunService"
