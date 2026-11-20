@@ -47,6 +47,16 @@ sealed interface Row {
         val state: TaskState,
         val startedAt: Long,
         val endedAt: Long? = null,
+        /**
+         * Why the task ended, in the owner's terms, when the card must lead with it.
+         *
+         * A failed run's first line is the reason, not the app's name repeated: "the model service
+         * rejected the key" is what they need to read, and it used to be only a chat line below a card
+         * that said "Settings, not finished".
+         */
+        val reason: String? = null,
+        /** Where to go to fix [reason], when the app has a page for it. */
+        val suggestion: ModelSuggestion? = null,
     ) : Row
 }
 

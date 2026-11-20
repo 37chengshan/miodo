@@ -58,4 +58,11 @@
     <string name="agent_refusal_no_launcher">it has no app to open</string>
     <string name="agent_refusal_blocked">it is on the list of apps I never touch (bank, wallet, password manager)</string>
     <string name="agent_plan_ready_app">Opening %1$s and working through what is on screen.</string>
+    <string name="agent_reason_model_key">the model service rejected the key. Check it under Model &amp; key</string>
+    <string name="agent_reason_model_credit">the model account is out of credit. Top it up with the provider</string>
+    <string name="agent_reason_model_rate">the model service is rate-limiting requests. Try again in a moment</string>
+    <string name="agent_reason_model_server">the model service reported an error on its side. Try again later</string>
+    <string name="agent_reason_model_unreachable">I could not reach the model service. Check the connection</string>
+    <string name="agent_reason_model_reply">the model sent a reply I could not use. Try again</string>
+    <string name="agent_open_model_and_key">Open Model &amp; key</string>
 </resources>

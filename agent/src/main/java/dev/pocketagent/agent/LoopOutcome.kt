@@ -43,6 +43,26 @@ object LoopOutcome {
         LoopHandback.NO_VIEW -> TextKey.ReasonNoView
         LoopHandback.DECLINED -> TextKey.ReasonDeclined
         LoopHandback.NO_LOCK -> TextKey.ReasonNoLock
+        // One key per cause: a rejected key, an empty account, a rate limit, the provider's own error and a
+        // network that cannot reach it are five different next steps, and the card must not blur them.
+        LoopHandback.MODEL_KEY -> TextKey.ReasonModelKey
+        LoopHandback.MODEL_CREDIT -> TextKey.ReasonModelCredit
+        LoopHandback.MODEL_RATE -> TextKey.ReasonModelRate
+        LoopHandback.MODEL_SERVER -> TextKey.ReasonModelServer
+        LoopHandback.MODEL_UNREACHABLE -> TextKey.ReasonModelUnreachable
+        LoopHandback.MODEL_REPLY -> TextKey.ReasonModelReply
+    }
+
+    /**
+     * The settings page a handback can offer, if any.
+     *
+     * A wrong key and an empty account are both fixed on the model page, and saying "check your key" without
+     * a way to get there is the same dead end as the old sentence. Everything else has no page of ours: a
+     * rate limit and a provider outage are waiting, and a network problem is the phone's connection.
+     */
+    fun actionKey(handback: LoopHandback): ModelSuggestion? = when (handback) {
+        LoopHandback.MODEL_KEY, LoopHandback.MODEL_CREDIT -> ModelSuggestion.ModelAndKey
+        else -> null
     }
 
     /** The reason for a handback, reading `pkg` only where the sentence names the app. */

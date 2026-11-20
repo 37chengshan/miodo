@@ -37,6 +37,23 @@ class ChatHistoryTest {
     )
 
     @Test
+    fun aFailedTasksReasonAndActionSurviveARestore() {
+        // A reason is only useful if it is still there when the owner opens the conversation later; the
+        // card also needs the suggestion, or the "check your key" line loses its one tap.
+        val failed = Row.Task(
+            id = 7, title = "open settings", app = "Settings", pkg = "com.android.settings",
+            steps = listOf(Step("opened", StepState.Done)), upcoming = emptyList(),
+            state = dev.pocketagent.agent.TaskState.Failed, startedAt = 1_000L, endedAt = 2_000L,
+            reason = "the model service rejected the key. Check it under Model & key",
+            suggestion = dev.pocketagent.agent.ModelSuggestion.ModelAndKey,
+        )
+        val text = ChatCodec.encode(listOf(StoredChat(id = 1, title = "t", at = 1_000L, rows = listOf(failed))))
+        val back = ChatCodec.decode(text).single().rows.single() as Row.Task
+        assertEquals(failed.reason, back.reason)
+        assertEquals(dev.pocketagent.agent.ModelSuggestion.ModelAndKey, back.suggestion)
+    }
+
+    @Test
     fun everyRowTypeSurvivesARoundTrip() {
         val decoded = ChatCodec.decode(ChatCodec.encode(listOf(StoredChat(7L, "给妈妈发消息", 3_000L, rows))))
         assertEquals(1, decoded.size)
