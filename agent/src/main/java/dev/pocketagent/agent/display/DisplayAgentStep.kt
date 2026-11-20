@@ -54,23 +54,71 @@ class DisplayPlanningView private constructor(
     }
 
     companion object {
+        /**
+         * Why [from] refused, when it did.
+         *
+         * The distinction is the point: `NO_SCREEN` means there is nothing readable at all (the app is not on
+         * this display, another app is in front, the window has no content) and a run that stays here is
+         * genuinely blind. `NOTHING_ACTIONABLE` means the page *is* there and drawn, it simply has no node the
+         * loop may act on yet (mid-load, a list still empty) — waiting is the right answer, and counting it as
+         * "I cannot read the screen" is what reported a page that was visibly on screen as unreadable.
+         */
+        enum class Refusal { NO_SCREEN, NOTHING_ACTIONABLE }
+
+        /** What the last [from] call refused, on this thread. Read immediately after a null answer. */
+        private val lastRefusal = ThreadLocal<Refusal?>()
+
+        fun refusal(): Refusal? = lastRefusal.get()
+
         /** The caller supplies the task's trusted route and an already masked S3 observation. */
+        /**
+         * Where a refusal is reported.
+         *
+         * A seam rather than `android.util.Log` directly: this module's planning layer is pure JVM (its tests
+         * run without an Android runtime, where `Log.i` throws "not mocked"), and the line still has to reach
+         * logcat on a device.
+         */
+        var logger: (String) -> Unit = {}
+
         fun from(observation: Observation, displayId: Int, packageName: String): DisplayPlanningView? {
+            lastRefusal.remove()
             if (observation.generation < 0 || observation.contentVersion < 0) {
+                lastRefusal.set(Refusal.NO_SCREEN)
                 return null
             }
             if (!observation.isOnDisplay(displayId)) {
+                lastRefusal.set(Refusal.NO_SCREEN)
                 return null
             }
             val safe = observation.withoutBlockedApp()
-            if (safe.blockedApp) return null
+            if (safe.blockedApp) {
+                lastRefusal.set(Refusal.NO_SCREEN)
+                return null
+            }
             // A window that is not the task's app is not a view the loop may act on. This is the check that used
             // to live in the observation backend; keeping it here is what makes "another app is in front" a
             // refusal at the planning layer rather than an empty screen that looks like a broken observation.
-            val window = ObservationFacts.foregroundWindow(safe) ?: return null
-            if (window.pkg != packageName || window.windowId <= 0) return null
+            // No window of the task's app in front: the app is not on this display (or something else is).
+            val window = ObservationFacts.foregroundWindow(safe) ?: run {
+                lastRefusal.set(Refusal.NO_SCREEN)
+                return null
+            }
+            if (window.pkg != packageName || window.windowId <= 0) {
+                lastRefusal.set(Refusal.NO_SCREEN)
+                return null
+            }
 
             val elements = safe.elements.filter { it.pkg == window.pkg && it.windowId == window.windowId }
+            // One line, only when this is about to answer "no view", and it says *which* rule refused. Without
+            // it the loop's NO_VIEW is indistinguishable from a backend that read nothing: on the device a page
+            // was loaded and readable (`elements=3`) and the run still reported "I cannot read the screen".
+            val refused = when {
+                elements.isEmpty() -> "no_elements_for_window"
+                elements.none { it.visible } -> "all_invisible"
+                elements.all { it.sensitiveField || (it.role == ElementRole.EDIT_TEXT && it.sensitive) } ->
+                    "all_sensitive"
+                else -> "no_nodes"
+            }
             val occurrences = elements.groupingBy { it.ref }.eachCount()
             val turn = UUID.randomUUID().toString()
             val targets = mutableMapOf<String, Element>()
@@ -84,7 +132,24 @@ class DisplayPlanningView private constructor(
                     PlanningNode(ref, element.role, element.label)
                 }
                 .toList()
-            if (nodes.isEmpty()) return null
+            if (nodes.isEmpty()) {
+                // A page with visible content but nothing actionable is not a missing screen: it is a list that
+                // has not filled in, or a layout still being measured. The loop waits for it rather than
+                // reporting the owner's app as unreadable.
+                // A window of the task's own app is on this display with nodes in it: the page is there. Whether
+                // any of those nodes is *usable* is the other question, and only "no window, or no nodes at all"
+                // means the screen cannot be read. (The device's Wi-Fi page reported three nodes before the list
+                // filled in — overwhelmingly the NOTHING_ACTIONABLE case, not a missing screen.)
+                val kind = Refusal.NOTHING_ACTIONABLE
+                lastRefusal.set(kind)
+                logger(
+                    "planning-view refused=$refused kind=$kind window=${window.pkg}/${window.windowId} " +
+                        "elements=${safe.elements.size} inWindow=${elements.size} " +
+                        "visible=${elements.count { it.visible }} " +
+                        "roles=${elements.groupingBy { it.role }.eachCount()}",
+                )
+                return null
+            }
             return DisplayPlanningView(safe.stamp(), window, nodes, targets)
         }
     }

@@ -62,14 +62,36 @@ class DisplayObservationBackend(
         var captured = runCatching { service.captureAppWindowsOn(displayId) }.getOrNull().orEmpty()
         // The topmost window is the one that counts: mid-transition (a tap that opened a sub-page) the new window
         // is on top but not laid out yet, while the page under it still has content.
-        while (captured.lastOrNull()?.elements.isNullOrEmpty() && System.currentTimeMillis() < deadline) {
-            if (captured.isEmpty()) break
+        //
+        // An **empty** capture is the same situation, not a different one. On the device a tap that opened
+        // `NetworkProviderSettings` produced exactly one empty read and then nothing: the old rule broke out of
+        // the loop immediately on empty (`if (captured.isEmpty()) break`), the caller got an empty observation,
+        // and the run reported "I cannot read the screen" while the page was already up. The window set is
+        // rebuilt during a display transition, so "no windows this instant" means "ask again", and only running
+        // out of time means the display is really gone.
+        while ((captured.isEmpty() || captured.lastOrNull()?.elements.isNullOrEmpty()) &&
+            System.currentTimeMillis() < deadline
+        ) {
+            // An empty capture has two causes with the same answer — ask again — and the device showed both:
+            // the window set is being rebuilt, or a window is on the display but its `root` has not been handed
+            // to the accessibility service yet. `lastCaptureNote` is which one it was.
             Thread.sleep(50)
             captured = runCatching { service.captureAppWindowsOn(displayId) }.getOrNull().orEmpty()
         }
-        // No window at all means the display is gone, is empty, or the lease died — all "not observable".
+        // No window at all *after waiting the whole ceiling* means the display is gone, is empty, or the lease
+        // died — all "not observable". This is now the only way to reach it.
+        //
+        // The distinction this line makes matters to the owner: `capture=wNNN=no_root` means the page is there
+        // and the service was never handed its content (the device showed this for 24 s on the Wi-Fi page),
+        // while an empty inventory means nothing is on the display at all. Both end as "not observable" here —
+        // there is genuinely nothing to read — but the reason travels in the log instead of being guessed.
         if (captured.isEmpty()) {
             stamp = null
+            android.util.Log.i(
+                "M0C",
+                "vd-observe display=$displayId empty after ${timeoutMillis}ms; not observable " +
+                    "known=${service.displayInventory()} capture=${service.lastCaptureNote}",
+            )
             return empty(taskId, epoch)
         }
         // FIX3: "active" is the window the *platform* marks as such. On a virtual display nothing marks the

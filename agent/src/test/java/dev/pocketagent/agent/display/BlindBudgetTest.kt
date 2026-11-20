@@ -37,10 +37,16 @@ class BlindBudgetTest {
     /** A screen with something actionable: the loop can plan from it. */
     private fun readable(generation: Long) = observation(generation, label = "Network & internet")
 
-    /** The same app, but nothing to act on — a display that exists and has not been drawn yet. */
-    private fun blank(generation: Long) = observation(generation, label = null)
+    /**
+     * The app's window is **not there at all**: the display exists and the app has not opened on it.
+     *
+     * This is what the blind allowance is for. A window that *is* there with nothing in it yet is a different
+     * state — a page loading — and it is covered by [LoadingPageTest]; treating that as "cannot read the
+     * screen" is what ended the device's Wi-Fi run early.
+     */
+    private fun blank(generation: Long) = observation(generation, label = null, windowless = true)
 
-    private fun observation(generation: Long, label: String?): Observation {
+    private fun observation(generation: Long, label: String?, windowless: Boolean = false): Observation {
         val window = Window(pkg = pkg, type = WindowType.APPLICATION, windowId = 7, displayId = display)
         val elements = if (label == null) {
             // No elements at all: `DisplayPlanningView.from` returns null for this, which is the state a
@@ -57,7 +63,8 @@ class BlindBudgetTest {
         return Observation(
             taskId = "t", epoch = 1, capturedAt = generation * 100, displayId = display,
             incarnation = "lease", generation = generation, contentVersion = generation,
-            windows = listOf(window), elements = elements,
+            windows = if (windowless) emptyList() else listOf(window),
+            elements = elements,
         )
     }
 

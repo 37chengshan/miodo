@@ -399,18 +399,63 @@ class M0cService : AccessibilityService() {
         return runCatching { perDisplay?.get(displayId) }.getOrNull().orEmpty()
     }
 
+    /**
+     * What the accessibility service currently knows about each display, for the one log line that answers
+     * "the app is on screen but we read nothing".
+     *
+     * `windowsOnAllDisplays` is filled by the platform's own pushes, so a display that stops appearing here is
+     * a display this service is no longer told about — a different failure from "the window has no elements",
+     * and the two were indistinguishable in the logs from the device run.
+     */
+    fun displayInventory(): String {
+        val perDisplay: android.util.SparseArray<List<AccessibilityWindowInfo>>? =
+            runCatching { windowsOnAllDisplays }.getOrNull()
+        if (perDisplay == null) return "unavailable"
+        if (perDisplay.size() == 0) return "none"
+        val parts = mutableListOf<String>()
+        for (i in 0 until perDisplay.size()) {
+            val id = perDisplay.keyAt(i)
+            val list = perDisplay.valueAt(i).orEmpty()
+            val windows = list.joinToString(" ") { window ->
+                val pkg = runCatching { window.root?.packageName?.toString() }.getOrNull() ?: "-"
+                "w${window.id}=$pkg/${window.type}"
+            }
+            parts += "$id:[$windows]"
+        }
+        return parts.joinToString(",")
+    }
+
     fun captureAppWindowsOn(displayId: Int): List<CapturedWindow> =
         onMain { captureFrom(windowsForDisplay(displayId), displayId) }
 
     fun captureAppWindows(): List<CapturedWindow> = captureAppWindowsOn(0)
 
+    /**
+     * Why the last capture on a display came back the way it did, for the one log line that answers "the app is
+     * on screen but we read nothing".
+     *
+     * The case this exists for: a window that is plainly on the display (`TYPE_APPLICATION`, visible) answers
+     * `root == null` for a moment after an activity change. Dropping it silently made that look exactly like an
+     * empty display, and the run reported "I cannot read the screen" while the page was loaded.
+     */
+    @Volatile
+    var lastCaptureNote: String = ""
+        private set
+
     private fun captureFrom(all: List<android.view.accessibility.AccessibilityWindowInfo>, displayId: Int): List<CapturedWindow> =
         onMain {
             val result = mutableListOf<CapturedWindow>()
+            val skipped = mutableListOf<String>()
             for (window in all.sortedBy { it.layer }) {
                 if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
-                val root = runCatching { window.root }.getOrNull() ?: continue
-                val pkg = root.packageName?.toString() ?: continue
+                val root = runCatching { window.root }.getOrNull()
+                if (root == null) {
+                    // Not "nothing to see": a window whose root the service has not been given yet. The caller
+                    // waits and asks again; this note is what says so in a log.
+                    skipped += "w${window.id}=no_root"
+                    continue
+                }
+                val pkg = root.packageName?.toString() ?: run { skipped += "w${window.id}=no_pkg"; continue }
                 // Whitelist, not a blacklist: only a window attributed to the bundled inbox
                 // activity (and only when that activity declares its own task affinity) may be
                 // observed. Every other own window — chat, settings, approval — is own UI and
@@ -441,6 +486,7 @@ class M0cService : AccessibilityService() {
                     displayId = displayId,
                 )
             }
+            lastCaptureNote = if (skipped.isEmpty()) "ok" else skipped.joinToString(",")
             result
         }
 
@@ -629,7 +675,11 @@ class M0cService : AccessibilityService() {
             // there). Same display→windows rule as captureAppWindowsOn, kept in one helper.
             val all = windowsForDisplay(target.displayId)
             for (window in all) {
-                if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    // fall through to the resolution below
+                } else {
+                    continue
+                }
                 val root = runCatching { window.root }.getOrNull() ?: continue
                 val pkg = root.packageName?.toString() ?: continue
                 // Whitelist: an own window is resolvable only when it is attributed to the

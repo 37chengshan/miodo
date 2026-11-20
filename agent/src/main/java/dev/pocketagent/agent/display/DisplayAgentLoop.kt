@@ -163,6 +163,11 @@ internal class DisplayAgentLoop(
         var blindSince: Long? = null
         /** Reads spent on the current unreadable stretch; the backstop for a clock that does not move. */
         var blindReads = 0
+        /** When the current "page is there but has nothing actionable" stretch started, in budget time. */
+        var pageSeenSince: Long? = null
+        /** Reads spent on the current "page is there, nothing actionable" stretch; the clock-independent ceiling. */
+        var emptyPageReads = 0
+
 
         while (true) {
             if (turns >= budget.maxTurns) return LoopResult.HandedBack(LoopHandback.TURNS)
@@ -182,6 +187,30 @@ internal class DisplayAgentLoop(
             // visible to act on. That is a moment, not a verdict: let it settle, and hand back only when it stays
             // unreadable. It does not count toward "the screen stopped changing" either.
             val view = DisplayPlanningView.from(observation, displayId, packageName)
+            if (view == null) {
+                // A page that exists and is drawn but has nothing to act on yet is not the same failure as a
+                // screen that cannot be read at all. The first is a list still loading (the device's Wi-Fi page
+                // showed three nodes and then a full list), and waiting is correct; the second is what NO_VIEW
+                // is for. Only the second spends the blind allowance.
+                if (DisplayPlanningView.refusal() == DisplayPlanningView.Companion.Refusal.NOTHING_ACTIONABLE) {
+                    if (!firstViewSeen) firstViewSeen = true
+                    // The page counts as seen, so the short allowance applies from here on; it is also a real
+                    // reason to keep asking, and a screen that never gains a node still ends as NO_VIEW on the
+                    // same budget rather than looping.
+                    val nowNotEmpty = elapsed.budgetNow()
+                    val sinceEmpty = pageSeenSince ?: nowNotEmpty.also { pageSeenSince = it }
+                    // Same backstop as the blind budget: this allowance is measured on an injected clock, and a
+                    // clock that never advances must not turn "the list is still loading" into a loop that never
+                    // returns. A page that has produced nothing for this many reads is stuck, whatever the clock
+                    // says.
+                    emptyPageReads++
+                    if (nowNotEmpty - sinceEmpty >= EMPTY_PAGE_MS || emptyPageReads > MAX_BLIND_READS_CEILING) {
+                        return LoopResult.HandedBack(LoopHandback.NO_VIEW)
+                    }
+                    settle()
+                    continue
+                }
+            }
             if (view == null) {
                 // Time, not a count of reads. A cold start is the case this exists for: on the device the
                 // target's first window appeared 2.4 s after `am start` and the old three-read budget gave up
@@ -205,12 +234,20 @@ internal class DisplayAgentLoop(
             }
             blindSince = null
             blindReads = 0
+            pageSeenSince = null
+            emptyPageReads = 0
             firstViewSeen = true
 
+            // "The screen stopped changing" is a verdict about a screen the loop could *act on*, and a page
+            // still filling in never reaches this line: it `continue`s above as NOTHING_ACTIONABLE, so its
+            // identical-looking reads cannot accumulate into STRANDED. That is deliberate — loading looks
+            // identical precisely because it is loading.
             val signature = signatureOf(observation)
             identical = if (signature == previous) identical + 1 else 0
             previous = signature
-            if (identical >= budget.maxIdenticalObservations - 1) return LoopResult.HandedBack(LoopHandback.STRANDED)
+            if (identical >= budget.maxIdenticalObservations - 1) {
+                return LoopResult.HandedBack(LoopHandback.STRANDED)
+            }
 
             // The model call is the one step that can fail for reasons that have nothing to do with this
             // phone. A key the provider rejected used to escape from here and be reported by the caller as
@@ -364,6 +401,20 @@ internal const val BLIND_BEFORE_FIRST_VIEW_MS = 12_000L
  * within a couple of seconds, and waiting longer on a dead screen only makes the failure slower to report.
  */
 internal const val BLIND_AFTER_FIRST_VIEW_MS = 3_000L
+
+/**
+ * How long a page that is visibly there may keep having nothing to act on.
+ *
+ * This is not the blind allowance: the screen *is* readable, it just has no node the loop may use — a list
+ * that has not filled in yet, a layout still being measured. On the device the Wi-Fi page showed three nodes
+ * and then a full list, so waiting is the correct answer.
+ *
+ * It is the same size as the cold-start allowance on purpose. "The page has not appeared" and "the page has
+ * appeared but has nothing in it yet" are the same wait from the owner's side, and giving the second a
+ * shorter budget (6 s was the first attempt) reintroduced the very bug this file is about: a slow list ended
+ * the run a few seconds before it would have worked.
+ */
+internal const val EMPTY_PAGE_MS = 12_000L
 
 /**
  * A hard ceiling on reads spent on one unreadable stretch, independent of the clock.
