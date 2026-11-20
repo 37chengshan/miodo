@@ -9,6 +9,14 @@ enum class DebugDisconnectReason {
     NETWORK_LOST,
     DEBUGGING_DISABLED,
     CONNECTION_TIMEOUT,
+
+    /**
+     * The pairing is fine; this app could not build its own shell to the phone's adbd.
+     *
+     * Separate from [CONNECTION_TIMEOUT] because that one is about the pairing code expiring, and telling an
+     * owner who just paired successfully that their code timed out is both wrong and unactionable.
+     */
+    LINK_FAILED,
 }
 
 sealed interface DebugConnectionState {

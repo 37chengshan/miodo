@@ -153,3 +153,45 @@ arm 从空目录生成 K2 并写盘** —— adbd 只授权了 K1，所以这台
 **变异**：去掉 `resolvedIdentity` 创建时的 `persistIdentity` → 上面 5 条全红。还原后全绿。
 
 回归：`m0c-core` / `m0c-lib` / `agent` / `appui` 四模块 `--rerun-tasks` 全绿。
+
+## 7. FIX2（主控设备复跑后的三处修正）
+
+### (1) 配对成功后报「超时：配对码只有两分钟」
+
+**根因不是计时器没取消，而是失败原因被写错了。** `armAndPublish()` 把 arm 失败一律记成
+`DebugDisconnectReason.CONNECTION_TIMEOUT`，于是「配对成功 → 紧接着 arm 失败」在 UI 上显示成「配对码过期」。
+计时器在 `stopSelfCleanly()` 里本来就作废（成功/取消/失败都走它），主控推测的那条不是成因。
+
+改法：新增 `DebugDisconnectReason.LINK_FAILED`（配对没问题，是本 app 没能建起到 adbd 的 shell），
+arm 失败、启动时有钥匙但未连上、以及失败/取消后保留上一次已知状态，都用它；`CONNECTION_TIMEOUT` 现在只表示
+「配对码真的过期」。appui 的 why 行加 `pair_why_link`（中英），不再复用超时文案。
+
+> 报错原因错，比不报还糟：它让主人去重新生成一个本来没问题的配对码。
+
+### (2) 旧结果通知与新提示并排
+
+`PairingForegroundService.onStartCommand` 在**新一次尝试**（`action == null` 或 `ACTION_RETRY`）时先
+`manager.cancel(ID_RESULT)`，清掉上一次的「已解除配对」结果。结果通知用独立 id（4712），永远不会覆盖
+主人正在输入的那条提示（4711）。
+
+### (3) 取消按钮复用了结果文案
+
+新增 `vd_pair_cancel_action`（取消配对 / Cancel）给按钮用；`vd_pair_cancelled`（已取消配对 / Pairing
+cancelled）只留给结果通知。
+
+### 测试（新增 10 条）
+
+`PairingStateHonestyTest`（m0c-lib，6）：arm 失败不是超时；有钥匙未连上不谎称超时；失败的一次尝试不动已有配对；
+三种终态都不报过期；`Ready` 仍能被 `onDisconnected` 推进；从未连上时不编造「刚掉线」。
+
+`PairingNoticeWordingTest`（appui，4）：取消按钮 ≠ 结果文案且足够短；两条新文案中英都存在且英文不含 CJK；
+提示 id 4711 与结果 id 4712 不同且 beginPairing 会清旧结果；LINK_FAILED 走 `pair_why_link` 且与超时文案不同。
+
+### 变异
+
+| # | 变异 | 结果 |
+|---|---|---|
+| 1 | arm 失败改回标 `CONNECTION_TIMEOUT` | `PairingStateHonestyTest` **2 红** |
+| 2 | 去掉 beginPairing 里的 `manager.cancel(ID_RESULT)` | `PairingNoticeWordingTest` **1 红** |
+
+回归：四模块 `--rerun-tasks` 全绿，**1021 tests / 0 failures**（m0c-core 218、m0c-lib 42、agent 454、appui 307）。

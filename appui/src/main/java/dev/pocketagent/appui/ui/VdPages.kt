@@ -151,6 +151,9 @@ fun PairingPage(onBack: () -> Unit) {
                     DebugDisconnectReason.NETWORK_LOST -> R.string.pair_why_network
                     DebugDisconnectReason.DEBUGGING_DISABLED -> R.string.pair_why_disabled
                     DebugDisconnectReason.CONNECTION_TIMEOUT -> R.string.pair_why_timeout
+                    // Paired and not connected: the code did not expire, so saying it did would be a lie the
+                    // owner cannot act on.
+                    DebugDisconnectReason.LINK_FAILED -> R.string.pair_why_link
                 })
                 DebugConnectionState.AuthorizationRevoked -> stringResource(R.string.pair_why_revoked)
                 DebugConnectionState.Pairing -> stringResource(R.string.pair_why_waiting)
