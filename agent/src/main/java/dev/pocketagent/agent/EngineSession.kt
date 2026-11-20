@@ -128,7 +128,14 @@ class EngineSession(
      * A seam because it needs a Context, a service and a power manager, none of which a unit test has: what the
      * tests prove is *when* a run holds the locks and gives the sound back, not that a wake lock exists.
      */
-    private val care: () -> dev.pocketagent.m0c.care.DeviceCare? = { dev.pocketagent.m0c.M0cService.instance?.care },
+    private val care: () -> dev.pocketagent.m0c.care.DeviceCare? = {
+        // The service's own instance when it is running, and otherwise one built for the app. The fallback is the
+        // whole point: the case this port exists for is the accessibility service being switched off, and a facade
+        // that only exists while that service is alive could never notice. `install` is idempotent and its shell
+        // source is dynamic, so the two paths converge on one instance either way.
+        dev.pocketagent.m0c.M0cService.instance?.care
+            ?: dev.pocketagent.m0c.care.DeviceCare.installForApp(context)
+    },
 ) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
 
@@ -205,7 +212,17 @@ class EngineSession(
      * through [SharedWakeLock] so a future second task cannot release the first one's hold.
      */
     private val keepAwake = KeepAwake(
-        SharedWakeLock(ScreenWakeLock(context)).lease(),
+        SharedWakeLock(
+            // The owner's "keep the screen on" switch, honoured live and in one place: the screen lock stays the
+            // only one there is (Mika's KeepAwake), and switching it off simply means this port does nothing.
+            object : WakeLockPort {
+                private val real = ScreenWakeLock(context)
+                private fun allowed(): Boolean =
+                    dev.pocketagent.m0c.care.DeviceCare.current()?.keepAwakeEnabled ?: true
+                override fun acquire() { if (allowed()) real.acquire() }
+                override fun release() { real.release() }
+            },
+        ).lease(),
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     )
 
@@ -453,27 +470,6 @@ class EngineSession(
             // its turn instead of being told to press stop.
             enqueue(text, QueuedSource.Explicit)
             return
-        }
-        // W1d: nothing can be driven without the phone-control helper, and on vivo it is the setting that goes
-        // missing (iGuard clears it). Said on the owner's own action, rather than four steps into a run that would
-        // then report "I cannot read the screen".
-        //
-        // Off this thread: the check reads a system setting and, when the owner has allowed a repair, spends a
-        // grace period and a shell round trip. On Main that is an ANR, and every sentence here is advisory — the
-        // run starts either way and reports its own failure honestly if the service really is gone.
-        care()?.let { dc ->
-            scope.launch(Dispatchers.IO) {
-                val key = when (dc.noticeAndMaybeRepair()) {
-                    is dev.pocketagent.m0c.care.AccessibilityNotice.None -> null
-                    is dev.pocketagent.m0c.care.AccessibilityNotice.Repaired -> TextKey.AccessibilityRepaired
-                    is dev.pocketagent.m0c.care.AccessibilityNotice.AskToRepair -> TextKey.AccessibilityOff
-                    is dev.pocketagent.m0c.care.AccessibilityNotice.RepairFailed -> TextKey.AccessibilityRepairFailed
-                    dev.pocketagent.m0c.care.AccessibilityNotice.NoChannel -> TextKey.AccessibilityNoChannel
-                } ?: return@launch
-                scope.launch {
-                    mutable.update { it.copy(rows = it.rows + Row.Assistant(++seq, texts.text(key))) }
-                }
-            }
         }
         // The thought row exists from the first moment, even before any reasoning arrives: the UI
         // shows "thinking · Ns" from it, and it ends when planning ends (whatever the outcome).
@@ -884,6 +880,17 @@ class EngineSession(
                 handbackReason(result.reason, p),
             )
         }
+        // W1d: "I cannot read the screen" has a cause the app can name, and on vivo it is usually that the
+        // accessibility service was switched off under us. Said here rather than on the way into a run: the run's
+        // own outcome is known, so the two sentences cannot describe different runs, and a task that ended for
+        // some other reason says nothing about the helper.
+        val helperLine = if (result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
+            result.reason == dev.pocketagent.agent.display.LoopHandback.NO_VIEW
+        ) {
+            careLine()
+        } else {
+            null
+        }
         // The card leads with the reason when the run failed: a failed task's first line used to be
         // "Settings, not finished", and a wrong key was only explained in the chat below it. The reason is
         // also what carries the way to fix it, so the card and its action cannot disagree.
@@ -903,7 +910,12 @@ class EngineSession(
                 )
             }
         }
-        mutable.update { it.copy(mood = Mood.Done, thinking = false, waiting = null, rows = it.rows + Row.Assistant(++seq, line)) }
+        mutable.update {
+            it.copy(
+                mood = Mood.Done, thinking = false, waiting = null,
+                rows = it.rows + Row.Assistant(++seq, line) + listOfNotNull(helperLine?.let { text -> Row.Assistant(++seq, text) }),
+            )
+        }
         reportWindowOutcome(result)
         drainQueue()
     }
@@ -955,6 +967,24 @@ class EngineSession(
         activeCheckGoal = null
         runCatching { TriggerRuntime.interrupted(context, window, "run did not finish") }
             .onFailure { Log.w("EngineSession", "could not record an interrupted window", it) }
+    }
+
+    /**
+     * What the care facade says about the phone-control helper, or null when there is nothing to say.
+     *
+     * Blocking and deliberately only called from the end of a failed run, which already runs off Main. With the
+     * owner's consent it may restart the helper, which is why the *permission* is checked before anything is
+     * written (see `AccessibilityRepairPolicy.mayRepair`); without it, this only reports.
+     */
+    private fun careLine(): String? {
+        val dc = care() ?: return null
+        return when (val notice = runCatching { dc.noticeAndMaybeRepair() }.getOrNull()) {
+            null, is dev.pocketagent.m0c.care.AccessibilityNotice.None -> null
+            is dev.pocketagent.m0c.care.AccessibilityNotice.Repaired -> texts.text(TextKey.AccessibilityRepaired)
+            is dev.pocketagent.m0c.care.AccessibilityNotice.AskToRepair -> texts.text(TextKey.AccessibilityOff)
+            is dev.pocketagent.m0c.care.AccessibilityNotice.RepairFailed -> texts.text(TextKey.AccessibilityRepairFailed)
+            dev.pocketagent.m0c.care.AccessibilityNotice.NoChannel -> texts.text(TextKey.AccessibilityNoChannel)
+        }
     }
 
     /** The reason a handback gives, as one sentence, from the shared table. */

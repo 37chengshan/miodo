@@ -82,5 +82,5 @@
     <string name="agent_accessibility_off">The phone-control helper is switched off, so I cannot see the screen. Turn it on in Settings › Accessibility, or let me do it (off by default).</string>
     <string name="agent_accessibility_repaired">The phone-control helper was off; I switched it back on.</string>
     <string name="agent_accessibility_repair_failed">The phone-control helper is off and I could not switch it on. Open Settings › Accessibility.</string>
-    <string name="agent_accessibility_no_channel">The phone-control helper is off. There is no paired channel on this phone for me to switch it on, so open Settings › Accessibility.</string>
+    <string name="agent_accessibility_no_channel">The phone-control helper is off. This phone has no paired channel for me to switch it on, so open Settings › Accessibility.</string>
 </resources>
