@@ -208,6 +208,42 @@ class HelperOrphanTest {
     }
 
     @Test
+    fun aStartupNoteIsNotMistakenForAReply() = runBlocking {
+        // The regression this pins: a "NOTE destroy_content_on_removal=1" line arrived first, was
+        // parsed as an unknown reply, and a working helper was reported as HELPER_UNSUPPORTED.
+        val transport = object : ShellTransport {
+            override fun exec(command: String, timeoutMs: Int): String = ""
+            override fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int) = Unit
+            override fun readFile(path: String, timeoutMs: Int): ByteArray? = null
+            override fun open(command: String, timeoutMs: Int): ShellSession = object : ShellSession {
+                private val lines = ArrayDeque(
+                    listOf(
+                        "NOTE destroy_content_on_removal=1 flags=65793",
+                        "NOTE steal_top_focus_disabled unavailable: x",
+                        "OK display=6 size=1080x2400",
+                        "HB 6",
+                    ),
+                )
+                override fun sendLine(line: String) = Unit
+                override fun readLine(timeoutMs: Int): String? =
+                    if (lines.isEmpty()) null else lines.removeFirst()
+                override fun isAlive(): Boolean = true
+                override fun close() = Unit
+            }
+        }
+        val device = LeaseVirtualDisplayDevice(
+            transport = transport,
+            helperJarPath = "/data/local/tmp/pa-helper.jar",
+            helperJarProvider = { ByteArray(16) },
+            displaySpec = spec,
+            clock = { 1_000L },
+        )
+        val created = device.create(conn, spec)
+        assertTrue("startup notes must be skipped, not answered", created is DisplayCreation.Created)
+        assertEquals(6, (created as DisplayCreation.Created).lease.displayId)
+    }
+
+    @Test
     fun aDisplayFailureIsStillReportedWhenNoReplyEverComes() = runBlocking {
         val transport = object : ShellTransport {
             override fun exec(command: String, timeoutMs: Int): String = ""

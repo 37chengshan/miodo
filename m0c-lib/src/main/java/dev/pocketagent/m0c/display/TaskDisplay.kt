@@ -96,6 +96,15 @@ class TaskDisplay(
      * does not start.
      */
     private val reap: ((ShellTransport) -> Unit)? = null,
+    /**
+     * Takes this display's tasks away just before it is released.
+     *
+     * The platform moves a released display's tasks to display 0, which puts a finished task on top of
+     * the owner. The helper also sets `DESTROY_CONTENT_ON_REMOVAL` (that is what covers a killed app),
+     * but a build that ignores the flag would still migrate them, so this runs first while the display
+     * and its shell are both still alive.
+     */
+    private val removeTasks: ((displayId: Int, transport: ShellTransport) -> Unit)? = null,
 ) {
 
     /**
@@ -140,6 +149,12 @@ class TaskDisplay(
         return TaskDisplayStart.OnVirtual(lease, transport) {
             // Idempotent by construction: every ending path may call this and only the first releases.
             if (released.compareAndSet(false, true)) {
+                // Before unregister/close: once the display is gone the platform has already decided
+                // where its tasks go, and "remove" would be aimed at a display that no longer exists.
+                removeTasks?.let { step ->
+                    runCatching { step(lease.displayId, transport) }
+                        .onFailure { log("task-display remove failed ${it.javaClass.simpleName}") }
+                }
                 unregister(lease.displayId, lease.leaseId)
                 device.close(lease)
                 log("task-display released display=${lease.displayId}")

@@ -1065,6 +1065,18 @@ class M0cService : AccessibilityService() {
             unregister = { displayId, leaseId -> unregisterVirtualDisplay(displayId, leaseId) },
             spec = mainDisplaySpec(),
             log = { line -> Log.i(TAG, line); recorder.record("task-display", mapOf("line" to line)) },
+            removeTasks = { displayId, transport ->
+                // Through the shell that made the display: the tasks on it belong to it, and the app
+                // itself may not remove another display's tasks.
+                val result = dev.pocketagent.m0c.display.DisplayTaskRemoval.removeAllOn(displayId) { command ->
+                    transport.exec(command, 8_000)
+                }
+                Log.i(TAG, "display-tasks-release $result")
+                recorder.record(
+                    "display-tasks-release",
+                    mapOf("display" to result.displayId, "removed" to result.removed.size, "error" to result.error),
+                )
+            },
             reap = { transport ->
                 // Orphans only exist when a previous task died without its finally (a process kill), so
                 // this is the one place that can find them: the shell is armed, and nothing is created

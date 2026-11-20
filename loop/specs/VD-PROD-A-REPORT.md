@@ -202,3 +202,40 @@ task-display released display=17
 `helper`、清理失败直接抛。计数那次是实机发现后补的测试（`theCountItselfDoesNotMatchTheCountingProcess`）。
 
 **四模块**：agent 504 / appui 306 / m0c-core 218 / m0c-lib 43，全绿（`--rerun-tasks`）。
+
+## 10. 虚拟屏的 task 不得落到主屏（主控发现的回归）
+
+现象：release 之后 Settings 的 task 被系统迁移到 display 0，直接盖住用户前台
+（topResumedActivity=com.android.settings/.SubSettings on Display #0）。
+
+**两道防线，各自独立可证**
+
+1. **建屏时带 `DESTROY_CONTENT_ON_REMOVAL`**（helper，`1 << 8`，隐藏 flag，shell 身份可用）。
+   设备实测 `flags=65793 = 0x10101`（PUBLIC | STEAL_TOP_FOCUS_DISABLED | DESTROY_CONTENT_ON_REMOVAL）。
+   这是**唯一**能覆盖「App 被杀、没人能执行清理」的防线，所以它必须存在，不能只靠第 2 条。
+2. **release 之前先移除该屏的 task**（`DisplayTaskRemoval`，经已证明的 shell 跑
+   `cmd activity stack list` → `cmd activity stack remove <id>`）。顺序是硬要求：display 一旦
+   unregister/close，平台已经决定了 task 去哪，再 remove 就是打向一个不存在的屏。
+
+**guard**：`removeAllOn(0)` 直接返回 `refused_main_display`，一行命令都不跑——清理逻辑里
+绝不能存在「删掉用户正在看的东西」这条路径。解析只认 `RootTask id=` 行（子 `taskId=` 行重复父 id，
+当成独立 task 会多删一次）。
+
+**设备验证**（`loop/specs/vd-prod/destroy-content.txt`，API 35，adbd 一直是 shell，未 root）
+
+| 路径 | 结果 |
+|---|---|
+| 正常结束（replay `tap:Network` → done） | `display-tasks-release display=6 removed=1 tasks=[51]` → `released` → d0 top = **Miodo**，focus = Miodo，Settings 窗口 `isVisible=false`，virtual=0 helper=0 |
+| 心跳断（display 活着时 `am force-stop`） | kill 时 virtual=3 helper=2 → t=2s virtual=0 → t=3s helper=0；全程 d0 top = 用户原来的 **Chrome**，Settings 从未出现 |
+
+**过程中新增测试 / 修的自己的 bug**
+- 新增 `DisplayTaskRemovalTest`（13 条）：解析、主屏拒绝、`Error:` 不算删除、列表读失败要报告、
+  release 顺序、幂等、Foreground 不清理。
+- 设备上抓到我自己引入的回归：把 flag 日志写成裸 stdout 行后，`readReply` 把它当成回复 →
+  `create` 判 HELPER_UNSUPPORTED。改为 `NOTE ...` + 协议里 `Reply.Note`，reader 跳过
+  （`HelperOrphanTest.aStartupNoteIsNotMistakenForAReply`、`HelperProtocolTest.aStartupNoteIsItsOwnKindOfLine`）。
+- 变异：release 顺序倒置 / 去掉主屏 guard / `Error:` 当成功 → 全 caught；「把子 task 行当 root」
+  这条被 `RootTask id=` 前缀与数字校验双重拦住，补了行为级用例
+  （`aLineThatIsNotARootTaskNeverBecomesOne`）。
+
+**四模块**：agent 519 / appui 306 / m0c-core 218 / m0c-lib 43，全绿（`--rerun-tasks`）。

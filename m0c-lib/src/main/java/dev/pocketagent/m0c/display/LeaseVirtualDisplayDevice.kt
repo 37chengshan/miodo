@@ -222,7 +222,10 @@ class LeaseVirtualDisplayDevice(
         while (clock() < deadline) {
             val line = runCatching { session.readLine(250) }.getOrNull() ?: continue
             val reply = HelperProtocol.parse(line)
+            // Heartbeats and startup notes are not answers: returning either would answer a command
+            // with something the helper did not say about it.
             if (reply is HelperProtocol.Reply.Heartbeat) continue
+            if (reply is HelperProtocol.Reply.Note) continue
             return reply
         }
         return null
