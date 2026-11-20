@@ -151,7 +151,17 @@ data class AgentPlan(
     val to: String,
     val body: String,
     val steps: List<String>,
-)
+) {
+    /**
+     * Whether this plan sends something to a recipient.
+     *
+     * The plan says so, not the model's mood: a recipient exists only when the task is a send, and the parse
+     * layer leaves [to] empty for every other task. The announcement and the approval card both read this, so
+     * an app task can never be described as "sending this message to …" — which is what a model's invented
+     * recipient (`"Wi-Fi settings screen showing the currently connected network"`) produced.
+     */
+    val sendsMessage: Boolean get() = to.isNotBlank()
+}
 
 interface Planner {
     /** Blocking; called on an IO dispatcher. May throw PlannerUnavailable. */

@@ -329,7 +329,10 @@ class DisplayAgentLoopTest {
         val gate = Gate()
         val planner = DisplayPlanner { _, _, _ -> DisplayTool.Done("never") }
         val blank = snapshot(1, emptyList())
-        val result = loop(List(MAX_BLIND_READS + 1) { blank }, planner, gate).run("check wifi")
+        // The allowance is time now, so the clock has to move for it to expire; the ceiling still ends a run
+        // whose clock does not (see BlindBudgetTest for the time rules themselves).
+        var now = 0L
+        val result = loop(List(MAX_BLIND_READS_CEILING + 1) { blank }, planner, gate, now = { now += 500; now }).run("check wifi")
 
         assertEquals(LoopResult.HandedBack(LoopHandback.NO_VIEW), result)
         assertTrue(gate.submissions.isEmpty())
