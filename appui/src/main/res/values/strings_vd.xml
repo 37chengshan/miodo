@@ -59,5 +59,5 @@
     <string name="live_fps_value">%1$d 帧</string>
     <string name="live_fps_footer">越高越流畅，也越耗电、越容易发热；超过屏幕刷新率不会更流畅。</string>
     <string name="run_once">这一次用</string>
-    <string name="pair_why_link">已配对，但还连不上调试通道</string>
+    <string name="pair_why_link">已配对。打开无线调试后会自动连上</string>
 </resources>

@@ -297,7 +297,7 @@ class PairingForegroundService : Service() {
                 PairingNotice.Working -> R.string.vd_pair_working to R.string.vd_pair_working_hint
                 is PairingNotice.PortFound -> R.string.vd_pair_found to R.string.vd_pair_found_hint
                 PairingNotice.Paired -> R.string.vd_pair_ok to R.string.vd_pair_ok_hint
-                PairingNotice.Forgotten -> R.string.vd_pair_forgotten to R.string.vd_pair_forgotten
+                PairingNotice.Forgotten -> R.string.vd_pair_forgotten to R.string.vd_pair_forgotten_hint
                 PairingNotice.Cancelled -> R.string.vd_pair_cancelled to R.string.vd_pair_cancelled
                 is PairingNotice.Failed -> when (notice.reason) {
                     PairingFailure.WRONG_CODE -> R.string.vd_pair_code_wrong to R.string.vd_pair_code_wrong_hint
