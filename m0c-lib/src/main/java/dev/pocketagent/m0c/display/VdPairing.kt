@@ -56,6 +56,7 @@ object VdPairing {
             link ?: build(context).also { subject ->
                 link = subject
                 PairingForegroundService.bind(subject)
+                runCatching { subject.startAutoRearm() }
                 // Every transition, recorded: "did it reach Connecting" is otherwise only visible in a log
                 // line that the next run overwrites.
                 val seen = java.util.concurrent.atomic.AtomicReference<DebugConnectionState>()
@@ -116,6 +117,9 @@ object VdPairing {
             startPairingService = { PairingForegroundService.start(app) },
             stopPairingService = { PairingForegroundService.cancel(app) },
             notice = { PairingForegroundService.post(app, it) },
+            // Auto-rearm: the pairing page promises that switching wireless debugging on reconnects, so the
+            // signals that make that true are watched for as long as the link exists.
+            environment = { AndroidPairingEnvironment(app) },
         )
     }
 }

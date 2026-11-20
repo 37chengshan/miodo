@@ -49,10 +49,23 @@ class PairingWirelessDebugging(
      * object it called: worker A owns the trust model, and this file must not depend on its shape to be tested.
      */
     private val clearProof: () -> Unit = { LocalAdbEndpoints.forget() },
+    /**
+     * Watches the two things that make a re-arm worth trying: wireless debugging being switched on, and a
+     * Wi-Fi network appearing. Injected so the whole trigger path is a JVM test (the real one needs Android
+     * system services and a network).
+     */
+    private val environment: () -> PairingEnvironment? = { null },
 ) : WirelessDebugging {
 
     private val mutableState = MutableStateFlow<DebugConnectionState>(initialState())
     override val state: StateFlow<DebugConnectionState> = mutableState.asStateFlow()
+
+    /** True while an arm is in flight; see [armAndPublish] for why it must not run twice at once. */
+    private val arming = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** The live environment watchers, or null when auto-rearm is off. */
+    @Volatile
+    private var rearmWatcher: AutoCloseable? = null
 
     /** The port the owner's pairing service is listening on, once mDNS found it. */
     @Volatile
@@ -173,16 +186,101 @@ class PairingWirelessDebugging(
         armAndPublish()
     }
 
-    /** One bounded attempt to build the shell for an existing pairing. Safe to call repeatedly. */
+    /**
+     * One bounded attempt to build the shell for an existing pairing. Safe to call repeatedly.
+     *
+     * Single-flight: the two automatic triggers (wireless debugging switched on, a Wi-Fi network appearing)
+     * often fire within the same second, and two concurrent arms would each build a shell and the loser's would
+     * be registered against a display the winner owns. A second call while one is in flight is a no-op.
+     */
     fun armAndPublish() {
+        if (!arming.compareAndSet(false, true)) return
         mutableState.value = DebugConnectionState.Connecting
         background {
-            val ok = runCatching { arm() }.getOrDefault(false)
-            mutableState.value = if (ok) {
-                DebugConnectionState.Ready(DebugConnectionId(UUID.randomUUID().toString()))
-            } else {
-                // Not a timeout: the pairing stands, this app just could not build its shell.
-                DebugConnectionState.Disconnected(DebugDisconnectReason.LINK_FAILED)
+            try {
+                val ok = runCatching { arm() }.getOrDefault(false)
+                mutableState.value = if (ok) {
+                    DebugConnectionState.Ready(DebugConnectionId(UUID.randomUUID().toString()))
+                } else {
+                    // Not a timeout: the pairing stands, this app just could not build its shell.
+                    DebugConnectionState.Disconnected(DebugDisconnectReason.LINK_FAILED)
+                }
+            } finally {
+                arming.set(false)
+            }
+        }
+    }
+
+    /**
+     * Starts watching for the two events that should bring a paired link back by themselves.
+     *
+     * This is what the pairing page's sentence promises — "turn wireless debugging on and it connects" — and
+     * without it the promise was a lie: the only triggers were start-up and a task actually building a screen.
+     * Idempotent, and [stopAutoRearm] releases the watchers so a stopped app leaves no observer behind.
+     */
+    fun startAutoRearm() {
+        if (rearmWatcher != null) return
+        val env = environment() ?: return
+        rearmWatcher = env.watch(
+            onDebuggingEnabled = { onEnvironmentMayHaveReturned() },
+            onWifiAvailable = { onEnvironmentMayHaveReturned() },
+            onDebuggingDisabled = {
+                // The owner turned it off: say exactly that, not "the link failed".
+                if (state.value !is DebugConnectionState.Unpaired) {
+                    mutableState.value = DebugConnectionState.Disconnected(DebugDisconnectReason.DEBUGGING_DISABLED)
+                }
+            },
+        )
+    }
+
+    /** Releases the watchers. Called when the process stops owning the link. */
+    fun stopAutoRearm() {
+        rearmWatcher?.close()
+        rearmWatcher = null
+    }
+
+    /**
+     * Something that could make a shell buildable again just happened.
+     *
+     * Only a paired link that is *not* up is retried: an owner who switched wireless debugging on while
+     * already connected should not have their working shell replaced.
+     */
+    private fun onEnvironmentMayHaveReturned() {
+        // One check, not two: the key is the precondition for a link existing at all, so "there is a key and the
+        // link is down" is the whole condition. Split into two early returns, the key test could never be
+        // observed on its own — an unpaired phone is Unpaired, which the second test already rejects — and a
+        // guard that can never fire is one nobody can prove is right.
+        if (!canAutoRearm()) return
+        // Bounded retry: the port adbd ends up listening on is not the one mDNS may still be advertising, and
+        // the first attempt after a toggle routinely lands before the new listener exists. Three tries two
+        // seconds apart covers that window; giving up quietly after one would look like "still not connected"
+        // for no stated reason.
+        armWithRetry(attempts = 3, gapMs = 2_000)
+    }
+
+    /**
+     * Whether an automatic trigger should try to build the shell now.
+     *
+     * Public so a test can pin the decision directly rather than inferring it from whether an arm happened.
+     */
+    fun canAutoRearm(): Boolean {
+        if (!hasPairingKey()) return false
+        val current = state.value
+        return current is DebugConnectionState.Disconnected || current is DebugConnectionState.AuthorizationRevoked
+    }
+
+    /** Bounded, off-main-thread retry of [armAndPublish]. Stops early as soon as the link is up. */
+    private fun armWithRetry(attempts: Int, gapMs: Long) {
+        armAndPublish()
+        background {
+            var remaining = attempts - 1
+            while (remaining > 0) {
+                if (state.value is DebugConnectionState.Ready) return@background
+                if (!hasPairingKey()) return@background
+                Thread.sleep(gapMs)
+                if (state.value is DebugConnectionState.Ready) return@background
+                armAndPublish()
+                remaining--
             }
         }
     }
@@ -246,6 +344,20 @@ class PairingWirelessDebugging(
         private const val PAIRED_KEY = "pair-key.pem"
         private const val PAIRED_CERT = "pair-cert.pem"
     }
+}
+
+/**
+ * The two Android signals that mean "a paired link might connect now".
+ *
+ * An interface rather than two direct registrations because both need system services and real events; with
+ * this seam the trigger logic is a JVM test and the Android plumbing is one small class that only forwards.
+ */
+interface PairingEnvironment {
+    fun watch(
+        onDebuggingEnabled: () -> Unit,
+        onWifiAvailable: () -> Unit,
+        onDebuggingDisabled: () -> Unit,
+    ): AutoCloseable
 }
 
 /** What the service should show, one notice per step. */
