@@ -111,7 +111,7 @@ RoutinePreferenceKeys.RECORD_ENABLED = "routines.record.enabled"
 
 **默认全关**的理由和自愈开关一致:在用户手机上重放动作的功能应该由用户打开,而不是被用户发现。
 
-## 7. 测试(37 条,全绿)
+## 7. 测试(75 个用例,全绿)
 
 | 文件 | 条数 | 覆盖 |
 |---|---|---|
@@ -136,9 +136,24 @@ EXIT=0
 
 `NoHardCodedCopyTest` 拦下了我注释里的中文示例,已改——门禁没有例外,这是对的。
 
-## 9. 最终门禁(已提交树上)
+## 9. 最终门禁(已提交树上,HEAD `8274c61`)
 
-见文末「最终门禁」一节,由最后一次 `--rerun-tasks` 填入。
+```
+> Task :appui:testDebugUnitTest
+BUILD SUCCESSFUL in 2m 24s
+96 actionable tasks: 96 executed
+EXIT=0
+```
+
+| 模块 | 用例 | 失败 |
+|---|---|---|
+| m0c-core | 548 | 0 |
+| m0c-lib | 154 | 0 |
+| agent | 712 | 0 |
+| appui | 340 | 0 |
+| **合计** | **1754** | **0** |
+
+其中本单新增 **75** 条(上表 §7 按文件列出)。
 
 ## 10. 按设计与**未做**
 
