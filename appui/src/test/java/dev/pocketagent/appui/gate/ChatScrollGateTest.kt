@@ -100,13 +100,49 @@ class ChatScrollGateTest {
     }
 
     /**
+     * Advances the frame clock until [condition] holds, or fails after [maxMs].
+     *
+     * A scroll here is `animateScrollToItem`: a real animation on Compose's clock. With `autoAdvance = false`
+     * a single `advanceTimeBy(800)` was a bet that 800 ms of frames is enough for the animation *and* for the
+     * recomposition the new row triggers — and under a loaded suite (many Robolectric classes in one JVM) that
+     * bet sometimes lost, leaving the list mid-animation and the assertion reading "exists but not displayed".
+     * Pushing frames until the thing being asserted is true tests the same behaviour without the bet.
+     */
+    private fun advanceUntil(maxMs: Long = 8_000, description: String = "", condition: () -> Boolean) {
+        val step = 16L
+        var elapsed = 0L
+        while (elapsed <= maxMs) {
+            if (condition()) return
+            compose.mainClock.advanceTimeBy(step)
+            elapsed += step
+        }
+        throw AssertionError("still not true after ${maxMs}ms of frames: $description")
+    }
+
+    /** Advances frames until [node] is on screen, then leaves the assertion to the caller's matcher. */
+    private fun advanceUntilDisplayed(text: String) = advanceUntil(description = "\"$text\" displayed") {
+        runCatching {
+            compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
      * Scrolls back up the conversation, the way a reader does. Through the list's own scroll action: a touch
      * swipe aimed at a row lands where the composer's glass overlays it, not on the list.
      */
     private fun scrollBack(px: Float) {
         // On the root, so the gesture reaches the list rather than one row (or the composer's glass over it).
         compose.onNode(isRoot()).performTouchInput { swipeDown(startY = centerY - px / 2, endY = centerY + px / 2, durationMillis = 200) }
-        compose.mainClock.advanceTimeBy(600)
+        // The fling is an animation on the same clock; a fixed 600 ms was another bet on how many frames it
+        // needs. Wait for the one observable that matters here: the list is no longer at the bottom, which is
+        // exactly what the "jump to latest" affordance means. Both must hold before anything is asserted about
+        // the follow behaviour, or a test that never scrolled would pass by accident.
+        advanceUntil(description = "scrolled away from the bottom") {
+            jumpToLatestShown() && !atBottomNow()
+        }
+        assertTrue("the reader really is above the newest line", !atBottomNow())
+        assertTrue("and the affordance is there", jumpToLatestShown())
     }
 
     @Test
@@ -116,9 +152,9 @@ class ChatScrollGateTest {
         scrollBack(1_500f)
 
         session.sendWithThought("刚发的一条")
-        compose.mainClock.advanceTimeBy(800)
         // The tail is the live thought row, so "the last row is a user row" would never fire; the send is
         // recognised by the id of the line it added.
+        advanceUntilDisplayed("刚发的一条")
         compose.onNodeWithText("刚发的一条", useUnmergedTree = true).assertIsDisplayed()
     }
 
@@ -138,6 +174,8 @@ class ChatScrollGateTest {
         assertTrue("scrolled back, so the affordance is there", jumpToLatestShown())
 
         session.growThought("先想")
+        // Give the follow-on-text effect every frame it could want: if it were going to pull the reader
+        // back, it would have by now. Nothing is asserted here — the assertion below is that it did *not*.
         compose.mainClock.advanceTimeBy(600)
         session.growThought("先想。又想到一句。")
         compose.mainClock.advanceTimeBy(600)
@@ -148,6 +186,22 @@ class ChatScrollGateTest {
     }
 
     private fun gateContext(): android.content.Context = androidx.test.core.app.ApplicationProvider.getApplicationContext()
+
+    /**
+     * Whether the list is at its end, read from the list rather than from a badge.
+     *
+     * A `LazyColumn` at the bottom reports the full scroll range in `VerticalScrollAxisRange`; above it,
+     * `maxValue` exceeds 0. This is the same fact the page's own `!canScrollForward` uses, without depending
+     * on whether a "jump to latest" row happens to be composed.
+     */
+    private fun atBottomNow(): Boolean {
+        val ranges = compose.onAllNodes(androidx.compose.ui.test.hasScrollAction()).fetchSemanticsNodes()
+            .mapNotNull { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange) }
+        if (ranges.isEmpty()) return true
+        // At the end the scroller's value equals its maximum: "cannot scroll forward" is exactly that.
+        val r = ranges.first()
+        return r.maxValue() - r.value() < 1f
+    }
 
     /**
      * The "jump to latest" button says it is one through its click label (it draws a glyph, not an icon with
