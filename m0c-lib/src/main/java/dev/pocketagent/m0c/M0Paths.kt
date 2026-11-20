@@ -16,6 +16,14 @@ class M0Paths(context: Context) {
      * appear — which is the honest state, and what the diagnostics report shows.
      */
     val runRecords: File = File(context.filesDir, "runs")
+
+    /**
+     * Saved routes (W4b), one directory per app under here.
+     *
+     * Beside `runs` rather than inside it: a run record is a log of what happened, and a route is a program the owner
+     * keeps, so deleting the logs must not delete the routes.
+     */
+    val routines: File = File(context.filesDir, "routines")
     val e2e: File = File(context.filesDir, "e2e.jsonl")
     val activeTask: File = File(context.filesDir, "active_task.json")
 
