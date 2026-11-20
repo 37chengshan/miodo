@@ -206,7 +206,10 @@ object Pairing {
             val publicKey = java.security.KeyFactory.getInstance("RSA").generatePublic(
                 java.security.spec.RSAPublicKeySpec(rsaKey.modulus, rsaKey.publicExponent),
             )
-            if (cert.publicKey != publicKey) null else Identity(KeyPair(publicKey, rsaKey), cert)
+            // Compared as encoded bytes: the certificate's key and the derived one can come from different
+            // providers on a phone (Conscrypt vs the platform's), and object equality across providers is not
+            // guaranteed — a false "mismatch" here would mint a new key on every arm.
+            if (!cert.publicKey.encoded.contentEquals(publicKey.encoded)) null else Identity(KeyPair(publicKey, rsaKey), cert)
         }.getOrNull()
     }
 
