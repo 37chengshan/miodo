@@ -122,6 +122,13 @@ class EngineSession(
      */
     private val taskDisplays: ((dev.pocketagent.m0c.display.DisplayMode) -> dev.pocketagent.m0c.display.TaskDisplay?)? =
         null,
+    /**
+     * W1d: the device-care facade (wake locks, the unlock gate, the mute ledger).
+     *
+     * A seam because it needs a Context, a service and a power manager, none of which a unit test has: what the
+     * tests prove is *when* a run holds the locks and gives the sound back, not that a wake lock exists.
+     */
+    private val care: () -> dev.pocketagent.m0c.care.DeviceCare? = { dev.pocketagent.m0c.M0cService.instance?.care },
 ) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
 
@@ -447,6 +454,27 @@ class EngineSession(
             enqueue(text, QueuedSource.Explicit)
             return
         }
+        // W1d: nothing can be driven without the phone-control helper, and on vivo it is the setting that goes
+        // missing (iGuard clears it). Said on the owner's own action, rather than four steps into a run that would
+        // then report "I cannot read the screen".
+        //
+        // Off this thread: the check reads a system setting and, when the owner has allowed a repair, spends a
+        // grace period and a shell round trip. On Main that is an ANR, and every sentence here is advisory — the
+        // run starts either way and reports its own failure honestly if the service really is gone.
+        care()?.let { dc ->
+            scope.launch(Dispatchers.IO) {
+                val key = when (dc.noticeAndMaybeRepair()) {
+                    is dev.pocketagent.m0c.care.AccessibilityNotice.None -> null
+                    is dev.pocketagent.m0c.care.AccessibilityNotice.Repaired -> TextKey.AccessibilityRepaired
+                    is dev.pocketagent.m0c.care.AccessibilityNotice.AskToRepair -> TextKey.AccessibilityOff
+                    is dev.pocketagent.m0c.care.AccessibilityNotice.RepairFailed -> TextKey.AccessibilityRepairFailed
+                    dev.pocketagent.m0c.care.AccessibilityNotice.NoChannel -> TextKey.AccessibilityNoChannel
+                } ?: return@launch
+                scope.launch {
+                    mutable.update { it.copy(rows = it.rows + Row.Assistant(++seq, texts.text(key))) }
+                }
+            }
+        }
         // The thought row exists from the first moment, even before any reasoning arrives: the UI
         // shows "thinking · Ns" from it, and it ends when planning ends (whatever the outcome).
         // Inserted after the user's line, so rows read "you said…" then "thinking…".
@@ -669,7 +697,18 @@ class EngineSession(
             // observation then reports a screen the task is not on), and a display outliving the task keeps a
             // shell process and a hidden window alive with nobody driving them.
             var release: (suspend () -> Unit)? = null
+            // W1d: everything this run holds outside the engine — the CPU lock and the muted apps — is in one
+            // handle, and every way out of the task goes through its close() in the finally below. The screen
+            // lock is not here: `keepAwake` above already follows the task's state for every task.
+            val runCare = care()?.forRun(
+                onOwnerScreen = { pkg -> service?.visibleOnMainScreen(pkg) == true },
+                onMuteFailed = { pkg -> scope.launch { if (activeRunId == runId) say(texts.text(TextKey.MuteFailed, pkg)) } },
+            )
             try {
+                runCare?.begin()
+                // Before the launch: an app that starts with sound would beep in the owner's pocket before the
+                // mute below ever runs.
+                runCare?.muteBeforeOpen(p.pkg)
                 val screen = startTaskDisplay(mode, runId)
                 if (!screen.run) return@launch
                 release = screen.release
@@ -677,6 +716,7 @@ class EngineSession(
                 // It runs here and not on Main: a virtual-display launch is a round trip through the lease shell (up
                 // to its 20 s timeout), and on Main that froze the app into an ANR before the first step.
                 launchTargetFromForeground(p)
+                runCare?.muted(p.pkg)
                 val displayId = service.currentTaskDisplay()
                 val engineHandle = runCatching { service.newEngine(runId, displayId = displayId) }.getOrNull()
                 if (engineHandle == null) {
@@ -697,6 +737,26 @@ class EngineSession(
                     },
                     // Emitted from the loop thread; the row is UI state, so the write happens on Main.
                     emit = { event -> scope.launch { applyStep(event) } },
+                    // W1d: a locked or dark phone gets no actions. Waiting for the unlock is not charged to the
+                    // run's budget (the loop pauses its own clock around the wait).
+                    deviceGate = runCare?.let { rc ->
+                        dev.pocketagent.agent.display.DeviceGateHook {
+                            // Per call, not cumulative: the third step of a run that waited once must not be told
+                            // to re-read because of that earlier wait.
+                            val waitsBefore = rc.gate.waits
+                            if (rc.gate.awaitUsable()) {
+                                if (rc.gate.waits != waitsBefore) dev.pocketagent.agent.display.DeviceGateAnswer.Waited
+                                else dev.pocketagent.agent.display.DeviceGateAnswer.Ready
+                            } else {
+                                // Announced here, on Main, because the loop's own handback arrives a moment later
+                                // and the owner would otherwise read "I stopped" with no reason for the pause.
+                                scope.launch {
+                                    if (activeRunId == runId) say(texts.text(TextKey.ReasonLocked))
+                                }
+                                dev.pocketagent.agent.display.DeviceGateAnswer.Blocked
+                            }
+                        }
+                    },
                 )
                 val result = runCatching { run.run(userText) }.getOrElse {
                     Log.w("EngineSession", "loop failed", it)
@@ -729,6 +789,9 @@ class EngineSession(
                 // of a cancelled job throws before it does anything — the display and its helper would then
                 // outlive the task with nobody driving them. Everything inside must run to completion.
                 releaseDisplayRegardlessOfCancellation(release) { line -> Log.w("EngineSession", line) }
+                // W1d: the muted apps and the CPU lock are given back even when stop() cancelled this job.
+                // RunCare.close is idempotent, so a path that already ended it costs nothing.
+                withContext(kotlinx.coroutines.NonCancellable) { runCare?.close() }
             }
         }
     }

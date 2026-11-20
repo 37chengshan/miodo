@@ -172,6 +172,15 @@ class M0cService : AccessibilityService() {
             dev.pocketagent.m0c.display.VdPairing.observeWith { event, fields -> recorder.record(event, fields) }
             dev.pocketagent.m0c.display.VdPairing.attachService(this)
         }
+        // W1d: this connect is itself the evidence that the service is running, and it is the first moment a
+        // repair's outcome can be checked. The care facade then owns the locks, the unlock gate and the mute
+        // ledger for every run that follows.
+        care = dev.pocketagent.m0c.care.DeviceCare.install(
+            context = this,
+            packageName = packageName,
+            serviceClass = javaClass.name,
+            shell = { shellTransport },
+        ).also { it.publishAccessibility(listed = accessibilityListed(), connected = true) }
         Thread({ recoverIfNeeded() }, "m0c-recovery").start()
     }
 
@@ -350,6 +359,11 @@ class M0cService : AccessibilityService() {
 
     override fun onDestroy() {
         Log.i(TAG, "svc-destroy")
+        // W1d: the service going away is the most common way the owner loses "the app can see the screen";
+        // recording it here is what lets the next launch say "it was switched off" instead of showing NO_VIEW.
+        runCatching { care?.publishAccessibility(listed = accessibilityListed(), connected = false) }
+        runCatching { care?.close() }
+        care = null
         authenticator.abortPending()
         ApprovalActivity.finishCurrent()
         capsuleUi.destroy()
@@ -973,10 +987,64 @@ class M0cService : AccessibilityService() {
     /** True when any virtual display is currently registered, whatever display the caller resolved. */
     fun hasAnyVirtualDisplay(): Boolean = displayLeases.isNotEmpty()
 
+    /** The shell this process has, or null when there is no pairing. Read by the care facade. */
+    fun shell(): dev.pocketagent.m0c.display.ShellTransport? = shellTransport
+
     /** Installs the shell a virtual display may be launched through. Null disarms every later launch. */
     fun setShellTransport(transport: dev.pocketagent.m0c.display.ShellTransport?) {
         shellTransport = transport
+        // The mute ledger and the accessibility repair both need a channel. A phone that was rebooted while an
+        // app was muted has entries on disk and no memory of writing them, so this is where they are given back.
+        if (transport == null) return
+        val care = care ?: return
+        Thread({
+            val pending = runCatching { care.recoverMutedApps() }.getOrDefault(emptyList())
+            if (pending.isNotEmpty()) Log.w(TAG, "muted apps still to restore: ${pending.size}")
+            runCatching { care.publishAccessibility(listed = accessibilityListed(), connected = instance != null) }
+        }, "m0c-care-recover").start()
     }
+
+    /**
+     * W1d: the device-care facade — locks, the unlock gate, the mute ledger and the accessibility repair.
+     *
+     * Null until the service is connected, which is also when the session can first be asked to run anything.
+     */
+    @Volatile
+    var care: dev.pocketagent.m0c.care.DeviceCare? = null
+        private set
+
+    /**
+     * Whether [pkg] has a visible window on the owner's own screen right now.
+     *
+     * The mute decision needs this: `PLAY_AUDIO` is set per package, so muting an app the owner is using in
+     * their hands silences it for them. A window whose root cannot be read counts as "not the owner's app":
+     * guessing the other way would leave an app audible in a task, which is the smaller failure.
+     */
+    fun visibleOnMainScreen(pkg: String): Boolean = runCatching {
+        captureOcclusionWindowsOn(MAIN_DISPLAY_ID).any { it.pkg == pkg }
+    }.getOrDefault(false)
+
+    /**
+     * Whether the platform's accessibility list still contains this app's service.
+     *
+     * A `settings get`-free read: the platform's own list is the authority, and reading it needs no shell.
+     */
+    fun accessibilityListed(): Boolean = runCatching {
+        val enabled = android.provider.Settings.Secure.getInt(
+            contentResolver,
+            android.provider.Settings.Secure.ACCESSIBILITY_ENABLED,
+            0,
+        ) == 1
+        if (!enabled) return false
+        val raw = android.provider.Settings.Secure.getString(
+            contentResolver,
+            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        )
+        dev.pocketagent.m0c.care.AccessibilityList.contains(
+            raw,
+            dev.pocketagent.m0c.care.AccessibilityCommands.component(packageName, javaClass.name),
+        )
+    }.getOrDefault(false)
 
     /**
      * Builds the shell a virtual display may be launched through, from the pairing this owner already made.

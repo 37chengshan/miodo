@@ -32,6 +32,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonNoView -> R.string.agent_reason_no_view
         TextKey.ReasonDeclined -> R.string.agent_reason_declined
         TextKey.ReasonNoLock -> R.string.agent_reason_no_lock
+        TextKey.ReasonLocked -> R.string.agent_reason_locked
         TextKey.ReasonModelKey -> R.string.agent_reason_model_key
         TextKey.ReasonModelCredit -> R.string.agent_reason_model_credit
         TextKey.ReasonModelRate -> R.string.agent_reason_model_rate
@@ -46,6 +47,11 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.CardModelUnreachableShort -> R.string.agent_card_model_unreachable_short
         TextKey.CardModelReplyShort -> R.string.agent_card_model_reply_short
         TextKey.LoopStopped -> R.string.agent_loop_stopped
+        TextKey.MuteFailed -> R.string.agent_mute_failed
+        TextKey.AccessibilityOff -> R.string.agent_accessibility_off
+        TextKey.AccessibilityRepaired -> R.string.agent_accessibility_repaired
+        TextKey.AccessibilityRepairFailed -> R.string.agent_accessibility_repair_failed
+        TextKey.AccessibilityNoChannel -> R.string.agent_accessibility_no_channel
         TextKey.StepTapped -> R.string.agent_step_tapped
         TextKey.StepTyped -> R.string.agent_step_typed
         TextKey.StepScrolled -> R.string.agent_step_scrolled

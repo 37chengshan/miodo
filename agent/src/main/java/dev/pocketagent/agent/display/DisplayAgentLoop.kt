@@ -55,6 +55,14 @@ enum class LoopHandback {
     NO_LOCK,
 
     /**
+     * The phone stayed locked (or dark) so the task could not be carried on.
+     *
+     * Its own value, not [ENGINE]: nothing was refused and nothing went wrong on the phone — the owner simply
+     * did not unlock, and coming back to unlock and asking again is exactly what will work.
+     */
+    LOCKED,
+
+    /**
      * The model call failed, in one of five ways the owner can act on.
      *
      * These are *not* [ENGINE]. A key the provider rejected, an account out of money, a rate limit, the
@@ -68,6 +76,29 @@ enum class LoopHandback {
     MODEL_SERVER,
     MODEL_UNREACHABLE,
     MODEL_REPLY,
+}
+
+/**
+ * The loop's view of the phone's usability (W1d).
+ *
+ * Three answers rather than a boolean, because "usable again after you unlocked it" is not the same as "usable
+ * all along": after a wait, this iteration's observation was taken on the other side of an unlock and must be
+ * re-read before anything is proposed against it.
+ */
+enum class DeviceGateAnswer {
+    /** Usable; the observation in hand is good. */
+    Ready,
+
+    /** It was locked and the owner unlocked it: usable, but the screen must be read again. */
+    Waited,
+
+    /** Still locked, or the run has used up its waits. The task is handed back, never retried. */
+    Blocked,
+}
+
+/** What the loop needs from the device layer. Injected, so every case is a replay. */
+fun interface DeviceGateHook {
+    suspend fun awaitUsable(): DeviceGateAnswer
 }
 
 sealed interface LoopResult {
@@ -119,10 +150,15 @@ internal class DisplayAgentLoop(
     private val budget: LoopBudget = LoopBudget(),
     private val clock: Clock = FixedClock,
     /**
-     * Runs [block] while the budget clock is paused. The gate blocks here when the owner has to approve
-     * something, and that wait is not the agent spending the run's time.
+     * Whether the run may touch the screen right now (W1d).
+     *
+     * Asked before every step that would act. A wait happens while the phone is locked or dark — injected touches
+     * are dropped on a dark screen, and an action dispatched into one becomes an `UNCERTAIN` this loop may never
+     * retry — and the wait is kept out of the run's budget for the same reason an approval wait is.
+     *
+     * Null (the default) is "no gate": every existing replay, and any host without the device layer.
      */
-
+    private val deviceGate: DeviceGateHook? = null,
 ) {
     private val elapsed = PausableClock(clock)
 
@@ -249,6 +285,16 @@ internal class DisplayAgentLoop(
                 return LoopResult.HandedBack(LoopHandback.STRANDED)
             }
 
+            // W1d: the phone must be usable before anything is dispatched. Asked here — after a screen was read
+            // and before the model is — because a locked phone would make the model plan an action that could
+            // only be dropped, spending a turn on nothing.
+            when (checkDevice()) {
+                DeviceGateAnswer.Blocked -> return LoopResult.HandedBack(LoopHandback.LOCKED)
+                // This iteration's screen predates the unlock, so nothing in it is trustworthy.
+                DeviceGateAnswer.Waited -> continue
+                DeviceGateAnswer.Ready -> Unit
+            }
+
             // The model call is the one step that can fail for reasons that have nothing to do with this
             // phone. A key the provider rejected used to escape from here and be reported by the caller as
             // "the phone would not carry out the step", which points the owner at the wrong thing; it is
@@ -321,6 +367,22 @@ internal class DisplayAgentLoop(
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Asks the device gate, keeping the wait out of the budget.
+     *
+     * The pause brackets the suspension, not the turn: a slow *action* still counts, exactly as through the
+     * approval bracket in [step].
+     */
+    private suspend fun checkDevice(): DeviceGateAnswer {
+        val gate = deviceGate ?: return DeviceGateAnswer.Ready
+        elapsed.pause()
+        return try {
+            gate.awaitUsable()
+        } finally {
+            elapsed.resume()
         }
     }
 

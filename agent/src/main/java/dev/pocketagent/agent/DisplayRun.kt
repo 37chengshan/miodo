@@ -1,6 +1,7 @@
 package dev.pocketagent.agent
 
 import dev.pocketagent.agent.display.DisplayActionSubmitter
+import dev.pocketagent.agent.display.DeviceGateHook
 import dev.pocketagent.agent.display.DisplayAgentLoop
 import dev.pocketagent.agent.display.DisplayPlanner
 import dev.pocketagent.agent.display.LoopBudget
@@ -28,6 +29,11 @@ internal class DisplayRun(
     private val clock: Clock,
     private val emit: (StepEvent) -> Unit,
     private val budget: LoopBudget = LoopBudget(),
+    /**
+     * W1d: whether the run may touch the screen right now. Passed straight through to the loop, which keeps the
+     * wait out of the budget; null for a host with no device layer (previews, the gallery, every replay).
+     */
+    private val deviceGate: DeviceGateHook? = null,
 ) {
 
     /**
@@ -73,6 +79,7 @@ internal class DisplayRun(
             packageName = packageName,
             emit = emit,
             runId = runId,
+            deviceGate = deviceGate,
         )
         return loop.run(userText, afterTurn)
     }
