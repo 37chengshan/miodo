@@ -72,6 +72,12 @@ object FixedTexts : Texts {
         TextKey.TerminalUnknown -> "The task state is unknown; please confirm whether this message went out."
         TextKey.TerminalBodyEqualsHint ->
             "The body equals the field’s hint text, so the hint and the real content cannot be told apart safely. Sending was refused."
+        TextKey.TriggerQueued -> "Queued. I will start this when the current task finishes."
+        TextKey.TriggerAlarmTitle -> "Scheduled tasks may be late"
+        TextKey.TriggerAlarmBody -> "Allow this app to set exact alarms in system settings, or a scheduled task may start late."
+        TextKey.TriggerReminderTitle -> "Reminder"
+        TextKey.TriggerNotStarted -> "This scheduled task did not start: ${args.getOrNull(0)}"
+        TextKey.TriggerFinished -> "Scheduled task finished."
         TextKey.DemoTitle -> "Message the test recipient"
         TextKey.DemoApp -> "M0 Inbox"
         TextKey.DemoTo -> "test recipient"

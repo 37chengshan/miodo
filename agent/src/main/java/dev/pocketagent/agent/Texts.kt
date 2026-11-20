@@ -156,6 +156,31 @@ enum class TextKey {
     TerminalUnknown,
     TerminalBodyEqualsHint,
 
+    // ---- the queue and scheduled tasks ----
+
+    /**
+     * "Queued. I will start this when the current task finishes." — a send during a running task.
+     *
+     * Not a refusal: the owner's line is kept and will run, so this sentence has to say that rather than repeat
+     * [Busy]'s "wait for it or tap stop", which was the old answer and is now wrong.
+     */
+    TriggerQueued,
+
+    /** "Scheduled tasks may be late" — the exact-alarm notice's title. */
+    TriggerAlarmTitle,
+
+    /** "Allow exact alarms in system settings, or a scheduled task may start late." */
+    TriggerAlarmBody,
+
+    /** "Reminder" — the title of a reminder's notification. */
+    TriggerReminderTitle,
+
+    /** "This scheduled task did not start: %1$s" — one line in the conversation a failed scheduled run belongs to. */
+    TriggerNotStarted,
+
+    /** "Scheduled task finished." — the line a completed scheduled run ends with, when nobody asked in person. */
+    TriggerFinished,
+
     /** The preview/demo plan [FixedPlanner] and [FakeAgentSession] hand out. */
     DemoTitle,
     DemoApp,

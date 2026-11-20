@@ -3,6 +3,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Scheduled tasks: the alarm is the wake-up signal, the ledger in files/triggers.json is the truth.
+         Exact alarms are requested, not required: without the grant the plan still runs, just later, and the
+         plans page says so (see ExactAlarmGuide). -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- The screen stays lit while a task works: a dark screen makes the system drop injected touches. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <permission android:name="dev.pocketagent.m0c.permission.AGENT" android:protectionLevel="signature" />
     <permission android:name="dev.pocketagent.agent.permission.AGENT_EVENT" android:protectionLevel="signature" />
     <uses-permission android:name="dev.pocketagent.m0c.permission.AGENT" />
@@ -16,5 +23,22 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Runs one user-started phone task to completion and reports its progress" />
         </service>
+        <!-- The one alarm for every plan: the ledger decides what is due, so a repeated alarm is harmless. -->
+        <receiver
+            android:name=".trigger.TriggerAlarmReceiver"
+            android:exported="false" />
+
+        <!-- Re-arms after a reboot, a clock or time-zone change, or the exact-alarm grant. Everything below is a
+             protected broadcast the system sends, so being exported is required and safe. -->
+        <receiver
+            android:name=".trigger.TriggerSystemReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

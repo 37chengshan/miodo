@@ -76,6 +76,12 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.TerminalFailed -> R.string.agent_terminal_failed
         TextKey.TerminalUnknown -> R.string.agent_terminal_unknown
         TextKey.TerminalBodyEqualsHint -> R.string.agent_terminal_body_equals_hint
+        TextKey.TriggerQueued -> R.string.agent_trigger_queued
+        TextKey.TriggerAlarmTitle -> R.string.agent_trigger_alarm_title
+        TextKey.TriggerAlarmBody -> R.string.agent_trigger_alarm_body
+        TextKey.TriggerReminderTitle -> R.string.agent_trigger_reminder_title
+        TextKey.TriggerNotStarted -> R.string.agent_trigger_not_started
+        TextKey.TriggerFinished -> R.string.agent_trigger_finished
         TextKey.DemoTitle -> R.string.agent_demo_title
         TextKey.DemoApp -> R.string.agent_demo_app
         TextKey.DemoTo -> R.string.agent_demo_to
