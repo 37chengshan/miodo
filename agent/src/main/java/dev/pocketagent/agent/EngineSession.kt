@@ -150,6 +150,9 @@ class EngineSession(
     }
 
     init {
+        // The planning layer is pure JVM and cannot call Log itself; on a device its refusal line is exactly
+        // what answers "the app was on screen, so why did the run say it could not read it".
+        dev.pocketagent.agent.display.DisplayPlanningView.logger = { line -> Log.i("M0C", line) }
         context.registerReceiver(
             receiver,
             IntentFilter(ACTION_AGENT_EVENT),

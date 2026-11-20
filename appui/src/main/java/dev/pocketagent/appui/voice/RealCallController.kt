@@ -98,10 +98,13 @@ class RealCallController(
             // this round: `Speaking` means the prompt is being read, `AwaitingConfirm` means the window is
             // open. Any other state means the round has not started speaking yet (or has moved on), and a
             // card published then would be a question the owner has not been asked.
-            when (conv) {
-                is ConvState.Speaking, is ConvState.AwaitingConfirm ->
-                    _state.value = CallUi.Confirm(currentConfirm!!, windowOpen = conv is ConvState.AwaitingConfirm)
-                else -> Unit
+            // The card appears when the conversation says the window is open — i.e. after the prompt has been
+            // spoken, which is the moment `speakAndAwaitConfirm` set `AwaitingConfirm`. While the prompt is still
+            // being read the panel shows `Speaking`, not a card: a card that appears first is a question the
+            // owner has not been asked yet, and it made the "the prompt is spoken before the card" assertion
+            // fail once in a few runs.
+            if (conv is ConvState.AwaitingConfirm) {
+                _state.value = CallUi.Confirm(currentConfirm!!, windowOpen = true)
             }
             return
         }
