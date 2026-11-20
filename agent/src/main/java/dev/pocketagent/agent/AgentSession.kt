@@ -65,8 +65,35 @@ interface AgentSession {
     /** Smooth video of the agent's screen while a task runs there; null when there is none (main-screen runs). */
     val liveStream: StateFlow<LiveStream?> get() = NO_STREAM
 
-    /** The owner takes over: the task's app moves to the owner's screen and the agent waits. */
-    fun takeOver() {}
+    // ---- waiting for the owner (W2a) ----
+
+    /**
+     * Why the run in flight is waiting for the owner, and what they can do about it; null when nothing is waiting.
+     *
+     * This is the whole UI contract for W2a: when it is non-null, the run is **frozen inside the same task** — its
+     * budget is paused, its screen is kept and its verified steps are not lost — and the card/overlay offers
+     * [WaitingForOwner.actions]. A session that cannot wait (the gallery, test fakes) keeps null forever.
+     */
+    val waitingForOwner: StateFlow<WaitingForOwner?> get() = NO_WAITING
+
+    /**
+     * "I'll take it": moves the task's app onto the owner's own screen so they can sign in, solve a captcha or read
+     * a code. False when there is nothing to take, or the move was refused — in which case the app stays where it
+     * was and the owner is told to use the live view ([WaitingForOwner.detail] explains which).
+     */
+    fun takeOver(): Boolean = false
+
+    /** The owner did it: the agent re-reads the screen and carries on with the same task. */
+    fun ownerHandled() {}
+
+    /** The owner finished the whole task by hand: the run verifies and ends without acting again. */
+    fun ownerFinished() {}
+
+    /** The owner is not going to deal with it: the run continues as if the obstacle were gone. */
+    fun ownerSkipped() {}
+
+    /** The owner's answer to a question the run asked. */
+    fun answerOwner(text: String) {}
 
     // ---- the queue of tasks waiting behind the running one ----
 
@@ -97,5 +124,6 @@ interface AgentSession {
 }
 
 private val NO_QUEUE: StateFlow<List<QueuedFollowUp>> = MutableStateFlow(emptyList<QueuedFollowUp>()).asStateFlow()
+private val NO_WAITING: StateFlow<WaitingForOwner?> = MutableStateFlow<WaitingForOwner?>(null).asStateFlow()
 private val NO_FRAME: StateFlow<LiveFrame?> = MutableStateFlow<LiveFrame?>(null).asStateFlow()
 private val NO_STREAM: StateFlow<LiveStream?> = MutableStateFlow<LiveStream?>(null).asStateFlow()

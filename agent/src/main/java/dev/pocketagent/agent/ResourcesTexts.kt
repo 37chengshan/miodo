@@ -114,6 +114,14 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ScheduleEmptyGoal -> R.string.agent_schedule_empty_goal
         TextKey.ScheduleReminderWithCondition -> R.string.agent_schedule_reminder_with_condition
         TextKey.ScheduleTooLong -> R.string.agent_schedule_too_long
+        TextKey.OwnerReasonCaptcha -> R.string.agent_owner_reason_captcha
+        TextKey.OwnerReasonPayment -> R.string.agent_owner_reason_payment
+        TextKey.OwnerReasonLogin -> R.string.agent_owner_reason_login
+        TextKey.OwnerReasonCode -> R.string.agent_owner_reason_code
+        TextKey.OwnerMoveFailed -> R.string.agent_owner_move_failed
+        TextKey.OwnerFinishedAnswer -> R.string.agent_owner_finished_answer
+        TextKey.OwnerStillWaiting -> R.string.agent_owner_still_waiting
+        TextKey.ResumeAlreadyDone -> R.string.agent_resume_already_done
         TextKey.DemoTitle -> R.string.agent_demo_title
         TextKey.DemoApp -> R.string.agent_demo_app
         TextKey.DemoTo -> R.string.agent_demo_to

@@ -252,6 +252,41 @@ enum class TextKey {
     ScheduleReminderWithCondition,
     /** "That plan is too long for me to keep." */
     ScheduleTooLong,
+    // ---- waiting for the owner (W2a) ----
+
+    /** "A verification step needs you." — the wait card when a captcha is in the way. */
+    OwnerReasonCaptcha,
+
+    /** "This needs your payment." */
+    OwnerReasonPayment,
+
+    /** "Sign in on the phone and I'll carry on." */
+    OwnerReasonLogin,
+
+    /** "I need the verification code." */
+    OwnerReasonCode,
+
+    /** "I couldn't move the app to your screen. Use the live view to do it here, then tap Handled." */
+    OwnerMoveFailed,
+
+    /** "The owner finished it." — the answer a run records when they say they did it themselves. */
+    OwnerFinishedAnswer,
+
+    /**
+     * "Still waiting on you: %1$s" — a hand-over nobody answered, said again every fifteen minutes.
+     *
+     * Mika's rule is that an unanswered hand-over is re-announced and never becomes a failure; the sentence is what
+     * that re-announcement says in the conversation.
+     */
+    OwnerStillWaiting,
+
+    /**
+     * "Picking up where I stopped: %1$d steps were already done.\n%2$s" — what a resumed run is told.
+     *
+     * Part of the *task text*, not decoration: the model reads it, so it says plainly what already happened and
+     * therefore must not be done again.
+     */
+    ResumeAlreadyDone,
 
     /** The preview/demo plan [FixedPlanner] and [FakeAgentSession] hand out. */
     DemoTitle,
