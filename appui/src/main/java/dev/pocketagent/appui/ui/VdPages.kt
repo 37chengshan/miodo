@@ -166,8 +166,13 @@ fun PairingPage(onBack: () -> Unit) {
                 last = state !is DebugConnectionState.Disconnected && !VdLink.paired())
             if (state is DebugConnectionState.Disconnected) SettingRow(stringResource(R.string.pair_reconnect), titleColor = t.blue, chevron = false, last = !VdLink.paired(),
                 onClick = { scope.launch { runCatching { port.reconnect() } } })
+            // Forgetting deletes the key, so it asks first; the safe answer is the big button.
+            var askForget by remember { mutableStateOf(false) }
             if (VdLink.paired()) SettingRow(stringResource(R.string.pair_forget), titleColor = t.red, chevron = false, last = true,
-                onClick = { scope.launch { runCatching { port?.forget() } } })
+                onClick = { askForget = true })
+            if (askForget) ConfirmCard(stringResource(R.string.pair_forget_title), stringResource(R.string.pair_forget_body),
+                confirm = stringResource(R.string.pair_forget_confirm), cancel = stringResource(R.string.pair_forget_keep),
+                onConfirm = { askForget = false; scope.launch { runCatching { port?.forget() } } }, onCancel = { askForget = false })
         }
         if (!VdLink.paired()) {
             Section(stringResource(R.string.pair_steps), footer = stringResource(R.string.pair_footer)) {

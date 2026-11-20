@@ -44,6 +44,10 @@
     <string name="pair_not_wired">Pairing is not wired up in this build yet; next one</string>
     <string name="pair_reconnect">Reconnect</string>
     <string name="pair_forget">Pair again</string>
+    <string name="pair_forget_title">Pair again?</string>
+    <string name="pair_forget_body">This deletes the pairing on this phone. You’ll type a new code once.</string>
+    <string name="pair_forget_confirm">Delete and pair again</string>
+    <string name="pair_forget_keep">Keep it</string>
     <string name="pair_diag">Diagnostics</string>
     <string name="diag_display">Virtual display</string>
     <string name="diag_beat">Heartbeat</string>

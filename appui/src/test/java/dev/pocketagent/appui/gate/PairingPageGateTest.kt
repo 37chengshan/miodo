@@ -76,4 +76,23 @@ class PairingPageGateTest {
         assertEquals(1, port.cancelled)
         assertTrue(shows(R.string.pair_start))
     }
+
+    @Test fun pairAgainAsksBeforeDeletingTheKey() {
+        allowNotifications()
+        open()
+        val port = VdLink.port as FakeWirelessDebugging
+        port.show(dev.pocketagent.m0c.display.DebugConnectionState.Ready(dev.pocketagent.m0c.display.DebugConnectionId("t")))
+        gate.settle(300)
+        button(R.string.pair_forget).performClick()
+        gate.settle(300)
+        assertTrue("a tap must ask, not delete", shows(R.string.pair_forget_title))
+        compose.onNode(hasClickAction() and hasText(s(R.string.pair_forget_keep))).performClick()
+        gate.settle(300)
+        assertTrue("keeping it leaves the pairing alone", port.state.value is dev.pocketagent.m0c.display.DebugConnectionState.Ready)
+        button(R.string.pair_forget).performClick()
+        gate.settle(300)
+        compose.onNode(hasClickAction() and hasText(s(R.string.pair_forget_confirm))).performClick()
+        gate.settle(500)
+        assertEquals(dev.pocketagent.m0c.display.DebugConnectionState.Unpaired, port.state.value)
+    }
 }
