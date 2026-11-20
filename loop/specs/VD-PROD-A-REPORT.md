@@ -239,3 +239,39 @@ task-display released display=17
   （`aLineThatIsNotARootTaskNeverBecomesOne`）。
 
 **四模块**：agent 519 / appui 306 / m0c-core 218 / m0c-lib 43，全绿（`--rerun-tasks`）。
+
+## 11. 模型失败不再说成「手机不执行」（主控发现的回归）
+
+现象：真模型路径里 provider 返回 401，Session 报「I stopped: the phone would not carry out the
+step」——把模型错误说成手机执行失败，用户无从下手。
+
+**根因**：`planner.next()` 抛出的异常没有被 loop 捕获，一路冒到 `EngineSession` 的 `runCatching`，
+那里把所有未知异常归成 `LoopHandback.ENGINE`。
+
+**一张表**：`ModelFailure.of(Throwable)`
+
+| 原因 | 判定 | 文案要点 | 有页面 |
+|---|---|---|---|
+| `KEY` | 401 / 403 | 「模型服务拒绝了这个密钥，去『模型与密钥』检查」 | ✅ |
+| `CREDIT` | 402 | 「模型账户余额不足」 | ✅ |
+| `RATE` | 429 | 「正在限流，稍后再试」 | — |
+| `SERVER` | 5xx | 「模型服务那边出错」 | — |
+| `UNREACHABLE` | Timeout / TLS / IOException / Truncated | 「连不上模型服务」 | — |
+| `REPLY` | Malformed / Empty | 「回了一句我看不懂的内容」 | — |
+| （非模型失败） | 其余 | 仍是 `ENGINE`「手机不肯执行」——对真正的执行/手势失败这是正确的话 | — |
+
+- `Cancelled` **不是**模型失败（被当成 owner 的停止）。
+- `AgentLogic.plannerFailureKind` 改为读同一张表：规划期与 loop 期对 401/402/429/5xx 的判断不会分叉。
+- 任务卡第一行显示原因（此前固定是「Settings，没完成」）；原因与动作随 `Row.Task` 持久化，
+  恢复历史后仍在。
+- 动作复用已有导航：`LocalFix` → `fix(Need.Model)` → `SettingsScreen(startAtModel = true)`，
+  与设置页/欢迎页用的是同一条路，没有新造页面。
+
+**测试**：`ModelFailureTest` 12 条（每类一条 + 422 之外的边界、取消不算、非模型失败仍走 ENGINE、
+规划期与 loop 期一致、中英都有、只有两类带动作）；`ChatHistoryTest` 新增往返一条。
+**变异 5 条全 caught**：401 归回执行失败、402 归成 KEY、5xx 归成 RATE、取消归成 UNREACHABLE、
+给无页面的原因加动作。
+
+**四模块**：agent 532 / appui 310 / m0c-core 218 / m0c-lib 59，全绿（`--rerun-tasks`，未用 `| tail`）。
+注：`appui: RealCallControllerTest.aSpokenConfirmAllowsExactlyOnce` 在全量跑里偶发一次失败，
+单独连跑三次全绿，且本分支 diff 未触及 voice 任何文件——是既有的时序 flake，与本改动无关。
