@@ -118,6 +118,14 @@ enum class TextKey {
     /** The action on a task card that opens the model page: "Open Model & key". */
     OpenModelAndKey,
 
+    /** The task card's short label for each model failure; the chat line keeps the full sentence. */
+    CardModelKeyShort,
+    CardModelCreditShort,
+    CardModelRateShort,
+    CardModelServerShort,
+    CardModelUnreachableShort,
+    CardModelReplyShort,
+
     /** "Stopped." — the owner stopped a run that was not asking anything. */
     LoopStopped,
 

@@ -65,4 +65,10 @@
     <string name="agent_reason_model_unreachable">连不上模型服务，检查一下网络</string>
     <string name="agent_reason_model_reply">模型回了一句我看不懂的内容，再试一次</string>
     <string name="agent_open_model_and_key">打开「模型与密钥」</string>
+    <string name="agent_card_model_key_short">密钥被拒</string>
+    <string name="agent_card_model_credit_short">余额不足</string>
+    <string name="agent_card_model_rate_short">请求太频繁</string>
+    <string name="agent_card_model_server_short">模型服务出错</string>
+    <string name="agent_card_model_unreachable_short">连不上模型</string>
+    <string name="agent_card_model_reply_short">模型回复没法用</string>
 </resources>

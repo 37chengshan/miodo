@@ -54,6 +54,22 @@ object LoopOutcome {
     }
 
     /**
+     * The task card's short label for a handback, or null to keep the card's own "didn't finish" line.
+     *
+     * Only model failures get one: the card's line is one line, and a clause-shaped sentence ("the model
+     * service rejected the key. Check it under…") was cut mid-word and repeated the chat line under it.
+     */
+    fun cardKey(handback: LoopHandback): TextKey? = when (handback) {
+        LoopHandback.MODEL_KEY -> TextKey.CardModelKeyShort
+        LoopHandback.MODEL_CREDIT -> TextKey.CardModelCreditShort
+        LoopHandback.MODEL_RATE -> TextKey.CardModelRateShort
+        LoopHandback.MODEL_SERVER -> TextKey.CardModelServerShort
+        LoopHandback.MODEL_UNREACHABLE -> TextKey.CardModelUnreachableShort
+        LoopHandback.MODEL_REPLY -> TextKey.CardModelReplyShort
+        else -> null
+    }
+
+    /**
      * The settings page a handback can offer, if any.
      *
      * A wrong key and an empty account are both fixed on the model page, and saying "check your key" without

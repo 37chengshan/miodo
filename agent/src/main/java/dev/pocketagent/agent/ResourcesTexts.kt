@@ -39,6 +39,12 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonModelUnreachable -> R.string.agent_reason_model_unreachable
         TextKey.ReasonModelReply -> R.string.agent_reason_model_reply
         TextKey.OpenModelAndKey -> R.string.agent_open_model_and_key
+        TextKey.CardModelKeyShort -> R.string.agent_card_model_key_short
+        TextKey.CardModelCreditShort -> R.string.agent_card_model_credit_short
+        TextKey.CardModelRateShort -> R.string.agent_card_model_rate_short
+        TextKey.CardModelServerShort -> R.string.agent_card_model_server_short
+        TextKey.CardModelUnreachableShort -> R.string.agent_card_model_unreachable_short
+        TextKey.CardModelReplyShort -> R.string.agent_card_model_reply_short
         TextKey.LoopStopped -> R.string.agent_loop_stopped
         TextKey.StepTapped -> R.string.agent_step_tapped
         TextKey.StepTyped -> R.string.agent_step_typed

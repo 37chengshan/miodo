@@ -578,7 +578,9 @@ class EngineSession(
         // "Settings, not finished", and a wrong key was only explained in the chat below it. The reason is
         // also what carries the way to fix it, so the card and its action cannot disagree.
         if (result is dev.pocketagent.agent.display.LoopResult.HandedBack) {
-            val reason = handbackReason(result.reason, p)
+            // A model failure gets a short label on the card (the chat line below has the whole sentence);
+            // any other handback keeps the card's own "didn't finish" line.
+            val reason = LoopOutcome.cardKey(result.reason)?.let { texts.text(it) }
             mutable.update { ui ->
                 ui.copy(
                     rows = ui.rows.map { row ->

@@ -65,4 +65,10 @@
     <string name="agent_reason_model_unreachable">I could not reach the model service. Check the connection</string>
     <string name="agent_reason_model_reply">the model sent a reply I could not use. Try again</string>
     <string name="agent_open_model_and_key">Open Model &amp; key</string>
+    <string name="agent_card_model_key_short">Key rejected</string>
+    <string name="agent_card_model_credit_short">Out of credit</string>
+    <string name="agent_card_model_rate_short">Rate-limited</string>
+    <string name="agent_card_model_server_short">Model service error</string>
+    <string name="agent_card_model_unreachable_short">Can’t reach the model</string>
+    <string name="agent_card_model_reply_short">Unusable model reply</string>
 </resources>
