@@ -24,7 +24,7 @@ internal class ModelDisplayPlanner(
     private val model: String,
     private val language: String,
     private val timeoutMs: Long = 60_000,
-) : DisplayPlanner {
+) : DisplayPlanner, TextScreenPlanner {
 
     override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool {
         val request = ChatRequest(
@@ -43,6 +43,33 @@ internal class ModelDisplayPlanner(
         return parse(call)
     }
 
+    override suspend fun nextFromText(
+        userText: String,
+        lines: List<dev.pocketagent.agent.display.OcrLineView>,
+        quality: dev.pocketagent.agent.display.ocr.TreeCheck?,
+        done: List<String>,
+    ): DisplayTool {
+        val request = ChatRequest(
+            model = model,
+            messages = listOf(
+                Message.System(ModelPrompts.displayLoopSystem(language)),
+                Message.User(
+                    listOf(
+                        Part.Text(
+                            userText + "\n\n" + ModelPrompts.displayLoopTextScreen(language, lines, quality, done),
+                        ),
+                    ),
+                ),
+            ),
+            tools = TOOLS,
+            stream = false,
+            timeoutMs = timeoutMs,
+        )
+        val turn = client.start(request).await()
+        val call = turn.toolCalls.firstOrNull() ?: return DisplayTool.Wait
+        return parse(call)
+    }
+
     /**
      * A tool call as the loop's vocabulary, or [DisplayTool.Wait] for anything unrecognised.
      *
@@ -54,6 +81,10 @@ internal class ModelDisplayPlanner(
         val args = runCatching { JSONObject(call.argumentsJson) }.getOrNull() ?: return DisplayTool.Wait
         return when (call.name) {
             "tap" -> args.optString("ref").takeIf { it.isNotBlank() }?.let { DisplayTool.Tap(it) } ?: DisplayTool.Wait
+            "tap_text" -> {
+                val index = args.optInt("index", -1)
+                if (index < 0) DisplayTool.Wait else DisplayTool.TapText(index, 0, 0)
+            }
             "type" -> {
                 val ref = args.optString("ref")
                 val text = args.optString("text")
@@ -105,6 +136,11 @@ internal class ModelDisplayPlanner(
          * model ask for another one would make "which app" a decision nobody approved.
          */
         val TOOLS = listOf(
+            ToolSpec(
+                "tap_text",
+                "Tap the recognised line with this index (a coordinate tap on its centre). Only on a page that gives no accessibility tree.",
+                """{"type":"object","properties":{"index":{"type":"integer"}},"required":["index"]}""",
+            ),
             ToolSpec("tap", "Tap the element with this ref.", """{"type":"object","properties":{"ref":{"type":"string"}},"required":["ref"]}"""),
             ToolSpec("type", "Replace the text of the field with this ref.", """{"type":"object","properties":{"ref":{"type":"string"},"text":{"type":"string"}},"required":["ref","text"]}"""),
             ToolSpec("scroll", "Scroll the element with this ref.", """{"type":"object","properties":{"ref":{"type":"string"},"direction":{"type":"string","enum":["forward","backward"]}},"required":["ref","direction"]}"""),

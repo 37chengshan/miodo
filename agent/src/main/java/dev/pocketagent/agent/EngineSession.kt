@@ -453,6 +453,10 @@ class EngineSession(
                     displayId = displayId,
                     packageName = p.pkg,
                     runId = runId,
+                    // The picture path: a page whose tree is withheld (Android 14's accessibilityDataSensitive) is
+                    // read from the display's own frame through the helper, recognised on the device, and offered
+                    // to the model as text with coordinates — Mika's route.
+                    textFallback = textFallbackFor(displayId),
                     // FIX3: the engine's own clock is `currentTimeMillis` (see M0cService.WallClock) and an action's
                     // deadline is compared with it, so the run must measure time the same way. `elapsedRealtime` is a
                     // different epoch entirely: a deadline built from it is always in the past for the gate.
@@ -545,6 +549,24 @@ class EngineSession(
             failDispatch(texts.text(TextKey.EngineUnreachable))
         }
         return TaskScreen(run = false)
+    }
+
+    /**
+     * The picture fallback for a task display, or null when this build cannot capture one.
+     *
+     * The frame comes from the same helper capture the step screenshots use; the recogniser is ML Kit with its
+     * bundled models, so no screen is ever sent anywhere.
+     */
+    private fun textFallbackFor(displayId: Int): dev.pocketagent.agent.display.TextScreenFallback? {
+        val service = engine() ?: return null
+        return runCatching {
+            dev.pocketagent.agent.display.TextScreenFallback(
+                capture = { service.captureTaskFrame(displayId) },
+                ocr = dev.pocketagent.m0c.display.MlKitOcr(),
+                size = { service.displayWidth() to service.displayHeight() },
+                log = { line -> Log.i("M0C", line) },
+            )
+        }.getOrNull()
     }
 
     /** The loop's planner, backed by whatever model the owner configured (see [ModelDisplayPlanner.from]). */

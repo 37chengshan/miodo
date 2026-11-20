@@ -51,6 +51,7 @@ object LoopOutcome {
         LoopHandback.MODEL_SERVER -> TextKey.ReasonModelServer
         LoopHandback.MODEL_UNREACHABLE -> TextKey.ReasonModelUnreachable
         LoopHandback.MODEL_REPLY -> TextKey.ReasonModelReply
+        LoopHandback.PROTECTED_SCREEN -> TextKey.ReasonProtectedScreen
     }
 
     /**

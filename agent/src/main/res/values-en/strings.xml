@@ -71,4 +71,5 @@
     <string name="agent_card_model_server_short">Model service error</string>
     <string name="agent_card_model_unreachable_short">Can’t reach the model</string>
     <string name="agent_card_model_reply_short">Unusable model reply</string>
+    <string name="agent_reason_protected_screen">this page blocks screenshots, so I cannot see it — you take it from here</string>
 </resources>

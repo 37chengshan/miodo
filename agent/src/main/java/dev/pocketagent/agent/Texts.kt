@@ -115,6 +115,15 @@ enum class TextKey {
     /** "the model sent a reply I could not use" */
     ReasonModelReply,
 
+    /**
+     * "this page blocks screenshots, so I cannot see it — you take it from here".
+     *
+     * A FLAG_SECURE window captures as a flat colour and may withhold its accessibility tree too, so neither of
+     * the two ways to read a screen works. Mika hands these to the owner for the same reason; saying "I cannot
+     * read the screen" without saying why would have them retry a task that cannot succeed.
+     */
+    ReasonProtectedScreen,
+
     /** The action on a task card that opens the model page: "Open Model & key". */
     OpenModelAndKey,
 

@@ -970,6 +970,29 @@ class M0cService : AccessibilityService() {
     @Volatile
     private var shellTransport: dev.pocketagent.m0c.display.ShellTransport? = null
 
+    /**
+     * The device that owns the current task's display, when one was made.
+     *
+     * The screen's *picture* is captured through it (`capturePreviewPng`), which is the same frame the step
+     * screenshots use: a second screencap mechanism would be a second thing to keep working.
+     */
+    @Volatile
+    private var taskDevice: dev.pocketagent.m0c.display.LeaseVirtualDisplayDevice? = null
+
+    /** The latest frame of [displayId] as PNG, for the text fallback. Null when no task display owns it. */
+    suspend fun captureTaskFrame(displayId: Int): ByteArray? {
+        val device = taskDevice ?: return null
+        val lease = displayLeases[displayId] ?: return null
+        if (lease.binding.displayId != displayId) return null
+        return device.capturePreviewPng(
+            dev.pocketagent.m0c.display.VirtualDisplayLease(
+                displayId = displayId,
+                leaseId = lease.leaseId,
+                connection = dev.pocketagent.m0c.display.DebugConnectionId(lease.leaseId),
+            ),
+        )
+    }
+
     /** True when any virtual display is currently registered, whatever display the caller resolved. */
     fun hasAnyVirtualDisplay(): Boolean = displayLeases.isNotEmpty()
 
@@ -1107,7 +1130,7 @@ class M0cService : AccessibilityService() {
                     helperJarPath = HELPER_JAR_PATH,
                     helperJarProvider = { helperJarBytes() },
                     displaySpec = mainDisplaySpec(),
-                )
+                ).also { taskDevice = it }
             },
             register = { displayId, leaseId, transport ->
                 registerVirtualDisplay(displayId, leaseId, transport)

@@ -71,4 +71,5 @@
     <string name="agent_card_model_server_short">模型服务出错</string>
     <string name="agent_card_model_unreachable_short">连不上模型</string>
     <string name="agent_card_model_reply_short">模型回复没法用</string>
+    <string name="agent_reason_protected_screen">这个页面禁止截屏，我看不到它，这一半得你来做</string>
 </resources>
