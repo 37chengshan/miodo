@@ -51,14 +51,6 @@ class RunCare internal constructor(
         runCatching { cpu.acquire() }.onFailure { Log.w(TAG, "cpu wake lock refused: ${it.javaClass.simpleName}") }
     }
 
-    /**
-     * The run is waiting for the owner (an unlock, an approval).
-     *
-     * The CPU lock stays on purpose: the unlock broadcast and the poller both need this process runnable, and
-     * unlike the screen lock there is nothing for the owner to look at that a held CPU lock would harm.
-     */
-    fun waiting() = Unit
-
     /** Before the target is launched, so its first moment is silent. Our own package is never touched. */
     fun muteBeforeOpen(packageName: String) {
         if (packageName != ownPackage) muter.beforeOpen(packageName)
@@ -129,17 +121,24 @@ class DeviceCare private constructor(
     private val _accessibility = MutableStateFlow(AccessibilityObservation(listed = false, connected = false))
     val accessibility: StateFlow<AccessibilityObservation> = _accessibility.asStateFlow()
 
+    /**
+     * The owner's two device-care switches.
+     *
+     * Standalone rather than only members of this class: the session reads the keep-awake switch on every lock
+     * acquisition, and that path must not depend on this facade having been installed first — a switch that
+     * silently does nothing because of a wiring order is worse than no switch.
+     */
+    val settings get() = CareSettings(context)
+
     /** True when the owner turned the mute-during-task setting on. Read live. */
     var muteEnabled: Boolean
-        get() = prefs.getBoolean(MUTE_KEY, true)
-        set(value) { prefs.edit().putBoolean(MUTE_KEY, value).apply() }
+        get() = CareSettings(context).muteEnabled
+        set(value) { CareSettings(context).muteEnabled = value }
 
     /** "Keep the screen awake while a task runs". On by default: an off screen silently drops every touch. */
     var keepAwakeEnabled: Boolean
-        get() = prefs.getBoolean(KEEP_AWAKE_KEY, true)
-        set(value) { prefs.edit().putBoolean(KEEP_AWAKE_KEY, value).apply() }
-
-    private val prefs = context.applicationContext.getSharedPreferences("app", Context.MODE_PRIVATE)
+        get() = CareSettings(context).keepAwakeEnabled
+        set(value) { CareSettings(context).keepAwakeEnabled = value }
 
     private val ledgerFile: File = MuteLedgerFile.of(context)
 
@@ -280,12 +279,6 @@ class DeviceCare private constructor(
     }
 
     companion object {
-        /** "Mute the app being driven", on by default: a task that beeps in a meeting is a task that failed. */
-        const val MUTE_KEY = "mute_task_app"
-
-        /** "Keep the screen on while a task runs", on by default. */
-        const val KEEP_AWAKE_KEY = "keep_awake"
-
         @Volatile
         private var instance: DeviceCare? = null
 
@@ -353,6 +346,35 @@ class DeviceCare private constructor(
             AccessibilityList.contains(raw, AccessibilityCommands.component(packageName, serviceClass))
         }.getOrDefault(false)
         return AccessibilityObservation(listed = listed, connected = _accessibility.value.connected)
+    }
+}
+
+/**
+ * The two switches under Settings › Tasks, and nothing else.
+ *
+ * On by default, both of them, for the same reason: a screen that goes dark while a task runs silently drops every
+ * injected touch, and an app that beeps in a meeting reads as a task that failed. Off is a real choice the owner
+ * can make, and it is honoured live — the session and the muter read these on every decision, never once at start.
+ */
+class CareSettings(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("app", Context.MODE_PRIVATE)
+
+    /** "Mute the app being driven". Default true. */
+    var muteEnabled: Boolean
+        get() = prefs.getBoolean(MUTE_KEY, true)
+        set(value) { prefs.edit().putBoolean(MUTE_KEY, value).apply() }
+
+    /** "Keep the screen on while a task runs". Default true. */
+    var keepAwakeEnabled: Boolean
+        get() = prefs.getBoolean(KEEP_AWAKE_KEY, true)
+        set(value) { prefs.edit().putBoolean(KEEP_AWAKE_KEY, value).apply() }
+
+    companion object {
+        /** A task that beeps in a meeting is a task that failed. */
+        const val MUTE_KEY = "mute_task_app"
+
+        /** An off screen silently drops every touch, so this defaults to on. */
+        const val KEEP_AWAKE_KEY = "keep_awake"
     }
 }
 

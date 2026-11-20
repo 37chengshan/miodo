@@ -217,8 +217,10 @@ class EngineSession(
             // only one there is (Mika's KeepAwake), and switching it off simply means this port does nothing.
             object : WakeLockPort {
                 private val real = ScreenWakeLock(context)
+                // The standalone settings object, not the care facade: this path runs on every lock acquisition
+                // and must not depend on the facade having been installed first.
                 private fun allowed(): Boolean =
-                    dev.pocketagent.m0c.care.DeviceCare.current()?.keepAwakeEnabled ?: true
+                    dev.pocketagent.m0c.care.CareSettings(context).keepAwakeEnabled
                 override fun acquire() { if (allowed()) real.acquire() }
                 override fun release() { real.release() }
             },
@@ -775,8 +777,22 @@ class EngineSession(
                     return@launch
                 }
                 if (activeRunId != runId) return@launch
+                // W1d: "I cannot read the screen" has a cause the app can name, and on vivo it is usually that the
+                // accessibility service was switched off under us. Resolved HERE, on the loop's own thread: the
+                // check reads a system setting and, with the owner's consent, may restart the helper (a grace
+                // period plus a shell round trip). On Main that is an ANR, and finishRun is on Main.
+                //
+                // Only after a NO_VIEW: that is the one outcome the helper can explain, and a task that ended for
+                // another reason must not blame a setting that is fine.
+                val helperLine = if (result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
+                    result.reason == dev.pocketagent.agent.display.LoopHandback.NO_VIEW
+                ) {
+                    careLine()
+                } else {
+                    null
+                }
                 // Back on Main: the row, the mood and the task state are all UI.
-                scope.launch { finishRun(runId, result, p) }
+                scope.launch { finishRun(runId, result, p, helperLine) }
             } finally {
                 // Every way out of a task passes here: done, ask, handback, stop, an exception. The release is
                 // idempotent, so a path that already ended the display costs nothing.
@@ -853,7 +869,19 @@ class EngineSession(
         loopPlanner ?: dev.pocketagent.agent.display.ModelDisplayPlanner.from(context, pkg)
 
     /** One line for how the run ended, from [LoopOutcome] so both languages have it. */
-    private fun finishRun(runId: String, result: dev.pocketagent.agent.display.LoopResult, p: AgentPlan) {
+    private fun finishRun(
+        runId: String,
+        result: dev.pocketagent.agent.display.LoopResult,
+        p: AgentPlan,
+        /**
+         * W1d: what the care facade said about the phone-control helper, resolved by the caller.
+         *
+         * Passed in rather than looked up here because this runs on Main, and resolving it reads a system setting
+         * and — with the owner's consent — spends a grace period and a shell round trip. Null when the run failed
+         * for a reason the helper cannot explain, or when there is nothing to say.
+         */
+        helperLine: String? = null,
+    ) {
         activeRunId = null
         AgentRunService.stop(context)
         // FIX1 P1-7: the engine belongs to this run; leaving it behind would let a later task reuse the
@@ -880,17 +908,7 @@ class EngineSession(
                 handbackReason(result.reason, p),
             )
         }
-        // W1d: "I cannot read the screen" has a cause the app can name, and on vivo it is usually that the
-        // accessibility service was switched off under us. Said here rather than on the way into a run: the run's
-        // own outcome is known, so the two sentences cannot describe different runs, and a task that ended for
-        // some other reason says nothing about the helper.
-        val helperLine = if (result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
-            result.reason == dev.pocketagent.agent.display.LoopHandback.NO_VIEW
-        ) {
-            careLine()
-        } else {
-            null
-        }
+
         // The card leads with the reason when the run failed: a failed task's first line used to be
         // "Settings, not finished", and a wrong key was only explained in the chat below it. The reason is
         // also what carries the way to fix it, so the card and its action cannot disagree.
@@ -972,9 +990,10 @@ class EngineSession(
     /**
      * What the care facade says about the phone-control helper, or null when there is nothing to say.
      *
-     * Blocking and deliberately only called from the end of a failed run, which already runs off Main. With the
-     * owner's consent it may restart the helper, which is why the *permission* is checked before anything is
-     * written (see `AccessibilityRepairPolicy.mayRepair`); without it, this only reports.
+     * Blocking, and deliberately called only from the loop's own thread (see the call site), never from Main: with
+     * the owner's consent it may restart the helper, which is a grace period plus a shell round trip. Without that
+     * consent it only reports, and the permission is checked inside
+     * `AccessibilityRepairPolicy.mayRepair` before any byte is written.
      */
     private fun careLine(): String? {
         val dc = care() ?: return null

@@ -10,8 +10,8 @@
 
 | 命令（cwd `/tmp/pa-keepalive`） | 结果 |
 |---|---|
-| `ANDROID_HOME=~/Library/Android/sdk ./gradlew :m0c-core:test :m0c-lib:testDebugUnitTest :agent:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks` | **BUILD SUCCESSFUL，`EXIT=0`**；**m0c-core 303 / m0c-lib 136 / agent 608 / appui 324，0 失败 0 跳过** |
-| 本轮新增单测 | `m0c-lib` 51（`AccessibilityTest` 17、`AudioTest` 19、`DeviceStateTest` 12、`OneWakeLockTest` 3）；`agent` 4（`DeviceGateLoopTest`） |
+| `ANDROID_HOME=~/Library/Android/sdk ./gradlew :m0c-core:test :m0c-lib:testDebugUnitTest :agent:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks` | **BUILD SUCCESSFUL，`EXIT=0`**；**m0c-core 303 / m0c-lib 138 / agent 608 / appui 324，0 失败 0 跳过** |
+| 本轮新增单测 | `m0c-lib` 53（`AccessibilityTest` 17、`AudioTest` 19、`DeviceStateTest` 12、`OneWakeLockTest` 3、`CareSettingsTest` 2）；`agent` 4（`DeviceGateLoopTest`） |
 
 变异实验（§6）证明关键测试会红，不是摆设。
 
@@ -78,7 +78,7 @@ C 的 `4eb3b57` 已合入 Mika 的 `KeepAwake.kt`（屏幕锁 + 30 秒宽限 + `
 - `accessibilityFromPlatform()`：直接读 `Settings.Secure`，不需要服务活着；
 - `M0cService.onDestroy` 时发布「未连接」，`onServiceConnected` 时发布「已连接」。
 
-接入点在 `EngineSession.finishRun()`：只有当运行以 `NO_VIEW` 结束（真的读不到屏幕）时，才问 `DeviceCare.noticeAndMaybeRepair()` 并追加一句。**没有放在 `send()` 开头**——先试过，`Row.Assistant` 在 IO 线程上抢在运行的行前面写，`EngineThoughtTest` / `EngineStreamStopTest` 四个用例立刻红；那不只是测试在抱怨，而是「开场提示可能落到另一个任务的对话里」。放在运行结束的确定路径上，句子和它描述的那次运行绑在一起，也不会为空转的任务说话。`careLine()` 在失败路径上本来就不在 Main，同意后要等宽限期 + shell 往返也没问题。
+接入点在 `EngineSession.finishRun()`：只有当运行以 `NO_VIEW` 结束（真的读不到屏幕）时，才问 `DeviceCare.noticeAndMaybeRepair()` 并追加一句。**没有放在 `send()` 开头**——先试过，`Row.Assistant` 在 IO 线程上抢在运行的行前面写，`EngineThoughtTest` / `EngineStreamStopTest` 四个用例立刻红；那不只是测试在抱怨，而是「开场提示可能落到另一个任务的对话里」。放在运行结束的确定路径上，句子和它描述的那次运行绑在一起，也不会为空转的任务说话。`careLine()` 由**循环线程**解析（`LoopDispatcher.single`），结果作为参数交给 `finishRun`：`finishRun` 跑在 Main 上，而这条检查要读系统设置、同意后还要等宽限期 + shell 往返，在 Main 上就是 ANR。句子在 Main 上只被拼进行里，不做事。
 
 ## 4. 任务期间静音 + 持久账本（`care/Audio.kt`）
 
@@ -113,8 +113,8 @@ C 的 `4eb3b57` 已合入 Mika 的 `KeepAwake.kt`（屏幕锁 + 30 秒宽限 + `
 | 任务结束后仍锁着的原因 | `LoopHandback.LOCKED` → `TextKey.ReasonLocked` |
 | 无障碍是否丢失、问不问、修没修 | `DeviceCare.accessibility: StateFlow<AccessibilityObservation>`、`lastRepair: StateFlow<RepairOutcome?>`、`noticeAndMaybeRepair()` 的 `AccessibilityNotice` |
 | 无障碍自愈开关 | `AccessibilityConsentPrefs.consent`（`RepairConsent`）与 `asked`；偏好键 `"a11y_auto_repair"`、`"a11y_repair_asked"`，文件 `"app"` |
-| 静音开关 | `DeviceCare.muteEnabled`；偏好键 `"mute_task_app"`（默认 **true**） |
-| 屏幕常亮开关 | `DeviceCare.keepAwakeEnabled`；偏好键 `"keep_awake"`（默认 true；关闭时屏幕锁**逐次**判断，实时生效，见 `EngineSession.keepAwake` 的端口） |
+| 静音开关 | `CareSettings(context).muteEnabled`（`DeviceCare.muteEnabled` 是同一份）；偏好键 `"mute_task_app"`，默认 **true** |
+| 屏幕常亮开关 | `CareSettings(context).keepAwakeEnabled`；偏好键 `"keep_awake"`，默认 true；屏幕锁**逐次**现读（`EngineSession.keepAwake` 的端口），关掉立刻生效 |
 | 还有哪些 App 可能没声 | `DeviceCare.recoverMutedApps()` 的返回值 / `MuteRecovery.pending()` |
 
 文案：`m0c-lib` 新增 `care_*` 共 15 条（中英各一份），`agent` 新增 `agent_reason_locked`、`agent_mute_failed`、`agent_accessibility_*` 共 6 条（中英各一份）。没有硬编码句子：`NoHardCodedCopyTest` 与 `AgentLocaleGateTest` 都通过。
@@ -137,6 +137,14 @@ C 的 `4eb3b57` 已合入 Mika 的 `KeepAwake.kt`（屏幕锁 + 30 秒宽限 + `
 |---|---|
 | 去掉「等解锁」的 `PausableClock.pause()/resume()` 括号（预算不再暂停） | `DeviceGateLoopTest.theWaitIsNotChargedToTheRunAndTheScreenIsReadAgainAfterIt` **红** |
 
+另外两次「测试先红」不是变异，是它们抓到了我的错，都改了实现而不是改测试：
+
+1. **开场提示抢行**：第一版把无障碍提示放在 `send()` 开头、跑在 `Dispatchers.IO`，`Row.Assistant` 会抢在运行自己的行前面写。`EngineThoughtTest.aCancelledPlannerIsNotAFailure` / `aCallbackAlreadyInFlightWhenStopRunsNeverReachesTheRow`、`EngineStreamStopTest.stopClosesTheStreamNotOnlyTheRow` / `aRejectedEventNeverPutsTheProvidersReasoningIntoTheRowOrHistory` 四个红。改成只在 `NO_VIEW` 结束时说，且由循环线程解析（见 §3 末）。
+2. **在 Main 上等 shell**：`finishRun` 在 Main 上跑，`careLine()` 会读系统设置、同意后还要等宽限期 + shell 往返。改成循环线程解析、`finishRun` 只拼句子（见 §3 末）。
+
+已知与本单无关的时序 flake（单独跑均通过，改动前后都存在，报告里点名以免误判）：
+`RealCallControllerTest.aSpokenConfirmAllowsExactlyOnce`、`DeleteRaceGateTest.theItemItselfStillDeletes`、`VoiceBarFixGateTest` 的 abandon、`ChatsTest` 的删除确认（AUDIT-H / THINK-FIX1 报告里都记过同一批）。
+
 ## 7. 四模块真实退出码
 
 ```
@@ -149,7 +157,7 @@ EXIT=0
 | 模块 | 用例 | 失败 | 跳过 | 本单新增 |
 |---|---|---|---|---|
 | `:m0c-core` | 303 | 0 | 0 | 0（未改动） |
-| `:m0c-lib` | 136 | 0 | 0 | 51（`AccessibilityTest` 17、`AudioTest` 19、`DeviceStateTest` 12、`OneWakeLockTest` 3） |
+| `:m0c-lib` | 138 | 0 | 0 | 53（`AccessibilityTest` 17、`AudioTest` 19、`DeviceStateTest` 12、`OneWakeLockTest` 3、`CareSettingsTest` 2） |
 | `:agent` | 608 | 0 | 0 | 4（`DeviceGateLoopTest`） |
 | `:appui` | 324 | 0 | 0 | 0（未改动，两个文案门禁检查新 key） |
 
