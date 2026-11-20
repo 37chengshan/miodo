@@ -13,6 +13,7 @@ import dev.pocketagent.voice.AsrEngine
 import dev.pocketagent.voice.AsrEngineKind
 import dev.pocketagent.voice.AsrResult
 import dev.pocketagent.voice.ConfirmAnswer
+import dev.pocketagent.voice.ConvState
 import dev.pocketagent.voice.DuplexConfig
 import dev.pocketagent.voice.EffectState
 import dev.pocketagent.voice.EffectStates
@@ -25,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.After
@@ -364,6 +366,28 @@ class RealCallControllerTest {
     }
 
     @Test
+    fun theCardIsDerivedFromTheConversationNotPublishedWhileLaunching() {
+        // The flake was a few-millisecond window, so no live sample catches it reliably in either direction.
+        // What is deterministic is *where the card comes from*: launching a round must not name the card,
+        // and the round must not publish one of its own before it speaks. The card is derived by [publish]
+        // from the conversation's `Speaking` / `AwaitingConfirm`, which the conversation sets when — and
+        // only when — the prompt is handed to the speaker.
+        val src = java.io.File("src/main/java/dev/pocketagent/appui/voice/RealCallController.kt").readText()
+        val maybeAsk = src.substringAfter("private fun maybeAsk()").substringBefore("private suspend fun ask(")
+        val ask = src.substringAfter("private suspend fun ask(").substringBefore("private fun publishTerminal(")
+        assertFalse("launching the round must not put a card on screen", "currentConfirm = waiting" in maybeAsk)
+        assertFalse(
+            "the round must not publish a card before it speaks",
+            "publish(ConvState.Speaking(" in ask,
+        )
+        val publishFn = src.substringAfter("private fun publish(").substringBefore("private val currentConfirm")
+        assertTrue(
+            "the card is derived from the conversation's own round state",
+            "is ConvState.Speaking, is ConvState.AwaitingConfirm" in publishFn,
+        )
+    }
+
+    @Test
     fun aSpokenConfirmAllowsExactlyOnce() {
         val session = FakeSession()
         val (controller, conversation, tts) = controller(session)
@@ -371,9 +395,12 @@ class RealCallControllerTest {
         session.waiting(approve())
         awaitUi(controller) { it is CallUi.Confirm && it.windowOpen }
 
-        // The phrase arrives through the conversation's confirm window.
+        // The phrase arrives through the conversation's confirm window. Wait for the *panel* state the
+        // assertion is about, not for a side effect that could land before the panel is repainted: the
+        // controller sets the panel first and then allows, so waiting on `allows` alone raced the very
+        // line under test when the machine was busy.
         conversation.onConfirmHeard("确认发送")
-        awaitUi(controller, description = "allowing") { session.allows == 1 }
+        awaitUi(controller, description = "unlock up") { it == CallUi.Verifying }
         assertEquals(1, session.allows)
         assertEquals("the panel says the unlock is up", CallUi.Verifying, controller.state.value)
 

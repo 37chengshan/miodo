@@ -67,21 +67,24 @@ class VoiceBarFixGateTest {
             val app = org.robolectric.RuntimeEnvironment.getApplication()
             org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
         }
-        return VoiceBarRunner(ctx, scope, recorder, engine, onPhase = { phases += it })
+        return VoiceBarRunner(ctx, scope, recorder, engine, onPhase = { synchronized(phases) { phases += it } })
+            .also { runnerUnderTest = it }
     }
 
     private val last: BarPhase? get() = phases.lastOrNull()
     private val testApprove = dev.pocketagent.agent.Waiting.Approve("微信", "妈妈", "我今晚晚点回家")
 
-    /** Wait for the runner's own coroutines (stop + engine + delivery) to finish. */
-    private fun settle(ms: Long = 2_000) {
-        val deadline = System.currentTimeMillis() + ms
-        while (System.currentTimeMillis() < deadline) {
-            val p = synchronized(phases) { phases.lastOrNull() }
-            if (p !is BarPhase.Transcribing) { Thread.sleep(30); return }
-            Thread.sleep(20)
-        }
-    }
+    /**
+     * Waits for the runner's own work (stop + engine + delivery) by joining it, not by sleeping.
+     *
+     * The old version slept 30 ms and hoped; when the machine was loaded (a full suite runs many tests at
+     * once) the sleep ended before the leave was released, and the test failed on a correct
+     * implementation. `awaitIdle` joins the actual jobs, so the assertion afterwards is about the code.
+     */
+    private fun settle() = runBlocking { runnerUnderTest?.awaitIdle() ?: Unit }
+
+    /** The runner the last [runner] call built, so [settle] can join its work. */
+    private var runnerUnderTest: VoiceBarRunner? = null
 
     // ---- #1: the lease is taken synchronously, and only its owner can free it ----
 

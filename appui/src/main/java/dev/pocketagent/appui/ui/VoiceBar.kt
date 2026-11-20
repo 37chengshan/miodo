@@ -208,6 +208,37 @@ class VoiceBarRunner(
     private var take: Take? = null
     private var last: BarPhase? = null
 
+    /**
+     * Work this bar started that is still running after the call that started it returned.
+     *
+     * `start`, `finish` and `teardown` all hand work to [scope] (a device close, an engine call, the lease
+     * release). Nothing awaited them, so "the bar is done" was only observable by sleeping and hoping —
+     * which is exactly how the gate tests became timing-dependent. [awaitIdle] turns it into a join.
+     */
+    private val inFlight = java.util.Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
+
+    private fun track(block: suspend () -> Unit): kotlinx.coroutines.Job =
+        scope.launch { try { block() } finally { inFlight.removeAll { it.isCompleted } } }
+            .also { job -> inFlight += job }
+
+
+    /** True while anything this bar started is still running. */
+    val busy: Boolean get() = synchronized(inFlight) { inFlight.any { !it.isCompleted } }
+
+    /**
+     * Waits for every piece of work this bar started, in the order it was started.
+     *
+     * Deterministic by construction: it joins jobs, it does not sleep. A caller that has taken the bar away
+     * (a rotation, a page change) can use it to know the microphone is really free.
+     */
+    suspend fun awaitIdle() {
+        while (true) {
+            val pending = synchronized(inFlight) { inFlight.filter { !it.isCompleted } }
+            if (pending.isEmpty()) return
+            pending.forEach { runCatching { it.join() } }
+        }
+    }
+
     /** What the draft was before the bar opened; Delete puts it back. */
     var draftBefore: String = ""
 
@@ -250,7 +281,7 @@ class VoiceBarRunner(
         val started = runCatching { r.start() }.getOrDefault(false)
         if (!started) {
             take = null; t.end()
-            scope.launch { withContext(blocking) { runCatching { r.cancel() } }; MicOwner.shared.release(lease) }
+            track { withContext(blocking) { runCatching { r.cancel() } }; MicOwner.shared.release(lease) }
             report(BarPhase.Failed(context.getString(R.string.voice_bar_no_mic), needsSettings = false))
             return false
         }
@@ -297,14 +328,14 @@ class VoiceBarRunner(
         report(BarPhase.Transcribing)
         // `stop()` joins the capture thread (up to a second) and the engine reads the Keystore before its first
         // suspension: both belong off Main.
-        scope.launch {
+        track track@{
             val pcm = withContext(blocking) { runCatching { r?.stop() }.getOrNull() } ?: ShortArray(0)
             // The device is free now. A slow provider must not keep the call entry disabled for its whole timeout,
             // so the lease goes back before transcription starts.
             MicOwner.shared.release(t.lease)
             if (pcm.isEmpty()) {
                 report(BarPhase.Failed(context.getString(if (lost) R.string.voice_bar_mic_lost else R.string.voice_bar_empty)))
-                return@launch
+                return@track
             }
             val text: String
             try {
@@ -313,13 +344,13 @@ class VoiceBarRunner(
                 throw e                                   // the page went away: not a failure to report
             } catch (e: Throwable) {
                 report(BarPhase.Failed(context.getString(reasonOf(e))))
-                return@launch
+                return@track
             }
             // A conversation switch while recognising: drop it rather than delivering into another chat.
-            if (conversation != conversationNow()) { report(null); return@launch }
+            if (conversation != conversationNow()) { report(null); return@track }
             if (text.isBlank()) {
                 report(BarPhase.Failed(context.getString(R.string.voice_bar_empty)))
-                return@launch
+                return@track
             }
             onWords(text, send)
             report(null)
@@ -342,7 +373,7 @@ class VoiceBarRunner(
         val r = t.recorder
         t.recorder = null
         // A blocking join up to a second; the lease is held until the device is really closed.
-        scope.launch {
+        track track@{
             withContext(blocking) { runCatching { r?.cancel() } }
             MicOwner.shared.release(t.lease)
         }
