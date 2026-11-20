@@ -83,4 +83,31 @@
     <string name="agent_accessibility_repaired">手机操作助手刚才是关着的，我已经替你重新打开了</string>
     <string name="agent_accessibility_repair_failed">手机操作助手是关着的，我没能替你打开，去系统设置的无障碍里手动打开吧</string>
     <string name="agent_accessibility_no_channel">手机操作助手是关着的，这台手机还没配上调试通道，我没法替你打开，去系统设置的无障碍里手动打开吧</string>
+    <!-- W1f: making a scheduled task by talking to the app. -->
+    <string name="agent_schedule_once">定好了，%1$s：%2$s。</string>
+    <string name="agent_schedule_interval">定好了，每 %1$s：%2$s。下一次：%3$s。</string>
+    <string name="agent_schedule_daily">定好了，每天 %1$s：%2$s。下一次：%3$s。</string>
+    <string name="agent_schedule_weekly">定好了，每周 %1$s %2$s：%3$s。下一次：%4$s。</string>
+    <string name="agent_schedule_reminder_once">好，%1$s 提醒你：%2$s。</string>
+    <string name="agent_schedule_reminder_interval">好，每 %1$s 提醒你一次：%2$s。</string>
+    <string name="agent_schedule_reminder_daily">好，每天 %1$s 提醒你：%2$s。</string>
+    <string name="agent_schedule_reminder_weekly">好，每周 %1$s %2$s 提醒你：%3$s。</string>
+    <string name="agent_schedule_condition_each_time">每次检查时，只要条件成立我就做。</string>
+    <string name="agent_schedule_condition_on_change">有变化的时候我告诉你。</string>
+    <string name="agent_schedule_alarm_late">存好了——但这台手机没允许精确闹钟，可能会晚一点开始。</string>
+    <string name="agent_schedule_not_saved">这个定时任务我没存下来：%1$s。</string>
+    <string name="agent_schedule_needs_time">什么时候？给我个时间，比如「明天八点」或者「每天早上八点」。</string>
+    <string name="agent_schedule_bad_time">这个时间我没读懂</string>
+    <string name="agent_schedule_time_past">这个时间已经过去了</string>
+    <string name="agent_schedule_bad_clock">这个时刻我没读懂</string>
+    <string name="agent_schedule_bad_weekdays">这几个星期几我没读懂</string>
+    <string name="agent_schedule_bad_interval">这个重复间隔不行</string>
+    <string name="agent_schedule_bad_zone">这个时区我没读懂</string>
+    <string name="agent_schedule_bad_cooldown">这个冷却时间不行</string>
+    <string name="agent_schedule_empty_goal">到点了要做什么还没说</string>
+    <string name="agent_schedule_tomorrow">明天 %1$s</string>
+    <string name="agent_schedule_in_minutes">%1$s 分钟后</string>
+    <string name="agent_schedule_in_hours">%1$s 小时后</string>
+    <string name="agent_schedule_reminder_with_condition">提醒和条件只能选一个，你想哪个？</string>
+    <string name="agent_schedule_too_long">这条计划太长了，我记不下</string>
 </resources>

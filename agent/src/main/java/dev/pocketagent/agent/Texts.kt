@@ -203,6 +203,56 @@ enum class TextKey {
     /** "Scheduled task finished." — the line a completed scheduled run ends with, when nobody asked in person. */
     TriggerFinished,
 
+    // ---- W1f: what the chat says when the owner makes a plan by talking ----
+    /**
+     * "Every day at 08:00, starting tomorrow: %2$s. Next: %3$s."
+     *
+     * One key per repeat shape, because "every day at 8" and "in twenty minutes" are different sentences and a
+     * single template with a filled-in phrase reads like a form letter. [ScheduleConfirmation] picks the key;
+     * the arguments are the plan's own words for the time, the goal and the next runs.
+     */
+    ScheduleOnce,
+    ScheduleInterval,
+    ScheduleDaily,
+    ScheduleWeekly,
+    /** The same four, for a fixed reminder (delivered as text, no model, no app). */
+    ScheduleReminderOnce,
+    ScheduleReminderInterval,
+    ScheduleReminderDaily,
+    ScheduleReminderWeekly,
+    /** "…and tell me each time it does / …only when it changes" — the condition clause, appended. */
+    ScheduleConditionEachTime,
+    ScheduleConditionOnChange,
+    /** "I saved it, but this phone does not allow exact alarms, so it may start late." */
+    ScheduleAlarmLate,
+    /**
+     * The relative parts of a "next run" phrase: "tomorrow %1$s", "in %1$s minutes", "in %1$s hours".
+     *
+     * Relative words rather than a clock time for anything under an hour, and "tomorrow" rather than a date for
+     * the next day: a person planning 明天八点 reads their own words back. A model paraphrase is not used for
+     * this, because the sentence must agree with the alarm exactly.
+     */
+    ScheduleTomorrow,
+    ScheduleInMinutes,
+    ScheduleInHours,
+    /** "I could not save that plan: %1$s" */
+    ScheduleNotSaved,
+    /** "When should I do that? Give me a time, like “tomorrow at 8” or “every day at 8”." */
+    ScheduleNeedsTime,
+    /** The reason fragments [ScheduleNotSaved] and the chat use for a refusal (one per [PlanValidation]). */
+    ScheduleBadTime,
+    ScheduleTimePast,
+    ScheduleBadClock,
+    ScheduleBadWeekdays,
+    ScheduleBadInterval,
+    ScheduleBadZone,
+    ScheduleBadCooldown,
+    ScheduleEmptyGoal,
+    /** "A reminder cannot also have a condition — tell me which one you want." */
+    ScheduleReminderWithCondition,
+    /** "That plan is too long for me to keep." */
+    ScheduleTooLong,
+
     /** The preview/demo plan [FixedPlanner] and [FakeAgentSession] hand out. */
     DemoTitle,
     DemoApp,

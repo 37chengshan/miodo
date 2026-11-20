@@ -534,20 +534,28 @@ class EngineSession(
                 }
             }
             if (token != sendToken) return@launch
-            result.onSuccess { p ->
+            result.onSuccess { planned ->
+                // W1f: a plan for *later* is saved, not run. This comes before the app checks and before any
+                // launch, because "每天早上八点帮我看看天气" must not open the weather app now: the owner asked
+                // for a plan, and the first run is the plan's own first slot.
+                val schedule = planned.schedule
+                if (schedule != null) {
+                    savedSchedule(planned, schedule)
+                    return@onSuccess
+                }
                 // App-blocklist: a plan that lands in a bank, wallet or password manager is refused here, before
                 // the target is opened and before the engine is asked to do anything inside it.
-                if (dev.pocketagent.engine.AppBlocklist.blocked(p.pkg)) {
+                if (dev.pocketagent.engine.AppBlocklist.blocked(planned.pkg)) {
                     mutable.update {
                         it.copy(thinking = false, mood = Mood.Tripped,
-                            rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.BlockedApp, appLabelOf(p))))
+                            rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.BlockedApp, appLabelOf(planned))))
                     }
                     return@onSuccess
                 }
-                if (!AgentLogic.supportsPackage(p.pkg)) {
+                if (!AgentLogic.supportsPackage(planned.pkg)) {
                     mutable.update {
                         it.copy(thinking = false, mood = Mood.Tripped,
-                            rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.UnsupportedPkg, p.pkg)))
+                            rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.UnsupportedPkg, planned.pkg)))
                     }
                     return@onSuccess
                 }
@@ -555,10 +563,10 @@ class EngineSession(
                 // installed, launchable, not on the blocklist — rather than a package allowlist. A refusal
                 // happens here, before anything is opened, so the announcement and the task row never promise a
                 // run that will not happen.
-                when (val resolved = apps(p.pkg)) {
+                when (val resolved = apps(planned.pkg)) {
                     is InstalledApps.Result.Refused -> {
                         val (key, args) = LoopOutcome.launchRefusedLine(
-                            appLabelOf(p),
+                            appLabelOf(planned),
                             resolved.reason,
                         )
                         mutable.update {
@@ -579,11 +587,11 @@ class EngineSession(
                 // task about an app the model has never heard of produces a guessed id whose only symptom is
                 // "not installed" at launch. When the owner named an app that is actually installed, that name
                 // wins over the guess. No name, or an unresolvable one, leaves the plan exactly as it was.
-                val named = runCatching { appsForNaming?.resolveNamed(p.app) }.getOrNull()
+                val named = runCatching { appsForNaming?.resolveNamed(planned.app) }.getOrNull()
                     ?: runCatching { appsForNaming?.resolveNamed(text) }.getOrNull()
-                val p = p.copy(
+                val p = planned.copy(
                     pkg = (named as? dev.pocketagent.agent.knowledge.AppNameResolver.Result.Resolved)?.pkg
-                        ?: AgentLogic.resolvePackage(p.pkg, context.packageName, bundledInbox()),
+                        ?: AgentLogic.resolvePackage(planned.pkg, context.packageName, bundledInbox()),
                 )
                 plan = p
                 mutable.update { ui ->
@@ -622,6 +630,100 @@ class EngineSession(
                 drainQueue()
             }
         }
+    }
+
+    /**
+     * W1f: saves the plan the owner asked for in words, or asks the one question it needs.
+     *
+     * Rules, and where each comes from:
+     *  - **no time means ask, not guess** (Mika's tool contract: only a saved plan may be called arranged, and
+     *    "remind me to buy milk" has no time in it). The owner's line is answered with [TextKey.ScheduleNeedsTime]
+     *    and nothing is stored;
+     *  - the plan is built by [SchedulePlanner], which goes through the same `editedTrigger` the plans page uses,
+     *    so a plan made here is valid by exactly the rules the page enforces;
+     *  - the confirmation is composed from the **saved** plan, so it cannot name a time the alarm is not set for;
+     *  - a refusal says which field was wrong ([ScheduleProblem]) rather than "something went wrong".
+     *
+     * Runs on the planner's coroutine, off Main: saving re-arms the system alarm and may post the exact-alarm
+     * notice.
+     */
+    private fun savedSchedule(planned: AgentPlan, request: dev.pocketagent.agent.scheduling.ScheduleRequest) {
+        val now = clock()
+        val zone = java.time.ZoneId.systemDefault()
+        val result = dev.pocketagent.agent.scheduling.SchedulePlanner.plan(
+            request = request,
+            nowMs = now,
+            zone = zone,
+            threadId = conversationId,
+        )
+        val problem = result.exceptionOrNull()
+        if (problem != null) {
+            val abort = problem as? dev.pocketagent.agent.scheduling.ScheduleAbort
+            val key = if (abort?.problem is dev.pocketagent.agent.scheduling.ScheduleProblem.NoTime) {
+                TextKey.ScheduleNeedsTime
+            } else {
+                TextKey.ScheduleNotSaved
+            }
+            val args = if (key == TextKey.ScheduleNotSaved) {
+                arrayOf(problemText(abort?.problem))
+            } else {
+                emptyArray()
+            }
+            mutable.update {
+                it.copy(thinking = false, mood = Mood.Tripped, rows = it.rows + Row.Assistant(++seq, texts.text(key, *args)))
+            }
+            return
+        }
+        val plan = result.getOrThrow()
+        // Store first, then speak: the same order Mika's tool uses ("Do not claim that a future task is arranged
+        // until this tool succeeds"), so a failing save cannot leave a confirmation behind.
+        val scheduled = runCatching {
+            TriggerRuntime.schedule(context, plan.trigger)
+        }.getOrElse {
+            Log.w("EngineSession", "schedule save failed", it)
+            mutable.update {
+                it.copy(
+                    thinking = false, mood = Mood.Tripped,
+                    rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.ScheduleNotSaved, it.javaClass.simpleName)),
+                )
+            }
+            return
+        }
+        val line = dev.pocketagent.agent.scheduling.ScheduleConfirmation.text(
+            plan = plan.copy(upcoming = runCatching {
+                dev.pocketagent.trigger.upcoming(plan.trigger, now + 1, dev.pocketagent.agent.scheduling.SchedulePlanner.UPCOMING)
+            }.getOrDefault(plan.upcoming)),
+            texts = texts,
+            nowMs = now,
+            zone = zone,
+            exactAlarms = scheduled.onTime,
+        )
+        mutable.update {
+            it.copy(thinking = false, mood = Mood.Done, rows = it.rows + Row.Assistant(++seq, line))
+        }
+    }
+
+    /** The sentence fragment for an editor refusal, one key per reason so both languages have it. */
+    private fun problemText(problem: dev.pocketagent.agent.scheduling.ScheduleProblem?): String = when (problem) {
+        is dev.pocketagent.agent.scheduling.ScheduleProblem.NoTime -> texts.text(TextKey.ScheduleNeedsTime)
+        is dev.pocketagent.agent.scheduling.ScheduleProblem.Unreadable -> texts.text(TextKey.ScheduleBadTime)
+        dev.pocketagent.agent.scheduling.ScheduleProblem.InThePast -> texts.text(TextKey.ScheduleTimePast)
+        is dev.pocketagent.agent.scheduling.ScheduleProblem.Invalid -> when (problem.reason) {
+            dev.pocketagent.trigger.PlanValidation.InvalidFirstTime, dev.pocketagent.trigger.PlanValidation.TimeNotFuture ->
+                texts.text(TextKey.ScheduleBadTime)
+            dev.pocketagent.trigger.PlanValidation.InvalidClock -> texts.text(TextKey.ScheduleBadClock)
+            dev.pocketagent.trigger.PlanValidation.InvalidWeekdays -> texts.text(TextKey.ScheduleBadWeekdays)
+            dev.pocketagent.trigger.PlanValidation.InvalidInterval -> texts.text(TextKey.ScheduleBadInterval)
+            dev.pocketagent.trigger.PlanValidation.InvalidZone -> texts.text(TextKey.ScheduleBadZone)
+            dev.pocketagent.trigger.PlanValidation.InvalidCooldown -> texts.text(TextKey.ScheduleBadCooldown)
+            dev.pocketagent.trigger.PlanValidation.MissingContent -> texts.text(TextKey.ScheduleEmptyGoal)
+            dev.pocketagent.trigger.PlanValidation.ReminderWithCondition ->
+                texts.text(TextKey.ScheduleReminderWithCondition)
+            dev.pocketagent.trigger.PlanValidation.ContentTooLong,
+            dev.pocketagent.trigger.PlanValidation.ConditionTooLong,
+            -> texts.text(TextKey.ScheduleTooLong)
+        }
+        null -> texts.text(TextKey.ScheduleNotSaved)
     }
 
     private fun plannerMessage(t: Throwable): String = when (AgentLogic.plannerFailureKind(t)) {

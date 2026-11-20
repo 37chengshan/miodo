@@ -207,3 +207,33 @@ Changes made while porting (each is also stated in the file it affects):
 
 No upstream NOTICE file existed at that commit; this attribution was written from its LICENSE and its
 per-file headers.
+
+W1f scheduling from chat: the prompt contract (Apache-2.0)
+---------------------------------------------------------
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Text:     third_party/mika/LICENSE
+
+  Files:    core/src/main/resources/prompts/tools/schedule_task.md   (the rules)
+            core/src/main/kotlin/com/wangzan101/mika/core/general/ScheduleTask.kt
+              (editedPlan: the `floor` that keeps a start time from firing early)
+
+The scheduling engine itself was already ported for the queue/trigger work (see the section above:
+`m0c-core/.../trigger/*`, `agent/.../trigger/TriggerRuntime.kt`). W1f adds only the path from a sentence in
+the chat to that engine, and it reuses the ported plan editor rather than re-deriving the rules:
+
+  agent/src/main/java/dev/pocketagent/agent/scheduling/SchedulePlanner.kt      (a request → PlanDraft → editedTrigger)
+  agent/src/main/java/dev/pocketagent/agent/scheduling/ScheduleConfirmation.kt (the sentence the chat answers with)
+
+The prompt block in `ModelPrompts.kt` is a restatement of Mika's tool description for a planner that returns
+one JSON object instead of calling a tool; the rules are theirs, the wording is written for this contract.
+Changes made while porting, each stated in the file it affects:
+
+  - the "ask instead of guessing" rule is enforced in code, not only in the prompt: a request with no time
+    produces `ScheduleProblem.NoTime`, so a model that ignores the instruction still cannot make a 09:00 plan
+    out of "remind me to buy milk";
+  - `8:00` is zero-padded to `08:00` before the editor sees it (strict `LocalTime.parse` would refuse it), and a
+    value that is not a clock at all is left as written so the editor's refusal names it;
+  - an unreadable weekday is a refusal, never a silent widening to every day;
+  - the confirmation is composed from the *saved* plan, so it cannot name a time the alarm is not set for.
