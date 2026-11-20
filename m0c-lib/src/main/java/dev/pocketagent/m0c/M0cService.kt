@@ -942,10 +942,12 @@ class M0cService : AccessibilityService() {
             }
         val transport = dev.pocketagent.m0c.display.PairingShellTransport(certPem, keyPem, "127.0.0.1", port, dir)
         // One probe, so a transport that cannot speak is refused now rather than at the first launch.
-        val alive = runCatching { transport.exec("true", timeoutMs = 5_000) }.isSuccess
-        if (!alive) {
-            Log.w(TAG, "transport-arm refused reason=unreachable port=$port")
-            recorder.record("transport-arm", mapOf("ok" to false, "reason" to "unreachable", "port" to port))
+        val probe = runCatching { transport.exec("true", timeoutMs = 5_000) }
+        if (probe.isFailure) {
+            // The cause is the whole diagnosis (pin mismatch, refused, timeout), so it is never swallowed.
+            val cause = probe.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message?.take(160)}" }
+            Log.w(TAG, "transport-arm refused reason=unreachable port=$port cause=$cause")
+            recorder.record("transport-arm", mapOf("ok" to false, "reason" to "unreachable", "port" to port, "cause" to cause))
             return false
         }
         shellTransport = transport
@@ -1694,7 +1696,8 @@ class M0cService : AccessibilityService() {
             )
 
             // VD-MB-S3: the acceptance run registers and releases a virtual display by its lease.
-            "transport-arm" -> armPairingTransport()
+            // Off the main thread: the probe is a TLS round trip, and on Main it dies as NetworkOnMainThreadException.
+            "transport-arm" -> Thread({ armPairingTransport() }, "m0c-arm").start()
             // Emulator-only: drive the shell through the host's adb when the pairing path cannot be exercised
             // there. Same gate as HostAdbInjection, so a release build and a disarmed debug build both refuse.
             "transport-arm-host" -> {

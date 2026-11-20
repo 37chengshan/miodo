@@ -100,7 +100,8 @@ object LocalAdbEndpoints {
                 ?: throw java.security.cert.CertificateException("no server certificate")
             if (!matches(leaf)) {
                 throw java.security.cert.CertificateException(
-                    "peer certificate is not the pinned local adbd certificate",
+                    "peer certificate is not the pinned local adbd certificate " +
+                        "(peer ${sha256(leaf.encoded).take(12)}, pinned ${pinnedLeafSha256?.take(12)})",
                 )
             }
         }
