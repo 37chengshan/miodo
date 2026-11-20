@@ -34,6 +34,11 @@ internal class DisplayRun(
      * wait out of the budget; null for a host with no device layer (previews, the gallery, every replay).
      */
     private val deviceGate: DeviceGateHook? = null,
+    /**
+     * W2a: where the run waits for the owner instead of ending. Null keeps the old behaviour, which is what every
+     * replay and every test that does not ask for waiting gets.
+     */
+    private val waitForOwner: dev.pocketagent.agent.display.WaitForOwner? = null,
 ) {
 
     /**
@@ -80,6 +85,7 @@ internal class DisplayRun(
             emit = emit,
             runId = runId,
             deviceGate = deviceGate,
+            waitForOwner = waitForOwner,
         )
         return loop.run(userText, afterTurn)
     }
