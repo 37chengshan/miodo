@@ -46,11 +46,14 @@ class DeleteRaceGateTest {
      * plain `ArrayList` there is a data race whose symptom is exactly "the assertion read before the write".
      */
     private class Memory : ChatStorage {
-        private val saved = java.util.concurrent.CopyOnWriteArrayList<StoredChat>()
-        override fun load(): List<StoredChat> = saved.toList()
+        // Replaced wholesale rather than cleared-then-refilled: `clear()` followed by `addAll` is two operations on
+        // the list the drawer writes and this test polls, and a poll landing between them sees an empty history —
+        // which for `awaitStorageSize(0)` is indistinguishable from "the delete worked". One immutable snapshot
+        // assigned atomically has no such window.
+        @Volatile private var saved: List<StoredChat> = emptyList()
+        override fun load(): List<StoredChat> = saved
         override fun save(chats: List<StoredChat>) {
-            saved.clear()
-            saved.addAll(chats)
+            saved = chats.toList()
         }
     }
 
@@ -91,10 +94,21 @@ class DeleteRaceGateTest {
         return storage.load().size == size
     }
 
-    /** Waits until [matcher] is on screen: the drawer and its menu animate in, and a busy run needs longer. */
+
+    /**
+     * Waits until [matcher] is on screen: the drawer and its menu animate in, and a busy run needs longer.
+     *
+     * Throws when it never appears. It used to return silently, and the caller's next line — `onFirst()` — then
+     * threw `ArrayIndexOutOfBoundsException` from Compose's node list: a wait that can only end one way has to say
+     * which wait it was, otherwise a missing drawer item is reported as a helper bug.
+     */
     private fun awaitNode(matcher: androidx.compose.ui.test.SemanticsMatcher, timeoutMs: Long = 5_000) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-        while (System.nanoTime() < deadline && compose.onAllNodes(matcher).fetchSemanticsNodes().isEmpty()) gate.settle(50)
+        while (System.nanoTime() < deadline) {
+            if (compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()) return
+            gate.settle(50)
+        }
+        throw AssertionError("nothing matched $matcher within ${timeoutMs}ms (screen had ${compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size} clickables)")
     }
 
     @Test

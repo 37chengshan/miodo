@@ -135,4 +135,24 @@ private class FakeTts(private val holdPlaybacks: Boolean = false) : TtsEngine {
 
 ## 8. 验收
 
-见文末记录。
+合并 `t10/integrate` `5342f8a`（**0 冲突**，13 个文件原封不动）后，冻结树串行跑 10 次
+`:appui:testDebugUnitTest --offline --rerun-tasks`。
+
+**第一轮 9/10**，第 9 次是真红（树指纹 `79691b91` 跑前跑后一致，无并发 gradle）：
+
+```
+RealCallControllerTest > aSpokenConfirmAllowsExactlyOnce FAILED
+    java.lang.AssertionError at RealCallControllerTest.kt:476
+345 tests completed, 1 failed
+```
+
+原因是我自己新写的断言把两件事混了：`RealCallController.answer()` 先 `_state.value = CallUi.Verifying`
+再 `session.allow()`，而我把 `assertEquals(1, session.allows)` 放进了等 `Verifying` 的谓语里 ——
+谓语可以在那**一条指令的缝**里进入。这正是本单要消灭的形状（等待的对象 ≠ 断言的对象）。
+改法：先等 `Verifying`，再 `awaitCondition { session.allows == 1 }`，再断言。
+
+同一个发现里还纠正了我的一个错误判断：`awaitUi` 是**每轮重调**谓语的，所以那 7 个
+`session.*` / `tts.*` 谓语本来就在正常轮询，签名不需要改（我一度改坏又回退了）。
+只有"谓语里放断言"这一处是真的错。
+
+第二轮（树指纹 `ade61550`）10 次结果见提交 `APPUI-DEFLAKE-NOTES.md` §四点五/§四点六。
