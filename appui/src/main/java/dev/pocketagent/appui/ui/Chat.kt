@@ -231,14 +231,6 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         feel.sent()
         // Spent by this send, whichever branch takes it.
         val runOnce = runOverride; runOverride = null
-        // AUDIT-G #5: the planner drives one app (M0 Inbox). A message for any other app is answered by the cat
-        // itself — no engine call, no model call — instead of being walked into the engine's own refusal. Checked
-        // before the first-launch branches too: those end in the same session.send().
-        if (attachments.isEmpty()) unsupportedApp(draft, knownApps)?.let { app ->
-            val said = draft.trim(); draft = ""
-            session.answer(said, ctx.getString(R.string.app_only_test_why, app.app))
-            return
-        }
         if (!names.asked && draft.isNotBlank()) {
             val said = draft.trim()
             val name = callName(said)

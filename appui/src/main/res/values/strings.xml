@@ -193,7 +193,6 @@
     <string name="cd_turn_on">打开</string>
     <string name="cd_turn_off">关掉</string>
     <string name="app_only_test">暂时只支持测试 App（M0 Inbox）</string>
-    <string name="app_only_test_why">「%1$s」还没接上，现在只能操作 M0 Inbox。</string>
     <string name="shortcuts_rows_value">%1$d 行</string>
     <string name="bubble_reply">回复</string>
     <string name="bubble_copy">复制</string>

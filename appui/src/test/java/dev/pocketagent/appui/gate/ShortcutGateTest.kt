@@ -14,16 +14,15 @@ import dev.pocketagent.appui.R
 import dev.pocketagent.appui.ui.Shortcut
 import dev.pocketagent.appui.ui.ShortcutPrefs
 import dev.pocketagent.appui.ui.ShortcutStore
-import dev.pocketagent.appui.ui.TEST_APP_PKG
 import dev.pocketagent.appui.ui.arrangeShortcuts
 import dev.pocketagent.appui.ui.effectiveOrder
 import dev.pocketagent.appui.ui.moveShortcut
 import dev.pocketagent.appui.ui.pageList
 import dev.pocketagent.appui.ui.shortcutRows
 import dev.pocketagent.appui.ui.shortcuts
-import dev.pocketagent.appui.ui.unsupportedApp
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -211,21 +210,6 @@ class ShortcutGateTest {
         assertTrue("the edit is what shows", all.first { it.key == target.key }.prompt.contains("带狗"))
     }
 
-    // ---- 5. an app the planner cannot drive is named, and the engine is never asked ----
-
-    @Test
-    fun anUnsupportedAppIsNamed() {
-        val app = unsupportedApp("用微信发一条消息给", zh())
-        assertEquals("微信", app?.app)
-        assertTrue(app!!.pkg != TEST_APP_PKG)
-    }
-
-    @Test
-    fun theTestAppAndAPlainSentenceAreNotUnsupported() {
-        assertNull("a plain sentence names no app", unsupportedApp("你好呀", zh()))
-        assertNull("the test app itself is fine", unsupportedApp("打开 M0 Inbox，把这条消息发给测试收件人", zh() + Shortcut(TEST_APP_PKG, "M0 Inbox", "发消息", "", 0xFF0177FD)))
-    }
-
     // ---- 6. the page itself ----
 
     @Test
@@ -287,17 +271,21 @@ class ShortcutGateTest {
         assertEquals("and nothing cleared yet", 3, prefs().rows)
     }
 
+    /**
+     * vivo 11-21: "打开微信看看有哪些人和群" was answered "「微信」还没接上，现在只能操作 M0 Inbox" by a gate from the
+     * days the planner drove one test app. The engine drives any app now (Settings ran on the vivo's hidden screen),
+     * so a message naming an app is a task like any other.
+     */
     @Test
-    fun aMessageForAnUnsupportedAppIsAnsweredByTheCatAndNeverReachesTheEngine() {
+    fun aMessageNamingAnAppIsATaskNotARefusal() {
         gate.launch("skipWelcome" to true)
         gate.settle()
         compose.onNode(hasSetTextAction()).performTextInput("用微信发一条消息给")
         gate.settle(200)
         compose.onNode(hasContentDescription(s(R.string.cd_send))).performClick()
         gate.settle(600)
-        assertTrue("the cat names the limit", shows(s(R.string.app_only_test_why, "微信")))
-        // And it is an answer, not a task: no plan card, no running task.
-        assertTrue("no task card", compose.onAllNodesWithText(s(R.string.status_waiting), substring = true).fetchSemanticsNodes().isEmpty())
+        assertFalse("no 'not wired' answer", shows("还没接上"))
+        assertFalse("no 'not wired' answer (en)", shows("M0 Inbox"))
     }
 
     private fun shows(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()

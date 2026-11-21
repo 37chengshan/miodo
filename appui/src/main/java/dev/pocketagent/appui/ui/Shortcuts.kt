@@ -223,15 +223,3 @@ fun moveShortcut(order: List<String>, key: String, delta: Int): List<String> {
 /** The order a list the owner has not arranged yet would have: the built-in one. */
 fun defaultOrder(all: List<Shortcut>): List<String> = all.map { it.key }
 
-/** The one app the planner can drive today (M1): everything else is refused in the cat's own words. */
-const val TEST_APP_PKG = "dev.pocketagent.m0target"
-
-/**
- * AUDIT-G #5: the app a message is for when that app is **not** the one the planner can drive. Null when the
- * message names no known app (then it is just a sentence) or names the test app.
- *
- * Read from the message, not from the pill: a pill and a sentence the owner typed are the same message, and the
- * refusal must not depend on which one put the words there.
- */
-fun unsupportedApp(text: String, apps: List<Shortcut>): Shortcut? =
-    ShortcutStore.leading(text, apps)?.first?.takeIf { it.pkg.isNotEmpty() && it.pkg != TEST_APP_PKG }
