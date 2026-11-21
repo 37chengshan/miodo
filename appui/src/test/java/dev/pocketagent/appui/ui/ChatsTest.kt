@@ -94,6 +94,20 @@ class ChatsTest {
     }
 
     @Test
+    fun aGreetingOnlyConversationSavedEarlierIsDroppedOnLoad() {
+        val storage = MemoryChatStorage(
+            listOf(
+                StoredChat(3, "嗨，我是喵办", 3_000, listOf(Row.Assistant(1, "嗨，我是喵办"))),
+                StoredChat(2, "real", 2_000, listOf(Row.User(1, "real"))),
+            ),
+        )
+        val chats = Chats(storage)
+        assertEquals(listOf("real"), chats.list.map { it.title })
+        chats.startNew(Session().also { it.send("next") })
+        assertTrue("ids keep counting past the dropped one", chats.current > 3)
+    }
+
+    @Test
     fun aNewListReadsTheSavedConversationsBack() {
         val storage = MemoryChatStorage(
             listOf(

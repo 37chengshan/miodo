@@ -87,6 +87,8 @@ class Chats(private val storage: ChatStorage = MemoryChatStorage()) {
         // owner taps a conversation to reopen it. Marking the newest as open would make that tap a
         // no-op and hide why the screen is empty.
         runCatching { storage.load() }.getOrDefault(emptyList()).forEach {
+            // Lists saved before 11-20 still hold greeting-only conversations; they go here too (see keep()).
+            if (it.rows.isNotEmpty() && it.rows.all { r -> r is Row.Assistant }) { if (it.id > lastId) lastId = it.id; return@forEach }
             list.add(SavedChat(it.id, it.title, it.at, it.rows))
             // A reopened id must never be handed out again to a new conversation.
             if (it.id > lastId) lastId = it.id
