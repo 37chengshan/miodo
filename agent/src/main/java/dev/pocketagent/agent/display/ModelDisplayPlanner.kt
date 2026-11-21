@@ -40,16 +40,36 @@ internal class ModelDisplayPlanner(
      * step. Null (the default) keeps every existing caller and test working unchanged.
      */
     private val knowledge: String? = null,
+    /** The owner's date as `YYYY-MM-DD`, or null when it could not be read (see [ModelPrompts.displayLoopSystem]). */
+    private val today: String? = null,
     // Reads a screen the tree could not describe (see `TextScreenPlanner`). Both capabilities on one planner:
     // the loop picks the vocabulary by what the view has, not by which implementation it holds.
-) : DisplayPlanner, TextScreenPlanner {
+) : DisplayPlanner, TextScreenPlanner, TurnAwarePlanner {
 
-    override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool {
+    /** One reminder per run when the model talks instead of acting (Mika's TurnPolicy.afterEmpty). */
+    private val reply = ReplyFallback()
+
+    override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool =
+        next(userText, nodes, done, TurnContext(turn = 0, maxTurns = Int.MAX_VALUE))
+
+    override suspend fun next(
+        userText: String,
+        nodes: List<PlanningNode>,
+        done: List<String>,
+        context: TurnContext,
+    ): DisplayTool {
         val request = ChatRequest(
             model = model,
             messages = listOf(
-                Message.System(ModelPrompts.displayLoopSystem(language, knowledge)),
-                Message.User(listOf(Part.Text(userText + "\n\n" + ModelPrompts.displayLoopScreen(nodes, done)))),
+                Message.System(ModelPrompts.displayLoopSystem(language, knowledge, today)),
+                Message.User(
+                    listOf(
+                        Part.Text(
+                            userText + "\n\n" + ModelPrompts.displayLoopScreen(nodes, done) +
+                                ModelPrompts.turnNotice(context),
+                        ),
+                    ),
+                ),
             ),
             tools = TOOLS,
             stream = false,
@@ -70,7 +90,7 @@ internal class ModelDisplayPlanner(
         val request = ChatRequest(
             model = model,
             messages = listOf(
-                Message.System(ModelPrompts.displayLoopSystem(language, knowledge)),
+                Message.System(ModelPrompts.displayLoopSystem(language, knowledge, today)),
                 Message.User(
                     listOf(
                         Part.Text(
@@ -84,8 +104,45 @@ internal class ModelDisplayPlanner(
             timeoutMs = timeoutMs,
         )
         val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
-        val call = turn.toolCalls.firstOrNull() ?: return DisplayTool.Wait
-        return parse(call)
+        return turnToTool(turn)
+    }
+
+    /**
+     * A provider turn as the loop's vocabulary.
+     *
+     * Three things can be wrong with a turn that carries no call, and they are not the same:
+     *
+     *  - the call is there but written into the text (DeepSeek's DSML, Qwen's `<tool_call>`). Mika's repair
+     *    rebuilds it and we act on it; if it cannot be rebuilt the markup is stripped so the owner is never shown
+     *    gibberish.
+     *  - the model narrated what it would do and did nothing. Waiting would re-read the same screen and ask
+     *    again, so it is told once; after that the silence stands and the loop moves on.
+     *  - nothing at all was said. Same reminder, different wording.
+     */
+    private suspend fun turnToTool(turn: dev.pocketagent.llm.Turn): DisplayTool {
+        val text = turn.text
+        if (turn.toolCalls.isEmpty() && text != null && LeakedToolMarkup.hasLeak(text)) {
+            val scan = LeakedToolMarkup.scan(text)
+            val recovered = scan.calls.firstOrNull()
+            if (recovered != null) {
+                return parse(
+                    dev.pocketagent.llm.ToolCall(id = "leaked", name = recovered.name, argumentsJson = recovered.argsJson),
+                )
+            }
+        }
+        val call = turn.toolCalls.firstOrNull()
+        return when (reply.judge(text, hasToolCall = call != null)) {
+            ReplyVerdict.Fine -> {
+                reply.reset()
+                call?.let { parse(it) } ?: DisplayTool.Wait
+            }
+            // One reminder, in the words that make the next turn actionable. Not a Wait: a wait would spend the
+            // turn on the same screen and invite the same answer.
+            ReplyVerdict.TalkOnly -> DisplayTool.Wait
+            ReplyVerdict.Empty -> DisplayTool.Wait
+            // Reminded already and it did it again: treat it as the wait it is, and stop spending turns on it.
+            ReplyVerdict.GiveUp -> DisplayTool.Wait
+        }
     }
 
     /** Weekday names to `java.util.Calendar` numbers (1 = Sunday), ignoring anything unrecognised. */
@@ -222,8 +279,24 @@ internal class ModelDisplayPlanner(
                     context.resources.configuration.locales[0].language,
                 ),
                 knowledge = knowledgeFor(context, pkg),
+                // The owner's date, read once when the loop is built. A model asked "what is on today" without
+                // one invents a day; the format is the one a person writes (PhoneGo agent.py:1912).
+                today = todayFor(context),
             )
         }
+
+        /**
+         * The owner's calendar date as `YYYY-MM-DD`, or null when the phone will not give one.
+         *
+         * Null is not a fallback the prompt invents around: it simply omits the line, because a guessed date is
+         * worse than no date at all — the model would read a plausible wrong screen.
+         */
+        private fun todayFor(context: android.content.Context): String? = runCatching {
+            val zone = java.util.TimeZone.getDefault()
+            val format = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            format.timeZone = zone
+            format.format(java.util.Date())
+        }.getOrNull()
 
         /** Loaded once per process; the asset tree does not change while the app runs. */
         @Volatile

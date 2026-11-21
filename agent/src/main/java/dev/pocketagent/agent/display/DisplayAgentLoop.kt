@@ -40,6 +40,15 @@ enum class LoopHandback {
     /** The screen stopped changing, so no further turn could help. */
     STRANDED,
 
+    /**
+     * The same call kept landing on the same screen, and telling the model once did not change that.
+     *
+     * Its own reason, distinct from STRANDED: STRANDED means "nothing is changing on screen"; this means "the
+     * model is doing the same thing regardless", which is a different sentence to the owner and a different
+     * thing to fix.
+     */
+    STALLED,
+
     /** The engine refused the action, or could not dispatch it: the loop must not invent its own outcome. */
     ENGINE,
 
@@ -242,6 +251,11 @@ internal class DisplayAgentLoop(
                 elapsed.resume()
             }
         },
+        // `wait_until` is the one tool that spends wall time on purpose, so it is the one that needs the screen
+        // reader and a clock: reading every 250 ms here is what keeps a slow page from costing a turn per read.
+        readScreen = { observe() },
+        clock = clock,
+
     )
     private val startAt = elapsed.budgetNow()
 
@@ -253,11 +267,21 @@ internal class DisplayAgentLoop(
         var previous: String? = null
         // FIX1 P1-4: the verified lines, so the model can see what it already did instead of repeating it.
         val done = mutableListOf<String>()
+        /** Whether any action was ever dispatched. Distinguishes "the page never moves" from "my steps do nothing". */
+        var dispatched = false
         // Questions the owner answered while this run waited, so the next model turn learns what they said
         // instead of asking again. Kept out of [done]: nothing happened on screen.
         val answered = mutableListOf<Pair<String, String>>()
         var actionId = 0
         var interruptionReported = false
+        /** Poki's StallWatch: the same call, or two calls taking turns, on a screen that never changes. */
+        val stall = StallWatch()
+        val stallPolicy = StallPolicy()
+        /** The one change-of-approach line, shown to the planner on the turn after a stall was reported. */
+        var nudge: String? = null
+        /** Popups closed in this step and in this run: Poki's per-step and per-run bounds. */
+        var popupsClosedThisStep = 0
+        var popupsClosedThisRun = 0
         /** False until the first screen of this run is readable: that first one may be a cold app start. */
         var firstViewSeen = false
         // When the current run of unreadable screens started, in budget time. Null means "the screen is
@@ -272,7 +296,12 @@ internal class DisplayAgentLoop(
 
 
         while (true) {
-            if (turns >= budget.maxTurns) return LoopResult.HandedBack(LoopHandback.TURNS)
+            // Out of turns: say what was actually done. A run that reached the Wi-Fi page and stopped is not the
+            // same as one that never left the home screen, and the owner can only tell them apart if the answer
+            // says which — PhoneGo's `_achieved` / "做到了一半".
+            if (turns >= budget.maxTurns) {
+                return LoopResult.HandedBack(LoopHandback.TURNS, done.takeIf { it.isNotEmpty() }?.joinToString("；"))
+            }
             if (elapsed.budgetNow() - startAt >= budget.maxDurationMs) return LoopResult.HandedBack(LoopHandback.TIME)
 
             val observation = observe()
@@ -372,16 +401,68 @@ internal class DisplayAgentLoop(
             // counting those reads would declare a run STRANDED while it was simply waiting for its turn, which
             // is what the turn budget is for (measured on 5560: the run ended STRANDED on the Wi-Fi page after
             // two OCR reads of a screen that had not moved because nothing had asked it to).
+            //
+            // The ad / upgrade sheet that stands between the run and its screen, closed before the model is asked
+            // about it (W1c's PopupDismiss, wired here). The component only *chooses*: the tap goes through the
+            // same gate as any other action, and costs a step like any other.
+            if (view.textLines.isEmpty() && popupsClosedThisRun < MAX_POPUPS_PER_RUN) {
+                val outcome = dev.pocketagent.m0c.display.PopupDismiss.decide(
+                    controls = view.nodes.map {
+                        dev.pocketagent.m0c.display.PopupDismiss.Control(
+                            label = it.label.orEmpty(),
+                            clickable = it.ref != null,
+                        )
+                    },
+                    stillForMillis = POPUP_STILL_MILLIS,
+                    closedThisStep = popupsClosedThisStep,
+                    closedThisRun = popupsClosedThisRun,
+                )
+                if (outcome is dev.pocketagent.m0c.display.PopupDismiss.Outcome.Close) {
+                    val target = view.nodes.firstOrNull {
+                        it.ref != null && it.label?.trim() == outcome.label.trim()
+                    }?.ref
+                    if (target != null) {
+                        val request = dev.pocketagent.contracts.ActionRequest(
+                            actionId = "vd-${actionId++}",
+                            toolCallId = "popup",
+                            observationGeneration = view.stamp.generation,
+                            target = view.target(target) ?: view.backTarget(),
+                            params = dev.pocketagent.contracts.ActionParams.Tap,
+                            deadline = clock.now() + budget.maxDurationMs,
+                        )
+                        val flow = whileWaitingOnAPerson { submitter.submit(request, view.stamp) }
+                        turns++
+                        popupsClosedThisStep++
+                        popupsClosedThisRun++
+                        if (flow.state == TaskState.COMPLETED) {
+                            emit(
+                                StepEvent.Inserted(
+                                    runId = runId,
+                                    // For the log and a host with no copy table; the card uses the key below.
+                                    text = "closed a popup: ${outcome.label}",
+                                    key = dev.pocketagent.agent.TextKey.PopupClosed,
+                                    keyArg = outcome.label,
+                                ),
+                            )
+                        }
+                        settle()
+                        afterTurn()
+                        continue
+                    }
+                }
+            }
+
+            // "The screen stopped changing" and "the model keeps doing the same thing" are the same observation
+            // from two sides, so only one of them may end the run: once anything has been dispatched, the stall
+            // watch owns that judgement (it counts the calls, and it gives one change of approach first).
+            // STRANDED is what is left — a screen that never moves while nothing is being done at all.
             if (view.textLines.isEmpty()) {
                 val signature = signatureOf(observation)
                 identical = if (signature == previous) identical + 1 else 0
                 previous = signature
-                if (identical >= budget.maxIdenticalObservations - 1) {
+                if (identical >= budget.maxIdenticalObservations - 1 && !dispatched) {
                     return LoopResult.HandedBack(LoopHandback.STRANDED)
                 }
-            }
-            if (identical >= budget.maxIdenticalObservations - 1) {
-                return LoopResult.HandedBack(LoopHandback.STRANDED)
             }
 
             // W1d: the phone must be usable before anything is dispatched. Asked here — after a screen was read
@@ -400,7 +481,11 @@ internal class DisplayAgentLoop(
             // classified here, where it happened, and handed back as a model failure.
             val result = try {
                 step.run(
-                    userText = if (answered.isEmpty()) userText else answered.joinToString("\n") { (q, a) -> "Q: $q\nA: $a" } + "\n" + userText,
+                    userText = buildTurnText(userText, answered, nudge, TurnContext(turns, budget.maxTurns)).also {
+                        // The nudge is for one turn: it has been said, and repeating it every turn would be the
+                        // noise it was meant to break through.
+                        nudge = null
+                    },
                     view = view,
                     actionId = "vd-${actionId++}",
                     // FIX3: `ActionRequest.deadline` is an ABSOLUTE time (the engine compares it with its own
@@ -409,6 +494,7 @@ internal class DisplayAgentLoop(
                     deadline = clock.now() + budget.maxDurationMs,
                     latestStamp = stamp,
                     done = done.toList(),
+                    context = TurnContext(turn = turns, maxTurns = budget.maxTurns),
                 )
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -421,6 +507,20 @@ internal class DisplayAgentLoop(
                 // The screen moved under the proposal: read it again instead of acting. Not a turn — no model
                 // call was wasted on our side, and the next one is against the new screen.
                 DisplayStepResult.Refresh -> continue
+                // The last turn refused an action: the run cannot act any more, so it answers with what it has.
+                DisplayStepResult.FinalTurnRefused -> {
+                    return LoopResult.HandedBack(
+                        LoopHandback.TURNS,
+                        done.takeIf { it.isNotEmpty() }?.joinToString("；"),
+                    )
+                }
+                // A wait that timed out is not a stall and not a failure of the phone: the model is told, and the
+                // next turn is the model's chance to answer with what it has instead of waiting again.
+                is DisplayStepResult.WaitTimedOut -> {
+                    nudge = "wait timed out: \"${result.text}\" never ${if (result.gone) "went away" else "appeared"}"
+                    turns++
+                    afterTurn()
+                }
                 DisplayStepResult.Wait -> {
                     settle()
                     turns++
@@ -459,6 +559,7 @@ internal class DisplayAgentLoop(
                 DisplayStepResult.InvalidRef -> return LoopResult.HandedBack(LoopHandback.ENGINE, "invalid_ref")
                 is DisplayStepResult.Submitted -> {
                     turns++
+                    dispatched = true
                     when (result.flow.state) {
                         TaskState.COMPLETED -> {
                             // Verified effect: it becomes a line of the task, in dispatch order. A line that
@@ -466,6 +567,33 @@ internal class DisplayAgentLoop(
                             if (interruption == null) {
                                 emit(StepEvent.Appended(runId, result.line))
                                 done += result.line
+                            }
+                            // Did that actually do anything? An action is fire-and-forget: the engine reports
+                            // success and the next turn is planned against a screen that may not have moved. The
+                            // model is told, so it tries something else instead of repeating itself — Mika's
+                            // InterfaceDiff decisions, not a second rule invented here.
+                            val after = observe()
+                            val effect = dev.pocketagent.engine.ActionEffect.judge(
+                                before = effectNodes(observation),
+                                after = effectNodes(after),
+                            )
+                            if (effect == dev.pocketagent.engine.ActionEffect.Kind.NoEffect) {
+                                nudge = "the last action had no effect: the screen did not change. Do something " +
+                                    "different rather than repeating it."
+                            }
+                            // A call that completed but left the screen where it was is how a run stalls: the
+                            // tap "worked" and nothing moved. Counted against the screen it was dispatched on.
+                            // The screen the call was dispatched on, by what it shows — never its refs, which are
+                            // minted per observation and would make every turn look different.
+                            when (val verdict = stall.record(result.line, signatureOf(observation))) {
+                                is StallVerdict.Stalled -> when (stallPolicy.onStall(verdict.kind)) {
+                                    StallAction.GIVE_UP -> return LoopResult.HandedBack(
+                                        LoopHandback.STALLED,
+                                        stallLine(verdict.kind, result.line),
+                                    )
+                                    StallAction.NUDGE -> nudge = stallLine(verdict.kind, result.line)
+                                }
+                                StallVerdict.Continue -> Unit
                             }
                             settle()
                             afterTurn()
@@ -567,6 +695,69 @@ internal class DisplayAgentLoop(
      * What "the screen did not change" means: the foreground window and the visible labels, never the refs —
      * those are minted per observation, so comparing them would make every frame look new.
      */
+    /**
+     * What the model reads this turn: the owner's words, anything they answered, and the notices.
+     *
+     * The clues are prepended rather than appended because a long screen listing pushes a trailing line out of
+     * the model's attention, and these are the lines that change what it should do.
+     */
+    private fun buildTurnText(
+        userText: String,
+        answered: List<Pair<String, String>>,
+        nudge: String?,
+        context: TurnContext,
+    ): String = buildString {
+        nudge?.let { appendLine("## Notice").appendLine(it) }
+        when (context.notice) {
+            TurnNotice.HALF -> appendLine("## Notice").appendLine(progressLine(context))
+            TurnNotice.THREE_QUARTERS -> appendLine("## Notice").appendLine(progressLine(context))
+            TurnNotice.NONE -> Unit
+        }
+        if (answered.isNotEmpty()) {
+            answered.forEach { (q, a) -> appendLine("Q: $q\nA: $a") }
+        }
+        append(userText)
+    }.trim()
+
+    /** PhoneGo's PROGRESS_NOTICE, in the words this app uses. */
+    private fun progressLine(context: TurnContext): String =
+        "You have used ${context.turn} of ${context.maxTurns} steps. If the target is not reachable from here, " +
+            "answer with done and say what you did reach instead of continuing."
+
+    /** What the owner is told when a run was stopped because it kept doing the same thing. */
+    private fun stallLine(kind: StallKind, call: String): String = when (kind) {
+        StallKind.SAME_CALL -> "stuck: \"$call\" kept landing on the same screen"
+        StallKind.ALTERNATING -> "stuck: \"$call\" and the previous call kept taking turns on the same screen"
+    }
+
+    private companion object {
+        /**
+         * How long the screen must have held still before a dismiss control may be tapped.
+         *
+         * Poki's rule (Repair.swift): a page still animating has controls that are about to move, and tapping a
+         * moving target is how the wrong thing gets pressed. The loop's own settle already means the screen
+         * stopped changing, so the value here is the settle it just did.
+         */
+        const val POPUP_STILL_MILLIS = 1_000L
+
+        /** Poki: at most five popups a run. A screen that keeps producing them is a loop worth noticing. */
+        const val MAX_POPUPS_PER_RUN = 5
+    }
+
+    /** The tree as the effect judge wants it: what a person would notice, with no refs. */
+    private fun effectNodes(observation: Observation): List<dev.pocketagent.engine.ActionEffect.Node> =
+        observation.elements.filter { it.visible }.map {
+            dev.pocketagent.engine.ActionEffect.Node(
+                role = it.role.name,
+                label = it.label.orEmpty(),
+                bounds = dev.pocketagent.engine.ActionEffect.Bounds(
+                    it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom,
+                ),
+                text = it.value,
+                editable = it.role == dev.pocketagent.contracts.ElementRole.EDIT_TEXT,
+            )
+        }
+
     private fun signatureOf(observation: Observation): String {
         val window = ObservationFacts.foregroundWindow(observation)
         val labels = observation.elements.filter { it.visible }.joinToString("\u0001") { "${it.role}:${it.label}" }

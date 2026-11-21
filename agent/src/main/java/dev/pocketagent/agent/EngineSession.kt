@@ -1621,6 +1621,9 @@ class EngineSession(
         // model reply can land seconds later, and appending its line would show the owner an action that run
         // never took. `activeRunId` is the same id the engine uses to accept or drop its own events.
         if (event.runId != (activeRunId ?: event.runId)) return
+        // A line the loop inserted names its copy key; the sentence is built here, where the copy table lives, so
+        // a Chinese phone never reads an English line the loop happened to hold.
+        val event = event.resolved(texts)
         mutable.update { ui ->
             val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
             // A plan that arrives before the row exists creates it: the loop plans, then acts.

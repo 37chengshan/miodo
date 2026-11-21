@@ -17,11 +17,33 @@ sealed interface StepEvent {
     data class Appended(override val runId: String, val text: String) : StepEvent
     data class Inserted(
         override val runId: String,
+        /**
+         * The line as the loop described it. Kept for the log and for a caller with no copy table; the screen
+         * prefers [key] when one is given.
+         */
         val text: String,
         val reason: StepInsertionReason = StepInsertionReason.Interruption,
+        /**
+         * The same line as a copy key and its argument, when the loop knows which one it means.
+         *
+         * The loop has no business holding user-facing sentences — that is what `NoHardCodedCopyTest` exists to
+         * keep out — but a step it inserts is still shown on a task card in the owner's language. Naming the key
+         * here and rendering it in the session is the only arrangement where both are true.
+         */
+        val key: TextKey? = null,
+        val keyArg: String? = null,
     ) : StepEvent
     data class Updated(override val runId: String, val index: Int, val state: StepState) : StepEvent
 }
+
+/**
+ * The event as the owner will read it: a line's copy key is resolved here, where the copy table is.
+ *
+ * Separate from the update that consumes it so the resolution can be tested on its own — the loop only knows
+ * which key it means, and a step that reaches a Chinese card in English is exactly the failure this prevents.
+ */
+internal fun StepEvent.resolved(texts: Texts): StepEvent =
+    if (this is StepEvent.Inserted && key != null) copy(text = texts.text(key, keyArg.orEmpty())) else this
 
 /** Maps S4 events onto the existing task row. */
 internal fun StepEvent.applyTo(steps: List<Step>): List<Step> = when (this) {
