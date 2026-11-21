@@ -100,6 +100,8 @@ class DisplayAgentLoopTest {
         gate: Gate,
         budget: LoopBudget = LoopBudget(),
         route: List<String>? = null,
+        // Before `now` so the existing trailing-lambda call sites keep binding to the clock, not to this.
+        observer: LoopObserver = LoopObserver.NONE,
         now: () -> Long = { 0L },
     ): DisplayAgentLoop {
         var index = 0
@@ -107,6 +109,7 @@ class DisplayAgentLoopTest {
         val first = current
         return DisplayAgentLoop(
             budget = budget,
+            observer = observer,
             clock = object : dev.pocketagent.contracts.Clock {
                 override fun now(): Long = now()
             },
@@ -356,5 +359,85 @@ class DisplayAgentLoopTest {
         val result = loop(listOf(settings(1)), planner, gate).run("check wifi")
 
         assertEquals(LoopResult.HandedBack(LoopHandback.NO_LOCK, "no_secure_lock"), result)
+    }
+
+    // --- M02: the card says what the run is waiting for ------------------------------------------------------
+
+    @Test
+    fun noActionableViewPublishesReasonBeforeExit() = kotlinx.coroutines.runBlocking {
+        // The vivo case: a page is plainly there (a window of the task's app) and the tree has no actionable node,
+        // so the loop waits. Before M02 the card said nothing for the whole 12/90 s allowance and the owner
+        // learned "I cannot read the screen" only at the end.
+        val gate = Gate()
+        var modelCalls = 0
+        val planner = DisplayPlanner { _, _, _ ->
+            modelCalls++
+            DisplayTool.Wait
+        }
+        var now = 0L
+        val seen = mutableListOf<Pair<Long, RunProgress>>()
+        val observer = object : LoopObserver {
+            override fun onProgress(progress: RunProgress) {
+                seen += now to progress
+            }
+        }
+        val page = snapshot(1, emptyList())
+        val result = loop(
+            // The page never gains a node: the run ends on the empty-page allowance, exactly as before.
+            observations = List(MAX_BLIND_READS_CEILING + 2) { page },
+            planner = planner,
+            gate = gate,
+            now = { now += 500; now },
+            observer = observer,
+        ).run("check wifi")
+
+        val wait = seen.firstOrNull {
+            it.second.phase == RunPhase.WaitingForContent && it.second.reason == WaitReason.ElementsMissing
+        }
+        assertTrue("the reason must be published before the run exits: $seen", wait != null)
+        assertTrue("and within three virtual seconds, not at the final allowance", wait!!.first <= 3_000)
+        assertEquals("the budget ends the run once", 1, seen.count { it.second.phase == RunPhase.Finished })
+        assertEquals("the empty-page allowance still decides the outcome", LoopResult.HandedBack(LoopHandback.NO_VIEW), result)
+        assertEquals("no model call is needed to say the page is loading", 0, modelCalls)
+        assertTrue(gate.submissions.isEmpty())
+    }
+
+    @Test
+    fun sameProgressIsThrottledButReasonChangeIsImmediate() {
+        // The reporter is the component that owns the one UI rule: the same phase+reason at most once a second,
+        // a reason change immediately. It is tested directly because a loop's phases naturally alternate — the
+        // same pair repeating is exactly the case the throttle exists for (a page still loading), and the reason
+        // change is the case that must not wait (a capture failed vs the list is still filling in).
+        var now = 0L
+        val events = mutableListOf<RunProgress>()
+        val timers = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job())
+        val reporter = RunProgressReporter(
+            runId = "run-1",
+            app = "Settings",
+            clock = object : dev.pocketagent.contracts.Clock {
+                override fun now(): Long = now
+            },
+            timers = timers,
+            emit = { events += it },
+        )
+
+        reporter.post(RunPhase.WaitingForContent, WaitReason.ElementsMissing)
+        assertEquals(1, events.size)
+
+        now = 400
+        reporter.post(RunPhase.WaitingForContent, WaitReason.ElementsMissing)
+        assertEquals("the same phase+reason within one second is not published twice", 1, events.size)
+
+        now = 1_000
+        reporter.post(RunPhase.WaitingForContent, WaitReason.ElementsMissing)
+        assertEquals("after the window it is published again", 2, events.size)
+        assertEquals("attempt counts the repeats of this pair", 2, events.last().attempt)
+        assertEquals("and it remembers when the wait started", 0L, events.last().sinceMs)
+
+        now = 1_100
+        reporter.post(RunPhase.WaitingForContent, WaitReason.NoWindow)
+        assertEquals("a reason change is immediate, even inside the window", 3, events.size)
+        assertEquals(WaitReason.NoWindow, events.last().reason)
+        assertEquals("a new reason starts its own attempt count", 1, events.last().attempt)
     }
 }

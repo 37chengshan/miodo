@@ -1,5 +1,9 @@
 package dev.pocketagent.agent
 
+import dev.pocketagent.agent.display.RunPhase
+import dev.pocketagent.agent.display.RunProgress
+import dev.pocketagent.agent.display.WaitReason
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -118,5 +122,34 @@ class EngineDisplayOrderTest {
         listOf("RunMode.Auto", "RunMode.VirtualOnly", "RunMode.Foreground").forEach {
             assertTrue("the mapping must name $it", it in mapping)
         }
+    }
+
+    @Test
+    fun cancelledRunProgressCannotReplaceNewTask() {
+        // Behaviour: only the live run's progress is accepted, and after Stop there is no live run even though
+        // `activeRunId` deliberately stays for a moment (the engine's terminal message still belongs to it).
+        val old = RunProgress("run-old", RunPhase.ReadingScreen)
+        val new = RunProgress("run-new", RunPhase.WaitingForContent, WaitReason.ElementsMissing)
+        assertFalse("no run live: a stopped run's late timer is dropped", AgentLogic.acceptsProgress(null, old))
+        assertFalse("the next task's card must not take the old run's line", AgentLogic.acceptsProgress("run-new", old))
+        assertTrue("the live run's own progress is accepted", AgentLogic.acceptsProgress("run-new", new))
+
+        // Source: the guard lives where the state is written, not on the emitting thread. A check before the
+        // Main hop would leave a window in which a new task starts and the old event still lands.
+        val publisher = session.substringAfter("private fun publishProgress(")
+            .substringBefore("    /** M02: a run starts publishing")
+        assertTrue("the session must publish progress", publisher.isNotEmpty())
+        val launch = publisher.indexOf("scope.launch")
+        val guard = publisher.indexOf("AgentLogic.acceptsProgress(progressRunId, progress)")
+        val write = publisher.indexOf("mutable.update")
+        assertTrue("progress is written on Main", launch >= 0)
+        assertTrue("the run-id guard runs inside that Main coroutine", guard > launch)
+        assertTrue("and before the state write", write > guard)
+        assertTrue("a run claims the live-progress id when it starts", "beginProgress(runId)" in session)
+        // Stop must end the live line immediately: `endProgress()`/the inline clear is what makes the guard
+        // above meaningful for a cancelled run.
+        val stop = session.substringAfter("override fun stop()").take(4_000)
+        assertTrue("Stop drops the live progress identity", "progressRunId = null" in stop)
+        assertTrue("and clears the card's line", "progress = null" in stop)
     }
 }

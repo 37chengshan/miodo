@@ -141,4 +141,15 @@
     <string name="agent_popup_closed">关掉了弹窗「%1$s」</string>
     <string name="agent_verdict_verified">答案里的内容在屏幕上核对到了：%1$s</string>
     <string name="agent_verdict_unverified">有 %1$s 处内容没能在屏幕上核对到，请自己看一眼</string>
+    <string name="agent_wait_wireless_debugging_off">无线调试没有打开，开不了隐藏屏幕。</string>
+    <string name="agent_wait_no_window">还看不到「%1$s」的窗口。</string>
+    <string name="agent_wait_elements_missing">正在等「%1$s」加载出来</string>
+    <string name="agent_wait_screenshot_unavailable">暂时读不到「%1$s」的画面</string>
+    <string name="agent_wait_protected_window">「%1$s」不允许截图，这一步需要你自己看一下。</string>
+    <string name="agent_wait_model_slow">模型想得有点久…</string>
+    <string name="agent_wait_confirm_draft">等你确认这份草稿。</string>
+    <string name="agent_wait_unlock">等你解锁手机。</string>
+    <string name="agent_wait_no_effect">上一步没有改变画面，我换个办法。</string>
+    <string name="agent_wait_result_unknown">上一步不确定有没有生效，我不会重复它。</string>
+    <string name="agent_wait_main_display_fallback">没有隐藏屏幕，这一单在你的屏幕上跑。</string>
 </resources>

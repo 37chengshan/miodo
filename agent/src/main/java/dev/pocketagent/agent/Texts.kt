@@ -395,4 +395,21 @@ enum class TextKey {
     DemoWorking,
     DemoApproved,
     DemoDenied,
+
+    // ---- M02: what the task card says while the run is waiting --------------------------------------------
+    //
+    // One key per WaitReason, so neither language can be missing a line and no card shows a log word. The app
+    // placeholder is %1$s for the four reasons that name the owner's app; the rest say what the run itself is
+    // doing. See RunProgress.WaitReason.textKey for the mapping.
+    WaitWirelessDebuggingOff,
+    WaitNoWindow,
+    WaitElementsMissing,
+    WaitScreenshotUnavailable,
+    WaitProtectedWindow,
+    WaitModelSlow,
+    WaitConfirmDraft,
+    WaitUnlock,
+    WaitNoEffect,
+    WaitResultUnknown,
+    WaitMainDisplayFallback,
 }

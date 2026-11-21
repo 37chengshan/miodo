@@ -7,6 +7,7 @@ import dev.pocketagent.contracts.Clock
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.engine.ObservationFacts
 import dev.pocketagent.engine.TaskState
+import kotlinx.coroutines.cancel
 
 /**
  * What one run is allowed to spend. Whichever runs out first ends the run and hands the task back.
@@ -149,6 +150,14 @@ interface LoopObserver {
     /** The run stopped without an answer. [reason] is the loop's own word, never a sentence. */
     fun onStopped(reason: String) {}
 
+    /**
+     * M02: what the run is doing, or waiting for, while it runs.
+     *
+     * Defaulted so every existing observer (the run record, the evidence ledger, the tests) keeps compiling and
+     * keeps exactly its old behaviour; only an observer that wants the card's line overrides it.
+     */
+    fun onProgress(progress: RunProgress) {}
+
     companion object {
         val NONE: LoopObserver = object : LoopObserver {}
     }
@@ -200,6 +209,13 @@ internal class DisplayAgentLoop(
     private val displayId: Int,
     private val packageName: String,
     /**
+     * M02: the app as the owner knows it, for the progress line ("WeChat", not `com.tencent.mm`).
+     *
+     * Null keeps the existing callers/tests unchanged; the reporter then omits the name and the sentence that
+     * needs it is not shown.
+     */
+    private val appName: String? = null,
+    /**
      * The fallback for a screen the accessibility tree cannot describe.
      *
      * Android 14's `accessibilityDataSensitive` makes a page's window hand out no root at all, and then the tree
@@ -210,6 +226,13 @@ internal class DisplayAgentLoop(
     private val ocrFallback: (suspend (Observation) -> DisplayPlanningView?)? = null,
     /** Why the fallback had nothing, when it had nothing: a protected screen is the owner's, not a retry. */
     private val fallbackRefusal: () -> LoopHandback? = { null },
+    /**
+     * M02: what the last fallback attempt decided (`no_capture`, `protected`, `frame_refused:…`, `empty`, …).
+     *
+     * Read only to name a wait on the card: a capture that failed and a page that is merely still painting are
+     * different sentences. Null/unknown keeps the existing behaviour — no extra event.
+     */
+    private val fallbackOutcome: () -> String? = { null },
     /** A known route (from the planner): planned once up front, then the loop works the screen. */
     private val route: List<String>?,
     /** Emits with the run id already attached, so a late event can be recognised as late. */
@@ -242,36 +265,109 @@ internal class DisplayAgentLoop(
      * phone and a code, short enough that a task nobody is watching does not hold a screen forever.
      */
     private val waitTimeoutMs: Long = DEFAULT_WAIT_MS,
+    /**
+     * M02: how long one model call may take before the card says the model is still thinking.
+     *
+     * Eight seconds, measured on the wall clock: shorter than that and every reasoning model would flash the
+     * notice on a normal call; longer and the owner reads an unchanging card for the length of the wait they
+     * complained about. A test does not need to hit it.
+     */
+    private val modelSlowMs: Long = DEFAULT_MODEL_SLOW_MS,
+    /**
+     * M02: how long a gate call may take before it counts as waiting for a person.
+     *
+     * Dispatch itself is milliseconds. A gate call still running after a second is an approval wait; publishing
+     * it immediately would instead flash "waiting for you" on every hands-off action.
+     */
+    private val ownerWaitMs: Long = DEFAULT_OWNER_WAIT_MS,
 ) {
     private val elapsed = PausableClock(clock)
 
     /**
-     * The step, built here so the budget pause is part of the loop rather than something a caller could forget.
+     * The step, built per run because the M02 progress reporter is per run.
      *
-     * The pause brackets the gate call only: `submit` is where the run waits for a person, and that wait must not
-     * count against the run's 90 seconds. A slow *action* still does.
+     * The budget pause brackets the gate call only: `submit` is where the run waits for a person, and that wait
+     * must not count against the run's 90 seconds. A slow *action* still does. The two slow-watches live here
+     * because they are waits the loop's own thread cannot observe: the model and gate calls block it.
      */
-    private val step = DisplayAgentStep(
+    private fun stepFor(progress: RunProgressReporter) = DisplayAgentStep(
         planner = planner,
         submitter = submitter,
         aroundSubmit = { body ->
             elapsed.pause()
+            // M02: an action is being dispatched. If the gate is still inside this call after a second, it is
+            // waiting for a person; the timer is cancelled the instant dispatch returns.
+            progress.post(RunPhase.Executing)
+            val waiting = progress.slowAfter(
+                afterMs = ownerWaitMs,
+                still = RunPhase.Executing,
+                stillReason = null,
+                report = RunPhase.AwaitingOwner,
+            )
             try {
                 body()
             } finally {
+                waiting()
                 elapsed.resume()
+            }
+        },
+        // M02: the one model call. The notice has to be fired from another dispatcher, because this thread is
+        // inside the blocking provider call; see RunProgressReporter.slowAfter.
+        aroundPlan = { block ->
+            progress.post(RunPhase.Planning)
+            val slow = progress.slowAfter(
+                afterMs = modelSlowMs,
+                still = RunPhase.Planning,
+                stillReason = null,
+                report = RunPhase.Planning,
+                reportReason = WaitReason.ModelSlow,
+            )
+            try {
+                block()
+            } finally {
+                slow()
             }
         },
         // `wait_until` is the one tool that spends wall time on purpose, so it is the one that needs the screen
         // reader and a clock: reading every 250 ms here is what keeps a slow page from costing a turn per read.
         readScreen = { observe() },
         clock = clock,
-
     )
     private val startAt = elapsed.budgetNow()
 
-    /** [afterTurn] runs between turns, so a caller can persist state or check for a stop. */
+    /**
+     * Runs the task, publishing progress on the way.
+     *
+     * The wrapper owns the per-run reporter and its timer scope. Every way out of [runBody] — done, ask, handback,
+     * stop cancellation, an exception — passes through the same `finally`, so `Finished` is published exactly once
+     * and no slow-watch outlives the run.
+     */
     suspend fun run(userText: String, afterTurn: () -> Unit = {}): LoopResult {
+        val timers = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default,
+        )
+        val progress = RunProgressReporter(
+            runId = runId,
+            app = appName,
+            clock = clock,
+            timers = timers,
+            emit = observer::onProgress,
+        )
+        try {
+            return runBody(userText, afterTurn, progress)
+        } finally {
+            progress.finish()
+            timers.cancel()
+        }
+    }
+
+    /** [afterTurn] runs between turns, so a caller can persist state or check for a stop. */
+    private suspend fun runBody(
+        userText: String,
+        afterTurn: () -> Unit,
+        progress: RunProgressReporter,
+    ): LoopResult {
+        val step = stepFor(progress)
         route?.takeIf { it.isNotEmpty() }?.let { emit(StepEvent.Planned(runId, it)) }
         var turns = 0
         var identical = 0
@@ -324,6 +420,9 @@ internal class DisplayAgentLoop(
 
             // A settled screen from the previous turn is reused: the effect verdict already read it, and reading
             // the tree twice for one moment is both slower and a chance for the two reads to disagree.
+            // M02: the loop is looking at the screen now. A reused observation still means "this is what the run
+            // is working on", which is what the card says.
+            progress.post(RunPhase.ReadingScreen)
             val observation = pendingObservation ?: observe()
             pendingObservation = null
             // W5A contract: ownership is the screen (display + backend incarnation), not the front package, and a
@@ -366,6 +465,8 @@ internal class DisplayAgentLoop(
             // would cost a capture per turn to produce a view the step must refuse.
             val fromText = view == null && ocrFallback != null && planner is TextScreenPlanner
             if (fromText) {
+                // M02: the tree could not describe this page, so the picture route is what is being read now.
+                progress.post(RunPhase.ReadingScreen)
                 view = ocrFallback!!.invoke(observation)
             }
             if (fromText && view != null) {
@@ -383,6 +484,10 @@ internal class DisplayAgentLoop(
                 // showed three nodes and then a full list), and waiting is correct; the second is what NO_VIEW
                 // is for. Only the second spends the blind allowance.
                 if (DisplayPlanningView.refusal() == DisplayPlanningView.Companion.Refusal.NOTHING_ACTIONABLE) {
+                    // M02: the first entry into this wait is what the owner needed to see within seconds —
+                    // "waiting for WeChat to load" instead of a card that says nothing until the 12 s allowance
+                    // expires. Repeats are throttled by the reporter, not by this call.
+                    progress.post(RunPhase.WaitingForContent, WaitReason.ElementsMissing)
                     if (!firstViewSeen) firstViewSeen = true
                     // The page counts as seen, so the short allowance applies from here on; it is also a real
                     // reason to keep asking, and a screen that never gains a node still ends as NO_VIEW on the
@@ -402,6 +507,21 @@ internal class DisplayAgentLoop(
                 }
             }
             if (view == null) {
+                // M02: name *why* the screen is not readable yet. A capture that failed, a protected page and a
+                // window that is not there are three different sentences, and "cannot read the screen" for
+                // all of them is the line the owner already had.
+                when (val outcome = fallbackOutcome()) {
+                    null -> if (!fromText) progress.post(RunPhase.WaitingForContent, WaitReason.NoWindow)
+                    else -> when {
+                        outcome.startsWith("no_capture") ->
+                            progress.post(RunPhase.WaitingForContent, WaitReason.ScreenshotUnavailable)
+                        outcome == "protected" || outcome.contains("secure_capture") ->
+                            progress.post(RunPhase.WaitingForContent, WaitReason.ProtectedWindow)
+                        // The picture exists but had nothing readable (empty / ocr_failed): the generic wait,
+                        // with no sentence that would claim a cause this code cannot prove.
+                        else -> progress.post(RunPhase.WaitingForContent)
+                    }
+                }
                 // Time, not a count of reads. A cold start is the case this exists for: on the device the
                 // target's first window appeared 2.4 s after `am start` and the old three-read budget gave up
                 // at ~2.3 s, so a run that was about to work reported "I cannot read the screen". Reads are
@@ -471,7 +591,19 @@ internal class DisplayAgentLoop(
                             params = dev.pocketagent.contracts.ActionParams.Tap,
                             deadline = clock.now() + budget.maxDurationMs,
                         )
-                        val flow = whileWaitingOnAPerson { submitter.submit(request, view.stamp) }
+                        // M02: a popup tap is an action like any other, including its approval wait.
+                        progress.post(RunPhase.Executing)
+                        val waiting = progress.slowAfter(
+                            afterMs = ownerWaitMs,
+                            still = RunPhase.Executing,
+                            stillReason = null,
+                            report = RunPhase.AwaitingOwner,
+                        )
+                        val flow = try {
+                            whileWaitingOnAPerson { submitter.submit(request, view.stamp) }
+                        } finally {
+                            waiting()
+                        }
                         turns++
                         popupsClosedThisStep++
                         popupsClosedThisRun++
@@ -599,6 +731,8 @@ internal class DisplayAgentLoop(
                 is DisplayStepResult.AskUser -> {
                     // The owner's answer, if there is one, becomes the next thing the model reads: the run keeps
                     // its screen, its budget and its verified steps, which is the whole point of waiting here.
+                    // M02: from here until the answer, the run is the owner's to move.
+                    progress.post(RunPhase.AwaitingOwner)
                     val answer = awaitOwner(null, result.question)
                         ?: return LoopResult.Ask(result.question)
                     if (answer is OwnerAnswer.FinishedMyself) return LoopResult.Done(OWNER_FINISHED)
@@ -641,12 +775,16 @@ internal class DisplayAgentLoop(
                             // tap looks like no change — on a device that would have told the model "do something
                             // different" every turn. The settled observation is kept so the next iteration reuses
                             // it instead of reading the tree a second time.
+                            // M02: the action is done; the run is now reading the effect. A no-effect verdict
+                            // changes the sentence without waiting for the throttle.
+                            progress.post(RunPhase.Verifying)
                             val settled = settle()
                             val effect = dev.pocketagent.engine.ActionEffect.judge(
                                 before = effectNodes(observation),
                                 after = effectNodes(settled),
                             )
                             if (effect == dev.pocketagent.engine.ActionEffect.Kind.NoEffect) {
+                                progress.post(RunPhase.Verifying, WaitReason.NoEffect)
                                 nudge = "the last action had no effect: the screen did not change. Do something " +
                                     "different rather than repeating it."
                             }
@@ -676,6 +814,8 @@ internal class DisplayAgentLoop(
                             if (engineReason == "no_secure_lock") return LoopResult.HandedBack(LoopHandback.NO_LOCK, engineReason)
                             // The gate refused the step and wants the owner. Waiting is the point: the run keeps
                             // the screen, and the owner's "handled it" re-reads it rather than starting over.
+                            // M02: the run is waiting on the owner now, not failing.
+                            progress.post(RunPhase.AwaitingOwner)
                             val answer = awaitOwner(engineReason?.let(::reasonFor), null)
                                 ?: return LoopResult.HandedBack(LoopHandback.ENGINE, "needs_owner")
                             when (answer) {
@@ -813,6 +953,12 @@ internal class DisplayAgentLoop(
 
         /** Poki: at most five popups a run. A screen that keeps producing them is a loop worth noticing. */
         const val MAX_POPUPS_PER_RUN = 5
+
+        /** M02: a model call still running after this long is worth a "still thinking" line. */
+        const val DEFAULT_MODEL_SLOW_MS = 8_000L
+
+        /** M02: a gate call still running after this long is a wait for a person, not a dispatch. */
+        const val DEFAULT_OWNER_WAIT_MS = 1_000L
     }
 
     /** The tree as the effect judge wants it: what a person would notice, with no refs. */

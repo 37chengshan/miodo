@@ -141,4 +141,15 @@
     <string name="agent_popup_closed">Closed a popup: %1$s</string>
     <string name="agent_verdict_verified">The answer\'s claims were found on screen: %1$s</string>
     <string name="agent_verdict_unverified">%1$s part(s) of the answer could not be found on screen; please check</string>
+    <string name="agent_wait_wireless_debugging_off">Wireless debugging is off, so I can\'t open a hidden screen.</string>
+    <string name="agent_wait_no_window">I can\'t find %1$s\'s window yet.</string>
+    <string name="agent_wait_elements_missing">Waiting for %1$s to load.</string>
+    <string name="agent_wait_screenshot_unavailable">Can\'t see %1$s\'s screen yet.</string>
+    <string name="agent_wait_protected_window">%1$s blocks screenshots; you\'ll need to take this one.</string>
+    <string name="agent_wait_model_slow">The model is taking a while…</string>
+    <string name="agent_wait_confirm_draft">Waiting for you to confirm the draft.</string>
+    <string name="agent_wait_unlock">Waiting for you to unlock the phone.</string>
+    <string name="agent_wait_no_effect">The last step didn\'t change the screen; I\'m trying a different way.</string>
+    <string name="agent_wait_result_unknown">I can\'t tell whether the last step happened, so I won\'t repeat it.</string>
+    <string name="agent_wait_main_display_fallback">There was no hidden screen, so this runs on your screen.</string>
 </resources>
