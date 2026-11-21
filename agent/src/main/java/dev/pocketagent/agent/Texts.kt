@@ -200,10 +200,12 @@ enum class TextKey {
     LoopStopped,
 
     /**
-     * "I could not silence %1$s, so it may still make sounds."
+     * "Couldn't mute %1$s — it may make sound."
      *
-     * Said once when a mute was wanted and did not take (an app the owner has open, a shell that went away): a
-     * task that beeps in a meeting reads as a task that does not work, and silence about it would hide why.
+     * Said once when a mute was wanted and did not take (no shell channel, the platform refused the write, or the
+     * read-back does not show the mode). A task that beeps in a meeting reads as a task that does not work, and
+     * silence about it would hide why. The two outcomes that need no sentence — a mute that took, and one skipped
+     * because the owner has the app in their hands — are chosen by [MuteCopy], not by the callers.
      */
     MuteFailed,
 
@@ -396,3 +398,13 @@ enum class TextKey {
     DemoApproved,
     DemoDenied,
 }
+
+/**
+ * The resource name a [TextKey] is stored under: `agent_` plus the key in snake case.
+ *
+ * One rule, in one place, because two tests depend on it: the copy gate that checks every key has both languages,
+ * and `MuteTextsTest`, which checks the outcomes that need a sentence against the very same files. A key without a
+ * translation must be named the same way by both.
+ */
+internal fun TextKey.resourceName(): String =
+    "agent_" + name.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").lowercase()

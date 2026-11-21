@@ -17,7 +17,11 @@
  *   - **the record lives on disk**, because the process that mutes can be the process that dies;
  *   - **a recorded `default` restores as `allow`**: the audio system treats an explicit `default` as "no sound"
  *     while the platform's own default is `allow`, and after writing `allow` `appops get` reads back unset;
- *   - **only recorded packages are touched**: a value somebody else set is never "restored" to ours.
+ *   - **only recorded packages are touched**: a value somebody else set is never "restored" to ours;
+ *   - **a write is verified, not trusted**: exit 0 is not proof — an OEM can print success and leave the op
+ *     alone — so the mode is read back after the mute and after the restore;
+ *   - **the result is a value**: what became of an attempt is a [MuteOutcome], because "there is no channel",
+ *     "the platform refused" and "the read-back disagrees" are three different things to say about the phone.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -135,7 +139,85 @@ class AudioMuteLedger(private val file: File?) {
     }
 }
 
-/** `appops` through the shell, one call per operation. Returns false rather than throwing: the caller decides. */
+/**
+ * Why a mode could not be read or written.
+ *
+ * "We could not ask", "the platform said no" and "the platform answered something we cannot use" are three
+ * different facts. The owner's sentence and the run's journal need them apart: a channel that is gone is this
+ * phone's pairing, a non-zero exit is the platform (or the OEM) refusing, and a reply without an exit status
+ * means the question was not understood — none of which is "the app would not be muted".
+ */
+enum class FailKind {
+    /** No shell channel: nothing was run. */
+    NoTransport,
+
+    /** The command ran and exited non-zero. */
+    ExitCode,
+
+    /** The command's reply has no exit marker, so its answer cannot be trusted. */
+    Unparsable,
+
+    /** The input is not something we would put on a command line (a package name or mode that is not one). */
+    Invalid,
+}
+
+/**
+ * What `appops get … PLAY_AUDIO` said.
+ *
+ * [Unset] is a *successful* read that says the op was never set: the platform's default applies, and a restore
+ * writes `allow` for it. [Failed] is a read we could not make at all, and the muter must not write on top of
+ * one — there is nothing safe to restore to.
+ */
+sealed interface AudioModeRead {
+    /** The platform holds an explicit mode (`allow`, `ignore`, `deny`, `foreground`, …). */
+    data class Explicit(val mode: String) : AudioModeRead
+
+    /** The op was never set. */
+    data object Unset : AudioModeRead
+
+    data class Failed(val kind: FailKind) : AudioModeRead
+}
+
+/** What a write said. [exitCode] is null when no command ran; it is always kept for the journal. */
+data class AudioWrite(val exitCode: Int?, val failure: FailKind? = null) {
+    val ok: Boolean get() = failure == null
+}
+
+/**
+ * Whether [read] proves the op now holds [mode].
+ *
+ * `allow` is the exception the ledger's header documents: an explicit `allow` reads back as **unset** on this
+ * platform, so a write of `allow` is proven by [AudioModeRead.Unset]. Every other mode must be read back as
+ * itself — exit 0 alone has been seen to leave the op untouched.
+ */
+internal fun AudioModeRead.proves(mode: String): Boolean = when (this) {
+    is AudioModeRead.Explicit -> this.mode == mode
+    AudioModeRead.Unset -> mode == "allow"
+    is AudioModeRead.Failed -> false
+}
+
+/** What became of one attempt to silence an app; the owner's copy and the journal are built from it. */
+enum class MuteOutcome {
+    /** `PLAY_AUDIO` is `deny` and the read-back says so. */
+    Muted,
+
+    /** The owner has the same package on their own screen: it is left alone and nothing is said. */
+    SkippedOwnerUsing,
+
+    /** There is no shell channel to run `appops` through. */
+    NoTransport,
+
+    /** The platform (or the OEM) refused the write. */
+    Refused,
+
+    /** The write exited 0 but the read-back does not show the mode: the app may still be audible. */
+    Unverified,
+
+    /** The prior mode could not be read, so nothing was written: there is nothing safe to restore to. */
+    OriginalUnknown,
+}
+
+/** `appops` through the shell, one call per operation. Results rather than exceptions: the caller decides. */
 class ShellAudio(
     private val runner: () -> ShellRunner?,
     /**
@@ -145,34 +227,62 @@ class ShellAudio(
     private val currentUser: () -> Int = { ShellAudio.processUser() },
 ) {
 
-    /** The package's current `PLAY_AUDIO` mode, or null when it was never set / cannot be read. */
-    fun mode(key: String): String? = appops("get", key, null)?.let { (code, output) ->
-        if (code != 0) null else AudioMuteLedger.parseSetMode(output)
+    /**
+     * The package's `PLAY_AUDIO` mode for [user] (null = this user), with *why* it could not be read.
+     *
+     * The three answers matter: [AudioModeRead.Unset] means "never set, so `allow` is what a restore writes",
+     * while [AudioModeRead.Failed] means "we do not know" — and writing over an unknown prior mode is how an
+     * app stays silent forever.
+     */
+    fun readMode(packageName: String, user: Int? = null): AudioModeRead {
+        val command = command("get", packageName, user, null)
+            ?: return AudioModeRead.Failed(FailKind.Invalid)
+        val output = exec(command) ?: return AudioModeRead.Failed(FailKind.NoTransport)
+        val code = ShellCommands.exitCode(output) ?: return AudioModeRead.Failed(FailKind.Unparsable)
+        if (code != 0) return AudioModeRead.Failed(FailKind.ExitCode)
+        val mode = AudioMuteLedger.parseSetMode(output) ?: return AudioModeRead.Unset
+        return AudioModeRead.Explicit(mode)
     }
 
-    /** Sets `PLAY_AUDIO` to `deny`. False when it did not take. */
-    fun mute(key: String): Boolean = appops("set", key, "deny")?.first == 0
+    /** Writes [mode]; [AudioWrite.failure] says whether it took and, when it did not, roughly why. */
+    fun writeMode(packageName: String, user: Int?, mode: String): AudioWrite {
+        val command = command("set", packageName, user, mode)
+            ?: return AudioWrite(exitCode = null, failure = FailKind.Invalid)
+        val output = exec(command) ?: return AudioWrite(exitCode = null, failure = FailKind.NoTransport)
+        val code = ShellCommands.exitCode(output) ?: return AudioWrite(exitCode = null, failure = FailKind.Unparsable)
+        return if (code == 0) AudioWrite(code) else AudioWrite(code, FailKind.ExitCode)
+    }
 
-    /** Sets `PLAY_AUDIO` back to [mode]. False when it did not take. */
-    fun setMode(key: String, mode: String): Boolean = appops("set", key, mode)?.first == 0
+    /**
+     * Writes [mode] and reads it back: true only when the platform reports what we wrote.
+     *
+     * This is what the restore uses. Exit 0 is not enough — an OEM can print success and leave the op alone, and
+     * a "restored" app that is still silent is worse than a record kept for the next launch.
+     */
+    fun writeVerified(packageName: String, user: Int?, mode: String): Boolean =
+        writeMode(packageName, user, mode).ok && readMode(packageName, user).proves(mode)
 
-    private fun appops(verb: String, key: String, mode: String?): Pair<Int, String>? {
-        // A key that does not parse is not a package: refuse rather than send a command built from garbage.
-        val (pkg, user) = AppAudioKey.parse(key) ?: return null
-        val shell = runner() ?: return null
+    private fun command(verb: String, packageName: String, user: Int?, mode: String?): String? {
+        // A package that is not a package must never shape a command; a mode is one of our own words.
+        if (!packageName.matches(PACKAGE)) return null
+        if (mode != null && !mode.matches(MODE)) return null
         val userArg = "--user ${user ?: currentUser()}"
-        val command = if (mode == null) {
-            "appops $verb $userArg $pkg PLAY_AUDIO"
+        return if (mode == null) {
+            "appops $verb $userArg $packageName PLAY_AUDIO"
         } else {
-            // The mode is one of our own words, never caller input: nothing here can become a second command.
-            require(mode.matches(Regex("[a-z_]+"))) { "not a mode: $mode" }
-            "appops $verb $userArg $pkg PLAY_AUDIO $mode"
+            "appops $verb $userArg $packageName PLAY_AUDIO $mode"
         }
-        val output = runCatching { shell.exec(ShellCommands.checked(command)) }.getOrNull() ?: return null
-        return (ShellCommands.exitCode(output) ?: return null) to output
+    }
+
+    private fun exec(command: String): String? {
+        val shell = runner() ?: return null
+        return runCatching { shell.exec(ShellCommands.checked(command)) }.getOrNull()
     }
 
     companion object {
+        private val PACKAGE = Regex("[A-Za-z0-9_.]+")
+        private val MODE = Regex("[a-z_]+")
+
         /**
          * The user this process runs as.
          *
@@ -199,6 +309,12 @@ class ShellAudio(
  *  - never when the setting is off, read live so turning it off mid-task applies to the next app.
  *
  * Every successful mute is in [ledger] before it happens, and [releaseAll] is what the end of a run calls.
+ *
+ * **A mute is a verified fact, not a command that exited 0**: the prior mode is read before the write (and the
+ * write does not happen if it could not be read), the mode is read back after the write, and both the restore
+ * and the read-back decide whether the ledger keeps its entry. What became of each attempt is reported as a
+ * [MuteOutcome] — including the two that need no sentence — because the owner's copy is built from the phone's
+ * state rather than from an exit code.
  */
 class AppMuter(
     private val audio: ShellAudio,
@@ -206,11 +322,13 @@ class AppMuter(
     private val enabled: () -> Boolean,
     /** Whether [packageName] is visible on the owner's own screen right now. */
     private val onOwnerScreen: (String) -> Boolean = { false },
-    /** Called once per package whose mute was wanted and did not take. */
-    private val failed: (String) -> Unit = {},
+    /** Called once per attempt: what became of it, and the package it was about. */
+    private val onOutcome: (MuteOutcome, String) -> Unit = { _, _ -> },
+    /** One line per attempt for the device log: the outcome and the command's exit code, never a screen. */
+    private val log: (String) -> Unit = {},
 ) {
 
-    /** Keys muted by this task and not yet restored. */
+    /** Keys muted (or possibly muted) by this task and not yet restored. */
     private val muted = LinkedHashSet<String>()
 
     /** Keys muted before their app was confirmed on screen; a refused launch restores these. */
@@ -219,13 +337,21 @@ class AppMuter(
     /** Keys the owner explicitly unmuted during this task: never re-muted by the automatic path. */
     private val userUnmuted = HashSet<String>()
 
+    /** One attempt's result, with the exit code the journal keeps. */
+    private data class Attempt(val outcome: MuteOutcome, val exitCode: Int? = null)
+
     /** Called before the target is launched, so the app's first seconds are already silent. */
     @Synchronized
     fun beforeOpen(packageName: String, user: Int? = null) {
         val key = keyFor(packageName, user) ?: return
         if (key in muted || key in userUnmuted || !wanted(packageName)) return
-        if (onOwnerScreen(packageName)) return
-        if (muteNow(key)) early += key
+        if (onOwnerScreen(packageName)) {
+            report(Attempt(MuteOutcome.SkippedOwnerUsing), key, packageName)
+            return
+        }
+        val attempt = muteNow(key)
+        if (attempt.outcome == MuteOutcome.Muted) early += key
+        report(attempt, key, packageName)
     }
 
     /** Called when an app of this task appears on the agent's screen. */
@@ -235,11 +361,12 @@ class AppMuter(
         early -= key
         if (key in muted || key in userUnmuted || !wanted(packageName)) return
         if (onOwnerScreen(packageName)) {
-            // Muting would silence the owner's own copy: say so instead of doing it.
-            failed(packageName)
+            // Muting would silence the owner's own copy, so it is not done — and nothing is said: they are
+            // looking at the app, and "it may make sound" describes what they can hear for themselves.
+            report(Attempt(MuteOutcome.SkippedOwnerUsing), key, packageName)
             return
         }
-        if (!muteNow(key)) failed(packageName)
+        report(muteNow(key), key, packageName)
     }
 
     /** The launch was refused: give back what [beforeOpen] took. */
@@ -281,36 +408,99 @@ class AppMuter(
         return ledger.isEmpty()
     }
 
-    /** Keys this task currently holds muted. For the report and for the UI's "N apps are quiet". */
+    /** Keys this task holds muted (or may hold: a write whose read-back failed stays here until it is restored). */
     @Synchronized
     fun held(): Set<String> = muted.toSet()
 
-    private fun muteNow(key: String): Boolean {
-        // Record *before* writing: a kill between these two lines still leaves a restorable entry.
-        val prior = audio.mode(key) ?: return false
-        ledger.put(key, prior)
-        if (!audio.mute(key)) {
-            // The write did not take, so the recorded prior is not something to restore later: the app was never
-            // muted, and restoring would overwrite a mode somebody set in the meantime.
-            ledger.remove(key)
-            return false
+    private fun muteNow(key: String): Attempt {
+        val (pkg, user) = AppAudioKey.parse(key) ?: return Attempt(MuteOutcome.OriginalUnknown)
+        val prior = when (val read = audio.readMode(pkg, user)) {
+            is AudioModeRead.Explicit -> read.mode
+            // Never set: the platform's default is "may play", which is what a restore writes back (the same
+            // rule as a recorded `default`).
+            AudioModeRead.Unset -> AudioMuteLedger.restoreMode(null)
+            is AudioModeRead.Failed -> return Attempt(
+                if (read.kind == FailKind.NoTransport) MuteOutcome.NoTransport else MuteOutcome.OriginalUnknown,
+            )
         }
-        muted += key
-        return true
+        // Record *before* writing: a kill between these two lines still leaves a restorable entry.
+        ledger.put(key, prior)
+        val write = audio.writeMode(pkg, user, MUTE_MODE)
+        write.failure?.let { kind ->
+            // Nothing was written, so there is nothing to give back — and restoring later would overwrite a
+            // mode somebody sets in the meantime.
+            ledger.remove(key)
+            return Attempt(
+                if (kind == FailKind.NoTransport) MuteOutcome.NoTransport else MuteOutcome.Refused,
+                write.exitCode,
+            )
+        }
+        // Exit 0 is not proof. The read-back is what decides between "the app is quiet" and "the app may play
+        // while the card says it will not".
+        return when (val back = audio.readMode(pkg, user)) {
+            is AudioModeRead.Explicit -> {
+                if (back.proves(MUTE_MODE)) {
+                    muted += key
+                    Attempt(MuteOutcome.Muted, write.exitCode)
+                } else {
+                    // The op still holds its old (or somebody else's) mode: the app was never muted.
+                    ledger.remove(key)
+                    Attempt(MuteOutcome.Unverified, write.exitCode)
+                }
+            }
+            AudioModeRead.Unset -> {
+                // A successful read that says "not set" after a write of `deny`: the write was lost. The same
+                // reasoning as above — the app is audible, so there is no state to restore.
+                ledger.remove(key)
+                Attempt(MuteOutcome.Unverified, write.exitCode)
+            }
+            is AudioModeRead.Failed -> {
+                // The write said 0 and the read-back could not be made, so the app may well be silent: the
+                // record stays (and this run's release retries it), because dropping it would leave the sound
+                // off for good.
+                muted += key
+                Attempt(MuteOutcome.Unverified, write.exitCode)
+            }
+        }
     }
 
     private fun restoreNow(key: String): Boolean {
         // The ledger is the source of truth, not memory: a mute made by an earlier process is restored by key.
         val prior = ledger[key] ?: return true
-        if (!audio.setMode(key, AudioMuteLedger.restoreMode(prior))) return false
+        val parsed = AppAudioKey.parse(key)
+        if (parsed == null) {
+            // A corrupted line cannot become a command; drop it rather than retry it forever.
+            ledger.remove(key)
+            return true
+        }
+        val (pkg, user) = parsed
+        // Verified: a restore that exits 0 without changing the op leaves the app silent, and the ledger must
+        // keep trying rather than forget.
+        if (!audio.writeVerified(pkg, user, AudioMuteLedger.restoreMode(prior))) return false
         ledger.remove(key)
         return true
+    }
+
+    private fun report(attempt: Attempt, key: String, packageName: String) {
+        log("mute outcome=${attempt.outcome.name} pkg=$key exit=${attempt.exitCode ?: "-"}")
+        onOutcome(attempt.outcome, packageName)
     }
 
     private fun wanted(packageName: String): Boolean = enabled() && packageName.isNotBlank()
 
     private fun keyFor(packageName: String, user: Int?): String? =
         packageName.takeIf { it.isNotBlank() }?.let { AppAudioKey.of(it, user) }
+
+    companion object {
+        /**
+         * What `PLAY_AUDIO` is set to.
+         *
+         * `deny`, not `ignore`: `ignore` only turns the sound down while the app keeps playing and holding audio
+         * focus, and it takes the sound from whatever the owner is listening to (the upstream bug this port
+         * keeps, see the header).
+         */
+        const val MUTE_MODE = "deny"
+    }
 }
 
 /**
@@ -322,8 +512,16 @@ class AppMuter(
  */
 class MuteRecovery(private val audio: ShellAudio, private val ledger: AudioMuteLedger) {
 
-    /** True when nothing is left to restore. */
-    fun recover(): Boolean = ledger.restoreAll { key, mode -> audio.setMode(key, mode) }
+    /**
+     * True when nothing is left to restore.
+     *
+     * Each entry is written through its own user and package — the ledger key already says which profile it was
+     * muted in — and read back: a write the platform did not take keeps its record for the next launch.
+     */
+    fun recover(): Boolean = ledger.restoreAll { key, mode ->
+        val (pkg, user) = AppAudioKey.parse(key) ?: return@restoreAll true
+        audio.writeVerified(pkg, user, mode)
+    }
 
     /** What is still recorded, for the settings page's "these apps may still be silent" line. */
     fun pending(): List<String> = ledger.keys()

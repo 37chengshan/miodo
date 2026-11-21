@@ -161,12 +161,14 @@ class DeviceCare private constructor(
      * A handle for one run.
      *
      * [onOwnerScreen] answers "is this app visible on the owner's own screen", which is what stops us muting an
-     * app the owner is using. [onMuteFailed] is called once per app that should have been muted and was not, so
-     * the card can say the app may make noise.
+     * app the owner is using. [onMuteOutcome] is called once per attempt with what became of it (see
+     * [MuteOutcome]) and the package it was about, so the card can say the app may make noise when it does and
+     * stay quiet when the owner's own copy was skipped. Every attempt also gets one line in the device log: the
+     * outcome and the command's exit code, never anything from a screen.
      */
     fun forRun(
         onOwnerScreen: (String) -> Boolean = { false },
-        onMuteFailed: (String) -> Unit = {},
+        onMuteOutcome: (MuteOutcome, String) -> Unit = { _, _ -> },
     ): RunCare {
         val watcher = device
         val gate = DeviceGate(
@@ -178,7 +180,8 @@ class DeviceCare private constructor(
             ledger = newLedger,
             enabled = { muteEnabled },
             onOwnerScreen = onOwnerScreen,
-            failed = onMuteFailed,
+            onOutcome = onMuteOutcome,
+            log = { line -> Log.i("M0C", line) },
         )
         return RunCare(
             cpu = CpuWakeLock(context),

@@ -82,7 +82,7 @@
     <string name="agent_trigger_not_started">这条定时任务没能开始：%1$s</string>
     <string name="agent_trigger_finished">定时任务已完成。</string>
     <string name="agent_reason_locked">你一直没解锁手机，我先停下了。解锁后再让我试一次</string>
-    <string name="agent_mute_failed">我没能把它静音（%1$s），它可能还会出声</string>
+    <string name="agent_mute_failed">暂时没法把「%1$s」静音，它可能会出声</string>
     <string name="agent_accessibility_off">手机操作助手被关掉了，我看不到屏幕。去系统设置的无障碍里打开，或者让我替你打开（默认不会自己动）</string>
     <string name="agent_accessibility_repaired">手机操作助手刚才是关着的，我已经替你重新打开了</string>
     <string name="agent_accessibility_repair_failed">手机操作助手是关着的，我没能替你打开，去系统设置的无障碍里手动打开吧</string>

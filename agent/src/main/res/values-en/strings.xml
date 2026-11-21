@@ -82,7 +82,7 @@
     <string name="agent_trigger_not_started">This scheduled task did not start: %1$s</string>
     <string name="agent_trigger_finished">Scheduled task finished.</string>
     <string name="agent_reason_locked">you did not unlock the phone, so I stopped here. Unlock it and ask me again</string>
-    <string name="agent_mute_failed">I could not silence %1$s, so it may still make sounds.</string>
+    <string name="agent_mute_failed">Couldn\'t mute %1$s — it may make sound.</string>
     <string name="agent_accessibility_off">The phone-control helper is switched off, so I cannot see the screen. Turn it on in Settings › Accessibility, or let me do it (off by default).</string>
     <string name="agent_accessibility_repaired">The phone-control helper was off; I switched it back on.</string>
     <string name="agent_accessibility_repair_failed">The phone-control helper is off and I could not switch it on. Open Settings › Accessibility.</string>

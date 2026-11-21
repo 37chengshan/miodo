@@ -92,14 +92,10 @@ class NoHardCodedCopyTest {
         val en = java.io.File("src/main/res/values-en/strings.xml").readText()
         val missing = ArrayList<String>()
         for (key in TextKey.entries) {
-            val name = resourceName(key)
+            val name = key.resourceName()
             if (!zh.contains("name=\"$name\"")) missing += "values/$name"
             if (!en.contains("name=\"$name\"")) missing += "values-en/$name"
         }
         assertTrue("missing translations: $missing", missing.isEmpty())
     }
-
-    /** `TextKey.DemoTitle` -> `agent_demo_title`, the resource name. */
-    private fun resourceName(key: TextKey): String =
-        "agent_" + key.name.replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").lowercase()
 }

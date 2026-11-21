@@ -1247,8 +1247,14 @@ class EngineSession(
             // lock is not here: `keepAwake` above already follows the task's state for every task.
             val runCare = care()?.forRun(
                 onOwnerScreen = { pkg -> service?.visibleOnMainScreen(pkg) == true },
-                onMuteFailed = { pkg ->
-                    scope.launch {
+                onMuteOutcome = { outcome, pkg ->
+                    // Only the failures need a line: a mute that worked is what was asked for, and one skipped
+                    // because the owner has the app in their hands is theirs to hear. The four failures share
+                    // one sentence — there is nothing different the owner can do about a channel that is gone,
+                    // a platform refusal or a read-back that disagrees — and which one it was lives in the
+                    // muter's `mute outcome=` line rather than in the owner's copy.
+                    val key = MuteCopy.key(outcome)
+                    if (key != null) scope.launch {
                         // Two reasons this line may be wrong to say, both from the device (2026-11-20):
                         //  - it named the package (`com.android.settings`) where the owner knows an app name;
                         //  - when the task runs on the owner's own screen, they are looking at the app: a note
@@ -1256,7 +1262,7 @@ class EngineSession(
                         //    and the whole point of muting is a task that runs out of sight.
                         val onOwnerScreen = service?.currentTaskDisplay() == dev.pocketagent.contracts.MAIN_DISPLAY_ID
                         if (activeRunId == runId && !onOwnerScreen) {
-                            say(texts.text(TextKey.MuteFailed, appLabelFor(pkg, p)))
+                            say(texts.text(key, appLabelFor(pkg, p)))
                         }
                     }
                 },

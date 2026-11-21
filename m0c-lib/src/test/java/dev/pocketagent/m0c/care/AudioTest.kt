@@ -21,11 +21,24 @@ class AudioTest {
     val tmp = TemporaryFolder()
 
     private class FakeAudio : ShellRunner {
-        /** key → mode as the platform would report it; an absent key means "never set". */
+        /**
+         * What the platform holds, keyed the way the platform sees it: one op per package per user.
+         *
+         * User 0 is the owner's own copy (the default), any other user is a second profile's copy, and the two
+         * are separate ops — muting one must never write to the other. [keyOf] is that rule in one place.
+         */
         val modes = LinkedHashMap<String, String>()
         val commands = mutableListOf<String>()
         var failWrites = false
         var unreachable = false
+        /** A platform that prints success and leaves the op alone: what a read-back exists to catch. */
+        var ignoreWrites = false
+        /** Some builds read an explicit `allow` back as "never set" (see the ledger's header). */
+        var allowReadsBackUnset = false
+        /** A read that fails with an exit status: the platform (or an OEM) refusing to answer. */
+        var failReads = false
+        /** A channel that drops right after a successful write, so the read-back cannot be made. */
+        var dropAfterSet = false
 
         override fun exec(command: String): String {
             commands += command
@@ -33,22 +46,46 @@ class AudioTest {
             // `appops <verb> --user N pkg PLAY_AUDIO [mode]`
             val parts = command.substringBefore(" 2>&1").split(' ')
             val verb = parts.getOrNull(1)
+            val user = parts.getOrNull(parts.indexOf("--user") + 1)?.toIntOrNull() ?: 0
             val pkg = parts.getOrNull(parts.indexOf("PLAY_AUDIO") - 1).orEmpty()
             val mode = parts.lastOrNull().takeIf { parts.indexOf("PLAY_AUDIO") == parts.size - 2 }
+            val key = keyOf(pkg, user)
             return when (verb) {
                 "get" -> {
-                    val current = modes[pkg]
-                    if (current == null) "No operations.\n__pa_exit=0" else "PLAY_AUDIO: $current; time=+1s\n__pa_exit=0"
+                    if (failReads) "Error: appop not found\n__pa_exit=1"
+                    else {
+                        val current = modes[key]
+                        if (current == null) "No operations.\n__pa_exit=0" else "PLAY_AUDIO: $current; time=+1s\n__pa_exit=0"
+                    }
                 }
                 "set" -> {
                     if (failWrites) "Error: could not set\n__pa_exit=1"
                     else {
-                        if (mode == null) modes.remove(pkg) else modes[pkg] = mode
+                        if (!ignoreWrites) {
+                            if (mode == null || (mode == "allow" && allowReadsBackUnset)) modes.remove(key)
+                            else modes[key] = mode
+                        }
+                        // The write landed and then the channel went away: the read-back cannot be made.
+                        if (dropAfterSet) unreachable = true
                         "__pa_exit=0"
                     }
                 }
                 else -> "__pa_exit=1"
             }
+        }
+
+        /** The platform's key for one op: the owner's copy has no suffix, any other profile's is `pkg@user`. */
+        fun keyOf(pkg: String, user: Int = 0): String = AppAudioKey.of(pkg, user.takeIf { it != 0 })
+
+        fun modeOf(pkg: String, user: Int = 0): String? = modes[keyOf(pkg, user)]
+
+        fun put(pkg: String, mode: String, user: Int = 0) {
+            modes[keyOf(pkg, user)] = mode
+        }
+
+        /** Whether a command used [user]: the check the two-profile tests need. */
+        fun wroteAsUser(pkg: String, user: Int): Boolean = commands.any {
+            it.contains("--user $user ") && it.contains(" $pkg PLAY_AUDIO")
         }
     }
 
@@ -56,14 +93,25 @@ class AudioTest {
 
     private fun ledger(): AudioMuteLedger = AudioMuteLedger(File(tmp.root, "audio-mute-ledger.txt"))
 
-    private fun muter(shell: FakeAudio, enabled: Boolean = true, onOwner: (String) -> Boolean = { false }, onFail: (String) -> Unit = {}) =
-        AppMuter(
-            audio = audio(shell),
-            ledger = ledger(),
-            enabled = { enabled },
-            onOwnerScreen = onOwner,
-            failed = onFail,
-        )
+    /** What a muter reported: the outcome per attempt, and the journal line it wrote. */
+    private class Recorder {
+        val outcomes = mutableListOf<Pair<MuteOutcome, String>>()
+        val lines = mutableListOf<String>()
+    }
+
+    private fun muter(
+        shell: FakeAudio,
+        enabled: Boolean = true,
+        onOwner: (String) -> Boolean = { false },
+        recorded: Recorder = Recorder(),
+    ) = AppMuter(
+        audio = audio(shell),
+        ledger = ledger(),
+        enabled = { enabled },
+        onOwnerScreen = onOwner,
+        onOutcome = { outcome, pkg -> recorded.outcomes += outcome to pkg },
+        log = { recorded.lines += it },
+    )
 
     // --- the ledger file --------------------------------------------------------------------------------
 
@@ -162,17 +210,36 @@ class AudioTest {
     }
 
     @Test
-    fun anAppWhoseModeCannotBeReadIsNeverMuted() {
-        // Nothing safe to restore to, so the only correct action is to leave it alone.
+    fun unknownOriginalModeNeverIssuesSet() {
+        // Nothing safe to restore to, so the only correct action is to leave it alone. Not even the write is
+        // attempted: muting an app whose prior mode is unknown is how an app stays silent forever.
         val shell = FakeAudio()
         shell.unreachable = true
-        val failing = mutableListOf<String>()
-        val m = AppMuter(audio(shell), ledger(), enabled = { true }, failed = { failing += it })
+        val recorded = Recorder()
+        val m = muter(shell, recorded = recorded)
 
         m.opened("com.example.app")
 
-        assertEquals(listOf("com.example.app"), failing)
+        assertEquals(listOf(MuteOutcome.NoTransport to "com.example.app"), recorded.outcomes)
+        // The read was attempted and threw; the point is that no write followed it.
+        assertTrue("an unknown prior mode is never written over", shell.commands.none { it.startsWith("appops set") })
         assertTrue(m.held().isEmpty())
+        assertTrue(ledger().isEmpty())
+    }
+
+    @Test
+    fun aReadThePlatformRefusesIsOriginalUnknownNotNoTransport() {
+        // The channel is there and answers with a failure: a different fact from "no channel", and a different
+        // next step for whoever reads the journal.
+        val shell = FakeAudio()
+        shell.failReads = true
+        val recorded = Recorder()
+        val m = muter(shell, recorded = recorded)
+
+        m.opened("com.example.app")
+
+        assertEquals(listOf(MuteOutcome.OriginalUnknown to "com.example.app"), recorded.outcomes)
+        assertFalse("the get was refused, and no set followed it", shell.commands.any { it.startsWith("appops set") })
         assertTrue(ledger().isEmpty())
     }
 
@@ -191,17 +258,20 @@ class AudioTest {
     }
 
     @Test
-    fun anAppTheOwnerHasOpenOnTheirScreenIsNotMuted() {
-        // PLAY_AUDIO is per package: muting it would silence the app in the owner's own hands.
+    fun ownerUsingSamePackageIsSkippedSilently() {
+        // PLAY_AUDIO is per package: muting it would silence the app in the owner's own hands. The skip is a
+        // value of its own and carries no sentence — they are looking at the app, so they can hear it.
         val shell = FakeAudio()
-        shell.modes["com.example.app"] = "allow"
-        val failing = mutableListOf<String>()
-        val m = muter(shell, onOwner = { it == "com.example.app" }, onFail = { failing += it })
+        shell.put("com.example.app", "allow")
+        val recorded = Recorder()
+        val m = muter(shell, onOwner = { it == "com.example.app" }, recorded = recorded)
 
         m.opened("com.example.app")
 
-        assertEquals("allow", shell.modes["com.example.app"])
-        assertEquals(listOf("com.example.app"), failing)
+        assertEquals("allow", shell.modeOf("com.example.app"))
+        assertEquals(listOf(MuteOutcome.SkippedOwnerUsing to "com.example.app"), recorded.outcomes)
+        assertFalse("nothing was attempted", shell.commands.any { it.startsWith("appops set") && it.contains(" deny") })
+        assertTrue(ledger().isEmpty())
     }
 
     @Test
@@ -298,9 +368,10 @@ class AudioTest {
     @Test
     fun aKeyThatIsNotAPackageNeverBecomesACommand() {
         // The ledger file is data on disk; a corrupted line must not be able to shape a shell command.
-        assertNull(audio(FakeAudio()).mode("; rm -rf /"))
-        assertFalse(audio(FakeAudio()).mute("com.example.app;id"))
-        assertFalse(audio(FakeAudio()).setMode("com.example.app;id", "allow"))
+        assertEquals(AudioModeRead.Failed(FailKind.Invalid), audio(FakeAudio()).readMode("; rm -rf /"))
+        assertFalse(audio(FakeAudio()).writeMode("com.example.app;id", null, "allow").ok)
+        // A mode is one of our own words too, never a caller's string.
+        assertFalse(audio(FakeAudio()).writeMode("com.example.app", null, "allow;id").ok)
     }
 
     @Test
@@ -310,5 +381,118 @@ class AudioTest {
             AudioMuteLedger.parseSetMode("PLAY_AUDIO: ignore; time=+1s"),
         )
         assertNull(AudioMuteLedger.parseSetMode("No operations."))
+    }
+
+    // --- the read-back is what decides --------------------------------------------------------------------
+
+    @Test
+    fun zeroExitWithUnchangedAppOpIsUnverified() {
+        // The platform prints success and leaves the op alone: a mute that trusts the exit code would tell the
+        // owner the app is quiet while it is still able to play. The read-back is the only thing that can tell
+        // the two apart.
+        val shell = FakeAudio()
+        shell.put("com.example.app", "allow")
+        shell.ignoreWrites = true
+        val recorded = Recorder()
+        val m = muter(shell, recorded = recorded)
+
+        m.opened("com.example.app")
+
+        assertEquals(listOf(MuteOutcome.Unverified to "com.example.app"), recorded.outcomes)
+        assertEquals("allow", shell.modeOf("com.example.app"))
+        assertTrue("the app never went quiet, so there is nothing to give back", m.held().isEmpty())
+        assertTrue(ledger().isEmpty())
+    }
+
+    @Test
+    fun aWriteWhoseReadBackCannotBeMadeKeepsItsRecord() {
+        // The opposite case: the write landed and the channel dropped before the read-back. The app may well be
+        // silent now, so the record has to survive — the next launch is the only thing that can give the sound
+        // back, and this run's release retries it too.
+        val shell = FakeAudio()
+        shell.put("com.example.app", "allow")
+        shell.dropAfterSet = true
+        val m = muter(shell)
+
+        m.opened("com.example.app")
+
+        assertEquals(setOf("com.example.app"), m.held())
+        assertTrue("kept for the next launch", ledger().contains("com.example.app"))
+    }
+
+    @Test
+    fun aRestoreThatReadsBackAsUnsetStillCounts() {
+        // The ledger's header documents this one: the platform reads an explicit `allow` back as unset. A
+        // verification that demanded `PLAY_AUDIO: allow` would leave every entry retrying forever on those builds.
+        val shell = FakeAudio()
+        shell.put("com.example.app", "allow")
+        shell.allowReadsBackUnset = true
+        val m = muter(shell)
+
+        m.opened("com.example.app")
+        assertTrue(m.releaseAll())
+
+        assertNull("the op went back to never set", shell.modeOf("com.example.app"))
+        assertTrue(ledger().isEmpty())
+    }
+
+    @Test
+    fun twoProfilesRestoreTheirOwnModes() {
+        // The same package in two profiles: `PLAY_AUDIO` is per user, so each copy is muted and restored in its
+        // own profile. A restore that forgets the user either silences the owner's copy or leaves the other one
+        // silent — and both are worse than not muting at all.
+        val shell = FakeAudio()
+        shell.put("com.example.app", "allow", user = 0)
+        shell.put("com.example.app", "ignore", user = 10)
+        val m = muter(shell)
+
+        m.opened("com.example.app", user = 0)
+        m.opened("com.example.app", user = 10)
+        assertEquals("deny", shell.modeOf("com.example.app", user = 0))
+        assertEquals("deny", shell.modeOf("com.example.app", user = 10))
+        assertTrue(m.releaseAll())
+
+        assertEquals("allow", shell.modeOf("com.example.app", user = 0))
+        assertEquals("ignore", shell.modeOf("com.example.app", user = 10))
+        assertTrue("the owner's copy was written as user 0", shell.wroteAsUser("com.example.app", 0))
+        assertTrue("the work copy was written as user 10", shell.wroteAsUser("com.example.app", 10))
+    }
+
+    @Test
+    fun ledgerSurvivesRestartAndRestores() {
+        // The process that muted can die before its release; what survives it is the file. A new process reads
+        // it and gives the sound back — through the recorded user, and only when the write is read back as taken.
+        val file = File(tmp.root, "audio-mute-ledger.txt")
+        val shell = FakeAudio()
+        shell.put("com.example.app", "allow")
+        val first = AppMuter(audio(shell), AudioMuteLedger(file), enabled = { true })
+        first.opened("com.example.app")
+        assertEquals("deny", shell.modeOf("com.example.app"))
+        assertTrue("the record is on disk, not in the dead process", AudioMuteLedger(file).contains("com.example.app"))
+
+        val recovery = MuteRecovery(audio(shell), AudioMuteLedger(file))
+        assertTrue(recovery.recover())
+
+        assertEquals("allow", shell.modeOf("com.example.app"))
+        assertTrue(recovery.pending().isEmpty())
+    }
+
+    @Test
+    fun everyAttemptIsLoggedWithItsOutcomeAndExitCode() {
+        // The journal half of the spec: the outcome enum and the command's exit status, once per attempt. The
+        // second open is already muted, so it is not an attempt and writes nothing.
+        val shell = FakeAudio()
+        shell.put("com.example.app", "allow")
+        val recorded = Recorder()
+        val m = muter(shell, recorded = recorded)
+
+        m.opened("com.example.app")
+        m.opened("com.example.app")
+
+        assertEquals(1, recorded.lines.size)
+        val line = recorded.lines.single()
+        assertTrue("the outcome, by its enum name: $line", line.contains("outcome=Muted"))
+        assertTrue("the exit status: $line", line.contains("exit=0"))
+        assertTrue("and the package it was about: $line", line.contains("pkg=com.example.app"))
     }
 }

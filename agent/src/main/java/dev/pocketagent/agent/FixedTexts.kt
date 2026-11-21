@@ -57,7 +57,7 @@ object FixedTexts : Texts {
         TextKey.CardModelUnreachableShort -> "Can’t reach the model"
         TextKey.CardModelReplyShort -> "Unusable model reply"
         TextKey.LoopStopped -> "Stopped."
-        TextKey.MuteFailed -> "I could not silence ${args.getOrNull(0)}, so it may still make sounds."
+        TextKey.MuteFailed -> "Couldn't mute ${args.getOrNull(0)} — it may make sound."
         TextKey.AccessibilityOff ->
             "The phone-control helper is switched off, so I cannot see the screen. Turn it on in Settings › Accessibility, or let me do it (off by default)."
         TextKey.AccessibilityRepaired -> "The phone-control helper was off; I switched it back on."
