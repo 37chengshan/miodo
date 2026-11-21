@@ -109,9 +109,21 @@ class MainActivity : ComponentActivity() {
     // changed without an event we can hear. One source reads it; nothing polls.
     override fun onResume() { super.onResume(); dev.pocketagent.appui.ui.Readiness.refresh() }
 
+    /**
+     * tt 11-21: a test build carries its model (BuildConfig, from the git-ignored appui/seed-model.properties) and fills
+     * an empty setup with it; a key the owner saved always wins. Not under Robolectric, where the gate tests decide
+     * what is configured.
+     */
+    private fun seedModel() {
+        if (BuildConfig.SEED_KEY.isEmpty() || android.os.Build.FINGERPRINT == "robolectric") return
+        val prefs = dev.pocketagent.appui.ui.ModelPrefs(applicationContext)
+        if (!prefs.hasKey) prefs.save(dev.pocketagent.model.Providers.CUSTOM, BuildConfig.SEED_BASE_URL, BuildConfig.SEED_MODEL, BuildConfig.SEED_KEY)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        seedModel()
         dev.pocketagent.appui.ui.Readiness.start(applicationContext)
         // VD-PROD-B: one link for the whole process, created here rather than per page — two instances would
         // mean two different answers to "is wireless debugging connected". Idempotent, so a resume is free.
