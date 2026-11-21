@@ -12,6 +12,7 @@ import dev.pocketagent.model.ModelConfigStore
 import dev.pocketagent.model.ModelPair
 import dev.pocketagent.model.ModelPairState
 import dev.pocketagent.model.ModelSettings
+import dev.pocketagent.model.Providers
 import dev.pocketagent.model.ModelStorage
 import dev.pocketagent.secrets.SecretStore
 import org.json.JSONException
@@ -25,10 +26,29 @@ import org.json.JSONObject
 class LlmPlanner(
     private val config: ModelConfigStore,
     private val secrets: SecretStore,
+    /**
+     * The owner's provider list (W5c), or null when none has been configured.
+     *
+     * Null is the pre-W5c world and stays a first-class case: a single stored provider, its own refusal messages,
+     * no switching. A list with one entry behaves the same way, because there is nowhere to switch to.
+     *
+     * Before `createClient` because that one is passed as a trailing lambda at several call sites, and a parameter
+     * after it would silently capture those lambdas.
+     */
+    private val providers: dev.pocketagent.model.ProviderListStore? = null,
     private val createClient: (ModelSettings, String) -> ChatClient = { settings, key -> ProviderClients.create(settings, key) },
 ) : Planner {
 
-    constructor(context: Context) : this(ModelStorage.config(context), ModelStorage.secrets(context))
+    constructor(context: Context) : this(
+        ModelStorage.config(context),
+        ModelStorage.secrets(context),
+        dev.pocketagent.model.ProviderListStore(
+            dev.pocketagent.secrets.PrefsKeyValueStore(
+                context.getSharedPreferences("model_providers", Context.MODE_PRIVATE),
+            ),
+            ModelStorage.secrets(context),
+        ),
+    )
 
     companion object {
         /**
@@ -57,6 +77,10 @@ class LlmPlanner(
         }
         val settings = pair.settings
         val client = createClient(settings, pair.key)
+        // The provider list, when the owner has more than the one this app used to store. Empty means "no list has
+        // been configured", which is the single-provider path this method had before W5c — it must keep working
+        // exactly as it did, including its own refusal messages.
+        val list = runCatching { providers?.read() }.getOrNull()?.takeIf { it.profiles.isNotEmpty() }
         // Only the OpenAI-compatible adapter streams. Anthropic and Gemini reject stream=true before
         // sending anything, so they plan without live reasoning; the Turn still fills the row at the end.
         val streaming = ProviderClients.supportsStreaming(settings)
@@ -79,7 +103,7 @@ class LlmPlanner(
                 context.reasoning(piece)
             }
         }
-        val turn = if (streaming) client.start(request, listener).await() else client.start(request).await()
+        val turn = planWithFailover(list, settings, client, request, listener, streaming)
         // A provider with no live pieces gets its row filled from the finished Turn, so an Anthropic
         // or Gemini plan still shows what the model thought. A streaming provider that delivered
         // nothing (a proxy that dropped them) is filled the same way; a streaming one that did
@@ -87,6 +111,134 @@ class LlmPlanner(
         if (!deliveredLive) turn.reasoning?.takeIf { it.isNotEmpty() }?.let(context.reasoning)
         return PlannerJson.parse(turn.text, turn.stop, context)
     }
+
+    /**
+     * Runs the request on this planner's provider, and on the next one when this provider is the problem.
+     *
+     * Three rules, and they are the whole of W5c's runtime half:
+     *
+     *  - **only a retryable failure moves on.** A wrong key or an empty account is the same on every provider, so
+     *    walking the list would spend the owner's quota to arrive at the same sentence eight more times. Those keep
+     *    their existing reporting, unchanged.
+     *  - **a provider is not revisited within one plan.** [attempted] is per call, and the switch log names both ends,
+     *    so a list with a duplicated entry cannot ping-pong.
+     *  - **the answer's provider is remembered for the task.** [preferred] survives the call, so the *next* step does
+     *    not spend a failing request on the provider that already failed — which is what would happen if every step
+     *    started from the top of the list.
+     *
+     * With no list, or a list of one, this is the single request it has always been.
+     */
+    private fun planWithFailover(
+        list: dev.pocketagent.model.ProviderList?,
+        settings: ModelSettings,
+        firstClient: ChatClient,
+        request: ChatRequest,
+        listener: TurnListener,
+        streaming: Boolean,
+    ): dev.pocketagent.llm.Turn {
+        if (list == null) return startOn(firstClient, request, listener)
+
+        val attempted = mutableSetOf<String>()
+        // Start where the task already is, not at the top of the list: a provider that just failed must not be
+        // charged a second failing request on the next step.
+        var profile: dev.pocketagent.model.ProviderProfile? = list.from(preferred?.id).firstOrNull()
+        var request = request
+        while (true) {
+            val current = profile
+            val client: ChatClient
+            if (current == null) {
+                client = firstClient
+            } else {
+                attempted += current.id
+                val settingsForCurrent = activeFor(current) ?: settings
+                // The streaming flag is a property of *this* provider's adapter, not of the one the plan started
+                // with: sending stream=true to an adapter that only speaks non-stream requests is a Malformed
+                // before any HTTP, which looked like a provider failure and hid the real one.
+                request = withModel(request, settingsForCurrent)
+                    .copy(stream = ProviderClients.supportsStreaming(settingsForCurrent))
+                // The pair this method was handed is this profile's own when the ids agree; otherwise build from the
+                // profile. Building unconditionally would be simpler and would also silently ignore an injected
+                // client, which is how the tests drive this.
+                client = if (current.id == runCatching { config.read().provider }.getOrNull()) {
+                    firstClient
+                } else {
+                    clientFor(current) ?: firstClient
+                }
+            }
+            try {
+                val turn = startOn(client, request, listener)
+                current?.let { preferred = it }
+                return turn
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                val decision = dev.pocketagent.model.ProviderFailover.decideForFailure(t)
+                if (decision != dev.pocketagent.model.FailoverDecision.NEXT_PROVIDER) throw t
+                val next = dev.pocketagent.model.Failover.next(list.profiles, attempted)
+                val failure = dev.pocketagent.agent.ModelFailure.of(t)
+                if (current != null && next != null && failure != null) {
+                    // One line per switch, key-free and URL-free by construction: ids and a reason word only.
+                    lastSwitch = dev.pocketagent.model.Failover.record(
+                        current,
+                        next,
+                        dev.pocketagent.model.ProviderFailover.kindFor(failure),
+                    )
+                }
+                if (next == null) throw t
+                profile = next
+            }
+        }
+    }
+
+    /**
+     * One attempt on one client.
+     *
+     * The branch reads the request's **own** stream flag rather than a value captured outside the loop: the flag
+     * belongs to the provider being tried, and carrying the first provider's choice into the second is how a
+     * non-stream adapter receives stream=true and answers Malformed before any HTTP.
+     */
+    private fun startOn(
+        client: ChatClient,
+        request: ChatRequest,
+        listener: TurnListener,
+    ): dev.pocketagent.llm.Turn =
+        if (request.stream) client.start(request, listener).await() else client.start(request).await()
+
+    /** The request aimed at [settings]' model: the messages and tools are the caller's, only the model changes. */
+    private fun withModel(request: ChatRequest, settings: ModelSettings): ChatRequest =
+        if (request.model == settings.model) request else request.copy(model = settings.model)
+
+    private fun clientFor(profile: dev.pocketagent.model.ProviderProfile): ChatClient? {
+        val store = providers ?: return null
+        val key = runCatching { store.key(profile) }.getOrNull() ?: return null
+        return runCatching { createClient(activeFor(profile) ?: return null, key) }.getOrNull()
+    }
+
+    /**
+     * The settings for one profile.
+     *
+     * The **provider id is the flavour's built-in id**, not the profile's own: `ModelSettings.spec` resolves the
+     * adapter from that id, so a custom profile id would silently fall back to the default flavour and send the
+     * wrong wire format. The address and model are the profile's; only the id is borrowed, because that is the field
+     * this app already uses to mean "which wire format".
+     */
+    private fun activeFor(profile: dev.pocketagent.model.ProviderProfile): ModelSettings? {
+        val builtIn = Providers.all.firstOrNull { it.flavor == profile.flavor } ?: return null
+        return ModelSettings(provider = builtIn.id, baseUrl = profile.baseUrl, model = profile.model)
+    }
+
+    /**
+     * The provider this task is currently using, once one has succeeded.
+     *
+     * Not persisted: a task is the unit that must not re-fail, and a stored preference would make a temporary outage
+     * permanent by silently reordering the owner's list.
+     */
+    @Volatile
+    private var preferred: dev.pocketagent.model.ProviderProfile? = null
+
+    /** The last switch, for the run record. Null when this plan never switched. */
+    @Volatile
+    var lastSwitch: String? = null
+        private set
 }
 
 /**
