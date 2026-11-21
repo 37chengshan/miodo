@@ -306,6 +306,8 @@ object PlannerJson {
         // planner call every such plan unreadable, and the owner got "the model's reply was unusable" for a
         // perfectly good reminder (device run, 5560, 2026-11-19).
         val schedule = scheduleOrNull(json)
+        val planPkg = (json.opt("pkg") as? String)?.trim().orEmpty()
+        val subtasks = subtasksOrEmpty(json, planPkg)
         val reminderOnly = schedule != null
         fun requiredUnlessReminder(name: String): String = if (reminderOnly) optional(name) else required(name)
         return AgentPlan(
@@ -316,7 +318,69 @@ object PlannerJson {
             body = if (sendsMessage) body else "",
             steps = steps,
             schedule = schedule,
+            subtasks = subtasks,
         )
+    }
+
+    /**
+     * W5a: the subtask list, or empty for a single-app plan, with every check that shape alone can decide.
+     *
+     * Refused here rather than on a device, because each of these makes the plan's meaning unknowable:
+     *
+     *  - a **slot produced twice** — the later step silently overwrites the earlier value, and the message gets
+     *    the wrong app's contents;
+     *  - a **slot needed before it is produced** (including one nothing produces) — "use the name you will find";
+     *  - a **first subtask that is not [planPkg]** — the announcement and the first launch use the plan's own
+     *    package, so one of the two would be a lie with no way to tell which;
+     *  - a **slot whose name is not an identifier** — it travels into a prompt and into the gate's refusal text.
+     *
+     * What is *not* checked here: whether each package is one the owner confirmed. The parser does not know what
+     * was confirmed; the session checks that when a subtask is entered.
+     */
+    private fun subtasksOrEmpty(json: JSONObject, planPkg: String): List<Subtask> {
+        val array = json.optJSONArray("subtasks") ?: return emptyList()
+        if (array.length() == 0) return emptyList()
+        val produced = LinkedHashSet<SlotName>()
+        val out = ArrayList<Subtask>(array.length())
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: throw PlannerUnavailable("subtask $i is not an object")
+            val title = (item.opt("title") as? String)?.trim().orEmpty()
+            if (title.isBlank()) throw PlannerUnavailable("subtask $i has no title")
+            val app = (item.opt("app") as? String)?.trim().orEmpty()
+            val pkg = (item.opt("pkg") as? String)?.trim().orEmpty()
+            if (pkg.isBlank()) throw PlannerUnavailable("subtask $i has no package")
+
+            val needs = (0 until (item.optJSONArray("needs")?.length() ?: 0)).map { n ->
+                val need = item.optJSONArray("needs")!!.optJSONObject(n)
+                    ?: throw PlannerUnavailable("subtask $i need $n is not an object")
+                val slot = SlotName.of(need.optString("slot"))
+                    ?: throw PlannerUnavailable("subtask $i need $n is not a slot name")
+                val shape = SlotShape.of(need.optString("shape"))
+                    ?: throw PlannerUnavailable("subtask $i need $n has an unknown shape")
+                // Forward and dangling references are the same failure: the value does not exist yet.
+                if (slot !in produced) {
+                    throw PlannerUnavailable("subtask $i needs \"${slot.raw}\", which no earlier step produces")
+                }
+                SlotNeed(slot, shape)
+            }
+
+            val produces = item.optString("produces").takeIf { it.isNotBlank() }?.let { raw ->
+                val slot = SlotName.of(raw)
+                    ?: throw PlannerUnavailable("subtask $i produces \"$raw\", which is not a slot name")
+                if (!produced.add(slot)) {
+                    throw PlannerUnavailable("two steps produce \"${slot.raw}\"; the later would overwrite the earlier")
+                }
+                slot
+            }
+
+            if (i == 0 && planPkg.isNotBlank() && pkg != planPkg) {
+                throw PlannerUnavailable(
+                    "the first subtask opens \"$pkg\" but the plan names \"$planPkg\"",
+                )
+            }
+            out += Subtask(title = LoopOutcome.shortStep(title), app = app, pkg = pkg, needs = needs, produces = produces)
+        }
+        return out
     }
 
     /**

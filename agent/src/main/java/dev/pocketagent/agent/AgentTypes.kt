@@ -161,6 +161,14 @@ data class AgentPlan(
      * test fake) valid without pretending to schedule anything.
      */
     val schedule: dev.pocketagent.agent.scheduling.ScheduleRequest? = null,
+    /**
+     * W5a: the apps this task walks, in order, when it needs more than one.
+     *
+     * Empty is the ordinary single-app plan, and every existing construction site keeps its behaviour exactly:
+     * the loop only looks at this list when it is non-empty, and the session only asks the owner to confirm when
+     * it has at least two entries.
+     */
+    val subtasks: List<Subtask> = emptyList(),
 ) {
     /**
      * Whether this plan sends something to a recipient.
