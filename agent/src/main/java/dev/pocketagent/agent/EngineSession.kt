@@ -82,6 +82,11 @@ private object AppKnowledge {
 
 class EngineSession(
     private val context: Context,
+    /**
+     * W3b: where finished runs are written, or null to keep them in memory only (previews, tests, a host with no
+     * storage). One store for the session, one record per run inside it.
+     */
+    private val recordStore: dev.pocketagent.agent.display.RunRecordStore? = null,
     private val planner: Planner = LlmPlanner(context),
     private val clock: () -> Long = System::currentTimeMillis,
     /**
@@ -164,6 +169,37 @@ class EngineSession(
      * planning path, and a test replaces this to answer without a phone.
      */
     internal var appsForNaming: InstalledApps? = InstalledApps(context)
+
+    /**
+     * The current run's observer, so the UI can read the verdict and the timeline while it is fresh.
+     *
+     * Kept as a field rather than published into the UI state: the verdict is a fact about a finished answer, and
+     * [Row] has no place for it — a page reads it here when it wants to mark one.
+     */
+    @Volatile
+    var runObserver: dev.pocketagent.agent.display.RunObserver? = null
+        private set
+
+    /**
+     * What the run did and did not get to, for the line shown after a handback.
+     *
+     * Built from the run's own record — steps that finished, steps whose effect could not be confirmed, and the
+     * planned steps it never reached — because "it stopped" without "after doing X and not Y" is not enough for
+     * someone to decide whether to try again. Language follows the app's, like every other line.
+     */
+    private fun stopSummaryLines(): List<String> {
+        val record = runObserver?.timeline() ?: return emptyList()
+        if (record.isEmpty()) return emptyList()
+        val planned = plan?.steps.orEmpty()
+        val summary = dev.pocketagent.engine.StopSummary.from(record, planned)
+        val language = LlmPlanner.reasoningLanguage(context.resources.configuration.locales[0].language)
+        return dev.pocketagent.engine.StopSummary.lines(summary, language)
+    }
+
+    /** The last answer's grounding verdict, or null when the run made no checkable claim. */
+    @Volatile
+    var verdictForRun: dev.pocketagent.engine.Grounding.Record? = null
+        private set
 
     /**
      * The agent's screen while it works on a virtual display, and the smooth stream when there is one.
@@ -1173,12 +1209,21 @@ class EngineSession(
                     scope.launch { if (activeRunId == runId) failDispatch(texts.text(TextKey.EngineUnreachable)) }
                     return@launch
                 }
+                // W3a/W3b: this run's screens and record. Built here, once per run, because the record belongs to the
+                // run — a shared one would interleave two tasks' steps into one timeline.
+                val observer = dev.pocketagent.agent.display.RunObserver(
+                    store = recordStore,
+                    runId = runId,
+                    onVerdict = { verified -> verdictForRun = verified },
+                )
+                runObserver = observer
                 val run = DisplayRun(
                     engine = engineHandle,
                     planner = plannerForLoop,
                     displayId = displayId,
                     packageName = p.pkg,
                     runId = runId,
+                    observer = observer,
                     // The picture path: a page whose tree is withheld (Android 14's accessibilityDataSensitive) is
                     // read from the display's own frame through the helper, recognised on the device, and offered
                     // to the model as text with coordinates — Mika's route.
@@ -1388,10 +1433,14 @@ class EngineSession(
                     texts.text(TextKey.LoopDone, result.answer)
                 }
             is dev.pocketagent.agent.display.LoopResult.Ask -> texts.text(TextKey.LoopAsk, result.question)
-            is dev.pocketagent.agent.display.LoopResult.HandedBack -> texts.text(
-                TextKey.LoopHandedBack,
-                handbackReason(result.reason, p),
-            )
+            // A handback explains why it stopped; the summary explains how far it got and what it changed, which is
+            // the thing someone has to know before they decide whether to retry. Both, because they answer different
+            // questions — and the summary comes from the record, never from a model.
+            is dev.pocketagent.agent.display.LoopResult.HandedBack -> {
+                val reason = texts.text(TextKey.LoopHandedBack, handbackReason(result.reason, p))
+                val summary = stopSummaryLines()
+                if (summary.isEmpty()) reason else (listOf(reason) + summary).joinToString("\n")
+            }
         }
 
         // The card leads with the reason when the run failed: a failed task's first line used to be

@@ -25,6 +25,14 @@ internal class ModelDisplayPlanner(
     private val language: String,
     private val timeoutMs: Long = 60_000,
     /**
+     * W5c: the other providers to try when this one cannot answer right now.
+     *
+     * Null is the single-provider world and every existing caller and test keeps it. A non-null list is only
+     * consulted after [client]'s provider has failed in a way that produced nothing — a wrong key or an empty
+     * account is reported, never walked, for the same reason the planner does not walk it.
+     */
+    private val failover: dev.pocketagent.agent.display.PlannerFailover? = null,
+    /**
      * The bundled guide for the app this task drives, or null when there is none.
      *
      * Resolved once when the loop is built, not per turn: the segment must be byte-identical across turns for the
@@ -47,7 +55,7 @@ internal class ModelDisplayPlanner(
             stream = false,
             timeoutMs = timeoutMs,
         )
-        val turn = client.start(request).await()
+        val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
         val call = turn.toolCalls.firstOrNull()
             ?: return DisplayTool.Wait
         return parse(call)
@@ -75,7 +83,7 @@ internal class ModelDisplayPlanner(
             stream = false,
             timeoutMs = timeoutMs,
         )
-        val turn = client.start(request).await()
+        val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
         val call = turn.toolCalls.firstOrNull() ?: return DisplayTool.Wait
         return parse(call)
     }
