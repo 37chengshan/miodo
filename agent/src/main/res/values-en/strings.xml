@@ -40,6 +40,9 @@
     <string name="agent_loop_handed_back">I stopped: %1$s</string>
     <string name="agent_loop_launch_refused">I did not open %1$s: %2$s</string>
     <string name="agent_virtual_fell_back">I could not open a hidden screen, so this task runs on yours.</string>
+    <string name="agent_virtual_fallback_ask">I could not open a hidden screen. May I run this on your screen?</string>
+    <string name="agent_virtual_fallback_declined">All right: I did not open it.</string>
+    <string name="agent_virtual_fallback_unanswered">You did not answer, so I did not open it.</string>
     <string name="agent_virtual_unavailable">I can only run this on a hidden screen, and I could not open one.</string>
     <string name="agent_reason_turns">this task has used up its steps</string>
     <string name="agent_reason_time">this task has run out of time</string>

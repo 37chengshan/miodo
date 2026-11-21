@@ -37,12 +37,12 @@ object AdbPortScanner {
     /** Linux default ephemeral range; adbd's port comes from here. */
     private val RANGE = 32768..60999
 
-    fun scan(workers: Int = 192, connectTimeoutMs: Int = 40): Int? {
+    fun scan(workers: Int = 192, connectTimeoutMs: Int = 40, deadlineAtMs: Long = Long.MAX_VALUE): Int? {
         val next = AtomicInteger(RANGE.first)
         val found = AtomicReference<Int?>(null)
         val threads = (1..workers).map {
             thread(isDaemon = true, name = "pa-port-$it") {
-                while (found.get() == null) {
+                while (found.get() == null && System.currentTimeMillis() < deadlineAtMs) {
                     val port = next.getAndIncrement()
                     if (port > RANGE.last) return@thread
                     if (accepts(port, connectTimeoutMs) && MdnsAdbFinder.speaksAdb(port)) {
@@ -72,14 +72,19 @@ return@thread
      * common and a scan is not free), then mDNS, then the scan. Every answer is
      * confirmed by the STLS probe and the winner is remembered.
      */
-    fun discover(context: Context): Int? {
+    fun discover(context: Context, deadlineAtMs: Long = Long.MAX_VALUE): Int? {
         val prefs = context.getSharedPreferences("agent", Context.MODE_PRIVATE)
         val cached = prefs.getInt("adbd_port", 0)
         if (cached > 0 && MdnsAdbFinder.speaksAdb(cached)) {
 return cached
         }
 
-        val advertised = MdnsAdbFinder.findPort(context)
+        // Every stage is bounded by the caller's deadline: mDNS is a service lookup that waits for a record
+        // that may never arrive, and a scan pass is 28 000 connects. Both used to run on their own clocks,
+        // which is why one arming attempt measured 27–44 seconds on the device (AUTO-STALL).
+        val remaining = deadlineAtMs - System.currentTimeMillis()
+        if (remaining <= 0) return null
+        val advertised = MdnsAdbFinder.findPort(context, timeoutMs = minOf(remaining, MDNS_MS))
         if (advertised != null) {
             if (MdnsAdbFinder.speaksAdb(advertised)) {
                 prefs.edit().putInt("adbd_port", advertised).apply()
@@ -90,7 +95,8 @@ return cached
         // a scan can lose a race with adbd tearing down the previous session,
         // so give it a second chance before giving up
         repeat(2) { attempt ->
-            val found = scan()
+            if (System.currentTimeMillis() >= deadlineAtMs) return null
+            val found = scan(deadlineAtMs = deadlineAtMs)
             if (found != null) {
                 prefs.edit().putInt("adbd_port", found).apply()
                 return found
@@ -98,4 +104,7 @@ return cached
 }
         return null
     }
+
+    /** The longest one mDNS lookup may take inside a budgeted discovery. */
+    private const val MDNS_MS = 2_000L
 }

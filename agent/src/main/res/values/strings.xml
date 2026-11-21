@@ -40,6 +40,9 @@
     <string name="agent_loop_handed_back">我停下来了：%1$s</string>
     <string name="agent_loop_launch_refused">我没有打开 %1$s：%2$s</string>
     <string name="agent_virtual_fell_back">我没能开出隐藏屏幕，这一单就在你的屏幕上跑。</string>
+    <string name="agent_virtual_fallback_ask">我没能开出隐藏屏幕。可以在你的屏幕上跑吗？</string>
+    <string name="agent_virtual_fallback_declined">好，那我没打开。</string>
+    <string name="agent_virtual_fallback_unanswered">你没有回答，所以我没打开。</string>
     <string name="agent_virtual_unavailable">这一单只能在隐藏屏幕跑，而我没能开出隐藏屏幕。</string>
     <string name="agent_reason_turns">这一任务的步骤已经用完了</string>
     <string name="agent_reason_time">这一任务的时间用完了</string>

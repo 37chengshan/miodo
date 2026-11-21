@@ -303,6 +303,9 @@ class PairingForegroundService : Service() {
                     PairingFailure.WRONG_CODE -> R.string.vd_pair_code_wrong to R.string.vd_pair_code_wrong_hint
                     PairingFailure.NO_PORT -> R.string.vd_pair_no_port to R.string.vd_pair_no_port_hint
                     PairingFailure.OTHER -> R.string.vd_pair_other to R.string.vd_pair_other_hint
+                    // The one failure the owner fixes with a switch, so it names the switch.
+                    PairingFailure.DEBUGGING_OFF ->
+                        R.string.vd_pair_debugging_off to R.string.vd_pair_debugging_off_hint
                 }
             }
             val n = Notification.Builder(context, CHANNEL)
@@ -344,6 +347,7 @@ class PairingForegroundService : Service() {
                 PairingFailure.WRONG_CODE -> context.getString(R.string.vd_pair_code_wrong)
                 PairingFailure.NO_PORT -> context.getString(R.string.vd_pair_no_port)
                 PairingFailure.OTHER -> context.getString(R.string.vd_pair_other)
+                PairingFailure.DEBUGGING_OFF -> context.getString(R.string.vd_pair_debugging_off)
             }
         }
     }

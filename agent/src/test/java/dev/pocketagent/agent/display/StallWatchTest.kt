@@ -83,6 +83,22 @@ class StallWatchTest {
         assertEquals("three of a new pair is not yet six", StallVerdict.Continue, verdict)
     }
 
+    @Test
+    fun `a planned switch clears the record so a launch cannot become a stall`() {
+        // W5A: the loop opened another app deliberately. The reads a launch takes are the *same call on the same
+        // screen* until the new app paints, so without clearing, a legitimate switch would be counted as the model
+        // pressing the same thing on a frozen page — and the run would end STALLED, mid-way through the very thing
+        // it was asked to do. The loop calls reset() on ScreenChange.Planned; this pins what that buys.
+        val watch = StallWatch()
+        repeat(5) { watch.record(call = "tap n0-1", screen = "settings/home") }
+        watch.reset()
+        var verdict: StallVerdict = StallVerdict.Continue
+        repeat(5) { verdict = watch.record(call = "tap n0-1", screen = "settings/home") }
+        assertEquals("the counter started over at the switch", StallVerdict.Continue, verdict)
+        // And the sixth read after it is still a stall: reset() postpones the verdict, it does not disable it.
+        assertEquals(StallVerdict.Stalled(StallKind.SAME_CALL), watch.record(call = "tap n0-1", screen = "settings/home"))
+    }
+
     // ---- what the loop does about it ------------------------------------------------------------------------
 
     @Test

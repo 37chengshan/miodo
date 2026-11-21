@@ -105,8 +105,24 @@ enum class TextKey {
      */
     VirtualFellBack,
 
+    /**
+     * Auto has no hidden screen and the owner is *not* in our chat: "I couldn't open a hidden screen. Shall I
+     * run this on yours?" — the question, before anything is opened.
+     *
+     * AUTO-STALL: the run that produced this report opened Settings over the chat with no sentence and no card.
+     * Starting an app in front of someone who is reading their messages is an interruption they did not agree
+     * to, so when they are elsewhere the run asks, and the card's own buttons are the answer.
+     */
+    VirtualFallbackAsk,
+
     /** Virtual-only has nowhere to run: "I can only run this on a hidden screen, and I couldn't open one." */
     VirtualUnavailable,
+
+    /** The owner was asked about running on their screen and said no: "All right, I didn't open it." */
+    VirtualFallbackDeclined,
+
+    /** The owner was asked and did not answer in time: "You didn't answer, so I didn't open it." */
+    VirtualFallbackUnanswered,
 
     // ---- why a run stopped, in the owner's terms (one key each, so both languages exist) ----
     ReasonTurns,

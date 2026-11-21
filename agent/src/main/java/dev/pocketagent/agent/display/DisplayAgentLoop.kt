@@ -265,6 +265,9 @@ internal class DisplayAgentLoop(
         var turns = 0
         var identical = 0
         var previous: String? = null
+        // W5A: the screen this run is on, and the switches it asked for. Declared with the other per-run state so
+        // the identity is per run, not per process: two runs on two displays must not share an answer.
+        var screenWatch: ScreenWatch? = null
         // FIX1 P1-4: the verified lines, so the model can see what it already did instead of repeating it.
         val done = mutableListOf<String>()
         /** Whether any action was ever dispatched. Distinguishes "the page never moves" from "my steps do nothing". */
@@ -310,6 +313,26 @@ internal class DisplayAgentLoop(
             // the tree twice for one moment is both slower and a chance for the two reads to disagree.
             val observation = pendingObservation ?: observe()
             pendingObservation = null
+            // W5A contract: ownership is the screen (display + backend incarnation), not the front package, and a
+            // switch this loop asked for is neither a stall nor a loss. The route comes from the observation
+            // itself, so a run whose backend was rebuilt is told, and one that walked into another app on the same
+            // screen is not.
+            //
+            // This is a *different* question from the stall watch below: that one asks "is the model repeating
+            // itself on a screen that will not move", this one asks "is this still my screen, and did I mean to be
+            // here". A planned switch therefore clears both — the reads a launch takes must not count as the model
+            // failing to make progress, or a legitimate cross-app run would end STALLED.
+            val watch = screenWatch ?: ScreenWatch(ScreenRoute.of(observation)).also { screenWatch = it }
+            when (watch.classify(ScreenRoute.of(observation))) {
+                ScreenChange.Lost -> return LoopResult.HandedBack(LoopHandback.NO_VIEW)
+                ScreenChange.Planned -> {
+                    identical = 0
+                    previous = null
+                    stall.reset()
+                }
+                ScreenChange.Progress -> Unit
+            }
+
 
             // Something that is not the task's app is drawn over it: reported once, and never counted as one of
             // the route's steps (it is something in the way, not something the task does).

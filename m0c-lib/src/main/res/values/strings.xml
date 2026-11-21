@@ -30,6 +30,8 @@
     <string name="vd_pair_code_wrong_hint">看看设置里的 6 位码，再输一次</string>
     <string name="vd_pair_no_port">找不到配对端口</string>
     <string name="vd_pair_no_port_hint">把「使用配对码配对设备」的弹窗留着，再点重试</string>
+    <string name="vd_pair_debugging_off">无线调试没开</string>
+    <string name="vd_pair_debugging_off_hint">到 设置 > 开发者选项 打开「无线调试」，再点重试</string>
     <string name="vd_pair_other">配对没成功</string>
     <string name="vd_pair_other_hint">关掉弹窗，重新点「使用配对码配对设备」再来一次</string>
     <string name="vd_pair_retry">重试</string>

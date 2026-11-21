@@ -100,6 +100,15 @@ class EngineSession(
      */
     private val launcher: (Intent) -> Unit = { context.startActivity(it) },
     /**
+     * Whether the owner is looking at our chat right now.
+     *
+     * The fallback rule turns on it (AUTO-STALL): opening the target over the chat is "switching screens in
+     * front of them", and opening it while they are in another app is an interruption nobody agreed to. The
+     * production value is `OwnChatVisibility` (set by MainActivity's onStart/onStop); a test passes its own,
+     * because "did the session ask before it opened something" is the whole question.
+     */
+    private val chatVisible: () -> Boolean = { dev.pocketagent.m0c.OwnChatVisibility.visible },
+    /**
      * What the phone has installed, and whether a plan's app may be opened.
      *
      * A seam because the answer comes from PackageManager, which no unit test has: the tests that matter here are
@@ -1198,6 +1207,13 @@ class EngineSession(
                 val screen = startTaskDisplay(mode, runId)
                 if (!screen.run) return@launch
                 release = screen.release
+                // The owner is elsewhere and there is no hidden screen: ask before putting a window in front of
+                // what they are actually doing (AUTO-STALL). A "no" (or no answer) ends the task here, with the
+                // reason said, instead of opening something they never agreed to.
+                if (screen.ask != null && !confirmOpenOnOwnerScreen(runId, screen.ask)) {
+                    runCare?.notOpened(p.pkg)
+                    return@launch
+                }
                 // One launch, on the task's display, before the loop reads anything (TargetLaunch owns the decision).
                 // It runs here and not on Main: a virtual-display launch is a round trip through the lease shell (up
                 // to its 20 s timeout), and on Main that froze the app into an ANR before the first step.
@@ -1316,7 +1332,18 @@ class EngineSession(
      * [release] is null for a run on the owner's own screen (Foreground, or Auto that fell back): there is
      * nothing to give back, because nothing was made.
      */
-    private class TaskScreen(val run: Boolean, val release: (suspend () -> Unit)? = null)
+    private class TaskScreen(
+        val run: Boolean,
+        val release: (suspend () -> Unit)? = null,
+        /**
+         * The question to put to the owner before the target is opened on their screen, or null when there is
+         * nothing to ask (a hidden screen, Foreground mode, or Auto where they are already in the chat).
+         *
+         * A question rather than a boolean because the run has to *ask* it: the loop reads it after the screen
+         * decision and puts it through the same owner-wait the approval card uses.
+         */
+        val ask: String? = null,
+    )
 
     /**
      * Makes the task's screen and says so when it could not.
@@ -1324,6 +1351,11 @@ class EngineSession(
      * Auto that cannot get a display still runs — on the owner's screen — and the card says one line about
      * it, because a task that silently appears in front of someone is worse than one that explains itself.
      * VirtualOnly does not run at all: taking the owner's screen is the one thing that mode forbids.
+     *
+     * The line is written **before** anything is opened (AUTO-STALL): the shipped code said it from another
+     * coroutine and launched the target a moment later, so on the reported run the sentence never appeared and
+     * Settings landed on top of the chat. And when the owner is not in our chat, opening the target would put a
+     * window in front of whatever they are reading, so the run asks first and opens on a yes — [TaskScreen.ask].
      */
     private suspend fun startTaskDisplay(mode: RunMode, runId: String): TaskScreen {
         val source = taskDisplays ?: { m: dev.pocketagent.m0c.display.DisplayMode -> engine()?.taskDisplay(m) }
@@ -1339,13 +1371,72 @@ class EngineSession(
             is dev.pocketagent.m0c.display.TaskDisplayStart.OnVirtual -> TaskScreen(run = true, release = started.release)
             // Foreground by request: the owner's own screen, and nothing to release.
             dev.pocketagent.m0c.display.TaskDisplayStart.OnMain -> TaskScreen(run = true)
-            is dev.pocketagent.m0c.display.TaskDisplayStart.FellBackToMain -> {
-                scope.launch { if (activeRunId == runId) say(texts.text(TextKey.VirtualFellBack)) }
-                TaskScreen(run = true)
-            }
+            is dev.pocketagent.m0c.display.TaskDisplayStart.FellBackToMain -> fellBackToOwnerScreen(mode, runId)
             is dev.pocketagent.m0c.display.TaskDisplayStart.HandedBack ->
                 refuseRun(runId, TextKey.VirtualUnavailable, detail = started.reason.name.lowercase())
         }
+    }
+
+    /**
+     * What Auto does when the hidden screen could not be made.
+     *
+     * Three outcomes, one per [ForegroundFallback] answer, and the order matters: the owner reads the line
+     * *inside* the conversation before the target replaces it, or is asked before anything moves at all.
+     */
+    private suspend fun fellBackToOwnerScreen(mode: RunMode, runId: String): TaskScreen =
+        when (fallbackDecision(mode, chatVisible())) {
+            ForegroundFallback.JustOpen -> TaskScreen(run = true)
+            ForegroundFallback.SayThenOpen -> {
+                // On this thread and not through scope.launch: the loop is about to open the target, and a
+                // sentence queued for Main would arrive after the screen had already changed.
+                sayNow(runId, texts.text(TextKey.VirtualFellBack))
+                TaskScreen(run = true)
+            }
+            ForegroundFallback.AskFirst -> TaskScreen(run = true, ask = texts.text(TextKey.VirtualFallbackAsk))
+        }
+
+    /** One line published on Main, or nothing when this run is no longer the live one. */
+    private suspend fun sayNow(runId: String, line: String) {
+        withContext(Dispatchers.Main.immediate) {
+            if (activeRunId == runId) say(line)
+        }
+    }
+
+    /**
+     * Asks before an Auto run opens the target on the owner's own screen, because there is no hidden one.
+     *
+     * This is the "tell them before switching" rule made structural: the question is in the conversation, it goes through
+     * the same owner-wait the approval card uses (so the card and the notification are already the UI), and
+     * the run does not open anything until the answer is yes.
+     *
+     * A "no", a Skip, or no answer at all all mean the same thing to the phone — nothing may be opened — and the
+     * difference is only in what the owner reads afterwards. Stop works here like anywhere else: it cancels the
+     * loop job, the wait returns null, and this returns false.
+     */
+    private suspend fun confirmOpenOnOwnerScreen(runId: String, question: String): Boolean {
+        val answer = waitForOwner.await(
+            reason = null,
+            question = question,
+            timeoutMs = dev.pocketagent.obstacle.HandOverState.REMIND_AFTER_MS,
+        )
+        val yes = answer is OwnerAnswer.Handled || answer is OwnerAnswer.FinishedMyself ||
+            (answer is OwnerAnswer.Said && dev.pocketagent.agent.confirm.ConfirmWords.isYes(answer.text))
+        if (!yes) {
+            sayNow(
+                runId,
+                texts.text(if (answer == null) TextKey.VirtualFallbackUnanswered else TextKey.VirtualFallbackDeclined),
+            )
+            // The task ends here rather than silently doing nothing: the row is closed with that reason, and the
+            // queue moves on (a line the owner queued is not stuck behind a question they declined).
+            withContext(Dispatchers.Main.immediate) {
+                if (activeRunId == runId) {
+                    endLoopTask(TaskState.Stopped)
+                    activeRunId = null
+                    AgentRunService.stop(context)
+                }
+            }
+        }
+        return yes
     }
 
     /** Ends a task before it starts: one line, the row closed, and nothing left running. */
