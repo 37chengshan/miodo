@@ -66,11 +66,22 @@ private object AppKnowledge {
     @Volatile
     private var store: dev.pocketagent.agent.knowledge.KnowledgeStore? = null
 
+    /**
+     * Guards the one load. Since the read happens off the UI thread, two sends close enough together could both
+     * find the store empty and both parse the whole guide tree; the lock makes "once per process" true again.
+     */
+    private val loadLock = Any()
+
+    private fun loaded(context: android.content.Context): dev.pocketagent.agent.knowledge.KnowledgeStore =
+        store ?: synchronized(loadLock) {
+            store ?: dev.pocketagent.agent.knowledge.KnowledgeStore
+                .load(dev.pocketagent.agent.knowledge.AssetKnowledgeSource(context.applicationContext.assets))
+                .also { store = it }
+        }
+
     fun forText(context: android.content.Context, text: String, language: String): String? {
         if (text.isBlank()) return null
-        val loaded = store ?: dev.pocketagent.agent.knowledge.KnowledgeStore
-            .load(dev.pocketagent.agent.knowledge.AssetKnowledgeSource(context.applicationContext.assets))
-            .also { store = it }
+        val loaded = loaded(context)
         // The owner's sentence is matched against names and aliases; a package is not known yet.
         val pkg = dev.pocketagent.agent.knowledge.KnowledgePrompt
             .matchPackage(loaded, text)
@@ -234,6 +245,12 @@ class EngineSession(
     }
     override val state: StateFlow<AgentUiState> = mutable.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /**
+     * One lane for memory writes and their answers, so two 记住… said in a row are stored and answered in the order
+     * they were said rather than racing for the store's lock.
+     */
+    private val memoryWork = Dispatchers.IO.limitedParallelism(1)
     private var plannerJob: Job? = null
 
     /**
@@ -345,6 +362,15 @@ class EngineSession(
      * belonging to an older send is dropped instead of touching the new conversation (THINK-FIX1 item 2).
      */
     private var sendToken = 0L
+
+    /**
+     * Moves on whenever the rows are replaced wholesale (a new conversation, or history restored).
+     *
+     * A memory answer is written off the UI thread, so it can outlive the conversation it was answering: this is
+     * what tells it to drop its line instead of inserting it into somebody else's rows. A *newer send* does not
+     * move it — that one appends its own rows after the answer's reserved place (see `memoryCommand`).
+     */
+    private var conversationEpoch = 0L
 
     /** The buffer and row of the send in flight; stop() closes them with their real text. */
     private var liveThought: LiveThought? = null
@@ -878,17 +904,26 @@ class EngineSession(
             liveThought = thought
             var flushJob: Job? = null
             val planLanguage = LlmPlanner.reasoningLanguage(context.resources.configuration.locales[0].language)
+            // Knowledge and memory are file work — 65 bundled guides read out of the assets, the encrypted
+            // memory file — and this coroutine starts on Main, so doing it here would put that read in front of
+            // the frame the owner's line is drawn on. Both are resolved before the planner is asked, in the same
+            // order as before; only the thread changes.
+            val (knowledgeForText, memoryBlockText) = withContext(Dispatchers.IO) {
+                val knowledge = AppKnowledge.forText(context, text, planLanguage)
+                val memory = runCatching { memoryRuntime()?.block(text, appPackage = null)?.text }.getOrNull()
+                knowledge to memory
+            }
             val planContext = PlanContext(
                 // The language the UI actually renders with: the first locale, mapped onto the two
                 // resource sets the app ships (a French phone shows Chinese, so it reasons in Chinese).
                 language = planLanguage,
                 // Resolved from the owner's own sentence, before any screen exists: the planner cannot know the
                 // package yet, and the name or alias they used is exactly what a guide is keyed on.
-                knowledge = AppKnowledge.forText(context, text, planLanguage),
+                knowledge = knowledgeForText,
                 // W4a: the memories relevant to this sentence, capped and rendered. Read here rather than cached:
                 // a memory stored a second ago must be usable by this plan, and the block is recomputed from a few
                 // dozen items — cheaper than keeping an index in sync with the file.
-                memory = runCatching { memoryRuntime()?.block(text, appPackage = null)?.text }.getOrNull(),
+                memory = memoryBlockText,
                 reasoning = { piece ->
                 // Called on the client's worker thread. The callback may arrive after Stop (it was
                 // already in flight); the token check drops it, and nothing is ever published for an
@@ -1682,42 +1717,66 @@ class EngineSession(
     private fun memoryCommand(text: String) {
         val runtime = memoryRuntime()
         val command = dev.pocketagent.agent.memory.MemoryCommands.parse(text)
-        val reply = when {
-            runtime == null -> texts.text(TextKey.MemoryRefused, texts.text(TextKey.MemoryRefusedEmpty))
-            command is dev.pocketagent.agent.memory.MemoryCommand.Remember -> {
-                // The app this is about is not known before planning (there is no plan): a memory said in the chat
-                // is about the owner, and a memory about an app is stored from the app's own sentence next time.
-                when (val edit = runtime.remember(command.content, command.quote)) {
-                    is dev.pocketagent.memory.MemoryEdit.Stored ->
-                        if (edit.replacedExisting) texts.text(TextKey.MemoryUpdated, edit.item.content)
-                        else texts.text(TextKey.MemorySaved, edit.item.content)
-                    is dev.pocketagent.memory.MemoryEdit.RefusedSensitive -> texts.text(
-                        TextKey.MemoryRefused,
-                        when (edit.sensitivity.kind) {
-                            dev.pocketagent.memory.SensitiveKind.PASSWORD,
-                            dev.pocketagent.memory.SensitiveKind.ONE_TIME_CODE,
-                            -> texts.text(TextKey.MemoryRefusedPassword)
-                            dev.pocketagent.memory.SensitiveKind.PAYMENT,
-                            dev.pocketagent.memory.SensitiveKind.ID_NUMBER,
-                            -> texts.text(TextKey.MemoryRefusedPayment)
-                            dev.pocketagent.memory.SensitiveKind.API_KEY -> texts.text(TextKey.MemoryRefusedApiKey)
-                        },
-                    )
-                    is dev.pocketagent.memory.MemoryEdit.RefusedEmpty ->
-                        if (edit.tooLong) texts.text(TextKey.MemoryRefusedTooLong) else texts.text(TextKey.MemoryRefusedEmpty)
-                    dev.pocketagent.memory.MemoryEdit.RefusedFull -> texts.text(TextKey.MemoryRefusedFull)
-                    else -> texts.text(TextKey.MemoryRefused, texts.text(TextKey.MemoryRefusedEmpty))
-                }
+        // The store is the encrypted file: an answer means a decrypt, an encrypt and an fsync, none of which
+        // belongs on the frame the owner is looking at. The reply's row id and position are fixed now, so the line
+        // lands where it would have landed had the write been instant (before anything a later send appends).
+        val replyId = ++seq
+        val anchor = state.value.rows.size
+        val epoch = conversationEpoch
+        val token = sendToken
+        scope.launch {
+            val reply = withContext(memoryWork) { memoryReply(runtime, command) }
+            // A new conversation or restored history owns the rows now; the answer belongs to neither.
+            if (epoch != conversationEpoch) return@launch
+            mutable.update { ui ->
+                val rows = if (anchor <= ui.rows.size) ui.rows.take(anchor) + Row.Assistant(replyId, reply) + ui.rows.drop(anchor)
+                else ui.rows + Row.Assistant(replyId, reply)
+                // A later send set its own mood while this write was open: the line still lands, but its
+                // "thinking"/waiting state is that send's, not this answer's to clear.
+                if (token != sendToken) ui.copy(rows = rows)
+                else ui.copy(mood = Mood.Done, thinking = false, waiting = null, rows = rows)
             }
-            command is dev.pocketagent.agent.memory.MemoryCommand.Forget -> when (val edit = runtime.forget(command.query)) {
-                is dev.pocketagent.memory.MemoryEdit.Forgotten -> texts.text(TextKey.MemoryForgotten, edit.item.content)
-                dev.pocketagent.memory.MemoryEdit.NothingToForget -> texts.text(TextKey.MemoryNothingToForget)
-                else -> texts.text(TextKey.MemoryNothingToForget)
+        }
+    }
+
+    /** The words one parsed memory command answers with, and the store call that produced them. */
+    private fun memoryReply(
+        runtime: dev.pocketagent.agent.memory.MemoryPort?,
+        command: dev.pocketagent.agent.memory.MemoryCommand?,
+    ): String = when {
+        runtime == null -> texts.text(TextKey.MemoryRefused, texts.text(TextKey.MemoryRefusedEmpty))
+        command is dev.pocketagent.agent.memory.MemoryCommand.Remember -> {
+            // The app this is about is not known before planning (there is no plan): a memory said in the chat
+            // is about the owner, and a memory about an app is stored from the app's own sentence next time.
+            when (val edit = runtime.remember(command.content, command.quote)) {
+                is dev.pocketagent.memory.MemoryEdit.Stored ->
+                    if (edit.replacedExisting) texts.text(TextKey.MemoryUpdated, edit.item.content)
+                    else texts.text(TextKey.MemorySaved, edit.item.content)
+                is dev.pocketagent.memory.MemoryEdit.RefusedSensitive -> texts.text(
+                    TextKey.MemoryRefused,
+                    when (edit.sensitivity.kind) {
+                        dev.pocketagent.memory.SensitiveKind.PASSWORD,
+                        dev.pocketagent.memory.SensitiveKind.ONE_TIME_CODE,
+                        -> texts.text(TextKey.MemoryRefusedPassword)
+                        dev.pocketagent.memory.SensitiveKind.PAYMENT,
+                        dev.pocketagent.memory.SensitiveKind.ID_NUMBER,
+                        -> texts.text(TextKey.MemoryRefusedPayment)
+                        dev.pocketagent.memory.SensitiveKind.API_KEY -> texts.text(TextKey.MemoryRefusedApiKey)
+                    },
+                )
+                is dev.pocketagent.memory.MemoryEdit.RefusedEmpty ->
+                    if (edit.tooLong) texts.text(TextKey.MemoryRefusedTooLong) else texts.text(TextKey.MemoryRefusedEmpty)
+                dev.pocketagent.memory.MemoryEdit.RefusedFull -> texts.text(TextKey.MemoryRefusedFull)
+                else -> texts.text(TextKey.MemoryRefused, texts.text(TextKey.MemoryRefusedEmpty))
             }
-            command is dev.pocketagent.agent.memory.MemoryCommand.ForgetUnnamed -> texts.text(TextKey.MemoryNothingToForget)
+        }
+        command is dev.pocketagent.agent.memory.MemoryCommand.Forget -> when (val edit = runtime.forget(command.query)) {
+            is dev.pocketagent.memory.MemoryEdit.Forgotten -> texts.text(TextKey.MemoryForgotten, edit.item.content)
+            dev.pocketagent.memory.MemoryEdit.NothingToForget -> texts.text(TextKey.MemoryNothingToForget)
             else -> texts.text(TextKey.MemoryNothingToForget)
         }
-        mutable.update { it.copy(mood = Mood.Done, thinking = false, waiting = null, rows = it.rows + Row.Assistant(++seq, reply)) }
+        command is dev.pocketagent.agent.memory.MemoryCommand.ForgetUnnamed -> texts.text(TextKey.MemoryNothingToForget)
+        else -> texts.text(TextKey.MemoryNothingToForget)
     }
 
     /** The reason a handback gives, as one sentence, from the shared table. */
@@ -2089,6 +2148,7 @@ class EngineSession(
         // Opening history must never cancel a live task: the engine keeps running and the caller is
         // told to wait (or stop it first).
         if (!AgentLogic.mayRestoreHistory(state.value, activeRunId)) return false
+        conversationEpoch++
         // History replaces the conversation: the send in flight (if any) is superseded, so a late
         // callback or result must not append to rows that no longer belong to it.
         sendToken++
@@ -2107,6 +2167,7 @@ class EngineSession(
     }
 
     override fun reset() {
+        conversationEpoch++
         // A new conversation starts empty: the old one's waiting lines belong to it, not to this blank page.
         followUps.dropConversation(conversationId)
         sendToken++

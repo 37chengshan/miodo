@@ -56,6 +56,13 @@ class MemoryFromChatTest {
             },
         )
         var lastBlockGoal: String? = null
+        /** Which thread the store was written on, and which built a plan's block; null until that call happened. */
+        var writeOnMain: Boolean? = null
+        var blockOnMain: Boolean? = null
+        /** Holds the store's answer open, so a test can put another send in front of it. */
+        var writeGate: java.util.concurrent.CountDownLatch? = null
+        /** Counts down once a remembered item has been written, whatever happens to the answer row. */
+        var writeDone: java.util.concurrent.CountDownLatch? = null
         private val _items = MutableStateFlow<List<MemoryItem>>(emptyList())
         override val items: StateFlow<List<MemoryItem>> = _items.asStateFlow()
 
@@ -66,8 +73,11 @@ class MemoryFromChatTest {
         override fun byApp(): Map<String?, List<MemoryItem>> = items.value.groupBy { it.appPackage }
 
         override fun remember(content: String, quote: String, appPackage: String?): MemoryEdit {
+            writeOnMain = android.os.Looper.myLooper() === android.os.Looper.getMainLooper()
+            writeGate?.await(5, java.util.concurrent.TimeUnit.SECONDS)
             val edit = store.remember(content, quote, appPackage = appPackage)
             _items.value = store.all()
+            writeDone?.countDown()
             return edit
         }
 
@@ -92,6 +102,7 @@ class MemoryFromChatTest {
 
         override fun block(goal: String?, appPackage: String?): MemoryBlock {
             lastBlockGoal = goal
+            blockOnMain = android.os.Looper.myLooper() === android.os.Looper.getMainLooper()
             return dev.pocketagent.memory.MemoryContext.build(store.all(), goal, appPackage)
         }
     }
@@ -107,14 +118,28 @@ class MemoryFromChatTest {
         }
     }
 
-    private fun settle(session: EngineSession) {
+    /** Drives the main looper until [condition] holds (or 5 s pass); the write being awaited runs off it. */
+    private fun settleUntil(what: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5_000
         while (System.currentTimeMillis() < deadline) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            if (!session.state.value.thinking) return
+            if (condition()) return
             Thread.sleep(20)
         }
-        throw AssertionError("did not finish; rows=${session.state.value.rows}")
+        throw AssertionError("$what did not happen; rows=${lastRows}")
+    }
+
+    private var lastRows: List<Row> = emptyList()
+
+    /** The plan path: done when the thinking row is gone. */
+    private fun settle(session: EngineSession) {
+        lastRows = session.state.value.rows
+        settleUntil("the plan ended") { !session.state.value.thinking }
+    }
+
+    /** The answer to a memory command is written off the UI thread: wait for the row, not for a mood. */
+    private fun awaitAnswer(session: EngineSession, from: Int) {
+        settleUntil("the memory answer arrived") { session.state.value.rows.size > from }
     }
 
     private fun lastAssistant(session: EngineSession): String? =
@@ -130,8 +155,9 @@ class MemoryFromChatTest {
         val memory = FakeMemory()
         val session = sessionWith(planner, memory)
 
+        val before = session.state.value.rows.size
         session.send("记住我妈电话是 13812345678")
-        settle(session)
+        awaitAnswer(session, before)
 
         assertEquals("no task row for a memory", 0, session.state.value.rows.count { it is Row.Task })
         assertEquals("and the model was not asked", 0, planner.calls)
@@ -150,8 +176,9 @@ class MemoryFromChatTest {
         val memory = FakeMemory()
         val session = sessionWith(planner, memory)
 
+        val before = session.state.value.rows.size
         session.send("记住我的密码是 hunter2")
-        settle(session)
+        awaitAnswer(session, before)
 
         assertTrue("nothing stored", memory.stored.isEmpty())
         assertEquals("and no task", 0, session.state.value.rows.count { it is Row.Task })
@@ -167,8 +194,9 @@ class MemoryFromChatTest {
         memory.remember("我妈电话是 13812345678", "记住我妈电话是 13812345678", null)
         val session = sessionWith(Recorder(), memory)
 
+        val before = session.state.value.rows.size
         session.send("忘掉我妈电话")
-        settle(session)
+        awaitAnswer(session, before)
 
         assertTrue(memory.stored.isEmpty())
         val reply = assertNotNull(lastAssistant(session))
@@ -184,7 +212,7 @@ class MemoryFromChatTest {
         val session = sessionWith(planner, memory)
 
         session.send("记住以后点外卖默认不要辣")
-        settle(session)
+        awaitAnswer(session, 0)
         session.send("帮我点一份外卖")
         settle(session)
 
@@ -218,12 +246,89 @@ class MemoryFromChatTest {
         memory.remember("我爸电话是 13912345678", "记住", null)
         val session = sessionWith(Recorder(), memory)
 
+        val before = session.state.value.rows.size
         session.send("忘掉吧")
-        settle(session)
+        awaitAnswer(session, before)
 
         assertEquals("nothing may be deleted at random", 2, memory.stored.size)
         val reply = assertNotNull(lastAssistant(session))
         assertFalse("and it does not claim to have forgotten anything: $reply", reply!!.contains("13812345678"))
+        session.close()
+    }
+
+    @Test
+    fun theStoreIsWrittenOffTheMainThread() {
+        // A keystore encrypt plus an fsync: on the frame the owner is looking at, it is a visible stall.
+        val memory = FakeMemory()
+        val session = sessionWith(Recorder(), memory)
+
+        session.send("记住我妈电话是 13812345678")
+        awaitAnswer(session, 0)
+
+        assertEquals("the write ran off the UI thread", false, memory.writeOnMain)
+        assertTrue("and it still stored", memory.stored.single().content == "我妈电话是 13812345678")
+        session.close()
+    }
+
+    @Test
+    fun thePlansMemoryBlockIsBuiltOffTheMainThread() {
+        // Reading the memory file and scoring it against the sentence belongs to the same off-UI work.
+        val memory = FakeMemory()
+        val planner = Recorder()
+        val session = sessionWith(planner, memory)
+
+        session.send("打开设置看看 Wi-Fi")
+        settle(session)
+
+        assertEquals("the block ran off the UI thread", false, memory.blockOnMain)
+        assertEquals(1, planner.calls)
+        session.close()
+    }
+
+    @Test
+    fun anAnswerThatLandsLateReadsBeforeALaterSend() {
+        // The owner says two things while the first one's write is still open. Today the answer is instant; written
+        // off the UI thread, it must still read where the instant answer would have read.
+        val memory = FakeMemory()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        memory.writeGate = gate
+        val session = sessionWith(Recorder(), memory)
+
+        session.send("记住我妈电话是 13812345678")
+        session.send("打开设置看看 Wi-Fi")
+        settle(session)                       // the second sentence's plan has ended
+        gate.countDown()                      // now the first one's answer lands
+        settleUntil("the late answer arrived") {
+            session.state.value.rows.any { it is Row.Assistant && it.text.contains("13812345678") }
+        }
+
+        val rows = session.state.value.rows
+        val answer = rows.filterIsInstance<Row.Assistant>().first()
+        val said = rows.filterIsInstance<Row.User>().first()
+        assertTrue("the answer reads before the later line: ${rows.map { it::class.simpleName }}",
+            rows.indexOf(answer) < rows.indexOf(said))
+        assertEquals("打开设置看看 Wi-Fi", said.text)
+        session.close()
+    }
+
+    @Test
+    fun aNewConversationDropsAnAnswerStillInFlight() {
+        // The owner opened a new chat while the write was open: the store still keeps what they asked to remember,
+        // but an answer to the old conversation must not appear in the blank one.
+        val memory = FakeMemory()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val done = java.util.concurrent.CountDownLatch(1)
+        memory.writeGate = gate
+        memory.writeDone = done
+        val session = sessionWith(Recorder(), memory)
+
+        session.send("记住我妈电话是 13812345678")
+        session.reset()
+        gate.countDown()
+        assertTrue("the write finished", done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue("the store kept it", memory.stored.single().content == "我妈电话是 13812345678")
+        assertTrue("no row belongs to the new conversation: ${session.state.value.rows}", session.state.value.rows.isEmpty())
         session.close()
     }
 
