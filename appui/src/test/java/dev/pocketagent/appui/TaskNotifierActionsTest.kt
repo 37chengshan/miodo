@@ -61,6 +61,16 @@ class TaskNotifierActionsTest {
         assertTrue(ctx.getString(R.string.owner_skip) !in labels())
     }
 
+    /** Walkthrough 11-20: a handoff rang a heads-up over the card the owner was already reading. */
+    @Test
+    fun aHandoffRingsOnlyWhenTheOwnerIsElsewhere() {
+        val ui = running().copy(waiting = Waiting.Handoff)
+        TaskNotifier(ctx).update(ui, foreground = true)
+        assertEquals(null, shadowOf(nm).getNotification(TaskNotifier.ID_ATTENTION))
+        TaskNotifier(ctx).update(ui.copy(rows = ui.rows), foreground = false)
+        assertTrue(shadowOf(nm).getNotification(TaskNotifier.ID_ATTENTION) != null)
+    }
+
     @Test
     fun anApprovalHasNoButtons() {
         // The approval page authenticates; a notification button cannot, so it offers none — not even Stop, which

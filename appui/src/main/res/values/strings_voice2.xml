@@ -31,7 +31,9 @@
     <string name="call_settings_preview">试听</string>
     <string name="call_settings_play">播放</string>
     <string name="call_settings_previewing">正在播放…</string>
-    <string name="call_settings_preview_footer">用当前音色读一句话。接入真实 TTS 之前这里只演示播放状态。</string>
+    <string name="call_settings_preview_footer">用当前音色读一句话，和通话里听到的一样。</string>
+    <string name="call_settings_preview_line">你好，我是喵办。有事叫我就行。</string>
+    <string name="call_settings_preview_failed">没播出来，检查语音密钥或网络</string>
     <string name="call_settings_fallback">回退</string>
     <string name="call_settings_system_voice">用系统朗读</string>
     <string name="call_settings_system_voice_why">网络不通或 TTS 出错时，改用手机自带的朗读</string>

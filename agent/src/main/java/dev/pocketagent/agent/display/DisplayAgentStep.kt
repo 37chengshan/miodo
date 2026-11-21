@@ -3,6 +3,7 @@ package dev.pocketagent.agent.display
 import dev.pocketagent.contracts.ActionParams
 import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionTarget
+import dev.pocketagent.contracts.Clock
 import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.Observation
@@ -28,6 +29,8 @@ class DisplayPlanningView private constructor(
      * the model is told so. Empty for a normal tree view.
      */
     val textLines: List<OcrLineView> = emptyList(),
+    /** The display this view was read from, for a tool that has to read it again. */
+    val displayId: Int = 0,
     /** How much of the screen the tree described, when a picture had to be read. */
     val treeQuality: dev.pocketagent.agent.display.ocr.TreeCheck? = null,
 ) {
@@ -42,6 +45,9 @@ class DisplayPlanningView private constructor(
      * Back names no element, so the fields that would identify one are empty. The display still travels, because
      * the gate refuses a request whose display is not the task's, and the package is the app the run may touch.
      */
+    /** The app this view belongs to; the wait needs it to rebuild a view from a later observation. */
+    val packageName: String get() = window.pkg
+
     fun backTarget(): ActionTarget = ActionTarget(
         ref = "",
         pkg = window.pkg,
@@ -103,6 +109,7 @@ class DisplayPlanningView private constructor(
             targets = emptyMap(),
             textLines = lines,
             treeQuality = quality,
+            displayId = displayId,
         )
 
         /** The caller supplies the task's trusted route and an already masked S3 observation. */
@@ -185,7 +192,7 @@ class DisplayPlanningView private constructor(
                 )
                 return null
             }
-            return DisplayPlanningView(safe.stamp(), window, nodes, targets)
+            return DisplayPlanningView(safe.stamp(), window, nodes, targets, displayId = displayId)
         }
     }
 }
@@ -317,6 +324,23 @@ sealed interface DisplayStepResult {
     data object Refresh : DisplayStepResult
     data object InvalidRef : DisplayStepResult
     data object Wait : DisplayStepResult
+
+    /**
+     * The planner answered with an action on the run's last turn, where only an answer is allowed.
+     *
+     * Kept as its own result rather than folded into [Wait]: the loop asks the model once more with the notice
+     * that this is the last turn, and a refusal that looks like a wait would just spend the turn.
+     */
+    data object FinalTurnRefused : DisplayStepResult
+
+    /**
+     * A `wait_until` reached its deadline with the screen unchanged.
+     *
+     * Its own result because the loop answers it differently from a plain wait: the model is told the wait
+     * failed, so it can give up on that route instead of spending the rest of the budget waiting for the same
+     * thing.
+     */
+    data class WaitTimedOut(val text: String, val gone: Boolean) : DisplayStepResult
     /**
      * The gate ran. [line] is what the owner reads for this step, derived from the *request* that was actually
      * dispatched (never from what the model asked for), so a model cannot relabel a step in the UI.
@@ -338,7 +362,79 @@ class DisplayAgentStep(
      * only the person's thinking time is excluded.
      */
     private val aroundSubmit: (() -> FlowResult) -> FlowResult = { it() },
+    /**
+     * Reads the screen again, for the tools whose whole job is to wait for it to change.
+     *
+     * Null keeps the old behaviour (a `wait_until` becomes one refresh), which is what a caller that has no
+     * backend — a unit test of the other tools — should get.
+     */
+    private val readScreen: (() -> Observation)? = null,
+    private val clock: Clock = object : Clock {
+        override fun now(): Long = 0L
+    },
+    /**
+     * How long one wait sleeps between reads.
+     *
+     * A function rather than a fixed delay so a test can pass time without sleeping, and so the interval can be
+     * the loop's business rather than this class's opinion.
+     */
+    private val tick: suspend () -> Unit = { kotlinx.coroutines.delay(WAIT_TICK_MS) },
 ) {
+    /**
+     * Read until [text] appears (or disappears), or until [timeoutMs] of budget time has passed.
+     *
+     * The loop, not the model, owns this wait: "is it there yet" every 250 ms is exactly the turn-per-read the
+     * tool exists to avoid, and the deadline is the only thing that should end it.
+     */
+    internal suspend fun waitUntil(
+        text: String,
+        gone: Boolean,
+        timeoutMs: Long,
+        view: DisplayPlanningView,
+    ): WaitUntilResult {
+        val read = readScreen ?: return WaitUntilResult.RefreshOnly
+        val start = clock.now()
+        // The screen in front of us first: it may already be what was asked for.
+        if (matches(view, text, gone)) return WaitUntilResult.Found
+        while (clock.now() - start < timeoutMs) {
+            // On a device this is the sleep that makes the wait cost *time* rather than turns; a test injects a
+            // tick that advances its clock instead, which is why this is a parameter and not a delay here.
+            tick()
+            val observation = read()
+            val current = DisplayPlanningView.from(observation, view.displayId, view.packageName)
+            current ?: continue
+            if (matches(current, text, gone)) return WaitUntilResult.Found
+        }
+        return WaitUntilResult.TimedOut
+    }
+
+    private companion object {
+        /** How long one `wait_until` read sleeps. Short enough to feel instant, long enough to cost no CPU. */
+        const val WAIT_TICK_MS = 150L
+    }
+
+    private fun matches(view: DisplayPlanningView, text: String, gone: Boolean): Boolean {
+        val there = view.nodes.any { it.label?.contains(text, ignoreCase = true) == true } ||
+            view.textLines.any { it.text.contains(text, ignoreCase = true) }
+        return if (gone) !there else there
+    }
+
+    /** Ask the planner in the vocabulary the view supports. */
+    private suspend fun plan(
+        userText: String,
+        view: DisplayPlanningView,
+        done: List<String>,
+        context: TurnContext,
+    ): DisplayTool = if (view.textLines.isNotEmpty()) {
+        // A view built from a picture has no nodes to name: the planner must be asked in the vocabulary that view
+        // supports, or it would answer with refs that cannot resolve.
+        val textPlanner = planner as? TextScreenPlanner ?: return DisplayTool.Wait
+        textPlanner.nextFromText(userText, view.textLines, view.treeQuality, done)
+    } else {
+        val aware = planner as? TurnAwarePlanner
+        if (aware != null) aware.next(userText, view.nodes, done, context) else planner.next(userText, view.nodes, done)
+    }
+
     suspend fun run(
         userText: String,
         view: DisplayPlanningView,
@@ -350,18 +446,18 @@ class DisplayAgentStep(
          * track history can ignore it.
          */
         done: List<String> = emptyList(),
+        /** Where this turn sits in the budget. The default is "a budget that never ends", for callers that have
+         *  none — a step run on its own in a test. */
+        context: TurnContext = TurnContext(turn = 0, maxTurns = Int.MAX_VALUE),
     ): DisplayStepResult {
         if (latestStamp() != view.stamp) return DisplayStepResult.Refresh
         // A view built from a picture has no nodes to name: the planner must be asked in the vocabulary that view
         // supports, or it would answer with refs that cannot resolve.
-        val tool = if (view.textLines.isNotEmpty()) {
-            // The loop only builds a text view for a planner that declared it can read one (see the loop's own
-            // check), so this cast cannot be the first place the pair is found mismatched.
-            val textPlanner = planner as? TextScreenPlanner ?: return DisplayStepResult.Wait
-            textPlanner.nextFromText(userText, view.textLines, view.treeQuality, done)
-        } else {
-            planner.next(userText, view.nodes, done)
-        }
+        val tool = plan(userText, view, done, context)
+        if (latestStamp() != view.stamp) return DisplayStepResult.Refresh
+        // The last turn is for answering: an action started there would have its outcome arrive after the run
+        // has already ended, so the owner would never learn what it did.
+        if (!context.allows(tool)) return DisplayStepResult.FinalTurnRefused
         if (latestStamp() != view.stamp) return DisplayStepResult.Refresh
         return when (tool) {
             DisplayTool.Wait -> DisplayStepResult.Wait
@@ -427,7 +523,17 @@ class DisplayAgentStep(
             }
             // A wait submits nothing and is satisfied by the loop reading again: there is no gesture to make, and
             // the deadline belongs to the loop, which is the only place that sees it.
-            is DisplayTool.WaitUntil -> DisplayStepResult.Refresh
+            is DisplayTool.WaitUntil -> when (
+                waitUntil(tool.text, tool.gone, tool.timeoutMs, view)
+            ) {
+                // It arrived: the loop reads again and the model sees the screen it was waiting for.
+                WaitUntilResult.Found -> DisplayStepResult.Refresh
+                // It did not: the model is told, so it can decide to answer instead of spending the budget on the
+                // same wait. Not a wait result — that would just try again against the same deadline.
+                WaitUntilResult.TimedOut -> DisplayStepResult.WaitTimedOut(tool.text, tool.gone)
+                // No screen reader to wait on: the old one-refresh behaviour.
+                WaitUntilResult.RefreshOnly -> DisplayStepResult.Refresh
+            }
             // A system action goes through the gate like everything else. It names no element, so its target is the
             // window as it stands — which is what the gate needs to record, and what a reviewer reads afterwards.
             // A calendar event hands the screen to its own editor and the task is over: the model must not be the
@@ -472,4 +578,90 @@ class DisplayAgentStep(
             }
         }
     }
+}
+
+/**
+ * Where a turn sits in the run's budget, as the planner sees it.
+ *
+ * PhoneGo measured real tasks at 17–49 steps and 64–200 seconds; a model that is not told where it is keeps
+ * starting work it cannot finish, and the owner gets a run that stops mid-tap with no explanation. This is the
+ * smallest thing that fixes that: the number of the turn, the size of the budget, and what to say about it.
+ */
+data class TurnContext(
+    val turn: Int,
+    val maxTurns: Int,
+) {
+    /** Turns still available *after* this one. */
+    val turnsLeft: Int get() = (maxTurns - turn - 1).coerceAtLeast(0)
+
+    /** True on the final turn, when only an answer may be produced. */
+    val isLast: Boolean get() = turnsLeft == 0
+
+    /**
+     * Which progress notice this turn carries, if any.
+     *
+     * Halves and three quarters, once each, and never on a budget short enough that "you are halfway" is noise —
+     * PhoneGo's `progress_checks=(0.5, 0.75)` with `progress_check_min_rounds=10`.
+     */
+    val notice: TurnNotice
+        get() {
+            if (maxTurns < NOTICE_MIN_TURNS) return TurnNotice.NONE
+            return when (turn) {
+                maxTurns / 2 -> TurnNotice.HALF
+                maxTurns * 3 / 4 -> TurnNotice.THREE_QUARTERS
+                else -> TurnNotice.NONE
+            }
+        }
+
+    /**
+     * Whether [tool] may run now.
+     *
+     * The last turn is for answering only. A tap there would start something whose result never reaches the
+     * owner: the run ends, and the answer was written before the screen moved.
+     */
+    fun allows(tool: DisplayTool): Boolean = !isLast || tool is DisplayTool.Done || tool is DisplayTool.AskUser
+
+    companion object {
+        /** Below this many turns a "halfway there" notice says nothing useful. PhoneGo: 10. */
+        const val NOTICE_MIN_TURNS = 10
+    }
+}
+
+/** The two points in a run where the model is reminded that it may not get to the end. */
+enum class TurnNotice {
+    NONE,
+    HALF,
+    THREE_QUARTERS,
+}
+
+/**
+ * A planner that wants to know where the turn sits in the budget.
+ *
+ * A separate interface from [DisplayPlanner] so every existing planner — the replays, the fixtures, the tests
+ * that answer one screen — stays a valid one-argument lambda. A planner that does not implement this is simply
+ * never told, which is exactly the old behaviour.
+ */
+fun interface TurnAwarePlanner {
+    suspend fun next(
+        userText: String,
+        nodes: List<PlanningNode>,
+        done: List<String>,
+        context: TurnContext,
+    ): DisplayTool
+}
+
+/** What a `wait_until` found. */
+sealed interface WaitUntilResult {
+    /** The screen now shows it (or no longer shows it, for a `gone` wait). */
+    data object Found : WaitUntilResult
+
+    /** The deadline passed with the screen as it was. */
+    data object TimedOut : WaitUntilResult
+
+    /**
+     * There was no screen reader to wait on, so the wait became a single refresh.
+     *
+     * The old behaviour, kept for a caller with no backend: it is what every unit test of the other tools gets.
+     */
+    data object RefreshOnly : WaitUntilResult
 }

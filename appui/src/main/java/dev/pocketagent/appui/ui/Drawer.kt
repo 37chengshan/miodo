@@ -87,6 +87,8 @@ class Chats(private val storage: ChatStorage = MemoryChatStorage()) {
         // owner taps a conversation to reopen it. Marking the newest as open would make that tap a
         // no-op and hide why the screen is empty.
         runCatching { storage.load() }.getOrDefault(emptyList()).forEach {
+            // Lists saved before 11-20 still hold greeting-only conversations; they go here too (see keep()).
+            if (it.rows.isNotEmpty() && it.rows.all { r -> r is Row.Assistant }) { if (it.id > lastId) lastId = it.id; return@forEach }
             list.add(SavedChat(it.id, it.title, it.at, it.rows))
             // A reopened id must never be handed out again to a new conversation.
             if (it.id > lastId) lastId = it.id
@@ -115,6 +117,9 @@ class Chats(private val storage: ChatStorage = MemoryChatStorage()) {
     fun keep(session: AgentSession) {
         if (!session.started) return
         val rows = session.rows.toList()
+        // Only our own lines (the greeting, a name ask) is a conversation nobody had: listing it would fill the
+        // drawer with identical "嗨，我是喵办…" rows (walkthrough 11-20).
+        if (rows.all { it is Row.Assistant }) return
         val title = rows.firstNotNullOfOrNull { (it as? Row.User)?.text?.takeIf(String::isNotBlank) }
             ?: rows.firstNotNullOfOrNull { (it as? Row.Assistant)?.text } ?: return
         val saved = SavedChat(current, title.lines().first().take(60), System.currentTimeMillis(), rows)

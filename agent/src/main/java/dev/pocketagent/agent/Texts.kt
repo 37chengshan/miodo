@@ -62,6 +62,22 @@ enum class TextKey {
     LoopDone,
 
     /**
+     * "The answer's claims were found on screen (%1$s)" — the apps named where they were found, or empty.
+     *
+     * The wording says what the check can prove. It cannot prove an answer is *correct*, and a sentence that implied
+     * it could would be trusted more than the check deserves.
+     */
+    VerdictVerified,
+
+    /**
+     * "%1$d part(s) of the answer could not be found on screen" — the count, then the advice to look.
+     *
+     * Deliberately not "the answer is wrong": the phone not showing something and the answer being false are
+     * different, and only the first is what was checked.
+     */
+    VerdictUnverified,
+
+    /**
      * "The calendar is open on your screen — confirm the save there."
      *
      * The loop's answer when a calendar intent was handed over: the editor is open on the owner's own screen — the
@@ -112,6 +128,22 @@ enum class TextKey {
     ReasonTurns,
     ReasonTime,
     ReasonStranded,
+
+    /**
+     * "the same step kept landing on the same screen, and trying something else did not help".
+     *
+     * Distinct from [ReasonStranded]: that one says nothing on screen changed, this one says the run kept doing
+     * the same thing anyway — which is the model's behaviour, not the phone's.
+     */
+    ReasonStalled,
+
+    /**
+     * The step the loop inserts when it dismisses an ad or a permission sheet.
+     *
+     * The label is the button's own text, which is already in the app's language; only the sentence around it
+     * needs translating.
+     */
+    PopupClosed,
     ReasonEngine,
     ReasonUncertain,
     /** "I could not read the screen of %1$s." */

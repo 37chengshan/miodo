@@ -175,7 +175,9 @@ class MainActivity : ComponentActivity() {
             if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language), later = { ms, step -> android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(step, ms) }, frames = true).also { s -> repeat(steps) { s.next() }; if (intent.getBooleanExtra("handoff", false)) s.handoff() }
             else EngineSession(
                 applicationContext,
-                if (fixedPlanner) dev.pocketagent.agent.FixedPlanner(fixedPlan, dev.pocketagent.agent.ResourcesTexts(applicationContext))
+                // Run records (W3b): one file per run, newest 50 kept, in the app's own storage.
+                recordStore = dev.pocketagent.agent.display.RunRecordStore(java.io.File(filesDir, "runs")),
+                planner = if (fixedPlanner) dev.pocketagent.agent.FixedPlanner(fixedPlan, dev.pocketagent.agent.ResourcesTexts(applicationContext))
                 else PrefsPlanner(applicationContext),
                 loopPlanner = replay?.let { spec -> dev.pocketagent.agent.ReplayDisplayPlanner.parse(spec) },
                 replayPlan = replayPlan,

@@ -94,7 +94,8 @@ class AgentLocaleGateTest {
         // The messages a demo run really produces, not the keys: open → fill → approve, and the deny path.
         for (tag in listOf("en", "zh")) {
             val t = texts(tag)
-            val said = ArrayList<String>()
+            // The demo session speaks from its own coroutines; the test reads this after each step.
+            val said: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
             val done = demoRun(t, said, approve = true)
             val denied = demoRun(t, said, approve = false)
             assertTrue("$tag said nothing", said.isNotEmpty())

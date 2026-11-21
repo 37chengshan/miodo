@@ -19,6 +19,8 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.LoopNotReady -> R.string.agent_loop_not_ready
         TextKey.PlanReadyApp -> R.string.agent_plan_ready_app
         TextKey.LoopDone -> R.string.agent_loop_done
+        TextKey.VerdictVerified -> R.string.agent_verdict_verified
+        TextKey.VerdictUnverified -> R.string.agent_verdict_unverified
         TextKey.CalendarHandedOver -> R.string.agent_calendar_handed_over
         TextKey.LoopAsk -> R.string.agent_loop_ask
         TextKey.LoopHandedBack -> R.string.agent_loop_handed_back
@@ -31,6 +33,8 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonTurns -> R.string.agent_reason_turns
         TextKey.ReasonTime -> R.string.agent_reason_time
         TextKey.ReasonStranded -> R.string.agent_reason_stranded
+        TextKey.ReasonStalled -> R.string.agent_reason_stalled
+        TextKey.PopupClosed -> R.string.agent_popup_closed
         TextKey.ReasonEngine -> R.string.agent_reason_engine
         TextKey.ReasonUncertain -> R.string.agent_reason_uncertain
         TextKey.ReasonNoView -> R.string.agent_reason_no_view

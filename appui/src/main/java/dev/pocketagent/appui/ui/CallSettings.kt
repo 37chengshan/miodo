@@ -20,8 +20,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.pocketagent.appui.R
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import dev.pocketagent.voice.PlaybackState
 
 /*
  * Settings → 语音对话 (VOICE-UI2 #5). The spoken conversation's own page, next to the voice *input* page:
@@ -34,29 +35,26 @@ import kotlinx.coroutines.launch
 /** What the cat sounds like. `stella` is DeepSeek's default voice (VOICE-CHAT §1); `tide` is its other one. */
 enum class CallVoice(val id: String) { Stella("stella"), Tide("tide") }
 
-/** Stored voice-call preferences. Separate file from the input settings: two features, two settings. */
+/**
+ * Voice-call preferences, stored where the call reads them.
+ *
+ * Walkthrough 11-20: these lived in their own file while the call's TTS read [dev.pocketagent.voice.TtsSettings],
+ * so picking a voice or turning off the fallback here changed nothing in a real call.
+ */
 class CallPrefs(context: Context) {
-    private val prefs = context.getSharedPreferences("pocket_agent_call", Context.MODE_PRIVATE)
+    private val tts = dev.pocketagent.voice.TtsInput.settings(context)
 
     var voice: CallVoice
-        get() = runCatching { CallVoice.valueOf(prefs.getString(KEY_VOICE, null) ?: "") }.getOrDefault(CallVoice.Stella)
-        set(value) { prefs.edit().putString(KEY_VOICE, value.name).apply() }
+        get() = CallVoice.entries.firstOrNull { it.id == tts.voice } ?: CallVoice.Stella
+        set(value) { tts.voice = value.id }
 
     /** When DeepSeek's TTS cannot be used: read the lines with the phone's own voice instead. */
     var systemFallback: Boolean
-        get() = prefs.getBoolean(KEY_FALLBACK, true)
-        set(value) { prefs.edit().putBoolean(KEY_FALLBACK, value).apply() }
-
-    companion object {
-        const val KEY_VOICE = "voice"
-        const val KEY_FALLBACK = "system_fallback"
-    }
+        get() = tts.systemFallback
+        set(value) { tts.systemFallback = value }
 }
 
-/**
- * The page. [onPreview] is the "试听" button: until W3's TTS lands it only plays a local placeholder, which is
- * why the row says so instead of pretending to have spoken.
- */
+/** The page. "试听" speaks one line through the same engine, voice and fallback a call uses. */
 @Composable
 internal fun CallSettingsPage(onBack: () -> Unit) {
     val t = tint
@@ -65,7 +63,18 @@ internal fun CallSettingsPage(onBack: () -> Unit) {
     var voice by remember { mutableStateOf(prefs.voice) }
     var fallback by remember { mutableStateOf(prefs.systemFallback) }
     var previewing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    var previewFailed by remember { mutableStateOf(false) }
+    var playback by remember { mutableStateOf<dev.pocketagent.voice.Playback?>(null) }
+    val line = stringResource(R.string.call_settings_preview_line)
+    // Leaving the page stops the line; a preview has no business outliving the page that asked for it.
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { playback?.stop() } }
+    LaunchedEffect(playback) {
+        val p = playback ?: return@LaunchedEffect
+        val end = p.state.first { it is PlaybackState.Done || it is PlaybackState.Stopped || it is PlaybackState.Failed }
+        previewFailed = end is PlaybackState.Failed
+        previewing = false
+        playback = null
+    }
     GroupedPage(stringResource(R.string.settings_call), onBack) {
         Section(header = stringResource(R.string.call_settings_voice), footer = stringResource(R.string.call_settings_voice_footer)) {
             CallVoice.entries.forEachIndexed { i, v ->
@@ -84,7 +93,7 @@ internal fun CallSettingsPage(onBack: () -> Unit) {
         Section(footer = stringResource(R.string.call_settings_preview_footer)) {
             SettingRow(
                 stringResource(R.string.call_settings_preview),
-                sub = if (previewing) stringResource(R.string.call_settings_previewing) else null,
+                sub = if (previewFailed) stringResource(R.string.call_settings_preview_failed) else null,
                 last = true, chevron = false,
                 trailing = {
                     BasicText(
@@ -97,11 +106,12 @@ internal fun CallSettingsPage(onBack: () -> Unit) {
                     )
                 },
                 onClick = {
-                    if (!previewing) {
-                        // Placeholder until the TTS lands (W3): show the playing state for as long as a real
-                        // preview would take, so the wiring and the layout can be reviewed.
+                    if (previewing) {
+                        playback?.stop()
+                    } else {
                         previewing = true
-                        scope.launch { delay(1_800); previewing = false }
+                        previewFailed = false
+                        playback = dev.pocketagent.voice.TtsInput(ctx).speak(line, voice.id)
                     }
                 },
             )

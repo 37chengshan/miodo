@@ -14,6 +14,13 @@ object FixedTexts : Texts {
         TextKey.LoopNotReady -> "I cannot drive ${args.getOrNull(0)} yet. Nothing was opened."
         TextKey.PlanReadyApp -> "Opening ${args.getOrNull(0)} and working through what is on screen."
         TextKey.LoopDone -> "Done: ${args.getOrNull(0)}"
+        TextKey.VerdictVerified -> {
+            val where = args.getOrNull(0)?.toString().orEmpty()
+            if (where.isEmpty()) "The answer's claims were found on screen"
+            else "The answer's claims were found on screen: $where"
+        }
+        TextKey.VerdictUnverified ->
+            "${args.getOrNull(0) ?: "0"} part(s) of the answer could not be found on screen; please check"
         TextKey.CalendarHandedOver -> "The calendar is open on your screen — confirm the save there."
         TextKey.LoopAsk -> "I need you: ${args.getOrNull(0)}"
         TextKey.LoopHandedBack -> "I stopped: ${args.getOrNull(0)}"
@@ -26,6 +33,8 @@ object FixedTexts : Texts {
         TextKey.ReasonTurns -> "this task has used up its steps"
         TextKey.ReasonTime -> "this task has run out of time"
         TextKey.ReasonStranded -> "the screen stopped changing"
+        TextKey.ReasonStalled -> "it kept doing the same thing on the same screen"
+        TextKey.PopupClosed -> "Closed a popup: ${args.getOrNull(0)}"
         TextKey.ReasonEngine -> "the phone would not carry out the step"
         TextKey.ReasonUncertain -> "I could not tell whether the last step happened, so I did not repeat it"
         TextKey.ReasonNoView -> "I could not read the screen of ${args.getOrNull(0)}"

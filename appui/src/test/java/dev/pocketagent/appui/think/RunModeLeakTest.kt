@@ -51,7 +51,8 @@ class RunModeLeakTest {
     fun aPlainSendAfterALongPressedOneGoesBackToTheStoredPreference() {
         // The reported defect: Foreground chosen once, then an ordinary send inherited it.
         var preference = RunMode.Auto
-        val reads = mutableListOf<RunMode>()
+        // Written on the session's planning thread, read here.
+        val reads: MutableList<RunMode> = java.util.concurrent.CopyOnWriteArrayList()
         val session = EngineSession(
             context,
             Holding(),
@@ -77,7 +78,8 @@ class RunModeLeakTest {
 
     @Test
     fun everySendResolvesItsOwnMode() {
-        val reads = mutableListOf<RunMode>()
+        // Written on the session's planning thread, read here.
+        val reads: MutableList<RunMode> = java.util.concurrent.CopyOnWriteArrayList()
         val session = session(RunMode.VirtualOnly, reads)
         try {
             session.send("a")

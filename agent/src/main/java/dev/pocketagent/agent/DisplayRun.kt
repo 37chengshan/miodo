@@ -42,6 +42,14 @@ internal class DisplayRun(
      */
     private val deviceGate: DeviceGateHook? = null,
     /**
+     * W3a/W3b: where this run's screens and record go.
+     *
+     * Defaulted to [dev.pocketagent.agent.display.LoopObserver.NONE] so every existing caller and test is unchanged;
+     * the session passes a real one when it has a store. Passed straight into the loop rather than read here, so the
+     * loop stays the only thing that decides what to do next.
+     */
+    private val observer: dev.pocketagent.agent.display.LoopObserver = dev.pocketagent.agent.display.LoopObserver.NONE,
+    /**
      * W2a: where the run waits for the owner instead of ending. Null keeps the old behaviour, which is what every
      * replay and every test that does not ask for waiting gets.
      */
@@ -57,6 +65,7 @@ internal class DisplayRun(
     suspend fun run(userText: String, afterTurn: () -> Unit = {}): LoopResult {
         var current: Observation = engine.observeForRun()
         val loop = DisplayAgentLoop(
+            observer = observer,
             budget = budget,
             clock = clock,
             route = null,

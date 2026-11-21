@@ -88,6 +88,33 @@ logcat 同段：`21:39:16.039 EngineSession: target-launch-decision … display=
 
 > 注：`Observation` 里没有 `leaseId`，却有 `incarnation`（每次 backend 重建都换），这才是「还是不是同一块屏」的可判定依据；`leaseId` 在 `Observation` 之外，需要 lease 的调用方自己拼，故接口用 `incarnation`。W5A 若要按 lease 判定，把 `ScreenRoute.incarnation` 换成 lease 即可，`ScreenWatch` 的判定规则不变。
 
+## 合并 ui/walk-1120
+
+只有 `DisplayAgentLoop.kt` 一处冲突，且是**两个都要**：A 的 `pendingObservation`（settle 后的观察给下一轮复用，同一时刻不重复读树）与我的 `ScreenWatch` 分类。合起来是：
+
+```kotlin
+val observation = pendingObservation ?: observe()
+pendingObservation = null
+val watch = screenWatch ?: ScreenWatch(ScreenRoute.of(observation)).also { screenWatch = it }
+when (watch.classify(ScreenRoute.of(observation))) {
+    ScreenChange.Lost -> return LoopResult.HandedBack(LoopHandback.NO_VIEW)
+    ScreenChange.Planned -> { identical = 0; previous = null; stall.reset() }
+    ScreenChange.Progress -> Unit
+}
+```
+
+**两个 watch 是两件事，互不替代**：
+
+| | 问的问题 | 回答 |
+|---|---|---|
+| `StallWatch`（A/Poki） | 模型是不是在同一块屏上重复同一个/交替同一对调用 | `STALLED` → 先提醒一次，再来就交还 |
+| `ScreenWatch`（本卡） | 这还是不是我的屏；我是不是有意走到这里的 | `Lost` → `NO_VIEW`；`Planned` → 不算停滞、不算丢屏 |
+
+因此 `Planned` 同时清 `identical`/`previous` 和 `stall.reset()`：切 App 后启动动画的那几次读屏是「同一个调用、同一块屏」，不清就会在**正当的跨 App 切换中途**被判 `STALLED`。`StallWatchTest.a planned switch clears the record so a launch cannot become a stall` 钉住这一点，并断言 reset 只是推迟判定、不是关掉它（重置后第 6 次照样 `Stalled(SAME_CALL)`）。
+
+`Texts`/`strings`/`EngineSession` 都是自动合并，合完逐键核对过：`agent_virtual_fallback_{ask,declined,unanswered}` 与 A 的 `agent_reason_stalled` 在中英两套里各一份，没有丢键。
+
+
 ## 未做 / 需要注意
 
 - **主控的 UI 部分**（按钮文案、跳转、连接中状态）由主控做，本报告只给出状态值与文案键。
