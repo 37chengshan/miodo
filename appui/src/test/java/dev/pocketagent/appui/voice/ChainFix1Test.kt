@@ -567,6 +567,11 @@ class ChainFix1Test {
 
         controller.allow()
         awaitState(controller) { it is CallUi.Verifying }
+        // The tap decided the approval, but the *round* is still inside `speakAndAwaitConfirm`: its window belongs to
+        // the conversation, and that window is measured with the wall clock. Without closing it here the round only
+        // ever ends by expiring three seconds later, which made this test depend on a real-time timeout firing
+        // mid-test — it failed twice in ten loaded runs for that reason. The end of the window is said outright.
+        conversation.closeConfirmWindow()
 
         // The engine marks the task NeedsYou while the system prompt is still up. "The microphone stays shut" is
         // an absence, so it is proven through an event: a *terminal* emission is sent next, and the panel must reach
