@@ -18,7 +18,10 @@ android {
     defaultConfig {
         applicationId = "dev.pocketagent.appui.proto"
         minSdk = 34
-        targetSdk = 37
+        // 36, not 37: Android 17 puts NSD discovery behind a "connect to devices on your local network" picker for apps
+        // targeting 37, and pairing finds the phone's own pairing port through NSD. On the vivo (11-21) every
+        // "start pairing" raised that picker and the code field never appeared. Revisit when pairing stops using NSD.
+        targetSdk = 36
         versionCode = 1
         versionName = "0.0.1-t10"
         // The offline speech engine (sherpa-onnx, :voice) ships arm64 only: its native libraries are
