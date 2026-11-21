@@ -134,6 +134,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** M12a: under memory pressure the mascot's decoded frames are the first thing to give back. */
+    override fun onTrimMemory(level: Int) {
+        dev.pocketagent.appui.mascot.MascotFrames.trim(this, level)
+        super.onTrimMemory(level)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

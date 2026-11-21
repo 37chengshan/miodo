@@ -1,5 +1,6 @@
 package dev.pocketagent.appui.mascot
 
+import kotlinx.coroutines.launch
 import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
@@ -67,9 +68,13 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
     // slides the chat off screen moves this node's root bounds with it), and the flag only changes at a crossing.
     val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     var onScreen by remember { mutableStateOf(true) }
-    LaunchedEffect(state, covered, still, onScreen) {
+    // M12a: frames are decoded at the size they are drawn (a size tier) through one byte-bounded cache, not at
+    // 512 px each time — the drawer's avatar no longer decodes full-size frames, and a loop re-uses its frames.
+    var tier by remember { mutableStateOf(MascotFrames.tierFor(512)) }
+    val frames = remember(ctx) { MascotFrames.of(ctx) }
+    LaunchedEffect(state, covered, still, onScreen, tier) {
         val c = ClipCache.get(ctx, state) ?: return@LaunchedEffect
-        frame = withContext(Dispatchers.Default) { ClipCache.decode(ctx, c, 0) }
+        frame = withContext(Dispatchers.Default) { frames.frame(c.dir, 0, tier) ?: ClipCache.decode(ctx, c, 0) }
         if (reduceMotion || covered || still || !onScreen) return@LaunchedEffect
         val frameNanos = 1_000_000_000L / c.fps
         val n = c.names.size
@@ -82,8 +87,10 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
             val target = if (c.loop) due % n else minOf(due, n - 1)
             if (target != shown) {
                 // Decode off the main thread; if decoding falls behind we skip to the due frame rather than drift.
-                frame = withContext(Dispatchers.Default) { ClipCache.decode(ctx, c, target) }
+                frame = withContext(Dispatchers.Default) { frames.frame(c.dir, target, tier) ?: ClipCache.decode(ctx, c, target) }
                 shown = target
+                val next = if (c.loop) (target + 1) % n else minOf(target + 1, n - 1)
+                if (next != target) launch(Dispatchers.Default) { frames.prefetch(c.dir, next, tier) }
             }
             if (!c.loop && shown == n - 1) { finished(); break }
         }
@@ -93,6 +100,8 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
             val b = c.boundsInRoot()
             val visible = b.right > 0f && b.left < window.width && b.bottom > 0f && b.top < window.height
             if (visible != onScreen) onScreen = visible
+            val wanted = MascotFrames.tierFor(maxOf(c.size.width, c.size.height))
+            if (c.size.width > 0 && wanted != tier) tier = wanted
         }
         .semantics { contentDescription = description }) {
         frame?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
