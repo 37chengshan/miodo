@@ -65,7 +65,11 @@ enum class ChatAction { Done, RunningNeedsStop }
  * current one while a task runs returns [ChatAction.RunningNeedsStop]; the caller asks the owner
  * first (B9), and only then calls the same method with `confirmed = true`.
  */
-class Chats(private val storage: ChatStorage = MemoryChatStorage()) {
+class Chats(
+    private val storage: ChatStorage = MemoryChatStorage(),
+    /** The wall clock, injectable so a test can land two constructions in the same millisecond on purpose. */
+    private val now: () -> Long = System::currentTimeMillis,
+) {
     val list = mutableStateListOf<SavedChat>()
 
     /**
@@ -76,11 +80,12 @@ class Chats(private val storage: ChatStorage = MemoryChatStorage()) {
     private var lastId = 0L
 
     private fun nextId(): Long {
-        lastId = maxOf(System.currentTimeMillis(), lastId + 1)
+        lastId = maxOf(now(), lastId + 1)
         return lastId
     }
 
-    var current by mutableLongStateOf(nextId()); private set
+    /** Which conversation is open; 0 until the saved list is read, then an id no saved conversation can have. */
+    var current by mutableLongStateOf(0L); private set
 
     init {
         // A restart shows yesterday's list, and nothing is open yet (the session starts empty): the
@@ -93,6 +98,12 @@ class Chats(private val storage: ChatStorage = MemoryChatStorage()) {
             // A reopened id must never be handed out again to a new conversation.
             if (it.id > lastId) lastId = it.id
         }
+        // Minted *after* the list is read, and this is load-bearing: minting before it meant `current` could
+        // equal a stored id whenever the app started in the millisecond that conversation was saved. `open` then
+        // read it as "already open" and answered Done without restoring a row — the empty screen behind
+        // ChatsTest:139. An id above `lastId` is never one of the saved conversations, so the guard only fires
+        // for the chat that really is open.
+        current = nextId()
     }
 
     /** Serializes and writes off the UI thread, so a large history cannot freeze a drawer tap. */

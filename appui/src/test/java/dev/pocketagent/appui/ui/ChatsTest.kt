@@ -141,6 +141,30 @@ class ChatsTest {
     }
 
     @Test
+    fun aSavedConversationOpensEvenWhenItsIdIsTheConstructionMillisecond() {
+        // ChatsTest:139 under load: a fresh process starting in the same millisecond the conversation was saved
+        // minted a `current` id equal to the stored one. `open` then read it as "already open", answered Done, and
+        // the screen stayed empty. The clock is frozen here so that collision is met every run, not once in a while.
+        val clock = 1_000L
+        val storage = MemoryChatStorage()
+        val chats = Chats(storage, now = { clock })
+        val session = Session()
+        session.send("first")
+        chats.startNew(session)
+        chats.flushWrites()
+        val saved = chats.list.single()
+        assertEquals("the conversation kept the id it was started with", 1_000L, saved.id)
+
+        // A fresh process, still in that same millisecond.
+        val reopened = Chats(storage, now = { clock })
+        assertEquals("the fresh conversation must not wear a saved conversation's id", 1_001L, reopened.current)
+        val fresh = Session()
+        assertEquals(ChatAction.Done, reopened.open(fresh, reopened.list.single()))
+        assertEquals("first", (fresh.rows.single() as Row.User).text)
+        assertEquals(saved.id, reopened.current)
+    }
+
+    @Test
     fun openingAChatWhileATaskRunsIsRefused() {
         val saved = StoredChat(1, "saved", 1_000, listOf(Row.User(1, "saved")))
         val chats = Chats(MemoryChatStorage(listOf(saved)))
