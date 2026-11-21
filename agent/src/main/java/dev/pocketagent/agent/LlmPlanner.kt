@@ -271,6 +271,21 @@ object PlannerJson {
         // Some providers answer with the plan one level down (`{"plan": {…}}`) when the schema was described that
         // way. Unwrapping here keeps every field lookup below in one place.
         json.optJSONObject("plan")?.let { json = it }
+        // M04: a settings proposal is not a task and has no title/app/steps. It is read before the task shape is
+        // required, so "your name is Chengshan now" can never be mistaken for opening an app called Chengshan.
+        // Validation stays here, in the runtime: an id or value this app does not own becomes a Clarify request
+        // (one question), never a default the model invented.
+        json.optJSONObject("settings")?.let { settings ->
+            return AgentPlan(
+                title = "",
+                app = "",
+                pkg = "",
+                to = "",
+                body = "",
+                steps = emptyList(),
+                settings = dev.pocketagent.agent.settings.SettingsJson.parse(settings),
+            )
+        }
         fun required(name: String): String {
             val value = json.opt(name)
             if (value !is String || value.isBlank()) throw PlannerUnavailable("planner missing $name")

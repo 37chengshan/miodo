@@ -144,6 +144,24 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.MemoryRefusedFull -> R.string.agent_memory_refused_full
         TextKey.MemoryUndoExpired -> R.string.agent_memory_undo_expired
         TextKey.MemoryCleared -> R.string.agent_memory_cleared
+        TextKey.SettingsAgentNameSet -> R.string.agent_settings_agent_name_set
+        TextKey.SettingsAgentNameCleared -> R.string.agent_settings_agent_name_cleared
+        TextKey.SettingsOwnerNameSet -> R.string.agent_settings_owner_name_set
+        TextKey.SettingsOwnerNameCleared -> R.string.agent_settings_owner_name_cleared
+        TextKey.SettingsThemeSet -> R.string.agent_settings_theme_set
+        TextKey.SettingsFpsSet -> R.string.agent_settings_fps_set
+        TextKey.SettingsFailed -> R.string.agent_settings_failed
+        TextKey.SettingsOpen -> R.string.agent_settings_open
+        TextKey.SettingsUnclear -> R.string.agent_settings_unclear
+        TextKey.SettingsNotOwnTurn -> R.string.agent_settings_not_own_turn
+        TextKey.SettingsGetAgentName -> R.string.agent_settings_get_agent_name
+        TextKey.SettingsGetOwnerName -> R.string.agent_settings_get_owner_name
+        TextKey.SettingsGetOwnerNameUnset -> R.string.agent_settings_get_owner_name_unset
+        TextKey.SettingsGetTheme -> R.string.agent_settings_get_theme
+        TextKey.SettingsGetFps -> R.string.agent_settings_get_fps
+        TextKey.SettingsThemeSystem -> R.string.agent_settings_theme_system
+        TextKey.SettingsThemeLight -> R.string.agent_settings_theme_light
+        TextKey.SettingsThemeDark -> R.string.agent_settings_theme_dark
         TextKey.DemoTitle -> R.string.agent_demo_title
         TextKey.DemoApp -> R.string.agent_demo_app
         TextKey.DemoTo -> R.string.agent_demo_to

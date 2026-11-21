@@ -10,6 +10,12 @@ import dev.pocketagent.agent.queue.FileFollowUpQueueStore
 import dev.pocketagent.agent.queue.FollowUpQueue
 import dev.pocketagent.agent.queue.QueuedFollowUp
 import dev.pocketagent.agent.queue.QueuedSource
+import dev.pocketagent.agent.settings.OwnerInputOrigin
+import dev.pocketagent.agent.settings.SettingChange
+import dev.pocketagent.agent.settings.SettingId
+import dev.pocketagent.agent.settings.SettingsPort
+import dev.pocketagent.agent.settings.SettingsRequest
+import dev.pocketagent.agent.settings.SettingWriteResult
 import dev.pocketagent.agent.trigger.LocalScheduledTasks
 import dev.pocketagent.agent.trigger.ScheduledTasks
 import dev.pocketagent.agent.trigger.TriggerHost
@@ -179,6 +185,14 @@ class EngineSession(
      * storage). One store for the session, one record per run inside it.
      */
     private val recordStore: dev.pocketagent.agent.display.RunRecordStore? = null,
+    /**
+     * M04: the app's own settings store — names, theme and the live preview rate.
+     *
+     * A seam for the same reason as the others: the agent module must stay testable without the app's
+     * SharedPreferences, and the host is the one that knows what "open the model page" means. Null means there is
+     * nowhere to apply a settings request, which the session answers honestly instead of pretending.
+     */
+    private val settingsPort: SettingsPort? = null,
 ) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
 
@@ -704,7 +718,7 @@ class EngineSession(
         if (next.windowKey != null) {
             beginScheduled(next.text, next.windowKey, next.checkGoal)
         } else {
-            sendInternal(next.text, RunOptions(), addUserRow = false)
+            sendInternal(next.text, RunOptions(), addUserRow = false, origin = OwnerInputOrigin.Queue)
         }
     }
 
@@ -728,6 +742,7 @@ class EngineSession(
             options = RunOptions(),
             addUserRow = true,
             plannerInput = checkGoal ?: goal,
+            origin = OwnerInputOrigin.Schedule,
         )
     }
 
@@ -860,7 +875,13 @@ class EngineSession(
      * second copy would read as two messages. [plannerInput] is what the planner is asked to do; it differs from
      * [text] only for a condition check, whose row names the plan while its instruction is the check's own.
      */
-    private fun sendInternal(text: String, options: RunOptions, addUserRow: Boolean, plannerInput: String = text) {
+    private fun sendInternal(
+        text: String,
+        options: RunOptions,
+        addUserRow: Boolean,
+        plannerInput: String = text,
+        origin: OwnerInputOrigin = OwnerInputOrigin.Owner, // M04: only Owner may write; see applySettings
+    ) {
         if (text.isBlank()) return
         // A run frozen on a question takes the next line as its answer: it is the reply the card asked for, not a new
         // task to queue behind the run that is waiting for it (which would wait forever). Checked before the queue.
@@ -963,6 +984,14 @@ class EngineSession(
             }
             if (token != sendToken) return@launch
             result.onSuccess { planned ->
+                // M04: a settings proposal is answered before anything that could make it look like a task —
+                // before the app blocklist, package resolution, display or task card. The runtime, not the model,
+                // decides whether it can be applied (see applySettings).
+                val settingsRequest = planned.settings
+                if (settingsRequest != null) {
+                    applySettings(settingsRequest, origin)
+                    return@onSuccess
+                }
                 // W1f: a plan for *later* is saved, not run. This comes before the app checks and before any
                 // launch, because "每天早上八点帮我看看天气" must not open the weather app now: the owner asked
                 // for a plan, and the first run is the plan's own first slot.
@@ -1060,6 +1089,108 @@ class EngineSession(
             }
         }
     }
+
+    /**
+     * M04: one settings request, applied (or answered) and said back to the owner.
+     *
+     * Called on the planner's continuation — Main — because the stores and the host's navigation live there. Only
+     * [OwnerInputOrigin.Owner] may write; a queued line or a scheduled goal is told why rather than applied. A
+     * query and a navigation request carry no change and run for any origin: they are reads, and reading what the
+     * owner configured is not the dangerous half.
+     */
+    private fun applySettings(
+        request: SettingsRequest,
+        origin: OwnerInputOrigin,
+    ) {
+        val port = settingsPort
+        val reply: String
+        val mood: Mood
+        when (request) {
+            is SettingsRequest.Clarify -> {
+                reply = texts.text(TextKey.SettingsUnclear)
+                mood = Mood.Done
+            }
+            is SettingsRequest.Get -> {
+                val values = port?.let { runCatching { it.read(request.ids) }.getOrNull() }
+                if (values == null) {
+                    reply = texts.text(TextKey.SettingsFailed)
+                    mood = Mood.Tripped
+                } else {
+                    reply = settingsReadLine(request.ids, values)
+                    mood = Mood.Done
+                }
+            }
+            is SettingsRequest.Open -> {
+                val opened = port != null && runCatching { port.open(request.page) }.isSuccess
+                reply = texts.text(if (opened) TextKey.SettingsOpen else TextKey.SettingsFailed)
+                mood = if (opened) Mood.Done else Mood.Tripped
+            }
+            is SettingsRequest.Set -> {
+                if (port == null) {
+                    reply = texts.text(TextKey.SettingsFailed)
+                    mood = Mood.Tripped
+                } else if (origin != OwnerInputOrigin.Owner) {
+                    reply = texts.text(TextKey.SettingsNotOwnTurn)
+                    mood = Mood.Done
+                } else {
+                    when (val result = runCatching { port.write(request.change) }.getOrNull()) {
+                        is SettingWriteResult.Written -> {
+                            reply = settingsWriteLine(request.change, result.value)
+                            mood = Mood.Done
+                        }
+                        else -> {
+                            reply = texts.text(TextKey.SettingsFailed)
+                            mood = Mood.Tripped
+                        }
+                    }
+                }
+            }
+        }
+        mutable.update {
+            it.copy(thinking = false, mood = mood, waiting = null, rows = it.rows + Row.Assistant(++seq, reply))
+        }
+        // A scheduled run that only produced a settings request did not do its action: the plan page must hear
+        // that, not keep a window open forever. For an owner send there is no window and this does nothing.
+        reportWindowInterrupted()
+        drainQueue()
+    }
+
+    /** What a successful write sounds like, per id, with the value that was read back. */
+    private fun settingsWriteLine(change: SettingChange, value: String): String = when (change.id) {
+        SettingId.AgentName ->
+            if (value.isBlank()) texts.text(TextKey.SettingsAgentNameCleared)
+            else texts.text(TextKey.SettingsAgentNameSet, value)
+        SettingId.OwnerName ->
+            if (value.isBlank()) texts.text(TextKey.SettingsOwnerNameCleared)
+            else texts.text(TextKey.SettingsOwnerNameSet, value)
+        SettingId.Theme -> texts.text(TextKey.SettingsThemeSet, settingsThemeWord(value))
+        SettingId.LiveFps -> texts.text(TextKey.SettingsFpsSet, value)
+    }
+
+    /** The read-back answer, one short sentence per requested id, in the enum's order so it is stable. */
+    private fun settingsReadLine(ids: Set<SettingId>, values: Map<SettingId, String?>): String =
+        SettingId.entries.filter { it in ids }.map { id ->
+            val value = values[id]
+            when (id) {
+                SettingId.AgentName ->
+                    if (value.isNullOrBlank()) texts.text(TextKey.SettingsFailed)
+                    else texts.text(TextKey.SettingsGetAgentName, value)
+                SettingId.OwnerName ->
+                    if (value.isNullOrBlank()) texts.text(TextKey.SettingsGetOwnerNameUnset)
+                    else texts.text(TextKey.SettingsGetOwnerName, value)
+                SettingId.Theme -> texts.text(TextKey.SettingsGetTheme, settingsThemeWord(value ?: "system"))
+                SettingId.LiveFps -> texts.text(TextKey.SettingsGetFps, value ?: "60")
+            }
+        }.joinToString(" ")
+
+    /** The localized word for one appearance mode; an unexpected value is shown as itself rather than guessed. */
+    private fun settingsThemeWord(value: String): String = texts.text(
+        when (value) {
+            "light" -> TextKey.SettingsThemeLight
+            "dark" -> TextKey.SettingsThemeDark
+            else -> TextKey.SettingsThemeSystem
+        },
+    )
 
     /**
      * W1f: saves the plan the owner asked for in words, or asks the one question it needs.

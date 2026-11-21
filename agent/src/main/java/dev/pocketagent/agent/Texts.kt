@@ -383,6 +383,43 @@ enum class TextKey {
     /** "Those memories are gone." — after clear-all, with the count as %1$d. */
     MemoryCleared,
 
+    // ---- M04: the sentences a settings request is answered with ----
+
+    /** "Done — I'm %1$s now." — persona.agentName was set. */
+    SettingsAgentNameSet,
+    /** "Done — back to the default name." — persona.agentName was cleared. */
+    SettingsAgentNameCleared,
+    /** "Got it, I'll call you %1$s." — persona.ownerName was set. */
+    SettingsOwnerNameSet,
+    /** "Got it — no special name for you." — persona.ownerName was cleared. */
+    SettingsOwnerNameCleared,
+    /** "%1$s mode is on." — appearance.theme was set, with the localized mode word as %1$s. */
+    SettingsThemeSet,
+    /** "Target set to %1$s fps for the next preview." — live.fps was set. */
+    SettingsFpsSet,
+    /** "That didn't save; nothing changed." — the write or its read-back did not hold. */
+    SettingsFailed,
+    /** "Opening settings." — a settings page was requested; navigation is the host's job. */
+    SettingsOpen,
+    /** "I didn't catch which setting that was — say it again?" — an invalid or unknown proposal. */
+    SettingsUnclear,
+    /** "Settings only change from what you say now — say it again?" — a queued/scheduled line tried to write. */
+    SettingsNotOwnTurn,
+    /** "I'm %1$s." — the value read for persona.agentName. */
+    SettingsGetAgentName,
+    /** "I call you %1$s." — the value read for persona.ownerName. */
+    SettingsGetOwnerName,
+    /** "I don't call you anything special yet." — persona.ownerName is unset. */
+    SettingsGetOwnerNameUnset,
+    /** "The theme is %1$s." — the value read for appearance.theme, as the localized mode word. */
+    SettingsGetTheme,
+    /** "The preview target is %1$s fps." — the value read for live.fps. */
+    SettingsGetFps,
+    /** The localized words for the three appearance modes; also used inside the set/get sentences. */
+    SettingsThemeSystem,
+    SettingsThemeLight,
+    SettingsThemeDark,
+
     /** The preview/demo plan [FixedPlanner] and [FakeAgentSession] hand out. */
     DemoTitle,
     DemoApp,

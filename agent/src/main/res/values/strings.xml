@@ -141,4 +141,23 @@
     <string name="agent_popup_closed">关掉了弹窗「%1$s」</string>
     <string name="agent_verdict_verified">答案里的内容在屏幕上核对到了：%1$s</string>
     <string name="agent_verdict_unverified">有 %1$s 处内容没能在屏幕上核对到，请自己看一眼</string>
+    <!-- M04: the replies to a settings request, one sentence each. -->
+    <string name="agent_settings_agent_name_set">好，以后我就叫%1$s啦。</string>
+    <string name="agent_settings_agent_name_cleared">好，我改回默认名字了。</string>
+    <string name="agent_settings_owner_name_set">好，以后叫你%1$s。</string>
+    <string name="agent_settings_owner_name_cleared">好，不再给你起称呼了。</string>
+    <string name="agent_settings_theme_set">已改成%1$s模式。</string>
+    <string name="agent_settings_fps_set">小窗目标改成 %1$s 帧每秒，下次小窗开启时生效。</string>
+    <string name="agent_settings_failed">没改成功，设置还是原来的。</string>
+    <string name="agent_settings_open">正在打开设置。</string>
+    <string name="agent_settings_unclear">没听清要改哪个设置，再说一次？</string>
+    <string name="agent_settings_not_own_turn">设置只能按你现在说的话改，再说一次？</string>
+    <string name="agent_settings_get_agent_name">我叫%1$s。</string>
+    <string name="agent_settings_get_owner_name">我叫你%1$s。</string>
+    <string name="agent_settings_get_owner_name_unset">我还没改过对你的称呼。</string>
+    <string name="agent_settings_get_theme">外观现在是%1$s。</string>
+    <string name="agent_settings_get_fps">小窗目标是 %1$s 帧每秒。</string>
+    <string name="agent_settings_theme_system">跟随系统</string>
+    <string name="agent_settings_theme_light">浅色</string>
+    <string name="agent_settings_theme_dark">深色</string>
 </resources>

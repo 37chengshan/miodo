@@ -141,4 +141,23 @@
     <string name="agent_popup_closed">Closed a popup: %1$s</string>
     <string name="agent_verdict_verified">The answer\'s claims were found on screen: %1$s</string>
     <string name="agent_verdict_unverified">%1$s part(s) of the answer could not be found on screen; please check</string>
+    <!-- M04: the replies to a settings request, one sentence each. -->
+    <string name="agent_settings_agent_name_set">Done — I\'m %1$s now.</string>
+    <string name="agent_settings_agent_name_cleared">Done — I\'m back to the default name.</string>
+    <string name="agent_settings_owner_name_set">Got it, I\'ll call you %1$s.</string>
+    <string name="agent_settings_owner_name_cleared">Got it — no special name for you.</string>
+    <string name="agent_settings_theme_set">%1$s mode is on.</string>
+    <string name="agent_settings_fps_set">Target set to %1$s fps for the next preview.</string>
+    <string name="agent_settings_failed">That didn\'t save; nothing changed.</string>
+    <string name="agent_settings_open">Opening settings.</string>
+    <string name="agent_settings_unclear">I didn\'t catch which setting that was — say it again?</string>
+    <string name="agent_settings_not_own_turn">Settings only change from what you say now — say it again?</string>
+    <string name="agent_settings_get_agent_name">I\'m %1$s.</string>
+    <string name="agent_settings_get_owner_name">I call you %1$s.</string>
+    <string name="agent_settings_get_owner_name_unset">I don\'t call you anything special yet.</string>
+    <string name="agent_settings_get_theme">The theme is %1$s.</string>
+    <string name="agent_settings_get_fps">The preview target is %1$s fps.</string>
+    <string name="agent_settings_theme_system">Follow system</string>
+    <string name="agent_settings_theme_light">Light</string>
+    <string name="agent_settings_theme_dark">Dark</string>
 </resources>
