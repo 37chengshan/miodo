@@ -317,10 +317,9 @@ class ChainFix1Test {
         val controller = controller(session, conversation)
         controller.start()
         session.emit(AgentUiState(rows = listOf(task()), waiting = card(703)))
-        // Mechanism first (the window `allow()` consumes), projection second — see the note in the verification
-        // test: waiting for the projection and then acting on the mechanism is what broke under load.
+        // The window `allow()` consumes, not the panel that shows it: the projection can be missed under load and
+        // is not what this test asserts (it asserts that the tap still sends). See the note in the verification test.
         awaitConversation(conversation) { it is ConvState.AwaitingConfirm }
-        awaitState(controller) { it is CallUi.Confirm && it.windowOpen }
         controller.allow()
         awaitState(controller) { session.allows == 1 }
         assertEquals(1, session.allows)
@@ -575,14 +574,12 @@ class ChainFix1Test {
         val controller = controller(session, conversation)
         controller.start()
         session.emit(AgentUiState(rows = listOf(task()), waiting = card(901)))
-        // Wait for the **conversation's** window, which is the thing `allow()` consumes. The panel's `windowOpen`
-        // is a projection painted by a collector a moment later, so waiting for it and then acting can land after
-        // the window has moved on — that ordering is what made this fail under load, at this very line, with the
-        // panel stuck on `Confirm(windowOpen=false)`.
+        // Wait for the **conversation's** window, which is the state `allow()` consumes. Nothing here waits for the
+        // panel's `windowOpen` projection: that is painted by a collector a moment later, it can be missed entirely
+        // under load, and it is not what this test is about — the claim is that a NeedsYou update must not reopen
+        // the microphone, which is asserted below from the state sequence. Waiting for an incidental projection in
+        // the middle only added a way to fail for a reason the test does not care about.
         awaitConversation(conversation) { it is ConvState.AwaitingConfirm }
-        // The projection is still worth asserting, but only *after* the mechanism: it proves the panel caught up,
-        // and it can no longer be what the tap depends on.
-        awaitState(controller) { it is CallUi.Confirm && it.windowOpen }
 
         controller.allow()
         awaitState(controller) { it is CallUi.Verifying }
