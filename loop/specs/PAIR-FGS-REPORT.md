@@ -135,3 +135,46 @@ JVM 能证明的只有两件，都已证明：
 ## 另需主控注意
 
 `Service.onTimeout` 的两个重写在 API 34 设备上不会被调用（Platform 34 没有该方法），**这不是漏洞**：修复靠的是换类型。若将来有人把类型换回带时限的类型，这两条会开始生效——那时它们的行为已经是对的（停服务 + 回可重试）。
+
+## 追加：配对结局暴露给页面（PAIR-ENDING）
+
+设备腿（主控，5560）确认了 FGS 修复：类型 16 启动、挂 222 s 无 timed_out/ANR、第 300.05 s `STOP_FOREGROUND`、文案正确、页面回「未配对」。剩下的缺口是**页面不知道为什么**：`WaitExpired` 只进了系统通知，主人还停在配对页时，状态悄悄回到「未配对」。
+
+`WirelessDebugging` 加 `val lastEnding: StateFlow<PairingNotice?>`：
+
+| 时机 | 值 |
+|---|---|
+| `WaitExpired` / `Cancelled` / `Failed(…)` | 对应的 notice |
+| `beginPairing()`（再开始一次） | `null` |
+| `Paired`（成功） | `null` |
+| `Working` / `PortFound` / `Forgotten`（提示、进度、解除配对） | `null` |
+
+**一个出口算这件事，不是五处各写一遍。** 配对能结束的路径有五种（到期、取消、码错、端口没了、其它），散在三个方法里；`announce(step)` 现在是唯一的出口，`lastEnding` 在那里按 notice 归类推导。这样第六条结束路径不会成为「唯一忘记说原因」的那条。
+
+`FakeWirelessDebugging` 同步实现：`beginPairing()` 清空、`cancelPairing()` 置 `Cancelled`，另加 `fun end(notice)` 让门测能直接驱动「到期」这种要服务+时钟才能产生的结局——只有「取消」的 fake 会让页面测试在它最该覆盖的场景上假装通过。
+
+### 先红后绿（`PairingEndingTest`，7 条）
+
+先确认红：测试写完编译直接失败（`Unresolved reference 'lastEnding'`），因为接口还没有这个属性。
+
+| 测试 | 断言 |
+|---|---|
+| `aFreshLinkHasNoEnding` | 初始为 null |
+| `anExpiredWaitReportsWaitExpired` | 到期 → `WaitExpired` |
+| `startingAgainClearsThePreviousEnding` | 再开始 → null 且状态回 `Pairing` |
+| `cancellingReportsTheCancel` | 取消 → `Cancelled` |
+| `aFailureReportsItsOwnKind` | 码错 → `Failed(WRONG_CODE)`（保留种类，不是布尔） |
+| `forgettingClearsAnEarlierEnding` | 取消后解除配对 → null |
+| `aSuccessfulPairingClearsTheEnding` | 成功 → null 且链路 Ready |
+
+**变异（每条都把实现改回去验证会红）**
+
+| 变异 | 结果 |
+|---|---|
+| `beginPairing()` 不清空 | `startingAgainClearsThePreviousEnding` **红** |
+| `Failed` 压成 `Cancelled`（丢掉种类） | `aFailureReportsItsOwnKind` **红** |
+| 非结束类 notice 保留旧值（`-> mutableEnding.value`） | `forgettingClearsAnEarlierEnding` **红** |
+
+第三条变异第一次没被抓住：我先写的测试走了「到期 → 再开始 → 端口提示」，但 `beginPairing()` 本身就会清空，所以那条路径根本不依赖这个分支。改成真实可达的路径（失败后 `pairing` 已是 false → 再开始 → 收到端口提示）并加 `forget()` 这条后才变红——**变异存活说明测试没覆盖它声称覆盖的东西**，这正是该补的地方。
+
+页面侧（`VdPages`/Compose）由主控做，本单没动 appui。

@@ -11,6 +11,9 @@ class FakeWirelessDebugging : WirelessDebugging {
     private val mutableState = MutableStateFlow<DebugConnectionState>(DebugConnectionState.Unpaired)
     override val state = mutableState.asStateFlow()
 
+    private val mutableEnding = MutableStateFlow<PairingNotice?>(null)
+    override val lastEnding = mutableEnding.asStateFlow()
+
     override suspend fun pair(port: Int, code: CharArray) {
         require(port in 1..65535 && code.size == 6 && code.all { it in '0'..'9' })
         if (state.value != DebugConnectionState.Unpaired && state.value != DebugConnectionState.AuthorizationRevoked) return
@@ -27,6 +30,8 @@ class FakeWirelessDebugging : WirelessDebugging {
 
     override fun beginPairing() {
         beganPairing++
+        // Same rule as the real link: a new attempt has nothing to explain yet.
+        mutableEnding.value = null
         if (state.value == DebugConnectionState.Unpaired || state.value is DebugConnectionState.AuthorizationRevoked) {
             mutableState.value = DebugConnectionState.Pairing
         }
@@ -34,7 +39,20 @@ class FakeWirelessDebugging : WirelessDebugging {
 
     override fun cancelPairing() {
         cancelled++
-        if (state.value == DebugConnectionState.Pairing) mutableState.value = DebugConnectionState.Unpaired
+        if (state.value == DebugConnectionState.Pairing) {
+            mutableState.value = DebugConnectionState.Unpaired
+            mutableEnding.value = PairingNotice.Cancelled
+        }
+    }
+
+    /**
+     * Test hook: drive the ending a run would produce (expired, failed), without a service or a clock.
+     *
+     * A fake that could only ever say "cancelled" would let a page test pass while the page had no way to show the
+     * case it exists for — the window running out.
+     */
+    fun end(notice: PairingNotice) {
+        mutableEnding.value = notice
     }
 
     override suspend fun reconnect() {

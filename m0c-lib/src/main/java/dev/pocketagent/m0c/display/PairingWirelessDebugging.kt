@@ -60,8 +60,35 @@ class PairingWirelessDebugging(
     private val mutableState = MutableStateFlow<DebugConnectionState>(initialState())
     override val state: StateFlow<DebugConnectionState> = mutableState.asStateFlow()
 
+    /**
+     * The last ending, kept in step with [notice] and [beginPairing] rather than at each call site.
+     *
+     * There are five ways an attempt can end (expired, cancelled, wrong code, dead port, other) spread over three
+     * methods, and a page needs the same answer for all of them. Deciding it in one place is what keeps a sixth
+     * ending from being the one that forgets; [PairingEndingTest] drives the contract through the public API.
+     */
+    private val mutableEnding = MutableStateFlow<PairingNotice?>(null)
+    override val lastEnding: StateFlow<PairingNotice?> = mutableEnding.asStateFlow()
+
     /** True while an arm is in flight; see [armAndPublish] for why it must not run twice at once. */
     private val arming = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Publishes a step, and keeps [lastEnding] in step with it.
+     *
+     * The ending is derived here rather than written at each of the five places an attempt can end, so a page has
+     * one answer for all of them and a sixth ending cannot forget to say why. Every prompt, progress line and a
+     * successful pairing clear it: only "[the attempt is over and did not pair]" is something to explain.
+     */
+    private fun announce(step: PairingNotice) {
+        mutableEnding.value = when (step) {
+            PairingNotice.WaitExpired, PairingNotice.Cancelled -> step
+            is PairingNotice.Failed -> step
+            // Not an ending: a prompt, progress, a successful pairing, or the owner's own forget.
+            PairingNotice.Working, is PairingNotice.PortFound, PairingNotice.Paired, PairingNotice.Forgotten -> null
+        }
+        notice(step)
+    }
 
     /** The live environment watchers, or null when auto-rearm is off. */
     @Volatile
@@ -97,6 +124,8 @@ class PairingWirelessDebugging(
         pairing = true
         mutableState.value = DebugConnectionState.Pairing
         pairingPort = -1
+        // A fresh attempt has no ending: leaving the previous "it expired" here would show it over the new attempt.
+        mutableEnding.value = null
         startPairingService()
     }
 
@@ -113,7 +142,7 @@ class PairingWirelessDebugging(
         pairingPort = -1
         stopPairingService()
         mutableState.value = if (hasPairingKey()) lastLinkedState() else DebugConnectionState.Unpaired
-        notice(PairingNotice.WaitExpired)
+        announce(PairingNotice.WaitExpired)
     }
 
     override fun cancelPairing() {
@@ -127,7 +156,7 @@ class PairingWirelessDebugging(
         } else {
             DebugConnectionState.Unpaired
         }
-        notice(PairingNotice.Cancelled)
+        announce(PairingNotice.Cancelled)
     }
 
     /**
@@ -139,7 +168,7 @@ class PairingWirelessDebugging(
     fun onPairingPortFound(port: Int) {
         if (!pairing || port !in 1..65535) return
         pairingPort = port
-        notice(PairingNotice.PortFound(port))
+        announce(PairingNotice.PortFound(port))
     }
 
     /**
@@ -152,10 +181,10 @@ class PairingWirelessDebugging(
     fun submitCode(port: Int, code: CharArray, onFinished: () -> Unit = {}) {
         val target = if (port in 1..65535) port else pairingPort
         if (target !in 1..65535) {
-            notice(PairingNotice.Failed(PairingFailure.NO_PORT))
+            announce(PairingNotice.Failed(PairingFailure.NO_PORT))
             return
         }
-        notice(PairingNotice.Working)
+        announce(PairingNotice.Working)
         // Off the main thread: the SPAKE2 exchange does socket I/O and must never touch the UI thread.
         background {
             val result = try {
@@ -194,11 +223,11 @@ class PairingWirelessDebugging(
             } else {
                 DebugConnectionState.Unpaired
             }
-            notice(PairingNotice.Failed(failure))
+            announce(PairingNotice.Failed(failure))
             return
         }
         // Paired: the key is on disk. Bring the shell up now so the next task finds it armed.
-        notice(PairingNotice.Paired)
+        announce(PairingNotice.Paired)
         armAndPublish()
     }
 
@@ -322,7 +351,7 @@ class PairingWirelessDebugging(
         if (state.value == DebugConnectionState.Pairing) return
         if (!environment()?.debuggingEnabled().orTrue()) {
             mutableState.value = DebugConnectionState.Disconnected(DebugDisconnectReason.DEBUGGING_DISABLED)
-            notice(PairingNotice.Failed(PairingFailure.DEBUGGING_OFF))
+            announce(PairingNotice.Failed(PairingFailure.DEBUGGING_OFF))
             return
         }
         armAndPublish()
@@ -339,7 +368,7 @@ class PairingWirelessDebugging(
         runCatching { File(pairingDir() ?: "", PAIRED_CERT).delete() }
         runCatching { clearProof() }
         mutableState.value = DebugConnectionState.Unpaired
-        notice(PairingNotice.Forgotten)
+        announce(PairingNotice.Forgotten)
     }
 
     /** The system revoked this phone in its wireless-debugging list; a new pairing is the only way back. */
