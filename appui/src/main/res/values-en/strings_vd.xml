@@ -69,4 +69,6 @@
     <string name="live_fps_footer">Higher is smoother but uses more battery and runs warmer; above the screen’s refresh rate it gets no smoother.</string>
     <string name="run_once">Just this once</string>
     <string name="pair_why_link">Paired. Turn on Wireless debugging and it connects by itself</string>
+    <string name="pair_why_expired">No code came in 5 minutes, so pairing stopped. Tap “Start pairing” when you are ready.</string>
+    <string name="pair_why_failed">The last pairing did not work. Tap “Start pairing” to try again.</string>
 </resources>
