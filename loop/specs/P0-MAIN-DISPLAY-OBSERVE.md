@@ -96,6 +96,58 @@ windows            （直接列表）
 - 设备不可用的原因不是代码：5556 先用了错误的 AVD（主控的 phone-4，两台 qemu 写同一块 userdata，
   已知会损坏镜像），改用 phone-3 后 `pm` 服务在 4 分钟内没有起来。
 
+## 3b. 第二轮（主控 5560 实测后）：元素在 admission 层又丢了一次
+
+主控的日志（我的 f524150 合入后）：
+
+```
+main-capture source=windows windows=com.android.settings/71:58* chosen=com.android.settings/71 note=ok flags=83
+observation  inc=ebb76dc0 gen=4 active=null blocked=false windows=com.android.settings elements=0
+planning-view refused=no_elements_for_window kind=NOTHING_ACTIONABLE window=com.android.settings/71
+              elements=0 inWindow=0 visible=0 roles={}
+```
+
+捕获已经对了（58 个元素、选中正确的窗口、source=windows），但 observation 里 `active=null elements=0`。
+
+### 根因（比捕获那一层更老）
+
+`DeviceObservationBackend.observe` 的承认条件是：
+
+```kotlin
+if (stable && active != null && (!waitForTarget || active.pkg == targetPkg))
+```
+
+而 `targetPkg` 是 `M0cService.targetPackage` —— **bundled inbox 的包**，一个「这个 App 只能驱动一个 App」时代的
+概念。loop 现在能驱动任意已装 App，所以在主屏上这条规则把**每一个不是 inbox 的可读屏幕**都拒绝了：元素被
+丢掉，`observation(..., null, ...)` 组装出空 observation，planning 层如实地说 `no_elements_for_window`。
+
+能力增长时这条守卫没有跟着改：它原本是「等到目标 App 出现」，现在它实际上是「除了 inbox 之外的屏幕都不算
+屏幕」。
+
+### 修法：内容决定，包名只能排序不能丢弃
+
+抽出 `ObservationAdmission.judge(windowPkg, targetPkg, hasElements, waitForTarget)`：
+
+| 情况 | 结论 |
+|---|---|
+| 有元素 + 是目标 App | `ADMITTED` |
+| 有元素 + 是别的 App | `ADMITTED_OTHER_APP`（**照样交付**） |
+| 无元素 + 还在等 | `WAIT`（页面在画，再读一次） |
+| 无元素 + 没在等 / 没窗口 | `NONE` |
+
+六个测试锁住，其中一条就是这条规则本身：*a screen with content is never dropped just because it is not the
+target*。
+
+「别的 App 也交付」是有意的：主屏回落的场景下，主人自己的屏幕上是**什么就看见什么**；一个拒绝看面前这
+块屏的 loop 既报告不了发生了什么，也做不了任何事。真正越权的检查在下游（`DispatchGate` 的包与目标校验），
+观察层不该兼任它。
+
+### 顺带：日志噪音
+
+`main-capture` 原来**每次轮询**都打一行。轮询是 25 ms 一次（等页面稳定），所以一轮十几次重复行 —— 对延迟
+是对的，对日志是错的。现在只在**内容变化时**打；`main-wait` 同理。主控问的「是不是预期」：25 ms 轮询是
+预期的（`ObservationStability` 需要 3 次相同样本，25 ms 才能在一百毫秒内确认稳定），噪音不是。
+
 ## 4. 下一步（拿到设备后）
 
 1. `emu.sh up 5556 xiaopiao-phone-3`（先 lease），装包，开无障碍。
