@@ -232,8 +232,16 @@ class ChainFix1Test {
         asr: AsrEngine = FixedAsr(),
     ) = RealCallController(scope, session, conversation, driver, asr)
 
+    // The bound on every wait in this file. It is the budget for a *verdict*, not a timing model: nothing here
+    // waits for 20 s, every passing run returns as soon as the state appears. It is generous because this suite
+    // runs next to other agents' builds and has been observed on a machine with a load average of 12 on 8 cores,
+    // where a 5 s verdict turned "slow" into "failed" — a failure that says nothing true about the code.
+    //
+    // What it is NOT: a licence to wait for a timeout. A wait whose subject is a timeout passes its own short
+    // value (aStaleWindowIdCannotAnswerTheNextWindow passes 300 ms).
+
     /** Waits for a condition outside the panel's state (a collector's list), with the same bound as the others. */
-    private fun awaitTrue(what: String, timeoutMs: Long = 5_000, condition: () -> Boolean) {
+    private fun awaitTrue(what: String, timeoutMs: Long = 20_000, condition: () -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (!condition()) {
             if (System.nanoTime() > deadline) throw AssertionError("timed out waiting for $what")
@@ -241,7 +249,7 @@ class ChainFix1Test {
         }
     }
 
-    private fun awaitState(controller: RealCallController, timeoutMs: Long = 5_000, predicate: (CallUi) -> Boolean) {
+    private fun awaitState(controller: RealCallController, timeoutMs: Long = 20_000, predicate: (CallUi) -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (true) {
             if (predicate(controller.state.value)) return
@@ -258,7 +266,7 @@ class ChainFix1Test {
         steps = emptyList(), upcoming = emptyList(), state = state, startedAt = 1,
     )
 
-    private fun awaitConversation(conversation: VoiceConversation, timeoutMs: Long = 5_000, predicate: (ConvState) -> Boolean) {
+    private fun awaitConversation(conversation: VoiceConversation, timeoutMs: Long = 20_000, predicate: (ConvState) -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (true) {
             if (predicate(conversation.state.value)) return
@@ -375,7 +383,7 @@ class ChainFix1Test {
     }
 
     /** Waits for the engine to have been asked to speak; the state alone is published earlier. */
-    private fun awaitPlayback(tts: FakeTts, timeoutMs: Long = 5_000) {
+    private fun awaitPlayback(tts: FakeTts, timeoutMs: Long = 20_000) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (synchronized(tts.playbacks) { tts.playbacks.isEmpty() }) {
             if (System.nanoTime() > deadline) throw AssertionError("the engine was never asked to speak")

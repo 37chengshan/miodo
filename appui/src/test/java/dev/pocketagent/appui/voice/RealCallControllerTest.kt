@@ -156,7 +156,7 @@ class RealCallControllerTest {
         val playbacks: MutableList<FakePlayback> = java.util.concurrent.CopyOnWriteArrayList()
 
         /** Completes once at least [count] lines have been spoken, so a test can wait instead of sleeping. */
-        fun awaitSpoken(count: Int = 1, timeoutMs: Long = 5_000) {
+        fun awaitSpoken(count: Int = 1, timeoutMs: Long = 20_000) {
             val deadline = System.nanoTime() + timeoutMs * 1_000_000L
             while (lines.size < count) {
                 if (System.nanoTime() > deadline) {
@@ -300,7 +300,7 @@ class RealCallControllerTest {
      * every test that needs a usable window waits for the card and the spoken line, finishes the prompt, and then
      * waits for the window — three observables, no sleep.
      */
-    private fun awaitConfirmWindowOpen(controller: RealCallController, tts: FakeTts, timeoutMs: Long = 5_000) {
+    private fun awaitConfirmWindowOpen(controller: RealCallController, tts: FakeTts, timeoutMs: Long = 20_000) {
         // With a non-holding fake the playback already ended, so the window opens on its own; with a holding one
         // this is what lets it open. `finishStarted` is safe either way — finishing a finished playback is a no-op
         // (`PlaybackState.Done` is terminal).
@@ -310,7 +310,7 @@ class RealCallControllerTest {
     }
 
     /** Waits until the conversation has a confirm window open, which is what a heard phrase is attributed to. */
-    private fun awaitWindow(conversation: VoiceConversation, timeoutMs: Long = 5_000) {
+    private fun awaitWindow(conversation: VoiceConversation, timeoutMs: Long = 20_000) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (true) {
             if (conversation.confirmWindow() != 0L) return
@@ -327,9 +327,12 @@ class RealCallControllerTest {
      * What a caller must not put inside the lambda is an *assertion*: the predicate can be entered at any moment
      * the state matches, including before the controller has finished the work the assertion is about.
      */
+    // The bound on every wait in this file — see ChainFix1Test for why it is 20 s rather than 5: a passing run
+    // returns as soon as the condition holds, and the only thing a tight budget buys is failures that describe
+    // the machine instead of the code.
     private fun awaitUi(
         controller: RealCallController,
-        timeoutMs: Long = 5_000,
+        timeoutMs: Long = 20_000,
         description: String = "",
         predicate: (CallUi) -> Boolean,
     ) {
@@ -351,7 +354,7 @@ class RealCallControllerTest {
      * the session being told to allow are two different events, produced one line apart, and only waiting for the
      * second makes the assertion about the second.
      */
-    private fun awaitCondition(what: String, timeoutMs: Long = 5_000, condition: () -> Boolean) {
+    private fun awaitCondition(what: String, timeoutMs: Long = 20_000, condition: () -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (!condition()) {
             if (System.nanoTime() > deadline) throw AssertionError("timed out waiting for $what")
