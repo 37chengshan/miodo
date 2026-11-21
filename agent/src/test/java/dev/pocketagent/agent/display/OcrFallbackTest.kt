@@ -132,18 +132,21 @@ class OcrFallbackTest {
     @Test
     fun `the loop asks for the picture when the tree is absent and acts on a coordinate tap`() {
         // NO_SCREEN from the backend, a planner that can read text, and a gate that records what was dispatched.
-        val textView = DisplayPlanningView.fromText(
-            stamp = observation().stampForPlan(),
+        val gate = RecordingGate()
+        // The screen moves on after the tap, as a real one does: the second turn sees generation 8 and the planner
+        // answers the owner's question instead of tapping the same words again.
+        val generation = longArrayOf(7L)
+        // The view has to carry the stamp of the observation it was built from. A view stamped with an older
+        // generation is refused as stale and the loop refreshes forever — which is exactly what it is supposed to
+        // do with a stale view, so the fake has to be as honest as the real capture.
+        fun viewNow() = DisplayPlanningView.fromText(
+            stamp = observation(generation = generation[0]).stampForPlan(),
             packageName = pkg,
             windowId = 770,
             windowType = WindowType.APPLICATION,
             displayId = display,
             lines = listOf(OcrLineView("Internet", 200, 130)),
         )
-        val gate = RecordingGate()
-        // The screen moves on after the tap, as a real one does: the second turn sees generation 8 and the planner
-        // answers the owner's question instead of tapping the same words again.
-        val generation = longArrayOf(7L)
         var fallbackCalls = 0
         val loop = DisplayAgentLoop(
             budget = LoopBudget(maxTurns = 4, maxDurationMs = 60_000L),
@@ -164,7 +167,7 @@ class OcrFallbackTest {
             submitter = gate,
             displayId = display,
             packageName = pkg,
-            ocrFallback = { fallbackCalls++; textView },
+            ocrFallback = { fallbackCalls++; viewNow() },
             emit = { },
         )
         kotlinx.coroutines.runBlocking { loop.run("看看 wifi") }
