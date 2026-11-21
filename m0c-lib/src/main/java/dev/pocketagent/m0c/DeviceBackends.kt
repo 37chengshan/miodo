@@ -59,8 +59,19 @@ class DeviceObservationBackend(
     private val targetPkg: String,
     private val waitForTarget: Boolean = true,
     private val timeoutMillis: Long = 8000L,
-) : ObservationBackend {
+) : dev.pocketagent.contracts.DisplayObservationBackend {
     private val incarnation = UUID.randomUUID().toString()
+
+    // The display loop asks "has the screen moved since this view?" by peeking at the backend's stamp before it
+    // plans. A backend that cannot answer gives null, and null never equals the view's stamp, so on the owner's
+    // own screen every turn was "the screen moved, read again": the model was never asked and the run ended
+    // STRANDED 0.4 s after opening Settings (5560, 11-21). The stamp is the one of the last capture.
+    override val displayId: Int = dev.pocketagent.contracts.MAIN_DISPLAY_ID
+
+    @Volatile
+    private var stamp: dev.pocketagent.contracts.ObservationStamp? = null
+
+    override fun currentStamp(): dev.pocketagent.contracts.ObservationStamp? = stamp
 
     private fun geometrySignature(captured: List<CapturedWindow>, imeKey: Element?): String {
         val windows = captured.joinToString("|") { window ->
@@ -233,6 +244,7 @@ class DeviceObservationBackend(
                 Capability("gestures", CapabilityStatus.AVAILABLE),
             ),
         ).withoutBlockedApp().also {
+            stamp = it.stamp()
             Log.i(
                 M0cService.TAG,
                 "observation inc=${incarnation.take(8)} gen=$generation active=${active?.pkg} blocked=${it.blockedApp} " +
