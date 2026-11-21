@@ -2,6 +2,12 @@ package dev.pocketagent.agent
 
 import android.content.Context
 
+/** The app's own language (per-app locale first, then the system's): what the owner reads the app in. */
+fun appLanguage(context: Context): String {
+    val locales = runCatching { context.getSystemService(android.app.LocaleManager::class.java)?.applicationLocales }.getOrNull()
+    return if (locales != null && !locales.isEmpty) locales[0].language else context.resources.configuration.locales[0].language
+}
+
 /**
  * Production [Texts]: one Android string resource per key.
  *
@@ -11,7 +17,25 @@ import android.content.Context
 class ResourcesTexts(private val context: Context) : Texts {
 
     override fun text(key: TextKey, vararg args: Any?): String =
-        context.getString(resourceId(key), *args)
+        localized().getString(resourceId(key), *args)
+
+    @Volatile private var cached: Pair<String, Context>? = null
+
+    /**
+     * The context in the app's own language.
+     *
+     * The session holds the application context, whose resources follow the *system* locale — not the per-app
+     * language the owner picked (Android 13+ app languages). On the 5560 emulator (system en, app zh-CN) every
+     * engine reply came out in English while the rest of the UI was Chinese (2026-11-21, a rename receipt).
+     */
+    private fun localized(): Context {
+        val locales = runCatching { context.getSystemService(android.app.LocaleManager::class.java)?.applicationLocales }.getOrNull()
+        if (locales == null || locales.isEmpty) return context
+        val tag = locales.toLanguageTags()
+        cached?.let { (t, c) -> if (t == tag) return c }
+        val config = android.content.res.Configuration(context.resources.configuration).apply { setLocales(locales) }
+        return context.createConfigurationContext(config).also { cached = tag to it }
+    }
 
     /** A key's resource name is its enum name prefixed `agent_` (see agent/src/main/res/values and values-en). */
     private fun resourceId(key: TextKey): Int = when (key) {

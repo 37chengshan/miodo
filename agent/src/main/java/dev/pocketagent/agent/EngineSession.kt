@@ -229,7 +229,7 @@ class EngineSession(
         if (record.isEmpty()) return emptyList()
         val planned = plan?.steps.orEmpty()
         val summary = dev.pocketagent.engine.StopSummary.from(record, planned)
-        val language = LlmPlanner.reasoningLanguage(context.resources.configuration.locales[0].language)
+        val language = LlmPlanner.reasoningLanguage(appLanguage(context))
         return dev.pocketagent.engine.StopSummary.lines(summary, language)
     }
 
@@ -938,7 +938,7 @@ class EngineSession(
             val thought = LiveThought(token, thoughtId, buffer)
             liveThought = thought
             var flushJob: Job? = null
-            val planLanguage = LlmPlanner.reasoningLanguage(context.resources.configuration.locales[0].language)
+            val planLanguage = LlmPlanner.reasoningLanguage(appLanguage(context))
             // Knowledge and memory are file work — 65 bundled guides read out of the assets, the encrypted
             // memory file — and this coroutine starts on Main, so doing it here would put that read in front of
             // the frame the owner's line is drawn on. Both are resolved before the planner is asked, in the same
