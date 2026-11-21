@@ -29,6 +29,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonTime -> R.string.agent_reason_time
         TextKey.ReasonStranded -> R.string.agent_reason_stranded
         TextKey.ReasonStalled -> R.string.agent_reason_stalled
+        TextKey.PopupClosed -> R.string.agent_popup_closed
         TextKey.ReasonEngine -> R.string.agent_reason_engine
         TextKey.ReasonUncertain -> R.string.agent_reason_uncertain
         TextKey.ReasonNoView -> R.string.agent_reason_no_view

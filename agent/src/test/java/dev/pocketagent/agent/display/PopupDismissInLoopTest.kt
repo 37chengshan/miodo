@@ -76,6 +76,37 @@ class PopupDismissInLoopTest {
     }
 
     @Test
+    fun `the step the owner reads is built from the copy table, not from an English literal`() {
+        // The loop has no business holding user-facing sentences: the card is in the owner's language and the loop
+        // only knows which *key* it means.
+        val observations = listOf(adScreen(1, "跳过", "购买会员"), contentScreen(2))
+        var index = 0
+        var current = observations.first()
+        val events = mutableListOf<dev.pocketagent.agent.StepEvent>()
+        val loop = DisplayAgentLoop(
+            budget = LoopBudget(maxTurns = 4, maxDurationMs = 600_000L),
+            clock = object : Clock { override fun now(): Long = 0L },
+            route = null,
+            observe = { current = observations.getOrElse(index++) { observations.last() }; current },
+            stamp = { current.stamp() },
+            settle = { current },
+            planner = object : DisplayPlanner {
+                override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>) =
+                    DisplayTool.Done("ok")
+            },
+            submitter = Gate(),
+            displayId = display,
+            packageName = pkg,
+            emit = { events += it },
+        )
+        runBlocking { loop.run("x") }
+        val inserted = events.filterIsInstance<dev.pocketagent.agent.StepEvent.Inserted>().first()
+        // The key and its argument travel together; the sentence itself is the session's job.
+        assertEquals(dev.pocketagent.agent.TextKey.PopupClosed, inserted.key)
+        assertEquals("跳过", inserted.keyArg)
+    }
+
+    @Test
     fun `two cancel buttons are left alone`() {
         // "两個取消" is a question whose answer we do not know; a coin flip is worse than handing back.
         val observations = listOf(

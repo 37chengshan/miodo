@@ -135,4 +135,5 @@
     <string name="agent_memory_cleared">已清空 %1$s 条记忆</string>
     <string name="agent_calendar_handed_over">日历已经在你的屏幕上打开，确认保存就好。</string>
     <string name="agent_reason_stalled">同一个动作一直落在同一个页面上，换了个做法也没变</string>
+    <string name="agent_popup_closed">关掉了弹窗「%1$s」</string>
 </resources>

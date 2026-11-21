@@ -408,7 +408,15 @@ internal class DisplayAgentLoop(
                         popupsClosedThisStep++
                         popupsClosedThisRun++
                         if (flow.state == TaskState.COMPLETED) {
-                            emit(StepEvent.Inserted(runId, "closed a popup: ${outcome.label}"))
+                            emit(
+                                StepEvent.Inserted(
+                                    runId = runId,
+                                    // For the log and a host with no copy table; the card uses the key below.
+                                    text = "closed a popup: ${outcome.label}",
+                                    key = dev.pocketagent.agent.TextKey.PopupClosed,
+                                    keyArg = outcome.label,
+                                ),
+                            )
                         }
                         settle()
                         afterTurn()
@@ -529,6 +537,19 @@ internal class DisplayAgentLoop(
                             if (interruption == null) {
                                 emit(StepEvent.Appended(runId, result.line))
                                 done += result.line
+                            }
+                            // Did that actually do anything? An action is fire-and-forget: the engine reports
+                            // success and the next turn is planned against a screen that may not have moved. The
+                            // model is told, so it tries something else instead of repeating itself — Mika's
+                            // InterfaceDiff decisions, not a second rule invented here.
+                            val after = observe()
+                            val effect = dev.pocketagent.engine.ActionEffect.judge(
+                                before = effectNodes(observation),
+                                after = effectNodes(after),
+                            )
+                            if (effect == dev.pocketagent.engine.ActionEffect.Kind.NoEffect) {
+                                nudge = "the last action had no effect: the screen did not change. Do something " +
+                                    "different rather than repeating it."
                             }
                             // A call that completed but left the screen where it was is how a run stalls: the
                             // tap "worked" and nothing moved. Counted against the screen it was dispatched on.
@@ -692,6 +713,20 @@ internal class DisplayAgentLoop(
         /** Poki: at most five popups a run. A screen that keeps producing them is a loop worth noticing. */
         const val MAX_POPUPS_PER_RUN = 5
     }
+
+    /** The tree as the effect judge wants it: what a person would notice, with no refs. */
+    private fun effectNodes(observation: Observation): List<dev.pocketagent.engine.ActionEffect.Node> =
+        observation.elements.filter { it.visible }.map {
+            dev.pocketagent.engine.ActionEffect.Node(
+                role = it.role.name,
+                label = it.label.orEmpty(),
+                bounds = dev.pocketagent.engine.ActionEffect.Bounds(
+                    it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom,
+                ),
+                text = it.value,
+                editable = it.role == dev.pocketagent.contracts.ElementRole.EDIT_TEXT,
+            )
+        }
 
     private fun signatureOf(observation: Observation): String {
         val window = ObservationFacts.foregroundWindow(observation)

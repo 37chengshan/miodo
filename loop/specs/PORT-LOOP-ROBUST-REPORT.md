@@ -65,18 +65,40 @@ STRANDED 只剩「什么都没做、屏幕也从不改变」这一种。两个�
 
 | 线 | 状态 |
 |---|---|
-| **PopupDismiss 接进 loop** | ✅ 每轮观察后、问模型前检查；只**选**不点，tap 走同一个门禁，按 Poki 的每步/每轮上限；两个「取消」不动、`取消订单` 不动 |
-| **wait_until 真等待** | ✅ 原来只 `Refresh`（每屏一个turn 地问「到了吗」）。现在按 `timeoutMs` 真读真等（150 ms 一次），有 `Found` / `TimedOut` / `RefreshOnly` 三种结果，超时把「等的东西没出现」告诉模型 |
+| **PopupDismiss 接进 loop** | ✅ 每轮观察后、问模型前检查；只**选**不点，tap 走同一个门禁，按 Poki 的每步/每轮上限；两个「取消」不动、`取消订单` 不动。插入的步骤走 `TextKey.PopupClosed`（见第 6 节第 2 条）。 |
+| **wait_until 真等待** | ✅ 原来只 `Refresh`（每屏一个 turn 地问「到了吗」）。现在按 `timeoutMs` 真读真等（150 ms 一次），有 `Found` / `TimedOut` / `RefreshOnly` 三种结果，超时把「等的东西没出现」告诉模型 |
 | scroll_to 跨轮账本 | ⚠️ 未做。`ScrollTo` 已有实现（读-滑-读，滑动走门禁），但同一目标跨轮不重复滑的账本没有：现在每轮都会滑一次。风险是「列表到底了还在滑」，`maxSwipes` 只是单轮的界。 |
-| **ActionEffect 的 effect.\* 进下一轮提示** | ⛔ 无法接。`ActionEffect` 模块在 `5342f8a` 上不存在（W1b 的产线还没落到这条分支），没有可接的产物。 |
+| **ActionEffect 的 effect.\* 进下一轮提示** | ✅ 已接（第 6 节第 3 条）。我先前写「模块不存在」是错的：它在 `m0c-core`，我只 grep 了 `agent/` 和 `m0c-lib/`。 |
 
-## 6. 顺带修掉的一个真缺陷
+## 6. Review 的三条（主控 2026-11-20）
+
+**1.「部分完成」没到主人眼里 —— 不做。** 我原先把已核实步骤放进 `HandedBack.detail`，`LoopOutcome.arg()` 对
+HandedBack 返回 `""`，全仓没人读 `.detail`。我加了 `TextKey.ProgressSoFar` + `carriesProgress()` + 拼接。
+主控随后更正：B 在 `port/wire-trust c9c9add` 的 `EngineSession` 交还路径已经追加了 `StopSummary`（来自运行
+记录、中英、做到/没做到），正是这件事；我这份会让主人看到两遍。**已全部回滚**（`LoopOutcome`/`Texts`/
+`ResourcesTexts`/`FixedTexts`/`strings`×2/`LoopOutcomeTest`/`EngineSession` 都 checkout 回原状）。
+`HandedBack.detail` 照旧留给日志与 RunRecord。
+
+**2. PopupDismiss 的步骤文案是硬编码英文 —— 已修。** `StepEvent.Inserted` 现在可以带 `key` + `keyArg`：
+loop 只说明它指的是哪个键（`TextKey.PopupClosed`）和参数（按钮自己的文字，本来就是这个 App 的语言），
+句子在 `EngineSession` 里用文案表渲染。loop 仍然不含任何面向主人的句子——这也正是
+`NoHardCodedCopyTest` 抓到我的第一版的原因（它先抓到 KDoc 里的中文例句，又抓到资源名不匹配，两次都对）。
+
+**3. ActionEffect 接上 —— 已接。** 它确实在基线里（`m0c-core/.../engine/ActionEffect.kt`，`798391a`，我
+先前只 grep 了 `agent/` 和 `m0c-lib/`，漏了 `m0c-core`）。现在每个 `COMPLETED` 动作之后读一次树，
+`ActionEffect.judge(before, after)` 判一次；`NoEffect` 就把「上一个动作没有效果、屏幕没变，换个做法而不是
+重复它」放进下一轮提示（和 StallWatch 的 nudge 走同一条通道）。判据是 Mika 的 `InterfaceDiff` 阈值，接线
+不重新实现规则。`StopSummary` 没碰（B 在做它的停止路径）。
+
+**4. scroll_to 跨轮账本**仍不做，理由见第 5 节。
+
+## 7. 顺带修掉的一个真缺陷
 
 `DisplayPlanningView.from()` 构造视图时没有传 `displayId`，字段默认 0。`wait_until` 拿这个字段重新读屏，
 于是 `isOnDisplay(0)` 永远失败 → 永远 `NO_SCREEN` → 等待永远超时。测试里 `view=false refusal=NO_SCREEN` 才
 暴露出来。
 
-## 7. 追加：纯提醒的规划被判「看不懂」
+## 8. 追加：纯提醒的规划被判「看不懂」
 
 真机复现（5560）：同一句「Every day at 8am remind me to check the weather」，第一次正确建了定时任务，第二次
 （新对话）回复「模型回复看不懂，请再试一次」。根因是解析器：`pkg` 和 `app` 是**必填**，而纯提醒两者都没有。
@@ -91,7 +113,7 @@ STRANDED 只剩「什么都没做、屏幕也从不改变」这一种。两个�
 ## 验证
 
 - 定向 `--tests` 全绿：`LoopRobustTest` 7、`StallWatchTest` 7、`ReplyFallbackTest` 10、`PromptGuardsTest` 5、
-  `ReminderOnlyPlanTest` 9、`WaitUntilTest` 3、`PopupDismissInLoopTest` 3。
+  `ReminderOnlyPlanTest` 9、`WaitUntilTest` 3、`PopupDismissInLoopTest` 4、`ActionEffectInLoopTest` 3。
 - 每条先红测试再改（纯提醒那 5 个在修之前确实是红的）。
 - 变异：见下节。
 - agent 全量 + 四模块串行 `--rerun-tasks` 见交付时的命令输出。

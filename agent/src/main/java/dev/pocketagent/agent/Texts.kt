@@ -104,6 +104,14 @@ enum class TextKey {
      * the same thing anyway — which is the model's behaviour, not the phone's.
      */
     ReasonStalled,
+
+    /**
+     * The step the loop inserts when it dismisses an ad or a permission sheet.
+     *
+     * The label is the button's own text, which is already in the app's language; only the sentence around it
+     * needs translating.
+     */
+    PopupClosed,
     ReasonEngine,
     ReasonUncertain,
     /** "I could not read the screen of %1$s." */

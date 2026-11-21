@@ -24,6 +24,7 @@ object FixedTexts : Texts {
         TextKey.ReasonTime -> "this task has run out of time"
         TextKey.ReasonStranded -> "the screen stopped changing"
         TextKey.ReasonStalled -> "it kept doing the same thing on the same screen"
+        TextKey.PopupClosed -> "Closed a popup: ${args.getOrNull(0)}"
         TextKey.ReasonEngine -> "the phone would not carry out the step"
         TextKey.ReasonUncertain -> "I could not tell whether the last step happened, so I did not repeat it"
         TextKey.ReasonNoView -> "I could not read the screen of ${args.getOrNull(0)}"
