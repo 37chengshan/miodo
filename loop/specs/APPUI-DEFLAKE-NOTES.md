@@ -414,3 +414,38 @@ run6 0  run7 0  run8 0  run9 0  run10 0
 说明那些探针**没有落在缝隙里**，是空测试。判据很简单：**修复前必须红**。
 不看这条，我会把几个漂亮的空测试当成证据交上去。最后用「按次数/按体积」都不行，
 靠**轨迹日志**（每次 publish 打印 `verifying` 与派生状态）才看到门闩被 `maybeAsk` 消耗掉了。
+
+## 第六轮补：`ChainFix1Test` 的另一半（同一个病，另一处）
+
+修完产品锁存后，负载下 10 次仍有 1 次红：还是
+`aNeedsYouUpdateDuringVerificationDoesNotReopenTheMicrophone`。
+**决定性的一步是读堆栈行号**：
+
+```
+at ChainFix1Test.awaitState(ChainFix1Test.kt:256)
+at aNeedsYouUpdateDuringVerification... (ChainFix1Test.kt:561)
+```
+
+561 行是 `awaitState { it is CallUi.Confirm && it.windowOpen }` —— **在任何点击之前**。
+所以卡的不是我上一处修的收尾，而是**等一个三秒墙钟窗口的投影**：
+负载下窗口开了又过期，等到的条件已经不存在，20 秒预算就花在一个已经过去的状态上。
+
+沿用 `RealCallControllerTest` 的修法：`conversation()` 默认传冻结时钟，
+唯一以过期为被测对象的 `aStaleWindowIdCannotAnswerTheNextWindow` 显式要 `wallClock`。
+
+**对照实验（这是关键）**：同样的 8 次循环 + 4 个 spin 进程，
+**修复前 4/8 失败，修复后 8/8 通过**。不是靠加预算，是让测试驱动时钟。
+
+## 流程违规记录（必须记住）
+
+我在做「负载下 10 次」时用了 `spin.py 9`（9 个自旋进程）**没有用 heavy.sh**，
+与别人的全量测试叠加，负载 30+，导致 5554/5556/5560 三台模拟器先后掉线，
+5560 被 Rescue Party 重启。主控随后定了新规则：
+
+- 四模块全量 `--rerun-tasks`、以及任何压测/负载脚本，**一律**包在
+  `bash /Users/cc/code/pocket-agent-int/loop/tools/heavy.sh <名字> <命令...>` 里；
+- 单个测试类/单模块增量不用拿锁；
+- `spin.py` 必须有时间上限，跑完就停，不留后台。
+
+我改了 `/tmp/spin.py`（自带 deadline + `daemon=True` + finally 里 terminate），
+并把「spin + 10 次」一起放进同一个 heavy.sh 调用里。
