@@ -213,63 +213,108 @@ object AdbShell {
             throw IllegalStateException("shell open refused: 0x%08x".format(opened.command))
         }
         val remote = opened.arg0
-        return object : LiveShell {
-            @Volatile private var closed = false
+        return LiveStream(input, output, remote, ssl) { timeout ->
+            // A bounded wait on this call only, restored afterwards: leaving a short timeout on the socket breaks
+            // the TLS record layer (`readFully` of a record that is still in flight throws), and it would also
+            // apply to the frames the protocol writes here.
+            val previous = runCatching { ssl.soTimeout }.getOrDefault(0)
+            runCatching { ssl.soTimeout = timeout }
+            previous
+        }
+    }
 
-            override fun write(data: ByteArray, length: Int) {
-                if (closed) throw IllegalStateException("shell is closed")
-                output.write(frame(WRTE, 1, remote, data.copyOf(length)))
+    /**
+     * One open `shell:` stream: writes are acknowledged, reads hand back the child's output.
+     *
+     * vivo 11-21: every command after start-up failed with `write refused: 0x45545257` — 0x45545257 is WRTE. The
+     * helper had printed a line (its output arrives as a WRTE) just as a command went out, and `write` took the next
+     * packet to be the OKAY for its own write. The helper's line was dropped too, which is why "nothing the helper
+     * printed after start-up ever arrived" on the emulator. So: output that arrives while a write waits for its
+     * OKAY is kept for the next read, a packet larger than the caller's buffer keeps its remainder, and the reader
+     * and the writer never read the socket at the same time.
+     */
+    internal class LiveStream(
+        private val input: DataInputStream,
+        private val output: java.io.OutputStream,
+        private val remote: Int,
+        private val socket: java.io.Closeable?,
+        /** Sets a read timeout for one wait and returns the previous one; null when there is no socket. */
+        private val setTimeout: ((Int) -> Int)?,
+    ) : LiveShell {
+        private val io = Any()
+        private val inbox = java.io.ByteArrayOutputStream()
+        @Volatile private var closed = false
+
+        override fun write(data: ByteArray, length: Int) {
+            if (closed) throw IllegalStateException("shell is closed")
+            synchronized(io) {
+                output.write(AdbShell.frame(WRTE, 1, remote, data.copyOf(length)))
                 output.flush()
                 // Every write is acknowledged; skipping the read desynchronises the stream.
-                val ack = read(input)
-                if (ack.command != OKAY) throw IllegalStateException("write refused: 0x%08x".format(ack.command))
-            }
-
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
                 while (true) {
-                    // A bounded wait on this call only, restored afterwards: leaving a short timeout on
-                    // the socket breaks the TLS record layer (`readFully` of a record that is still in
-                    // flight throws), and it would also apply to the frames the protocol writes here.
-                    val previous = runCatching { ssl.soTimeout }.getOrDefault(0)
-                    runCatching { ssl.soTimeout = SERVICE_READ_TIMEOUT_MS }
-                    val f = try {
-                        read(input)
-                    } catch (timeout: java.net.SocketTimeoutException) {
-                        // "Nothing yet" is not end of stream: the caller has its own deadline.
-                        runCatching { ssl.soTimeout = previous }
-                        return 0
-                    } catch (t: Throwable) {
-                        runCatching { ssl.soTimeout = previous }
-                        return -1
-                    } finally {
-                        runCatching { ssl.soTimeout = previous }
-                    }
+                    val f = AdbShell.read(input)
                     when (f.command) {
-                        WRTE -> {
-                            val n = minOf(f.data.size, length)
-                            f.data.copyInto(buffer, offset, 0, n)
-                            runCatching {
-                                output.write(frame(OKAY, 1, f.arg0))
-                                output.flush()
-                            }
-                            return n
-                        }
-                        OKAY -> continue
-                        CLSE -> return -1
-                        else -> return -1
+                        OKAY -> return
+                        WRTE -> keep(f)
+                        CLSE -> throw IllegalStateException("shell closed while writing")
+                        else -> throw IllegalStateException("write refused: 0x%08x".format(f.command))
                     }
                 }
             }
+        }
 
-            override fun close() {
-                if (closed) return
-                closed = true
-                runCatching {
-                    output.write(frame(CLSE, 1, remote))
-                    output.flush()
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = synchronized(io) {
+            if (inbox.size() > 0) return drain(buffer, offset, length)
+            while (true) {
+                val previous = setTimeout?.invoke(SERVICE_READ_TIMEOUT_MS)
+                val f = try {
+                    read(input)
+                } catch (timeout: java.net.SocketTimeoutException) {
+                    // "Nothing yet" is not end of stream: the caller has its own deadline.
+                    return 0
+                } catch (t: Throwable) {
+                    return -1
+                } finally {
+                    if (previous != null) setTimeout.invoke(previous)
                 }
-                runCatching { ssl.close() }
+                when (f.command) {
+                    WRTE -> {
+                        keep(f)
+                        return drain(buffer, offset, length)
+                    }
+                    OKAY -> continue
+                    else -> return -1
+                }
             }
+            @Suppress("UNREACHABLE_CODE") -1
+        }
+
+        /** Stores a WRTE's payload for the next read and acknowledges it, as adbd expects before sending more. */
+        private fun keep(f: Frame) {
+            inbox.write(f.data)
+            runCatching {
+                output.write(AdbShell.frame(OKAY, 1, f.arg0))
+                output.flush()
+            }
+        }
+
+        private fun drain(buffer: ByteArray, offset: Int, length: Int): Int {
+            val all = inbox.toByteArray()
+            val n = minOf(all.size, length)
+            all.copyInto(buffer, offset, 0, n)
+            inbox.reset()
+            if (n < all.size) inbox.write(all, n, all.size - n)
+            return n
+        }
+
+        override fun close() {
+            if (closed) return
+            closed = true
+            runCatching {
+                output.write(AdbShell.frame(CLSE, 1, remote))
+                output.flush()
+            }
+            runCatching { socket?.close() }
         }
     }
 
