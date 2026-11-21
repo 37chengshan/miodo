@@ -180,3 +180,8 @@ OCR 已找到不发；**OCR 跑了但没答上**要发；`wanted` 为空时 OCR 
 4. provider list 的 UI（W5c）还没写；resolver 两个来源都支持，list 为空时回落到单模型设置。
 5. 两次调用各 20 s 超时；最坏 40 s 会吃掉一步的预算。这是“宁可慢也不跳过复看”的取舍。真机若太慢，下一步是
    把确认调用降到 10 s，或只对 `unverified` 的框做复看（需要再讨论，不在本轮偷改）。
+
+**验收（提交 `17b6596`）**：四模块串行 `--rerun-tasks`，四个 exit=0，**2079 tests / 0 failures / 0 errors**
+（m0c-core 608、m0c-lib 183、agent 927、appui 361）。本轮新增 45 条（agent 40 + appui 5），全量在
+`heavy.sh b-vision-final` 的锁下跑完。合 `t10/integrate f9b1a27` 无冲突。
+
