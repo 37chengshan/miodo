@@ -21,6 +21,7 @@ import dev.pocketagent.memory.MemoryBlock
 import dev.pocketagent.memory.MemoryContext
 import dev.pocketagent.memory.MemoryEdit
 import dev.pocketagent.memory.MemoryItem
+import dev.pocketagent.memory.MemoryPersistence
 import dev.pocketagent.memory.MemoryStore
 import dev.pocketagent.memory.MemoryUndo
 import dev.pocketagent.secrets.AndroidKeystoreCrypto
@@ -89,33 +90,64 @@ interface MemoryPort {
  * [items] is the page's list (newest first, pinned first inside that); [byApp] is the same list grouped for display.
  * Both are republished on every mutation, so a page left open while the owner says 记住… updates itself.
  */
-class MemoryRuntime(context: Context) : MemoryPort {
+class MemoryRuntime(
+    context: Context,
+    /**
+     * Where the list lives. The real one is the encrypted file; a test passes an in-memory one to ask *when* the
+     * list is read, which the production cipher would only make slower to observe.
+     */
+    persistence: MemoryPersistence = EncryptedMemoryFile(
+        File(context.applicationContext.filesDir, "memory"),
+        MemoryCrypto(),
+    ),
+) : MemoryPort {
 
-    private val app = context.applicationContext
-
-    private val store = MemoryStore(
-        persistence = EncryptedMemoryFile(File(app.filesDir, "memory"), MemoryCrypto()),
-    )
+    private val store = MemoryStore(persistence = persistence)
 
     private val _items = MutableStateFlow<List<MemoryItem>>(emptyList())
-    override val items: StateFlow<List<MemoryItem>> = _items.asStateFlow()
+
+    /** The one read-only view of [_items], so every reader collects the same flow instance. */
+    private val itemsFlow: StateFlow<List<MemoryItem>> = _items.asStateFlow()
+
+    /**
+     * Reads the file on the first use that needs it, not on construction.
+     *
+     * The session builds this on the way into the app, on the main thread: a decrypt plus a file read there is time
+     * taken off the first frame. Nothing may answer from the store before it has been read — a store command arriving
+     * in that window would be written to an empty list and could replace the owner's memories — so every entry point
+     * below goes through [ensureLoaded] first.
+     */
+    @Volatile
+    private var loaded = false
+    private val loadLock = Any()
+
+    private fun ensureLoaded() {
+        if (loaded) return
+        synchronized(loadLock) { if (!loaded) reload() }
+    }
+
+    override val items: StateFlow<List<MemoryItem>>
+        get() { ensureLoaded(); return itemsFlow }
 
     /** True when the last read had to move a file aside; the page says so once and then the owner can clear it. */
-    val brokenFile: StateFlow<String?> get() = _broken
+    val brokenFile: StateFlow<String?>
+        get() { ensureLoaded(); return _broken }
     private val _broken = MutableStateFlow<String?>(null)
 
     /** Grouped for the memory page: the app's package (or null for about me) → its memories, newest first. */
-    override fun byApp(): Map<String?, List<MemoryItem>> = _items.value.groupBy { it.appPackage }
-
-    init {
-        reload()
+    override fun byApp(): Map<String?, List<MemoryItem>> {
+        ensureLoaded()
+        return _items.value.groupBy { it.appPackage }
     }
 
-    /** Reads the file. Called once at construction and after a wipe; a page does not need to call it. */
+    /**
+     * Reads the file now. Called by [ensureLoaded] on first use and after a wipe; a page does not need to call it.
+     */
     fun reload() {
-        val loaded = runCatching { store.load() }.getOrElse { emptyList() }
+        val read = runCatching { store.load() }.getOrElse { emptyList() }
         _broken.value = store.brokenFile
-        publish(loaded)
+        publish(read)
+        loaded = true
     }
 
     /**
@@ -125,30 +157,35 @@ class MemoryRuntime(context: Context) : MemoryPort {
      * because only it knows the plan.
      */
     override fun remember(content: String, quote: String, appPackage: String?): MemoryEdit {
+        ensureLoaded()
         val edit = store.remember(content = content, quote = quote, appPackage = appPackage)
         if (edit is MemoryEdit.Stored) publish(store.all())
         return edit
     }
 
     override fun forget(text: String): MemoryEdit {
+        ensureLoaded()
         val edit = store.forget(text)
         if (edit is MemoryEdit.Forgotten) publish(store.all())
         return edit
     }
 
     override fun undo(undo: MemoryUndo): MemoryEdit {
+        ensureLoaded()
         val edit = store.undo(undo)
         if (edit is MemoryEdit.Stored) publish(store.all())
         return edit
     }
 
     override fun remove(id: String): Boolean {
+        ensureLoaded()
         val removed = store.remove(id)
         if (removed) publish(store.all())
         return removed
     }
 
     override fun setPinned(id: String, pinned: Boolean): Boolean {
+        ensureLoaded()
         val changed = store.setPinned(id, pinned)
         if (changed) publish(store.all())
         return changed
@@ -156,6 +193,7 @@ class MemoryRuntime(context: Context) : MemoryPort {
 
     /** Clear everything. Returns how many were removed, for the page's confirmation line. */
     override fun clearAll(): Int {
+        ensureLoaded()
         val removed = store.clearAll()
         publish(store.all())
         return removed
@@ -167,7 +205,10 @@ class MemoryRuntime(context: Context) : MemoryPort {
      * Reads the current list rather than a cached copy: a memory stored a second ago must be usable by the next
      * plan, and this is the path that decides whether it will be.
      */
-    override fun block(goal: String?, appPackage: String?): MemoryBlock = MemoryContext.build(_items.value, goal, appPackage)
+    override fun block(goal: String?, appPackage: String?): MemoryBlock {
+        ensureLoaded()
+        return MemoryContext.build(_items.value, goal, appPackage)
+    }
 
     private fun publish(items: List<MemoryItem>) {
         _items.value = items

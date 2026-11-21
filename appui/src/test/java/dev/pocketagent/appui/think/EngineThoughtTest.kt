@@ -73,6 +73,23 @@ class EngineThoughtTest {
     }
 
     private var probe: EngineSession? = null
+
+    /**
+     * Waits for a planner's latch while pumping the main looper.
+     *
+     * The session resolves knowledge and memory on IO before it asks the planner, and its coroutine resumes on
+     * Main between the two: under Robolectric that resumption is a main-looper message this test thread owns. A
+     * plain `latch.await` would hold the looper down and the planner would never be reached.
+     */
+    private fun awaitPlanner(latch: java.util.concurrent.CountDownLatch, what: String) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (latch.await(20, java.util.concurrent.TimeUnit.MILLISECONDS)) return
+            Thread.sleep(10)
+        }
+        throw AssertionError("$what did not happen within 5000ms; rows=${lastRows()}")
+    }
     private fun lastRows(): List<Row> = probe?.state?.value?.rows ?: emptyList()
 
     /**
@@ -125,7 +142,7 @@ class EngineThoughtTest {
             awaitRows { session.state.value.rows.filterIsInstance<Row.Thought>().single().text == "先想" }
             // The second piece is written on the planner's thread: under load it can still be on its way when the
             // first is published. Stop only after it was handed over — that is the case this test is about.
-            assertTrue(planner.wrote.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            awaitPlanner(planner.wrote, "the planner wrote both pieces")
             session.stop()
             val ended = session.state.value.rows.filterIsInstance<Row.Thought>().single()
             assertNotNull("stop ends the row", ended.endedAt)
@@ -236,7 +253,7 @@ class EngineThoughtTest {
         val session = session(planner).also { probe = it }
         try {
             session.send("x")
-            assertTrue("the planner started", planner.entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            awaitPlanner(planner.entered, "the planner started")
             awaitRows { session.state.value.rows.filterIsInstance<Row.Thought>().any { it.text.isNotEmpty() } }
             session.stop()
             val atStop = session.state.value.rows.filterIsInstance<Row.Thought>().single()
@@ -294,7 +311,7 @@ class EngineThoughtTest {
         val session = session(planner).also { probe = it }
         try {
             session.send("x")
-            assertTrue("both pieces were produced", planner.planning.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            awaitPlanner(planner.planning, "both pieces were produced")
             // The flush is a coroutine delay on the main looper: advancing its clock is what fires it.
             val deadline = System.currentTimeMillis() + 3_000
             while (System.currentTimeMillis() < deadline &&
