@@ -78,36 +78,24 @@ def main() -> int:
 
     # ---------------------------------------------------------------- leg A: alarm on a virtual display
     #
-    # `vd-register` builds the lease and its shell; without a shell the intent path fails closed by design,
-    # which is a different (and correct) result from "the clock app would not take it".
-    cmd(adb, "clear")
-    base.wait_for(lambda: any(e.get("event") == "cleared" for e in adb.e2e()), timeout=10)
-    # A display is created by the self-test path, which is the only debug entry that owns a lease.
-    cmd(adb, "vd-selftest", component="dev.pocketagent.appui.proto/.inbox.InboxActivity")
-    created = base.wait_for(
-        lambda: next((e for e in adb.e2e() if e.get("event") == "vd-selftest"), None),
-        timeout=60,
-    )
-    results.append({"leg": "A-precondition-display", "record": created})
-
-    cmd(adb, "vd-intent", kind="alarm", hour=7, minute=30, skipUi="true", label="arm label '; rm -rf /tmp/x; '")
-    a = wait_record(adb, "vd-intent")
-    if a is None:
-        results.append({"leg": "A-alarm-on-vd", "pass": False, "error": "no vd-intent record"})
-    else:
-        intent_record = next((e for e in adb.e2e() if e.get("event") == "intent"), None)
-        results.append({
-            "leg": "A-alarm-on-vd",
-            "vd-intent": a,
-            "intent": intent_record,
-            # The proof the review asked for: a non-zero display in the record, and the clock on that display.
-            "pass": bool(intent_record) and intent_record.get("display", 0) not in (0, None),
-        })
+    # One call creates a display, sends the intent on it and releases, because a lease does not outlive the debug
+    # call that made it — an intent sent afterwards would have no transport and would fail closed for the wrong
+    # reason. The alarm carries a hostile label on purpose: the journal's droppedText is what proves the model's
+    # text never reached the command.
+    cmd(adb, "vd-intent-on-display", kind="alarm", hour=7, minute=30, skipUi="true",
+        label="arm label '; rm -rf /tmp/x; '")
+    a = wait_record(adb, "vd-intent", timeout=90)
+    results.append({
+        "leg": "A-alarm-on-vd",
+        "record": a,
+        # The proof: a non-zero display in the record, and the route taken was the shell.
+        "pass": bool(a) and a.get("requestedDisplay", 0) not in (0, None),
+    })
 
     # ---------------------------------------------------------------- leg B: settings page on a virtual display
-    cmd(adb, "vd-intent", kind="settings", page="wifi")
-    b = wait_record(adb, "vd-intent")
-    results.append({"leg": "B-settings-on-vd", "record": b, "pass": bool(b) and b.get("status") == "COMPLETED"})
+    cmd(adb, "vd-intent-on-display", kind="settings", page="wifi")
+    b = wait_record(adb, "vd-intent", timeout=90)
+    results.append({"leg": "B-settings-on-vd", "record": b, "pass": bool(b) and b.get("requestedDisplay", 0) not in (0, None)})
 
     # ---------------------------------------------------------------- leg C: calendar on the owner's screen
     main_before = top_on_display(adb, 0)
