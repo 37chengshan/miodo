@@ -133,4 +133,5 @@
     <string name="agent_memory_refused_full">我记满了，去记忆页删掉一些再记</string>
     <string name="agent_memory_undo_expired">撤销的时间过了</string>
     <string name="agent_memory_cleared">已清空 %1$s 条记忆</string>
+    <string name="agent_calendar_handed_over">日历已经在你的屏幕上打开，确认保存就好。</string>
 </resources>

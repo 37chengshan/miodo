@@ -30,6 +30,24 @@ enum class SensitivityReason {
      */
     SENSITIVE_FIELD,
 
+    /**
+     * A system action that would leave the phone with nothing to confirm it.
+     *
+     * Its own reason rather than one borrowed from the tap list: this is not "the label looks like a send", it is
+     * "the platform would do this silently". Nothing the owner can tap changes it, so it is refused rather than
+     * approved.
+     */
+    SYSTEM_UNCONFIRMED,
+
+    /**
+     * A system intent the owner must confirm before it is sent.
+     *
+     * Its own reason so the approval path can tell an intent from a tap: an intent has no element to bind to, no
+     * digest to revalidate and no display to check — the ticket is the owner's word about a specific event, and the
+     * thing to verify afterwards is that the intent was the one they saw.
+     */
+    OUTWARD_INTENT,
+
     NONE,
 }
 
@@ -125,6 +143,18 @@ object SensitivityRules {
         // Before anything else about the observation: a credential field is refused, not approved.
         if (request.params is ActionParams.SetText && observation != null && isCredentialTarget(request, observation)) {
             return SensitivityReason.SENSITIVE_FIELD
+        }
+        // A system intent is judged by what it would do, not by what is on screen: there is no screen.
+        (request.params as? ActionParams.System)?.let { sys ->
+            return when (dev.pocketagent.sysintent.SystemIntents.need(sys.intent)) {
+                dev.pocketagent.sysintent.ApprovalNeed.NONE -> SensitivityReason.NONE
+                // The owner confirms on our own card before anything is sent. The calendar's editor cannot be the
+                // confirmation: on a virtual display it opens where the owner cannot see it, and the model can tap
+                // its save button, so "the system confirmed" would mean "the model confirmed".
+                dev.pocketagent.sysintent.ApprovalNeed.OWNER_CARD -> SensitivityReason.OUTWARD_INTENT
+                // Nothing would ask, so this apprefuses rather than sending it.
+                dev.pocketagent.sysintent.ApprovalNeed.NEVER -> SensitivityReason.SYSTEM_UNCONFIRMED
+            }
         }
         if (observation == null) {
             return when (request.params) {

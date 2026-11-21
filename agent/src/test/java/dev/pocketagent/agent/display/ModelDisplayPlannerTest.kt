@@ -51,8 +51,14 @@ class ModelDisplayPlannerTest {
             // W1b added scroll_to and wait_until: a search and a wait each need several reads, and letting the
             // model do them by hand costs a turn per swipe and lets it act on a screen it has not read since the
             // move. Both submit gestures through the same gate as any other action.
+            // W5b added the four system intents: an alarm, a timer, a calendar editor and a whitelisted settings
+            // page. None of them names a ref and none of them reads the screen — that is the point, since setting
+            // an alarm by tapping through the clock app breaks whenever that app changes its layout. They still go
+            // through the gate, as their own action kind.
             listOf(
-                "tap_text", "tap", "type", "scroll", "back", "wait", "scroll_to", "wait_until", "done", "ask_user",
+                "tap_text", "tap", "type", "scroll", "back", "wait", "scroll_to", "wait_until",
+                "set_alarm", "set_timer", "add_calendar_event", "open_settings",
+                "done", "ask_user",
             ),
             names,
         )

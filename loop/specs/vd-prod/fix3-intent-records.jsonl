@@ -1,0 +1,6 @@
+{"ts":1795237325655,"event":"intent","actionId":"arms-intent","display":2,"ok":true,"result":"intent","droppedText":"label"}
+{"ts":1795237325657,"event":"vd-intent","kind":"alarm","requestedDisplay":2,"targetDisplay":2,"status":"COMPLETED","reason":"intent"}
+{"ts":1795237327219,"event":"intent","actionId":"arms-intent","display":3,"ok":true,"result":"intent","droppedText":""}
+{"ts":1795237327219,"event":"vd-intent","kind":"settings","requestedDisplay":3,"targetDisplay":3,"status":"COMPLETED","reason":"intent"}
+{"ts":1795237327673,"event":"intent","actionId":"arms-intent","action":"android.intent.action.INSERT","display":0,"ok":true}
+{"ts":1795237327673,"event":"vd-intent","kind":"event","requestedDisplay":0,"targetDisplay":0,"status":"COMPLETED","reason":"intent"}

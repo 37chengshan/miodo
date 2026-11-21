@@ -2074,6 +2074,72 @@ class M0cService : AccessibilityService() {
         }, "m0c-vd-selftest").start()
     }
 
+    /** Builds a system intent from a debug command's extras, or null for an unknown kind. */
+    private fun systemIntentFor(
+        kind: String,
+        extras: android.content.Intent,
+    ): dev.pocketagent.sysintent.SystemIntent? = when (kind) {
+        "alarm" -> dev.pocketagent.sysintent.SystemIntent.SetAlarm(
+            hour = extras.getStringExtra("hour")?.toIntOrNull() ?: 7,
+            minute = extras.getStringExtra("minute")?.toIntOrNull() ?: 30,
+            label = extras.getStringExtra("label"),
+            skipUi = extras.getStringExtra("skipUi") != "false",
+        )
+        "timer" -> dev.pocketagent.sysintent.SystemIntent.SetTimer(
+            seconds = extras.getStringExtra("seconds")?.toIntOrNull() ?: 60,
+            label = extras.getStringExtra("label"),
+        )
+        "settings" -> dev.pocketagent.sysintent.SystemIntent.OpenSettings(
+            dev.pocketagent.sysintent.SettingsPage.fromWire(extras.getStringExtra("page"))
+                ?: dev.pocketagent.sysintent.SettingsPage.WIFI,
+        )
+        "event" -> dev.pocketagent.sysintent.SystemIntent.AddEvent(
+            title = extras.getStringExtra("title") ?: "自检日程",
+            beginMs = System.currentTimeMillis() + 3_600_000L,
+        )
+        else -> null
+    }
+
+    /**
+     * Sends [built] through the real input backend, and reports the display it was aimed at plus the outcome.
+     *
+     * The same backend the engine dispatches to, so what a device leg exercises is the actual route — the lease
+     * shell for a virtual display, `startActivity` for the owner's screen — and not a second implementation that
+     * could disagree with it.
+     */
+    private fun sendIntentOn(
+        built: dev.pocketagent.sysintent.SystemIntent,
+        displayId: Int,
+    ): Pair<Int, ActionResult> {
+        val target = dev.pocketagent.sysintent.SystemIntents.targetDisplay(built, displayId)
+        val backend = DeviceInputBackend(this)
+        val request = ActionRequest(
+            actionId = "arms-intent",
+            toolCallId = "arms-intent",
+            observationGeneration = 0,
+            target = ActionTarget("", targetPackage, 0, WindowType.APPLICATION, null, null)
+                .copy(displayId = displayId),
+            params = ActionParams.System(built),
+            deadline = System.currentTimeMillis() + 60_000L,
+        )
+        val outcome = runCatching {
+            val prep = backend.prepare(
+                request = request,
+                sensitive = false,
+                policy = dev.pocketagent.contracts.InputPolicy(),
+                cancelled = { false },
+            )
+            when (prep) {
+                is dev.pocketagent.contracts.InputPreparationResult.Ready ->
+                    backend.commit(prep.preparation).awaitResult()
+                is dev.pocketagent.contracts.InputPreparationResult.Failed -> prep.result
+            }
+        }.getOrElse {
+            ActionResult(ActionStatus.NOT_DISPATCHED, "exception:" + it.javaClass.simpleName)
+        }
+        return target to outcome
+    }
+
     /** The transport of a registered lease, for the self-test's own launch. */
     private fun transportOf(lease: dev.pocketagent.m0c.display.VirtualDisplayLease) =
         displayLeases[lease.displayId]?.transport
@@ -2170,6 +2236,81 @@ class M0cService : AccessibilityService() {
                     )
                     Log.i(TAG, "pair ok=${result.ok} port=$port detail=${result.detail.take(120)}")
                 }, "m0c-pair").start()
+            }
+            // W5b FIX3 device legs: create a virtual display, send one system intent **on it**, then release — all in
+            // one lifecycle. A separate entry point from `vd-selftest` because that one releases in `finally`, so a
+            // lease never outlives the call and an intent sent afterwards would have no transport to go through. Doing
+            // both here is what lets a device run prove the shell route rather than assume it.
+            "vd-intent-on-display" -> {
+                val kind = intent.getStringExtra("kind").orEmpty()
+                val built = systemIntentFor(kind, intent)
+                Thread({
+                    var release: (suspend () -> Unit)? = null
+                    try {
+                        if (built == null) {
+                            recorder.record("vd-intent", mapOf("ok" to false, "reason" to "unknown_kind", "kind" to kind))
+                            return@Thread
+                        }
+                        val display = kotlinx.coroutines.runBlocking {
+                            taskDisplay(dev.pocketagent.m0c.display.DisplayMode.VirtualOnly).start()
+                        }
+                        if (display !is dev.pocketagent.m0c.display.TaskDisplayStart.OnVirtual) {
+                            recorder.record(
+                                "vd-intent",
+                                mapOf("kind" to kind, "ok" to false, "reason" to "no_display", "detail" to display.toString()),
+                            )
+                            return@Thread
+                        }
+                        release = display.release
+                        val displayId = display.lease.displayId
+                        val outcome = sendIntentOn(built, displayId)
+                        recorder.record(
+                            "vd-intent",
+                            mapOf(
+                                "kind" to kind,
+                                "requestedDisplay" to displayId,
+                                "targetDisplay" to outcome.first,
+                                "status" to outcome.second.status.name,
+                                "reason" to outcome.second.reason,
+                            ),
+                        )
+                    } catch (t: Throwable) {
+                        recorder.record(
+                            "vd-intent",
+                            mapOf("kind" to kind, "ok" to false, "reason" to "exception:" + t.javaClass.simpleName),
+                        )
+                    } finally {
+                        runCatching { kotlinx.coroutines.runBlocking { release?.invoke() } }
+                    }
+                }, "m0c-vd-intent").start()
+            }
+            // W5b FIX3 device legs: drive a system intent through the same path the loop uses, so the journal's
+            // `intent` record (display, ok, result, droppedText) is real evidence rather than a claim. This is a
+            // debug entry point like `pair` and `vd-register`: it submits through the engine, so the gate and the
+            // approval card are in the path exactly as they are for a task.
+            // Sends one intent on whatever display the service is currently bound to — the owner's when no lease
+            // exists, which is the calendar's own case. Uses the same helpers as the entry point above.
+            "vd-intent" -> {
+                val kind = intent.getStringExtra("kind").orEmpty()
+                val built = systemIntentFor(kind, intent)
+                if (built == null) {
+                    recorder.record("vd-intent", mapOf("ok" to false, "reason" to "unknown_kind", "kind" to kind))
+                } else {
+                    Thread({
+                        val displayId = taskDisplayId()
+                        val (target, result) = sendIntentOn(built, displayId)
+                        recorder.record(
+                            "vd-intent",
+                            mapOf(
+                                "kind" to kind,
+                                "requestedDisplay" to displayId,
+                                "targetDisplay" to target,
+                                "status" to result.status.name,
+                                "reason" to result.reason,
+                            ),
+                        )
+                    }, "vd-intent").start()
+                }
             }
             // VD-PROD-A item 5: the same create → launch → observe → release sequence the loop runs.
             "vd-selftest" -> vdSelfTest(

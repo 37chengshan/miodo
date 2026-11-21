@@ -191,12 +191,21 @@ class DisplayPlanningView private constructor(
 }
 
 /**
- * The line a verified step shows the owner. Built from the dispatched request, so it names what happened
- * (which role, which label) rather than what the model intended to do.
+ * The answer marker for a calendar event that was handed to its own editor.
+ *
+ * A marker rather than a sentence so this module stays free of user-facing copy; the session renders it through
+ * `TextKey.CalendarHandedOver`. It is deliberately a value the model could never produce, so it cannot be confused
+ * with a model-written answer.
  */
+internal const val CALENDAR_HANDED_OVER = "\u0000calendar-handed-over"
+
 /** A search target on the step line: enough to recognise it, never the whole text of a long label. */
 private fun labelize(text: String): String = if (text.length <= 24) text else text.take(22) + "…"
 
+/**
+ * The line a verified step shows the owner. Built from the dispatched request, so it names what happened
+ * (which role, which label) rather than what the model intended to do.
+ */
 internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
     val node = nodes.firstOrNull { it.ref == (tool as? DisplayTool.NodeAction)?.ref }
     val label = node?.label?.takeIf { it.isNotBlank() } ?: node?.role?.name?.lowercase()
@@ -210,6 +219,7 @@ internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
         is DisplayTool.Back -> "back"
         is DisplayTool.Done -> "done"
         is DisplayTool.AskUser -> "ask"
+        is DisplayTool.SystemAction -> "system:" + tool.intent.javaClass.simpleName
         is DisplayTool.ScrollTo -> "scroll_to:" + labelize(tool.text)
         is DisplayTool.WaitUntil -> "wait_until:" + labelize(tool.text) + if (tool.gone) " (gone)" else ""
     }
@@ -242,6 +252,14 @@ sealed interface DisplayTool {
     data class TapText(val index: Int, val x: Int, val y: Int) : DisplayTool
 
     data object Wait : DisplayTool
+
+    /**
+     * A system action: an alarm, a timer, a calendar event, a settings page.
+     *
+     * Its own tool because it is its own kind of thing — it does not look at the screen and does not touch a ref.
+     * Reusing `tap` for it would make the gate judge a target that does not exist.
+     */
+    data class SystemAction(val intent: dev.pocketagent.sysintent.SystemIntent) : DisplayTool
 
     /**
      * Scroll until the text is on screen.
@@ -410,6 +428,36 @@ class DisplayAgentStep(
             // A wait submits nothing and is satisfied by the loop reading again: there is no gesture to make, and
             // the deadline belongs to the loop, which is the only place that sees it.
             is DisplayTool.WaitUntil -> DisplayStepResult.Refresh
+            // A system action goes through the gate like everything else. It names no element, so its target is the
+            // window as it stands — which is what the gate needs to record, and what a reviewer reads afterwards.
+            // A calendar event hands the screen to its own editor and the task is over: the model must not be the
+            // one to press save on a screen the owner may not even be able to see. Reported as done with what was
+            // sent, so the loop ends here rather than reading the editor as the next step.
+            is DisplayTool.SystemAction -> {
+                val request = ActionRequest(
+                    actionId = actionId,
+                    toolCallId = actionId,
+                    observationGeneration = view.stamp.generation,
+                    target = view.backTarget(),
+                    params = ActionParams.System(tool.intent),
+                    deadline = deadline,
+                )
+                val flow = aroundSubmit { submitter.submit(request, view.stamp) }
+                if (dev.pocketagent.sysintent.SystemIntents.handsOverAfterSending(tool.intent)) {
+                    // The intent opened an editor the owner finishes; the task's part is over. Ending here is the
+                    // rule that keeps the model from being the one to press save on a screen the owner cannot see —
+                    // and it is stateless, unlike a one-tap allowance that would have to be threaded through the gate.
+                    when (flow.state) {
+                        // The fact, not a sentence: the answer is rendered through `Texts` by the session, which is
+                        // where the app's language lives. This module holds no user-facing copy.
+                        dev.pocketagent.engine.TaskState.COMPLETED -> DisplayStepResult.Done(CALENDAR_HANDED_OVER)
+                        // Not approved, or it failed to launch: report that instead of pretending the event exists.
+                        else -> DisplayStepResult.Submitted(flow, view.stepLine(tool))
+                    }
+                } else {
+                    DisplayStepResult.Submitted(flow, view.stepLine(tool))
+                }
+            }
             is DisplayTool.NodeAction -> {
                 val target = view.target(tool.ref) ?: return DisplayStepResult.InvalidRef
                 val request = ActionRequest(

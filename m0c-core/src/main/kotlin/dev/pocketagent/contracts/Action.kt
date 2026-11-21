@@ -19,6 +19,14 @@ enum class ActionKind {
 
     /** Press and hold. Same coordinate path as [TAP_XY]; refused for a sensitive target. */
     LONG_PRESS,
+
+    /**
+     * A system intent: an alarm, a timer, a calendar event, a settings page.
+     *
+     * Its own kind rather than a flavour of tap: it has no target, no element and no screen, and every rule that
+     * reads a target has to be able to say so instead of inventing one.
+     */
+    SYSTEM_INTENT,
 }
 
 /**
@@ -65,6 +73,15 @@ sealed interface ActionParams {
      * press is refused at prepare time rather than being given a new path through the gate.
      */
     data object LongPress : ActionParams
+
+    /**
+     * A system intent, as an action the gate can judge.
+     *
+     * It carries no target element because there is nothing on screen to name — that is the point of the intent.
+     * Modelling it as a tap on some control would be a lie about what was asked, and the gate would then judge a
+     * target that does not exist.
+     */
+    data class System(val intent: dev.pocketagent.sysintent.SystemIntent) : ActionParams
 }
 
 val ActionParams.kind: ActionKind
@@ -76,6 +93,7 @@ val ActionParams.kind: ActionKind
         is ActionParams.Back -> ActionKind.BACK
         is ActionParams.Scroll -> ActionKind.SCROLL
         ActionParams.LongPress -> ActionKind.LONG_PRESS
+        is ActionParams.System -> ActionKind.SYSTEM_INTENT
     }
 
 /**

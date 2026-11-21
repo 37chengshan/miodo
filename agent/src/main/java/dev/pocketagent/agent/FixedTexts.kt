@@ -14,6 +14,7 @@ object FixedTexts : Texts {
         TextKey.LoopNotReady -> "I cannot drive ${args.getOrNull(0)} yet. Nothing was opened."
         TextKey.PlanReadyApp -> "Opening ${args.getOrNull(0)} and working through what is on screen."
         TextKey.LoopDone -> "Done: ${args.getOrNull(0)}"
+        TextKey.CalendarHandedOver -> "The calendar is open on your screen — confirm the save there."
         TextKey.LoopAsk -> "I need you: ${args.getOrNull(0)}"
         TextKey.LoopHandedBack -> "I stopped: ${args.getOrNull(0)}"
         TextKey.LoopLaunchRefused -> "I did not open ${args.getOrNull(0)}: ${args.getOrNull(1)}"
