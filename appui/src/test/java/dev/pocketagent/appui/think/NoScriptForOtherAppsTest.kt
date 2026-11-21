@@ -32,7 +32,9 @@ class NoScriptForOtherAppsTest {
 
     /** Records every command the session tries to send to the engine. */
     private class Engine {
-        val commands = mutableListOf<String?>()
+        // A planning thread writes this and the test reads it: a plain list would be a data race whose symptom is
+        // "the assertion saw one command fewer" (or a ConcurrentModificationException while printing a failure).
+        val commands: MutableList<String?> = java.util.concurrent.CopyOnWriteArrayList()
     }
 
     /** A planner that produces whatever plan the case wants, without a model. */

@@ -145,6 +145,11 @@ fun PairingPage(onBack: () -> Unit) {
     // The code arrives through a notification, so without them pairing cannot finish; Readiness re-reads on resume.
     val notifyOff = Need.Notifications in Readiness.missing.collectAsState().value
     val fix = rememberFixer(openModel = {})
+    // Walkthrough 11-20: on a phone whose developer options were never turned on, the old button landed on the
+    // platform's "not available" stub and nothing happened. Read again on resume: the owner comes back from turning it on.
+    fun readDevOn() = android.provider.Settings.Global.getInt(ctx.contentResolver, android.provider.Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
+    var devOn by remember { mutableStateOf(readDevOn()) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { devOn = readDevOn(); onPauseOrDispose {} }
     GroupedPage(stringResource(R.string.pair_title), onBack) {
         Section {
             val ok = state is DebugConnectionState.Ready
@@ -164,8 +169,24 @@ fun PairingPage(onBack: () -> Unit) {
             }
             StatusRow(stringResource(R.string.pair_title), pairingStateText(state), if (ok) t.green else t.amberInk, why, ok,
                 last = state !is DebugConnectionState.Disconnected && !VdLink.paired())
-            if (state is DebugConnectionState.Disconnected) SettingRow(stringResource(R.string.pair_reconnect), titleColor = t.blue, chevron = false, last = !VdLink.paired(),
-                onClick = { scope.launch { runCatching { port.reconnect() } } })
+            if (state is DebugConnectionState.Disconnected) {
+                // Walkthrough 11-20: with wireless debugging off (every reboot turns it off) the old row armed for
+                // minutes with no sign of life. Off → the row takes the owner to the switch; on → it shows it is
+                // connecting until the attempt ends. adb_wifi_enabled is a global setting any app may read.
+                var reconnecting by remember { mutableStateOf(false) }
+                val wirelessOn = remember(state) {
+                    android.provider.Settings.Global.getInt(ctx.contentResolver, "adb_wifi_enabled", 0) == 1
+                }
+                SettingRow(
+                    stringResource(when { reconnecting -> R.string.pair_state_connecting; wirelessOn -> R.string.pair_reconnect; else -> R.string.pair_turn_on_wireless }),
+                    titleColor = if (reconnecting) t.secondaryLabel else t.blue, chevron = false, last = !VdLink.paired(),
+                    onClick = {
+                        if (reconnecting) return@SettingRow
+                        if (!wirelessOn) openWirelessDebugging(ctx)
+                        scope.launch { reconnecting = true; try { runCatching { port.reconnect() } } finally { reconnecting = false } }
+                    },
+                )
+            }
             // Forgetting deletes the key, so it asks first; the safe answer is the big button.
             var askForget by remember { mutableStateOf(false) }
             if (VdLink.paired()) SettingRow(stringResource(R.string.pair_forget), titleColor = t.red, chevron = false, last = true,
@@ -175,19 +196,26 @@ fun PairingPage(onBack: () -> Unit) {
                 onConfirm = { askForget = false; scope.launch { runCatching { port?.forget() } } }, onCancel = { askForget = false })
         }
         if (!VdLink.paired()) {
-            Section(stringResource(R.string.pair_steps), footer = stringResource(R.string.pair_footer)) {
-                StepRow(1, stringResource(R.string.pair_step1), stringResource(R.string.pair_step1_sub))
-                StepRow(2, stringResource(R.string.pair_step2), stringResource(R.string.pair_step2_sub))
-                StepRow(3, stringResource(R.string.pair_step3), stringResource(R.string.pair_step3_sub), last = true)
+            Section(stringResource(if (devOn) R.string.pair_steps else R.string.pair_steps_four), footer = stringResource(R.string.pair_footer)) {
+                val first = if (devOn) 1 else 2
+                if (!devOn) StepRow(1, stringResource(R.string.pair_step0), stringResource(R.string.pair_step0_sub))
+                StepRow(first, stringResource(R.string.pair_step1), stringResource(R.string.pair_step1_sub))
+                StepRow(first + 1, stringResource(R.string.pair_step2), stringResource(R.string.pair_step2_sub))
+                StepRow(first + 2, stringResource(R.string.pair_step3), stringResource(R.string.pair_step3_sub), last = true)
             }
             Spacer(Modifier.height(16.dp))
             val waiting = state == DebugConnectionState.Pairing
             MainButton(stringResource(when {
                 notifyOff -> R.string.pair_allow_notify
+                !devOn -> R.string.pair_enable_dev
                 waiting -> R.string.pair_open_dev
                 else -> R.string.pair_start
             }), enabled = port != null) {
                 if (notifyOff) { fix(Need.Notifications); return@MainButton }
+                if (!devOn) {
+                    runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    return@MainButton
+                }
                 if (!waiting) port?.beginPairing()
                 openWirelessDebugging(ctx)
             }

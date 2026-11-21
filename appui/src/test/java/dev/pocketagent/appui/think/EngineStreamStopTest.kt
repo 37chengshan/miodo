@@ -38,7 +38,8 @@ class EngineStreamStopTest {
 
     /** Minimal in-memory stores: the secrets only have to be readable, the planner is the real one. */
     private class MapStore : KeyValueStore {
-        private val values = LinkedHashMap<String, String>()
+        // Filled from the client's worker thread, read by the test.
+        private val values: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap()
         override fun get(key: String): String? = values[key]
         override fun put(key: String, value: String): Boolean {
             values[key] = value

@@ -86,7 +86,9 @@ class TaskNotifier(context: Context) {
             .build()
         lastMain = n
         post(ID_PROGRESS, n)
-        if (alert) post(ID_ATTENTION, base(ATTENTION).setContentTitle(title).setContentText(text).setAutoCancel(true)
+        // The owner looking at our own card does not need a heads-up on top of it (walkthrough 11-20); after a
+        // take-over they are in another app, foreground is false, and this is how they hear.
+        if (alert && !foreground) post(ID_ATTENTION, base(ATTENTION).setContentTitle(title).setContentText(text).setAutoCancel(true)
             .setTimeoutAfter(10_000).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public).build())
         else nm.cancel(ID_ATTENTION)
     }

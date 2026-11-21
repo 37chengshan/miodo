@@ -40,6 +40,9 @@
     <string name="agent_loop_handed_back">我停下来了：%1$s</string>
     <string name="agent_loop_launch_refused">我没有打开 %1$s：%2$s</string>
     <string name="agent_virtual_fell_back">我没能开出隐藏屏幕，这一单就在你的屏幕上跑。</string>
+    <string name="agent_virtual_fallback_ask">我没能开出隐藏屏幕。可以在你的屏幕上跑吗？</string>
+    <string name="agent_virtual_fallback_declined">好，那我没打开。</string>
+    <string name="agent_virtual_fallback_unanswered">你没有回答，所以我没打开。</string>
     <string name="agent_virtual_unavailable">这一单只能在隐藏屏幕跑，而我没能开出隐藏屏幕。</string>
     <string name="agent_reason_turns">这一任务的步骤已经用完了</string>
     <string name="agent_reason_time">这一任务的时间用完了</string>
@@ -134,6 +137,8 @@
     <string name="agent_memory_undo_expired">撤销的时间过了</string>
     <string name="agent_memory_cleared">已清空 %1$s 条记忆</string>
     <string name="agent_calendar_handed_over">日历已经在你的屏幕上打开，确认保存就好。</string>
+    <string name="agent_reason_stalled">同一个动作一直落在同一个页面上，换了个做法也没变</string>
+    <string name="agent_popup_closed">关掉了弹窗「%1$s」</string>
     <string name="agent_verdict_verified">答案里的内容在屏幕上核对到了：%1$s</string>
     <string name="agent_verdict_unverified">有 %1$s 处内容没能在屏幕上核对到，请自己看一眼</string>
 </resources>

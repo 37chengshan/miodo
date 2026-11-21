@@ -88,6 +88,15 @@ class TaskDisplay(
     private val connection: DebugConnectionId = DebugConnectionId("task-display"),
     private val log: (String) -> Unit = {},
     /**
+     * How long the arm may take before this task decides it has no hidden screen.
+     *
+     * The arm itself is told about the budget through [dev.pocketagent.m0c.display.ArmPolicy], but a
+     * budget that only the callee honours is a promise, not a guarantee: this is the wall the *task* puts
+     * on the call it is waiting for. When it passes, the answer is [TaskDisplayRefusal.NO_TRANSPORT] and
+     * the run continues — a task must never be held by a shell that may never come back (AUTO-STALL).
+     */
+    private val armBudgetMs: Long = dev.pocketagent.m0c.display.ArmPolicy.BUDGET_MS,
+    /**
      * Removes a previous run's leftovers before this one creates anything.
      *
      * It runs after the shell exists and before `create`, which is the only window where it can help:
@@ -118,7 +127,7 @@ class TaskDisplay(
         // Arm here when the caller has not yet: a task started before any pairing attempt would
         // otherwise fall back for a reason that is not about the display at all.
         val transport = currentTransport() ?: run {
-            val armed = runCatching { armTransport() }.getOrDefault(false)
+            val armed = armWithinBudget()
             log("task-display arm ok=$armed")
             if (armed) currentTransport() else null
         } ?: return unavailable(TaskDisplayRefusal.NO_TRANSPORT)
@@ -160,6 +169,34 @@ class TaskDisplay(
                 log("task-display released display=${lease.displayId}")
             }
         }
+    }
+
+    /**
+     * Arms, but does not wait past [armBudgetMs] for it.
+     *
+     * The arming itself is deadline-aware ([dev.pocketagent.m0c.display.ArmPolicy.BUDGET_MS]); this is the
+     * belt for the case it is not — a shell command stuck in a socket read, a future build that forgets the
+     * deadline, a device whose mDNS never answers. The thread is left to finish on its own (a daemon, and its
+     * own budget ends it): interrupting a half-written shell command is worse than letting it pass, and the
+     * shell it installs is useful to the *next* task, not to this one.
+     */
+    private fun armWithinBudget(): Boolean {
+        val outcome = java.util.concurrent.atomic.AtomicBoolean(false)
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val worker = Thread({
+            outcome.set(runCatching { armTransport() }.getOrDefault(false))
+            finished.set(true)
+        }, "task-display-arm").apply { isDaemon = true }
+        worker.start()
+        try {
+            worker.join(armBudgetMs)
+        } catch (interrupted: InterruptedException) {
+            // Stop cancels the run; the arm's own thread carries on and is reclaimed when it returns.
+            Thread.currentThread().interrupt()
+        }
+        val done = finished.get()
+        if (!done) log("task-display arm abandoned after ${armBudgetMs}ms budget")
+        return done && outcome.get()
     }
 
     /** Auto keeps the task alive on the owner's screen; VirtualOnly refuses to run where it was not asked to. */

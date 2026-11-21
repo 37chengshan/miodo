@@ -28,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
@@ -103,7 +104,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // Compose observes the flow, not the getters on AgentSession: every read below goes through [ui].
     val ui by session.state.collectAsState()
     // VD-UI-ALIGN v1 A: until the first task, the three things VD needs show as one ready card instead of the notice.
-    val readyShown = ui.rows.none { it is dev.pocketagent.agent.Row.Task } && vdNeeds.any { it in missing }
+    // Walkthrough 11-20: once the owner has said anything the page is a conversation, and the card (which took a third
+    // of the screen) gives way to the one-line notice, even when no task has run yet (a schedule, a question).
+    val readyShown = ui.rows.none { it is dev.pocketagent.agent.Row.Task || it is dev.pocketagent.agent.Row.User } && vdNeeds.any { it in missing }
     // VD mode: the agent's screen, for the floating window, the voice panel and the latest result card.
     val liveFrame by session.liveFrame.collectAsState()
     val liveStream by session.liveStream.collectAsState()
@@ -148,6 +151,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     var renameAsk by remember { mutableIntStateOf(0) }
     // How many times the first-launch name question was repeated after a non-name reply (AUDIT C8).
     var nameAsks by remember { mutableIntStateOf(0) }
+    /** Rows when a not-a-name first message went out as a task; the second ask waits for its answer (walkthrough 11-20). */
+    var askAgainAfter by remember { mutableStateOf<Int?>(null) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val renamePrefix = stringResource(R.string.rename_prefix)
@@ -183,6 +188,16 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val askLine = stringResource(R.string.onboard_ask, agentName())
     val okLine = stringResource(R.string.onboard_ok)
     LaunchedEffect(names.asked) { if (!names.asked && !session.state.value.started) session.say(askLine) }
+    val askAgainLine = stringResource(R.string.onboard_ask_again)
+    LaunchedEffect(askAgainAfter, ui.busy, ui.rows.size) {
+        val after = askAgainAfter ?: return@LaunchedEffect
+        val rows = ui.rows
+        if (names.asked) { askAgainAfter = null; return@LaunchedEffect }
+        if (!ui.busy && rows.size > after && rows.last() !is dev.pocketagent.agent.Row.User && rows.last() !is dev.pocketagent.agent.Row.Thought) {
+            askAgainAfter = null
+            session.say(askAgainLine)
+        }
+    }
     // VOICE-UI2 #1/#2: voice input (dictates into the draft) and the spoken conversation are two features with
     // two entries. Each is created here, and MicOwner is the single owner of the microphone between them.
     LaunchedEffect(Unit) { shortcutCfg = shortcutPrefs.snapshot() }
@@ -229,7 +244,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 // Not a name: it is the task the owner actually meant ("Call Mom"). Send it as one and ask again
                 // once, instead of swallowing it as a name (AUDIT C8).
                 store.record(draft); shortcutsVersion++; session.send(said); draft = ""; attachments.clear()
-                if (nameAsks++ == 0) session.say(askLine) else names.skip()
+                // Ask again once the task has been answered, in other words: asking "first time we meet, what do I
+                // call you?" right under the request read as not having heard it.
+                if (nameAsks++ == 0) askAgainAfter = session.state.value.rows.size else names.skip()
             }
         } else if (attachments.isEmpty() && renameReply(draft, zh) != null) {
             val said = draft.trim(); draft = ""
@@ -342,7 +359,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = home, working = working, dark = t.dark) }
             // composerH is the field alone; under it sit the gesture bar and 12 dp (C2), so the last row clears both.
-            CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame, LocalFix provides fix) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
+            CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame, LocalFix provides fix) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
                 onReply = { id, text -> replyTo = id to text },
             ) }
         }
@@ -692,6 +709,10 @@ private fun Conversation(
     var unseen by remember { mutableStateOf(false) }
     var wasAtBottom by remember { mutableStateOf(true) }
     LaunchedEffect(atBottom) { if (atBottom) { unseen = false }; wasAtBottom = atBottom }
+    // Walkthrough 11-20: the keyboard raises the floor (bottomPad follows it), and the newest reply was left under
+    // the field. Read before this frame's layout moves the list: someone at the bottom stays at the bottom.
+    val stickToBottom = wasAtBottom
+    LaunchedEffect(bottomPad) { if (stickToBottom && shown.isNotEmpty()) list.scrollToItem(shown.size) }
     // A send is found by its own line, not by the tail of the list: the thought row is appended in the same
     // state update, so `rows.last() is Row.User` is already false by the time the effect runs and the message
     // you just sent would stay offscreen (and, with the thought filtered out, its photo with it).
@@ -724,7 +745,20 @@ private fun Conversation(
     // arrives, leaves or grows, so nothing jumps.
     val reduce = rememberReducedMotion()
     val sides = remember(shown) { shown.map { bubbleSide(it) } }
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 16.dp, end = 16.dp)) {
+    // Walkthrough 11-20: rows scrolled up under the bar and the notice were cut hard (at 2x the name sat on a
+    // bubble's text). The list fades out over the bar's band instead — a mask, so any backdrop shows through.
+    LazyColumn(Modifier.fillMaxSize()
+        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            // Scrolled: the fade reaches past the notice's lower edge too. At rest the first row starts at topPad and
+            // must not be dimmed.
+            val pad = topPad.toPx()
+            val (from, to) = if (list.canScrollBackward) (pad - 8.dp.toPx()) to (pad + 40.dp.toPx()) else (pad * 0.55f) to pad
+            drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black, startY = from, endY = to),
+                blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+        },
+        state = list, contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 16.dp, end = 16.dp)) {
         itemsIndexed(shown, key = { _, it -> it.id }) { i, row ->
             val side = sides[i]
             val joinAbove = side != null && sides.getOrNull(i - 1) == side

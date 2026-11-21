@@ -49,6 +49,7 @@ class PairingNoticeTextTest {
             PairingNotice.Failed(PairingFailure.WRONG_CODE),
             PairingNotice.Failed(PairingFailure.NO_PORT),
             PairingNotice.Failed(PairingFailure.OTHER),
+            PairingNotice.Failed(PairingFailure.DEBUGGING_OFF),
         )
         all.forEach { notice ->
             val text = title(notice)

@@ -105,13 +105,45 @@ enum class TextKey {
      */
     VirtualFellBack,
 
+    /**
+     * Auto has no hidden screen and the owner is *not* in our chat: "I couldn't open a hidden screen. Shall I
+     * run this on yours?" — the question, before anything is opened.
+     *
+     * AUTO-STALL: the run that produced this report opened Settings over the chat with no sentence and no card.
+     * Starting an app in front of someone who is reading their messages is an interruption they did not agree
+     * to, so when they are elsewhere the run asks, and the card's own buttons are the answer.
+     */
+    VirtualFallbackAsk,
+
     /** Virtual-only has nowhere to run: "I can only run this on a hidden screen, and I couldn't open one." */
     VirtualUnavailable,
+
+    /** The owner was asked about running on their screen and said no: "All right, I didn't open it." */
+    VirtualFallbackDeclined,
+
+    /** The owner was asked and did not answer in time: "You didn't answer, so I didn't open it." */
+    VirtualFallbackUnanswered,
 
     // ---- why a run stopped, in the owner's terms (one key each, so both languages exist) ----
     ReasonTurns,
     ReasonTime,
     ReasonStranded,
+
+    /**
+     * "the same step kept landing on the same screen, and trying something else did not help".
+     *
+     * Distinct from [ReasonStranded]: that one says nothing on screen changed, this one says the run kept doing
+     * the same thing anyway — which is the model's behaviour, not the phone's.
+     */
+    ReasonStalled,
+
+    /**
+     * The step the loop inserts when it dismisses an ad or a permission sheet.
+     *
+     * The label is the button's own text, which is already in the app's language; only the sentence around it
+     * needs translating.
+     */
+    PopupClosed,
     ReasonEngine,
     ReasonUncertain,
     /** "I could not read the screen of %1$s." */

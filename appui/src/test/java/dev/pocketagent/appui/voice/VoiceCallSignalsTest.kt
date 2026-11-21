@@ -232,7 +232,9 @@ class VoiceCallSignalsTest {
         // The adapter's one promise: a callback that arrives after unregister reaches nobody. Driven
         // through a real broadcast so the *adapter's* guard is what refuses it, not a fake in front.
         val adapter = AndroidSystemSignals(context)
-        val received = ArrayList<MicEvent>()
+        // The frame pump delivers these from its own coroutine while the test reads them. `synchronizedList`
+        // (the convention this file already uses at the top) rather than a plain ArrayList.
+        val received = java.util.Collections.synchronizedList(ArrayList<MicEvent>())
         adapter.register { received.add(it) }
         assertTrue(adapter.registered)
 
@@ -258,7 +260,9 @@ class VoiceCallSignalsTest {
     fun theAdapterTurnsAScreenBroadcastIntoThePolicyEvent() {
         // The adapter's actual job: one Android broadcast becomes one MicEvent, on the main thread.
         val adapter = AndroidSystemSignals(context)
-        val received = ArrayList<MicEvent>()
+        // The frame pump delivers these from its own coroutine while the test reads them. `synchronizedList`
+        // (the convention this file already uses at the top) rather than a plain ArrayList.
+        val received = java.util.Collections.synchronizedList(ArrayList<MicEvent>())
         adapter.register { received.add(it) }
 
         context.sendBroadcast(android.content.Intent(android.content.Intent.ACTION_SCREEN_OFF))
@@ -280,7 +284,9 @@ class VoiceCallSignalsTest {
         // began. A test cannot make Android queue one, so this asserts the ordering the service relies
         // on instead: a listener that was never registered receives nothing.
         val adapter = AndroidSystemSignals(context)
-        val received = ArrayList<MicEvent>()
+        // The frame pump delivers these from its own coroutine while the test reads them. `synchronizedList`
+        // (the convention this file already uses at the top) rather than a plain ArrayList.
+        val received = java.util.Collections.synchronizedList(ArrayList<MicEvent>())
         context.sendBroadcast(android.content.Intent(android.content.Intent.ACTION_SCREEN_OFF))
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
         assertEquals("no listener, no delivery", 0, received.size)

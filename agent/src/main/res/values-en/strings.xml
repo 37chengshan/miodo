@@ -40,6 +40,9 @@
     <string name="agent_loop_handed_back">I stopped: %1$s</string>
     <string name="agent_loop_launch_refused">I did not open %1$s: %2$s</string>
     <string name="agent_virtual_fell_back">I could not open a hidden screen, so this task runs on yours.</string>
+    <string name="agent_virtual_fallback_ask">I could not open a hidden screen. May I run this on your screen?</string>
+    <string name="agent_virtual_fallback_declined">All right: I did not open it.</string>
+    <string name="agent_virtual_fallback_unanswered">You did not answer, so I did not open it.</string>
     <string name="agent_virtual_unavailable">I can only run this on a hidden screen, and I could not open one.</string>
     <string name="agent_reason_turns">this task has used up its steps</string>
     <string name="agent_reason_time">this task has run out of time</string>
@@ -134,6 +137,8 @@
     <string name="agent_memory_undo_expired">The time to undo that has passed.</string>
     <string name="agent_memory_cleared">Cleared %1$s memories.</string>
     <string name="agent_calendar_handed_over">The calendar is open on your screen — confirm the save there.</string>
+    <string name="agent_reason_stalled">it kept doing the same thing on the same screen</string>
+    <string name="agent_popup_closed">Closed a popup: %1$s</string>
     <string name="agent_verdict_verified">The answer\'s claims were found on screen: %1$s</string>
     <string name="agent_verdict_unverified">%1$s part(s) of the answer could not be found on screen; please check</string>
 </resources>

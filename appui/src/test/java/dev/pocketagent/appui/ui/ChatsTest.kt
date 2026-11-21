@@ -80,6 +80,33 @@ class ChatsTest {
         assertEquals("给妈妈发消息", storage.stored.single().title)
     }
 
+    /** Walkthrough 11-20: a conversation that is only our greeting was listed, titled with the greeting. */
+    @Test
+    fun aConversationWithOnlyOurGreetingIsNotListed() {
+        val storage = MemoryChatStorage()
+        val chats = Chats(storage)
+        val session = Session()
+        session.say("嗨，我是喵办 🐱 第一次见面，我该怎么称呼你？")
+        chats.startNew(session)
+        chats.flushWrites()
+        assertEquals(0, chats.list.size)
+        assertEquals(0, storage.stored.size)
+    }
+
+    @Test
+    fun aGreetingOnlyConversationSavedEarlierIsDroppedOnLoad() {
+        val storage = MemoryChatStorage(
+            listOf(
+                StoredChat(3, "嗨，我是喵办", 3_000, listOf(Row.Assistant(1, "嗨，我是喵办"))),
+                StoredChat(2, "real", 2_000, listOf(Row.User(1, "real"))),
+            ),
+        )
+        val chats = Chats(storage)
+        assertEquals(listOf("real"), chats.list.map { it.title })
+        chats.startNew(Session().also { it.send("next") })
+        assertTrue("ids keep counting past the dropped one", chats.current > 3)
+    }
+
     @Test
     fun aNewListReadsTheSavedConversationsBack() {
         val storage = MemoryChatStorage(

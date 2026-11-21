@@ -30,6 +30,10 @@
     <string name="pair_why_timeout">Timed out: a pairing code lasts two minutes, make a new one and try again</string>
     <string name="pair_why_revoked">This phone’s pairing was removed in the system’s wireless debugging list; pair again</string>
     <string name="pair_steps">Three steps</string>
+    <string name="pair_steps_four">Four steps</string>
+    <string name="pair_step0">Turn on developer options first</string>
+    <string name="pair_step0_sub">In About phone, tap the build number seven times until it says you are a developer, then come back</string>
+    <string name="pair_enable_dev">Open About phone</string>
     <string name="pair_step1">Open Wireless debugging</string>
     <string name="pair_step1_sub">In Developer options, tap the words, not just the switch</string>
     <string name="pair_step2">Tap “Pair device with pairing code”</string>
@@ -43,6 +47,7 @@
     <string name="pair_why_waiting">The code shows in the system dialog; type it in Miodo’s notification</string>
     <string name="pair_not_wired">Pairing is not wired up in this build yet; next one</string>
     <string name="pair_reconnect">Reconnect</string>
+    <string name="pair_turn_on_wireless">Turn on wireless debugging</string>
     <string name="pair_forget">Pair again</string>
     <string name="pair_forget_title">Pair again?</string>
     <string name="pair_forget_body">This deletes the pairing on this phone. You’ll type a new code once.</string>

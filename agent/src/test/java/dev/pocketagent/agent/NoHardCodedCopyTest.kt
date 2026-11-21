@@ -46,6 +46,10 @@ class NoHardCodedCopyTest {
         // which language the app speaks — the same rule as KnownApps. The parsing *logic* is in MemoryCommands.kt,
         // which is still scanned.
         "MemoryWords.kt",
+        // AUTO-STALL: the words that answer "may I run this on your screen?". Matched against what the owner
+        // typed, so translating them would stop the recogniser working in the language it was written for —
+        // the same rule as MemoryWords. The logic that uses them (EngineSession) is still scanned.
+        "ConfirmWords.kt",
     )
 
     /** A single line may be waived inline, with the reason written next to it. */

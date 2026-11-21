@@ -93,16 +93,55 @@ fun SettingRow(
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (leading != null) { leading(); Spacer(Modifier.width(12.dp)) }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                BasicText(title, style = TextStyle(color = titleColor ?: t.label, fontSize = IosType.body))
-                if (sub != null) BasicText(sub, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 16.sp))
-            }
-            if (value != null) BasicText(value, Modifier.padding(start = 12.dp).widthIn(max = 180.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = TextStyle(color = valueColor ?: t.secondaryLabel, fontSize = IosType.body))
+            TitleValue(
+                Modifier.weight(1f),
+                title = {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        BasicText(title, style = TextStyle(color = titleColor ?: t.label, fontSize = IosType.body))
+                        if (sub != null) BasicText(sub, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 16.sp))
+                    }
+                },
+                value = value?.let { v ->
+                    {
+                        BasicText(v, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(color = valueColor ?: t.secondaryLabel, fontSize = IosType.body))
+                    }
+                },
+            )
             trailing?.invoke()
             if (chevron && onClick != null) GlyphIcon(Glyph.Chevron, t.tertiaryLabel, Modifier.padding(start = 4.dp), size = 16.dp, weight = 2.dp)
         }
         if (!last) Box(Modifier.padding(start = if (leading != null) 60.dp else 16.dp).fillMaxWidth().height(0.5.dp).background(t.line))
+    }
+}
+
+/**
+ * The title and the value of a [SettingRow], side by side.
+ *
+ * The title keeps at least its longest word on one line; the value gets what is left (never more than 180dp) and
+ * ellipsizes. A plain Row with a capped value broke "Appearance" into "Appearanc / e" at 2x font.
+ */
+@Composable
+private fun TitleValue(modifier: Modifier, title: @Composable () -> Unit, value: (@Composable () -> Unit)?) {
+    androidx.compose.ui.layout.Layout(
+        contents = listOf(title, value ?: {}),
+        modifier = modifier,
+    ) { (titles, values), c ->
+        val gap = 12.dp.roundToPx()
+        val tm = titles.first()
+        val vm = values.firstOrNull()
+        val vp = vm?.let {
+            val room = c.maxWidth - tm.minIntrinsicWidth(c.maxHeight) - gap
+            val cap = minOf(180.dp.roundToPx(), room).coerceAtLeast(0)
+            it.measure(androidx.compose.ui.unit.Constraints(maxWidth = cap))
+        }
+        val valueW = vp?.let { it.width + gap } ?: 0
+        val tp = tm.measure(c.copy(minWidth = 0, maxWidth = (c.maxWidth - valueW).coerceAtLeast(0)))
+        val h = maxOf(tp.height, vp?.height ?: 0).coerceIn(c.minHeight, c.maxHeight)
+        layout(c.maxWidth, h) {
+            tp.place(0, (h - tp.height) / 2)
+            vp?.place(c.maxWidth - vp.width, (h - vp.height) / 2)
+        }
     }
 }
 

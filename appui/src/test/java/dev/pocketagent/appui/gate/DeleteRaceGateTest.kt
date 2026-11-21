@@ -39,13 +39,21 @@ class DeleteRaceGateTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val gate = Gate(compose)
 
-    /** In memory, so the delete the bug performs is visible without touching the device's files. */
+    /**
+     * In memory, so the delete the bug performs is visible without touching the device's files.
+     *
+     * Thread-safe: the drawer writes through `Dispatchers.IO` while this test polls from its own thread, and a
+     * plain `ArrayList` there is a data race whose symptom is exactly "the assertion read before the write".
+     */
     private class Memory : ChatStorage {
-        val saved = ArrayList<StoredChat>()
-        override fun load(): List<StoredChat> = saved.toList()
+        // Replaced wholesale rather than cleared-then-refilled: `clear()` followed by `addAll` is two operations on
+        // the list the drawer writes and this test polls, and a poll landing between them sees an empty history —
+        // which for `awaitStorageSize(0)` is indistinguishable from "the delete worked". One immutable snapshot
+        // assigned atomically has no such window.
+        @Volatile private var saved: List<StoredChat> = emptyList()
+        override fun load(): List<StoredChat> = saved
         override fun save(chats: List<StoredChat>) {
-            saved.clear()
-            saved.addAll(chats)
+            saved = chats.toList()
         }
     }
 
@@ -61,7 +69,9 @@ class DeleteRaceGateTest {
         AppStorage.chats = storage
         storage.save(listOf(StoredChat(1L, title, System.currentTimeMillis(), listOf(Row.User(1, title, at = System.currentTimeMillis())))))
         gate.launch("skipWelcome" to true, "page" to "drawer")
-        gate.settle(600)
+        // The drawer animates in; the entry the test is about starts with the chat's title, so waiting for *it* is
+        // the same readiness the 600 ms was standing in for.
+        awaitNode(hasText(title))
     }
 
     private fun deleteLabel() = gate.context.getString(R.string.drawer_delete)
@@ -84,10 +94,21 @@ class DeleteRaceGateTest {
         return storage.load().size == size
     }
 
-    /** Waits until [matcher] is on screen: the drawer and its menu animate in, and a busy run needs longer. */
+
+    /**
+     * Waits until [matcher] is on screen: the drawer and its menu animate in, and a busy run needs longer.
+     *
+     * Throws when it never appears. It used to return silently, and the caller's next line — `onFirst()` — then
+     * threw `ArrayIndexOutOfBoundsException` from Compose's node list: a wait that can only end one way has to say
+     * which wait it was, otherwise a missing drawer item is reported as a helper bug.
+     */
     private fun awaitNode(matcher: androidx.compose.ui.test.SemanticsMatcher, timeoutMs: Long = 5_000) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-        while (System.nanoTime() < deadline && compose.onAllNodes(matcher).fetchSemanticsNodes().isEmpty()) gate.settle(50)
+        while (System.nanoTime() < deadline) {
+            if (compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()) return
+            gate.settle(50)
+        }
+        throw AssertionError("nothing matched $matcher within ${timeoutMs}ms (screen had ${compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size} clickables)")
     }
 
     @Test

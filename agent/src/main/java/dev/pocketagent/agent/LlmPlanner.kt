@@ -263,11 +263,14 @@ object PlannerJson {
     fun parse(text: String?, stop: StopReason, context: PlanContext): AgentPlan {
         if (stop != StopReason.EndTurn) throw PlannerUnavailable("planner did not finish normally")
         if (text == null) throw PlannerUnavailable("empty planner response")
-        val json = try {
+        var json = try {
             JSONObject(text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
         } catch (e: JSONException) {
-            throw PlannerUnavailable("planner sent invalid JSON")
+            throw PlannerUnavailable("planner sent invalid JSON: ${structureOf(text)}")
         }
+        // Some providers answer with the plan one level down (`{"plan": {…}}`) when the schema was described that
+        // way. Unwrapping here keeps every field lookup below in one place.
+        json.optJSONObject("plan")?.let { json = it }
         fun required(name: String): String {
             val value = json.opt(name)
             if (value !is String || value.isBlank()) throw PlannerUnavailable("planner missing $name")
@@ -296,17 +299,116 @@ object PlannerJson {
         val steps = (0 until stepsArr.length()).map {
             val v = stepsArr.opt(it)
             if (v !is String || v.isBlank()) throw PlannerUnavailable("planner bad step")
-            v
+            // A step is a short phrase on the owner's card, not the model's plan paragraph: see shortStep.
+            LoopOutcome.shortStep(v)
         }
+        // A reminder has no app: it is a schedule and nothing to open. Requiring `app`/`pkg` for it made the
+        // planner call every such plan unreadable, and the owner got "the model's reply was unusable" for a
+        // perfectly good reminder (device run, 5560, 2026-11-19).
+        val schedule = scheduleOrNull(json)
+        val planPkg = (json.opt("pkg") as? String)?.trim().orEmpty()
+        val subtasks = subtasksOrEmpty(json, planPkg)
+        val reminderOnly = schedule != null
+        fun requiredUnlessReminder(name: String): String = if (reminderOnly) optional(name) else required(name)
         return AgentPlan(
             title = required("title"),
-            app = required("app"),
-            pkg = required("pkg"),
+            app = requiredUnlessReminder("app"),
+            pkg = requiredUnlessReminder("pkg"),
             to = if (sendsMessage) to else "",
             body = if (sendsMessage) body else "",
             steps = steps,
-            schedule = scheduleOrNull(json),
+            schedule = schedule,
+            subtasks = subtasks,
         )
+    }
+
+    /**
+     * W5a: the subtask list, or empty for a single-app plan, with every check that shape alone can decide.
+     *
+     * Refused here rather than on a device, because each of these makes the plan's meaning unknowable:
+     *
+     *  - a **slot produced twice** — the later step silently overwrites the earlier value, and the message gets
+     *    the wrong app's contents;
+     *  - a **slot needed before it is produced** (including one nothing produces) — "use the name you will find";
+     *  - a **first subtask that is not [planPkg]** — the announcement and the first launch use the plan's own
+     *    package, so one of the two would be a lie with no way to tell which;
+     *  - a **slot whose name is not an identifier** — it travels into a prompt and into the gate's refusal text.
+     *
+     * What is *not* checked here: whether each package is one the owner confirmed. The parser does not know what
+     * was confirmed; the session checks that when a subtask is entered.
+     */
+    private fun subtasksOrEmpty(json: JSONObject, planPkg: String): List<Subtask> {
+        val array = json.optJSONArray("subtasks") ?: return emptyList()
+        if (array.length() == 0) return emptyList()
+        val produced = LinkedHashSet<SlotName>()
+        val out = ArrayList<Subtask>(array.length())
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: throw PlannerUnavailable("subtask $i is not an object")
+            val title = (item.opt("title") as? String)?.trim().orEmpty()
+            if (title.isBlank()) throw PlannerUnavailable("subtask $i has no title")
+            val app = (item.opt("app") as? String)?.trim().orEmpty()
+            val pkg = (item.opt("pkg") as? String)?.trim().orEmpty()
+            if (pkg.isBlank()) throw PlannerUnavailable("subtask $i has no package")
+
+            val needs = (0 until (item.optJSONArray("needs")?.length() ?: 0)).map { n ->
+                val need = item.optJSONArray("needs")!!.optJSONObject(n)
+                    ?: throw PlannerUnavailable("subtask $i need $n is not an object")
+                val slot = SlotName.of(need.optString("slot"))
+                    ?: throw PlannerUnavailable("subtask $i need $n is not a slot name")
+                val shape = SlotShape.of(need.optString("shape"))
+                    ?: throw PlannerUnavailable("subtask $i need $n has an unknown shape")
+                // Forward and dangling references are the same failure: the value does not exist yet.
+                if (slot !in produced) {
+                    throw PlannerUnavailable("subtask $i needs \"${slot.raw}\", which no earlier step produces")
+                }
+                SlotNeed(slot, shape)
+            }
+
+            val produces = item.optString("produces").takeIf { it.isNotBlank() }?.let { raw ->
+                val slot = SlotName.of(raw)
+                    ?: throw PlannerUnavailable("subtask $i produces \"$raw\", which is not a slot name")
+                if (!produced.add(slot)) {
+                    throw PlannerUnavailable("two steps produce \"${slot.raw}\"; the later would overwrite the earlier")
+                }
+                slot
+            }
+
+            if (i == 0 && planPkg.isNotBlank() && pkg != planPkg) {
+                throw PlannerUnavailable(
+                    "the first subtask opens \"$pkg\" but the plan names \"$planPkg\"",
+                )
+            }
+            out += Subtask(title = LoopOutcome.shortStep(title), app = app, pkg = pkg, needs = needs, produces = produces)
+        }
+        return out
+    }
+
+    /**
+     * The shape of a reply we could not read: key names and value kinds, never the values.
+     *
+     * A model that answers with the wrong shape is a prompt problem, and the only way to see it is to know which
+     * keys arrived and what kind each was. The values are the owner's words and the model's output — neither
+     * belongs in a log line, and a key could be echoed into one too, so only the *set* of top-level names and
+     * their JSON types are reported.
+     */
+    private fun structureOf(text: String): String {
+        val body = text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        return runCatching {
+            val obj = JSONObject(body)
+            val keys = obj.keys().asSequence().sorted().joinToString(",") { key ->
+                val kind = when (val value = obj.opt(key)) {
+                    null, JSONObject.NULL -> "null"
+                    is String -> "string"
+                    is Number -> "number"
+                    is Boolean -> "boolean"
+                    is JSONObject -> "object"
+                    is org.json.JSONArray -> "array"
+                    else -> "other"
+                }
+                "$key:$kind"
+            }
+            "keys=[$keys]"
+        }.getOrElse { "not an object" }
     }
 
     /**
