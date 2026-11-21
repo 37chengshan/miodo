@@ -14,9 +14,11 @@ package dev.pocketagent.m0c.display
  *  - **the platform's limit on the service type.** `shortService` may run about three minutes and the number is
  *    not ours to choose (Android's own documentation: "Can only run for a short period of time (about 3
  *    minutes)"). Nothing we do inside the service extends it, so the only defence is to *not be waiting* on it;
- *  - **our own limit on the person.** Pairing codes expire (the dialog refreshes its code every two minutes),
- *    and a wait that outlives the code produces a wrong-code failure the owner cannot understand. So the state
- *    machine gives up first, deliberately earlier than the platform would, and says why.
+ *  - **our own limit on the person.** No platform clock applies any more, so the only thing left to bound is how
+ *    long we keep listening. That number is about the person, not the system: the first pairing means finding
+ *    Developer options, turning Wireless debugging on (with its confirmation dialog), opening "Pair device with
+ *    pairing code", reading six digits and typing them into a notification. Five minutes covers that at a
+ *    beginner's pace. When it runs out the state machine says so and returns to a retryable state.
  *
  * Being a plain value object rather than a timer inside the Service is what makes it testable on a JVM: the
  * clock and the notification are both injected, and the decision is a function of elapsed time.
@@ -26,17 +28,20 @@ object PairingWindow {
     /**
      * How long the owner has to finish a pairing, from the moment they asked for it.
      *
-     * Chosen against two numbers, not by taste:
-     *  - **the platform's ~3 minutes for `shortService`.** Under it with a margin, so the service is stopped by
-     *    us (through the state machine) before the system calls time — 90 s leaves half of the platform window
-     *    for the handshake itself, which is the part that must not be cut off;
-     *  - **the code's two-minute life.** The dialog regenerates the code every two minutes; a wait longer than
-     *    the code produces "wrong code" for a code that was right when it was read.
+     * **Five minutes, and the only input is the person.** After the move to `connectedDevice` the platform puts no
+     * time limit on this service, so the question is no longer "how long does the system allow" but "how long does
+     * a person need". The first pairing is a chain of steps nobody has done before: open Developer options, turn
+     * Wireless debugging on and confirm the system's dialog, tap "Pair device with pairing code", read six digits,
+     * pull the shade down and type them. A minute and a half covers the last step only; it times out while the
+     * owner is still reading the dialog, and then the code they finally type has nobody listening.
      *
-     * 90 s is also the search timeout the service already uses, so "waiting for a port" and "waiting for the
-     * owner" end at the same moment instead of one outliving the other.
+     * There is no shorter deadline to respect: nothing in AOSP regenerates the code or invalidates it on a timer
+     * while the pairing dialog is open (checked against Settings' `WirelessDebuggingFragment` /
+     * `AdbWirelessDialogController`, `AdbDebuggingManager`'s `MSG_PAIR_PAIRING_CODE`, and adb's
+     * `pairing_server.cpp` / `pairing_connection.cpp` — none carries a deadline). An earlier version of this
+     * comment claimed "the code changes every two minutes"; that was wrong and has been removed.
      */
-    const val WAIT_MS = 90_000L
+    const val WAIT_MS = 300_000L
 
     /** Why a wait ended without a pairing. */
     enum class Ending {

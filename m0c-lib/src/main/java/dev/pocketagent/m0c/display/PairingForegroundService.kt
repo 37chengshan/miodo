@@ -121,7 +121,9 @@ class PairingForegroundService : Service() {
 
     private fun startSearch() {
         if (port > 0) return
-        cancelSearch = finder.find(SEARCH_TIMEOUT_MS) { found ->
+        // The same deadline the wait uses: "waiting for a port" and "waiting for the owner" must end at one
+        // moment, or one outlives the other and the owner sees a search give up while the prompt stays.
+        cancelSearch = finder.find(PairingWindow.WAIT_MS) { found ->
             port = found
             // This runs on the NsdManager thread, where an exception takes the whole process down. A platform
             // refusal to post (or anything else about the notice) must not do that: the owner still has the
@@ -307,9 +309,6 @@ class PairingForegroundService : Service() {
         private const val EXTRA_PORT = "pairing_port"
         /** The RemoteInput key. Also what the reply Intent carries, so the code has exactly one name. */
         const val EXTRA_CODE = "pairing_code"
-        /** A pairing code is valid for two minutes; searching much longer than that finds a dead record. */
-        private const val SEARCH_TIMEOUT_MS = 90_000L
-
         /**
          * The foreground service type, in one place because three things have to agree on it: this service, the
          * manifest, and a test that asserts they do.

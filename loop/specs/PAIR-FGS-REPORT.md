@@ -46,11 +46,13 @@
 
 **`FOREGROUND_SERVICE_SHORT_SERVICE` 权限一起删掉了**——留着会让下一个人以为「我们还在用 shortService」，然后把类型改回去配对。
 
-### 2. 自己的等待上限先于平台收手：`PairingWindow.WAIT_MS = 90 s`
+### 2. 自己的等待上限按「人」定：`PairingWindow.WAIT_MS = 300 s`
 
 `PairingWindow` 是纯值对象（时钟注入、可 JVM 测）：`ending(alreadyEnded, startedAt, now, wait)` → `StillWaiting` / `Cancelled` / `Expired`，`deadlineFrom(start)` 给服务用它排自己的停止。
 
-- **90 s 怎么来的**：平台旧上限 180 s 的**一半**，留下足够时间做 SPAKE2 握手（那段不能被掐）；同时不超过配对码**两分钟**的寿命（弹窗两分钟换一次码，等更久会让正确的码报「码错」）。它也和 service 里原有的 `SEARCH_TIMEOUT_MS = 90 s` 对齐——「等端口」和「等人」在同一个时刻结束，不是一个比另一个活得久。
+- **300 s 怎么来的，以及为什么不再是 90 s**：换成 `connectedDevice` 之后平台**没有任何时限**，所以上限的唯一输入是**人**。第一次配对是一串没人做过的事：开开发者选项 → 打开无线调试（还有一个系统确认弹窗）→ 点「使用配对码配对设备」→ 读 6 位数 → 下拉通知栏 → 输入。90 s 只够最后一步，超时的时候主人常常还在读弹窗，等他输完码我们**已经不听了**——比超时更糟。5 分钟按新手节奏算。
+- **「配对码两分钟换一次」这句是错的，已删除。** 见下面「出处核查」。
+- `SEARCH_TIMEOUT_MS` 这个独立常量**删掉了**，mDNS 搜索直接用 `PairingWindow.WAIT_MS`——「等端口」和「等人」就是同一个截止时间，不再各有一个数字。
 - **谁先到谁赢**：`onWaitExpired()`（我们自己）→ 状态回 `Unpaired`（有钥匙则回 `Disconnected(LINK_FAILED)`，不谎称链路没了）+ `PairingNotice.WaitExpired` + 停服务。平台那边根本来不及说话。
 
 ### 3. 兜底：`onTimeout` 干净收场
@@ -62,12 +64,37 @@ override fun onTimeout(startId: Int, fgsType: Int) { … onWaitExpired(); stopSe
 
 两个签名与 platform 37 的 `Service.class` 逐字核对过（`javap`：`public void onTimeout(int)` / `public void onTimeout(int, int)`）。API 34 上这两个方法不存在，所以它们只是新增方法、不会被调用——**它们不是修复，修复是换类型**；留着是因为换个将来带时限的类型时，这里必须已经有正确的行为。
 
+## 出处核查：「配对码两分钟换一次」= 拿不出出处，已删除
+
+上一版我在注释和文案里写了「配对码两分钟换一次」。这是我的臆断，**AOSP 里没有这个行为**。核对范围（全是 `refs/heads/main`，用 `?format=TEXT` 取原文）：
+
+| 文件 | 查什么 | 结果 |
+|---|---|---|
+| `packages/apps/Settings/src/com/android/settings/development/WirelessDebuggingFragment.java` | 收到 `WIRELESS_STATUS_PAIRING_CODE` 后是否重发/刷新码 | 只在 `setPairingCode(pairingCode)` 里把码显示出来（第 128–135 行）。没有 `postDelayed`、没有计时器、没有再次请求码的路径 |
+| `.../development/AdbWirelessDialogController.java` | 弹窗内是否有码的倒计时 | 全文 108 行，唯一的 `setPairingCode` 在第 96 行，无 timeout/expir/timer/delay |
+| `.../development/AdbWirelessDialog.java` | 同上 | 全文 157 行，只有 `onCreate/onStop/onClick/dispatchSubmit`，无计时器 |
+| `frameworks/base/services/core/java/com/android/server/adb/AdbDebuggingManager.java` | `MSG_PAIR_PAIRING_CODE` 是否循环生成 | 第 1131–1135 行：生成**一次**码 → `updateUIPairCode` → 起一个 `PairingThread`。`createPairingCode` 只在这个 case 里被调用，没有任何重发循环 |
+| `packages/modules/adb/pairing_connection/pairing_server.cpp` | 服务端是否让码失效 | 全文 460 行，**零**处 timeout/chrono/alarm/deadline/expire。配对服务一直 `native_pairing_wait()` 等人，直到配对成功或 `cancelPairing()` |
+| `packages/modules/adb/daemon/adb_wifi.cpp` | 客户端等待是否有超时 | 只有 TLS server 的 `fdevent` 就绪等待（第 113 行 `cv.wait`），与码的寿命无关 |
+| `packages/modules/adb/pairing_connection/pairing_connection.cpp` | 连接层超时 | 全文 491 行，无 timeout/chrono/seconds/deadline |
+| `packages/modules/adb/client/adb_wifi.cpp` | 配对客户端等待 | `waiter.cv_.wait(lock, …)` **没有** `wait_for` 带时限的版本，也没有截止时间 |
+
+结论：**系统弹窗开着的时候，码不会自动换，也不会在计时后失效**——和你的理解一致。失效只发生在：弹窗被关掉（`onDismiss` → `disablePairing()`）、配对成功、或收到 `MSG_PAIRING_CANCEL`。
+
+因此：
+
+- `PairingWindow` 的注释里那句删掉了（替换成核查结论 + 为什么是 5 分钟）；
+- 用户可见文案改掉了（`vd_pair_expired` / `_hint` 用你给的建议措辞）；
+- **额外发现同一句错误文案还出现在另外两处**，一起改了（否则主人仍会读到这个假理由）：
+  - `appui/src/main/res/values{,-en}/strings_vd.xml` 的 `pair_why_timeout`（「配对码两分钟内有效，重新生成一个再试」→「连接超时了，再试一次」）；
+  - `m0c-lib/.../WirelessDebugging.kt` 里 `DebugDisconnectReason.LINK_FAILED` 的 KDoc（「that one is about the pairing code expiring」→「about an attempt that took too long」）。
+
 ## 文案（中英）
 
 | key | 中文 | English |
 |---|---|---|
-| `vd_pair_expired` | 这次配对等太久了 | That pairing waited too long |
-| `vd_pair_expired_hint` | 配对码两分钟就换一次，所以先停下来了。准备好再点一次「开始配对」就行 | The code changes every two minutes, so I stopped here. Tap “Start pairing” again when you are ready |
+| `vd_pair_expired` | 等了 5 分钟没收到配对码 | No pairing code came in five minutes |
+| `vd_pair_expired_hint` | 先停下了。准备好再点一次「开始配对」 | I stopped here. Tap “Start pairing” again when you are ready |
 
 `PairingNotice.WaitExpired` 是**独立 notice**，不是 `Failed`：什么都没尝试，没有码可怪，下一步是「重来」而不是「检查你输的码」。
 
@@ -80,8 +107,9 @@ override fun onTimeout(startId: Int, fgsType: Int) { … onWaitExpired(); stopSe
 | `theManifestDeclaresTheSameTypeTheServiceStarts` | manifest 与常量一致 | 同上 → **红** |
 | `aTypeThatNeedsAPermissionHasThatPermissionDeclared` | `FOREGROUND_SERVICE_CONNECTED_DEVICE` + 至少一个前提权限 | — |
 | `thePermissionForTheAbandonedTypeIsGone` | `FOREGROUND_SERVICE_SHORT_SERVICE` 不再声明 | — |
-| `theWaitIsUnderThePlatformsLimitWithRoomForTheHandshake` | 90000 ≤ 120000 < 180000 | — |
-| `ourWaitEndsWellBeforeTheOldThreeMinuteLimitEverCould` | 用设备时间线（0 → 180015 ms）复算：我们早已 Expired | — |
+| `theWaitIsSizedForAPersonNotForThePlatform` | 正好 300000 | 改回 90000 → **红** |
+| `nothingShorterThanThePersonNeedsIsOfferedAsAReason` | > 180000（旧平台上限） | 同上 → **红** |
+| `theWaitWouldNotSurviveTheOldServiceTypeWhichIsWhyBothChanged` | 窗口长于旧上限**且**类型不是 shortService（两处改动是一件事） | 同上，或类型改回 → **红** |
 | `aWaitThatReachesItsWindowExpires` / `aWaitInsideItsWindowIsStillWaiting` | 边界 | — |
 | `anAttemptThatAlreadyEndedIsNeverReAnnouncedAsExpired` | 已结束的尝试不被「超时」覆盖 | 决策改成只看时钟 → **红** |
 | `anExpiredWaitGoesBackToUnpairedAndSaysWhy` | 回 Unpaired + WaitExpired + 停服务，且无 `Failed` | — |
@@ -93,14 +121,16 @@ override fun onTimeout(startId: Int, fgsType: Int) { … onWaitExpired(); stopSe
 
 > `anExpiredWaitCanBeStartedAgain` 是补上的：最初 5 条测试放过了「不清理 in-flight 标志」这个变异——`beginPairing()` 的 `if (pairing) return` 让「能否重试」看不出来。加上这条后变异即红。这正是变异测试该抓的东西。
 
-## 设备腿（未做，原因写明）
+## 设备腿（主控做）
 
-**没有跑模拟器。** 这一条的验收要求的是「3 分钟不操作也不 ANR」，用 Robolectric 或一台冷启模拟器都不能证明平台的 3 分钟行为：那 180015 ms 是**系统**给的，JVM 里不存在。能证明的两件事已经证明：
+主控在 5560 上验：开始配对后**挂 3.5 分钟**，看 `events` 里有没有 `am_anr` / `am_foreground_service_timed_out`。我这边不跑。
 
-1. **静态**：类型不再是 `shortService`、manifest 与常量一致、权限齐全且前提权限如实（JVM 测试）；
-2. **决策**：等待在 90 s 收手、干净回可重试状态（JVM 测试 + 变异）。
+JVM 能证明的只有两件，都已证明：
 
-**要真正确认，需要一台设备上让配对等待跨过 3 分钟**，然后看 `events` 里不再出现 `am_foreground_service_timed_out`。这条我留给主控在 5560 上做（需要 3 分钟挂机 + 一次配对流程）。
+1. **静态**：类型不是 `shortService`、manifest 与常量一致、权限齐全且前提权限如实；
+2. **决策**：300 s 到点收手、干净回可重试状态、已结束的尝试不被「超时」覆盖。
+
+那 180015 ms 是**系统**给的计时，JVM 里不存在，所以「3.5 分钟不 ANR」只能由设备给出。
 
 ## 另需主控注意
 

@@ -32,8 +32,8 @@
     <string name="vd_pair_other">Pairing did not go through</string>
     <string name="vd_pair_other_hint">Close the dialog, tap “Pair device with pairing code” again</string>
     <string name="vd_pair_retry">Retry</string>
-    <string name="vd_pair_expired">That pairing waited too long</string>
-    <string name="vd_pair_expired_hint">The code changes every two minutes, so I stopped here. Tap “Start pairing” again when you are ready</string>
+    <string name="vd_pair_expired">No pairing code came in five minutes</string>
+    <string name="vd_pair_expired_hint">I stopped here. Tap “Start pairing” again when you are ready</string>
     <string name="vd_pair_cancelled">Pairing cancelled</string>
     <string name="vd_pair_forgotten">Unpaired</string>
     <string name="vd_pair_forgotten_hint">Pair again before the next background task</string>

@@ -27,7 +27,7 @@
     <string name="pair_state_none">还没接上</string>
     <string name="pair_why_network">没连 Wi-Fi：无线调试只能在 Wi-Fi 下用</string>
     <string name="pair_why_disabled">无线调试被关了（手机重启后系统会自动关掉），打开后点「重新连接」</string>
-    <string name="pair_why_timeout">连接超时：配对码两分钟内有效，重新生成一个再试</string>
+    <string name="pair_why_timeout">连接超时了，再试一次</string>
     <string name="pair_why_revoked">在系统的无线调试里，这台手机的配对被撤销了，需要重新配对</string>
     <string name="pair_steps">三步配好</string>
     <string name="pair_steps_four">四步配好</string>

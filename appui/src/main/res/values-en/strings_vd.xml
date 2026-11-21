@@ -27,7 +27,7 @@
     <string name="pair_state_none">Not wired up yet</string>
     <string name="pair_why_network">No Wi-Fi: wireless debugging only works on Wi-Fi</string>
     <string name="pair_why_disabled">Wireless debugging was turned off (the phone does that after a restart). Turn it on, then tap Reconnect</string>
-    <string name="pair_why_timeout">Timed out: a pairing code lasts two minutes, make a new one and try again</string>
+    <string name="pair_why_timeout">The connection timed out. Try again</string>
     <string name="pair_why_revoked">This phone’s pairing was removed in the system’s wireless debugging list; pair again</string>
     <string name="pair_steps">Three steps</string>
     <string name="pair_steps_four">Four steps</string>

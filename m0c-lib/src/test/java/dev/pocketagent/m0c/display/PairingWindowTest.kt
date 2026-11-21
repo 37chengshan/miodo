@@ -109,32 +109,42 @@ class PairingWindowTest {
     }
 
     @Test
-    fun ourWaitEndsWellBeforeTheOldThreeMinuteLimitEverCould() {
-        // The device timeline, replayed as a decision: start at 23:44:44. The old arrangement did nothing for
-        // 180 s and the system ANR'd at 23:47:44. With this window the attempt is already over — cleanly, with a
-        // sentence — 90 s in, which is 90 s of headroom for anything the platform does after that.
-        val startAt = 0L
-        val oldLimitMs = 180_015L
-        assertEquals(
-            "at the platform's old limit our wait is long over",
-            PairingWindow.Ending.Expired,
-            PairingWindow.ending(PairingWindow.Ending.StillWaiting, startAt, oldLimitMs),
-        )
+    fun theWaitWouldNotSurviveTheOldServiceTypeWhichIsWhyBothChanged() {
+        // The two changes are one change. On 5560 the platform ANR'd at 180_015 ms because the service was a
+        // `shortService`; a five-minute wait inside that type would simply have died at the same 180 s, only now
+        // with the owner mid-way through typing. So the window is longer than the old limit *and* the type is one
+        // that has no limit — asserting both keeps a future edit from restoring one without the other.
+        val oldPlatformLimitMs = 180_015L
         assertTrue(
-            "and it ended at our own deadline, not the platform's",
-            PairingWindow.deadlineFrom(startAt) < oldLimitMs,
+            "the person's window is longer than the type we abandoned: ${PairingWindow.WAIT_MS}",
+            PairingWindow.WAIT_MS > oldPlatformLimitMs,
+        )
+        assertNotEquals(
+            "and the type must be one that does not cut it short",
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE,
+            PairingForegroundService.serviceType,
         )
     }
 
     // ---- our own limit, which is the one the owner can act on ----------------------------------------------
 
     @Test
-    fun theWaitIsUnderThePlatformsLimitWithRoomForTheHandshake() {
-        // Not a taste: under 180 s with enough left for the SPAKE2 exchange, and at or under the code's own life
-        // (the dialog regenerates it every two minutes, so a longer wait produces "wrong code" for a right code).
-        assertTrue("must leave the handshake time: ${PairingWindow.WAIT_MS}", PairingWindow.WAIT_MS <= 120_000L)
-        assertTrue("and must end before the platform does: ${PairingWindow.WAIT_MS}", PairingWindow.WAIT_MS < 180_000L)
-        assertEquals("the search timeout and the wait are one deadline", 90_000L, PairingWindow.WAIT_MS)
+    fun theWaitIsSizedForAPersonNotForThePlatform() {
+        // After `connectedDevice` there is no platform limit, so the only input is the person: the first pairing is
+        // Developer options → Wireless debugging (plus its confirmation dialog) → "Pair device with pairing code" →
+        // read six digits → pull the shade → type them. Five minutes covers that; 90 s did not, and timing out
+        // while the dialog is still open means the code they finally type has nobody listening.
+        assertEquals("five minutes, for the person", 300_000L, PairingWindow.WAIT_MS)
+    }
+
+    @Test
+    fun nothingShorterThanThePersonNeedsIsOfferedAsAReason() {
+        // The claim this replaces — "the code changes every two minutes" — has no source: no AOSP component
+        // regenerates or expires the code on a timer while the pairing dialog is open (Settings'
+        // WirelessDebuggingFragment / AdbWirelessDialogController, AdbDebuggingManager's MSG_PAIR_PAIRING_CODE,
+        // adb's pairing_server.cpp and pairing_connection.cpp were all checked). A wait must not be shortened to
+        // respect a deadline that does not exist.
+        assertTrue("a wait shorter than the person's chain of steps is the bug", PairingWindow.WAIT_MS > 180_000L)
     }
 
     @Test
@@ -142,7 +152,7 @@ class PairingWindowTest {
         val start = 1_000_000L
         assertEquals(
             PairingWindow.Ending.StillWaiting,
-            PairingWindow.ending(PairingWindow.Ending.StillWaiting, start, start + 89_999),
+            PairingWindow.ending(PairingWindow.Ending.StillWaiting, start, start + PairingWindow.WAIT_MS - 1),
         )
     }
 

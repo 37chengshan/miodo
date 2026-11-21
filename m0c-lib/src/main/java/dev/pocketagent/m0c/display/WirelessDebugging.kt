@@ -13,8 +13,8 @@ enum class DebugDisconnectReason {
     /**
      * The pairing is fine; this app could not build its own shell to the phone's adbd.
      *
-     * Separate from [CONNECTION_TIMEOUT] because that one is about the pairing code expiring, and telling an
-     * owner who just paired successfully that their code timed out is both wrong and unactionable.
+     * Separate from [CONNECTION_TIMEOUT] because that one is about an attempt that took too long, and telling an
+     * owner who just paired successfully that it timed out is both wrong and unactionable.
      */
     LINK_FAILED,
 }
