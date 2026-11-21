@@ -98,3 +98,14 @@ OCR 已找到不发；**OCR 跑了但没答上**要发；`wanted` 为空时 OCR 
 `VisionProviders`/`VisionPref` 都是纯逻辑，三个副作用（`ask`/`zoom`/`frame`）是注入的。所以合并时没有冲突，
 也正是我把接入点选在这一侧的原因：真正接进去的时候，A 和 D 已经落地，改动只发生在 `textFallbackFor` 旁边那一个
 调用点。
+
+## 9. 重活锁（2026-11-21 起）
+
+四模块串行 `--rerun-tasks` 全量与任何压测脚本一律包在
+`bash /Users/cc/code/pocket-agent-int/loop/tools/heavy.sh <名字> <命令...>` 里跑；单模块/单个测试类的增量测试不用。
+
+我这边需要拿锁的：**只有四模块全量这一件**，没有压测脚本。
+
+这解释了我之前遇到的现象：几次 `EXIT=137`（SIGKILL）、Gradle daemon `stop command received`、"机器内存顶不住"。
+当时我判定为「别的 worker 的构建抢了 daemon / 内存」，结论没错，但处置是错的——正确的做法是**排队**而不是重试。
+`heavy.sh` 的锁是有持有者进程检查的（持有者死了会自动接管），所以它不会因为某个人崩掉而卡死整机。
