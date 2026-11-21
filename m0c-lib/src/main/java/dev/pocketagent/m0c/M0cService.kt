@@ -2094,6 +2094,79 @@ class M0cService : AccessibilityService() {
                     Log.i(TAG, "pair ok=${result.ok} port=$port detail=${result.detail.take(120)}")
                 }, "m0c-pair").start()
             }
+            // W5b FIX3 device legs: drive a system intent through the same path the loop uses, so the journal's
+            // `intent` record (display, ok, result, droppedText) is real evidence rather than a claim. This is a
+            // debug entry point like `pair` and `vd-register`: it submits through the engine, so the gate and the
+            // approval card are in the path exactly as they are for a task.
+            "vd-intent" -> {
+                val kind = intent.getStringExtra("kind").orEmpty()
+                val built = when (kind) {
+                    "alarm" -> dev.pocketagent.sysintent.SystemIntent.SetAlarm(
+                        hour = intent.getStringExtra("hour")?.toIntOrNull() ?: 7,
+                        minute = intent.getStringExtra("minute")?.toIntOrNull() ?: 30,
+                        label = intent.getStringExtra("label"),
+                        skipUi = intent.getStringExtra("skipUi") != "false",
+                    )
+                    "timer" -> dev.pocketagent.sysintent.SystemIntent.SetTimer(
+                        seconds = intent.getStringExtra("seconds")?.toIntOrNull() ?: 60,
+                    )
+                    "settings" -> dev.pocketagent.sysintent.SystemIntent.OpenSettings(
+                        dev.pocketagent.sysintent.SettingsPage.fromWire(intent.getStringExtra("page"))
+                            ?: dev.pocketagent.sysintent.SettingsPage.WIFI,
+                    )
+                    "event" -> dev.pocketagent.sysintent.SystemIntent.AddEvent(
+                        title = intent.getStringExtra("title") ?: "自检日程",
+                        beginMs = System.currentTimeMillis() + 3_600_000L,
+                    )
+                    else -> null
+                }
+                if (built == null) {
+                    recorder.record("vd-intent", mapOf("ok" to false, "reason" to "unknown_kind", "kind" to kind))
+                } else {
+                    Thread({
+                        // Through the same input backend the engine dispatches to, so what this exercises is the real
+                        // send path — the shell route for a virtual display, startActivity for the owner's — rather
+                        // than a second implementation that could disagree with it.
+                        val displayId = taskDisplayId()
+                        val target = dev.pocketagent.sysintent.SystemIntents.targetDisplay(built, displayId)
+                        val backend = DeviceInputBackend(this)
+                        val request = ActionRequest(
+                            actionId = "arms-intent-$kind",
+                            toolCallId = "arms-intent-$kind",
+                            observationGeneration = 0,
+                            target = ActionTarget("", targetPackage, 0, WindowType.APPLICATION, null, null)
+                                .copy(displayId = displayId),
+                            params = ActionParams.System(built),
+                            deadline = System.currentTimeMillis() + 60_000L,
+                        )
+                        val outcome = runCatching {
+                            val prep = backend.prepare(
+                                request = request,
+                                sensitive = false,
+                                policy = dev.pocketagent.contracts.InputPolicy(),
+                                cancelled = { false },
+                            )
+                            when (prep) {
+                                is dev.pocketagent.contracts.InputPreparationResult.Ready ->
+                                    backend.commit(prep.preparation).awaitResult()
+                                is dev.pocketagent.contracts.InputPreparationResult.Failed -> prep.result
+                            }
+                        }.getOrElse {
+                            ActionResult(ActionStatus.NOT_DISPATCHED, "exception:" + it.javaClass.simpleName)
+                        }
+                        recorder.record(
+                            "vd-intent",
+                            mapOf(
+                                "kind" to kind,
+                                "requestedDisplay" to displayId,
+                                "targetDisplay" to target,
+                                "status" to outcome.status.name,
+                                "reason" to outcome.reason,
+                            ),
+                        )
+                    }, "vd-intent").start()
+                }
+            }
             // VD-PROD-A item 5: the same create → launch → observe → release sequence the loop runs.
             "vd-selftest" -> vdSelfTest(
                 intent.getStringExtra("component"),
