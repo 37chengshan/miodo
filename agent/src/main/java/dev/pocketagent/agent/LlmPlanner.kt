@@ -18,6 +18,17 @@ import dev.pocketagent.secrets.SecretStore
 import org.json.JSONException
 import org.json.JSONObject
 
+/** How many installed apps the planner's context lists: enough to choose from, small enough to send every turn. */
+private const val MAX_INSTALLED_CANDIDATES = 40
+
+/** The installed apps as `label = package` lines, or empty when the phone cannot answer. */
+private fun installedAppsForPrompt(context: Context): List<String> = runCatching {
+    dev.pocketagent.agent.InstalledApps(context.applicationContext).installed()
+        .sortedBy { it.label.lowercase() }
+        .take(MAX_INSTALLED_CANDIDATES)
+        .map { "${it.label} = ${it.pkg}" }
+}.getOrDefault(emptyList())
+
 /**
  * The real planner. Settings and the key are read from their stores on **every** plan, so saving a
  * new key, model or provider takes effect for the next message without restarting anything. The key
@@ -36,6 +47,19 @@ class LlmPlanner(
      * after it would silently capture those lambdas.
      */
     private val providers: dev.pocketagent.model.ProviderListStore? = null,
+    /**
+     * M10a: the date the planner is told, as `YYYY-MM-DD`, or null when a caller cannot know one.
+     *
+     * A separate message, not part of the system prefix: the prefix must stay byte-identical across requests or
+     * a provider's cache misses on every turn. Injectable so the eval can pin a date and so a test can prove the
+     * prefix does not move when the date does.
+     */
+    private val today: () -> String? = { java.time.LocalDate.now().toString() },
+    /**
+     * The installed apps the model may choose a package from, as `label = package` lines. Dynamic context, for
+     * the same reason as [today]. The phone-backed instance supplies them; a test supplies its own or none.
+     */
+    private val installedCandidates: () -> List<String> = { emptyList() },
     private val createClient: (ModelSettings, String) -> ChatClient = { settings, key -> ProviderClients.create(settings, key) },
 ) : Planner {
 
@@ -48,6 +72,7 @@ class LlmPlanner(
             ),
             ModelStorage.secrets(context),
         ),
+        installedCandidates = { installedAppsForPrompt(context) },
     )
 
     companion object {
@@ -63,8 +88,29 @@ class LlmPlanner(
          */
         fun reasoningLanguage(locale: String): String = ModelPrompts.reasoningLanguage(locale)
 
-        fun plannerSystemPrompt(language: String, knowledge: String? = null, memory: String? = null): String =
-            ModelPrompts.plannerSystem(language, knowledge, memory)
+        /** The fixed, cacheable prefix. Dynamic context is a separate message; see [plannerMessages]. */
+        fun plannerSystemPrompt(language: String): String = ModelPrompts.plannerSystem(language)
+
+        /**
+         * The request as the production planner builds it: a fixed system prefix, then (when there is anything to
+         * say) one context message — date, installed candidates, the app guide and the memories — then the owner's
+         * sentence. A test and the eval both call this so "the prefix is byte-identical" is asserted against the
+         * real request shape rather than a copy of it.
+         */
+        fun plannerMessages(
+            language: String,
+            userText: String,
+            today: String? = null,
+            candidates: List<String> = emptyList(),
+            knowledge: String? = null,
+            memory: String? = null,
+        ): List<Message> = buildList {
+            add(Message.System(ModelPrompts.plannerSystem(language)))
+            ModelPrompts.plannerContext(language, today, candidates, knowledge, memory)?.let { context ->
+                add(Message.User(listOf(Part.Text(context))))
+            }
+            add(Message.User(listOf(Part.Text(userText))))
+        }
     }
 
     override fun plan(userText: String, context: PlanContext): AgentPlan {
@@ -86,9 +132,13 @@ class LlmPlanner(
         val streaming = ProviderClients.supportsStreaming(settings)
         val request = ChatRequest(
             model = settings.model,
-            messages = listOf(
-                Message.System(plannerSystemPrompt(context.language, context.knowledge, context.memory)),
-                Message.User(listOf(Part.Text(userText))),
+            messages = plannerMessages(
+                language = context.language,
+                userText = userText,
+                today = today(),
+                candidates = installedCandidates(),
+                knowledge = context.knowledge,
+                memory = context.memory,
             ),
             tools = emptyList(),
             // Streaming: the reasoning arrives while the answer is being written, so the thought row
@@ -271,11 +321,35 @@ object PlannerJson {
         // Some providers answer with the plan one level down (`{"plan": {…}}`) when the schema was described that
         // way. Unwrapping here keeps every field lookup below in one place.
         json.optJSONObject("plan")?.let { json = it }
+        // M10a: a reply or a clarify is not a task either. Three keys can carry a non-task answer; more than one
+        // of them in one response is a model that could not decide, and the runtime refuses instead of picking.
+        val reply = when (val value = json.opt("reply")) {
+            null, JSONObject.NULL -> null
+            is String -> value.trim().takeIf { it.isNotEmpty() }
+                ?: throw PlannerUnavailable("planner reply is empty")
+            else -> throw PlannerUnavailable("planner reply is not a string")
+        }
+        val clarify = when (val value = json.opt("clarify")) {
+            null, JSONObject.NULL -> null
+            is String -> value.trim().takeIf { it.isNotEmpty() }
+                ?: throw PlannerUnavailable("planner clarify is empty")
+            else -> throw PlannerUnavailable("planner clarify is not a string")
+        }
+        val settingsObject = json.optJSONObject("settings")
+        if (listOf(reply != null, clarify != null, settingsObject != null).count { it } > 1) {
+            throw PlannerUnavailable("planner returned more than one answer shape")
+        }
+        if (reply != null) {
+            return AgentPlan(title = "", app = "", pkg = "", to = "", body = "", steps = emptyList(), reply = reply)
+        }
+        if (clarify != null) {
+            return AgentPlan(title = "", app = "", pkg = "", to = "", body = "", steps = emptyList(), clarify = clarify)
+        }
         // M04: a settings proposal is not a task and has no title/app/steps. It is read before the task shape is
         // required, so "your name is Chengshan now" can never be mistaken for opening an app called Chengshan.
         // Validation stays here, in the runtime: an id or value this app does not own becomes a Clarify request
         // (one question), never a default the model invented.
-        json.optJSONObject("settings")?.let { settings ->
+        settingsObject?.let { settings ->
             return AgentPlan(
                 title = "",
                 app = "",
@@ -323,7 +397,10 @@ object PlannerJson {
         val schedule = scheduleOrNull(json)
         val planPkg = (json.opt("pkg") as? String)?.trim().orEmpty()
         val subtasks = subtasksOrEmpty(json, planPkg)
-        val reminderOnly = schedule != null
+        // M10a: the relaxation is for a *pure reminder* — it is delivered as text and opens nothing. A scheduled
+        // task (goal without a reminder) still names the app it will drive at the time; letting it omit app/pkg
+        // would silently turn a missing app into a reminder that never runs the goal.
+        val reminderOnly = schedule?.reminder != null
         fun requiredUnlessReminder(name: String): String = if (reminderOnly) optional(name) else required(name)
         return AgentPlan(
             title = required("title"),

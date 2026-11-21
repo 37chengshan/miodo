@@ -998,6 +998,10 @@ class EngineSession(
             }
             if (token != sendToken) return@launch
             result.onSuccess { planned ->
+                // M10a: an everyday answer and a clarifying question are the other two shapes that are not a
+                // task: they end the send with one assistant line, before any package, display or card exists.
+                planned.reply?.let { answerOnly(it); return@onSuccess }
+                planned.clarify?.let { answerOnly(it); return@onSuccess }
                 // M04: a settings proposal is answered before anything that could make it look like a task —
                 // before the app blocklist, package resolution, display or task card. The runtime, not the model,
                 // decides whether it can be applied (see applySettings).
@@ -1102,6 +1106,21 @@ class EngineSession(
                 drainQueue()
             }
         }
+    }
+
+    /**
+     * M10a: a non-task answer — a reply or a clarifying question — as one assistant line.
+     *
+     * The model's words are shown as they were asked for (they are the answer the prompt's `reply`/`clarify`
+     * shapes exist for), the session goes idle, and a scheduled window that produced this is closed as
+     * interrupted so the plan page does not wait for a run that never starts.
+     */
+    private fun answerOnly(line: String) {
+        mutable.update {
+            it.copy(thinking = false, mood = Mood.Done, waiting = null, rows = it.rows + Row.Assistant(++seq, line))
+        }
+        reportWindowInterrupted()
+        drainQueue()
     }
 
     /**

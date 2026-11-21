@@ -87,8 +87,11 @@ class LlmPlannerTest {
         assertTrue(request.tools.isEmpty())
         val system = request.messages.first() as Message.System
         assertTrue(system.text.contains("Reply with one JSON object only"))
-        val user = request.messages[1] as Message.User
+        // M10a: the dynamic context (the date here) is its own message after the prefix; the owner's sentence is
+        // always the last one.
+        val user = request.messages.last() as Message.User
         assertEquals("给妈妈发晚安", (user.parts.single() as Part.Text).text)
+        assertEquals("one context message before the request", 3, request.messages.size)
         // 60 s total: the streaming spec's cap (15 s first byte + 15 s idle are the client's).
         assertEquals(60_000, request.timeoutMs)
     }

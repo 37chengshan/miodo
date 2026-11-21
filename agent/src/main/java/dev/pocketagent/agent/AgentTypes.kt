@@ -186,6 +186,18 @@ data class AgentPlan(
      * display or creating a task row. Every existing construction site keeps working because null is the default.
      */
     val settings: dev.pocketagent.agent.settings.SettingsRequest? = null,
+    /**
+     * M10a: an everyday answer — `{"reply":"…"}` — shown as one assistant line. No task, no display, no settings.
+     *
+     * The three alternatives ([reply], [clarify], [settings]) are mutually exclusive in a parsed plan; a task is
+     * the shape that has none of them.
+     */
+    val reply: String? = null,
+    /**
+     * M10a: a question the planner cannot answer without one more detail — `{"clarify":"…"}`. Shown as one
+     * assistant line; asking is the honest outcome when guessing would spend a run on the wrong screen.
+     */
+    val clarify: String? = null,
 ) {
     /**
      * Whether this plan sends something to a recipient.
