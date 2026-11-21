@@ -84,7 +84,10 @@ object SessionHolder {
         val n = TaskNotifier(app).also { notifier = it }
         dev.pocketagent.agent.AgentRunService.notificationFactory = { n.foreground() }
         session = s
-        kotlinx.coroutines.MainScope().launch { s.state.collect { n.update(it, foreground) } }
+        kotlinx.coroutines.MainScope().launch {
+            kotlinx.coroutines.flow.combine(s.state, s.waitingForOwner) { ui, owner -> ui to owner }
+                .collect { (ui, owner) -> n.update(ui, foreground, owner) }
+        }
         // VD: the live window follows the owner out of the app (falls back to the notification above).
         LiveOverlay(app).bind(s, shown)
     }

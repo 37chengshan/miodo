@@ -76,6 +76,20 @@ class M0cService : AccessibilityService() {
         /** The helper dex inside our own assets; built by `:m0c-lib:buildHelperDex`. */
         const val HELPER_ASSET = "pa-helper.jar"
 
+        /** A tap: long enough for the platform to see a touch, short enough never to be a hold. */
+        const val TAP_MS = 60L
+
+        /**
+         * A long press: above the platform's ~500 ms long-press timeout, and inside its 60 s gesture ceiling.
+         *
+         * 900 ms: measurable above the timeout on a loaded phone, and short enough that a self-check does not feel
+         * like a hang.
+         */
+        const val LONG_PRESS_MS = 900L
+
+        private const val MIN_MS = 1L
+        private const val MAX_MS = 60_000L
+
         @Volatile
         var instance: M0cService? = null
             private set
@@ -441,6 +455,37 @@ class M0cService : AccessibilityService() {
 
     fun captureAppWindowsOn(displayId: Int): List<CapturedWindow> =
         onMain { captureFrom(windowsForDisplay(displayId), displayId) }
+
+    /**
+     * The package of the window on top of the **owner's** screen, as `pkg/class`, or null when unreadable.
+     *
+     * For the self-check's "the owner's screen did not move" item (W5e): the check works on a hidden display, so the
+     * one thing worth proving afterwards is that the owner's own screen never changed because of it. A package name
+     * rather than the full tree on purpose — this value is compared with itself a few seconds later and nothing
+     * else, so reading it cheaply and often beats capturing the owner's elements at all.
+     */
+    fun ownerScreenTop(): String? = runCatching {
+        onMain {
+            // The active window is the platform's own answer to "what is in front", which is exactly the fact the
+            // check compares; `windows` order is by layer and would also move when a system overlay appears.
+            val active = rootInActiveWindow
+            val pkg = active?.packageName?.toString()
+            if (pkg != null) {
+                val cls = runCatching { active.className?.toString() }.getOrNull().orEmpty()
+                return@onMain if (cls.isEmpty()) pkg else "$pkg/$cls"
+            }
+            // No active window (the owner's screen is asleep or the service is between windows): fall back to the
+            // topmost application window on display 0.
+            windowsForDisplay(MAIN_DISPLAY_ID)
+                .firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                ?.let { window ->
+                    val root = runCatching { window.root }.getOrNull() ?: return@let null
+                    val rootPkg = root.packageName?.toString() ?: return@let null
+                    val cls = runCatching { root.className?.toString() }.getOrNull().orEmpty()
+                    if (cls.isEmpty()) rootPkg else "$rootPkg/$cls"
+                }
+        }
+    }.getOrNull()
 
     fun captureAppWindows(): List<CapturedWindow> = captureAppWindowsOn(0)
 
@@ -917,11 +962,19 @@ class M0cService : AccessibilityService() {
      * Taps at ([x], [y]) on [displayId]. Without the display id the platform injects on the default display, so a
      * tap meant for a virtual display lands on the owner's screen at the same coordinates.
      */
-    fun dispatchGestureAt(x: Float, y: Float, displayId: Int = MAIN_DISPLAY_ID): Long {
+    /**
+     * One touch at a point on a display.
+     *
+     * [holdMs] is the press duration: 60 ms is a tap, and the self-check's long press asks for [LONG_PRESS_MS].
+     * The platform's own long-press timeout is ~500 ms, so anything below that is a tap no matter what the caller
+     * calls it — which is why the duration is a parameter here rather than a label on the action: a hold that is
+     * too short would report "long press delivered" while having been a tap.
+     */
+    fun dispatchGestureAt(x: Float, y: Float, displayId: Int = MAIN_DISPLAY_ID, holdMs: Long = TAP_MS): Long {
         val gestureId = gestureCompletion.begin()
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, holdMs.coerceIn(MIN_MS, MAX_MS)))
             .setDisplayId(displayId)
             .build()
         val sent = dispatchGesture(

@@ -220,6 +220,9 @@
     <string name="owner_no_display">任务的屏幕已经关了。</string>
     <string name="owner_answer_below">在下面输入框里回答就行。</string>
     <string name="owner_answer_hint">输入你的回答</string>
+    <string name="notif_owner_text">点开喵办看看要做什么</string>
+    <string name="notif_reply">回答</string>
+    <string name="notif_stop">停止</string>
     <string name="care_title">任务进行时</string>
     <string name="care_awake">保持亮屏</string>
     <string name="care_mute">静音正在操作的 App</string>

@@ -1,0 +1,72 @@
+package dev.pocketagent.appui
+
+import android.app.NotificationManager
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import dev.pocketagent.agent.AgentUiState
+import dev.pocketagent.agent.Row
+import dev.pocketagent.agent.TaskState
+import dev.pocketagent.agent.Waiting
+import dev.pocketagent.agent.WaitingForOwner
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+/** W2b: which buttons the task notification carries, by state. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class TaskNotifierActionsTest {
+    private val ctx: Context get() = ApplicationProvider.getApplicationContext()
+    private val nm get() = ctx.getSystemService(NotificationManager::class.java)
+
+    private fun running() = AgentUiState(rows = listOf(Row.Task(1, "t", "Settings", "com.android.settings", emptyList(), emptyList(), TaskState.Running, 0L)))
+
+    private fun labels(): List<String> =
+        shadowOf(nm).getNotification(TaskNotifier.ID_PROGRESS).actions.orEmpty().map { it.title.toString() }
+
+    @Test
+    fun aRunningTaskCanBeStopped() {
+        TaskNotifier(ctx).update(running(), foreground = false)
+        assertEquals(listOf(ctx.getString(R.string.notif_stop)), labels())
+    }
+
+    @Test
+    fun aQuestionCanBeAnsweredFromTheNotification() {
+        val ask = WaitingForOwner(7, WaitingForOwner.Kind.Question, "哪个账号？", WaitingForOwner.actionsFor(WaitingForOwner.Kind.Question), 0L)
+        TaskNotifier(ctx).update(running(), foreground = false, owner = ask)
+        val actions = shadowOf(nm).getNotification(TaskNotifier.ID_PROGRESS).actions.orEmpty()
+        assertEquals(ctx.getString(R.string.notif_reply), actions.first().title.toString())
+        assertTrue("the reply button has a text field", actions.first().remoteInputs?.isNotEmpty() == true)
+        assertTrue(ctx.getString(R.string.notif_stop) in actions.map { it.title.toString() })
+    }
+
+    @Test
+    fun afterATakeOverHandledIsOneTapAway() {
+        val captcha = WaitingForOwner(8, WaitingForOwner.Kind.Captcha, null, WaitingForOwner.actionsFor(WaitingForOwner.Kind.Captcha), 0L)
+        TaskNotifier(ctx).update(running(), foreground = false, owner = captcha)
+        assertEquals(
+            listOf(ctx.getString(R.string.owner_handled), ctx.getString(R.string.owner_skip), ctx.getString(R.string.notif_stop)),
+            labels(),
+        )
+    }
+
+    @Test
+    fun aPaymentIsNeverSkippedFromTheNotification() {
+        val pay = WaitingForOwner(9, WaitingForOwner.Kind.Payment, null, WaitingForOwner.actionsFor(WaitingForOwner.Kind.Payment), 0L)
+        TaskNotifier(ctx).update(running(), foreground = false, owner = pay)
+        assertTrue(ctx.getString(R.string.owner_skip) !in labels())
+    }
+
+    @Test
+    fun anApprovalHasNoButtons() {
+        // The approval page authenticates; a notification button cannot, so it offers none — not even Stop, which
+        // would sit next to the request it does not answer.
+        val ui = running().copy(waiting = Waiting.Approve("M0 Inbox", "妈妈", "hi", 1))
+        TaskNotifier(ctx).update(ui, foreground = false)
+        assertEquals(emptyList<String>(), labels())
+    }
+}
