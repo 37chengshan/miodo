@@ -370,3 +370,47 @@ run6 0  run7 0  run8 0  run9 0  run10 0
 
 `loop/specs/APPUI-DEFLAKE-REPORT.md` 已写（内容与本笔记一致但更偏结构说明）。
 本笔记是给暂停期间的进度快照，放行后可继续用，最终以 REPORT 为准。
+
+---
+
+# 第六轮（`test/appui-deflake3` @ `t10/integrate` 9b255c4）
+
+主控批准改产品代码。基线换成最新 `t10/integrate`（`9b255c4`，含我第一轮的 deflake + A/B 的改动）。
+
+## 产品缺陷（已修，`1f6a905`）
+
+**症状**：真机打电话时说「确认」，消息发出去了，卡片不消失。
+
+**机制**：`publish()` 在顶部读 `verifying` 锁存、在底部写面板，中间没有同步；
+`answer()` 先 `publish(ConvState.Thinking)` 再立 `verifying = true`。
+于是 collector 的一次 `publish()` 可以读到「没在验证」，从当时的状态派生出一张卡片，
+被 `answer()` 写 `Verifying` 越过，最后写它那份陈旧面板 —— 而此刻锁存已经立起，
+之后**每一次** `publish()` 都在顶部 return，面板再也不会被纠正。
+
+**修法**（按主控指定的加锁方案）：
+- `publishLock` 同时保护「读锁存的决定」和「写面板」；
+- 在锁内**先**立 `verifying`，**再** `publish(ConvState.Thinking)`，不变量写进注释：
+  `verifying` 一旦为真，之后不会有任何 publish 覆盖 `Verifying`；
+- 两个释放点（任务终结、approval 离开会话）也取同一把锁 —— 锁存与它守护的面板一起变，或不一起变。
+
+**审计同类形状**：`DENIED` / `TIMEOUT` 分支**不需要**锁——它们不立锁存，不存在
+「先决定、后写」的配对。唯一的锁存是 `verifying`。
+
+## 测试：先红后绿（确定性）
+
+`anUnlockIsNeverOverwrittenByAPublishThatDecidedEarlier`：
+用一个可门闩的 `StateFlow` 把一次 collector `publish()` 停在它已经读走输入之后，
+让 unlock 完整跑完，再放行那次 publish。
+
+- **修复前红**：`panel stayed Confirm(requestId=67, windowOpen=false)` —— 与 staging 那条失败的**形态和消息一字不差**。
+- **修复后绿**。
+
+另外用真实的压力场景交叉验证（同一场景在修复前复现过 4/60）：
+**修复后 60/60 全过**。
+
+## 过程中我走过的弯路（值得记）
+
+我为了写确定性测试试了 5 种门闩位置，其中 4 次「修复前后都绿」——
+说明那些探针**没有落在缝隙里**，是空测试。判据很简单：**修复前必须红**。
+不看这条，我会把几个漂亮的空测试当成证据交上去。最后用「按次数/按体积」都不行，
+靠**轨迹日志**（每次 publish 打印 `verifying` 与派生状态）才看到门闩被 `maybeAsk` 消耗掉了。
