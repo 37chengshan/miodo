@@ -13,8 +13,8 @@ enum class DebugDisconnectReason {
     /**
      * The pairing is fine; this app could not build its own shell to the phone's adbd.
      *
-     * Separate from [CONNECTION_TIMEOUT] because that one is about the pairing code expiring, and telling an
-     * owner who just paired successfully that their code timed out is both wrong and unactionable.
+     * Separate from [CONNECTION_TIMEOUT] because that one is about an attempt that took too long, and telling an
+     * owner who just paired successfully that it timed out is both wrong and unactionable.
      */
     LINK_FAILED,
 }
@@ -31,6 +31,19 @@ sealed interface DebugConnectionState {
 /** S1. Raw shell, pairing credentials and endpoint discovery stay behind this port. */
 interface WirelessDebugging {
     val state: StateFlow<DebugConnectionState>
+
+    /**
+     * Why the last pairing attempt ended without pairing, or null when there is nothing to explain.
+     *
+     * [state] already says the attempt is over — it goes back to Unpaired — but not *why*, so a page the owner is
+     * still looking at could only fall silent: the device leg showed the five-minute window expiring with the page
+     * going back to "未配对" while only the system notification explained it. This is that explanation, carried to
+     * whoever is on the page.
+     *
+     * Null means "nothing to say": no attempt has ended, or the last one ended by pairing successfully. A new
+     * [beginPairing] clears it for the same reason, so a stale "it expired" can never sit next to a fresh attempt.
+     */
+    val lastEnding: StateFlow<PairingNotice?>
 
     /**
      * Starts looking for the system's pairing service and, once found, asks the owner for the code.

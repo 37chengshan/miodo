@@ -141,6 +141,8 @@ fun PairingPage(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val port = VdLink.port
     val state = port?.state?.collectAsState()?.value
+    // Walkthrough 11-21: a wait that ran out (or failed) went back to "not paired" with the reason only in a notification.
+    val ending = port?.lastEnding?.collectAsState()?.value
     val diag by VdLink.diag.collectAsState()
     // The code arrives through a notification, so without them pairing cannot finish; Readiness re-reads on resume.
     val notifyOff = Need.Notifications in Readiness.missing.collectAsState().value
@@ -164,6 +166,11 @@ fun PairingPage(onBack: () -> Unit) {
                 })
                 DebugConnectionState.AuthorizationRevoked -> stringResource(R.string.pair_why_revoked)
                 DebugConnectionState.Pairing -> stringResource(R.string.pair_why_waiting)
+                DebugConnectionState.Unpaired -> when (ending) {
+                    dev.pocketagent.m0c.display.PairingNotice.WaitExpired -> stringResource(R.string.pair_why_expired)
+                    is dev.pocketagent.m0c.display.PairingNotice.Failed -> stringResource(R.string.pair_why_failed)
+                    else -> null
+                }
                 null -> stringResource(R.string.pair_not_wired)
                 else -> null
             }

@@ -27,7 +27,7 @@
     <string name="pair_state_none">还没接上</string>
     <string name="pair_why_network">没连 Wi-Fi：无线调试只能在 Wi-Fi 下用</string>
     <string name="pair_why_disabled">无线调试被关了（手机重启后系统会自动关掉），打开后点「重新连接」</string>
-    <string name="pair_why_timeout">连接超时：配对码两分钟内有效，重新生成一个再试</string>
+    <string name="pair_why_timeout">连接超时了，再试一次</string>
     <string name="pair_why_revoked">在系统的无线调试里，这台手机的配对被撤销了，需要重新配对</string>
     <string name="pair_steps">三步配好</string>
     <string name="pair_steps_four">四步配好</string>
@@ -69,4 +69,6 @@
     <string name="live_fps_footer">越高越流畅，也越耗电、越容易发热；超过屏幕刷新率不会更流畅。</string>
     <string name="run_once">这一次用</string>
     <string name="pair_why_link">已配对。打开无线调试后会自动连上</string>
+    <string name="pair_why_expired">等了 5 分钟没收到配对码，先停下了。准备好再点「开始配对」</string>
+    <string name="pair_why_failed">上次配对没成功，再点「开始配对」试一次</string>
 </resources>

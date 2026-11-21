@@ -18,7 +18,9 @@ import dev.pocketagent.appui.ui.Tint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import androidx.compose.ui.test.assert
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -32,7 +34,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "zh-w411dp-h891dp-xxhdpi")
 class WalkthroughChatGateTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = androidx.compose.ui.test.junit4.createAndroidComposeRule<androidx.activity.ComponentActivity>()
     @Before fun noShaders() { Shaders.enabled = false }
 
     private class Rec(rows: List<Row> = emptyList()) : AgentSession {
@@ -91,5 +93,58 @@ class WalkthroughChatGateTest {
         s.owner("每天 8 点提醒我看天气")
         compose.mainClock.advanceTimeBy(800)
         compose.onNodeWithText("准备好就能开始", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    /**
+     * Walkthrough 11-21 (screen recording, 24 fps): sending the first line swaps the home ready card for the one-line
+     * notice, and the greeting (with the picture's start point) jumped up by the difference in the first frames of
+     * the flight, the picture blinking out for a frame. The greeting keeps the seat it had on home while it leaves.
+     */
+    @Test fun theGreetingDoesNotJumpWhenTheReadyCardGivesWayToTheNotice() {
+        // A named owner: no first-launch ask, so the page opens on home (a row would already start the chat).
+        androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().getSharedPreferences("names", 0)
+            .edit().putString("user", "tt").putBoolean("asked", true).commit()
+        val s = Rec()
+        compose.mainClock.autoAdvance = false
+        show(s, missing = dev.pocketagent.appui.ui.vdNeeds)
+        compose.mainClock.advanceTimeBy(800)
+        fun greetingTop() = compose.onNode(androidx.compose.ui.test.hasText("做什么", substring = true)).fetchSemanticsNode().boundsInRoot.top
+        val before = greetingTop()
+        compose.onNode(hasSetTextAction()).performTextInput("打开设置看看连的是哪个 Wi-Fi")
+        compose.mainClock.advanceTimeBy(300)
+        val typed = greetingTop()
+        compose.onNodeWithContentDescription("发送").performClick()
+        compose.mainClock.advanceTimeBy(48)
+        val after = greetingTop()
+        // 48 ms of flight moves it ~40 px (measured); the card swap added a whole card height (~460 px, measured red).
+        assertTrue("greeting moved from $typed to $after (home $before)", kotlin.math.abs(after - typed) < 150f)
+    }
+
+    /** Walkthrough 11-21: coming back from a task brought the keyboard up over its result. */
+    @Test fun leavingTheAppWithNothingTypedLetsTheFieldGo() {
+        androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().getSharedPreferences("names", 0)
+            .edit().putString("user", "tt").putBoolean("asked", true).commit()
+        val s = Rec()
+        compose.mainClock.autoAdvance = false
+        show(s)
+        compose.mainClock.advanceTimeBy(500)
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextInput("打开设置")
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithContentDescription("发送").performClick()
+        compose.mainClock.advanceTimeBy(500)
+        field.assert(androidx.compose.ui.test.isFocused())
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        compose.mainClock.advanceTimeBy(500)
+        field.assert(androidx.compose.ui.test.isNotFocused())
+
+        // A half-typed line keeps its place.
+        field.performTextInput("再看看")
+        compose.mainClock.advanceTimeBy(300)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        compose.mainClock.advanceTimeBy(500)
+        field.assert(androidx.compose.ui.test.isFocused())
     }
 }

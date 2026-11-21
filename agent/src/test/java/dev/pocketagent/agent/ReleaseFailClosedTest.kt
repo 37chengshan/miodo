@@ -32,6 +32,26 @@ class ReleaseFailClosedTest {
         assertTrue("target package must adapt when the inbox is bundled", "val targetPackage: String" in src)
     }
 
+    /** 11-21: on the owner's own screen every turn bounced as "the screen moved" and the run ended STRANDED. */
+    @Test fun theOwnersScreenCanBePeekedBeforePlanning() {
+        val src = java.io.File("../m0c-lib/src/main/java/dev/pocketagent/m0c/DeviceBackends.kt").readText()
+        assertTrue(
+            "the main-display backend must answer the loop's stamp peek",
+            ") : dev.pocketagent.contracts.DisplayObservationBackend {" in src,
+        )
+        assertTrue("and the stamp is the last capture's", "stamp = it.stamp()" in src)
+    }
+
+    /**
+     * 11-21: Settings › Internet gave this service a null root for the whole read (uiautomator read it fine), so the run
+     * stopped with "I cannot read 设置" one step from the answer. Android 14+ hides data-sensitive views from services
+     * that are not accessibility tools; declaring it was the whole fix, verified on 5560.
+     */
+    @Test fun theServiceIsDeclaredAnAccessibilityTool() {
+        val xml = java.io.File("../m0c-lib/src/main/res/xml/accessibility_service_config.xml").readText()
+        assertTrue("isAccessibilityTool must stay declared", "android:isAccessibilityTool=\"true\"" in xml)
+    }
+
     @Test fun launchBlockedHasReadableReason() {
         assertTrue(AgentLogic.backgroundLaunchBlocked("foreground_launch_blocked"))
         assertTrue(AgentLogic.backgroundLaunchBlocked("target_unobservable"))

@@ -450,15 +450,15 @@ class DisplayAgentStep(
          *  none — a step run on its own in a test. */
         context: TurnContext = TurnContext(turn = 0, maxTurns = Int.MAX_VALUE),
     ): DisplayStepResult {
-        if (latestStamp() != view.stamp) return DisplayStepResult.Refresh
+        if (stale(latestStamp, view, "before planning")) return DisplayStepResult.Refresh
         // A view built from a picture has no nodes to name: the planner must be asked in the vocabulary that view
         // supports, or it would answer with refs that cannot resolve.
         val tool = plan(userText, view, done, context)
-        if (latestStamp() != view.stamp) return DisplayStepResult.Refresh
+        if (stale(latestStamp, view, "after planning")) return DisplayStepResult.Refresh
         // The last turn is for answering: an action started there would have its outcome arrive after the run
         // has already ended, so the owner would never learn what it did.
         if (!context.allows(tool)) return DisplayStepResult.FinalTurnRefused
-        if (latestStamp() != view.stamp) return DisplayStepResult.Refresh
+        if (stale(latestStamp, view, "before submitting")) return DisplayStepResult.Refresh
         return when (tool) {
             DisplayTool.Wait -> DisplayStepResult.Wait
             // Back needs no ref and therefore needs no view lookup; it still goes through the gate.
@@ -577,6 +577,32 @@ class DisplayAgentStep(
                 DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, view.stepLine(tool))
             }
         }
+    }
+
+    /**
+     * Whether the backend can no longer vouch for [view]'s screen — the check that decides a `Refresh`.
+     *
+     * The verdict itself is one comparison; the value of this function is the line it writes when the two do not
+     * match. On 5560 a null stamp (`peek=null`, a backend that never implemented the peek) made every turn a
+     * refresh, and nothing in the log said so: the run's last line was a STRANDED verdict 0.4 s after Settings
+     * opened, which reads as "the page would not move" and points at the wrong layer. With the pair printed, the
+     * difference between "the screen moved" (peek has a newer stamp) and "the backend cannot answer" (peek is
+     * null) is one line of logcat.
+     *
+     * Silent on the normal path: a matching stamp is the common case, and a line per turn would be the same kind
+     * of noise the capture log is deduplicated to avoid.
+     */
+    private fun stale(
+        latestStamp: () -> ObservationStamp?,
+        view: DisplayPlanningView,
+        phase: String,
+    ): Boolean {
+        val latest = latestStamp()
+        if (latest == view.stamp) return false
+        DisplayPlanningView.logger(
+            "step-refresh $phase peek=${latest ?: "null"} view=${view.stamp}",
+        )
+        return true
     }
 }
 

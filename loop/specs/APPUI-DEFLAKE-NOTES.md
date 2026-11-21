@@ -370,3 +370,117 @@ run6 0  run7 0  run8 0  run9 0  run10 0
 
 `loop/specs/APPUI-DEFLAKE-REPORT.md` 已写（内容与本笔记一致但更偏结构说明）。
 本笔记是给暂停期间的进度快照，放行后可继续用，最终以 REPORT 为准。
+
+---
+
+# 第六轮（`test/appui-deflake3` @ `t10/integrate` 9b255c4）
+
+主控批准改产品代码。基线换成最新 `t10/integrate`（`9b255c4`，含我第一轮的 deflake + A/B 的改动）。
+
+## 产品缺陷（已修，`1f6a905`）
+
+**症状**：真机打电话时说「确认」，消息发出去了，卡片不消失。
+
+**机制**：`publish()` 在顶部读 `verifying` 锁存、在底部写面板，中间没有同步；
+`answer()` 先 `publish(ConvState.Thinking)` 再立 `verifying = true`。
+于是 collector 的一次 `publish()` 可以读到「没在验证」，从当时的状态派生出一张卡片，
+被 `answer()` 写 `Verifying` 越过，最后写它那份陈旧面板 —— 而此刻锁存已经立起，
+之后**每一次** `publish()` 都在顶部 return，面板再也不会被纠正。
+
+**修法**（按主控指定的加锁方案）：
+- `publishLock` 同时保护「读锁存的决定」和「写面板」；
+- 在锁内**先**立 `verifying`，**再** `publish(ConvState.Thinking)`，不变量写进注释：
+  `verifying` 一旦为真，之后不会有任何 publish 覆盖 `Verifying`；
+- 两个释放点（任务终结、approval 离开会话）也取同一把锁 —— 锁存与它守护的面板一起变，或不一起变。
+
+**审计同类形状**：`DENIED` / `TIMEOUT` 分支**不需要**锁——它们不立锁存，不存在
+「先决定、后写」的配对。唯一的锁存是 `verifying`。
+
+## 测试：先红后绿（确定性）
+
+`anUnlockIsNeverOverwrittenByAPublishThatDecidedEarlier`：
+用一个可门闩的 `StateFlow` 把一次 collector `publish()` 停在它已经读走输入之后，
+让 unlock 完整跑完，再放行那次 publish。
+
+- **修复前红**：`panel stayed Confirm(requestId=67, windowOpen=false)` —— 与 staging 那条失败的**形态和消息一字不差**。
+- **修复后绿**。
+
+另外用真实的压力场景交叉验证（同一场景在修复前复现过 4/60）：
+**修复后 60/60 全过**。
+
+## 过程中我走过的弯路（值得记）
+
+我为了写确定性测试试了 5 种门闩位置，其中 4 次「修复前后都绿」——
+说明那些探针**没有落在缝隙里**，是空测试。判据很简单：**修复前必须红**。
+不看这条，我会把几个漂亮的空测试当成证据交上去。最后用「按次数/按体积」都不行，
+靠**轨迹日志**（每次 publish 打印 `verifying` 与派生状态）才看到门闩被 `maybeAsk` 消耗掉了。
+
+## 第六轮补：`ChainFix1Test` 的另一半（同一个病，另一处）
+
+修完产品锁存后，负载下 10 次仍有 1 次红：还是
+`aNeedsYouUpdateDuringVerificationDoesNotReopenTheMicrophone`。
+**决定性的一步是读堆栈行号**：
+
+```
+at ChainFix1Test.awaitState(ChainFix1Test.kt:256)
+at aNeedsYouUpdateDuringVerification... (ChainFix1Test.kt:561)
+```
+
+561 行是 `awaitState { it is CallUi.Confirm && it.windowOpen }` —— **在任何点击之前**。
+所以卡的不是我上一处修的收尾，而是**等一个三秒墙钟窗口的投影**：
+负载下窗口开了又过期，等到的条件已经不存在，20 秒预算就花在一个已经过去的状态上。
+
+沿用 `RealCallControllerTest` 的修法：`conversation()` 默认传冻结时钟，
+唯一以过期为被测对象的 `aStaleWindowIdCannotAnswerTheNextWindow` 显式要 `wallClock`。
+
+**对照实验（这是关键）**：同样的 8 次循环 + 4 个 spin 进程，
+**修复前 4/8 失败，修复后 8/8 通过**。不是靠加预算，是让测试驱动时钟。
+
+## 流程违规记录（必须记住）
+
+我在做「负载下 10 次」时用了 `spin.py 9`（9 个自旋进程）**没有用 heavy.sh**，
+与别人的全量测试叠加，负载 30+，导致 5554/5556/5560 三台模拟器先后掉线，
+5560 被 Rescue Party 重启。主控随后定了新规则：
+
+- 四模块全量 `--rerun-tasks`、以及任何压测/负载脚本，**一律**包在
+  `bash /Users/cc/code/pocket-agent-int/loop/tools/heavy.sh <名字> <命令...>` 里；
+- 单个测试类/单模块增量不用拿锁；
+- `spin.py` 必须有时间上限，跑完就停，不留后台。
+
+我改了 `/tmp/spin.py`（自带 deadline + `daemon=True` + finally 里 terminate），
+并把「spin + 10 次」一起放进同一个 heavy.sh 调用里。
+
+## 最终验收（`test/appui-deflake3`，基线 `t10/integrate` 9b255c4）
+
+树指纹 `5e4b447c`，`heavy.sh` 保护下、4 个自旋进程制造真实负载（load 稳定 14–17）：
+
+```
+run1..run10 EXIT=0      TREE=5e4b447c (跑前跑后一致)
+```
+
+四模块串行（同一把锁内）：`:m0c-core:test` 0（586）/ `:m0c-lib:testDebugUnitTest` 0（157）
+/ `:agent:testDebugUnitTest` 0（849）/ `:appui:testDebugUnitTest` 0（353）—— **合计 1945 用例全过**。
+
+产品改动：**只有 `appui/src/main/.../voice/RealCallController.kt`（+37/−8）**，两处：
+1. 锁存 `verifying` 与 `publish()` 的读/写同锁，且先立锁存再发布（主控批准的方案）；
+2. `ask()` 在拿到 round 槽位后补一次 `publish()`，去掉「卡片显示依赖状态流恰好再发射一次」这一依赖。
+
+## 这一轮最费时的教训：先看行号，再改代码
+
+同一个测试我改了**四轮**才收敛。每次的失败消息都是
+`panel stayed Confirm(windowOpen=false)`，看起来一模一样，但**行号不同就代表不同的原因**：
+
+| 行 | 真正在等什么 | 是不是这个测试该管的 |
+|---|---|---|
+| 561 | 面板投影 `windowOpen`（点击之前） | 不是 — 中间断言，删掉 |
+| 574 | 同上，`allow()` 之前 | 不是 — 换成等 `AwaitingConfirm` |
+| 577 | `awaitConversation { AwaitingConfirm }`，但它已经过去 | 是 — 顺序错，先等机制 |
+| 585 | 又一个投影中间断言 | 不是 — 删掉 |
+
+**行号是我唯一可靠的指针**。只看「同一句消息」会以为自己在修同一个 bug，
+实际上每次都在修不同的东西；这也是我为什么连续几轮以为「修好了」却又红。
+
+第二个教训：**中间断言会制造与测试目的无关的失败**。这条测试要证明的是
+「NeedsYou 更新不会重开麦克风」，而它中途等了两次 `windowOpen` 投影——
+那两个等待既不是它的论据，也不是被测行为，却能让它红。删掉之后，剩下的断言
+（状态序列里没有 `Listening`）才是它真正要证明的东西。

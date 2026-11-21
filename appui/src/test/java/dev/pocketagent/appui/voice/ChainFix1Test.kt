@@ -208,13 +208,26 @@ class ChainFix1Test {
         override suspend fun transcribe(pcm: ShortArray): AsrResult = AsrResult(text, AsrEngineKind.Offline, 1)
     }
 
+    /**
+     * The clock the confirm window is measured with. Frozen by default, so a window stays open for as long as the
+     * test needs it rather than for three seconds of real time.
+     *
+     * The default was the wall clock, and that is what made `awaitState { Confirm && windowOpen }` flaky: under
+     * load the window could open and expire again before the poll saw it, leaving the panel on
+     * `Confirm(windowOpen=false)` — the same symptom as the staging failure, from a different cause. A window
+     * nobody waits to expire only needs to outlast the poll. The one test that *does* assert expiry
+     * (`aStaleWindowIdCannotAnswerTheNextWindow`) passes [wallClock] explicitly.
+     */
+    private val confirmClock = java.util.concurrent.atomic.AtomicLong(0)
+    private val wallClock: () -> Long = { System.nanoTime() / 1_000_000L }
+
     private fun conversation(
         tts: FakeTts = FakeTts(),
         source: FrameSource = SilentSource(),
         asr: AsrEngine = FixedAsr(),
         onUserSaid: suspend (String) -> String? = { null },
         confirmMs: Long = 3_000,
-        clock: () -> Long = { System.nanoTime() / 1_000_000L },
+        clock: () -> Long = { confirmClock.get() },
     ) = VoiceConversation(
         config = config,
         source = source,
@@ -300,10 +313,13 @@ class ChainFix1Test {
     @Test
     fun aTapOnTheStillPendingRequestSends() {
         val session = FakeSession()
-        val controller = controller(session, conversation())
+        val conversation = conversation()
+        val controller = controller(session, conversation)
         controller.start()
         session.emit(AgentUiState(rows = listOf(task()), waiting = card(703)))
-        awaitState(controller) { it is CallUi.Confirm && it.windowOpen }
+        // The window `allow()` consumes, not the panel that shows it: the projection can be missed under load and
+        // is not what this test asserts (it asserts that the tap still sends). See the note in the verification test.
+        awaitConversation(conversation) { it is ConvState.AwaitingConfirm }
         controller.allow()
         awaitState(controller) { session.allows == 1 }
         assertEquals(1, session.allows)
@@ -365,7 +381,7 @@ class ChainFix1Test {
     @Test
     fun aStaleWindowIdCannotAnswerTheNextWindow() {
         val tts = FakeTts(autoFinish = false)
-        val conversation = conversation(tts = tts, confirmMs = 300)
+        val conversation = conversation(tts = tts, confirmMs = 300, clock = wallClock)
         conversation.start()
         val first = Thread({ runCatching { runBlockingConfirm(conversation) } }, "confirm1").apply {
             isDaemon = true
@@ -558,15 +574,20 @@ class ChainFix1Test {
         val controller = controller(session, conversation)
         controller.start()
         session.emit(AgentUiState(rows = listOf(task()), waiting = card(901)))
-        awaitState(controller) { it is CallUi.Confirm && it.windowOpen }
-        // The panel's `windowOpen` is a projection painted by a collector; the *conversation's* window is the
-        // mechanism `allow()` needs, and it is measured with the wall clock. Waiting only for the projection and
-        // then acting can land after the window expired, at which point `answer()` sees a card that is no longer
-        // pending and returns early — the panel then stays on `Confirm(windowOpen=false)` forever.
+        // Wait for the **conversation's** window, which is the state `allow()` consumes. Nothing here waits for the
+        // panel's `windowOpen` projection: that is painted by a collector a moment later, it can be missed entirely
+        // under load, and it is not what this test is about — the claim is that a NeedsYou update must not reopen
+        // the microphone, which is asserted below from the state sequence. Waiting for an incidental projection in
+        // the middle only added a way to fail for a reason the test does not care about.
         awaitConversation(conversation) { it is ConvState.AwaitingConfirm }
 
         controller.allow()
         awaitState(controller) { it is CallUi.Verifying }
+        // The tap decided the approval, but the *round* is still inside `speakAndAwaitConfirm`: its window belongs to
+        // the conversation, and that window is measured with the wall clock. Without closing it here the round only
+        // ever ends by expiring three seconds later, which made this test depend on a real-time timeout firing
+        // mid-test — it failed twice in ten loaded runs for that reason. The end of the window is said outright.
+        conversation.closeConfirmWindow()
 
         // The engine marks the task NeedsYou while the system prompt is still up. "The microphone stays shut" is
         // an absence, so it is proven through an event: a *terminal* emission is sent next, and the panel must reach

@@ -59,8 +59,19 @@ class DeviceObservationBackend(
     private val targetPkg: String,
     private val waitForTarget: Boolean = true,
     private val timeoutMillis: Long = 8000L,
-) : ObservationBackend {
+) : dev.pocketagent.contracts.DisplayObservationBackend {
     private val incarnation = UUID.randomUUID().toString()
+
+    // The display loop asks "has the screen moved since this view?" by peeking at the backend's stamp before it
+    // plans. A backend that cannot answer gives null, and null never equals the view's stamp, so on the owner's
+    // own screen every turn was "the screen moved, read again": the model was never asked and the run ended
+    // STRANDED 0.4 s after opening Settings (5560, 11-21). The stamp is the one of the last capture.
+    override val displayId: Int = dev.pocketagent.contracts.MAIN_DISPLAY_ID
+
+    @Volatile
+    private var stamp: dev.pocketagent.contracts.ObservationStamp? = null
+
+    override fun currentStamp(): dev.pocketagent.contracts.ObservationStamp? = stamp
 
     private fun geometrySignature(captured: List<CapturedWindow>, imeKey: Element?): String {
         val windows = captured.joinToString("|") { window ->
@@ -86,11 +97,45 @@ class DeviceObservationBackend(
         var captured: List<CapturedWindow> = emptyList()
         val stability = ObservationStability()
         var lastContentVersion = service.currentContentVersion()
+        /** The last capture line logged, so an unchanged poll does not write a hundred identical lines. */
+        var lastCaptureLine: String? = null
+        /** The same, for the admission verdict. */
+        var lastWaitLine: String? = null
         while (true) {
             val versionBefore = service.currentContentVersion()
             captured = service.captureAppWindows()
             service.pauseBetweenAppAndIme()
-            val active = captured.lastOrNull { it.active }
+            // Which window is "the screen": the shared rule, not `lastOrNull { it.active }`.
+            //
+            // Choosing by the active flag alone was the bug behind "I cannot read the screen of 设置" on a phone
+            // whose accessibility service could read it perfectly well: the main-display path can return windows
+            // that the platform does not mark active (the owner's screen holds no focus while a virtual display
+            // is being armed, and the flag is not always set for an app that is plainly in front). The rule is
+            // the same one the virtual-display backend already used: topmost window with content, the flag only
+            // breaking a tie.
+            val facts = captured.map {
+                dev.pocketagent.engine.WindowFacts(
+                    pkg = it.pkg,
+                    windowId = it.windowId,
+                    layer = it.layer,
+                    active = it.active,
+                    focused = it.focused,
+                    elements = it.elements.size,
+                )
+            }
+            val chosen = dev.pocketagent.engine.ActiveWindowChoice.choose(facts)
+            // Logged once per *distinct* capture, not once per poll: the loop asks every 25 ms while it waits for
+            // a page to settle, which is right for latency and wrong for a log (a dozen identical lines per
+            // second tell the reader nothing and cost the device a write each time).
+            val captureLine = "source=${service.lastWindowSource} " +
+                "windows=${captured.joinToString { "${it.pkg}/${it.windowId}:${it.elements.size}" + if (it.active) "*" else "" }} " +
+                "chosen=${chosen?.pkg}/${chosen?.windowId} note=${service.lastCaptureNote} " +
+                "flags=${service.serviceFlags()} connected=${service.sinceConnectedMs()}ms"
+            if (captureLine != lastCaptureLine) {
+                lastCaptureLine = captureLine
+                android.util.Log.i("M0C", "main-capture $captureLine")
+            }
+            val active = chosen?.let { picked -> captured.firstOrNull { it.windowId == picked.windowId } }
             // IME capture is part of the same coherent bracket as the app tree.
             val imeKey = service.captureImeKeyElement()
             val versionAfter = service.currentContentVersion()
@@ -103,11 +148,39 @@ class DeviceObservationBackend(
                 val stable = stability.observe(
                     geometrySignature(captured, imeKey), versionAfter, rootOnScreen,
                 )
-                if (stable && active != null && (!waitForTarget || active.pkg == targetPkg)) {
+                // Admit the screen by what it *has*, not by whose package it is.
+                //
+                // The old rule was `active.pkg == targetPkg`, and `targetPkg` is the bundled inbox — a concept
+                // from when this app could drive one app. The loop drives any installed app now, so on the
+                // owner's own screen that rule rejected every readable screen, dropped its elements, and the
+                // planning layer said "I cannot read the screen". The device log that found this showed a
+                // capture with 58 elements and an observation with 0.
+                val verdict = dev.pocketagent.engine.ObservationAdmission.judge(
+                    windowPkg = active?.pkg,
+                    targetPkg = targetPkg,
+                    hasElements = active?.elements?.isNotEmpty() == true,
+                    waitForTarget = waitForTarget,
+                )
+                val admitted = stable && (
+                    verdict == dev.pocketagent.engine.ObservationAdmission.Verdict.ADMITTED ||
+                        verdict == dev.pocketagent.engine.ObservationAdmission.Verdict.ADMITTED_OTHER_APP
+                    )
+                // Only when the shape of the verdict changes: the loop asks every 25 ms while it waits for a page
+                // to settle, and a dozen identical lines a second is noise that costs the device a write each.
+                val waitLine = "rootOnScreen=$rootOnScreen verdict=$verdict stable=$stable admitted=$admitted " +
+                    "bounds=${active?.let { "${it.rootLeft},${it.rootTop},${it.rootRight},${it.rootBottom}" }} " +
+                    "screen=${service.displayWidth()}x${service.displayHeight()} pkg=${active?.pkg} want=$targetPkg"
+                if (waitLine != lastWaitLine) {
+                    lastWaitLine = waitLine
+                    android.util.Log.i("M0C", "main-wait $waitLine")
+                }
+                if (admitted && active != null) {
                     if (active.pkg == targetPkg) service.noteTargetObservable()
                     return observation(taskId, epoch, captured, active, imeKey, lastContentVersion)
                 }
-                if (stable && (!waitForTarget || SystemClock.uptimeMillis() >= deadline)) {
+                // Nothing worth reading yet. Before the deadline the caller waits for a page to draw; after it,
+                // the read is reported as empty so the loop can say so instead of hanging.
+                if (stable && SystemClock.uptimeMillis() >= deadline) {
                     return observation(taskId, epoch, captured, null, imeKey, lastContentVersion)
                 }
             }
@@ -171,6 +244,7 @@ class DeviceObservationBackend(
                 Capability("gestures", CapabilityStatus.AVAILABLE),
             ),
         ).withoutBlockedApp().also {
+            stamp = it.stamp()
             Log.i(
                 M0cService.TAG,
                 "observation inc=${incarnation.take(8)} gen=$generation active=${active?.pkg} blocked=${it.blockedApp} " +

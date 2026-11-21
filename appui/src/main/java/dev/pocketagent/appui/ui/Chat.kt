@@ -157,6 +157,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val renamePrefix = stringResource(R.string.rename_prefix)
     LaunchedEffect(renameAsk) { if (renameAsk > 0) { draft = renamePrefix; kotlinx.coroutines.delay(60); runCatching { focus.requestFocus() } } }
+    // Walkthrough 11-21: after a task the owner comes back to read its result, and the field still focused from the
+    // send brought the keyboard up over it. Leaving with nothing typed lets the field go; a half-typed line keeps it.
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { if (draft.isBlank()) runCatching { focusManager.clearFocus() } }
     val feel = rememberFeel()
     val zh = lang.startsWith("zh")
     val renamedLine = stringResource(R.string.rename_ok)
@@ -366,7 +369,13 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
 
         // Home page: greeting under the picture, pills over the message field.
         val rise = if (homePlace.isSpecified && topPlace.isSpecified) homePlace.y - topPlace.y else 0f
-        BoxWithConstraints(Modifier.fillMaxSize().padding(top = with(density) { (barBottom + noticeH).toDp() }, bottom = with(density) { composerH.toDp() })) {
+        // Walkthrough 11-21 (recorded at 24 fps): sending swaps the home ready card for the one-line notice and empties
+        // the field, and following both moved the greeting (and the picture's starting point) a card's height in the
+        // first frame of the flight. The greeting leaves from the seat it had on home. A plain holder, not state: the
+        // reads below already recompose on home, and nothing should recompose for the seat itself.
+        val heroSeat = remember { floatArrayOf(0f, 0f) }
+        if (home) { heroSeat[0] = barBottom + noticeH; heroSeat[1] = composerH.toFloat() }
+        BoxWithConstraints(Modifier.fillMaxSize().padding(top = with(density) { heroSeat[0].toDp() }, bottom = with(density) { heroSeat[1].toDp() })) {
             val inset = (maxHeight.value * 0.29f - 72f).coerceIn(24f, 112f).dp
             Box(Modifier.fillMaxSize()) {
                 Column(

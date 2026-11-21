@@ -1,7 +1,15 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// tt 11-21: a test build carries its model, so a fresh install (or a wiped emulator) runs a task without typing a key.
+// The values live in appui/seed-model.properties, which git ignores; without that file every field is empty and nothing
+// is seeded. Never share an APK built with the file present: the key is inside it.
+val seedModel = Properties().apply { file("seed-model.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
+fun seedField(name: String) = "\"" + (seedModel.getProperty(name) ?: "").replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
     namespace = "dev.pocketagent.appui"
@@ -18,6 +26,9 @@ android {
         ndk {
             abiFilters += "arm64-v8a"
         }
+        buildConfigField("String", "SEED_BASE_URL", seedField("baseUrl"))
+        buildConfigField("String", "SEED_MODEL", seedField("model"))
+        buildConfigField("String", "SEED_KEY", seedField("key"))
     }
 
     buildTypes {
@@ -32,7 +43,7 @@ android {
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 
     androidResources { noCompress += "webp" }
 

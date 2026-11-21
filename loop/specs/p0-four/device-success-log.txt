@@ -1,0 +1,30 @@
+11-21 05:07:47.286 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:47.292 20616 20744 I M0C     : observation inc=0a6bd4b2 gen=5 active=com.android.settings blocked=false windows=com.android.settings elements=55
+11-21 05:07:47.414 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:47.481 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:47.488 20616 20744 I M0C     : observation inc=0a6bd4b2 gen=6 active=com.android.settings blocked=false windows=com.android.settings elements=53
+11-21 05:07:47.606 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:47.682 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:47.693 20616 20744 I M0C     : observation inc=0a6bd4b2 gen=7 active=com.android.settings blocked=false windows=com.android.settings elements=53
+11-21 05:07:47.801 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:47.877 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:47.889 20616 20744 I M0C     : observation inc=0a6bd4b2 gen=8 active=com.android.settings blocked=false windows=com.android.settings elements=53
+11-21 05:07:47.952 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:48.026 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:48.033 20616 20744 I M0C     : observation inc=0a6bd4b2 gen=9 active=com.android.settings blocked=false windows=com.android.settings elements=53
+11-21 05:07:48.418 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:48.518 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:48.524 20616 20744 I M0C     : observation inc=0a6bd4b2 gen=10 active=com.android.settings blocked=false windows=com.android.settings elements=53
+11-21 05:07:49.185 20616 20744 I M0C     : main-wait rootOnScreen=false verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=23,0,1103,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:49.285 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:49.317 20616 20744 I M0C     : main-wait rootOnScreen=false verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=23,0,1103,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:49.510 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:49.635 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:49.641 20616 20744 I M0C     : observation inc=0a6bd4b2 gen=11 active=com.android.settings blocked=false windows=com.android.settings elements=48
+11-21 05:07:49.751 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:49.821 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:49.827 20616 20744 I M0C     : observation inc=0a6bd4b2 gen=12 active=com.android.settings blocked=false windows=com.android.settings elements=48
+11-21 05:07:49.936 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:50.205 20616 20744 I M0C     : main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-21 05:07:50.213 20616 20744 I M0C     : observation inc=0a6bd4b2 gen=13 active=com.android.settings blocked=false windows=com.android.settings elements=48
+11-21 05:07:50.249 20616 20616 I M0C     : engine-ended task=m1-1e84dffb

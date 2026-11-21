@@ -115,4 +115,24 @@ class PairingPageGateTest {
         gate.settle(500)
         assertEquals(dev.pocketagent.m0c.display.DebugConnectionState.Unpaired, port.state.value)
     }
+
+    /** Walkthrough 11-21: the five-minute wait ran out and the page went back to "not paired" without saying why. */
+    @Test fun aWaitThatRanOutSaysSoOnThePage() {
+        allowNotifications()
+        developerOptions(true)
+        open()
+        val port = VdLink.port as FakeWirelessDebugging
+        button(R.string.pair_start).performClick()
+        gate.settle(300)
+        // The real link goes back to "not paired" and records why; the fake does the two halves separately.
+        port.cancelPairing()
+        port.end(dev.pocketagent.m0c.display.PairingNotice.WaitExpired)
+        gate.settle(300)
+        assertTrue(shows(R.string.pair_why_expired))
+        assertTrue("and it can start again", shows(R.string.pair_start))
+        // A new attempt clears the old reason.
+        button(R.string.pair_start).performClick()
+        gate.settle(300)
+        assertFalse(shows(R.string.pair_why_expired))
+    }
 }
