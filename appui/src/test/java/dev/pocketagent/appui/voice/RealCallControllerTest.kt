@@ -300,13 +300,24 @@ class RealCallControllerTest {
      * every test that needs a usable window waits for the card and the spoken line, finishes the prompt, and then
      * waits for the window — three observables, no sleep.
      */
-    private fun awaitConfirmWindowOpen(controller: RealCallController, tts: FakeTts, timeoutMs: Long = 20_000) {
+    private fun awaitConfirmWindowOpen(
+        controller: RealCallController,
+        tts: FakeTts,
+        conversation: VoiceConversation,
+        timeoutMs: Long = 20_000,
+    ) {
         // With a non-holding fake the playback already ended, so the window opens on its own; with a holding one
         // this is what lets it open. `finishStarted` is safe either way — finishing a finished playback is a no-op
         // (`PlaybackState.Done` is terminal).
         awaitUi(controller, timeoutMs, "card up and prompt spoken") { it is CallUi.Confirm && tts.lines.isNotEmpty() }
         tts.finishStarted()
-        awaitUi(controller, timeoutMs, "window open after the prompt played") { it is CallUi.Confirm && it.windowOpen }
+        // The **conversation's** window is the mechanism; the panel's `windowOpen` is a projection of it, painted by
+        // a collector that may run a moment later. Waiting on the projection and then using the mechanism is how
+        // this test failed: `onConfirmHeard` is attributed to `openWindowId`, the conversation measures that window
+        // with the wall clock, and a phrase spoken after it expired returns null — leaving the panel on
+        // `Confirm(windowOpen=false)` forever. Wait for the thing the next line actually depends on.
+        awaitWindow(conversation, timeoutMs)
+        awaitUi(controller, timeoutMs, "panel shows the open window") { it is CallUi.Confirm && it.windowOpen }
     }
 
     /** Waits until the conversation has a confirm window open, which is what a heard phrase is attributed to. */
@@ -488,7 +499,7 @@ class RealCallControllerTest {
         // `openWindowId`, and the card can be painted a moment before that id exists. Speaking into the gap
         // returned null, nothing was allowed, and the test then waited out its whole timeout for an unlock
         // that was never going to happen — which is how this failed about once in three runs.
-        awaitConfirmWindowOpen(controller, tts)
+        awaitConfirmWindowOpen(controller, tts, conversation)
         // `onConfirmHeard` is attributed to the conversation's own window id; the helper's wait for the panel
         // implies it, and this states the dependency so a future change to the panel cannot hide it.
         awaitWindow(conversation)
@@ -519,7 +530,7 @@ class RealCallControllerTest {
         val (controller, conversation, tts) = controller(session)
         controller.start()
         session.waiting(approve())
-        awaitConfirmWindowOpen(controller, tts)
+        awaitConfirmWindowOpen(controller, tts, conversation)
 
         // Both arrive before either has been processed: the gate decides, not the timing. The panel leaving
         // Confirm is the observable that the decision was taken, so the count is read after it, not after a sleep.
@@ -537,7 +548,7 @@ class RealCallControllerTest {
         val (controller, conversation, tts) = controller(session)
         controller.start()
         session.waiting(approve())
-        awaitConfirmWindowOpen(controller, tts)
+        awaitConfirmWindowOpen(controller, tts, conversation)
 
         controller.allow()
         awaitUi(controller) { session.allows == 1 }
@@ -555,7 +566,7 @@ class RealCallControllerTest {
         val (controller, conversation, tts) = controller(session)
         controller.start()
         session.waiting(approve())
-        awaitConfirmWindowOpen(controller, tts)
+        awaitConfirmWindowOpen(controller, tts, conversation)
 
         conversation.onConfirmHeard("取消")
         awaitUi(controller) { session.denies == 1 }
@@ -566,10 +577,10 @@ class RealCallControllerTest {
     @Test
     fun aDenyButtonAlsoDeniesExactlyOnce() {
         val session = FakeSession()
-        val (controller, _, tts) = controller(session)
+        val (controller, conversation, tts) = controller(session)
         controller.start()
         session.waiting(approve())
-        awaitConfirmWindowOpen(controller, tts)
+        awaitConfirmWindowOpen(controller, tts, conversation)
 
         controller.deny()
         // The decision is taken synchronously inside this call (the gate consumes it), so the first assertion is
@@ -588,10 +599,10 @@ class RealCallControllerTest {
     @Test
     fun aNewApprovalAfterADecisionCanBeDecidedAgain() {
         val session = FakeSession()
-        val (controller, _, tts) = controller(session)
+        val (controller, conversation, tts) = controller(session)
         controller.start()
         session.waiting(approve())
-        awaitConfirmWindowOpen(controller, tts)
+        awaitConfirmWindowOpen(controller, tts, conversation)
         controller.deny()
         awaitUi(controller) { session.denies == 1 }
 
@@ -600,7 +611,7 @@ class RealCallControllerTest {
         session.emit(AgentUiState(rows = listOf(task(state = TaskState.Running)), waiting = null))
         session.waiting(approve(to = "爸爸", body = "另一条"))
         awaitUi(controller) { it is CallUi.Confirm && it.approve.to == "爸爸" }
-        awaitConfirmWindowOpen(controller, tts)
+        awaitConfirmWindowOpen(controller, tts, conversation)
         controller.allow()
         awaitUi(controller) { session.allows == 1 }
         assertEquals("the earlier deny did not seal this card", 1, session.allows)
@@ -619,7 +630,7 @@ class RealCallControllerTest {
 
         // Verifying is reached by approving a real card: without one there is nothing to confirm.
         session.waiting(approve())
-        awaitConfirmWindowOpen(controller, tts)
+        awaitConfirmWindowOpen(controller, tts, conversation)
         controller.allow()
         awaitUi(controller) { it is CallUi.Verifying }
 

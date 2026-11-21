@@ -559,6 +559,11 @@ class ChainFix1Test {
         controller.start()
         session.emit(AgentUiState(rows = listOf(task()), waiting = card(901)))
         awaitState(controller) { it is CallUi.Confirm && it.windowOpen }
+        // The panel's `windowOpen` is a projection painted by a collector; the *conversation's* window is the
+        // mechanism `allow()` needs, and it is measured with the wall clock. Waiting only for the projection and
+        // then acting can land after the window expired, at which point `answer()` sees a card that is no longer
+        // pending and returns early — the panel then stays on `Confirm(windowOpen=false)` forever.
+        awaitConversation(conversation) { it is ConvState.AwaitingConfirm }
 
         controller.allow()
         awaitState(controller) { it is CallUi.Verifying }
