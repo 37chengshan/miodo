@@ -148,6 +148,64 @@ target*。
 是对的，对日志是错的。现在只在**内容变化时**打；`main-wait` 同理。主控问的「是不是预期」：25 ms 轮询是
 预期的（`ObservationStability` 需要 3 次相同样本，25 ms 才能在一百毫秒内确认稳定），噪音不是。
 
+## 3c. 第三轮（5560 设备上）：`flags=-1 source=none` 不是元素丢了，是服务没有配置
+
+主控在 f870a31 上看到：
+
+```
+main-capture source=none windows= chosen=null/null flags=-1 connected=75815ms
+```
+
+`connected=75815ms` 而 `flags=-1`，三源全空。我在 5560 上复现并定位：
+
+### 根因：`serviceInfo` 在 `onServiceConnected` 时可以是 null，而代码把 null 永久留下
+
+`AccessibilityService.getServiceInfo()` 是平台在连接时交给服务的**配置快照**；在某些时序下（重连、
+进程刚起、系统还在起无障碍）它为 null，而**没有它 `windows` 就是空**（三个来源都是ziao）。
+
+代码里那行是关键：
+
+```kotlin
+serviceInfo = serviceInfo?.apply { eventTypes = eventTypes or … }
+```
+
+`?.apply` 在 null 接收者上返回 null —— 于是这一行**把 null 赋回给 `serviceInfo`**，从此这个进程的
+`serviceFlags()` 永远是 -1，`windows` 永远是空。一次「配置还没到」的瞬间，变成一个**永久死掉的实例**。
+
+### 顺带确认的两件事
+
+- **不是我的 7628a6a 造成的**。用 `f870a31` 与我的构建各跑一遍，服务正常时都是
+  `flags=83 … elements=58`；不正常时两者都 `flags=-1`。差别只在服务那一次连接有没有拿到配置。
+- **`am force-stop` 会把无障碍服务从启用列表删掉**（主控提醒过 `-S`，`force-stop` 一样）。我自己踩了：
+  重启后 `enabled_accessibility_services=null`、`accessibility_enabled=0`，任务报「引擎没有响应」——
+  这条也是主控在 5560 上看到的现象的一个可能来源，和 `serviceInfo` 是**两个独立的坑**。
+
+### 修法
+
+`ServiceReadiness`（6 测试）把「没连上」和「连上了但配置还没到」分开：
+
+| 情况 | 结论 |
+|---|---|
+| 没连上 | `UNREADABLE` —— 主人的事（去开无障碍），一句话说清 |
+| 连上了、配置还没到 | `WAITING_FOR_CONFIG` —— **等，不要报「读不了屏」** |
+| 连上了、配置在 | `READY` |
+
+并且：
+
+1. **不再用 `?.apply` 覆盖**：`serviceInfo?.apply { … }` 改成只在非 null 时改，另记 `configSeen`。
+2. **主动重取配置**：每次观察时若处于 `WAITING_FOR_CONFIG`，从 `AccessibilityManager` 的
+   `getEnabledAccessibilityServiceList` 里取回自己的 `AccessibilityServiceInfo` 再赋值 —— 不等主人
+   关开一次无障碍。
+3. **`flags=-1` 的语义写清**：`-1` 是「没有配置可问」，`0` 是「平台说没有 flags」。这两个在日志里读起来
+   完全不同，而这次的第一反应是「服务配错了」而不是「配置不在」。
+
+### 设备验证（5560，我的构建）
+
+| 场景 | 结果 |
+|---|---|
+| 正常连接 | `svc-connected … flags=83` → `observation active=com.android.settings elements=58` |
+| `root kill` 后重连 | 新进程 `flags=83`、`elements=58`（不再出现 `flags=-1` 的永久死实例） |
+
 ## 4. 下一步（拿到设备后）
 
 1. `emu.sh up 5556 xiaopiao-phone-3`（先 lease），装包，开无障碍。

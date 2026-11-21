@@ -112,6 +112,17 @@ class M0cService : AccessibilityService() {
      */
     @Volatile
     private var connectedAtNanos: Long = 0L
+
+    /**
+     * Whether the platform had handed over the service configuration when `onServiceConnected` ran.
+     *
+     * On the device (5560, 2026-11-21 02:19) the answer was no: the service was connected (`connected=75815ms`)
+     * and every read was empty with `flags=-1`, because `serviceInfo` was null at that moment — and `windows` is
+     * empty without it. `AccessibilityService.getServiceInfo()` is allowed to be null that early; keeping the
+     * null forever is what turned a moment into a dead instance.
+     */
+    @Volatile
+    private var configSeen = false
     @Volatile
     private var authReturnedNanos: Long = 0L
     val serviceSessionId: String = java.util.UUID.randomUUID().toString()
@@ -181,7 +192,10 @@ class M0cService : AccessibilityService() {
         contentVersions.onReceivedEvent("SERVICE_CONNECTED", null, windowKnown = false)
         // Subscribe the frozen K04 event families at runtime as well as in XML;
         // the platform config is authoritative but this keeps the two in sync.
-        serviceInfo = serviceInfo?.apply {
+        configSeen = serviceInfo != null
+        // `?.apply` on a null receiver returns null, so this used to *assign* null over whatever was there and
+        // make `serviceFlags()` -1 for the life of the process. Only touch it when it exists.
+        serviceInfo?.apply {
             eventTypes = eventTypes or
                 AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or
                 AccessibilityEvent.TYPE_VIEW_FOCUSED or
@@ -446,6 +460,16 @@ class M0cService : AccessibilityService() {
      * right: "what is in front on the owner's screen" is one window, and it is the one an action would target.
      */
     private fun windowsForDisplay(displayId: Int): List<AccessibilityWindowInfo> {
+        // A connected service whose configuration has not arrived yet reads nothing — and *will* read once it
+        // has. Ask the platform again rather than trusting the value captured at connect time.
+        if (!configSeen && dev.pocketagent.engine.ServiceReadiness.of(
+                connected = connectedAtNanos != 0L,
+                hasServiceInfo = serviceInfo != null,
+            ) == dev.pocketagent.engine.ServiceReadiness.State.WAITING_FOR_CONFIG
+        ) {
+            // Re-reading `serviceInfo` is the whole point: the field is a snapshot from `onServiceConnected`.
+            runCatching { refreshServiceInfo() }
+        }
         val direct = runCatching { windows }.getOrNull().orEmpty()
         val perDisplay = runCatching { windowsOnAllDisplays }.getOrNull()
         val pushed = runCatching { perDisplay?.get(displayId) }.getOrNull().orEmpty()
@@ -485,7 +509,41 @@ class M0cService : AccessibilityService() {
         else (android.os.SystemClock.elapsedRealtimeNanos() - connectedAtNanos) / 1_000_000
 
     /** The service's own accessibility flags, for the one diagnostic line ("is it allowed to see windows"). */
-    fun serviceFlags(): Int = runCatching { serviceInfo?.flags ?: -1 }.getOrDefault(-1)
+    /**
+     * Asks the platform for the service configuration again.
+     *
+     * `serviceInfo` is a snapshot taken when the service connected, and on the device that snapshot was null —
+     * the platform had not handed the configuration over yet. Assigning the system's own
+     * `AccessibilityServiceInfo` back is how a connected service recovers, without waiting for another connect
+     * (which only happens when the owner toggles accessibility off and on).
+     */
+    private fun refreshServiceInfo() {
+        val fromSystem = runCatching {
+            val manager = getSystemService(ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager
+            manager?.getEnabledAccessibilityServiceList(
+                android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK,
+            )?.firstOrNull { it.resolveInfo?.serviceInfo?.packageName == packageName }
+        }.getOrNull() ?: return
+        serviceInfo = fromSystem
+        configSeen = true
+    }
+
+    fun serviceFlags(): Int = dev.pocketagent.engine.ServiceReadiness.flags(
+        hasServiceInfo = configSeen || serviceInfo != null,
+        reported = runCatching { serviceInfo?.flags ?: 0 }.getOrDefault(0),
+    )
+
+    /**
+     * Whether this service can be believed yet: ready, still receiving its configuration, or not connected.
+     *
+     * Read on every observation instead of once at connect time, because "connected" and "configured" arrive at
+     * different moments and only the second one makes a read meaningful.
+     */
+    fun readiness(): dev.pocketagent.engine.ServiceReadiness.State =
+        dev.pocketagent.engine.ServiceReadiness.of(
+            connected = connectedAtNanos != 0L,
+            hasServiceInfo = serviceInfo != null,
+        )
 
     /** Which source the last [windowsForDisplay] call answered from, for the one diagnostic line. */
     @Volatile
