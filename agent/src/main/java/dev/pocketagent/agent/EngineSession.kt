@@ -783,6 +783,21 @@ class EngineSession(
     /** A blocked app is named by the display name the plan carries, falling back to the package id. */
     private fun appLabelOf(p: AgentPlan): String = p.app.ifBlank { p.pkg }
 
+    /**
+     * The app's name for a package, for a line the owner reads.
+     *
+     * The plan's own `app` wins when the package is the plan's: that is the name the owner saw on the card. Any
+     * other package falls back to the launcher label, and only then to the id — a line that says
+     * `com.android.settings` tells the owner nothing they can act on.
+     */
+    private fun appLabelFor(pkg: String, p: AgentPlan): String {
+        if (pkg == p.pkg) return appLabelOf(p)
+        val label = runCatching {
+            context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
+        }.getOrNull()
+        return label?.takeIf { it.isNotBlank() } ?: pkg
+    }
+
     override fun say(text: String) {
         mutable.update { it.copy(rows = it.rows + Row.Assistant(++seq, text)) }
     }
@@ -1197,7 +1212,19 @@ class EngineSession(
             // lock is not here: `keepAwake` above already follows the task's state for every task.
             val runCare = care()?.forRun(
                 onOwnerScreen = { pkg -> service?.visibleOnMainScreen(pkg) == true },
-                onMuteFailed = { pkg -> scope.launch { if (activeRunId == runId) say(texts.text(TextKey.MuteFailed, pkg)) } },
+                onMuteFailed = { pkg ->
+                    scope.launch {
+                        // Two reasons this line may be wrong to say, both from the device (2026-11-20):
+                        //  - it named the package (`com.android.settings`) where the owner knows an app name;
+                        //  - when the task runs on the owner's own screen, they are looking at the app: a note
+                        //    that it "may still make sounds" describes something they can hear for themselves,
+                        //    and the whole point of muting is a task that runs out of sight.
+                        val onOwnerScreen = service?.currentTaskDisplay() == dev.pocketagent.contracts.MAIN_DISPLAY_ID
+                        if (activeRunId == runId && !onOwnerScreen) {
+                            say(texts.text(TextKey.MuteFailed, appLabelFor(pkg, p)))
+                        }
+                    }
+                },
             )
             try {
                 runCare?.begin()
