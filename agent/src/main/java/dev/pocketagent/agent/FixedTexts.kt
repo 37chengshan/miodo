@@ -14,6 +14,7 @@ object FixedTexts : Texts {
         TextKey.LoopNotReady -> "I cannot drive ${args.getOrNull(0)} yet. Nothing was opened."
         TextKey.PlanReadyApp -> "Opening ${args.getOrNull(0)} and working through what is on screen."
         TextKey.LoopDone -> "Done: ${args.getOrNull(0)}"
+        TextKey.CalendarHandedOver -> "The calendar is open on your screen — confirm the save there."
         TextKey.LoopAsk -> "I need you: ${args.getOrNull(0)}"
         TextKey.LoopHandedBack -> "I stopped: ${args.getOrNull(0)}"
         TextKey.LoopLaunchRefused -> "I did not open ${args.getOrNull(0)}: ${args.getOrNull(1)}"
@@ -34,6 +35,8 @@ object FixedTexts : Texts {
         TextKey.ReasonModelServer -> "the model service reported an error on its side. Try again later"
         TextKey.ReasonModelUnreachable -> "I could not reach the model service. Check the connection"
         TextKey.ReasonModelReply -> "the model sent a reply I could not use. Try again"
+        TextKey.ReasonProtectedScreen ->
+            "this page blocks screenshots, so I cannot see it — you take it from here"
         TextKey.OpenModelAndKey -> "Open Model & key"
         TextKey.CardModelKeyShort -> "Key rejected"
         TextKey.CardModelCreditShort -> "Out of credit"

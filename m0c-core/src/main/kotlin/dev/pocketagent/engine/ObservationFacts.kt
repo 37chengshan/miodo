@@ -58,7 +58,11 @@ object ObservationFacts {
 
     fun observedTarget(request: dev.pocketagent.contracts.ActionRequest, observation: Observation): Element? {
         return when (val params = request.params) {
-            dev.pocketagent.contracts.ActionParams.Tap -> elementsMatching(request, observation)
+            // A hold resolves the element under it the same way a tap does: it is a coordinate gesture at the
+            // element's centre, so the element it acted on is the element at that point.
+            dev.pocketagent.contracts.ActionParams.Tap,
+            dev.pocketagent.contracts.ActionParams.LongPress,
+            -> elementsMatching(request, observation)
             is dev.pocketagent.contracts.ActionParams.TapAt -> observation.elements
                 .lastOrNull {
                     // S3: bounds are only meaningful within their own display. Without this, a tap at (x, y) on

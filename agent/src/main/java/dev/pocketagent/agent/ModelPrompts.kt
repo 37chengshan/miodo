@@ -121,6 +121,62 @@ object ModelPrompts {
         })
     }
 
+    /**
+     * The screen as *text read off the picture*, for a page whose accessibility tree is withheld.
+     *
+     * Ported from Mika (`core/src/main/resources/prompts/tools/phone_observe.md`, commit 6408516c). Mika's text
+     * is explicit about what OCR does and does not mean, and that is the part worth keeping: the words are
+     * evidence about what is written, never a claim about what is a button. So the model is given each line with
+     * a point it may tap, and is told that tapping the point is a coordinate tap — not a click on a named element.
+     *
+     * The quality line is Mika's `treeQuality`: it says whether the text is the whole story or only part of it.
+     */
+    internal fun displayLoopTextScreen(
+        language: String,
+        lines: List<dev.pocketagent.agent.display.OcrLineView>,
+        quality: dev.pocketagent.agent.display.ocr.TreeCheck?,
+        done: List<String> = emptyList(),
+    ): String {
+        val chinese = language.startsWith("zh")
+        return buildString {
+            if (done.isNotEmpty()) {
+                appendLine(if (chinese) "这一单已经做过的（不要重复）：" else "Already done in this task (do not repeat these):")
+                done.forEachIndexed { index, line -> appendLine("  ${index + 1}. $line") }
+                appendLine(if (chinese) "现在屏幕上写着：" else "Now the screen shows:")
+            }
+            appendLine(
+                if (chinese) {
+                    "这个页面不给无障碍树，下面是从截图里认出来的文字。每行后面是它的中心点（像素）。"
+                } else {
+                    "This page gives no accessibility tree. Below is the text recognised from a screenshot; each " +
+                        "line is followed by its centre point in pixels."
+                },
+            )
+            appendLine(
+                if (chinese) {
+                    "认出来的字只能说明「屏上写着什么」，不能说明它是不是按钮。要按某一行，就用 tap_text 给它的序号；" +
+                        "点的是那一行的中心，属于坐标点击。"
+                } else {
+                    "Recognised words say what is written, not whether it is a button. To press a line, call " +
+                        "tap_text with its index; the tap lands on that line's centre and is a coordinate tap."
+                },
+            )
+            quality?.quality?.let { q ->
+                val wire = q.wire
+                appendLine(
+                    if (chinese) {
+                        "树质量：$wire" + (quality.reason?.let { "（$it）" } ?: "")
+                    } else {
+                        "treeQuality: $wire" + (quality.reason?.let { " ($it)" } ?: "")
+                    },
+                )
+            }
+            lines.forEachIndexed { index, line ->
+                appendLine("- [$index] \"${line.text}\" at (${line.x}, ${line.y})")
+            }
+        }
+    }
+
     fun plannerSystem(language: String, knowledge: String? = null, memory: String? = null): String {
         val chinese = language.startsWith("zh")
         val reasoning = if (chinese) {

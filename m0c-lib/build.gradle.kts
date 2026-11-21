@@ -19,6 +19,11 @@ android {
 dependencies {
     implementation(project(":m0c-core"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // Text in a screen the accessibility tree cannot describe (Android 14's accessibilityDataSensitive page is
+    // the case that forced this). Bundled models, so no GMS dependency at runtime — Mika made the same choice
+    // for phones sold where Google Play services are not available.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     implementation(platform("androidx.compose:compose-bom:2026.08.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")

@@ -3,6 +3,7 @@ package dev.pocketagent.agent
 import dev.pocketagent.agent.display.DisplayPlanner
 import dev.pocketagent.agent.display.DisplayTool
 import dev.pocketagent.agent.display.PlanningNode
+import dev.pocketagent.agent.display.TextScreenPlanner
 
 /**
  * A recorded planner for device runs where a real model is not the thing under test.
@@ -15,7 +16,7 @@ import dev.pocketagent.agent.display.PlanningNode
  * recorded one would test nothing but the recorder. A label that is not on screen is not invented — the planner
  * falls back to [DisplayTool.Wait], which is what the loop does with an unusable answer anyway.
  */
-class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner {
+class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner, TextScreenPlanner {
 
     /** One turn of the recording. */
     sealed interface Step {
@@ -33,6 +34,14 @@ class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner {
 
         /** Ask the owner. */
         data class Ask(val question: String) : Step
+
+        /**
+         * Tap the recognised line whose text contains [label] — the step a page with no accessibility tree allows.
+         *
+         * Recorded by *text*, like [TapLabel], and for the same reason: an index is minted per observation. The
+         * point is taken from the line by the step, never from the recording.
+         */
+        data class TapTextLabel(val label: String) : Step
     }
 
     private var turn = 0
@@ -51,12 +60,46 @@ class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner {
             Step.Back -> DisplayTool.Back
             is Step.Done -> DisplayTool.Done(step.answer)
             is Step.Ask -> DisplayTool.AskUser(step.question)
+            // Only reachable through [nextFromText]; on a tree screen there is nothing to find.
+            is Step.TapTextLabel -> DisplayTool.Wait
         }
+    }
+
+    /**
+     * The same recording, for a screen read from its picture.
+     *
+     * A page with no tree has no labels to match, only recognised lines — so a `tap:` step falls back to matching
+     * the line's text. That keeps one script working across a route that walks from a tree page onto a no-tree
+     * one: `tap:Network & internet;tap:Internet;tapText:AndroidWifi`.
+     */
+    override suspend fun nextFromText(
+        userText: String,
+        lines: List<dev.pocketagent.agent.display.OcrLineView>,
+        quality: dev.pocketagent.agent.display.ocr.TreeCheck?,
+        done: List<String>,
+    ): DisplayTool {
+        val step = script.getOrNull(turn++) ?: return DisplayTool.Wait
+        val wanted = when (step) {
+            is Step.TapTextLabel -> step.label
+            is Step.TapLabel -> step.label
+            else -> return when (step) {
+                Step.Back -> DisplayTool.Back
+                is Step.Done -> DisplayTool.Done(step.answer)
+                is Step.Ask -> DisplayTool.AskUser(step.question)
+                else -> DisplayTool.Wait
+            }
+        }
+        // An exact line first, then a containing one. "Internet" is a substring of "Network & internet", and on
+        // the Wi-Fi list both are present: taking the container would tap the back row and walk out of the page.
+        val exact = lines.indexOfFirst { it.text.trim().equals(wanted.trim(), ignoreCase = true) }
+        val index = if (exact >= 0) exact else lines.indexOfFirst { it.text.contains(wanted, ignoreCase = true) }
+        return if (index >= 0) DisplayTool.TapText(index, 0, 0) else DisplayTool.Wait
     }
 
     companion object {
         /**
-         * Parses a harness script: `tap:<label>`, `type:<label>=<text>`, `back`, `done:<answer>`, `ask:<question>`.
+         * Parses a harness script: `tap:<label>`, `tapText:<text>`, `type:<label>=<text>`, `back`,
+         * `done:<answer>`, `ask:<question>`.
          *
          * Semicolon-separated, so a debug build can be driven from `am start` extras without a config file.
          */
@@ -66,6 +109,7 @@ class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner {
             spec.split(";").mapNotNull { piece ->
                 val trimmed = piece.trim()
                 when {
+                    trimmed.startsWith("tapText:") -> Step.TapTextLabel(trimmed.removePrefix("tapText:"))
                     trimmed.startsWith("tap:") -> Step.TapLabel(trimmed.removePrefix("tap:"))
                     trimmed.startsWith("type:") -> {
                         val body = trimmed.removePrefix("type:")

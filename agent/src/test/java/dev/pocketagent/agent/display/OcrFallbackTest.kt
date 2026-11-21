@@ -1,0 +1,378 @@
+package dev.pocketagent.agent.display
+
+import dev.pocketagent.agent.display.ocr.TreeQuality
+import dev.pocketagent.agent.display.ocr.VisibleText
+import dev.pocketagent.agent.display.ocr.VisibleTextLine
+import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.Element
+import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.Window
+import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.m0c.display.OcrLine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * A page whose accessibility tree is withheld must still be readable.
+ *
+ * The case: Android 14's `accessibilityDataSensitive` pages hand out no root to a service that is not declared an
+ * accessibility tool, and declaring that flag would make the app a screen reader for every app on the phone. The
+ * owner's answer (2026-11-19) was Mika's: read the picture. These tests fix what "read the picture" means — which
+ * words count, where their points land, and which pictures must not be sent anywhere.
+ */
+class OcrFallbackTest {
+
+    private val pkg = "com.android.settings"
+    private val display = 29
+    private val width = 1080
+    private val height = 2400
+
+    private fun observation(
+        vararg elements: Element,
+        windows: List<Window> = listOf(Window(pkg = pkg, type = WindowType.APPLICATION, windowId = 770, displayId = display)),
+        blocked: Boolean = false,
+        generation: Long = 7,
+    ) = Observation(
+        taskId = "t", epoch = 1, capturedAt = 700, displayId = display, incarnation = "lease",
+        generation = generation, contentVersion = generation, windows = windows, elements = elements.toList(),
+        blockedApp = blocked,
+    )
+
+    private fun button(label: String, i: Int) = Element(
+        ref = "r$i", role = ElementRole.BUTTON, label = label, pkg = pkg, windowId = 770,
+        bounds = Bounds(0, i * 100, 600, i * 100 + 80), actionable = true, displayId = display,
+    )
+
+    // ---- legibility: Mika's rules, on our coordinates ------------------------------------------------------
+
+    @Test
+    fun `recognised words are ordered top to bottom and their point is the centre of the line`() {
+        val lines = listOf(
+            OcrLine("WLAN", listOf(0, 200, 400, 260), 0.9f),
+            OcrLine("Internet", listOf(0, 100, 400, 160), 0.95f),
+        )
+        val result = OcrView.build(observation().stampForPlan(), null, screen(), lines)
+        val readable = result as OcrView.OcrResult.Readable
+        assertEquals(listOf("Internet", "WLAN"), readable.lines.map { it.text })
+        // Centre of [0,100,400,160] in pixels is (200,130): the point a tap lands on.
+        assertEquals(200, readable.lines[0].x)
+        assertEquals(130, readable.lines[0].y)
+        assertTrue(readable.view.textLines.isNotEmpty())
+        // A view from text names no element, so nothing can be ref-tapped through it.
+        assertTrue(readable.view.nodes.isEmpty())
+    }
+
+    @Test
+    fun `a one-letter fragment in the corner is not a legible line`() {
+        // Mika's area/glyph rules exist because models happily "see" a stray character and build a plan on it.
+        val lines = listOf(
+            OcrLine("设置", listOf(0, 100, 400, 160), 0.9f),
+            OcrLine("·", listOf(2, 2, 10, 12), 0.3f),
+        )
+        val legible = VisibleText.legible(lines.map { VisibleTextLine(it.text, it.bounds, it.confidence) })
+        assertEquals(listOf("设置"), legible.map { it.text })
+    }
+
+    @Test
+    fun `an empty picture is reported as empty rather than as a silent plan`() {
+        val result = OcrView.build(observation().stampForPlan(), null, screen(), emptyList())
+        assertTrue(result is OcrView.OcrResult.Empty)
+    }
+
+    // ---- what may be sent anywhere: the owner's exceptions ------------------------------------------------
+
+    @Test
+    fun `a screen with no tree and no sensitive content may be shared`() {
+        val fallback = fallback(png = byteArrayOf(1, 2, 3))
+        val sample = runBlockingSample(fallback, observation(button("WLAN", 0)))
+        assertNotNull(sample)
+        assertTrue(sample!!.shareable)
+        assertNull(sample.reason)
+    }
+
+    @Test
+    fun `a blocked app's frame is never shareable`() {
+        val fallback = fallback(png = byteArrayOf(1, 2, 3))
+        val sample = runBlockingSample(fallback, observation(button("余额", 0), blocked = true))
+        assertFalse(sample!!.shareable)
+        assertEquals("blocked_app", sample.reason!!.wire)
+    }
+
+    @Test
+    fun `a screen holding a password field is never shareable`() {
+        val secret = Element(
+            ref = "pwd", role = ElementRole.EDIT_TEXT, label = "密码", pkg = pkg, windowId = 770,
+            bounds = Bounds(0, 0, 600, 80), sensitiveField = true, displayId = display,
+        )
+        val fallback = fallback(png = byteArrayOf(1, 2, 3))
+        val sample = runBlockingSample(fallback, observation(secret))
+        assertEquals("sensitive_field", sample!!.reason!!.wire)
+    }
+
+    @Test
+    fun `a black capture is refused as a secure screen and is not read either`() {
+        // FLAG_SECURE gives a capturer one flat colour. The frame must not be shared, and OCR has nothing to read.
+        val fallback = fallback(png = byteArrayOf(9, 9), blank = true)
+        val sample = runBlockingSample(fallback, observation(button("余额", 0)))
+        assertFalse(sample!!.shareable)
+        assertEquals("secure_capture", sample.reason!!.wire)
+        // Reading it is refused too, and the loop turns that into "you take this one" rather than a retry.
+        assertNull(runBlockingViewOf(fallback))
+        assertEquals("protected", fallback.lastOutcome)
+        assertTrue(fallback.protected)
+    }
+
+    // ---- the loop's seam ----------------------------------------------------------------------------------
+
+    @Test
+    fun `the loop asks for the picture when the tree is absent and acts on a coordinate tap`() {
+        // NO_SCREEN from the backend, a planner that can read text, and a gate that records what was dispatched.
+        val gate = RecordingGate()
+        // The screen moves on after the tap, as a real one does: the second turn sees generation 8 and the planner
+        // answers the owner's question instead of tapping the same words again.
+        val generation = longArrayOf(7L)
+        // The view has to carry the stamp of the observation it was built from. A view stamped with an older
+        // generation is refused as stale and the loop refreshes forever — which is exactly what it is supposed to
+        // do with a stale view, so the fake has to be as honest as the real capture.
+        fun viewNow() = DisplayPlanningView.fromText(
+            stamp = observation(generation = generation[0]).stampForPlan(),
+            packageName = pkg,
+            windowId = 770,
+            windowType = WindowType.APPLICATION,
+            displayId = display,
+            lines = listOf(OcrLineView("Internet", 200, 130)),
+        )
+        var fallbackCalls = 0
+        val loop = DisplayAgentLoop(
+            budget = LoopBudget(maxTurns = 4, maxDurationMs = 60_000L),
+            clock = object : dev.pocketagent.contracts.Clock { override fun now(): Long = 0L },
+            route = null,
+            observe = { observation(generation = generation[0]) },
+            stamp = { observation(generation = generation[0]).stampForPlan() },
+            settle = { generation[0] = 8L; observation(generation = 8L) },
+            planner = object : DisplayPlanner, TextScreenPlanner {
+                override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>) = DisplayTool.Wait
+                override suspend fun nextFromText(
+                    userText: String,
+                    lines: List<OcrLineView>,
+                    quality: dev.pocketagent.agent.display.ocr.TreeCheck?,
+                    done: List<String>,
+                ) = if (done.isEmpty()) DisplayTool.TapText(0, 0, 0) else DisplayTool.Done("连着 Internet")
+            },
+            submitter = gate,
+            displayId = display,
+            packageName = pkg,
+            ocrFallback = { fallbackCalls++; viewNow() },
+            emit = { },
+        )
+        kotlinx.coroutines.runBlocking { loop.run("看看 wifi") }
+        assertEquals(1, gate.submissions.size)
+        // The picture is read again on each new screen — it is the *only* view of a page with no tree — but only
+        // while the loop is still reading: once it has answered, no further capture is made.
+        assertTrue(fallbackCalls >= 1)
+        // The point came from the recognised line, not from anything the model typed.
+        val params = gate.submissions.single().params
+        assertTrue(params is dev.pocketagent.contracts.ActionParams.TapAt)
+        assertEquals(200, (params as dev.pocketagent.contracts.ActionParams.TapAt).x)
+        assertEquals(130, params.y)
+    }
+
+    @Test
+    fun `a screen that cannot be captured ends as the owner's, not as a retry`() {
+        // The blind allowance running out on a screen nothing can read is not "try again": the frame is a flat
+        // colour (FLAG_SECURE) and the tree gave nothing, so the run is handed back with a reason saying so.
+        val fallback = fallback(blank = true)
+        // No window at all: the page hands out nothing, which is NO_SCREEN and spends the blind allowance. A page
+        // that merely has nothing *actionable* is the loading case, tested elsewhere, and waits instead.
+        val hidden = {
+            Observation(
+                taskId = "t", epoch = 1, capturedAt = 700, displayId = display, incarnation = "lease",
+                generation = 7, contentVersion = 7, windows = emptyList(), elements = emptyList(),
+            )
+        }
+        val loop = DisplayAgentLoop(
+            budget = LoopBudget(maxTurns = 8, maxDurationMs = 600_000L),
+            clock = object : dev.pocketagent.contracts.Clock { override fun now(): Long = 0L },
+            route = null,
+            observe = { hidden() },
+            stamp = { hidden().stampForPlan() },
+            settle = { hidden() },
+            planner = object : DisplayPlanner, TextScreenPlanner {
+                override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>) = DisplayTool.Wait
+                override suspend fun nextFromText(
+                    userText: String,
+                    lines: List<OcrLineView>,
+                    quality: dev.pocketagent.agent.display.ocr.TreeCheck?,
+                    done: List<String>,
+                ) = DisplayTool.Wait
+            },
+            submitter = RecordingGate(),
+            displayId = display,
+            packageName = pkg,
+            ocrFallback = { fallback.viewFor(hidden(), display, pkg) },
+            fallbackRefusal = {
+                if (fallback.protected) {
+                    dev.pocketagent.agent.display.LoopHandback.PROTECTED_SCREEN
+                } else {
+                    null
+                }
+            },
+            emit = { },
+        )
+        val result = kotlinx.coroutines.runBlocking { loop.run("看看余额") }
+        assertTrue(result is dev.pocketagent.agent.display.LoopResult.HandedBack)
+        assertEquals(
+            dev.pocketagent.agent.display.LoopHandback.PROTECTED_SCREEN,
+            (result as dev.pocketagent.agent.display.LoopResult.HandedBack).reason,
+        )
+    }
+
+    @Test
+    fun `a page with no tree is not called stranded just because its tree never changes`() {
+        // The movement check compares the screen between turns. On a no-tree page the tree is empty forever, so
+        // comparing *it* would declare the run STRANDED on a page that is simply waiting for the model. What the
+        // picture says is what the screen is on such a page.
+        val lines = listOf(OcrLineView("Internet", 200, 130))
+        val textView = DisplayPlanningView.fromText(
+            stamp = observation().stampForPlan(), packageName = pkg, windowId = 770,
+            windowType = WindowType.APPLICATION, displayId = display, lines = lines,
+        )
+        val gate = RecordingGate()
+        var asked = 0
+        val loop = DisplayAgentLoop(
+            budget = LoopBudget(maxTurns = 6, maxDurationMs = 600_000L, maxIdenticalObservations = 3),
+            clock = object : dev.pocketagent.contracts.Clock { override fun now(): Long = 0L },
+            route = null,
+            observe = { observation() },
+            stamp = { observation().stampForPlan() },
+            settle = { observation() },
+            planner = object : DisplayPlanner, TextScreenPlanner {
+                override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>) = DisplayTool.Wait
+                override suspend fun nextFromText(
+                    userText: String,
+                    lines: List<OcrLineView>,
+                    quality: dev.pocketagent.agent.display.ocr.TreeCheck?,
+                    done: List<String>,
+                ): DisplayTool {
+                    asked++
+                    // The picture keeps showing the same words: the screen has not moved, and the run has not
+                    // stalled either — it is waiting, which the budget's turns are for.
+                    return DisplayTool.Wait
+                }
+            },
+            submitter = gate,
+            displayId = display,
+            packageName = pkg,
+            ocrFallback = { textView },
+            emit = { },
+        )
+        val result = kotlinx.coroutines.runBlocking { loop.run("看看 wifi") }
+        // However it ended, it must not be "the screen never changed" — that verdict is about the tree, and this
+        // page has none.
+        assertFalse(
+            result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
+                (result as dev.pocketagent.agent.display.LoopResult.HandedBack).reason ==
+                dev.pocketagent.agent.display.LoopHandback.STRANDED,
+        )
+        assertTrue("the text planner was asked", asked > 0)
+    }
+
+    @Test
+    fun `an invented line index is refused instead of tapping somewhere else`() {
+        val textView = DisplayPlanningView.fromText(
+            stamp = observation().stampForPlan(), packageName = pkg, windowId = 770,
+            windowType = WindowType.APPLICATION, displayId = display,
+            lines = listOf(OcrLineView("Internet", 200, 130)),
+        )
+        val gate = RecordingGate()
+        val step = DisplayAgentStep(
+            planner = object : DisplayPlanner, TextScreenPlanner {
+                override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>) = DisplayTool.Wait
+                override suspend fun nextFromText(
+                    userText: String,
+                    lines: List<OcrLineView>,
+                    quality: dev.pocketagent.agent.display.ocr.TreeCheck?,
+                    done: List<String>,
+                ) = DisplayTool.TapText(9, 0, 0)
+            },
+            submitter = gate,
+        )
+        val result = kotlinx.coroutines.runBlocking {
+            step.run("x", textView, "a1", Long.MAX_VALUE, { textView.stamp })
+        }
+        assertTrue(result is DisplayStepResult.InvalidRef)
+        assertTrue(gate.submissions.isEmpty())
+    }
+
+    @Test
+    fun `a tree too small to judge is settled by how much text it is missing`() {
+        // Mika's threshold, kept: one stray line is noise around a small page, three lines the tree does not have
+        // is a tree that lost a piece. A phone page with two named rows reads as adequate; the same page with
+        // four recognised rows it never mentions reads as partial, and the model is told so.
+        val small = observation(button("WLAN", 0), button("蓝牙", 1))
+        fun line(y: Int, text: String) = OcrLine(text, listOf(0, y, 400, y + 60), 0.9f)
+        val few = OcrView.build(
+            small.stampForPlan(),
+            Window(pkg = pkg, type = WindowType.APPLICATION, windowId = 770, displayId = display),
+            realScreen(button("WLAN", 0), button("蓝牙", 1)),
+            listOf(line(100, "Internet")),
+        ) as OcrView.OcrResult.Readable
+        assertEquals(TreeQuality.Adequate.wire, few.quality.quality!!.wire)
+
+        val many = OcrView.build(
+            small.stampForPlan(),
+            Window(pkg = pkg, type = WindowType.APPLICATION, windowId = 770, displayId = display),
+            realScreen(button("WLAN", 0), button("蓝牙", 1)),
+            listOf(line(100, "Internet"), line(300, "热点"), line(500, "飞行模式"), line(700, "VPN")),
+        ) as OcrView.OcrResult.Readable
+        assertEquals(TreeQuality.Partial.wire, many.quality.quality!!.wire)
+        assertEquals("text_outside_tree", many.quality.reason)
+    }
+
+    // ---- helpers ------------------------------------------------------------------------------------------
+
+    private fun screen() = ocrScreenOf(emptyList(), null, width, height)
+
+    /** The same two rows as a real tree, so adequacy is judged with a window present. */
+    private fun realScreen(vararg elements: Element) = ocrScreenOf(
+        elements.toList(),
+        Window(pkg = pkg, type = WindowType.APPLICATION, windowId = 770, displayId = display),
+        width,
+        height,
+    )
+
+    private fun fallback(png: ByteArray = byteArrayOf(1, 2, 3), blank: Boolean = false) = TextScreenFallback(
+        capture = { png },
+        blankPicture = { blank },
+        ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+            override suspend fun read(png: ByteArray): List<OcrLine> =
+                listOf(OcrLine("Internet", listOf(0, 100, 400, 160), 0.9f))
+        },
+        size = { width to height },
+    )
+
+    private fun runBlockingSample(fallback: TextScreenFallback, obs: Observation) =
+        kotlinx.coroutines.runBlocking { fallback.sample(obs, display) }
+
+    private fun runBlockingViewOf(fallback: TextScreenFallback) =
+        kotlinx.coroutines.runBlocking { fallback.viewFor(observation(), display, pkg) }
+
+    private class RecordingGate : DisplayActionSubmitter {
+        val submissions = mutableListOf<dev.pocketagent.contracts.ActionRequest>()
+        override fun submit(
+            request: dev.pocketagent.contracts.ActionRequest,
+            plannedAt: dev.pocketagent.contracts.ObservationStamp,
+        ): dev.pocketagent.engine.FlowResult {
+            submissions += request
+            return dev.pocketagent.engine.FlowResult(
+                dev.pocketagent.engine.TaskState.COMPLETED,
+                dev.pocketagent.contracts.ActionResult(dev.pocketagent.contracts.ActionStatus.COMPLETED, "ok"),
+            )
+        }
+    }
+}

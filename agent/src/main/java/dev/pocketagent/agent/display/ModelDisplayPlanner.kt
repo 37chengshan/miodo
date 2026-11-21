@@ -32,7 +32,9 @@ internal class ModelDisplayPlanner(
      * step. Null (the default) keeps every existing caller and test working unchanged.
      */
     private val knowledge: String? = null,
-) : DisplayPlanner {
+    // Reads a screen the tree could not describe (see `TextScreenPlanner`). Both capabilities on one planner:
+    // the loop picks the vocabulary by what the view has, not by which implementation it holds.
+) : DisplayPlanner, TextScreenPlanner {
 
     override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool {
         val request = ChatRequest(
@@ -51,6 +53,43 @@ internal class ModelDisplayPlanner(
         return parse(call)
     }
 
+    override suspend fun nextFromText(
+        userText: String,
+        lines: List<dev.pocketagent.agent.display.OcrLineView>,
+        quality: dev.pocketagent.agent.display.ocr.TreeCheck?,
+        done: List<String>,
+    ): DisplayTool {
+        val request = ChatRequest(
+            model = model,
+            messages = listOf(
+                Message.System(ModelPrompts.displayLoopSystem(language, knowledge)),
+                Message.User(
+                    listOf(
+                        Part.Text(
+                            userText + "\n\n" + ModelPrompts.displayLoopTextScreen(language, lines, quality, done),
+                        ),
+                    ),
+                ),
+            ),
+            tools = TOOLS,
+            stream = false,
+            timeoutMs = timeoutMs,
+        )
+        val turn = client.start(request).await()
+        val call = turn.toolCalls.firstOrNull() ?: return DisplayTool.Wait
+        return parse(call)
+    }
+
+    /** Weekday names to `java.util.Calendar` numbers (1 = Sunday), ignoring anything unrecognised. */
+    private fun weekdays(array: org.json.JSONArray?): List<Int> {
+        if (array == null) return emptyList()
+        val names = listOf("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
+        return (0 until array.length()).mapNotNull { i ->
+            val raw = array.optString(i).trim().uppercase().take(3)
+            names.indexOf(raw).takeIf { it >= 0 }?.plus(1)
+        }.distinct()
+    }
+
     /**
      * A tool call as the loop's vocabulary, or [DisplayTool.Wait] for anything unrecognised.
      *
@@ -62,6 +101,10 @@ internal class ModelDisplayPlanner(
         val args = runCatching { JSONObject(call.argumentsJson) }.getOrNull() ?: return DisplayTool.Wait
         return when (call.name) {
             "tap" -> args.optString("ref").takeIf { it.isNotBlank() }?.let { DisplayTool.Tap(it) } ?: DisplayTool.Wait
+            "tap_text" -> {
+                val index = args.optInt("index", -1)
+                if (index < 0) DisplayTool.Wait else DisplayTool.TapText(index, 0, 0)
+            }
             "type" -> {
                 val ref = args.optString("ref")
                 val text = args.optString("text")
@@ -82,6 +125,57 @@ internal class ModelDisplayPlanner(
             "scroll_to" -> args.optString("text").takeIf { it.isNotBlank() }?.let {
                 DisplayTool.ScrollTo(it, maxSwipes = args.optInt("max_swipes", 12).coerceIn(1, 40))
             } ?: DisplayTool.Wait
+            "set_alarm" -> {
+                val hour = args.optInt("hour", -1)
+                val minute = args.optInt("minute", -1)
+                if (hour !in 0..23 || minute !in 0..59) {
+                    DisplayTool.Wait
+                } else {
+                    DisplayTool.SystemAction(
+                        dev.pocketagent.sysintent.SystemIntent.SetAlarm(
+                            hour = hour,
+                            minute = minute,
+                            label = args.optString("label").takeIf { it.isNotBlank() },
+                            days = weekdays(args.optJSONArray("days")),
+                            vibrate = args.optBoolean("vibrate", false),
+                        ),
+                    )
+                }
+            }
+            "set_timer" -> {
+                val seconds = args.optInt("seconds", 0)
+                // A zero-second timer is not an action; the clock app would either ignore it or ring at once.
+                if (seconds <= 0) DisplayTool.Wait
+                else DisplayTool.SystemAction(
+                    dev.pocketagent.sysintent.SystemIntent.SetTimer(
+                        seconds = seconds,
+                        label = args.optString("label").takeIf { it.isNotBlank() },
+                    ),
+                )
+            }
+            "add_calendar_event" -> {
+                val title = args.optString("title")
+                val begin = args.optLong("begin_ms", 0L)
+                if (title.isBlank() || begin <= 0L) {
+                    DisplayTool.Wait
+                } else {
+                    DisplayTool.SystemAction(
+                        dev.pocketagent.sysintent.SystemIntent.AddEvent(
+                            title = title,
+                            beginMs = begin,
+                            endMs = args.optLong("end_ms", 0L).takeIf { it > begin },
+                            allDay = args.optBoolean("all_day", false),
+                            location = args.optString("location").takeIf { it.isNotBlank() },
+                            description = args.optString("description").takeIf { it.isNotBlank() },
+                        ),
+                    )
+                }
+            }
+            "open_settings" -> dev.pocketagent.sysintent.SettingsPage
+                .fromWire(args.optString("page"))
+                // An unknown page is not "open something similar": the whitelist is the whole guarantee.
+                ?.let { DisplayTool.SystemAction(dev.pocketagent.sysintent.SystemIntent.OpenSettings(it)) }
+                ?: DisplayTool.Wait
             "wait_until" -> args.optString("text").takeIf { it.isNotBlank() }?.let {
                 DisplayTool.WaitUntil(
                     text = it,
@@ -146,6 +240,11 @@ internal class ModelDisplayPlanner(
          * model ask for another one would make "which app" a decision nobody approved.
          */
         val TOOLS = listOf(
+            ToolSpec(
+                "tap_text",
+                "Tap the recognised line with this index (a coordinate tap on its centre). Only on a page that gives no accessibility tree.",
+                """{"type":"object","properties":{"index":{"type":"integer"}},"required":["index"]}""",
+            ),
             ToolSpec("tap", "Tap the element with this ref.", """{"type":"object","properties":{"ref":{"type":"string"}},"required":["ref"]}"""),
             ToolSpec("type", "Replace the text of the field with this ref.", """{"type":"object","properties":{"ref":{"type":"string"},"text":{"type":"string"}},"required":["ref","text"]}"""),
             ToolSpec("scroll", "Scroll the element with this ref.", """{"type":"object","properties":{"ref":{"type":"string"},"direction":{"type":"string","enum":["forward","backward"]}},"required":["ref","direction"]}"""),
@@ -160,6 +259,26 @@ internal class ModelDisplayPlanner(
                 "wait_until",
                 "Wait until this text appears, or until it is gone. Read again before deciding anything.",
                 """{"type":"object","properties":{"text":{"type":"string"},"gone":{"type":"boolean"},"timeout_ms":{"type":"integer"}},"required":["text"]}""",
+            ),
+            ToolSpec(
+                "set_alarm",
+                "Set an alarm with the phone's clock app, instead of tapping through it.",
+                """{"type":"object","properties":{"hour":{"type":"integer"},"minute":{"type":"integer"},"label":{"type":"string"},"days":{"type":"array","items":{"type":"string","enum":["MON","TUE","WED","THU","FRI","SAT","SUN"]}},"vibrate":{"type":"boolean"}},"required":["hour","minute"]}""",
+            ),
+            ToolSpec(
+                "set_timer",
+                "Start a countdown with the phone's clock app.",
+                """{"type":"object","properties":{"seconds":{"type":"integer"},"label":{"type":"string"}},"required":["seconds"]}""",
+            ),
+            ToolSpec(
+                "add_calendar_event",
+                "Open the calendar's own editor with this event filled in; the owner saves it there.",
+                """{"type":"object","properties":{"title":{"type":"string"},"begin_ms":{"type":"integer"},"end_ms":{"type":"integer"},"all_day":{"type":"boolean"},"location":{"type":"string"},"description":{"type":"string"}},"required":["title","begin_ms"]}""",
+            ),
+            ToolSpec(
+                "open_settings",
+                "Open one of the phone's settings pages. Only whitelisted pages; it does not change anything by itself.",
+                """{"type":"object","properties":{"page":{"type":"string","enum":["wifi","bluetooth","location","notifications","app_details","battery","display","sound"]}},"required":["page"]}""",
             ),
             ToolSpec("done", "Answer the owner's question from what is on screen.", """{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}"""),
             ToolSpec("ask_user", "Ask the owner something only they know.", """{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}"""),

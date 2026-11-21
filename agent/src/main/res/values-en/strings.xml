@@ -71,6 +71,7 @@
     <string name="agent_card_model_server_short">Model service error</string>
     <string name="agent_card_model_unreachable_short">Can’t reach the model</string>
     <string name="agent_card_model_reply_short">Unusable model reply</string>
+    <string name="agent_reason_protected_screen">this page blocks screenshots, so I cannot see it — you take it from here</string>
     <string name="agent_trigger_queued">Queued. I will start this when the current task finishes.</string>
     <string name="agent_trigger_alarm_title">Scheduled tasks may be late</string>
     <string name="agent_trigger_alarm_body">Allow this app to set exact alarms in system settings, or a scheduled task may start late.</string>
@@ -132,4 +133,5 @@
     <string name="agent_memory_refused_full">My memory is full — delete something on the memory page first.</string>
     <string name="agent_memory_undo_expired">The time to undo that has passed.</string>
     <string name="agent_memory_cleared">Cleared %1$s memories.</string>
+    <string name="agent_calendar_handed_over">The calendar is open on your screen — confirm the save there.</string>
 </resources>

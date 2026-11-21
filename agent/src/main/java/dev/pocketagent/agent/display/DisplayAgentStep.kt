@@ -8,6 +8,7 @@ import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationStamp
 import dev.pocketagent.contracts.Window
+import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.contracts.withoutBlockedApp
 import dev.pocketagent.engine.FlowResult
 import dev.pocketagent.engine.ObservationFacts
@@ -20,6 +21,15 @@ class DisplayPlanningView private constructor(
     private val window: Window,
     val nodes: List<PlanningNode>,
     private val targets: Map<String, Element>,
+    /**
+     * The screen as its picture described it, when the tree could not.
+     *
+     * Non-null means this view was built from recognised text: there are no element refs to tap, only points, and
+     * the model is told so. Empty for a normal tree view.
+     */
+    val textLines: List<OcrLineView> = emptyList(),
+    /** How much of the screen the tree described, when a picture had to be read. */
+    val treeQuality: dev.pocketagent.agent.display.ocr.TreeCheck? = null,
 ) {
     /**
      * A ref that two elements share cannot be resolved to one of them, and one whose element was relabelled is
@@ -69,6 +79,31 @@ class DisplayPlanningView private constructor(
         private val lastRefusal = ThreadLocal<Refusal?>()
 
         fun refusal(): Refusal? = lastRefusal.get()
+
+        /**
+         * A view built from the picture's text, for a screen whose tree could not describe it.
+         *
+         * The nodes list is empty on purpose: there is nothing the model may name by ref here. What it gets is the
+         * recognised lines and their points, which the step turns into coordinate taps.
+         */
+        fun fromText(
+            stamp: ObservationStamp,
+            packageName: String,
+            windowId: Int,
+            windowType: WindowType,
+            displayId: Int,
+            lines: List<OcrLineView>,
+            quality: dev.pocketagent.agent.display.ocr.TreeCheck? = null,
+        ): DisplayPlanningView = DisplayPlanningView(
+            stamp = stamp,
+            // A view from text has no window object to point at; the fields a target needs are carried directly,
+            // and `ref` is empty because no element was named.
+            window = Window(pkg = packageName, type = windowType, windowId = windowId, displayId = displayId),
+            nodes = emptyList(),
+            targets = emptyMap(),
+            textLines = lines,
+            treeQuality = quality,
+        )
 
         /** The caller supplies the task's trusted route and an already masked S3 observation. */
         /**
@@ -156,12 +191,21 @@ class DisplayPlanningView private constructor(
 }
 
 /**
- * The line a verified step shows the owner. Built from the dispatched request, so it names what happened
- * (which role, which label) rather than what the model intended to do.
+ * The answer marker for a calendar event that was handed to its own editor.
+ *
+ * A marker rather than a sentence so this module stays free of user-facing copy; the session renders it through
+ * `TextKey.CalendarHandedOver`. It is deliberately a value the model could never produce, so it cannot be confused
+ * with a model-written answer.
  */
+internal const val CALENDAR_HANDED_OVER = "\u0000calendar-handed-over"
+
 /** A search target on the step line: enough to recognise it, never the whole text of a long label. */
 private fun labelize(text: String): String = if (text.length <= 24) text else text.take(22) + "…"
 
+/**
+ * The line a verified step shows the owner. Built from the dispatched request, so it names what happened
+ * (which role, which label) rather than what the model intended to do.
+ */
 internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
     val node = nodes.firstOrNull { it.ref == (tool as? DisplayTool.NodeAction)?.ref }
     val label = node?.label?.takeIf { it.isNotBlank() } ?: node?.role?.name?.lowercase()
@@ -169,10 +213,13 @@ internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
         is DisplayTool.Tap -> "tap:" + (label ?: "node")
         is DisplayTool.Type -> "type:" + (label ?: "field")
         is DisplayTool.Scroll -> "scroll:" + tool.direction.name.lowercase()
+        // The view that produced a TapText has no nodes; its lines are the labels.
+        is DisplayTool.TapText -> "tapText:#${tool.index}"
         DisplayTool.Wait -> "wait"
         is DisplayTool.Back -> "back"
         is DisplayTool.Done -> "done"
         is DisplayTool.AskUser -> "ask"
+        is DisplayTool.SystemAction -> "system:" + tool.intent.javaClass.simpleName
         is DisplayTool.ScrollTo -> "scroll_to:" + labelize(tool.text)
         is DisplayTool.WaitUntil -> "wait_until:" + labelize(tool.text) + if (tool.gone) " (gone)" else ""
     }
@@ -196,7 +243,23 @@ sealed interface DisplayTool {
         override val params get() = ActionParams.Scroll(direction.wire)
     }
 
+    /**
+     * Tap a point the model read off the picture.
+     *
+     * Not a [NodeAction]: it names no element, so it can never claim a semantic click on something the model was
+     * not shown. The gate treats it as `TAP_XY` — a coordinate tap — which is exactly what it is.
+     */
+    data class TapText(val index: Int, val x: Int, val y: Int) : DisplayTool
+
     data object Wait : DisplayTool
+
+    /**
+     * A system action: an alarm, a timer, a calendar event, a settings page.
+     *
+     * Its own tool because it is its own kind of thing — it does not look at the screen and does not touch a ref.
+     * Reusing `tap` for it would make the gate judge a target that does not exist.
+     */
+    data class SystemAction(val intent: dev.pocketagent.sysintent.SystemIntent) : DisplayTool
 
     /**
      * Scroll until the text is on screen.
@@ -228,6 +291,21 @@ fun interface DisplayPlanner {
      *   the first turn.
      */
     suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool
+}
+
+/**
+ * A planner that can also work from a picture's text, for a screen with no accessibility tree.
+ *
+ * Kept separate from [DisplayPlanner] so every existing planner (tests, replays) stays a valid one-argument
+ * lambda: a loop whose planner cannot read text simply has no fallback, which is the old behaviour.
+ */
+fun interface TextScreenPlanner {
+    suspend fun nextFromText(
+        userText: String,
+        lines: List<OcrLineView>,
+        quality: dev.pocketagent.agent.display.ocr.TreeCheck?,
+        done: List<String>,
+    ): DisplayTool
 }
 
 /** The production adapter checks the planning stamp at ApprovalEngine ingress and uses submit. */
@@ -274,7 +352,16 @@ class DisplayAgentStep(
         done: List<String> = emptyList(),
     ): DisplayStepResult {
         if (latestStamp() != view.stamp) return DisplayStepResult.Refresh
-        val tool = planner.next(userText, view.nodes, done)
+        // A view built from a picture has no nodes to name: the planner must be asked in the vocabulary that view
+        // supports, or it would answer with refs that cannot resolve.
+        val tool = if (view.textLines.isNotEmpty()) {
+            // The loop only builds a text view for a planner that declared it can read one (see the loop's own
+            // check), so this cast cannot be the first place the pair is found mismatched.
+            val textPlanner = planner as? TextScreenPlanner ?: return DisplayStepResult.Wait
+            textPlanner.nextFromText(userText, view.textLines, view.treeQuality, done)
+        } else {
+            planner.next(userText, view.nodes, done)
+        }
         if (latestStamp() != view.stamp) return DisplayStepResult.Refresh
         return when (tool) {
             DisplayTool.Wait -> DisplayStepResult.Wait
@@ -289,6 +376,20 @@ class DisplayAgentStep(
                     deadline = deadline,
                 )
                 DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, "back")
+            }
+            is DisplayTool.TapText -> {
+                // The model tapped words it read off the picture. The point comes from the line it named, never
+                // from its own numbers: a coordinate it invented could land anywhere on the screen.
+                val line = view.textLines.getOrNull(tool.index) ?: return DisplayStepResult.InvalidRef
+                val request = ActionRequest(
+                    actionId = actionId,
+                    toolCallId = actionId,
+                    observationGeneration = view.stamp.generation,
+                    target = view.backTarget(),
+                    params = ActionParams.TapAt(line.x, line.y),
+                    deadline = deadline,
+                )
+                DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, "tapText:" + line.text)
             }
             is DisplayTool.Done -> DisplayStepResult.Done(tool.answer)
             is DisplayTool.AskUser -> DisplayStepResult.AskUser(tool.question)
@@ -327,6 +428,36 @@ class DisplayAgentStep(
             // A wait submits nothing and is satisfied by the loop reading again: there is no gesture to make, and
             // the deadline belongs to the loop, which is the only place that sees it.
             is DisplayTool.WaitUntil -> DisplayStepResult.Refresh
+            // A system action goes through the gate like everything else. It names no element, so its target is the
+            // window as it stands — which is what the gate needs to record, and what a reviewer reads afterwards.
+            // A calendar event hands the screen to its own editor and the task is over: the model must not be the
+            // one to press save on a screen the owner may not even be able to see. Reported as done with what was
+            // sent, so the loop ends here rather than reading the editor as the next step.
+            is DisplayTool.SystemAction -> {
+                val request = ActionRequest(
+                    actionId = actionId,
+                    toolCallId = actionId,
+                    observationGeneration = view.stamp.generation,
+                    target = view.backTarget(),
+                    params = ActionParams.System(tool.intent),
+                    deadline = deadline,
+                )
+                val flow = aroundSubmit { submitter.submit(request, view.stamp) }
+                if (dev.pocketagent.sysintent.SystemIntents.handsOverAfterSending(tool.intent)) {
+                    // The intent opened an editor the owner finishes; the task's part is over. Ending here is the
+                    // rule that keeps the model from being the one to press save on a screen the owner cannot see —
+                    // and it is stateless, unlike a one-tap allowance that would have to be threaded through the gate.
+                    when (flow.state) {
+                        // The fact, not a sentence: the answer is rendered through `Texts` by the session, which is
+                        // where the app's language lives. This module holds no user-facing copy.
+                        dev.pocketagent.engine.TaskState.COMPLETED -> DisplayStepResult.Done(CALENDAR_HANDED_OVER)
+                        // Not approved, or it failed to launch: report that instead of pretending the event exists.
+                        else -> DisplayStepResult.Submitted(flow, view.stepLine(tool))
+                    }
+                } else {
+                    DisplayStepResult.Submitted(flow, view.stepLine(tool))
+                }
+            }
             is DisplayTool.NodeAction -> {
                 val target = view.target(tool.ref) ?: return DisplayStepResult.InvalidRef
                 val request = ActionRequest(

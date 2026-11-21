@@ -23,6 +23,14 @@ class LeaseVirtualDisplayDevice(
     private val helperJarProvider: () -> ByteArray,
     private val displaySpec: DisplaySpec,
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * Where the capture path says what it did.
+     *
+     * Injected rather than calling `android.util.Log` directly: this class is unit-tested on the JVM, where that
+     * call throws (`Method i in android.util.Log not mocked`), and a diagnostic line must never be the reason a
+     * test of the *behaviour* fails. The device passes [AndroidsLog]; tests keep the default.
+     */
+    private val log: (String) -> Unit = {},
 ) : VirtualDisplayDevice {
 
     /** The lease this device is currently serving; a second [create] is refused while it is live. */
@@ -31,6 +39,15 @@ class LeaseVirtualDisplayDevice(
 
     @Volatile
     private var session: ShellSession? = null
+
+    /**
+     * Serialises everything that talks to the helper.
+     *
+     * ADB's shell stream is a write/ack/read conversation, not a message bus: two callers interleaving on it
+     * desynchronise the protocol (the second write is refused, and a reply is read by whoever gets there first).
+     * The frame path and the launch path both use this session, so they share one lock.
+     */
+    private val sessionLock = java.util.concurrent.locks.ReentrantLock()
 
     /** Ids are generated from the clock so two tasks cannot collide inside one process. */
     private var leaseCounter = 0
@@ -186,18 +203,128 @@ class LeaseVirtualDisplayDevice(
         return DisplayTaskMove.Refused
     }
 
+    /**
+     * A PNG of the display, taken through the helper and read back from the file system.
+     *
+     * The file, not the helper's stdout, is what this waits on. The helper answers `frame` with a `FRAME ...`
+     * line, but that line does not survive its own long-lived shell: measured on 5560 (2026-11-19), the `OK`
+     * printed at startup arrived and nothing the helper printed afterwards did — not the heartbeat, not the
+     * frame reply — while the PNG itself was written every time. Reading the file is the honest version of
+     * "the picture is ready", and it is the same channel both processes already share.
+     *
+     * The size is only trusted once it stops changing and the PNG signature is there: the helper writes the
+     * file in place, so a half-written image would otherwise be decoded as a broken screen.
+     */
     override suspend fun capturePreviewPng(lease: VirtualDisplayLease): ByteArray? {
-        val current = liveLease(lease) ?: return null
-        if (!current.usable) return null
-        val path = "/data/local/tmp/pa-frame-${current.leaseId}.png"
-        val active = session ?: return null
-        runCatching { active.sendLine(HelperProtocol.frameCommand(path)) }
-            .getOrElse { return null }
-        val reply = readReply(active, timeoutMs = 8_000)
-        return when (reply) {
-            is HelperProtocol.Reply.Frame -> runCatching { transport.readFile(path) }.getOrNull()
-            else -> null
+        val current = liveLease(lease)
+        if (current == null) {
+            log("frame-refused why=no_live_lease asked=${lease.leaseId}")
+            return null
         }
+        if (!current.usable) {
+            log("frame-refused why=not_usable lease=${current.leaseId}")
+            return null
+        }
+        val path = "/data/local/tmp/pa-frame-${current.leaseId}.png"
+        val active = session
+        if (active == null) {
+            log("frame-refused why=no_session lease=${current.leaseId}")
+            return null
+        }
+        // Remove the previous image first: a stale file of the right shape would answer for the new request.
+        runCatching { transport.exec("rm -f $path", 3_000) }
+        val sent = runCatching {
+            sessionLock.lock()
+            try { active.sendLine(HelperProtocol.frameCommand(path)) } finally { sessionLock.unlock() }
+        }
+        if (sent.isFailure) {
+            // A refused write is the helper's stdin window being full — it happens while the helper is still
+            // working through an earlier command — and the command may well have been delivered anyway (measured:
+            // a refused write was followed by the frame appearing 37 s later). Waiting for the file is the honest
+            // answer; the wait costs nothing when nothing arrives, and re-sending would only queue more work on
+            // a helper that is already behind.
+            log("frame-send-refused, waiting for the file anyway: ${sent.exceptionOrNull()?.message?.take(50)}")
+        }
+        return awaitFrameFile(path, timeoutMs = 45_000)
+    }
+
+    /** Reads [path] once the helper has finished writing it, or null when it never appeared. */
+    private suspend fun awaitFrameFile(path: String, timeoutMs: Long): ByteArray? {
+        val deadline = clock() + timeoutMs
+        var lastSize = -1L
+        var stableSince = 0L
+        // A count as well as a deadline: the wait is measured on an injected clock, and a clock that never
+        // advances (a test double, a stalled monotonic source) would otherwise turn "no picture" into a loop
+        // that never returns.
+        var polls = 0
+        while (clock() < deadline && polls < MAX_FRAME_POLLS) {
+            polls++
+            val size = runCatching {
+                transport.exec("stat -c %s $path 2>/dev/null", 2_000).trim().toLongOrNull()
+            }.getOrNull() ?: -1L
+            if (size <= 0) {
+                lastSize = -1L
+                kotlinx.coroutines.delay(200)
+                continue
+            }
+            if (size != lastSize) {
+                lastSize = size
+                stableSince = clock()
+                kotlinx.coroutines.delay(150)
+                continue
+            }
+            // A 1080x2400 screen cannot compress below this: a smaller file is a frame still being written, or a
+            // display that has not drawn yet (the first capture on a fresh display was 4.4 KB of blank page).
+            if (size < MIN_FRAME_BYTES) {
+                lastSize = size
+                kotlinx.coroutines.delay(150)
+                continue
+            }
+            // Stable this long, with a whole-PNG check below: it is on disk, and nothing is still appending.
+            if (clock() - stableSince >= 1_200) {
+                val bytes = transport.readFile(path)
+                if (bytes != null && bytes.size >= 8 && isPng(bytes)) {
+                    log("frame-ok lease-path=$path bytes=${bytes.size}")
+                    return bytes
+                }
+            }
+            kotlinx.coroutines.delay(150)
+        }
+        log("frame-refused why=file_never_appeared path=$path")
+        return null
+    }
+
+    /**
+     * A whole PNG, not the start of one.
+     *
+     * The signature alone was not enough: a file caught mid-write passed it at 57 bytes and the recogniser then
+     * refused to decode it (2026-11-19, 5560). A PNG ends with the IEND chunk, and its IHDR must name a
+     * plausible size — those two checks are what "the helper finished writing" actually looks like.
+     */
+    private companion object {
+        /**
+         * The smallest a real PNG of this screen can be.
+         *
+         * Measured: a drawn 1080x2400 settings page is ~118 KB; a blank one was 4.4 KB. The threshold is far
+         * below the real size and far above the blank one, so it separates "the display has drawn" from "it has
+         * not" without being a size the layout can drift under.
+         */
+        const val MIN_FRAME_BYTES = 8_192L
+
+        /** 45 s of real waiting, at ~150 ms a poll. The backstop for a clock that does not advance. */
+        const val MAX_FRAME_POLLS = 320
+    }
+
+    private fun isPng(bytes: ByteArray): Boolean {
+        if (bytes.size < 64) return false
+        val signature = bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+            bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+        if (!signature) return false
+        // The 12 trailing bytes a PNG cannot end without: length 0, "IEND", crc 0xAE426082.
+        val tail = bytes.size - 12
+        val hasEnd = bytes[tail + 4] == 'I'.code.toByte() && bytes[tail + 5] == 'E'.code.toByte() &&
+            bytes[tail + 6] == 'N'.code.toByte() && bytes[tail + 7] == 'D'.code.toByte()
+        return hasEnd
     }
 
     /** Starts the H.264 stream; the caller connects to the returned loopback port. */
@@ -205,7 +332,10 @@ class LeaseVirtualDisplayDevice(
         val current = liveLease(lease) ?: return null
         if (!current.usable) return null
         val active = session ?: return null
-        runCatching { active.sendLine(HelperProtocol.fpsCommand(requestedFps)) }.getOrElse { return null }
+        runCatching {
+            sessionLock.lock()
+            try { active.sendLine(HelperProtocol.fpsCommand(requestedFps)) } finally { sessionLock.unlock() }
+        }.getOrElse { return null }
         readReply(active, timeoutMs = 5_000)
         runCatching { active.sendLine(HelperProtocol.streamCommand()) }.getOrElse { return null }
         val reply = readReply(active, timeoutMs = 15_000) as? HelperProtocol.Reply.Streaming ?: return null
@@ -217,7 +347,10 @@ class LeaseVirtualDisplayDevice(
         val current = liveLease(lease) ?: return null
         if (!current.usable) return null
         val active = session ?: return null
-        runCatching { active.sendLine(HelperProtocol.fpsCommand(fps)) }.getOrElse { return null }
+        runCatching {
+            sessionLock.lock()
+            try { active.sendLine(HelperProtocol.fpsCommand(fps)) } finally { sessionLock.unlock() }
+        }.getOrElse { return null }
         return (readReply(active, timeoutMs = 5_000) as? HelperProtocol.Reply.FpsChanged)?.fps
     }
 

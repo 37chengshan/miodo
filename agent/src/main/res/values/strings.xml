@@ -71,6 +71,7 @@
     <string name="agent_card_model_server_short">模型服务出错</string>
     <string name="agent_card_model_unreachable_short">连不上模型</string>
     <string name="agent_card_model_reply_short">模型回复没法用</string>
+    <string name="agent_reason_protected_screen">这个页面禁止截屏，我看不到它，这一半得你来做</string>
     <string name="agent_trigger_queued">已排队，等当前任务结束我就开始这一条。</string>
     <string name="agent_trigger_alarm_title">定时任务可能不准时</string>
     <string name="agent_trigger_alarm_body">在系统设置里允许精确闹钟，否则定时任务可能晚一点开始。</string>
@@ -132,4 +133,5 @@
     <string name="agent_memory_refused_full">我记满了，去记忆页删掉一些再记</string>
     <string name="agent_memory_undo_expired">撤销的时间过了</string>
     <string name="agent_memory_cleared">已清空 %1$s 条记忆</string>
+    <string name="agent_calendar_handed_over">日历已经在你的屏幕上打开，确认保存就好。</string>
 </resources>

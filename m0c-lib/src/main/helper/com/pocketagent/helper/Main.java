@@ -346,6 +346,7 @@ public final class Main {
         android.os.HandlerThread frameThread = new android.os.HandlerThread("pa-frames");
         frameThread.start();
         final Bitmap[] latest = new Bitmap[1];
+        final android.os.Handler frameWrites = new android.os.Handler(frameThread.getLooper());
         reader.setOnImageAvailableListener(r -> {
             Image image = r.acquireLatestImage();
             if (image == null) return;
@@ -408,23 +409,43 @@ public final class Main {
             }
             if (line.startsWith("frame")) {
                 String path = line.length() > 6 ? line.substring(6).trim() : "/data/local/tmp/pa-frame.png";
-                Bitmap bitmap;
-                synchronized (latest) {
-                    bitmap = latest[0];
-                }
-                if (bitmap == null) {
-                    emit("NOFRAME");
-                    System.out.flush();
-                    continue;
-                }
-                synchronized (latest) {
-                    try (FileOutputStream out = new FileOutputStream(path)) {
-                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+                // The compression runs on the frame thread, never on this one.
+                //
+                // This loop is the helper's reader of stdin, and ADB refuses a write whose window the reader has
+                // not drained. Compressing a 118 KB PNG here took long enough that the *next* command was
+                // refused (`write refused: 0x45545257`) and the reply arrived too late to be read — which looked
+                // like a timeout from the app side (2026-11-19, 5560). Handing the work to the looper that
+                // already owns the bitmaps keeps the reader responsive, and the reply still comes after the file
+                // is on disk, because that is what the caller waits for.
+                final String framePath = path;
+                frameWrites.post(() -> {
+                    boolean wrote = false;
+                    int fw = 0, fh = 0;
+                    // Recycling and using the frame are one critical section: the ImageReader recycles the
+                    // previous bitmap the moment a new one arrives, so compressing outside the lock read freed
+                    // memory.
+                    synchronized (latest) {
+                        Bitmap bitmap = latest[0];
+                        if (bitmap != null) {
+                            try (FileOutputStream out = new FileOutputStream(framePath)) {
+                                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+                            } catch (Throwable t) {
+                                emit("ERROR frame-write " + t.getClass().getSimpleName());
+                                System.out.flush();
+                                return;
+                            }
+                            fw = bitmap.getWidth();
+                            fh = bitmap.getHeight();
+                            wrote = true;
+                        }
                     }
-                    emit("FRAME " + path + " " + bitmap.getWidth()
-                            + "x" + bitmap.getHeight());
-                }
-                System.out.flush();
+                    if (!wrote) {
+                        emit("NOFRAME");
+                    } else {
+                        emit("FRAME " + framePath + " " + fw + "x" + fh);
+                    }
+                    System.out.flush();
+                });
                 continue;
             }
             if (line.startsWith("stream")) {

@@ -1,6 +1,5 @@
 Pocket Agent
-============
-
+=====
 The app itself is licensed under the GNU Affero General Public License v3.0; see LICENSE.
 
 This file lists third-party material that is included in this repository rather than
@@ -50,6 +49,29 @@ PhoneGo device layer (MIT)
 
 M-A defines interfaces and fakes. The upstream device source is planned for M-B.
 
+Portions derived from wangzan101/Mika (Apache-2.0)
+--------------------------------------------------
+
+The screen-reading rules for a page whose accessibility tree is withheld are derived from:
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    core/src/main/kotlin/com/wangzan101/mika/core/uistate/TreeQuality.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/uistate/VisibleText.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/uistate/ScreenMap.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/uistate/ScreenPort.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/uistate/ScreenSession.kt (the OCR-wait policy)
+            app/src/main/java/com/wangzan101/mika/cap/phone/a11y/PhoneOcr.kt
+            core/src/main/resources/prompts/tools/phone_observe.md
+  Licence:  Apache License 2.0
+  Text:     third_party/mika/LICENSE
+
+Copyright 2026 wangzan101 (see third_party/mika/NOTICE.txt).
+
+The Kotlin was translated into this code base's own types (`OcrScreen`, `OcrNode`, `VisibleTextLine`,
+pixel bounds instead of Mika's 0-999 grid) rather than copied as-is; each derived file states its upstream
+source and the changes made. The thresholds — how many missing lines make a tree "partial", which lines OCR
+noise looks like, when a screen is too small to judge — are Mika's measured values, deliberately unchanged.
 Portions derived from Mika (Apache-2.0)
 --------------------------------------
 
@@ -352,3 +374,52 @@ Changes made while porting (each is also stated in the file it affects):
     count and by characters (not tokens: this app has no tokeniser, and a character cap is the honest bound);
   - `lastUsedAt`/`useCount` are not written on every plan. They would rewrite the encrypted file on each send
     for a field only the memory page displays, so the counter is in memory only.
+
+W5e self-check on the device layer
+---------------------------------
+
+The runner, its ordering, dependency skips, per-item timeouts and total budget are the W5e port recorded in the
+`PORT-SELFCHECK-REPORT` merge (`m0c-core/.../selfcheck/SelfCheck.kt`, from wangzan101/Mika, Apache-2.0). This
+change adds no upstream code; it is the device implementation of that port's interface:
+
+  m0c-lib/src/main/java/dev/pocketagent/m0c/selfcheck/DeviceSelfCheckPort.kt  (the port over the live display,
+                                                                              input and observation layers)
+  m0c-lib/src/main/java/dev/pocketagent/m0c/selfcheck/SelfCheckSession.kt     (StateFlow + diagnostics facts)
+  m0c-core/src/main/kotlin/dev/pocketagent/selfcheck/SelfCheckElements.kt     (the port's decisions, pure)
+
+One change reaches the shared action contract, because the check needs a primitive this app did not have:
+
+  - `ActionParams.LongPress` / `ActionKind.LONG_PRESS` (`m0c-core/.../contracts/Action.kt`). It is a coordinate
+    gesture on the same path as a tap — same hit test, same occlusion refusal, same display id — and it is
+    **refused outright for a sensitive target** at prepare time, because this repository's rule is that a
+    sensitive act uses exactly one semantic ACTION_CLICK and a held touch is a second, unproven primitive.
+    `SensitivityRules` classifies a hold exactly like a tap on the same element, and with no observation it is
+    UNKNOWN (the safe answer) rather than NONE.
+
+W4b saved routes (recording and replay)
+---------------------------------------
+
+Portions derived from Poki (AGPL-3.0).
+
+  Source:   https://github.com/JosssphZhou/poki
+  Commit:   1d27f306 (refs/poki-latest, read at that commit)
+  Path:     native/ios/PokiCore/Sources/PokiCore/Routines.swift
+  Files:    native/ios/PokiCore/Sources/PokiCore/Routines.swift (last changed at 68dcf875)
+  Licence:  AGPL-3.0 — see the project's LICENSE; this app is AGPL-3.0, so the code is compatible.
+
+What was taken: the shape of a saved route (a target named by type, label, identifier and a recorded place; steps with
+an expectation and a secret flag), the rule that a replay stops at the first screen that does not match, resolution by
+identifier first and label-and-type second with containers excluded, the staleness rule (two stops in a row), and the
+term-overlap scoring that decides which route fits a task.
+
+What was changed, each because this app's safety model requires it:
+
+  1. **parameter values are never stored.** Poki keeps `params: [name: value]`; this app stores names only, and redacts
+     the recorded values out of the route's own name and title at record time.
+  2. **no `dismiss` list and no `optional` steps.** Both let a saved route take an input path the owner did not approve
+     for that screen. A step whose target is missing here stops the replay and hands back to the model.
+  3. **every replayed action goes through `ApprovalEngine.submit`.** A route cannot approve, and a step the gate wants
+     the owner for stops the replay.
+  4. **no batch `do`.** One step per gate submission, as everywhere else in this app.
+
+Portions of the term tokenizer's stopword lists are Poki's (`tokens`, Routines.swift 876-930), trimmed.

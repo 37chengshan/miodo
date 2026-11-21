@@ -76,6 +76,20 @@ class M0cService : AccessibilityService() {
         /** The helper dex inside our own assets; built by `:m0c-lib:buildHelperDex`. */
         const val HELPER_ASSET = "pa-helper.jar"
 
+        /** A tap: long enough for the platform to see a touch, short enough never to be a hold. */
+        const val TAP_MS = 60L
+
+        /**
+         * A long press: above the platform's ~500 ms long-press timeout, and inside its 60 s gesture ceiling.
+         *
+         * 900 ms: measurable above the timeout on a loaded phone, and short enough that a self-check does not feel
+         * like a hang.
+         */
+        const val LONG_PRESS_MS = 900L
+
+        private const val MIN_MS = 1L
+        private const val MAX_MS = 60_000L
+
         @Volatile
         var instance: M0cService? = null
             private set
@@ -441,6 +455,37 @@ class M0cService : AccessibilityService() {
 
     fun captureAppWindowsOn(displayId: Int): List<CapturedWindow> =
         onMain { captureFrom(windowsForDisplay(displayId), displayId) }
+
+    /**
+     * The package of the window on top of the **owner's** screen, as `pkg/class`, or null when unreadable.
+     *
+     * For the self-check's "the owner's screen did not move" item (W5e): the check works on a hidden display, so the
+     * one thing worth proving afterwards is that the owner's own screen never changed because of it. A package name
+     * rather than the full tree on purpose — this value is compared with itself a few seconds later and nothing
+     * else, so reading it cheaply and often beats capturing the owner's elements at all.
+     */
+    fun ownerScreenTop(): String? = runCatching {
+        onMain {
+            // The active window is the platform's own answer to "what is in front", which is exactly the fact the
+            // check compares; `windows` order is by layer and would also move when a system overlay appears.
+            val active = rootInActiveWindow
+            val pkg = active?.packageName?.toString()
+            if (pkg != null) {
+                val cls = runCatching { active.className?.toString() }.getOrNull().orEmpty()
+                return@onMain if (cls.isEmpty()) pkg else "$pkg/$cls"
+            }
+            // No active window (the owner's screen is asleep or the service is between windows): fall back to the
+            // topmost application window on display 0.
+            windowsForDisplay(MAIN_DISPLAY_ID)
+                .firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                ?.let { window ->
+                    val root = runCatching { window.root }.getOrNull() ?: return@let null
+                    val rootPkg = root.packageName?.toString() ?: return@let null
+                    val cls = runCatching { root.className?.toString() }.getOrNull().orEmpty()
+                    if (cls.isEmpty()) rootPkg else "$rootPkg/$cls"
+                }
+        }
+    }.getOrNull()
 
     fun captureAppWindows(): List<CapturedWindow> = captureAppWindowsOn(0)
 
@@ -917,11 +962,19 @@ class M0cService : AccessibilityService() {
      * Taps at ([x], [y]) on [displayId]. Without the display id the platform injects on the default display, so a
      * tap meant for a virtual display lands on the owner's screen at the same coordinates.
      */
-    fun dispatchGestureAt(x: Float, y: Float, displayId: Int = MAIN_DISPLAY_ID): Long {
+    /**
+     * One touch at a point on a display.
+     *
+     * [holdMs] is the press duration: 60 ms is a tap, and the self-check's long press asks for [LONG_PRESS_MS].
+     * The platform's own long-press timeout is ~500 ms, so anything below that is a tap no matter what the caller
+     * calls it — which is why the duration is a parameter here rather than a label on the action: a hold that is
+     * too short would report "long press delivered" while having been a tap.
+     */
+    fun dispatchGestureAt(x: Float, y: Float, displayId: Int = MAIN_DISPLAY_ID, holdMs: Long = TAP_MS): Long {
         val gestureId = gestureCompletion.begin()
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, holdMs.coerceIn(MIN_MS, MAX_MS)))
             .setDisplayId(displayId)
             .build()
         val sent = dispatchGesture(
@@ -983,6 +1036,29 @@ class M0cService : AccessibilityService() {
      */
     @Volatile
     private var shellTransport: dev.pocketagent.m0c.display.ShellTransport? = null
+
+    /**
+     * The device that owns the current task's display, when one was made.
+     *
+     * The screen's *picture* is captured through it (`capturePreviewPng`), which is the same frame the step
+     * screenshots use: a second screencap mechanism would be a second thing to keep working.
+     */
+    @Volatile
+    private var taskDevice: dev.pocketagent.m0c.display.LeaseVirtualDisplayDevice? = null
+
+    /** The latest frame of [displayId] as PNG, for the text fallback. Null when no task display owns it. */
+    suspend fun captureTaskFrame(displayId: Int): ByteArray? {
+        val device = taskDevice ?: return null
+        val lease = displayLeases[displayId] ?: return null
+        if (lease.binding.displayId != displayId) return null
+        return device.capturePreviewPng(
+            dev.pocketagent.m0c.display.VirtualDisplayLease(
+                displayId = displayId,
+                leaseId = lease.leaseId,
+                connection = dev.pocketagent.m0c.display.DebugConnectionId(lease.leaseId),
+            ),
+        )
+    }
 
     /** True when any virtual display is currently registered, whatever display the caller resolved. */
     fun hasAnyVirtualDisplay(): Boolean = displayLeases.isNotEmpty()
@@ -1175,7 +1251,8 @@ class M0cService : AccessibilityService() {
                     helperJarPath = HELPER_JAR_PATH,
                     helperJarProvider = { helperJarBytes() },
                     displaySpec = mainDisplaySpec(),
-                )
+                    log = { line -> android.util.Log.i("M0C", line) },
+                ).also { taskDevice = it }
             },
             register = { displayId, leaseId, transport ->
                 registerVirtualDisplay(displayId, leaseId, transport)
@@ -1997,6 +2074,72 @@ class M0cService : AccessibilityService() {
         }, "m0c-vd-selftest").start()
     }
 
+    /** Builds a system intent from a debug command's extras, or null for an unknown kind. */
+    private fun systemIntentFor(
+        kind: String,
+        extras: android.content.Intent,
+    ): dev.pocketagent.sysintent.SystemIntent? = when (kind) {
+        "alarm" -> dev.pocketagent.sysintent.SystemIntent.SetAlarm(
+            hour = extras.getStringExtra("hour")?.toIntOrNull() ?: 7,
+            minute = extras.getStringExtra("minute")?.toIntOrNull() ?: 30,
+            label = extras.getStringExtra("label"),
+            skipUi = extras.getStringExtra("skipUi") != "false",
+        )
+        "timer" -> dev.pocketagent.sysintent.SystemIntent.SetTimer(
+            seconds = extras.getStringExtra("seconds")?.toIntOrNull() ?: 60,
+            label = extras.getStringExtra("label"),
+        )
+        "settings" -> dev.pocketagent.sysintent.SystemIntent.OpenSettings(
+            dev.pocketagent.sysintent.SettingsPage.fromWire(extras.getStringExtra("page"))
+                ?: dev.pocketagent.sysintent.SettingsPage.WIFI,
+        )
+        "event" -> dev.pocketagent.sysintent.SystemIntent.AddEvent(
+            title = extras.getStringExtra("title") ?: "自检日程",
+            beginMs = System.currentTimeMillis() + 3_600_000L,
+        )
+        else -> null
+    }
+
+    /**
+     * Sends [built] through the real input backend, and reports the display it was aimed at plus the outcome.
+     *
+     * The same backend the engine dispatches to, so what a device leg exercises is the actual route — the lease
+     * shell for a virtual display, `startActivity` for the owner's screen — and not a second implementation that
+     * could disagree with it.
+     */
+    private fun sendIntentOn(
+        built: dev.pocketagent.sysintent.SystemIntent,
+        displayId: Int,
+    ): Pair<Int, ActionResult> {
+        val target = dev.pocketagent.sysintent.SystemIntents.targetDisplay(built, displayId)
+        val backend = DeviceInputBackend(this)
+        val request = ActionRequest(
+            actionId = "arms-intent",
+            toolCallId = "arms-intent",
+            observationGeneration = 0,
+            target = ActionTarget("", targetPackage, 0, WindowType.APPLICATION, null, null)
+                .copy(displayId = displayId),
+            params = ActionParams.System(built),
+            deadline = System.currentTimeMillis() + 60_000L,
+        )
+        val outcome = runCatching {
+            val prep = backend.prepare(
+                request = request,
+                sensitive = false,
+                policy = dev.pocketagent.contracts.InputPolicy(),
+                cancelled = { false },
+            )
+            when (prep) {
+                is dev.pocketagent.contracts.InputPreparationResult.Ready ->
+                    backend.commit(prep.preparation).awaitResult()
+                is dev.pocketagent.contracts.InputPreparationResult.Failed -> prep.result
+            }
+        }.getOrElse {
+            ActionResult(ActionStatus.NOT_DISPATCHED, "exception:" + it.javaClass.simpleName)
+        }
+        return target to outcome
+    }
+
     /** The transport of a registered lease, for the self-test's own launch. */
     private fun transportOf(lease: dev.pocketagent.m0c.display.VirtualDisplayLease) =
         displayLeases[lease.displayId]?.transport
@@ -2093,6 +2236,81 @@ class M0cService : AccessibilityService() {
                     )
                     Log.i(TAG, "pair ok=${result.ok} port=$port detail=${result.detail.take(120)}")
                 }, "m0c-pair").start()
+            }
+            // W5b FIX3 device legs: create a virtual display, send one system intent **on it**, then release — all in
+            // one lifecycle. A separate entry point from `vd-selftest` because that one releases in `finally`, so a
+            // lease never outlives the call and an intent sent afterwards would have no transport to go through. Doing
+            // both here is what lets a device run prove the shell route rather than assume it.
+            "vd-intent-on-display" -> {
+                val kind = intent.getStringExtra("kind").orEmpty()
+                val built = systemIntentFor(kind, intent)
+                Thread({
+                    var release: (suspend () -> Unit)? = null
+                    try {
+                        if (built == null) {
+                            recorder.record("vd-intent", mapOf("ok" to false, "reason" to "unknown_kind", "kind" to kind))
+                            return@Thread
+                        }
+                        val display = kotlinx.coroutines.runBlocking {
+                            taskDisplay(dev.pocketagent.m0c.display.DisplayMode.VirtualOnly).start()
+                        }
+                        if (display !is dev.pocketagent.m0c.display.TaskDisplayStart.OnVirtual) {
+                            recorder.record(
+                                "vd-intent",
+                                mapOf("kind" to kind, "ok" to false, "reason" to "no_display", "detail" to display.toString()),
+                            )
+                            return@Thread
+                        }
+                        release = display.release
+                        val displayId = display.lease.displayId
+                        val outcome = sendIntentOn(built, displayId)
+                        recorder.record(
+                            "vd-intent",
+                            mapOf(
+                                "kind" to kind,
+                                "requestedDisplay" to displayId,
+                                "targetDisplay" to outcome.first,
+                                "status" to outcome.second.status.name,
+                                "reason" to outcome.second.reason,
+                            ),
+                        )
+                    } catch (t: Throwable) {
+                        recorder.record(
+                            "vd-intent",
+                            mapOf("kind" to kind, "ok" to false, "reason" to "exception:" + t.javaClass.simpleName),
+                        )
+                    } finally {
+                        runCatching { kotlinx.coroutines.runBlocking { release?.invoke() } }
+                    }
+                }, "m0c-vd-intent").start()
+            }
+            // W5b FIX3 device legs: drive a system intent through the same path the loop uses, so the journal's
+            // `intent` record (display, ok, result, droppedText) is real evidence rather than a claim. This is a
+            // debug entry point like `pair` and `vd-register`: it submits through the engine, so the gate and the
+            // approval card are in the path exactly as they are for a task.
+            // Sends one intent on whatever display the service is currently bound to — the owner's when no lease
+            // exists, which is the calendar's own case. Uses the same helpers as the entry point above.
+            "vd-intent" -> {
+                val kind = intent.getStringExtra("kind").orEmpty()
+                val built = systemIntentFor(kind, intent)
+                if (built == null) {
+                    recorder.record("vd-intent", mapOf("ok" to false, "reason" to "unknown_kind", "kind" to kind))
+                } else {
+                    Thread({
+                        val displayId = taskDisplayId()
+                        val (target, result) = sendIntentOn(built, displayId)
+                        recorder.record(
+                            "vd-intent",
+                            mapOf(
+                                "kind" to kind,
+                                "requestedDisplay" to displayId,
+                                "targetDisplay" to target,
+                                "status" to result.status.name,
+                                "reason" to result.reason,
+                            ),
+                        )
+                    }, "vd-intent").start()
+                }
             }
             // VD-PROD-A item 5: the same create → launch → observe → release sequence the loop runs.
             "vd-selftest" -> vdSelfTest(

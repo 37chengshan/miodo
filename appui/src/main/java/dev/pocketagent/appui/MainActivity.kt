@@ -84,7 +84,10 @@ object SessionHolder {
         val n = TaskNotifier(app).also { notifier = it }
         dev.pocketagent.agent.AgentRunService.notificationFactory = { n.foreground() }
         session = s
-        kotlinx.coroutines.MainScope().launch { s.state.collect { n.update(it, foreground) } }
+        kotlinx.coroutines.MainScope().launch {
+            kotlinx.coroutines.flow.combine(s.state, s.waitingForOwner) { ui, owner -> ui to owner }
+                .collect { (ui, owner) -> n.update(ui, foreground, owner) }
+        }
         // VD: the live window follows the owner out of the app (falls back to the notification above).
         LiveOverlay(app).bind(s, shown)
     }
@@ -153,6 +156,21 @@ class MainActivity : ComponentActivity() {
         // device run can prove the wiring without a model key. Release builds ignore it (the flag gates both).
         val replay = intent.getStringExtra("replayPlanner")
             ?.takeIf { (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
+        // The route a replay run walks. A harness drives the loop from a recording, and the *plan* has to come
+        // from the same place or the run still needs a model for its first turn — which the harness machine is
+        // not allowed to have. `--es replayApp "com.android.settings"` names the app the route belongs to.
+        val replayApp = intent.getStringExtra("replayApp")
+        val replayPlan = replay?.let { spec ->
+            val pkg = replayApp?.takeIf { it.isNotBlank() } ?: "com.android.settings"
+            dev.pocketagent.agent.AgentPlan(
+                title = "replay",
+                app = pkg,
+                pkg = pkg,
+                to = "",
+                body = "",
+                steps = spec.split(";").map { it.trim() }.filter { it.isNotEmpty() },
+            )
+        }
         val session = SessionHolder.get(applicationContext) {
             if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language), later = { ms, step -> android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(step, ms) }, frames = true).also { s -> repeat(steps) { s.next() }; if (intent.getBooleanExtra("handoff", false)) s.handoff() }
             else EngineSession(
@@ -160,6 +178,7 @@ class MainActivity : ComponentActivity() {
                 if (fixedPlanner) dev.pocketagent.agent.FixedPlanner(fixedPlan, dev.pocketagent.agent.ResourcesTexts(applicationContext))
                 else PrefsPlanner(applicationContext),
                 loopPlanner = replay?.let { spec -> dev.pocketagent.agent.ReplayDisplayPlanner.parse(spec) },
+                replayPlan = replayPlan,
             )
         }
         val gallery = session is FakeSession && intent.getBooleanExtra("gallery", true)

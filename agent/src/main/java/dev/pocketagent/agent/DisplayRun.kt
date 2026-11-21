@@ -30,6 +30,13 @@ internal class DisplayRun(
     private val emit: (StepEvent) -> Unit,
     private val budget: LoopBudget = LoopBudget(),
     /**
+     * Reads the screen from its *picture* when the accessibility tree cannot describe it.
+     *
+     * Null means no fallback in this build (a test, or a host without the capture path): a screen with no tree is
+     * then handed back as NOT_READABLE, exactly as before.
+     */
+    private val textFallback: dev.pocketagent.agent.display.TextScreenFallback? = null,
+    /**
      * W1d: whether the run may touch the screen right now. Passed straight through to the loop, which keeps the
      * wait out of the budget; null for a host with no device layer (previews, the gallery, every replay).
      */
@@ -82,6 +89,16 @@ internal class DisplayRun(
             },
             displayId = displayId,
             packageName = packageName,
+            ocrFallback = textFallback?.let { fallback ->
+                { observation -> fallback.viewFor(observation, displayId, packageName) }
+            },
+            fallbackRefusal = {
+                if (textFallback?.protected == true) {
+                    dev.pocketagent.agent.display.LoopHandback.PROTECTED_SCREEN
+                } else {
+                    null
+                }
+            },
             emit = emit,
             runId = runId,
             deviceGate = deviceGate,

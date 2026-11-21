@@ -77,6 +77,16 @@ enum class LoopHandback {
     MODEL_SERVER,
     MODEL_UNREACHABLE,
     MODEL_REPLY,
+
+    /**
+     * The screen cannot be read *and* cannot be captured.
+     *
+     * A page that is secure against screenshots (FLAG_SECURE) gives a capturer one flat colour, and its
+     * accessibility tree may be withheld as well. Nothing here can describe it, so the owner has to take over —
+     * Mika hands these back for the same reason, and telling them "I cannot read the screen" without saying why
+     * would leave them retrying a task that cannot work.
+     */
+    PROTECTED_SCREEN,
 }
 
 /**
@@ -142,6 +152,17 @@ internal class DisplayAgentLoop(
     private val submitter: DisplayActionSubmitter,
     private val displayId: Int,
     private val packageName: String,
+    /**
+     * The fallback for a screen the accessibility tree cannot describe.
+     *
+     * Android 14's `accessibilityDataSensitive` makes a page's window hand out no root at all, and then the tree
+     * is not "empty" — it is *absent*. Mika's answer, which we take: read the picture instead. The fallback
+     * captures the display, recognises its text and returns a view built from that text, or null when the screen
+     * genuinely has nothing to offer.
+     */
+    private val ocrFallback: (suspend (Observation) -> DisplayPlanningView?)? = null,
+    /** Why the fallback had nothing, when it had nothing: a protected screen is the owner's, not a retry. */
+    private val fallbackRefusal: () -> LoopHandback? = { null },
     /** A known route (from the planner): planned once up front, then the loop works the screen. */
     private val route: List<String>?,
     /** Emits with the run id already attached, so a late event can be recognised as late. */
@@ -240,7 +261,25 @@ internal class DisplayAgentLoop(
             // A screen mid-transition (the page a tap left sliding out, the new one not laid out yet) has nothing
             // visible to act on. That is a moment, not a verdict: let it settle, and hand back only when it stays
             // unreadable. It does not count toward "the screen stopped changing" either.
-            val view = DisplayPlanningView.from(observation, displayId, packageName)
+            var view = DisplayPlanningView.from(observation, displayId, packageName)
+            // The tree could not describe this screen. On Android 14 that is a page whose window hands out no root
+            // (accessibilityDataSensitive), and the answer is the picture: Mika's route, which we take. Only a
+            // screen with nothing on it at all reaches NO_VIEW now.
+            // No planner that can read text means the fallback has nobody to answer it: asking for a picture
+            // would cost a capture per turn to produce a view the step must refuse.
+            val fromText = view == null && ocrFallback != null && planner is TextScreenPlanner
+            if (fromText) {
+                view = ocrFallback!!.invoke(observation)
+            }
+            if (fromText && view != null) {
+                // A view read from text is not a tree: the model's step must be a coordinate, and the planning
+                // layer says so through this view. Reset the loading counters — the screen is readable again.
+                blindSince = null
+                blindReads = 0
+                pageSeenSince = null
+                emptyPageReads = 0
+                firstViewSeen = true
+            }
             if (view == null) {
                 // A page that exists and is drawn but has nothing to act on yet is not the same failure as a
                 // screen that cannot be read at all. The first is a list still loading (the device's Wi-Fi page
@@ -281,7 +320,9 @@ internal class DisplayAgentLoop(
                 // adequate backstop for "this will never end".
                 blindReads++
                 if (now - since >= allowance || blindReads > MAX_BLIND_READS_CEILING) {
-                    return LoopResult.HandedBack(LoopHandback.NO_VIEW)
+                    // A screen that could not be captured either is not a blind read that ran out of time: nothing
+                    // here can read it, and the owner has to take over.
+                    return LoopResult.HandedBack(fallbackRefusal() ?: LoopHandback.NO_VIEW)
                 }
                 settle()
                 continue
@@ -296,9 +337,22 @@ internal class DisplayAgentLoop(
             // still filling in never reaches this line: it `continue`s above as NOTHING_ACTIONABLE, so its
             // identical-looking reads cannot accumulate into STRANDED. That is deliberate — loading looks
             // identical precisely because it is loading.
-            val signature = signatureOf(observation)
-            identical = if (signature == previous) identical + 1 else 0
-            previous = signature
+            // A page read from its picture does not take part in this check at all.
+            //
+            // "The screen stopped changing" is a verdict about a page the loop can act on through its tree: it
+            // catches the case where a tap did nothing and the same rows keep coming back. A page with no tree
+            // has no rows to compare, and a picture of an idle page is identical every time by definition — so
+            // counting those reads would declare a run STRANDED while it was simply waiting for its turn, which
+            // is what the turn budget is for (measured on 5560: the run ended STRANDED on the Wi-Fi page after
+            // two OCR reads of a screen that had not moved because nothing had asked it to).
+            if (view.textLines.isEmpty()) {
+                val signature = signatureOf(observation)
+                identical = if (signature == previous) identical + 1 else 0
+                previous = signature
+                if (identical >= budget.maxIdenticalObservations - 1) {
+                    return LoopResult.HandedBack(LoopHandback.STRANDED)
+                }
+            }
             if (identical >= budget.maxIdenticalObservations - 1) {
                 return LoopResult.HandedBack(LoopHandback.STRANDED)
             }

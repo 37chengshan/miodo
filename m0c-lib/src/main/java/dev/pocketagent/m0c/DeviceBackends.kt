@@ -197,6 +197,24 @@ private data class SemanticPreparation(
  * The system back key. It resolves nothing, so there is no target to go stale and nothing to rebind: the whole
  * action is "press back once", which is why it is the one gesture that can be prepared without an element.
  */
+/**
+ * A system intent, ready to send.
+ *
+ * Nothing is resolved and nothing can be relabelled under us — there is no element. That is why [rebind] passes it
+ * straight through: the thing this action names is an alarm or a page, and the phone either accepts the intent or
+ * says it has nobody to hand it to.
+ */
+private data class IntentPreparation(
+    val request: ActionRequest,
+    val intent: dev.pocketagent.sysintent.SystemIntent,
+) : AndroidPreparation() {
+    override val description: String = "intent:${request.actionId}"
+}
+
+/**
+ * The system back key. It resolves nothing, so there is no target to go stale and nothing to rebind: the whole
+ * action is "press back once", which is why it is the one gesture that can be prepared without an element.
+ */
 private data class BackPreparation(
     val request: ActionRequest,
 ) : AndroidPreparation() {
@@ -260,9 +278,18 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                     InputPreparationResult.Ready(TextPreparation(request, node, params.text))
                 }
 
+                // A long press is the same coordinate path as a tap (same hit test, same occlusion refusal, same
+                // display), with one rule added: it is refused entirely for a sensitive target. A held touch is a
+                // second primitive the semantic-click policy has not blessed, so a sensitive act must not get it.
+                ActionParams.LongPress -> when {
+                    sensitive -> failed("sensitive_long_press_refused")
+                    else -> prepareLongPress(request, cancelled)
+                }
                 is ActionParams.EditorAction -> prepareEditor(request, sensitive, cancelled)
                 // Back names no element: nothing to resolve, nothing that can be relabelled under us.
                 ActionParams.Back -> InputPreparationResult.Ready(BackPreparation(request))
+                // A system intent names no element either, for the same reason and with the same consequence.
+                is ActionParams.System -> InputPreparationResult.Ready(IntentPreparation(request, params.intent))
                 is ActionParams.Scroll -> {
                     val node = service.resolveNode(request.target)
                         ?: return failed("node_missing")
@@ -291,6 +318,8 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             }
 
             is BackPreparation -> InputPreparationResult.Ready(prep)
+            // No element to re-check: the action names an alarm, a timer or a page.
+            is IntentPreparation -> InputPreparationResult.Ready(prep)
 
             is SemanticPreparation -> {
                 val target = findObserved(prep.request, finalObservation)
@@ -430,6 +459,25 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         return failed("bounds_unavailable")
     }
 
+    /**
+     * Centre of the target, held.
+     *
+     * `kind` is what the commit turns into a hold: [enqueueGesture] passes it to the service, and the gesture's
+     * own duration is chosen from it — one place, so the kind cannot say "tap" while the finger holds.
+     */
+    private fun prepareLongPress(
+        request: ActionRequest,
+        cancelled: () -> Boolean,
+    ): InputPreparationResult {
+        if (!service.settleBeforeCommit(cancelled)) return failed("cancelled_before_commit")
+        val node = service.resolveNode(request.target) ?: return failed("node_missing")
+        val bounds = service.boundsOf(node)
+        if (!service.isOnScreen(bounds)) return failed("long_press_target_offscreen")
+        return InputPreparationResult.Ready(
+            GesturePreparation(request, sensitive = false, x = bounds.exactCenterX(), y = bounds.exactCenterY(), kind = "long_press"),
+        )
+    }
+
     private fun prepareTapAt(
         request: ActionRequest,
         sensitive: Boolean,
@@ -490,6 +538,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             is TextPreparation -> androidPreparation.request.actionId
             is ScrollPreparation -> androidPreparation.request.actionId
             is BackPreparation -> androidPreparation.request.actionId
+            is IntentPreparation -> androidPreparation.request.actionId
         }
         service.recorder.record(
             "admission-entry",
@@ -512,6 +561,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                     },
                 )
             }
+            is IntentPreparation -> commitIntent(prep)
             is SemanticPreparation -> commitSemantic(prep)
             is GesturePreparation -> enqueueGesture(prep)
             is TextPreparation -> {
@@ -622,7 +672,10 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         // delivered by coordinate, so our own approval sheet, a system dialog or another app's
         // window can have arrived since the screen was observed, and the tap would land on it.
         hitTestRefusal(prep)?.let { return ImmediateCommit(it) }
-        val gestureId = service.dispatchGestureAt(prep.x, prep.y, prep.request.target.displayId)
+        // The kind decides how long the finger stays down: a "long_press" gesture that used the tap duration would
+        // report a hold it never made.
+        val holdMs = if (prep.kind == "long_press") M0cService.LONG_PRESS_MS else M0cService.TAP_MS
+        val gestureId = service.dispatchGestureAt(prep.x, prep.y, prep.request.target.displayId, holdMs)
         val sent = gestureId >= 0L
         if (sent) {
             service.recordPhysicalEvent(prep.request, prep.kind, prep.sensitive)
@@ -717,6 +770,199 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             }
             is dev.pocketagent.engine.HitTestResult.OffScreen ->
                 ActionResult(ActionStatus.NOT_DISPATCHED, verdict.reason)
+        }
+    }
+
+    /**
+     * Sends a system intent.
+     *
+     * Three outcomes, and they are genuinely different for the owner: nobody accepts the intent (`NOT_SUPPORTED`,
+     * so the loop should do it on the screen), the launch itself failed (`LAUNCH_FAILED`), or it was handed over
+     * (`COMPLETED` — which for a silent alarm means the clock app took it, and for the calendar editor means a
+     * composer is open for the owner to confirm).
+     *
+     * Every intent is started with `FLAG_ACTIVITY_NEW_TASK`: this runs from a service context, and without the flag
+     * the platform throws rather than opening anything.
+     */
+    private fun commitIntent(prep: IntentPreparation): InputCommit {
+        val built = runCatching { buildIntent(prep.intent) }
+            .getOrElse { return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "intent_build_failed")) }
+        if (built == null) {
+            service.recorder.record("intent", mapOf("actionId" to prep.request.actionId, "result" to "unsupported"))
+            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "not_supported"))
+        }
+        // The display is stated, not left to the platform's default. It matters for the calendar: its editor belongs
+        // to the owner, and an editor that opened on the task's display would vanish with it when the task ends —
+        // the owner would never see it, save nothing, and the event they approved would never exist.
+        val displayId = dev.pocketagent.sysintent.SystemIntents.targetDisplay(
+            prep.intent,
+            prep.request.target.displayId,
+        )
+        // A launch onto the virtual display CANNOT go through this process: `setLaunchDisplayId` throws
+        // SecurityException for an app uid, and `am start` from here is refused for the same reason (the device layer
+        // documents both — see M0cService's launch note). It must go through the lease's shell, like every other
+        // virtual-display launch.
+        if (displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
+            return commitIntentOnDisplay(prep, displayId)
+        }
+        // The owner's screen: this process may start there, and the calendar's editor is the case that does.
+        val resolved = runCatching {
+            service.packageManager.resolveActivity(built, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+        }.getOrNull()
+        if (resolved == null) {
+            // Nobody accepts this intent on this phone. Distinct from a failed launch: the loop should do it on the
+            // screen instead of trying again.
+            service.recorder.record(
+                "intent",
+                mapOf("actionId" to prep.request.actionId, "action" to built.action.orEmpty(), "result" to "not_supported"),
+            )
+            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "not_supported"))
+        }
+        val options = android.app.ActivityOptions.makeBasic().apply { launchDisplayId = displayId }
+        val started = runCatching { service.startActivity(built, options.toBundle()) }
+        val ok = started.isSuccess
+        service.recorder.record(
+            "intent",
+            mapOf(
+                "actionId" to prep.request.actionId,
+                "action" to built.action.orEmpty(),
+                "display" to displayId,
+                "ok" to ok,
+                // The failure's class only: its message can carry the intent's extras, which are the owner's data.
+                "cause" to started.exceptionOrNull()?.javaClass?.simpleName,
+            ),
+        )
+        return ImmediateCommit(
+            if (ok) ActionResult(ActionStatus.COMPLETED, "intent")
+            else ActionResult(ActionStatus.NOT_DISPATCHED, "launch_failed"),
+        )
+    }
+
+    /**
+     * Sends an intent onto the task's virtual display, through the lease's shell.
+     *
+     * The only channel that can: an app uid may not start an activity on another display, and `am start` run from
+     * this process is refused for the same reason. Fail-closed — no shell means no launch, never a fallback to the
+     * owner's screen, because a fallback there would put a screen they did not ask for in front of them.
+     *
+     * Only numeric and boolean extras travel: see [dev.pocketagent.sysintent.IntentCommand] for why a model-supplied
+     * label is dropped rather than quoted.
+     */
+    private fun commitIntentOnDisplay(prep: IntentPreparation, displayId: Int): InputCommit {
+        val built = dev.pocketagent.sysintent.IntentCommand.forDisplay(
+            prep.intent,
+            displayId,
+            ownPackage = service.packageName,
+        )
+        if (built == null) {
+            // No shell-sendable form (the calendar is the case): it belongs on the owner's display, so reaching here
+            // with a virtual display is a routing error rather than a phone that cannot do it.
+            service.recorder.record("intent", mapOf("actionId" to prep.request.actionId, "result" to "no_shell_form"))
+            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "launch_failed"))
+        }
+        val transport = runCatching { service.shell() }.getOrNull()
+        if (transport == null) {
+            service.recorder.record(
+                "intent",
+                mapOf("actionId" to prep.request.actionId, "display" to displayId, "result" to "no_transport"),
+            )
+            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "launch_failed"))
+        }
+        val output = runCatching { transport.exec(built.command, timeoutMs = 20_000) }.getOrElse { error ->
+            service.recorder.record(
+                "intent",
+                mapOf(
+                    "actionId" to prep.request.actionId,
+                    "display" to displayId,
+                    "result" to "shell_failed",
+                    "cause" to error.javaClass.simpleName,
+                ),
+            )
+            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "launch_failed"))
+        }
+        val unsupported = dev.pocketagent.sysintent.IntentCommand.isUnresolved(output)
+        val failed = !unsupported && dev.pocketagent.sysintent.IntentCommand.isFailure(output)
+        service.recorder.record(
+            "intent",
+            mapOf(
+                "actionId" to prep.request.actionId,
+                "display" to displayId,
+                "ok" to (!unsupported && !failed),
+                "result" to when {
+                    unsupported -> "not_supported"
+                    failed -> "launch_failed"
+                    else -> "intent"
+                },
+                // Which text extras the shell command had to leave out, so a missing alarm label is explained rather
+                // than mysterious.
+                "droppedText" to built.droppedText.joinToString(","),
+            ),
+        )
+        return ImmediateCommit(
+            when {
+                unsupported -> ActionResult(ActionStatus.NOT_DISPATCHED, "not_supported")
+                failed -> ActionResult(ActionStatus.NOT_DISPATCHED, "launch_failed")
+                else -> ActionResult(ActionStatus.COMPLETED, "intent")
+            },
+        )
+    }
+
+    /** Builds the platform intent, or null when this action has no intent (which would be a programming error). */
+    private fun buildIntent(intent: dev.pocketagent.sysintent.SystemIntent): android.content.Intent? {
+        val base = android.content.Intent().addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return when (intent) {
+            is dev.pocketagent.sysintent.SystemIntent.SetAlarm -> base.apply {
+                action = android.provider.AlarmClock.ACTION_SET_ALARM
+                putExtra(android.provider.AlarmClock.EXTRA_HOUR, intent.hour)
+                putExtra(android.provider.AlarmClock.EXTRA_MINUTES, intent.minute)
+                putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, intent.skipUi)
+                putExtra(android.provider.AlarmClock.EXTRA_VIBRATE, intent.vibrate)
+                intent.label?.let { putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, it) }
+                if (intent.days.isNotEmpty()) {
+                    putExtra(android.provider.AlarmClock.EXTRA_DAYS, ArrayList(intent.days))
+                }
+            }
+            is dev.pocketagent.sysintent.SystemIntent.SetTimer -> base.apply {
+                action = android.provider.AlarmClock.ACTION_SET_TIMER
+                putExtra(android.provider.AlarmClock.EXTRA_LENGTH, intent.seconds)
+                putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, intent.skipUi)
+                intent.label?.let { putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, it) }
+            }
+            is dev.pocketagent.sysintent.SystemIntent.AddEvent -> base.apply {
+                // The insert form opens the calendar's own composer, which is the confirmation this action relies on.
+                action = android.content.Intent.ACTION_INSERT
+                type = "vnd.android.cursor.dir/event"
+                putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, intent.beginMs)
+                intent.endMs?.let { putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, it) }
+                putExtra(android.provider.CalendarContract.EXTRA_EVENT_ALL_DAY, intent.allDay)
+                putExtra(android.provider.CalendarContract.Events.TITLE, intent.title)
+                intent.location?.let { putExtra(android.provider.CalendarContract.Events.EVENT_LOCATION, it) }
+                intent.description?.let { putExtra(android.provider.CalendarContract.Events.DESCRIPTION, it) }
+            }
+            is dev.pocketagent.sysintent.SystemIntent.OpenSettings -> base.apply {
+                when (intent.page) {
+                    dev.pocketagent.sysintent.SettingsPage.WIFI ->
+                        action = android.provider.Settings.ACTION_WIFI_SETTINGS
+                    dev.pocketagent.sysintent.SettingsPage.BLUETOOTH ->
+                        action = android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
+                    dev.pocketagent.sysintent.SettingsPage.LOCATION ->
+                        action = android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
+                    dev.pocketagent.sysintent.SettingsPage.NOTIFICATIONS ->
+                        action = "android.settings.NOTIFICATION_SETTINGS"
+                    dev.pocketagent.sysintent.SettingsPage.BATTERY ->
+                        action = android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS
+                    dev.pocketagent.sysintent.SettingsPage.DISPLAY ->
+                        action = android.provider.Settings.ACTION_DISPLAY_SETTINGS
+                    dev.pocketagent.sysintent.SettingsPage.SOUND ->
+                        action = android.provider.Settings.ACTION_SOUND_SETTINGS
+                    // The one page that needs a data URI: the settings app reads the package from it, and without
+                    // one it opens its own list instead of our page.
+                    dev.pocketagent.sysintent.SettingsPage.APP_DETAILS -> {
+                        action = android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                        data = android.net.Uri.fromParts("package", service.packageName, null)
+                    }
+                }
+            }
         }
     }
 
