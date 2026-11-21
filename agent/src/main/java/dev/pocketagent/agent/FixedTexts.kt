@@ -58,6 +58,15 @@ object FixedTexts : Texts {
         TextKey.CardModelReplyShort -> "Unusable model reply"
         TextKey.LoopStopped -> "Stopped."
         TextKey.MuteFailed -> "Couldn't mute ${args.getOrNull(0)} — it may make sound."
+        TextKey.IntentNoHandler -> "No app on this phone can do that."
+        TextKey.IntentThirdPartyHandler ->
+            "The app that could take this isn't the phone's own, so I didn't hand it over."
+        TextKey.IntentWorkProfile ->
+            "The app that could take this is in another profile, and I can't see that profile's screens."
+        TextKey.IntentNotApproved -> "You haven't approved this step, so nothing was done."
+        TextKey.IntentInvalidExtras -> "The time or numbers don't make sense, so I didn't set it."
+        TextKey.IntentLaunchFailed -> "The phone took the request but couldn't open it."
+        TextKey.IntentNotSupported -> "This phone can't do that kind of action this way."
         TextKey.AccessibilityOff ->
             "The phone-control helper is switched off, so I cannot see the screen. Turn it on in Settings › Accessibility, or let me do it (off by default)."
         TextKey.AccessibilityRepaired -> "The phone-control helper was off; I switched it back on."

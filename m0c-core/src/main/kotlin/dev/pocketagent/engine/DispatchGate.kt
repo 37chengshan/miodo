@@ -122,6 +122,21 @@ internal class DispatchGate(
     ): GateOutcome {
         precheck(request)?.let { return GateOutcome(it.result, dispatched = false, refusal = it) }
 
+        // M11: an outward intent must never reach the input layer without the owner's word. The engine asks
+        // before it dispatches one, so arriving here with no approval means a caller skipped that step — and this
+        // is the last gate before a screen, so it refuses. Below `inputBackend.prepare` this line would be no
+        // protection at all: preparing is already most of the way to the action.
+        if (approval == null && (request.params as? dev.pocketagent.contracts.ActionParams.System)?.let {
+                dev.pocketagent.sysintent.SystemIntents.need(it.intent)
+            } == dev.pocketagent.sysintent.ApprovalNeed.OWNER_CARD
+        ) {
+            val refusal = GateRefusal(
+                refuse(dev.pocketagent.sysintent.Refusal.NotApproved.wire),
+                Stage.REJECTED,
+            )
+            return GateOutcome(refusal.result, dispatched = false, refusal = refusal)
+        }
+
         // Defence in depth: even a valid approval cannot write into a credential field. The
         // engine refuses earlier, but the gate is the last place before physical input, and a
         // password must fail here too if the earlier check was ever bypassed.

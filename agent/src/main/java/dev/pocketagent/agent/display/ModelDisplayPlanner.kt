@@ -381,7 +381,7 @@ internal class ModelDisplayPlanner(
             ToolSpec(
                 "open_settings",
                 "Open one of the phone's settings pages. Only whitelisted pages; it does not change anything by itself.",
-                """{"type":"object","properties":{"page":{"type":"string","enum":["wifi","bluetooth","location","notifications","app_details","battery","display","sound"]}},"required":["page"]}""",
+                """{"type":"object","properties":{"page":{"type":"string","enum":["wifi","bluetooth","location","notifications","app_details","battery","display","sound","date"]}},"required":["page"]}""",
             ),
             ToolSpec("done", "Answer the owner's question from what is on screen.", """{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}"""),
             ToolSpec("ask_user", "Ask the owner something only they know.", """{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}"""),

@@ -80,6 +80,9 @@ enum class SettingsPage(val wire: String) {
     BATTERY("battery"),
     DISPLAY("display"),
     SOUND("sound"),
+
+    /** Date & time. A page, not a write: the owner or the loop changes the clock, never the intent. */
+    DATE("date"),
     ;
 
     companion object {
@@ -115,6 +118,121 @@ enum class ApprovalNeed {
     NEVER,
 }
 
+/**
+ * What one system intent's path came to, in the three shapes the caller has to act on.
+ *
+ * The vocabulary is deliberately small, because every value here is a decision somebody has to make: send it,
+ * ask the owner, or say why not. The failure codes below are the "why not" — and they are codes rather than
+ * sentences because the sentence lives in the app's strings, in both languages, next to every other copy.
+ */
+sealed interface SystemIntentResult {
+
+    /**
+     * Nothing is waiting between this intent and the system.
+     *
+     * Before the owner is asked this is "may be sent now"; the layer that launches reports the same value once the
+     * system accepted it. It never covers a refusal: a path that ended badly says so with [Refused].
+     */
+    data object Started : SystemIntentResult
+
+    /** Nothing is sent until the owner answers; [reason] is what the card is for. */
+    data class NeedsOwner(val reason: OwnerReason) : SystemIntentResult
+
+    /** It will not be sent, and [code] says why. */
+    data class Refused(val code: Refusal) : SystemIntentResult
+}
+
+/**
+ * The name a [SystemIntentResult] travels under in `ActionResult.reason` and the journal.
+ *
+ * One vocabulary for the log, the answer and a bug report: a caller reads the same word the device wrote down. A
+ * [SystemIntentResult.Refused] uses its code's own name; "intent" is what success has always been called here.
+ */
+val SystemIntentResult.wire: String
+    get() = when (this) {
+        SystemIntentResult.Started -> "intent"
+        is SystemIntentResult.NeedsOwner -> "needs_owner"
+        is SystemIntentResult.Refused -> code.wire
+    }
+
+/** Why a card is up. One value today, and the type is the place a second one would go. */
+enum class OwnerReason {
+    /** The action leaves the phone: a calendar event somebody else will see. */
+    OutwardIntent,
+}
+
+/**
+ * Why an intent was not sent.
+ *
+ * Each one is a different next step for the owner: no clock app means "do it on the screen", a third-party
+ * handler means "this phone's clock is not the system one", an invalid time means "the model asked for 25:00",
+ * and a failed launch means "the app is there and would not open". [wire] is the stable name that travels in
+ * `ActionResult.reason` and the journal, so a report can quote it instead of a sentence that changes.
+ */
+enum class Refusal(val wire: String) {
+    /** Nothing on this phone can take the intent: no clock app, no calendar app. */
+    NoHandler("no_handler"),
+
+    /** Something can, but it is not the system's own app — and a third-party one would get the intent. */
+    ThirdPartyHandler("third_party_handler"),
+
+    /** The app that can take it lives in another profile, whose screens this task cannot see. */
+    WorkProfile("work_profile"),
+
+    /** The owner's word was required and is not there: nothing is sent. */
+    NotApproved("not_approved"),
+
+    /** The numbers do not make a time, a countdown or an event: nothing is built and nothing is sent. */
+    InvalidExtras("invalid_extras"),
+
+    /** The system accepted the intent and the launch itself failed. Repeating it will not help. */
+    LaunchFailed("launch_failed"),
+
+    /** This kind of intent has no sendable form on this path (no shell form, no channel for another display). */
+    NotSupported("not_supported"),
+}
+
+/**
+ * The app that would receive one intent, as the phone resolved it.
+ *
+ * [system] is the whole point of requirement: an alarm is set by the platform's clock, not by whatever app
+ * answered a mutable intent filter first. [currentProfile] keeps a work-profile copy out of the task's screen.
+ */
+data class IntentHandler(
+    val packageName: String,
+    val className: String? = null,
+    /** A preinstalled app (the system image's clock, calendar or settings), or an update of one. */
+    val system: Boolean,
+    /** Whether it lives in the profile this task can see. A work-profile copy's windows are not ours. */
+    val currentProfile: Boolean = true,
+)
+
+/** What the phone answered about who would receive an intent: one app, nobody, or "this host cannot look". */
+sealed interface IntentHandlerAnswer {
+    data class Found(val handler: IntentHandler) : IntentHandlerAnswer
+
+    data object Nobody : IntentHandlerAnswer
+
+    /**
+     * This host cannot resolve intents — a JVM test, a preview, a host without a PackageManager.
+     *
+     * Deliberately distinct from [Nobody]: "cannot answer" must not refuse a task on a host that simply cannot
+     * look, while "nobody accepts it" must. The device layer makes the same check again at commit time, where a
+     * real PackageManager always exists, so an engine-only host is not the last word.
+     */
+    data object Unknown : IntentHandlerAnswer
+}
+
+/** How a host answers "which app would receive this intent". Production wires this to the PackageManager. */
+fun interface IntentHandlerResolver {
+    fun resolve(intent: SystemIntent): IntentHandlerAnswer
+
+    companion object {
+        /** The answer of a host that cannot look: never a refusal, and never a promise. */
+        val UNKNOWN = IntentHandlerResolver { IntentHandlerAnswer.Unknown }
+    }
+}
+
 object SystemIntents {
 
     /**
@@ -126,6 +244,88 @@ object SystemIntents {
         is SystemIntent.SetAlarm, is SystemIntent.SetTimer, is SystemIntent.OpenSettings -> ApprovalNeed.NONE
         is SystemIntent.AddEvent -> ApprovalNeed.OWNER_CARD
     }
+
+    /** The longest countdown we will set: a day, which is the ceiling the platform's own clock app offers. */
+    const val MAX_TIMER_SECONDS = 24 * 60 * 60
+
+    /**
+     * The verdict before anything is built, prepared or launched.
+     *
+     * The order inside is the order of the requirement: what the numbers say, then who would receive it, then
+     * whether the owner has to answer first. Everything that can be decided without touching a screen is decided
+     * here, which is what keeps "we asked the owner, then found out the phone has no clock app" from happening.
+     *
+     * [IntentHandlerAnswer.Unknown] cannot refuse: a host that cannot resolve intents is not a phone without a
+     * clock app, and the device layer repeats the check where a real answer exists.
+     */
+    fun check(intent: SystemIntent, handler: IntentHandlerAnswer = IntentHandlerAnswer.Unknown): SystemIntentResult {
+        invalid(intent)?.let { return SystemIntentResult.Refused(it) }
+        handlerRefusal(handler)?.let { return SystemIntentResult.Refused(it) }
+        return when (need(intent)) {
+            // Nothing to ask: the alarm, the countdown and the settings page are the caller's to send.
+            ApprovalNeed.NONE -> SystemIntentResult.Started
+            ApprovalNeed.OWNER_CARD -> SystemIntentResult.NeedsOwner(OwnerReason.OutwardIntent)
+            // Nothing here may leave the phone unasked; if such an action appears, it is not offered.
+            ApprovalNeed.NEVER -> SystemIntentResult.Refused(Refusal.NotSupported)
+        }
+    }
+
+    /**
+     * What is wrong with the numbers, or null when nothing is.
+     *
+     * Strict on purpose: the previous code coerced (a 25th hour became 23, a zero-second timer became one), which
+     * quietly actuated something nobody asked for. A model that asks for 25:00 gets an `invalid_extras` the run can
+     * report, and the phone is left alone.
+     */
+    fun invalid(intent: SystemIntent): Refusal? = when (intent) {
+        is SystemIntent.SetAlarm -> when {
+            intent.hour !in 0..23 -> Refusal.InvalidExtras
+            intent.minute !in 0..59 -> Refusal.InvalidExtras
+            // One repeat list, one entry per day, and no eighth day: a day list is either a week or a typo.
+            intent.days.any { it !in 1..7 } -> Refusal.InvalidExtras
+            intent.days.size > 7 -> Refusal.InvalidExtras
+            else -> null
+        }
+        is SystemIntent.SetTimer -> when {
+            intent.seconds < 1 -> Refusal.InvalidExtras
+            intent.seconds > MAX_TIMER_SECONDS -> Refusal.InvalidExtras
+            else -> null
+        }
+        is SystemIntent.AddEvent -> when {
+            intent.title.isBlank() -> Refusal.InvalidExtras
+            intent.beginMs <= 0L -> Refusal.InvalidExtras
+            // An end that is not after the start is not an event, and the platform would ignore it rather than
+            // say so; here it is refused with the code that means "the numbers are wrong".
+            intent.endMs != null && intent.endMs <= intent.beginMs -> Refusal.InvalidExtras
+            else -> null
+        }
+        // A page is a closed enum, so there is nothing for the model to get wrong once it is one.
+        is SystemIntent.OpenSettings -> null
+    }
+
+    /** Refused(NoHandler | ThirdPartyHandler | WorkProfile) or null; [IntentHandlerAnswer.Unknown] cannot refuse. */
+    fun handlerRefusal(answer: IntentHandlerAnswer): Refusal? = when (answer) {
+        is IntentHandlerAnswer.Found -> when {
+            // A work-profile copy's screens are not the ones this task can see; sending there would act where
+            // nothing can be observed.
+            !answer.handler.currentProfile -> Refusal.WorkProfile
+            // The whole requirement: the alarm is the platform clock's to set. A third-party handler is refused
+            // rather than trusted with an intent we built.
+            !answer.handler.system -> Refusal.ThirdPartyHandler
+            else -> null
+        }
+        IntentHandlerAnswer.Nobody -> Refusal.NoHandler
+        IntentHandlerAnswer.Unknown -> null
+    }
+
+    /**
+     * The refusal for a page asked for by wire name, or null when it is one of ours.
+     *
+     * An unknown page is [Refusal.NotSupported] rather than "open something similar": the whitelist is the whole
+     * guarantee, and a settings intent that can name an arbitrary screen is the hole it exists to close.
+     */
+    fun settingsRefusal(wire: String?): Refusal? =
+        if (SettingsPage.fromWire(wire) == null) Refusal.NotSupported else null
 
     /**
      * The two facts the approval card shows for an intent.
@@ -231,25 +431,4 @@ object SystemIntents {
 
     /** The timer case: a timer that started shows up as a running timer, which the system reports. */
     fun timerLanded(timerRegisteredAfter: Boolean?): Boolean? = timerRegisteredAfter
-
-    /**
-     * Why an intent did not happen, in the terms the owner needs.
-     *
-     * [NOT_SUPPORTED] is a real and common outcome — a phone with no clock app, or one whose clock app does not
-     * declare the intent — and it needs its own words, because the fix is "do it on the screen" rather than "try
-     * again".
-     */
-    enum class Failure {
-        /** Nothing on this phone accepts the intent. */
-        NOT_SUPPORTED,
-
-        /** Something accepts it but the launch failed. */
-        LAUNCH_FAILED,
-
-        /** The intent was sent and the phone's state did not change. */
-        NO_EFFECT,
-
-        /** The owner's screen was in use, so the action was not sent (it would have opened a screen in their face). */
-        APP_IN_USE,
-    }
 }

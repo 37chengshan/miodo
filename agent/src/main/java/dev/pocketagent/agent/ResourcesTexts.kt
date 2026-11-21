@@ -57,6 +57,13 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.CardModelReplyShort -> R.string.agent_card_model_reply_short
         TextKey.LoopStopped -> R.string.agent_loop_stopped
         TextKey.MuteFailed -> R.string.agent_mute_failed
+        TextKey.IntentNoHandler -> R.string.agent_intent_no_handler
+        TextKey.IntentThirdPartyHandler -> R.string.agent_intent_third_party_handler
+        TextKey.IntentWorkProfile -> R.string.agent_intent_work_profile
+        TextKey.IntentNotApproved -> R.string.agent_intent_not_approved
+        TextKey.IntentInvalidExtras -> R.string.agent_intent_invalid_extras
+        TextKey.IntentLaunchFailed -> R.string.agent_intent_launch_failed
+        TextKey.IntentNotSupported -> R.string.agent_intent_not_supported
         TextKey.AccessibilityOff -> R.string.agent_accessibility_off
         TextKey.AccessibilityRepaired -> R.string.agent_accessibility_repaired
         TextKey.AccessibilityRepairFailed -> R.string.agent_accessibility_repair_failed

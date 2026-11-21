@@ -39,6 +39,17 @@ data class EngineConfig(
      */
     val displayBindings: dev.pocketagent.contracts.DisplayBindings = dev.pocketagent.contracts.DisplayBindings.NONE,
 
+    /**
+     * How the engine answers "which app would receive this system intent" before it asks the owner anything.
+     *
+     * [dev.pocketagent.sysintent.IntentHandlerResolver.UNKNOWN] is the default so an engine-only host (a JVM
+     * replay, a preview) still works: it cannot look, and "cannot look" must not refuse a task. The device wires
+     * this to the PackageManager, and the input layer repeats the same check at commit time — where a real answer
+     * always exists — so this is never the last word on a phone.
+     */
+    val intentHandlers: dev.pocketagent.sysintent.IntentHandlerResolver =
+        dev.pocketagent.sysintent.IntentHandlerResolver.UNKNOWN,
+
     /** Reject observations older than this many wall-clock millis. */
     val observationMaxAgeMillis: Long = 15_000L,
     val serviceSessionId: String = "default",

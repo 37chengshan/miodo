@@ -10,6 +10,7 @@ import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionResult
 import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.sysintent.wire
 import dev.pocketagent.contracts.Capability
 import dev.pocketagent.contracts.CapabilityStatus
 import dev.pocketagent.contracts.Element
@@ -362,8 +363,26 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                 is ActionParams.EditorAction -> prepareEditor(request, sensitive, cancelled)
                 // Back names no element: nothing to resolve, nothing that can be relabelled under us.
                 ActionParams.Back -> InputPreparationResult.Ready(BackPreparation(request))
-                // A system intent names no element either, for the same reason and with the same consequence.
-                is ActionParams.System -> InputPreparationResult.Ready(IntentPreparation(request, params.intent))
+                // A system intent names no element either, for the same reason and with the same consequence —
+                // but it is judged before it is prepared. The engine already refused what it could see (the
+                // numbers, the handler); this is the same judgement again at the layer that would launch it, which
+                // is what stops a caller that skipped the engine from handing a prepared intent to a third-party
+                // app.
+                is ActionParams.System -> {
+                    when (val verdict = dev.pocketagent.sysintent.SystemIntents.check(
+                        params.intent,
+                        SystemIntentsAndroid.answerFor(service, params.intent),
+                    )) {
+                        is dev.pocketagent.sysintent.SystemIntentResult.Refused ->
+                            failed(verdict.code.wire)
+                        // The owner's card has not been answered: this caller skipped the approval step, which is
+                        // exactly what `not_approved` means. Nothing is prepared for it.
+                        is dev.pocketagent.sysintent.SystemIntentResult.NeedsOwner ->
+                            failed(dev.pocketagent.sysintent.Refusal.NotApproved.wire)
+                        dev.pocketagent.sysintent.SystemIntentResult.Started ->
+                            InputPreparationResult.Ready(IntentPreparation(request, params.intent))
+                    }
+                }
                 is ActionParams.Scroll -> {
                     val node = service.resolveNode(request.target)
                         ?: return failed("node_missing")
@@ -859,11 +878,13 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
      * the platform throws rather than opening anything.
      */
     private fun commitIntent(prep: IntentPreparation): InputCommit {
-        val built = runCatching { buildIntent(prep.intent) }
-            .getOrElse { return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "intent_build_failed")) }
+        val built = runCatching { SystemIntentsAndroid.build(service, prep.intent) }.getOrNull()
         if (built == null) {
-            service.recorder.record("intent", mapOf("actionId" to prep.request.actionId, "result" to "unsupported"))
-            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "not_supported"))
+            // This kind of intent has no `startActivity` form at all: a routing error, not a phone that cannot do it.
+            recordIntent(prep, dev.pocketagent.sysintent.SystemIntentResult.Refused(
+                dev.pocketagent.sysintent.Refusal.NotSupported,
+            ), displayId = dev.pocketagent.contracts.MAIN_DISPLAY_ID)
+            return ImmediateCommit(notDispatched(dev.pocketagent.sysintent.Refusal.NotSupported))
         }
         // The display is stated, not left to the platform's default. It matters for the calendar: its editor belongs
         // to the owner, and an editor that opened on the task's display would vanish with it when the task ends —
@@ -876,40 +897,40 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         // SecurityException for an app uid, and `am start` from here is refused for the same reason (the device layer
         // documents both — see M0cService's launch note). It must go through the lease's shell, like every other
         // virtual-display launch.
-        if (displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
-            return commitIntentOnDisplay(prep, displayId)
-        }
+        if (displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID) return commitIntentOnDisplay(prep, built, displayId)
+        // Who would receive it, before anything is started: an intent this app built must not be handed to a
+        // third-party clock, calendar or settings app, and a handler in another profile's screens is not one this
+        // task can see. The engine refused what it could see before asking the owner; this is the same judgement
+        // again at the layer that launches, which is what makes it a guarantee rather than a convention.
+        dev.pocketagent.sysintent.SystemIntents
+            .handlerRefusal(SystemIntentsAndroid.handlerOf(service, built))
+            ?.let { refusal ->
+                recordIntent(
+                    prep,
+                    dev.pocketagent.sysintent.SystemIntentResult.Refused(refusal),
+                    displayId,
+                    action = built.action.orEmpty(),
+                )
+                return ImmediateCommit(notDispatched(refusal))
+            }
         // The owner's screen: this process may start there, and the calendar's editor is the case that does.
-        val resolved = runCatching {
-            service.packageManager.resolveActivity(built, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
-        }.getOrNull()
-        if (resolved == null) {
-            // Nobody accepts this intent on this phone. Distinct from a failed launch: the loop should do it on the
-            // screen instead of trying again.
-            service.recorder.record(
-                "intent",
-                mapOf("actionId" to prep.request.actionId, "action" to built.action.orEmpty(), "result" to "not_supported"),
-            )
-            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "not_supported"))
-        }
         val options = android.app.ActivityOptions.makeBasic().apply { launchDisplayId = displayId }
         val started = runCatching { service.startActivity(built, options.toBundle()) }
-        val ok = started.isSuccess
-        service.recorder.record(
-            "intent",
-            mapOf(
-                "actionId" to prep.request.actionId,
-                "action" to built.action.orEmpty(),
-                "display" to displayId,
-                "ok" to ok,
-                // The failure's class only: its message can carry the intent's extras, which are the owner's data.
-                "cause" to started.exceptionOrNull()?.javaClass?.simpleName,
-            ),
+        val result: dev.pocketagent.sysintent.SystemIntentResult =
+            if (started.isSuccess) {
+                dev.pocketagent.sysintent.SystemIntentResult.Started
+            } else {
+                dev.pocketagent.sysintent.SystemIntentResult.Refused(dev.pocketagent.sysintent.Refusal.LaunchFailed)
+            }
+        recordIntent(
+            prep,
+            result,
+            displayId,
+            action = built.action.orEmpty(),
+            // The failure's class only: its message can carry the intent's extras, which are the owner's data.
+            cause = started.exceptionOrNull()?.javaClass?.simpleName,
         )
-        return ImmediateCommit(
-            if (ok) ActionResult(ActionStatus.COMPLETED, "intent")
-            else ActionResult(ActionStatus.NOT_DISPATCHED, "launch_failed"),
-        )
+        return ImmediateCommit(intentResult(result))
     }
 
     /**
@@ -922,124 +943,125 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
      * Only numeric and boolean extras travel: see [dev.pocketagent.sysintent.IntentCommand] for why a model-supplied
      * label is dropped rather than quoted.
      */
-    private fun commitIntentOnDisplay(prep: IntentPreparation, displayId: Int): InputCommit {
-        val built = dev.pocketagent.sysintent.IntentCommand.forDisplay(
-            prep.intent,
-            displayId,
-            ownPackage = service.packageName,
-        )
-        if (built == null) {
+    private fun commitIntentOnDisplay(
+        prep: IntentPreparation,
+        built: android.content.Intent,
+        displayId: Int,
+    ): InputCommit {
+        // The same handler check as the owner's-screen path, made before the command exists: `am start` resolves on
+        // whoever owns that display, and asking here is what keeps a third-party clock app out of it.
+        dev.pocketagent.sysintent.SystemIntents
+            .handlerRefusal(SystemIntentsAndroid.handlerOf(service, built))
+            ?.let { refusal ->
+                recordIntent(
+                    prep,
+                    dev.pocketagent.sysintent.SystemIntentResult.Refused(refusal),
+                    displayId,
+                    action = built.action.orEmpty(),
+                )
+                return ImmediateCommit(notDispatched(refusal))
+            }
+        val command = runCatching {
+            dev.pocketagent.sysintent.IntentCommand.forDisplay(
+                prep.intent,
+                displayId,
+                ownPackage = service.packageName,
+            )
+        }.getOrNull()
+        if (command == null) {
             // No shell-sendable form (the calendar is the case): it belongs on the owner's display, so reaching here
             // with a virtual display is a routing error rather than a phone that cannot do it.
-            service.recorder.record("intent", mapOf("actionId" to prep.request.actionId, "result" to "no_shell_form"))
-            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "launch_failed"))
+            recordIntent(
+                prep,
+                dev.pocketagent.sysintent.SystemIntentResult.Refused(dev.pocketagent.sysintent.Refusal.NotSupported),
+                displayId,
+                action = built.action.orEmpty(),
+            )
+            return ImmediateCommit(notDispatched(dev.pocketagent.sysintent.Refusal.NotSupported))
         }
         val transport = runCatching { service.shell() }.getOrNull()
         if (transport == null) {
-            service.recorder.record(
-                "intent",
-                mapOf("actionId" to prep.request.actionId, "display" to displayId, "result" to "no_transport"),
+            recordIntent(
+                prep,
+                dev.pocketagent.sysintent.SystemIntentResult.Refused(dev.pocketagent.sysintent.Refusal.NotSupported),
+                displayId,
+                action = built.action.orEmpty(),
+                cause = "no_transport",
             )
-            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "launch_failed"))
+            return ImmediateCommit(notDispatched(dev.pocketagent.sysintent.Refusal.NotSupported))
         }
-        val output = runCatching { transport.exec(built.command, timeoutMs = 20_000) }.getOrElse { error ->
-            service.recorder.record(
-                "intent",
-                mapOf(
-                    "actionId" to prep.request.actionId,
-                    "display" to displayId,
-                    "result" to "shell_failed",
-                    "cause" to error.javaClass.simpleName,
-                ),
+        val output = runCatching { transport.exec(command.command, timeoutMs = 20_000) }.getOrElse { error ->
+            recordIntent(
+                prep,
+                dev.pocketagent.sysintent.SystemIntentResult.Refused(dev.pocketagent.sysintent.Refusal.NotSupported),
+                displayId,
+                action = built.action.orEmpty(),
+                cause = error.javaClass.simpleName,
             )
-            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "launch_failed"))
+            return ImmediateCommit(notDispatched(dev.pocketagent.sysintent.Refusal.NotSupported))
         }
-        val unsupported = dev.pocketagent.sysintent.IntentCommand.isUnresolved(output)
-        val failed = !unsupported && dev.pocketagent.sysintent.IntentCommand.isFailure(output)
+        // `am` prints "unable to resolve" and still exits 0, so its text is the only signal for "nobody took it" —
+        // which is a different next step from "the launch failed".
+        val result: dev.pocketagent.sysintent.SystemIntentResult = when {
+            dev.pocketagent.sysintent.IntentCommand.isUnresolved(output) ->
+                dev.pocketagent.sysintent.SystemIntentResult.Refused(dev.pocketagent.sysintent.Refusal.NoHandler)
+            dev.pocketagent.sysintent.IntentCommand.isFailure(output) ->
+                dev.pocketagent.sysintent.SystemIntentResult.Refused(dev.pocketagent.sysintent.Refusal.LaunchFailed)
+            else -> dev.pocketagent.sysintent.SystemIntentResult.Started
+        }
+        recordIntent(
+            prep,
+            result,
+            displayId,
+            action = built.action.orEmpty(),
+            droppedText = command.droppedText,
+        )
+        return ImmediateCommit(intentResult(result))
+    }
+
+    /**
+     * One journal line per intent, in the standard vocabulary.
+     *
+     * [dev.pocketagent.sysintent.SystemIntentResult.wire] is the same name the caller gets back in
+     * `ActionResult.reason`, so the log and the answer cannot describe the same attempt differently. The cause is a
+     * class name only: an exception message can carry the intent's extras, which are the owner's data.
+     */
+    private fun recordIntent(
+        prep: IntentPreparation,
+        result: dev.pocketagent.sysintent.SystemIntentResult,
+        displayId: Int,
+        action: String = "",
+        cause: String? = null,
+        droppedText: List<String> = emptyList(),
+    ) {
         service.recorder.record(
             "intent",
-            mapOf(
-                "actionId" to prep.request.actionId,
-                "display" to displayId,
-                "ok" to (!unsupported && !failed),
-                "result" to when {
-                    unsupported -> "not_supported"
-                    failed -> "launch_failed"
-                    else -> "intent"
-                },
-                // Which text extras the shell command had to leave out, so a missing alarm label is explained rather
-                // than mysterious.
-                "droppedText" to built.droppedText.joinToString(","),
-            ),
-        )
-        return ImmediateCommit(
-            when {
-                unsupported -> ActionResult(ActionStatus.NOT_DISPATCHED, "not_supported")
-                failed -> ActionResult(ActionStatus.NOT_DISPATCHED, "launch_failed")
-                else -> ActionResult(ActionStatus.COMPLETED, "intent")
+            buildMap {
+                put("actionId", prep.request.actionId)
+                put("action", action)
+                put("display", displayId)
+                put("result", result.wire)
+                put("ok", result == dev.pocketagent.sysintent.SystemIntentResult.Started)
+                cause?.let { put("cause", it) }
+                if (droppedText.isNotEmpty()) put("droppedText", droppedText.joinToString(","))
             },
         )
     }
 
-    /** Builds the platform intent, or null when this action has no intent (which would be a programming error). */
-    private fun buildIntent(intent: dev.pocketagent.sysintent.SystemIntent): android.content.Intent? {
-        val base = android.content.Intent().addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        return when (intent) {
-            is dev.pocketagent.sysintent.SystemIntent.SetAlarm -> base.apply {
-                action = android.provider.AlarmClock.ACTION_SET_ALARM
-                putExtra(android.provider.AlarmClock.EXTRA_HOUR, intent.hour)
-                putExtra(android.provider.AlarmClock.EXTRA_MINUTES, intent.minute)
-                putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, intent.skipUi)
-                putExtra(android.provider.AlarmClock.EXTRA_VIBRATE, intent.vibrate)
-                intent.label?.let { putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, it) }
-                if (intent.days.isNotEmpty()) {
-                    putExtra(android.provider.AlarmClock.EXTRA_DAYS, ArrayList(intent.days))
-                }
-            }
-            is dev.pocketagent.sysintent.SystemIntent.SetTimer -> base.apply {
-                action = android.provider.AlarmClock.ACTION_SET_TIMER
-                putExtra(android.provider.AlarmClock.EXTRA_LENGTH, intent.seconds)
-                putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, intent.skipUi)
-                intent.label?.let { putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, it) }
-            }
-            is dev.pocketagent.sysintent.SystemIntent.AddEvent -> base.apply {
-                // The insert form opens the calendar's own composer, which is the confirmation this action relies on.
-                action = android.content.Intent.ACTION_INSERT
-                type = "vnd.android.cursor.dir/event"
-                putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, intent.beginMs)
-                intent.endMs?.let { putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, it) }
-                putExtra(android.provider.CalendarContract.EXTRA_EVENT_ALL_DAY, intent.allDay)
-                putExtra(android.provider.CalendarContract.Events.TITLE, intent.title)
-                intent.location?.let { putExtra(android.provider.CalendarContract.Events.EVENT_LOCATION, it) }
-                intent.description?.let { putExtra(android.provider.CalendarContract.Events.DESCRIPTION, it) }
-            }
-            is dev.pocketagent.sysintent.SystemIntent.OpenSettings -> base.apply {
-                when (intent.page) {
-                    dev.pocketagent.sysintent.SettingsPage.WIFI ->
-                        action = android.provider.Settings.ACTION_WIFI_SETTINGS
-                    dev.pocketagent.sysintent.SettingsPage.BLUETOOTH ->
-                        action = android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
-                    dev.pocketagent.sysintent.SettingsPage.LOCATION ->
-                        action = android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
-                    dev.pocketagent.sysintent.SettingsPage.NOTIFICATIONS ->
-                        action = "android.settings.NOTIFICATION_SETTINGS"
-                    dev.pocketagent.sysintent.SettingsPage.BATTERY ->
-                        action = android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS
-                    dev.pocketagent.sysintent.SettingsPage.DISPLAY ->
-                        action = android.provider.Settings.ACTION_DISPLAY_SETTINGS
-                    dev.pocketagent.sysintent.SettingsPage.SOUND ->
-                        action = android.provider.Settings.ACTION_SOUND_SETTINGS
-                    // The one page that needs a data URI: the settings app reads the package from it, and without
-                    // one it opens its own list instead of our page.
-                    dev.pocketagent.sysintent.SettingsPage.APP_DETAILS -> {
-                        action = android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
-                        data = android.net.Uri.fromParts("package", service.packageName, null)
-                    }
-                }
-            }
-        }
-    }
+    /** The answer for a refusal: nothing was launched, and the code says why. */
+    private fun notDispatched(refusal: dev.pocketagent.sysintent.Refusal): ActionResult =
+        ActionResult(ActionStatus.NOT_DISPATCHED, refusal.wire)
 
+    /** The answer for a result: the intent is on its way only when the system took it. */
+    private fun intentResult(result: dev.pocketagent.sysintent.SystemIntentResult): ActionResult =
+        ActionResult(
+            if (result == dev.pocketagent.sysintent.SystemIntentResult.Started) {
+                ActionStatus.COMPLETED
+            } else {
+                ActionStatus.NOT_DISPATCHED
+            },
+            result.wire,
+        )
     private class ImmediateCommit(private val result: ActionResult) : InputCommit {
         override fun awaitResult(): ActionResult = result
     }
