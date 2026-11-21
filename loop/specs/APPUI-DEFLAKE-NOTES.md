@@ -449,3 +449,38 @@ at aNeedsYouUpdateDuringVerification... (ChainFix1Test.kt:561)
 
 我改了 `/tmp/spin.py`（自带 deadline + `daemon=True` + finally 里 terminate），
 并把「spin + 10 次」一起放进同一个 heavy.sh 调用里。
+
+## 最终验收（`test/appui-deflake3`，基线 `t10/integrate` 9b255c4）
+
+树指纹 `5e4b447c`，`heavy.sh` 保护下、4 个自旋进程制造真实负载（load 稳定 14–17）：
+
+```
+run1..run10 EXIT=0      TREE=5e4b447c (跑前跑后一致)
+```
+
+四模块串行（同一把锁内）：`:m0c-core:test` 0（586）/ `:m0c-lib:testDebugUnitTest` 0（157）
+/ `:agent:testDebugUnitTest` 0（849）/ `:appui:testDebugUnitTest` 0（353）—— **合计 1945 用例全过**。
+
+产品改动：**只有 `appui/src/main/.../voice/RealCallController.kt`（+37/−8）**，两处：
+1. 锁存 `verifying` 与 `publish()` 的读/写同锁，且先立锁存再发布（主控批准的方案）；
+2. `ask()` 在拿到 round 槽位后补一次 `publish()`，去掉「卡片显示依赖状态流恰好再发射一次」这一依赖。
+
+## 这一轮最费时的教训：先看行号，再改代码
+
+同一个测试我改了**四轮**才收敛。每次的失败消息都是
+`panel stayed Confirm(windowOpen=false)`，看起来一模一样，但**行号不同就代表不同的原因**：
+
+| 行 | 真正在等什么 | 是不是这个测试该管的 |
+|---|---|---|
+| 561 | 面板投影 `windowOpen`（点击之前） | 不是 — 中间断言，删掉 |
+| 574 | 同上，`allow()` 之前 | 不是 — 换成等 `AwaitingConfirm` |
+| 577 | `awaitConversation { AwaitingConfirm }`，但它已经过去 | 是 — 顺序错，先等机制 |
+| 585 | 又一个投影中间断言 | 不是 — 删掉 |
+
+**行号是我唯一可靠的指针**。只看「同一句消息」会以为自己在修同一个 bug，
+实际上每次都在修不同的东西；这也是我为什么连续几轮以为「修好了」却又红。
+
+第二个教训：**中间断言会制造与测试目的无关的失败**。这条测试要证明的是
+「NeedsYou 更新不会重开麦克风」，而它中途等了两次 `windowOpen` 投影——
+那两个等待既不是它的论据，也不是被测行为，却能让它红。删掉之后，剩下的断言
+（状态序列里没有 `Listening`）才是它真正要证明的东西。
