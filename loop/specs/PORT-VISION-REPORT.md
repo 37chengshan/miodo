@@ -80,3 +80,21 @@ OCR 已找到不发；**OCR 跑了但没答上**要发；`wanted` 为空时 OCR 
 3. **坐标点按的观察戳**：`ActionParams.TapAt` 已有，`DispatchGate` 的敏感点按规则也在（W1c 时确认过）；把视觉点接进去时
    必须带**这一帧对应的观察戳**，否则「ref 带观察戳」的不变量会在坐标这条路上破掉。这一点写在这里提醒接入的人。
 4. `:appui:compileDebugUnitTestKotlin` 已编过（BUILD SUCCESSFUL）。四模块全量等主控信号。
+
+## 8. 合并最新 integrate 与验收
+
+分支已合 `t10/integrate 9b255c4`（走查修复 + A loop-robust + B wire-trust + C deflake + D auto-stall + W5a PR1 +
+配对页修复）。**一处冲突**：两个 strings 文件——integrate 在同一个位置加了「停滞 / 弹窗关闭」的文案，而本分支加了
+「核对」的文案。两边都保留，它们是两组不同的句子，丢掉任一组都会少一句 App 会显示的话。
+
+合并后：
+- `:agent:compileDebugKotlin`、`:appui:compileDebugUnitTestKotlin` 均 BUILD SUCCESSFUL。
+- **四模块串行 `--rerun-tasks`，四个都 exit=0**：**1973 tests / 0 failures**
+  （m0c-core 586、m0c-lib 157、agent 878、appui 352）。
+
+### 关于 A 的 `pendingObservation` 与 D 的 `ScreenWatch`/`planSwitch`
+
+它们都在观察层，而**本轮 W1e 的产物一行观察层代码都没有改**——`VisionGate`/`VisionLocator`/`VisionAnswer`/
+`VisionProviders`/`VisionPref` 都是纯逻辑，三个副作用（`ask`/`zoom`/`frame`）是注入的。所以合并时没有冲突，
+也正是我把接入点选在这一侧的原因：真正接进去的时候，A 和 D 已经落地，改动只发生在 `textFallbackFor` 旁边那一个
+调用点。
