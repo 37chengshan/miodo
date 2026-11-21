@@ -25,6 +25,13 @@ class LiveVideoChannel(
     private val decoder: VideoDecoder,
     /** Frames per second the helper's encoder actually runs at, when known. */
     private val encoderFps: () -> Int = { 0 },
+    /**
+     * Monotonic milliseconds, for the release budget.
+     *
+     * `System.nanoTime` rather than `SystemClock`: this class is decided (and tested) on the JVM, where the Android
+     * clock is not available; nanoTime is monotonic on both.
+     */
+    private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : LiveStreamContract {
 
     /** The platform decoder, kept behind an interface so the channel can be tested. */
@@ -50,6 +57,44 @@ class LiveVideoChannel(
 
     private var configuredFor: Surface? = null
 
+    /**
+     * M12a: the newest frame the decoder refused because it was not ready (all input buffers in use).
+     *
+     * One slot, not a queue: the next offer replaces it, and a newer frame is worth more than an older one when
+     * the decoder is behind. [pump] retries it. Cleared on detach and stop, because a window that is gone must not
+     * be handed a stale picture.
+     */
+    private data class Pending(val bytes: ByteArray, val presentationTimeUs: Long, val keyFrame: Boolean)
+
+    @Volatile
+    private var pending: Pending? = null
+
+    private val offered = java.util.concurrent.atomic.AtomicLong()
+    private val decoded = java.util.concurrent.atomic.AtomicLong()
+    private val dropped = java.util.concurrent.atomic.AtomicLong()
+
+    @Volatile
+    private var lastReleaseDelayMs: Long = -1
+
+    /** M12a's counters: offered / decoded / dropped, for the before-and-after measurement. Never screen content. */
+    data class Stats(
+        val offered: Long,
+        val decoded: Long,
+        val dropped: Long,
+        /** Frames waiting for a retry; 0 or 1 by construction. */
+        val pending: Int,
+        /** How long the last detach/stop took between asking and releasing the codec, or -1 before any. */
+        val releaseDelayMs: Long,
+    )
+
+    fun stats(): Stats = Stats(
+        offered = offered.get(),
+        decoded = decoded.get(),
+        dropped = dropped.get(),
+        pending = if (pending == null) 0 else 1,
+        releaseDelayMs = lastReleaseDelayMs,
+    )
+
     override fun attach(surface: Surface) {
         if (stopped) return
         if (currentSurface === surface) return
@@ -67,7 +112,10 @@ class LiveVideoChannel(
         // The decoder keeps a reference to the surface; without this a detached window would still
         // be painted into.
         configuredFor = null
-        decoder.release()
+        // M12a: no old frame survives a detach. A window that is gone is not handed a stale picture, and the
+        // slot itself must not outlive the surface it was meant for.
+        forgetPending()
+        releaseNow()
     }
 
     override fun setFps(fps: Int) {
@@ -90,13 +138,64 @@ class LiveVideoChannel(
      * that were never drawn).
      */
     fun offer(bytes: ByteArray, presentationTimeUs: Long, keyFrame: Boolean): Boolean {
-        if (stopped || bytes.isEmpty()) return false
-        val surface = currentSurface ?: return false
+        offered.incrementAndGet()
+        if (stopped || bytes.isEmpty()) {
+            dropped.incrementAndGet()
+            return false
+        }
+        val surface = currentSurface
+        if (surface == null) {
+            // An unattached stream has nowhere to draw. Buffering would be a leak and a stale picture on the next
+            // attach, so the frame is dropped and any older pending frame goes with it.
+            forgetPending()
+            dropped.incrementAndGet()
+            return false
+        }
         if (configuredFor !== surface) {
             decoder.configure(surface, width, height)
             configuredFor = surface
         }
-        return decoder.feed(bytes, presentationTimeUs, keyFrame)
+        if (decoder.feed(bytes, presentationTimeUs, keyFrame)) {
+            pending = null
+            decoded.incrementAndGet()
+            return true
+        }
+        // The decoder is not ready (all input buffers are in use). Keep only this newest frame; the older pending
+        // one is worth less than the one just arrived.
+        if (pending != null) dropped.incrementAndGet()
+        pending = Pending(bytes, presentationTimeUs, keyFrame)
+        return false
+    }
+
+    /**
+     * Retries the newest frame the decoder refused, when it is ready again.
+     *
+     * Returns true when a frame was fed. This is the other half of latest-only: the slot holds at most one frame,
+     * and the next offer replaces it rather than queueing behind it.
+     */
+    fun pump(): Boolean {
+        val frame = pending ?: return false
+        if (stopped) {
+            forgetPending()
+            dropped.incrementAndGet()
+            return false
+        }
+        val surface = currentSurface
+        if (surface == null) {
+            forgetPending()
+            dropped.incrementAndGet()
+            return false
+        }
+        if (configuredFor !== surface) {
+            decoder.configure(surface, width, height)
+            configuredFor = surface
+        }
+        if (!decoder.feed(frame.bytes, frame.presentationTimeUs, frame.keyFrame)) return false
+        // A concurrent offer may have replaced the slot while the decoder read this one; clearing only this frame
+        // keeps the newer frame where it belongs.
+        if (pending === frame) pending = null
+        decoded.incrementAndGet()
+        return true
     }
 
     /**
@@ -110,7 +209,29 @@ class LiveVideoChannel(
         stopped = true
         currentSurface = null
         configuredFor = null
+        forgetPending()
+        releaseNow()
+    }
+
+    /** M12a: forgets the one pending frame and counts it as dropped, because it will never be drawn. */
+    private fun forgetPending() {
+        if (pending != null) {
+            pending = null
+            dropped.incrementAndGet()
+        }
+    }
+
+    /**
+     * Releases the decoder and records how long the call took.
+     *
+     * The contract is "within two seconds of detach/stop"; this class releases immediately, and the recorded delay
+     * is what a device/test can assert against that budget. Keeping the timestamp also means a future deferred
+     * release has a number to stay under, without changing this call site.
+     */
+    private fun releaseNow() {
+        val requested = nowMillis()
         runCatching { decoder.release() }
+        lastReleaseDelayMs = (nowMillis() - requested).coerceAtLeast(0L)
     }
 
     val isStopped: Boolean get() = stopped

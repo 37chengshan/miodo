@@ -52,6 +52,21 @@ class LeaseVirtualDisplayDevice(
     /** Ids are generated from the clock so two tasks cannot collide inside one process. */
     private var leaseCounter = 0
 
+    /**
+     * M12a's capture-wait counters: how many `stat` polls the last wait took, and the total across waits.
+     *
+     * The file wait is a bounded poll (size stable for 1.2 s, then a PNG check); the number is the measurement the
+     * performance work compares before and after any change to it. No screen content, just counts.
+     */
+    @Volatile
+    var lastFramePollCount: Int = 0
+        private set
+
+    private val framePollTotal = java.util.concurrent.atomic.AtomicLong()
+
+    /** Total stat polls since this device was created. */
+    val totalFramePolls: Long get() = framePollTotal.get()
+
     override suspend fun create(connection: DebugConnectionId, spec: DisplaySpec): DisplayCreation {
         val live = lease
         if (live != null && !live.terminal) {
@@ -259,6 +274,7 @@ class LeaseVirtualDisplayDevice(
         var polls = 0
         while (clock() < deadline && polls < MAX_FRAME_POLLS) {
             polls++
+            framePollTotal.incrementAndGet()
             val size = runCatching {
                 transport.exec("stat -c %s $path 2>/dev/null", 2_000).trim().toLongOrNull()
             }.getOrNull() ?: -1L
@@ -284,13 +300,15 @@ class LeaseVirtualDisplayDevice(
             if (clock() - stableSince >= 1_200) {
                 val bytes = transport.readFile(path)
                 if (bytes != null && bytes.size >= 8 && isPng(bytes)) {
-                    log("frame-ok lease-path=$path bytes=${bytes.size}")
+                    lastFramePollCount = polls
+                    log("frame-ok lease-path=$path bytes=${bytes.size} polls=$polls")
                     return bytes
                 }
             }
             kotlinx.coroutines.delay(150)
         }
-        log("frame-refused why=file_never_appeared path=$path")
+        lastFramePollCount = polls
+        log("frame-refused why=file_never_appeared path=$path polls=$polls")
         return null
     }
 

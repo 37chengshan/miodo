@@ -17,6 +17,8 @@ class LiveVideoChannelTest {
         var configureCalls = 0
         var releaseCalls = 0
         val fed = mutableListOf<Pair<Int, Boolean>>()
+        /** Which frame was fed, by its first byte; lets a test tell the newest from the older ones. */
+        val fedFirstBytes = mutableListOf<Byte>()
         var accept = true
         var lastSurface: Surface? = null
 
@@ -28,6 +30,7 @@ class LiveVideoChannelTest {
         override fun feed(bytes: ByteArray, presentationTimeUs: Long, keyFrame: Boolean): Boolean {
             if (!accept) return false
             fed += bytes.size to keyFrame
+            fedFirstBytes += bytes.first()
             return true
         }
 
@@ -152,5 +155,73 @@ class LiveVideoChannelTest {
         channel.attach(surface())
         assertFalse(channel.offer(ByteArray(0), 0, keyFrame = true))
         assertTrue(decoder.fed.isEmpty())
+    }
+
+    // --- M12a: no feed after detach, latest-only, and the release budget ------------------------------------
+
+    @Test
+    fun detachedSurfaceHasNoFeed() {
+        val decoder = FakeDecoder()
+        val channel = channel(decoder)
+        val live = surface()
+        channel.attach(live)
+        assertTrue(channel.offer(ByteArray(4) { 1 }, 0, keyFrame = true))
+        assertEquals(1, decoder.fed.size)
+
+        channel.detach(live)
+        assertFalse("a detached window must never be fed again", channel.offer(ByteArray(4) { 2 }, 1, keyFrame = false))
+        assertEquals("nor are frames held for a window that is gone", 0, channel.stats().pending)
+        assertEquals(1, decoder.fed.size)
+
+        // A window attached afterwards draws its own frames, never a frame from the detached one.
+        val next = surface()
+        channel.attach(next)
+        assertTrue(channel.offer(ByteArray(4) { 3 }, 2, keyFrame = true))
+        assertEquals(listOf(1.toByte(), 3.toByte()), decoder.fedFirstBytes)
+    }
+
+    @Test
+    fun stopReleasesDecoderWithinBudget() {
+        var now = 1_000L
+        val decoder = FakeDecoder()
+        val channel = LiveVideoChannel(1080, 2400, decoder, encoderFps = { 0 }, nowMillis = { now })
+        val live = surface()
+        channel.attach(live)
+        assertTrue(channel.offer(ByteArray(4) { 4 }, 0, keyFrame = true))
+
+        channel.stop()
+        assertEquals("the codec is released exactly once", 1, decoder.releaseCalls)
+        assertTrue(
+            "the release must be within the two-second budget: ${channel.stats().releaseDelayMs}",
+            channel.stats().releaseDelayMs in 0..2_000,
+        )
+        assertFalse("nothing is fed after stop", channel.offer(ByteArray(4) { 5 }, 1, keyFrame = false))
+        // A late detach after stop is a no-op, not a second release.
+        now += 5_000
+        channel.detach(live)
+        assertEquals(1, decoder.releaseCalls)
+    }
+
+    @Test
+    fun onlyLatestFrameIsKept() {
+        val decoder = FakeDecoder().apply { accept = false }
+        val channel = channel(decoder)
+        channel.attach(surface())
+
+        // The decoder is not ready for three frames in a row: one slot, and the newest one wins.
+        assertFalse(channel.offer(ByteArray(4) { 10 }, 0, keyFrame = true))
+        assertFalse(channel.offer(ByteArray(4) { 11 }, 1, keyFrame = false))
+        assertFalse(channel.offer(ByteArray(4) { 12 }, 2, keyFrame = false))
+
+        val stats = channel.stats()
+        assertEquals("one pending frame, not a queue", 1, stats.pending)
+        assertEquals("the replaced frames were dropped", 2, stats.dropped)
+        assertEquals("nothing reached the decoder yet", 0, stats.decoded)
+
+        decoder.accept = true
+        assertTrue("the newest frame is the one retried", channel.pump())
+        assertEquals("the older frames are never fed later", listOf(12.toByte()), decoder.fedFirstBytes)
+        assertEquals(1, channel.stats().decoded)
+        assertEquals(0, channel.stats().pending)
     }
 }
