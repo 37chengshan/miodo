@@ -155,4 +155,29 @@ RealCallControllerTest > aSpokenConfirmAllowsExactlyOnce FAILED
 `session.*` / `tts.*` 谓语本来就在正常轮询，签名不需要改（我一度改坏又回退了）。
 只有"谓语里放断言"这一处是真的错。
 
-第二轮（树指纹 `ade61550`）10 次结果见提交 `APPUI-DEFLAKE-NOTES.md` §四点五/§四点六。
+## 9. 最终验收
+
+四轮冻结循环，同一棵树上的演进（详细记账见 `APPUI-DEFLAKE-NOTES.md` §四点五–四点八）：
+
+| 轮次 | 结果 | 那次暴露的东西 |
+|---|---|---|
+| 1（5 秒预算） | 9/10 | 断言写进了等待谓语里 |
+| 2 | 6/10 | `awaitNode` 吞超时；`Memory` 的 `clear()+addAll()` 窗口；5 秒预算在 load 12 上测的是机器 |
+| 3（20 秒预算） | 8/10 | 等投影（面板 `windowOpen`）、用机制（对话 `openWindowId`），两套时钟 |
+| 4 | **10/10** | — |
+
+最终：树指纹 `727e8c2f` 跑前跑后一致，10 次 `:appui:testDebugUnitTest --offline --rerun-tasks` 全 exit=0；
+四模块串行 `:m0c-core:test` / `:m0c-lib:testDebugUnitTest` / `:agent:testDebugUnitTest` / `:appui:testDebugUnitTest`
+全部 exit=0，合计 **1815 个用例**（586 / 154 / 730 / 345）。
+
+### 最重要的一条：`time=20.076`
+
+第 3 轮那两次失败在 XML 里是 `time=20.076` 和 `time=20.078` —— 正好卡满 20 秒预算。
+慢会落在预算以内任何位置，**死锁只会卡满**。这个整数让我没有继续加预算，而是去找「为什么它再也不动了」：
+面板的 `windowOpen=true` 是 `publish()` 从对话状态推导出的**投影**，而 `onConfirmHeard` / `answer()`
+用的是对话自己的 `openWindowId`，后者是**墙钟** 3 秒。等投影成立再去用机制，可能正好落在过期之后：
+短语被丢弃、`answer()` 在「卡片还在等」的检查处 early return，面板永久停在 `Confirm(windowOpen=false)`。
+改成先等机制、再等投影。
+
+如果当时把 20 秒改成 60 秒，大概也能跑出 10/10 —— 但那是用一个更大的赌注掩盖一个真实的永久卡住，
+下一次负载更高时会以更难看的方式回来。

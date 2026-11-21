@@ -238,6 +238,134 @@ assertEquals(1, session.allows)
 
 **验证**：`RealCallControllerTest` 单类 `--rerun-tasks` 绿。随后重跑 10 次（见 §四.六）。
 
+## 四点六、第二轮与第三轮：一个真实的「5 秒判决」问题
+
+第二轮（树指纹 `ade61550`）冻结串行 10 次只有 6/10：
+
+```
+run1 0  run2 0  run3 1  run4 1  run5 0  run6 1  run7 1  run8 0  run9 1  run10 0
+```
+
+失败分布：`ChainFix1Test.aTapOnTheStillPendingRequestSends`（3 次）、
+`ChainFix1Test.aNeedsYouUpdateDuringVerificationDoesNotReopenTheMicrophone`（2 次）、
+`RealCallControllerTest.aSpokenConfirmAllowsExactlyOnce`、`DeleteRaceGateTest.theItemItselfStillDeletes`。
+
+### 三个原因，都不是「再多等一会儿」
+
+**1. 我的等待助手把超时吞了（`DeleteRaceGateTest`）。**
+`awaitNode` 超时后**静默返回**，下一行 `onFirst()` 于是在空节点列表上抛
+`ArrayIndexOutOfBoundsException`。报告里看起来像助手自己崩了，实际是「抽屉里那个条目一直没出现」。
+改成超时抛错，并把当时屏幕上有多少个可点控件写进消息。
+
+**2. 存储 fake 有 `clear()` + `addAll()` 的窗口（同一个文件的 AIOOBE 之外的另一半）。**
+`Memory.save` 先清空再填入，测试线程正好在两步之间 `load()` 就读到空历史 ——
+而空历史对 `awaitStorageSize(0)` 和「删除成功」**无法区分**。改成一次性替换不可变快照。
+
+**3. 5 秒预算在 load 9–12 的机器上是在测机器（主因）。**
+这三个测试**没有一个在等一段时长**，它们都在等一个异步状态机到达某个状态。
+5 秒只是对吞吐量的猜测；猜输时产生的失败与代码无关。同一子集在机器安静时连过两次。
+所有等待助手预算改为 **20 秒**：通过的跑照样一满足条件就返回，20 秒只是判决上限，不是计时模型。
+明确**不是**「允许等超时」——唯一以超时为被测对象的 `aStaleWindowIdCannotAnswerTheNextWindow`
+自己传 300 ms。
+
+### 一个试过又回退的改法（记录教训）
+
+我一度把两个测试套件的 confirm 窗口从 3 秒提到 60 秒，想消除「窗口过期」竞态。结果**三个测试变红**：
+`aDenyButtonAlsoDeniesExactlyOnce`、`theMicrophoneIsClosedWhileVerifyingAndReopensAfterwards`、
+`aNeedsYouUpdateDuringVerificationDoesNotReopenTheMicrophone` —— 它们依赖那个窗口**关闭**。
+已 `git checkout` 回退。错的是预算，不是窗口。
+
+### 一个必须记住的过程错误
+
+这一轮我**又**在 10 次循环跑着的时候改了 `DeleteRaceGateTest.kt`（`bg_74`），
+于是那次循环的数据作废、我只能杀掉重来。`bg_76` 同样因为我要改测试而中止。
+教训重复一次：**循环一旦启动，一个字节都不能改**；要改就先杀循环、改完、再从头跑。
+
+## 四点七、第三轮 8/10，以及真正的根因：等的是投影，用的却是机制
+
+第三轮（树指纹 `a76aa8d9`，20 秒预算）冻结串行 10 次 **8/10**：
+
+```
+run1 1  run2 0  run3 0  run4 1  run5 0  run6 0  run7 0  run8 0  run9 0  run10 0
+```
+
+两次失败的形态**完全一致**，XML 里写得很清楚（这次每轮都存了 XML）：
+
+```
+run1  aSpokenConfirmAllowsExactlyOnce
+      panel stayed Confirm(requestId=5, windowOpen=false) (unlock up)   time=20.076
+run4  aNeedsYouUpdateDuringVerificationDoesNotReopenTheMicrophone
+      panel stayed Confirm(requestId=901, windowOpen=false)            time=20.078
+```
+
+`time` 正好是 20 秒——**不是慢，是永久卡住**。这个区别很关键：前一轮我把预算从 5 秒提到 20 秒，
+如果这次又是"刚好差一点"，说明预算还不够；但正好卡满 20 秒说明状态机根本没往前走，
+再多预算也没用。**是 20 秒的整数值救了我，让我没有继续加时间。**
+
+### 根因：两套时钟，我一直在等错的那套
+
+| | 机制 | 投影 |
+|---|---|---|
+| 谁 | `VoiceConversation.openWindowId` | `CallUi.Confirm.windowOpen` |
+| 归属 | `onConfirmHeard` 按它归属短语 | 由 `publish()` 从对话状态推导 |
+| 时钟 | **墙钟**（`awaitConfirm` 里 `clock()` 对 3 秒 deadline） | 由 collector 稍后绘制 |
+| 谁需要它 | `answer()` 的「卡片还在等」检查 | 断言/显示 |
+
+测试一直等**投影**（`windowOpen=true`），然后去用**机制**（`allow()` / `onConfirmHeard`）。
+collector 画投影要晚一拍，而对话的窗口是墙钟的 3 秒——等投影成立时，机制可能**刚好过期**。
+过期之后：
+
+- `onConfirmHeard` 里 `windowId != openWindowId` → 返回 null，短语被丢弃；
+- `answer()` 里 `stillPending?.requestId != target.requestId` 或 `gate.consume` 失败 → **early return**。
+
+两条路都让面板停在 `Confirm(windowOpen=false)`，且**再也不动**。
+
+### 改法
+
+`awaitConfirmWindowOpen` 先等**对话的窗口**（并显式接收 `conversation`），再等面板显示出它。
+`ChainFix1Test` 那条在 `controller.allow()` 前同样先 `awaitConversation { AwaitingConfirm }`。
+两者在窗口根本没开、或面板没跟上时仍然失败——没有放松任何断言。
+
+> 这就是 §二里「形状 B」的终极版本：我原来的写法是「等面板，然后读/用别的东西」，
+> 而正确写法是「等你要用的那个东西」。之前修的那些都是同一类，只是这一处多了一层中间层，
+> 于是更难看出来。
+
+## 四点八、最终验收：10/10 + 四模块
+
+树指纹 `727e8c2f`，**一次连续、无编辑、无并发 gradle** 的串行 10 次：
+
+```
+run1 0  run2 0  run3 0  run4 0  run5 0
+run6 0  run7 0  run8 0  run9 0  run10 0
+```
+
+跑前指纹 `727e8c2f`，跑完 `727e8c2f`（**未改一个字节**）。每轮都存了完整 XML。
+
+随后四模块串行（各自 `--rerun-tasks`）：
+
+| 模块 | exit | 用例数 |
+|---|---|---|
+| `:m0c-core:test` | 0 | 586 |
+| `:m0c-lib:testDebugUnitTest` | 0 | 154 |
+| `:agent:testDebugUnitTest` | 0 | 730 |
+| `:appui:testDebugUnitTest` | 0 | 345 |
+
+**合计 1815 个用例，全部 exit=0。**
+
+### 四轮循环的总账（同一棵树上的演进）
+
+| 轮次 | 结果 | 那次暴露的东西 |
+|---|---|---|
+| 1（`79691b91`，5 秒预算） | 9/10 | 断言写进了谓语里（`Verifying` 与 `allow()` 之间的一条指令） |
+| 2（`ade61550`） | 6/10 | `awaitNode` 吞超时；`Memory` 的 `clear()+addAll()` 窗口；5 秒预算在 load 12 上测的是机器 |
+| 3（`a76aa8d9`，20 秒预算） | 8/10 | 等投影、用机制（两套时钟）；`time=20.07x` 证明是**死锁**不是慢 |
+| 4（`727e8c2f`） | **10/10** | — |
+
+**这个演进本身是结论**：每一轮都不是「再多等一会儿」能解决的，而是修掉了一个具体形状。
+如果我在第 3 轮把 20 秒改成 60 秒，跑出来大概也是 10/10 —— 但那会掩盖一个真实的永久卡住，
+并且在下一次负载更高时以更难看的方式回来。
+**`time` 是整数 20.07x 这一点是决定性证据**：慢会落在 20 秒以内任何位置，死锁只会卡满。
+
 ## 五、报告
 
 `loop/specs/APPUI-DEFLAKE-REPORT.md` 已写（内容与本笔记一致但更偏结构说明）。
