@@ -279,6 +279,8 @@ internal class DisplayAgentLoop(
         val stallPolicy = StallPolicy()
         /** The one change-of-approach line, shown to the planner on the turn after a stall was reported. */
         var nudge: String? = null
+        /** The settled screen the previous turn ended on, if this turn may start from it. */
+        var pendingObservation: Observation? = null
         /** Popups closed in this step and in this run: Poki's per-step and per-run bounds. */
         var popupsClosedThisStep = 0
         var popupsClosedThisRun = 0
@@ -304,7 +306,10 @@ internal class DisplayAgentLoop(
             }
             if (elapsed.budgetNow() - startAt >= budget.maxDurationMs) return LoopResult.HandedBack(LoopHandback.TIME)
 
-            val observation = observe()
+            // A settled screen from the previous turn is reused: the effect verdict already read it, and reading
+            // the tree twice for one moment is both slower and a chance for the two reads to disagree.
+            val observation = pendingObservation ?: observe()
+            pendingObservation = null
 
             // Something that is not the task's app is drawn over it: reported once, and never counted as one of
             // the route's steps (it is something in the way, not something the task does).
@@ -568,14 +573,17 @@ internal class DisplayAgentLoop(
                                 emit(StepEvent.Appended(runId, result.line))
                                 done += result.line
                             }
-                            // Did that actually do anything? An action is fire-and-forget: the engine reports
-                            // success and the next turn is planned against a screen that may not have moved. The
-                            // model is told, so it tries something else instead of repeating itself — Mika's
-                            // InterfaceDiff decisions, not a second rule invented here.
-                            val after = observe()
+                            // Did that actually do anything?
+                            //
+                            // The verdict is taken **after** settling, on the screen the loop will plan against
+                            // next. Judging first read the tree of a page mid-transition, where a perfectly good
+                            // tap looks like no change — on a device that would have told the model "do something
+                            // different" every turn. The settled observation is kept so the next iteration reuses
+                            // it instead of reading the tree a second time.
+                            val settled = settle()
                             val effect = dev.pocketagent.engine.ActionEffect.judge(
                                 before = effectNodes(observation),
-                                after = effectNodes(after),
+                                after = effectNodes(settled),
                             )
                             if (effect == dev.pocketagent.engine.ActionEffect.Kind.NoEffect) {
                                 nudge = "the last action had no effect: the screen did not change. Do something " +
@@ -595,7 +603,9 @@ internal class DisplayAgentLoop(
                                 }
                                 StallVerdict.Continue -> Unit
                             }
-                            settle()
+                            // `settle()` already ran above, for the effect verdict: the screen it returned is the
+                            // one this turn ended on, and the next iteration starts from it.
+                            pendingObservation = settled
                             afterTurn()
                         }
                         TaskState.NEEDS_OWNER, TaskState.HANDOFF -> {
