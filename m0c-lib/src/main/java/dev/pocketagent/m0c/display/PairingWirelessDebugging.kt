@@ -100,6 +100,22 @@ class PairingWirelessDebugging(
         startPairingService()
     }
 
+    /**
+     * Our own window on the owner's time ran out (or the service was stopped by the system before they finished).
+     *
+     * Deliberately *not* a failure: nothing was attempted, so there is no wrong code and no dead port to report —
+     * the honest state is the one they can retry from, plus a sentence saying the wait is over. It is also the
+     * path that makes the platform's limit harmless: by the time the system would act, this already ran.
+     */
+    fun onWaitExpired() {
+        if (!pairing) return
+        pairing = false
+        pairingPort = -1
+        stopPairingService()
+        mutableState.value = if (hasPairingKey()) lastLinkedState() else DebugConnectionState.Unpaired
+        notice(PairingNotice.WaitExpired)
+    }
+
     override fun cancelPairing() {
         if (!pairing) return
         pairing = false
@@ -392,6 +408,14 @@ sealed interface PairingNotice {
     data class PortFound(val port: Int) : PairingNotice
     data object Paired : PairingNotice
     data object Forgotten : PairingNotice
+
+    /**
+     * The wait for a code ended without one: our own [PairingWindow] ran out, or the system stopped the service.
+     *
+     * Its own notice rather than a [Failed]: nothing was attempted, so there is no code to blame, and the next
+     * step is "start again" rather than "check the code you typed".
+     */
+    data object WaitExpired : PairingNotice
     data object Cancelled : PairingNotice
     data class Failed(val reason: PairingFailure) : PairingNotice
 }

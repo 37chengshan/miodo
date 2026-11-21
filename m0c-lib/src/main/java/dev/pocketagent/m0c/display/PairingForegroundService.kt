@@ -38,6 +38,10 @@ import dev.pocketagent.m0c.R
 class PairingForegroundService : Service() {
 
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
+    /** When this attempt began, from the intent that started it; [PairingWindow] bounds the wait from here. */
+    private var startedAtMs: Long = 0L
+    /** The scheduled end of the wait, so a cancel/second start cannot leave two of them running. */
+    private var expiry: Runnable? = null
     private val finder by lazy { PairingPortFinder(this) }
     private var cancelSearch: Runnable? = null
     private var port: Int = -1
@@ -94,8 +98,10 @@ class PairingForegroundService : Service() {
                 // Fall through to a fresh search (a new port may exist).
             }
         }
+        if (startedAtMs == 0L) startedAtMs = System.currentTimeMillis()
         startForegroundSafely(searching())
         startSearch()
+        scheduleExpiry()
         return START_REDELIVER_INTENT
     }
 
@@ -104,11 +110,7 @@ class PairingForegroundService : Service() {
             startForeground(
                 ID,
                 notification,
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
-                } else {
-                    0
-                },
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) serviceType else 0,
             )
         } catch (t: Throwable) {
             // Outside the allowed window Android refuses; the notice is still posted so the owner can act.
@@ -135,6 +137,48 @@ class PairingForegroundService : Service() {
 
     private fun promptAgain() {
         manager.notify(ID, if (port > 0) found(port) else searching())
+    }
+
+    /**
+     * Ends the wait at [PairingWindow.WAIT_MS] whether or not the owner has typed anything.
+     *
+     * This is the half that makes the platform's clock irrelevant: the service stops itself while it is still
+     * inside its foreground window, instead of being killed by the system at the platform's limit (which is what
+     * ANR'd on 5560 after the owner spent three minutes finding Developer options). The state goes back to a
+     * retryable one and the owner reads a sentence rather than watching the app freeze.
+     */
+    private fun scheduleExpiry() {
+        expiry?.let { handler.removeCallbacks(it) }
+        val delay = (PairingWindow.deadlineFrom(startedAtMs) - System.currentTimeMillis()).coerceAtLeast(0)
+        val task = Runnable { expire() }
+        expiry = task
+        handler.postDelayed(task, delay)
+    }
+
+    private fun expire() {
+        expiry = null
+        Log.i(TAG, "pairing wait expired after ${PairingWindow.WAIT_MS}ms")
+        // The state machine owns the sentence and the state; this only gives the foreground slot back.
+        runCatching { VdPairing.install(applicationContext).onWaitExpired() }
+        stopSelfCleanly()
+    }
+
+    /**
+     * The system's own deadline for this service type.
+     *
+     * With `connectedDevice` there is none for this work (the ~3 minute limit belonged to `shortService`), so this
+     * exists for the case where the type cannot be honoured — a phone that refuses `startForeground` with it, or a
+     * future type that does carry a limit. It must do exactly what a timeout handler is for: stop, quickly, and
+     * leave a state the owner can retry from. The log line is deliberately one string, because the ANR trace
+     * quotes the platform's own message and this is the line that says what *we* did about it.
+     */
+    override fun onTimeout(startId: Int) = onTimeout(startId, 0)
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "onTimeout startId=$startId fgsType=$fgsType; stopping before the system escalates")
+        // A pending code entry is not a failure: say the wait is over and let them start again.
+        runCatching { VdPairing.install(applicationContext).onWaitExpired() }
+        stopSelfCleanly()
     }
 
     private fun onCode(replyPort: Int, code: String) {
@@ -230,6 +274,8 @@ class PairingForegroundService : Service() {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
 
     private fun stopSelfCleanly() {
+        expiry?.let { handler.removeCallbacks(it) }
+        expiry = null
         cancelSearch?.run()
         cancelSearch = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -237,6 +283,8 @@ class PairingForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        expiry?.let { handler.removeCallbacks(it) }
+        expiry = null
         cancelSearch?.run()
         cancelSearch = null
         super.onDestroy()
@@ -261,6 +309,23 @@ class PairingForegroundService : Service() {
         const val EXTRA_CODE = "pairing_code"
         /** A pairing code is valid for two minutes; searching much longer than that finds a dead record. */
         private const val SEARCH_TIMEOUT_MS = 90_000L
+
+        /**
+         * The foreground service type, in one place because three things have to agree on it: this service, the
+         * manifest, and a test that asserts they do.
+         *
+         * `connectedDevice`, not `shortService`. `shortService` is documented as "about 3 minutes" and the limit
+         * is not negotiable from inside the app — on 5560 the owner spent three minutes finding Developer options
+         * for their *first* pairing and the system ANR'd the app for it. `connectedDevice` has no such limit and
+         * is the honest description of this work: it drives a Wi-Fi debugging channel to another device (this
+         * phone's own adbd). Its prerequisite (one of the CHANGE_* / NFC permissions) is declared in the manifest —
+         * CHANGE_WIFI_STATE, which the port scan and mDNS genuinely use.
+         *
+         * `specialUse` was the alternative and is worse here: it needs a `<property>` justification Google asks
+         * apps to defend at review time, and it is a catch-all that tells the platform nothing. `connectedDevice`
+         * is the specific type for exactly this.
+         */
+        val serviceType: Int = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
 
         fun start(context: Context) {
             val intent = Intent(context, PairingForegroundService::class.java)
@@ -299,6 +364,8 @@ class PairingForegroundService : Service() {
                 PairingNotice.Paired -> R.string.vd_pair_ok to R.string.vd_pair_ok_hint
                 PairingNotice.Forgotten -> R.string.vd_pair_forgotten to R.string.vd_pair_forgotten_hint
                 PairingNotice.Cancelled -> R.string.vd_pair_cancelled to R.string.vd_pair_cancelled
+                // Not a failure: nothing was attempted, and the code they never typed is not the problem.
+                PairingNotice.WaitExpired -> R.string.vd_pair_expired to R.string.vd_pair_expired_hint
                 is PairingNotice.Failed -> when (notice.reason) {
                     PairingFailure.WRONG_CODE -> R.string.vd_pair_code_wrong to R.string.vd_pair_code_wrong_hint
                     PairingFailure.NO_PORT -> R.string.vd_pair_no_port to R.string.vd_pair_no_port_hint
@@ -343,6 +410,7 @@ class PairingForegroundService : Service() {
             PairingNotice.Paired -> context.getString(R.string.vd_pair_ok)
             PairingNotice.Forgotten -> context.getString(R.string.vd_pair_forgotten)
             PairingNotice.Cancelled -> context.getString(R.string.vd_pair_cancelled)
+            PairingNotice.WaitExpired -> context.getString(R.string.vd_pair_expired)
             is PairingNotice.Failed -> when (notice.reason) {
                 PairingFailure.WRONG_CODE -> context.getString(R.string.vd_pair_code_wrong)
                 PairingFailure.NO_PORT -> context.getString(R.string.vd_pair_no_port)

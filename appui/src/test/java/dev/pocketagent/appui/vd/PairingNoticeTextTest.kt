@@ -46,6 +46,8 @@ class PairingNoticeTextTest {
             PairingNotice.Paired,
             PairingNotice.Forgotten,
             PairingNotice.Cancelled,
+            // PAIR-FGS: the wait ending without a code has its own sentence, so it can never read as a failure.
+            PairingNotice.WaitExpired,
             PairingNotice.Failed(PairingFailure.WRONG_CODE),
             PairingNotice.Failed(PairingFailure.NO_PORT),
             PairingNotice.Failed(PairingFailure.OTHER),
