@@ -154,6 +154,10 @@ fun shortcuts(lang: String): List<Shortcut> = if (lang.startsWith("zh")) listOf(
     Shortcut("com.instagram.android", "Instagram", "Post today’s photo", "In Instagram, post today’s photo", 0xFFE1306C),
 )
 
+/** System Settings under the package names ROMs ship it as. */
+internal fun isSettingsPackage(pkg: String): Boolean =
+    pkg == "com.android.settings" || pkg.endsWith(".settings") && (pkg.startsWith("com.vivo") || pkg.startsWith("com.iqoo") || pkg.startsWith("com.miui") || pkg.startsWith("com.coloros") || pkg.startsWith("com.oplus") || pkg.startsWith("com.huawei") || pkg.startsWith("com.samsung"))
+
 /** The app's own icon when installed; otherwise a brand-coloured tile with its first letter. */
 @Composable
 fun AppIcon(pkg: String, name: String, brand: Long, size: Dp, modifier: Modifier = Modifier) {
@@ -162,6 +166,10 @@ fun AppIcon(pkg: String, name: String, brand: Long, size: Dp, modifier: Modifier
     val icon = remember(pkg) { runCatching<Drawable> { ctx.packageManager.getApplicationIcon(pkg) }.getOrNull()?.toBitmap(px, px)?.asImageBitmap() }
     val shape = RoundedCornerShape(size * 0.225f)
     if (icon != null) Image(BitmapPainter(icon), null, modifier.size(size).clip(shape))
+    // M05: a Settings task whose icon cannot be read gets a gear, not the first letter of "设置" on a brand tile.
+    else if (isSettingsPackage(pkg)) Box(modifier.size(size).clip(shape).background(Color(0xFF8E8E93)), contentAlignment = Alignment.Center) {
+        GlyphIcon(Glyph.Gear, Color.White, size = size * 0.6f)
+    }
     else Box(modifier.size(size).clip(shape).background(Color(brand)), contentAlignment = Alignment.Center) {
         BasicText(name.take(1), style = TextStyle(color = if (brand == 0xFFFFDA00 || brand == 0xFFFFC300 || brand == 0xFFFBBC04) Color(0xFF222222) else Color.White, fontSize = IosType.caption, fontWeight = FontWeight.Bold))
     }

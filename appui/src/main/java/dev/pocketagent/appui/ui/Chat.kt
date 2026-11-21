@@ -1,5 +1,6 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.derivedStateOf
@@ -162,9 +163,6 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { if (draft.isBlank()) runCatching { focusManager.clearFocus() } }
     val feel = rememberFeel()
     val zh = lang.startsWith("zh")
-    val renamedLine = stringResource(R.string.rename_ok)
-    val renameEmpty = stringResource(R.string.rename_empty)
-    val userRenamedLine = stringResource(R.string.rename_user_ok)
     // What you feel: an answer arriving, a task needing your yes (once), a task done.
     // Spec MO4/MO5/MO11: a soft tick for new lines only while a task runs; ordinary chat and the approval card arriving are silent.
     LaunchedEffect(ui.rows.size) { if (ui.busy && ui.rows.lastOrNull() is Row.Assistant && ui.rows.size > 1) feel.received() }
@@ -242,13 +240,6 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 // Ask again once the task has been answered, in other words: asking "first time we meet, what do I
                 // call you?" right under the request read as not having heard it.
                 if (nameAsks++ == 0) askAgainAfter = session.state.value.rows.size else names.skip()
-            }
-        } else if (attachments.isEmpty() && renameReply(draft, zh) != null) {
-            val said = draft.trim(); draft = ""
-            when (val r = renameReply(said, zh)!!) {
-                is Rename.Agent -> { names.save(r.name, names.user); session.answer(said, renamedLine.format(r.name)) }
-                is Rename.User -> { names.save(names.agent, r.name); session.answer(said, userRenamedLine.format(r.name)) }
-                Rename.Empty -> session.answer(said, renameEmpty)
             }
         } else if (attachments.isEmpty() && easterEgg(draft, zh) != null) {
             val said = draft.trim(); draft = ""
@@ -354,7 +345,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = home, working = working, dark = t.dark) }
             // composerH is the field alone; under it sit the gesture bar and 12 dp (C2), so the last row clears both.
-            CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame, LocalFix provides fix) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
+            CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame, LocalFix provides fix, LocalRunProgress provides ui.progress) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
                 onReply = { id, text -> replyTo = id to text },
             ) }
         }
@@ -994,7 +985,7 @@ private fun Bubble(
                 Spacer(Modifier.height(4.dp))
             }
             Box {
-                BasicText(text,
+                BasicText(if (outgoing) androidx.compose.ui.text.AnnotatedString(text) else formatAssistantText(text),
                     Modifier.graphicsLayer { scaleX = sink; scaleY = sink }
                         // TalkBack: the long press is an action, not a gesture to discover.
                         .semantics { if (outgoing || onReply != null) customActions = accessibilityActions(actions, { menu = false }) }
@@ -1118,18 +1109,28 @@ private fun NameMenu(status: Triple<String, Color, String>, onDismiss: () -> Uni
     }
 }
 
-internal sealed interface Rename { data class Agent(val name: String) : Rename; data class User(val name: String) : Rename; data object Empty : Rename }
-
-/** "把你的名字改成X" / "你以后叫X" / "Change your name to X" renames the agent; "以后叫我X" / "call me X" renames you. */
-internal fun renameReply(text: String, zh: Boolean): Rename? {
-    val s = text.trim()
-    fun clean(x: String) = x.trim().trim('「', '」', '"', '“', '”', '\'').trimEnd('。', '.', '!', '！', '~', '～', '吧', '呀', '啦').trim().take(MAX_NAME)
-    val agent = Regex("^(把你的名字改成|你的名字改成|把名字改成|你改名叫|你改名为|改名叫|改名为|以后你就?叫|你以后就?叫|change your name to|rename yourself to|your name is now|your name is)\\s*(.*)$", RegexOption.IGNORE_CASE).find(s)
-    if (agent != null) return clean(agent.groupValues[2]).let { if (it.isEmpty()) Rename.Empty else Rename.Agent(it) }
-    val user = Regex("^(以后叫我|以后请叫我|from now on call me|please call me)\\s*(.*)$", RegexOption.IGNORE_CASE).find(s)
-    if (user != null) return clean(user.groupValues[2]).let { if (it.isEmpty()) Rename.Empty else Rename.User(it) }
-    return null
-}
+/**
+ * The assistant's reply as shown: paired `**…**` becomes bold (M05 — "当前 Wi-Fi 是 **HBNU**" showed its asterisks).
+ *
+ * Only that one mark, on purpose: no links, no HTML, no tool markup. A `**` without a partner, an empty pair or
+ * a pair spanning a line break stays literal, so a broken reply reads as typed. Copy uses the raw text, not this.
+ */
+internal fun formatAssistantText(raw: String): androidx.compose.ui.text.AnnotatedString =
+    androidx.compose.ui.text.buildAnnotatedString {
+        var i = 0
+        while (i < raw.length) {
+            val open = raw.indexOf("**", i)
+            val close = if (open < 0) -1 else raw.indexOf("**", open + 2)
+            val inner = if (close < 0) null else raw.substring(open + 2, close)
+            if (open < 0 || close < 0 || inner.isNullOrBlank() || '\n' in inner) {
+                if (open < 0 || close < 0) { append(raw.substring(i)); break }
+                append(raw.substring(i, open + 2)); i = open + 2; continue
+            }
+            append(raw.substring(i, open))
+            withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.SemiBold)) { append(inner) }
+            i = close + 2
+        }
+    }
 
 /** Gap between the gesture bar and the field (tt 2026-11-18: a little higher than the first 12 dp). */
 private val FIELD_LIFT = 24.dp

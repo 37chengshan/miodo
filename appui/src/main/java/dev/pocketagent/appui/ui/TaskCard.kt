@@ -1,5 +1,7 @@
 package dev.pocketagent.appui.ui
 
+import androidx.compose.ui.semantics.liveRegion
+import dev.pocketagent.agent.display.textKey
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -91,6 +93,9 @@ val LocalLiveFrame = compositionLocalOf<dev.pocketagent.agent.LiveFrame?> { null
  */
 val LocalFix = compositionLocalOf<((dev.pocketagent.appui.ui.Need) -> Unit)?> { null }
 
+/** M02: what the running task is doing or waiting for, so its card can say it instead of only counting seconds. */
+val LocalRunProgress = compositionLocalOf<dev.pocketagent.agent.display.RunProgress?> { null }
+
 @Composable
 fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null) {
     val t = tint
@@ -131,6 +136,13 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null)
                 val took = ((task.endedAt ?: now) - task.startedAt).coerceAtLeast(0) / 1000
                 val clock = "%d:%02d".format(took / 60, took % 60)
                 val reasonText = task.reason
+                val progress = LocalRunProgress.current
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val waitLine = progress?.reason?.takeIf { blue }?.let { r ->
+                    remember(r, progress.app, task.app) {
+                        dev.pocketagent.agent.ResourcesTexts(ctx).text(r.textKey, progress.app ?: task.app)
+                    }
+                }
                 val line: String = when {
                     // The reason leads: "the model service rejected the key" is the thing to read, and the
                     // old line ("Settings, not finished") repeated the title and explained nothing.
@@ -138,10 +150,17 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null)
                     task.state == TaskState.Done -> stringResource(R.string.task_done_in, clock)
                     task.state == TaskState.Failed -> stringResource(R.string.task_failed, task.app)
                     task.state == TaskState.Stopped -> stringResource(R.string.task_stopped, task.app)
-                    // The title already names the app: the running line is only the clock.
-                    else -> clock
+                    // The title already names the app: the running line is the clock, led by what the run is waiting
+                    // for when it waits (M02 — tt on the vivo: a card that only counted seconds while WeChat showed nothing).
+                    else -> waitLine?.let { "$it · $clock" } ?: clock
                 }
-                BasicText(line, maxLines = 1, style = TextStyle(color = soft, fontSize = if (over) IosType.footnote else IosType.caption))
+                androidx.compose.animation.AnimatedContent(line, transitionSpec = {
+                    androidx.compose.animation.fadeIn(tween(140, easing = HomeMotion.easeOut)) togetherWith androidx.compose.animation.fadeOut(tween(90))
+                }, contentKey = { it.substringBefore(" · ") }, label = "taskLine") { shown ->
+                    BasicText(shown, Modifier.semantics { if (waitLine != null) liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
+                        maxLines = if (waitLine != null) 2 else 1, overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(color = soft, fontSize = if (over) IosType.footnote else IosType.caption))
+                }
             }
             if (over) EndMark(task.state)
         }

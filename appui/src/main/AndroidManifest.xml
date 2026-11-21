@@ -24,6 +24,10 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- M05: the Settings app has no launcher entry on some ROMs (vivo), so its icon was not visible to us. -->
+        <intent>
+            <action android:name="android.settings.SETTINGS" />
+        </intent>
     </queries>
     <application
         android:allowBackup="false"

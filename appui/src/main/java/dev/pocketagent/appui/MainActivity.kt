@@ -15,6 +15,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import dev.pocketagent.appui.glass.LocalCovered
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.AnimatedVisibility
@@ -265,15 +266,14 @@ class MainActivity : ComponentActivity() {
             // owner asked it to. The tokens themselves are unchanged.
             val look = remember { dev.pocketagent.appui.ui.AppearancePrefs(applicationContext) }
             val systemDark = isSystemInDarkTheme()
-            val mode = remember { mutableStateOf(look.mode) }
-            val accent = remember { mutableStateOf(look.accent) }
-            val dark = when (mode.value) {
+            // M04: AppearancePrefs listens to its store, so a theme changed by a sentence (or the page) applies at once.
+            val dark = when (look.mode) {
                 dev.pocketagent.appui.ui.ThemeMode.System -> systemDark
                 dev.pocketagent.appui.ui.ThemeMode.Light -> false
                 dev.pocketagent.appui.ui.ThemeMode.Dark -> true
             }
             val t = Tint(dark).let { base ->
-                base.copy(blue = androidx.compose.ui.graphics.Color(if (dark) accent.value.dark else accent.value.light))
+                base.copy(blue = androidx.compose.ui.graphics.Color(if (dark) look.accent.dark else look.accent.light))
             }
             val names = rememberNames()
             CompositionLocalProvider(
@@ -287,6 +287,13 @@ class MainActivity : ComponentActivity() {
                 // Settings opened to fix the model (or by the debug deep link) starts on the model page.
                 var settingsAtModel by remember { mutableStateOf(intent.getStringExtra("page") == "model") }
                 var drawer by remember { mutableStateOf(intent.getStringExtra("page") == "drawer") }
+                // M04: "打开模型设置" from a sentence lands on that page; back from it closes settings again.
+                var settingsStart by remember { mutableStateOf<String?>(null) }
+                DisposableEffect(Unit) {
+                    val port = dev.pocketagent.appui.settings.AppSettings.port
+                    port?.openPage = { page -> settingsStart = page.wire; drawer = false; settings = true }
+                    onDispose { port?.openPage = null }
+                }
                 var modelFromWelcome by remember { mutableStateOf(false) }
                 // BCD-D D1: 「开始使用」used to cross-dissolve straight onto the message field — a black button and a
                 // white field sat in the same place for 300 ms, which read as "the button turned into a black input
@@ -373,7 +380,7 @@ class MainActivity : ComponentActivity() {
                     }
                     }
                     RisingSheet(settings, onDismiss = { settings = false }, onSettled = { settingsCover = it }) {
-                        androidx.compose.runtime.key(settingsAtModel, settingsAtPairing) { SettingsScreen(onClose = { settings = false }, onWelcome = { settings = false; drawer = false; welcomed = false }, startAtModel = settingsAtModel, startAtPairing = settingsAtPairing) }
+                        androidx.compose.runtime.key(settingsAtModel, settingsAtPairing, settingsStart) { SettingsScreen(onClose = { settings = false; settingsStart = null }, onWelcome = { settings = false; settingsStart = null; drawer = false; welcomed = false }, startAtModel = settingsAtModel, startAtPairing = settingsAtPairing, startAt = settingsStart) }
                     }
                     // BCD-D D1: it leaves on its own over the page colour (a fade, no scale-out over the field).
                     AnimatedVisibility(!welcomed, enter = fadeIn(tween(Motion.fadeMs, easing = Motion.easeOut))) {

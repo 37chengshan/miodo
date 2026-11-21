@@ -51,8 +51,14 @@ class PrefsPlanner(context: Context) : dev.pocketagent.agent.Planner {
 private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Appearance, Approval, Setup, About, RunMode, Pairing, Live, Schedules, Care }
 
 @Composable
-fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boolean = false, startAtPairing: Boolean = false) {
-    val start = if (startAtModel) SettingsPage.Model else if (startAtPairing) SettingsPage.Pairing else SettingsPage.Main
+fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boolean = false, startAtPairing: Boolean = false, startAt: String? = null) {
+    // startAt: a page a sentence asked for (M04 wire names); back from it closes, like the model/pairing deep links.
+    val asked = when (startAt) {
+        "model" -> SettingsPage.Model; "voice" -> SettingsPage.Voice; "pairing" -> SettingsPage.Pairing
+        "approval" -> SettingsPage.Approval; "appearance" -> SettingsPage.Appearance; "schedules" -> SettingsPage.Schedules
+        "shortcuts" -> SettingsPage.Shortcuts; "live" -> SettingsPage.Live; else -> null
+    }
+    val start = asked ?: if (startAtModel) SettingsPage.Model else if (startAtPairing) SettingsPage.Pairing else SettingsPage.Main
     var page by remember { mutableStateOf(start) }
     var depth by remember { mutableIntStateOf(if (start != SettingsPage.Main) 1 else 0) }
     val go = { p: SettingsPage -> page = p; depth = if (p == SettingsPage.Main) 0 else 1 }
@@ -62,7 +68,7 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
             (slideOutHorizontally(tween(320)) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(160)))
     }, label = "settings") { p ->
         // Opened straight at the model page (welcome, the notice): back returns to where it came from.
-        val back = { if ((startAtModel && p == SettingsPage.Model) || (startAtPairing && p == SettingsPage.Pairing)) onClose() else go(SettingsPage.Main) }
+        val back = { if ((startAtModel && p == SettingsPage.Model) || (startAtPairing && p == SettingsPage.Pairing) || (asked != null && p == asked)) onClose() else go(SettingsPage.Main) }
         when (p) {
             SettingsPage.Main -> MainSettings(onClose, go, onWelcome)
             SettingsPage.Names -> NamesPage(back)
