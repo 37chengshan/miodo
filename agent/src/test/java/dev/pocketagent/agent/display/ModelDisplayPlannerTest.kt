@@ -48,7 +48,12 @@ class ModelDisplayPlannerTest {
         // `tap_text` is the one action a page with no accessibility tree allows: the model taps a recognised
         // line's centre, and the gate dispatches it as a coordinate tap (TAP_XY), never as a semantic click.
         assertEquals(
-            listOf("tap_text", "tap", "type", "scroll", "back", "wait", "done", "ask_user"),
+            // W1b added scroll_to and wait_until: a search and a wait each need several reads, and letting the
+            // model do them by hand costs a turn per swipe and lets it act on a screen it has not read since the
+            // move. Both submit gestures through the same gate as any other action.
+            listOf(
+                "tap_text", "tap", "type", "scroll", "back", "wait", "scroll_to", "wait_until", "done", "ask_user",
+            ),
             names,
         )
         // The one tool that must never appear: which app to open was decided before the loop started.

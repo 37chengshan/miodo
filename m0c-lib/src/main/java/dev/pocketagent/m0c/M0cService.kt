@@ -172,6 +172,15 @@ class M0cService : AccessibilityService() {
             dev.pocketagent.m0c.display.VdPairing.observeWith { event, fields -> recorder.record(event, fields) }
             dev.pocketagent.m0c.display.VdPairing.attachService(this)
         }
+        // W1d: this connect is itself the evidence that the service is running, and it is the first moment a
+        // repair's outcome can be checked. The care facade then owns the locks, the unlock gate and the mute
+        // ledger for every run that follows.
+        care = dev.pocketagent.m0c.care.DeviceCare.install(
+            context = this,
+            packageName = packageName,
+            serviceClass = javaClass.name,
+            shell = { shellTransport },
+        ).also { it.publishAccessibility(listed = accessibilityListed(), connected = true) }
         Thread({ recoverIfNeeded() }, "m0c-recovery").start()
     }
 
@@ -350,6 +359,11 @@ class M0cService : AccessibilityService() {
 
     override fun onDestroy() {
         Log.i(TAG, "svc-destroy")
+        // W1d: the service going away is the most common way the owner loses "the app can see the screen";
+        // recording it here is what lets the next launch say "it was switched off" instead of showing NO_VIEW.
+        runCatching { care?.publishAccessibility(listed = accessibilityListed(), connected = false) }
+        runCatching { care?.close() }
+        care = null
         authenticator.abortPending()
         ApprovalActivity.finishCurrent()
         capsuleUi.destroy()
@@ -996,10 +1010,64 @@ class M0cService : AccessibilityService() {
     /** True when any virtual display is currently registered, whatever display the caller resolved. */
     fun hasAnyVirtualDisplay(): Boolean = displayLeases.isNotEmpty()
 
+    /** The shell this process has, or null when there is no pairing. Read by the care facade. */
+    fun shell(): dev.pocketagent.m0c.display.ShellTransport? = shellTransport
+
     /** Installs the shell a virtual display may be launched through. Null disarms every later launch. */
     fun setShellTransport(transport: dev.pocketagent.m0c.display.ShellTransport?) {
         shellTransport = transport
+        // The mute ledger and the accessibility repair both need a channel. A phone that was rebooted while an
+        // app was muted has entries on disk and no memory of writing them, so this is where they are given back.
+        if (transport == null) return
+        val care = care ?: return
+        Thread({
+            val pending = runCatching { care.recoverMutedApps() }.getOrDefault(emptyList())
+            if (pending.isNotEmpty()) Log.w(TAG, "muted apps still to restore: ${pending.size}")
+            runCatching { care.publishAccessibility(listed = accessibilityListed(), connected = instance != null) }
+        }, "m0c-care-recover").start()
     }
+
+    /**
+     * W1d: the device-care facade — locks, the unlock gate, the mute ledger and the accessibility repair.
+     *
+     * Null until the service is connected, which is also when the session can first be asked to run anything.
+     */
+    @Volatile
+    var care: dev.pocketagent.m0c.care.DeviceCare? = null
+        private set
+
+    /**
+     * Whether [pkg] has a visible window on the owner's own screen right now.
+     *
+     * The mute decision needs this: `PLAY_AUDIO` is set per package, so muting an app the owner is using in
+     * their hands silences it for them. A window whose root cannot be read counts as "not the owner's app":
+     * guessing the other way would leave an app audible in a task, which is the smaller failure.
+     */
+    fun visibleOnMainScreen(pkg: String): Boolean = runCatching {
+        captureOcclusionWindowsOn(MAIN_DISPLAY_ID).any { it.pkg == pkg }
+    }.getOrDefault(false)
+
+    /**
+     * Whether the platform's accessibility list still contains this app's service.
+     *
+     * A `settings get`-free read: the platform's own list is the authority, and reading it needs no shell.
+     */
+    fun accessibilityListed(): Boolean = runCatching {
+        val enabled = android.provider.Settings.Secure.getInt(
+            contentResolver,
+            android.provider.Settings.Secure.ACCESSIBILITY_ENABLED,
+            0,
+        ) == 1
+        if (!enabled) return false
+        val raw = android.provider.Settings.Secure.getString(
+            contentResolver,
+            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        )
+        dev.pocketagent.m0c.care.AccessibilityList.contains(
+            raw,
+            dev.pocketagent.m0c.care.AccessibilityCommands.component(packageName, javaClass.name),
+        )
+    }.getOrDefault(false)
 
     /**
      * Builds the shell a virtual display may be launched through, from the pairing this owner already made.
@@ -1284,6 +1352,47 @@ class M0cService : AccessibilityService() {
     }
 
 
+
+    /**
+     * Runs one shell command on the task's display lease, or returns null when there is no lease to run it on.
+     *
+     * The lease's shell is the only channel with the privileges these commands need (`am display move-stack`
+     * requires MOVE_TASKS in the caller's uid); the app's own process cannot do it. Null is the honest answer for a
+     * task on the owner's screen too: there is no lease, and nothing to move.
+     */
+    fun runOnTaskDisplay(command: String, timeoutMs: Int = 15_000): String? {
+        val display = taskDisplayId()
+        if (display == MAIN_DISPLAY_ID) return null
+        val transport = displayLeases[display]?.transport ?: return null
+        return runCatching { transport.exec(command, timeoutMs) }.getOrNull()
+    }
+
+    /**
+     * Moves the root task [rootTaskId] to [toDisplayId] and proves it landed there.
+     *
+     * `am display move-stack` is unverified on API 37 and on OEM builds (VD-INTEGRATION S2 says the same), so this
+     * is built to fail: a refusal, a throw, or a listing that still shows the task where it was all answer false,
+     * and the caller keeps the task where it is rather than believing it moved.
+     *
+     * The command and its verification live in [dev.pocketagent.m0c.display.TaskMove] so they are testable without
+     * a device; this method is only the wiring.
+     */
+    fun moveTask(rootTaskId: Int, toDisplayId: Int): dev.pocketagent.m0c.display.TaskMove.MoveOutcome {
+        // The lease of the display the task is arriving at, else the one it is leaving: both are leases we hold,
+        // and either shell may run the command. With neither, `TaskMove.move` reports the refusal.
+        val transport = displayLeases[toDisplayId]?.transport ?: displayLeases[taskDisplayId()]?.transport
+        val run: (String) -> String = { command ->
+            if (transport == null) throw IllegalStateException("no_lease_shell")
+            transport.exec(command, timeoutMs = 20_000)
+        }
+        return dev.pocketagent.m0c.display.TaskMove.move(rootTaskId, toDisplayId, run)
+    }
+
+    /** Every root task, from the lease shell's own listing; null when there is no lease to ask. */
+    fun listRootTasks(): List<dev.pocketagent.m0c.display.TaskMove.RootTask>? {
+        val listing = runOnTaskDisplay(dev.pocketagent.m0c.display.TaskMove.listCommand()) ?: return null
+        return dev.pocketagent.m0c.display.TaskMove.rootTasks(listing)
+    }
 
     /** The live binding source the engine reads at precheck, after auth and before the commit. */
     private val displayBindings = dev.pocketagent.contracts.DisplayBindings { displayId ->

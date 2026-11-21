@@ -26,6 +26,23 @@ class NoHardCodedCopyTest {
      */
     private val exemptFiles = setOf(
         "ModelPrompts.kt",
+        // The knowledge segment is *arguments to the model*, exactly like ModelPrompts: it tells the model what
+        // an app is, and translating it would change what the model does rather than which language the app
+        // speaks. The guide text it wraps is English markdown from the upstream catalogue, which no translation
+        // layer could meaningfully touch either.
+        "KnowledgePrompt.kt",
+        // App *names*, not copy: "饿了么" is the string a person says and the string the phone's launcher shows.
+        // Translating the table would make it stop matching what the owner typed, which is the entire function.
+        "KnownApps.kt",
+        // Provider *names* as the services themselves spell them: 智谱 GLM, 百炼 DashScope. These are what the owner
+        // will search for and what the provider calls itself; translating them would make the list harder to read,
+        // not easier. The sentence around them lives in res/values.
+        "ProviderProfiles.kt",
+        // The words a *memory request* is recognised by: 记住 / remember and their politeness prefixes. They are
+        // matched against what the owner typed, so translating them changes which sentences the feature sees, not
+        // which language the app speaks — the same rule as KnownApps. The parsing *logic* is in MemoryCommands.kt,
+        // which is still scanned.
+        "MemoryWords.kt",
     )
 
     /** A single line may be waived inline, with the reason written next to it. */

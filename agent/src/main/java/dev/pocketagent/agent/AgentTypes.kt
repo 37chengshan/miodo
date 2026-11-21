@@ -151,6 +151,16 @@ data class AgentPlan(
     val to: String,
     val body: String,
     val steps: List<String>,
+    /**
+     * W1f: when the owner asked for this *later*, the schedule the planner read out of their sentence.
+     *
+     * Null is the ordinary case — run it now. A non-null value means the session saves a plan instead of starting
+     * a task, so the two outcomes can never both appear for one send (see `EngineSession.sendInternal`).
+     *
+     * Default null keeps every existing construction site (the demo plan, the debug `--es planPkg` plan, every
+     * test fake) valid without pretending to schedule anything.
+     */
+    val schedule: dev.pocketagent.agent.scheduling.ScheduleRequest? = null,
 ) {
     /**
      * Whether this plan sends something to a recipient.
@@ -179,6 +189,26 @@ data class PlanContext(
     val defaultTo: String = "",
     /** App UI language: the reasoning must be written in it (spec: say so explicitly). */
     val language: String = "zh",
+    /**
+     * The bundled guide that matches the owner's request, already rendered, or null when none does.
+     *
+     * A string rather than the store: the planner must not know how knowledge is loaded (assets, disk, a test
+     * triple), and rendering it before the call is what keeps the prompt prefix identical across turns.
+     *
+     * Deliberately *not* last: `reasoning` is passed as a trailing lambda at several call sites, and a new
+     * parameter after it would silently capture those lambdas.
+     */
+    val knowledge: String? = null,
+    /**
+     * W4a: the memories to put in this plan, already rendered and capped by `MemoryContext`.
+     *
+     * A string for the same reason as [knowledge]: the planner must not know how memories are stored or selected,
+     * and rendering before the call keeps the prompt prefix byte-identical across the turns of one conversation
+     * (which is what a provider's context cache hits on).
+     *
+     * Empty (the default) produces no block at all rather than a blank line — see `ModelPrompts.memoryBlock`.
+     */
+    val memory: String? = null,
     val reasoning: (String) -> Unit = {},
 )
 

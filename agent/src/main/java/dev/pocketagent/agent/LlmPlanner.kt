@@ -43,7 +43,8 @@ class LlmPlanner(
          */
         fun reasoningLanguage(locale: String): String = ModelPrompts.reasoningLanguage(locale)
 
-        fun plannerSystemPrompt(language: String): String = ModelPrompts.plannerSystem(language)
+        fun plannerSystemPrompt(language: String, knowledge: String? = null, memory: String? = null): String =
+            ModelPrompts.plannerSystem(language, knowledge, memory)
     }
 
     override fun plan(userText: String, context: PlanContext): AgentPlan {
@@ -62,7 +63,7 @@ class LlmPlanner(
         val request = ChatRequest(
             model = settings.model,
             messages = listOf(
-                Message.System(plannerSystemPrompt(context.language)),
+                Message.System(plannerSystemPrompt(context.language, context.knowledge, context.memory)),
                 Message.User(listOf(Part.Text(userText))),
             ),
             tools = emptyList(),
@@ -152,6 +153,60 @@ object PlannerJson {
             to = if (sendsMessage) to else "",
             body = if (sendsMessage) body else "",
             steps = steps,
+            schedule = scheduleOrNull(json),
+        )
+    }
+
+    /**
+     * W1f: the `schedule` object, or null when the plan is to run now.
+     *
+     * Absent, null and `{}` are all "run it now" — a model that leaves an empty object should not create a plan
+     * with nothing in it. Anything *present but unusable* (no goal, a weekday nobody understands) is a planner
+     * failure, not something to paper over: silently dropping the schedule would run the task immediately, which
+     * is the opposite of what the owner asked for.
+     */
+    private fun scheduleOrNull(json: JSONObject): dev.pocketagent.agent.scheduling.ScheduleRequest? {
+        val raw = json.opt("schedule")
+        // Not a JSON object: the value is there but wrong. A string like "every day at 8" cannot be interpreted
+        // here without guessing, so the run is refused and the owner is asked again.
+        if (raw == null || raw == JSONObject.NULL) return null
+        if (raw !is JSONObject) throw PlannerUnavailable("schedule is not an object")
+        val goal = (raw.opt("goal") as? String)?.trim().orEmpty()
+        val reminder = (raw.opt("reminder") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        // A reminder carries its own text, so a goal is optional for one; a plain task needs something to do.
+        if (goal.isEmpty() && reminder == null) return null
+        fun text(name: String): String? = (raw.opt(name) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        // A clock is passed on only if it *is* one; "25:99" is left out, so the editor reports a missing time
+        // rather than "could not read 25:99" for a value the model invented.
+        fun clock(name: String): String? = (raw.opt(name) as? String)?.trim()?.takeIf {
+            Regex("""(\d{1,2})[:：](\d{2})""").matchEntire(it)?.let { m ->
+                val hour = m.groupValues[1].toIntOrNull() ?: return@let false
+                val minute = m.groupValues[2].toIntOrNull() ?: return@let false
+                hour in 0..23 && minute in 0..59
+            } ?: false
+        }
+        val times = raw.optJSONArray("repeatTimes")?.let { array ->
+            (0 until array.length()).mapNotNull { i -> (array.opt(i) as? String)?.trim()?.takeIf { it.isNotEmpty() } }
+        }.orEmpty()
+        val weekdays = raw.optJSONArray("weekdays")?.let { array ->
+            (0 until array.length()).mapNotNull { i -> (array.opt(i) as? String)?.trim()?.takeIf { it.isNotEmpty() } }
+        }.orEmpty()
+        return dev.pocketagent.agent.scheduling.ScheduleRequest(
+            goal = goal.ifEmpty { checkNotNull(reminder) },
+            timing = dev.pocketagent.agent.scheduling.ScheduleTiming(
+                at = text("at"),
+                repeatAt = clock("repeatAt"),
+                repeatTimes = times,
+                zone = text("zone"),
+                weekdays = weekdays,
+                intervalMinutes = (raw.opt("intervalMinutes") as? Number)?.toLong()?.takeIf { it > 0 },
+            ),
+            condition = text("condition"),
+            notifyWhen = dev.pocketagent.trigger.ConditionNotify.ofWire(text("notifyWhen") ?: "")
+                ?: dev.pocketagent.trigger.ConditionNotify.BecomesMet,
+            cooldownMinutes = (raw.opt("cooldownMinutes") as? Number)?.toLong()?.takeIf { it > 0 },
+            whenIdle = raw.opt("whenIdle") as? Boolean ?: false,
+            reminder = reminder,
         )
     }
 }

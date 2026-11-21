@@ -1,5 +1,7 @@
 package dev.pocketagent.agent
 
+import dev.pocketagent.agent.queue.QueuedFollowUp
+import dev.pocketagent.agent.trigger.ScheduledTasks
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,9 +65,65 @@ interface AgentSession {
     /** Smooth video of the agent's screen while a task runs there; null when there is none (main-screen runs). */
     val liveStream: StateFlow<LiveStream?> get() = NO_STREAM
 
-    /** The owner takes over: the task's app moves to the owner's screen and the agent waits. */
-    fun takeOver() {}
+    // ---- waiting for the owner (W2a) ----
+
+    /**
+     * Why the run in flight is waiting for the owner, and what they can do about it; null when nothing is waiting.
+     *
+     * This is the whole UI contract for W2a: when it is non-null, the run is **frozen inside the same task** — its
+     * budget is paused, its screen is kept and its verified steps are not lost — and the card/overlay offers
+     * [WaitingForOwner.actions]. A session that cannot wait (the gallery, test fakes) keeps null forever.
+     */
+    val waitingForOwner: StateFlow<WaitingForOwner?> get() = NO_WAITING
+
+    /**
+     * "I'll take it": moves the task's app onto the owner's own screen so they can sign in, solve a captcha or read
+     * a code. False when there is nothing to take, or the move was refused — in which case the app stays where it
+     * was and the owner is told to use the live view ([WaitingForOwner.detail] explains which).
+     */
+    fun takeOver(): Boolean = false
+
+    /** The owner did it: the agent re-reads the screen and carries on with the same task. */
+    fun ownerHandled() {}
+
+    /** The owner finished the whole task by hand: the run verifies and ends without acting again. */
+    fun ownerFinished() {}
+
+    /** The owner is not going to deal with it: the run continues as if the obstacle were gone. */
+    fun ownerSkipped() {}
+
+    /** The owner's answer to a question the run asked. */
+    fun answerOwner(text: String) {}
+
+    // ---- the queue of tasks waiting behind the running one ----
+
+    /**
+     * Lines the owner sent while a task was running, in order, plus lines a scheduled task could not start.
+     *
+     * This is the whole UI contract for the queue: render [QueuedFollowUp.text] newest-last, hide anything with
+     * [QueuedFollowUp.claimed], and offer [cancelQueued] on the rest. A session that has no queue (the scripted
+     * gallery, test fakes) keeps the empty default.
+     */
+    val queued: StateFlow<List<QueuedFollowUp>> get() = NO_QUEUE
+
+    /** Cancels a line that has not started yet. False when it already started (the owner stops that run instead). */
+    fun cancelQueued(id: String): Boolean = false
+
+    /** Drops every waiting line for this conversation. */
+    fun clearQueue() {}
+
+    // ---- scheduled and conditional tasks ----
+
+    /**
+     * The plans page's data and operations; null in a session that does not schedule (the gallery, test fakes).
+     *
+     * The UI reads [ScheduledTasks.plans] (every plan plus the window ledger, so a plan's last result can be
+     * shown) and [ScheduledTasks.upcomingTimes] for the editor's "next three runs" preview.
+     */
+    val scheduled: ScheduledTasks? get() = null
 }
 
+private val NO_QUEUE: StateFlow<List<QueuedFollowUp>> = MutableStateFlow(emptyList<QueuedFollowUp>()).asStateFlow()
+private val NO_WAITING: StateFlow<WaitingForOwner?> = MutableStateFlow<WaitingForOwner?>(null).asStateFlow()
 private val NO_FRAME: StateFlow<LiveFrame?> = MutableStateFlow<LiveFrame?>(null).asStateFlow()
 private val NO_STREAM: StateFlow<LiveStream?> = MutableStateFlow<LiveStream?>(null).asStateFlow()

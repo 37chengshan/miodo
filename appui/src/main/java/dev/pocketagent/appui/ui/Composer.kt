@@ -104,6 +104,10 @@ private suspend fun readAttachment(ctx: android.content.Context, uri: Uri): Atta
 @Composable
 fun Composer(
     draft: String, onDraft: (String) -> Unit, busy: Boolean, backdrop: Backdrop,
+    /** While busy, a typed line is sent (and queued) instead of the button staying Stop; Stop returns once the field is empty. */
+    canQueue: Boolean = false,
+    /** Replaces the field's hint, e.g. "type your answer" while the run waits on a question. */
+    hintOverride: String? = null,
     attachments: List<Attachment>, onAttach: (List<Attachment>) -> Unit, onRemove: (Attachment) -> Unit,
     send: () -> Unit, stop: () -> Unit, talk: () -> Unit,
     focus: androidx.compose.ui.focus.FocusRequester? = null,
@@ -192,7 +196,7 @@ fun Composer(
             Box(Modifier.weight(1f).heightIn(min = 40.dp).padding(vertical = 9.dp), contentAlignment = Alignment.CenterStart) {
                 // Text put in from outside (a pill, "rename") leaves the caret at its end (SoftField).
                 SoftField(draft, onDraft, Modifier.fillMaxWidth().heightIn(max = 140.dp).onFocusChanged { typing = it.isFocused }.focusRequester(field),
-                    hint = if (attachments.isEmpty()) stringResource(R.string.composer_hint, agentName()) else stringResource(R.string.composer_hint_add),
+                    hint = hintOverride ?: if (attachments.isEmpty()) stringResource(R.string.composer_hint, agentName()) else stringResource(R.string.composer_hint_add),
                     hintColor = t.homePlaceholder, singleLine = false, maxLines = 6,
                     textStyle = TextStyle(color = t.label, fontSize = IosType.body, lineHeight = IosType.body * 1.25f))
             }
@@ -200,7 +204,9 @@ fun Composer(
             // FIX1 #9: the primary action becomes Send once there is something to send, and dictation must not
             // disappear with it — otherwise typing a word first makes the microphone unreachable, and a second take
             // after "stop" (which puts the first take into the draft) is impossible too.
-            val mode = when { busy -> 2; canSend -> 1; else -> 0 }
+            // While a task runs the button is Stop, unless there is a line to queue behind it (Mika's follow-up rule):
+            // clearing the field brings Stop back, so stopping is never more than one gesture away.
+            val mode = when { busy && !(canQueue && canSend) -> 2; canSend -> 1; else -> 0 }
             // iOS parity (tt 2026-11-18): dictation is a plain microphone right of the field, before the main button,
             // and hidden while a task runs. Words go into the draft; nothing is sent until Send.
             if (!busy) Box(Modifier.size(40.dp).clip(CircleShape)

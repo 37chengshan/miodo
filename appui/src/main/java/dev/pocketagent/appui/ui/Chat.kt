@@ -63,6 +63,7 @@ import dev.pocketagent.appui.glass.liquidGlass
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import dev.pocketagent.appui.mascot.MascotState
 import dev.pocketagent.agent.AgentSession
+import dev.pocketagent.agent.WaitingForOwner
 import dev.pocketagent.agent.AgentUiState
 import dev.pocketagent.agent.Mood
 import dev.pocketagent.agent.Quote
@@ -106,6 +107,17 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // VD mode: the agent's screen, for the floating window, the voice panel and the latest result card.
     val liveFrame by session.liveFrame.collectAsState()
     val liveStream by session.liveStream.collectAsState()
+    val queued by session.queued.collectAsState()
+    val waitingOwner by session.waitingForOwner.collectAsState()
+    // True once a take-over moved the app to the owner's own screen, for this wait only.
+    var handedOver by remember(waitingOwner?.waitKey) { mutableStateOf(false) }
+    var viewerOpen by remember { mutableStateOf(false) }
+    // takeOver/handled run shell commands (move-stack): never on the main thread.
+    val ownerScope = rememberCoroutineScope()
+    fun offMain(block: () -> Unit) { ownerScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching(block) } }
+    // A send during a task queues behind it (EngineSession, Mika's rule). The scripted gallery has no queue, so it
+    // keeps the old "stop while busy" button.
+    val canQueue = session !is dev.pocketagent.appui.proto.FakeSession
     val home = !ui.started
     // Photo thumbnails are display-only (the M1 planner never sees them), kept by the id of the row they went with.
     val pics = remember { mutableStateMapOf<Long, List<androidx.compose.ui.graphics.ImageBitmap>>() }
@@ -263,10 +275,10 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 draft = mergeDraft(draft, words)
                 // FIX1 #7: Stop-and-Send arrives while the session may have become busy. Sending would be refused
                 // and the transcript lost, so keep the merged draft (and the attachments) for a second press.
-                if (sendNow && !session.state.value.busy) sendNow()
+                if (sendNow && (canQueue || !session.state.value.busy)) sendNow()
             },
             currentDraft = { draft },
-            canSend = { !session.state.value.busy },
+            canSend = { canQueue || !session.state.value.busy },
             conversation = { conversation },
         )
     }
@@ -437,6 +449,14 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 }
             }
             // AUDIT-H #2: what the next send answers. It is a strip above the field, so the field keeps its place.
+            OwnerCard(waitingOwner, handedOver,
+                onTakeOver = { offMain { if (session.takeOver()) handedOver = true } },
+                onHandled = { offMain { session.ownerHandled() } },
+                onFinished = { offMain { session.ownerFinished() } },
+                onSkip = { offMain { session.ownerSkipped() } },
+                onCancel = { session.stop() },
+                onOpenLive = { viewerOpen = true })
+            QueueTray(queued, onCancel = { session.cancelQueued(it) }, onClear = session::clearQueue)
             replyTo?.let { (id, text) ->
                 // AUDIT-H-FIX1 #3: the same width as the field (16 dp in, which is the Composer's own padding),
                 // a 3 dp brand bar instead of an arrow that read as "send", and a full 48 dp target for ×.
@@ -461,7 +481,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     }
                 }
             }
-            Composer(draft, { draft = it }, busy = ui.busy, backdrop = backdrop,
+            Composer(draft, { draft = it }, busy = ui.busy, canQueue = canQueue, backdrop = backdrop,
+                hintOverride = waitingOwner?.takeIf { WaitingForOwner.Action.Answer in it.actions }?.let { stringResource(R.string.owner_answer_hint) },
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
                 focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { sendNow() }, sendWith = { m -> runOverride = m; sendNow() },
                 stop = session::stop,
@@ -500,7 +521,6 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         val liveTask = ui.rows.lastOrNull { it is dev.pocketagent.agent.Row.Task } as? dev.pocketagent.agent.Row.Task
         val liveOn = liveFrame != null && liveTask != null &&
             (liveTask.state == dev.pocketagent.agent.TaskState.Running || liveTask.state == dev.pocketagent.agent.TaskState.NeedsYou)
-        var viewerOpen by remember { mutableStateOf(false) }
         LaunchedEffect(liveOn) { if (!liveOn) viewerOpen = false }
         // The overlay was tapped from another app: open straight into the viewer.
         val openAsked by dev.pocketagent.appui.LiveRequests.open.collectAsState()
@@ -521,7 +541,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         if (viewerOpen && liveStatus != null && liveTask != null) {
             BackHandler { viewerOpen = false }
             LiveViewer(liveFrame, liveStream, liveTask.app, liveStatus, onClose = { viewerOpen = false },
-                onStop = { session.stop(); viewerOpen = false }, onTakeOver = { session.takeOver(); viewerOpen = false },
+                onStop = { session.stop(); viewerOpen = false }, onTakeOver = { offMain { if (session.takeOver()) handedOver = true }; viewerOpen = false },
                 onReview = { viewerOpen = false })
         }
         if (cloudAsking) CloudNoticeCard(

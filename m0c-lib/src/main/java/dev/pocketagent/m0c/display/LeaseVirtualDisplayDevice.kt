@@ -101,7 +101,94 @@ class LeaseVirtualDisplayDevice(
         if (output.contains("Error:") || output.contains("Exception")) {
             return DisplayLaunch.Refused(DisplayFailure.LAUNCH_DENIED)
         }
-        return DisplayLaunch.Visible(movableTask = null)
+        // `am start` exiting 0 is not the app coming up: an existing task elsewhere wins the launch, and the front
+        // stays on whatever was there. Verified the way PhoneGo does it — look, dismiss a prompt, and once retry
+        // after a hard stop and an unwind (see LaunchVerify for why each step is there).
+        return verifyReachedFront(current, component.packageName)
+    }
+
+    /**
+     * Confirms the app really came to the front on this display, applying [LaunchVerify]'s plan.
+     *
+     * The verdict that is *not* a refusal matters as much as the others: an unreadable dump is reported as
+     * [DisplayLaunch.Uncertain], because "I could not read the screen" is not evidence about the app, and treating
+     * it as a failed launch refused apps whose dumps merely happened to fail.
+     */
+    private fun verifyReachedFront(
+        lease: LeaseLifecycle,
+        targetPackage: String,
+    ): DisplayLaunch {
+        var unreadable = 0
+        var backPressed = 0
+        repeat(LaunchVerify.MAX_LOOKS) { attempt ->
+            val verdict = readFront(lease, targetPackage)
+            when (verdict) {
+                is LaunchVerify.Verdict.Visible -> return DisplayLaunch.Visible(movableTask = null)
+
+                is LaunchVerify.Verdict.Dismiss -> {
+                    // A launch-time prompt on OUR display: back closes it, scoped to that display.
+                    if (backPressed >= LaunchVerify.MAX_UNWIND_PRESSES) return DisplayLaunch.Uncertain
+                    backOn(lease.displayId)
+                    backPressed++
+                }
+
+                is LaunchVerify.Verdict.Unwind ->
+                    // Only an ordinary app, on this display, may be backed out of. Own UI or a system auth page
+                    // means the owner's screen is what is showing, and pressing Back there is an action on their
+                    // screen — report uncertain and let the caller decide.
+                    if (!LaunchVerify.mayUnwind(verdict.pkg) || backPressed >= LaunchVerify.MAX_UNWIND_PRESSES) {
+                        return DisplayLaunch.Uncertain
+                    } else {
+                        backOn(lease.displayId)
+                        backPressed++
+                    }
+
+                LaunchVerify.Verdict.Unreadable -> unreadable++
+            }
+            // A cold start takes seconds to draw its first window (Settings measured at 2.7 s), so a read that
+            // finds nothing is "not yet", not "never". Waiting here is what stops the loop from pressing Back on
+            // an app that is still coming up.
+            if (attempt < LaunchVerify.MAX_LOOKS - 1) Thread.sleep(LaunchVerify.LOOK_INTERVAL_MILLIS)
+        }
+        if (unreadable >= LaunchVerify.UNREADABLE_GIVE_UP) return DisplayLaunch.Uncertain
+        // The screen was readable throughout and nothing came to the front: the app genuinely cannot come up
+        // here, which is what a singleTask activity on another task guarantees.
+        return if (backPressed > 0) DisplayLaunch.Uncertain else DisplayLaunch.Refused(DisplayFailure.LAUNCH_DENIED)
+    }
+
+    /**
+     * Presses Back **on the virtual display**.
+     *
+     * The display argument is not optional and not cosmetic: `input keyevent 4` alone goes to the focused
+     * display, which during a launch is the owner's own screen. Every key press this layer makes carries the
+     * display it is meant for, the same way the rest of the device layer does.
+     */
+    private fun backOn(displayId: Int) {
+        runCatching { transport.exec("input -d $displayId keyevent 4", timeoutMs = 8_000) }
+    }
+
+    /**
+     * What is in front **on this lease's display**, as [LaunchVerify] understands it.
+     *
+     * Read from the per-display sections of `dumpsys activity activities`, scoped to [lease]'s display id.
+     *
+     * The review's preferred source is the accessibility windows (VD-INTEGRATION S2) — the same view the engine
+     * acts on — and that is **not** what this does yet: this layer holds a shell, not an
+     * `AccessibilityService`, and wiring the service's `windowsOnAllDisplays` here would mean depending on a
+     * backend that worker A is still changing. The dump is correct on its own (it says which display the resumed
+     * activity belongs to) and is scoped so it can never answer about the owner's screen; switching to the
+     * accessibility windows is a strictly better source once that backend settles, and this is the one place
+     * that would change.
+     */
+    private fun readFront(lease: LeaseLifecycle, targetPackage: String): LaunchVerify.Verdict {
+        val out = runCatching {
+            transport.exec("dumpsys activity activities", timeoutMs = 8_000)
+        }.getOrNull()
+        if (out.isNullOrBlank()) return LaunchVerify.Verdict.Unreadable
+        // Scoped to our display, and never falling back to another one: a dump without a section for this
+        // display is "I could not read this display".
+        val pkg = LaunchVerify.frontOnDisplay(out, lease.displayId) ?: return LaunchVerify.Verdict.Unreadable
+        return LaunchVerify.judge(targetPackage, LaunchVerify.Front.On(pkg))
     }
 
     override suspend fun moveTask(

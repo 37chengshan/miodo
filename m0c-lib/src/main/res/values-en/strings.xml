@@ -35,4 +35,21 @@
     <string name="vd_pair_forgotten_hint">Pair again before the next background task</string>
     <string name="vd_pair_enter">Enter code</string>
     <string name="vd_pair_cancel_action">Cancel</string>
+    <!-- W1d device care: the waiting-for-unlock state and the two repair prompts. -->
+    <string name="care_waiting_unlock">Waiting for you to unlock the phone; I carry on by myself after that</string>
+    <string name="care_unlock_too_long">You did not unlock, so I stopped here; let me try again once it is unlocked</string>
+    <string name="care_mute_failed">This app may still make sounds</string>
+    <string name="care_a11y_lost_removed">The phone-control helper was switched off (some phone managers do this). Turn it back on for me?</string>
+    <string name="care_a11y_lost_unbound">The phone-control helper is switched on in the system but is not connected. Restart it?</string>
+    <string name="care_a11y_repair_action">Turn it on</string>
+    <string name="care_a11y_repair_ok">The phone-control helper is back on</string>
+    <string name="care_a11y_repair_failed">I could not turn it on; open it in system settings yourself</string>
+    <string name="care_a11y_no_channel">This phone has no paired debug channel yet, so I cannot turn it on; open it in system settings yourself</string>
+    <string name="care_a11y_setting_title">Turn the helper back on when it gets switched off</string>
+    <string name="care_a11y_setting_hint">Off by default. When on, I change a system setting by myself, and some phone managers treat that as suspicious</string>
+    <string name="care_keep_awake_title">Keep the screen on while I work</string>
+    <string name="care_keep_awake_hint">Once the screen goes dark the system drops every tap I send</string>
+    <string name="care_mute_title">Mute the app I am working in</string>
+    <string name="care_mute_hint">Sound comes back when the task ends; if I get killed, the next launch gives it back</string>
+    <string name="care_mute_pending">Some apps did not get their sound back last time: %1$s</string>
 </resources>

@@ -365,11 +365,20 @@ class RealCallControllerTest {
         controller.start()
 
         session.waiting(approve())
-        awaitUi(controller) { it is CallUi.Confirm }
-        // The prompt is speaking: the card is up but the window is closed.
-        val speaking = controller.state.value as CallUi.Confirm
-        assertFalse("the window opens only after the prompt played", speaking.windowOpen)
-        assertTrue("the prompt reads the recipient and body", tts.lines.single().contains("妈妈"))
+        // The assertion has to be *inside* the wait. Reading `state.value` again after `awaitUi` returns is a
+        // second snapshot taken at a later moment, and the controller may have advanced past Confirm in between
+        // — which is how this test failed intermittently under a full run while passing alone.
+        var spoke: String? = null
+        awaitUi(controller, description = "card up, window still closed, prompt spoken") {
+            // The card and the prompt's first line arrive on different threads: both, not just the card.
+            if (it is CallUi.Confirm && !it.windowOpen && tts.lines.isNotEmpty()) {
+                spoke = tts.lines.firstOrNull()
+                true
+            } else {
+                false
+            }
+        }
+        assertTrue("the prompt reads the recipient and body", spoke.orEmpty().contains("妈妈"))
 
         tts.finishAll()
         awaitUi(controller) { it is CallUi.Confirm && it.windowOpen }
@@ -412,9 +421,16 @@ class RealCallControllerTest {
 
         // The phrase arrives through the conversation's confirm window.
         conversation.onConfirmHeard("确认发送")
-        awaitUi(controller, description = "unlock up") { it == CallUi.Verifying }
-        assertEquals(1, session.allows)
-        assertEquals("the panel says the unlock is up", CallUi.Verifying, controller.state.value)
+        // The assertion is inside the wait. Reading `state.value` again afterwards is a later snapshot, and the
+        // controller can have moved on from Verifying in between — the same shape as the flake above.
+        awaitUi(controller, description = "unlock up") {
+            if (it == CallUi.Verifying) {
+                assertEquals(1, session.allows)
+                true
+            } else {
+                false
+            }
+        }
 
         // A second phrase, and a button press: neither may send again.
         conversation.onConfirmHeard("确认发送")

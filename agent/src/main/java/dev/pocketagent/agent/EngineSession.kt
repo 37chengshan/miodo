@@ -5,6 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.util.Log
+import dev.pocketagent.agent.display.OwnerAnswer
+import dev.pocketagent.agent.queue.FileFollowUpQueueStore
+import dev.pocketagent.agent.queue.FollowUpQueue
+import dev.pocketagent.agent.queue.QueuedFollowUp
+import dev.pocketagent.agent.queue.QueuedSource
+import dev.pocketagent.agent.trigger.LocalScheduledTasks
+import dev.pocketagent.agent.trigger.ScheduledTasks
+import dev.pocketagent.agent.trigger.TriggerHost
+import dev.pocketagent.agent.trigger.TriggerRuntime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,6 +27,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 
 /**
@@ -43,6 +53,30 @@ internal suspend fun releaseDisplayRegardlessOfCancellation(
 ) {
     withContext(kotlinx.coroutines.NonCancellable) {
         runCatching { release?.invoke() }.onFailure { warn("display release failed: ${it.javaClass.simpleName}") }
+    }
+}
+
+/**
+ * The bundled app guides, loaded once per process.
+ *
+ * Knowledge is an enhancement: any failure here answers null, and the task runs exactly as it did before the
+ * guides existed. It must never be the reason a task cannot start.
+ */
+private object AppKnowledge {
+    @Volatile
+    private var store: dev.pocketagent.agent.knowledge.KnowledgeStore? = null
+
+    fun forText(context: android.content.Context, text: String, language: String): String? {
+        if (text.isBlank()) return null
+        val loaded = store ?: dev.pocketagent.agent.knowledge.KnowledgeStore
+            .load(dev.pocketagent.agent.knowledge.AssetKnowledgeSource(context.applicationContext.assets))
+            .also { store = it }
+        // The owner's sentence is matched against names and aliases; a package is not known yet.
+        val pkg = dev.pocketagent.agent.knowledge.KnowledgePrompt
+            .matchPackage(loaded, text)
+            ?: return null
+        return dev.pocketagent.agent.knowledge.KnowledgePrompt
+            .forTask(loaded, pkg = pkg, nameOrAlias = null, language = language)
     }
 }
 
@@ -97,8 +131,39 @@ class EngineSession(
      */
     private val taskDisplays: ((dev.pocketagent.m0c.display.DisplayMode) -> dev.pocketagent.m0c.display.TaskDisplay?)? =
         null,
+    /**
+     * W1d: the device-care facade (wake locks, the unlock gate, the mute ledger).
+     *
+     * A seam because it needs a Context, a service and a power manager, none of which a unit test has: what the
+     * tests prove is *when* a run holds the locks and gives the sound back, not that a wake lock exists.
+     */
+    private val care: () -> dev.pocketagent.m0c.care.DeviceCare? = {
+        // The service's own instance when it is running, and otherwise one built for the app. The fallback is the
+        // whole point: the case this port exists for is the accessibility service being switched off, and a facade
+        // that only exists while that service is alive could never notice. `install` is idempotent and its shell
+        // source is dynamic, so the two paths converge on one instance either way.
+        dev.pocketagent.m0c.M0cService.instance?.care
+            ?: dev.pocketagent.m0c.care.DeviceCare.installForApp(context)
+    },
+    /**
+     * W4a: the memory store a request writes to and a plan reads.
+     *
+     * A seam because the real one is encrypted with the AndroidKeyStore, which no unit test has. Null means "no
+     * store": a memory request is then answered with a refusal and every plan gets the same prompt it got before
+     * W4a, which is the correct behaviour on a build whose keystore is unavailable.
+     */
+    private val memory: dev.pocketagent.agent.memory.MemoryPort? =
+        runCatching { dev.pocketagent.agent.memory.MemoryRuntime.of(context.applicationContext) }.getOrNull(),
 ) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
+
+    /**
+     * The installed-app list, used to turn a name the owner said into a package.
+     *
+     * A property rather than a re-constructed [InstalledApps] at the call site: the intervention sits in the
+     * planning path, and a test replaces this to answer without a phone.
+     */
+    internal var appsForNaming: InstalledApps? = InstalledApps(context)
 
     /**
      * The agent's screen while it works on a virtual display, and the smooth stream when there is one.
@@ -127,6 +192,73 @@ class EngineSession(
     private var plannerJob: Job? = null
 
     /**
+     * The next tasks for this conversation, in order, persisted in `files/followups.json`.
+     *
+     * A send during a running task goes here instead of being refused (Mika's rule, and the answer to the old
+     * "I am still working on the previous task"): the running task finishes, this one starts. Claimed-but-not-yet-
+     * removed items stay visible to the UI with [QueuedFollowUp.claimed] set, so a line never disappears before its
+     * run does.
+     */
+    private val followUps = FollowUpQueue(FileFollowUpQueueStore(File(context.filesDir, "followups.json")))
+
+    override val queued: StateFlow<List<QueuedFollowUp>> = followUps.changes
+
+    /**
+     * The one conversation this session owns. There is no conversation table yet, so the id is per process: it
+     * scopes the queue (one item per conversation, as Mika does) without pretending there are several.
+     */
+    private val conversationId: String = "main"
+
+    /** The plans page's data; a session without a device store still answers (empty) rather than crashing. */
+    override val scheduled: ScheduledTasks = LocalScheduledTasks(context)
+
+    /** The window key of the run in flight when it came from a scheduled task, so its outcome can be recorded. */
+    private var activeWindowKey: String? = null
+
+    /** The condition check the run in flight is performing, if any: its answer is an outcome, not a reply. */
+    private var activeCheckGoal: String? = null
+
+    /**
+     * What each run had done when it last wrote a checkpoint (W2a, from Mika's RunRecovery/TaskRecovery).
+     *
+     * Written after every **verified** action and when the run ends — never before an action, because a written-ahead
+     * step that never happened would come back as if it had. A new process marks every open checkpoint interrupted
+     * ([startCheckpoints]), which is what makes "continue" work honestly after a crash or a killed process.
+     */
+    private val checkpoints = dev.pocketagent.resume.CheckpointLedger(
+        dev.pocketagent.resume.FileCheckpointStore(File(context.filesDir, "checkpoints.json")),
+        now = clock,
+    )
+
+    /** Set while the session is closing, so a queue drain scheduled before it does not start anything after. */
+    @Volatile
+    private var closed = false
+
+    /**
+     * The screen stays lit while a task works.
+     *
+     * A dark screen makes the system discard injected touches and then locks, so an agent working in the
+     * background must keep it awake; this is the same rule and the same grace period Mika uses. The lock is shared
+     * through [SharedWakeLock] so a future second task cannot release the first one's hold.
+     */
+    private val keepAwake = KeepAwake(
+        SharedWakeLock(
+            // The owner's "keep the screen on" switch, honoured live and in one place: the screen lock stays the
+            // only one there is (Mika's KeepAwake), and switching it off simply means this port does nothing.
+            object : WakeLockPort {
+                private val real = ScreenWakeLock(context)
+                // The standalone settings object, not the care facade: this path runs on every lock acquisition
+                // and must not depend on the facade having been installed first.
+                private fun allowed(): Boolean =
+                    dev.pocketagent.m0c.care.CareSettings(context).keepAwakeEnabled
+                override fun acquire() { if (allowed()) real.acquire() }
+                override fun release() { real.release() }
+            },
+        ).lease(),
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    )
+
+    /**
      * Identifies the current send. Stop, reset and restore move it on, so a callback or a result
      * belonging to an older send is dropped instead of touching the new conversation (THINK-FIX1 item 2).
      */
@@ -148,6 +280,219 @@ class EngineSession(
     var lastRejectedRunId: String? = null
         private set
 
+    /**
+     * Runs a scheduled or conditional plan's task, and says whether this session can take it at all.
+     *
+     * The plans layer (`:agent`'s `TriggerRuntime`) owns the ledger and calls in here; a window it says is due
+     * starts, and this class reports back through [TriggerRuntime.checked], [TriggerRuntime.delivered] and
+     * [TriggerRuntime.actionFailed]. A busy session queues the line with its window key, so the run that finally
+     * happens still resolves the same window (Mika's rule: a queued item never changes a run's identity).
+     */
+    private val triggerHost = object : TriggerHost {
+        override fun isIdle(): Boolean = !closed && !state.value.busy
+
+        override fun startScheduled(goal: String, windowKey: String, checkGoal: String?): Boolean {
+            if (closed) return false
+            if (AgentLogic.rejectsSend(state.value)) {
+                // The check goal travels *with* the window: a queued check that lost it would later run as its own
+                // action, and the plan would be retired as delivered without ever having done anything.
+                return followUps.add(
+                    QueuedFollowUp(
+                        FollowUpQueue.newId(), conversationId, goal, clock(),
+                        QueuedSource.Scheduled, windowKey = windowKey, checkGoal = checkGoal,
+                    ),
+                )
+            }
+            beginScheduled(goal, windowKey, checkGoal)
+            return true
+        }
+
+        override fun deliverReminder(text: String, windowKey: String) {
+            say(text)
+        }
+    }
+
+    // ---- waiting for the owner (W2a) -----------------------------------------------------------------------
+
+    /** The wait in flight, if any. One at a time: a run waits for one thing. */
+    private val waitingFlow = MutableStateFlow<WaitingForOwner?>(null)
+    override val waitingForOwner: StateFlow<WaitingForOwner?> = waitingFlow.asStateFlow()
+
+    /** The answer to the wait in flight, or null while it is still pending. Guarded by [waitLock]. */
+    private val waitLock = Any()
+    private var waitKey = 0
+    private var answered: OwnerAnswer? = null
+    private var waiter: kotlinx.coroutines.CompletableDeferred<OwnerAnswer?>? = null
+
+    /**
+     * Waits for the owner inside the run (the loop's own [dev.pocketagent.agent.display.WaitForOwner]).
+     *
+     * The loop pauses its budget around this call, so a person finding a code does not cost the run its time. The
+     * wait returns the answer, null on timeout, or throws `CancellationException` on Stop — the run's own
+     * cancellation, unchanged, which is what makes Stop work while the owner is being asked.
+     */
+    private val waitForOwner = dev.pocketagent.agent.display.WaitForOwner { reason, question, timeoutMs ->
+        val key: Int
+        val pending: kotlinx.coroutines.CompletableDeferred<OwnerAnswer?>
+        synchronized(waitLock) {
+            key = ++waitKey
+            answered = null
+            pending = kotlinx.coroutines.CompletableDeferred()
+            waiter = pending
+        }
+        val kind = when {
+            question != null -> WaitingForOwner.Kind.Question
+            reason == dev.pocketagent.obstacle.HumanReason.CAPTCHA -> WaitingForOwner.Kind.Captcha
+            reason == dev.pocketagent.obstacle.HumanReason.PAYMENT -> WaitingForOwner.Kind.Payment
+            reason == dev.pocketagent.obstacle.HumanReason.LOGIN ||
+                reason == dev.pocketagent.obstacle.HumanReason.VERIFICATION_CODE -> WaitingForOwner.Kind.Login
+            else -> WaitingForOwner.Kind.Blocked
+        }
+        waitingFlow.value = WaitingForOwner(
+            waitKey = key,
+            kind = kind,
+            detail = question ?: reason?.let { reasonText(it) },
+            actions = WaitingForOwner.actionsFor(kind),
+            startedAtMs = clock(),
+        )
+        mutable.update { it.copy(mood = Mood.Waiting) }
+        // Reminders while the wait lasts (Mika's 15 minutes): the owner may have put the phone down, and an
+        // unanswered hand-over is re-announced rather than turned into a failure. Said once per interval, through
+        // the same conversation the task lives in.
+        val remindJob = scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(dev.pocketagent.obstacle.HandOverState.REMIND_AFTER_MS)
+                if (waitingFlow.value?.waitKey != key) break
+                say(
+                    texts.text(
+                        TextKey.OwnerStillWaiting,
+                        question ?: reason?.let { reasonText(it) }.orEmpty(),
+                    ),
+                )
+            }
+        }
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { pending.await() }
+        } finally {
+            remindJob.cancel()
+            synchronized(waitLock) { if (waiter === pending) waiter = null }
+            waitingFlow.value = null
+            mutable.update { it.copy(mood = Mood.Working) }
+        }
+    }
+
+    /**
+     * Answers the wait in flight. Any answer but a typed reply ends it; the key is checked so a button on a card for
+     * an older wait does nothing.
+     */
+    private fun answerWait(key: Int?, answer: OwnerAnswer): Boolean {
+        val pending: kotlinx.coroutines.CompletableDeferred<OwnerAnswer?>
+        synchronized(waitLock) {
+            if (key != null && key != waitKey) return false
+            pending = waiter ?: return false
+            answered = answer
+        }
+        pending.complete(answer)
+        return true
+    }
+
+    /**
+     * "Handled it" / "I finished it myself".
+     *
+     * The task is put back on its own screen **before** the run is told, and a failed move refuses the answer: the
+     * run must not read the screen the owner is still looking at. That ordering is Mika's `giveBackLocked`, and it is
+     * why the move happens here rather than in the loop.
+     */
+    override fun ownerHandled() = giveBack(OwnerAnswer.Handled)
+
+    override fun ownerFinished() = giveBack(OwnerAnswer.FinishedMyself)
+
+    override fun ownerSkipped() {
+        // Nothing was handed over (Mika: a skip did not hand anything back), so nothing is moved.
+        answerWait(waitingFlow.value?.waitKey, OwnerAnswer.Skipped)
+    }
+
+    /** Carries out an answer that ends the hand-over: move back first, then answer. */
+    private fun giveBack(answer: OwnerAnswer) {
+        val current = waitingFlow.value ?: return
+        // If the app is on the owner's screen it has to come back before the agent may act again. A failed move
+        // refuses the answer (and records MoveBackFailed), so the run never drives a screen a person is using.
+        if (handedOverTask != null && !moveBackAfterHandOver()) return
+        answerWait(current.waitKey, answer)
+    }
+
+    override fun answerOwner(text: String) {
+        if (text.isBlank()) return
+        answerWait(waitingFlow.value?.waitKey, OwnerAnswer.Said(text))
+    }
+
+    /**
+     * "I'll take it": moves the task's app onto the owner's screen.
+     *
+     * Three answers, and the difference matters to the owner:
+     *  - the run is not waiting: nothing to take over;
+     *  - the app runs on the owner's screen already (Foreground mode): there is nothing to move, and the card should
+     *    say so — this returns true, because the person can act on it right now;
+     *  - the move was refused or did not land: the app stays on the task's screen, and the wait keeps its reminder
+     *    with [WaitingForOwner.problem] set, so the UI can tell them to use the live view (VD-INTEGRATION S2:
+     *    `move-stack` is unverified on API 37/OEMs, which is exactly why this is built to fail).
+     */
+    override fun takeOver(): Boolean {
+        val current = waitingFlow.value ?: return false
+        val service = engine() ?: return false
+        val display = runCatching { service.currentTaskDisplay() }.getOrDefault(0)
+        if (display == 0) {
+            // The app is already where the owner can touch it — their own screen (a Foreground run). There is
+            // nothing to move, and the card can say "just do it here".
+            return true
+        }
+        // The topmost root task on the task's screen: the app may have opened its sign-in page as a task of its own
+        // (Mika notes the same), and that is the one the owner needs to see.
+        val rootTask = runCatching { service.listRootTasks() }.getOrNull()
+            ?.lastOrNull { it.displayId == display }
+            ?.id
+        if (rootTask == null) {
+            waitingFlow.value = current.copy(problem = WaitingForOwner.Problem.MoveToMainFailed)
+            return false
+        }
+        val moved = runCatching { service.moveTask(rootTask, 0) }.getOrNull()?.ok == true
+        if (moved) handedOverTask = rootTask
+        waitingFlow.value = current.copy(problem = if (moved) null else WaitingForOwner.Problem.MoveToMainFailed)
+        return moved
+    }
+
+    /** The root task the owner currently has on their own screen, so it can be moved back when they answer. */
+    private var handedOverTask: Int? = null
+
+    /**
+     * Puts the task back on its own screen after the owner is done.
+     *
+     * Called before the run may act again: carrying on while the app sits on the owner's screen would have the agent
+     * driving a screen a person is using. A failed move back is reported, and the run does not continue — that is
+     * the same order Mika's `giveBack` enforces.
+     */
+    private fun moveBackAfterHandOver(): Boolean {
+        val task = handedOverTask ?: return true
+        val service = engine() ?: return false
+        val display = runCatching { service.currentTaskDisplay() }.getOrDefault(0)
+        if (display == 0) return false
+        val outcome = runCatching { service.moveTask(task, display) }.getOrNull()
+        if (outcome?.ok == true) {
+            handedOverTask = null
+            return true
+        }
+        waitingFlow.value = waitingFlow.value?.copy(problem = WaitingForOwner.Problem.MoveBackFailed)
+        return false
+    }
+
+    /** The owner's terms for a reason, so a card reads in words rather than in an enum's name. */
+    private fun reasonText(reason: dev.pocketagent.obstacle.HumanReason): String = when (reason) {
+        dev.pocketagent.obstacle.HumanReason.CAPTCHA -> texts.text(TextKey.OwnerReasonCaptcha)
+        dev.pocketagent.obstacle.HumanReason.PAYMENT -> texts.text(TextKey.OwnerReasonPayment)
+        dev.pocketagent.obstacle.HumanReason.LOGIN -> texts.text(TextKey.OwnerReasonLogin)
+        dev.pocketagent.obstacle.HumanReason.VERIFICATION_CODE -> texts.text(TextKey.OwnerReasonCode)
+    }
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             if (intent?.action != ACTION_AGENT_EVENT) return
@@ -161,6 +506,22 @@ class EngineSession(
         // The planning layer is pure JVM and cannot call Log itself; on a device its refusal line is exactly
         // what answers "the app was on screen, so why did the run say it could not read it".
         dev.pocketagent.agent.display.DisplayPlanningView.logger = { line -> Log.i("M0C", line) }
+        // The session is the thing a scheduled task runs on: installing it here means a plan due while the app is
+        // open starts, and re-arming on the way in is what picks up a plan that came due while it was closed.
+        TriggerRuntime.host = triggerHost
+        runCatching { TriggerRuntime.rearm(context) }
+        // A checkpoint with no ending is a process that died mid-run. Marking it here — before anything can resume —
+        // is what keeps "interrupted" honest: a run is never left looking alive after the app is restarted.
+        runCatching { markInterruptedRuns() }
+        // The screen lock follows the task's state, in one place rather than at every state write: the callers that
+        // end a run are many (done, ask, handback, stop, an engine that never answered), and a lock released by
+        // hand at each of them is a lock somebody will forget.
+        scope.launch {
+            state.collect { ui ->
+                val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
+                if (task == null) keepAwake.release() else keepAwake.onState(task.state)
+            }
+        }
         context.registerReceiver(
             receiver,
             IntentFilter(ACTION_AGENT_EVENT),
@@ -190,7 +551,141 @@ class EngineSession(
         return false
     }
 
+    // ---- the queue ---------------------------------------------------------------------------------------
+
+    /**
+     * Puts [text] behind the running task and says so.
+     *
+     * The write is what makes a line durable, so the sentence is only said after [FollowUpQueue.add] returned true;
+     * a full disk therefore reads "that did not go through" instead of a promise the queue cannot keep.
+     */
+    private fun enqueue(text: String, source: QueuedSource) {
+        // A scheduled line keeps the window it was started for, even when it lands here: `startScheduled` consults
+        // busy and then sends, and the two are not one lock, so a run that became busy in between would otherwise
+        // lose its window and its check — the plan would never learn the outcome.
+        val item = QueuedFollowUp(
+            FollowUpQueue.newId(), conversationId, text, clock(), source,
+            windowKey = activeWindowKey.takeIf { source == QueuedSource.Scheduled },
+            checkGoal = activeCheckGoal.takeIf { source == QueuedSource.Scheduled },
+        )
+        if (followUps.add(item)) {
+            mutable.update { it.copy(rows = it.rows + Row.User(++seq, text)) }
+            say(texts.text(TextKey.TriggerQueued))
+        } else {
+            say(texts.text(TextKey.CommandNotDelivered))
+        }
+    }
+
+    override fun cancelQueued(id: String): Boolean = followUps.cancel(id) != null
+
+    override fun clearQueue() = followUps.dropConversation(conversationId)
+
+    /**
+     * Starts the next waiting line, if the conversation is free.
+     *
+     * Called from every way a run can end (done, ask, handback, stop, an engine that never answered). The item is
+     * claimed before it is started, and removed once the send that carries it is under way, so a line is visible as
+     * `claimed` to the UI for the moment between "this is starting" and "this started".
+     */
+    private fun drainQueue() {
+        if (closed || state.value.busy) return
+        val next = followUps.claimNext({ it == conversationId }, onlyConversation = conversationId).firstOrNull() ?: return
+        // Claimed is visible to the UI and hides the line; removing it now is what makes it "started", and the
+        // window key (for a scheduled line) travels with the run instead of the queue entry.
+        followUps.remove(next.id)
+        if (next.windowKey != null) {
+            beginScheduled(next.text, next.windowKey, next.checkGoal)
+        } else {
+            sendInternal(next.text, RunOptions(), addUserRow = false)
+        }
+    }
+
+    /**
+     * Starts a plan's task, through the same send path the owner uses.
+     *
+     * One entry point matters: a scheduled task must be planned and run exactly like a typed one (app checks, run
+     * mode, the loop, the display), and a second path is how one of those checks ends up skipped. The window and the
+     * check ride on fields, because the run's outcome has to be reported to the plan it belongs to.
+     */
+    private fun beginScheduled(goal: String, windowKey: String, checkGoal: String? = null) {
+        // A scheduled run that ends up in the queue keeps these (see [enqueue]): the plan's window must not be
+        // lost to the race between "is the session busy" and "send".
+        activeWindowKey = windowKey
+        activeCheckGoal = checkGoal
+        // A scheduled run shows the plan's goal, and a check run plans the check's own instruction. Two strings on
+        // purpose: the owner scheduled "check the price", and the thing the loop does at 9:00 is a read-only check —
+        // showing the check's instruction in the conversation would read as the task the owner asked for.
+        sendInternal(
+            text = goal,
+            options = RunOptions(),
+            addUserRow = true,
+            plannerInput = checkGoal ?: goal,
+        )
+    }
+
+    // ---- checkpoints (W2a) -------------------------------------------------------------------------------
+
+    /** Rewrites this run's checkpoint with one more verified line, or with the step now under way. */
+    private fun recordCheckpointStep(line: String) {
+        val runId = activeRunId ?: return
+        val existing = checkpoints.get(runId) ?: return
+        checkpoints.write(
+            existing.copy(done = existing.done + line, current = null, updatedAtMs = clock()),
+        )
+    }
+
+    /** Records that the run ended, so it is not offered for continuation after finishing on purpose. */
+    private fun finishCheckpoint(reason: String, answer: String? = null) {
+        val runId = activeRunId ?: return
+        runCatching { checkpoints.finish(runId, reason, answer) }
+    }
+
+    /** A new process: every checkpoint with no ending was a process that died. */
+    private fun markInterruptedRuns() {
+        checkpoints.markInterrupted()
+    }
+
+    /**
+     * What "continue" could mean right now, newest first (W2a, Poki's `ChatContinuation`).
+     *
+     * The UI renders these; [resumeRun] starts one. Time-bound goals are flagged, and resuming one that has gone
+     * stale is refused until the owner confirms ([ContinuationResolver.resumeNeedsConfirmation]).
+     */
+    fun resumableRuns(): List<dev.pocketagent.resume.InterruptedRun> =
+        checkpoints.resumableRuns { run ->
+            // A goal that names a time (a clock, a day, a deadline word) is about a moment; hours later it is not the
+            // same task, and the caller asks before spending a run on it.
+            dev.pocketagent.resume.TimeBound.contains(run.goal)
+        }
+
+    /**
+     * Resumes one interrupted run: a **new** run, told what the old one already did.
+     *
+     * Deliberately not a replay: the screen is re-read, the model decides again, and no action is re-dispatched
+     * from the checkpoint (Mika's `RunRecovery` does not resume from the middle either: the screen cannot be
+     * rebuilt). What
+     * carrying the done-lines buys is that the model does not start from nothing and repeat what already happened.
+     */
+    fun resumeRun(run: dev.pocketagent.resume.InterruptedRun, confirmed: Boolean = false): Boolean {
+        if (dev.pocketagent.resume.ContinuationResolver.resumeNeedsConfirmation(run, clock()) && !confirmed) return false
+        // A run this ledger does not know has nothing to continue: resuming it would start its goal as a new task
+        // and call that "continuing", which is exactly the fiction Poki's resolver exists to avoid.
+        val known = checkpoints.get(run.id) ?: return false
+        if (!known.interrupted && known.endReason !in dev.pocketagent.resume.CheckpointLedger.RESUMABLE_REASONS) return false
+        if (state.value.busy) return false
+        val done = checkpoints.get(run.id)?.done.orEmpty()
+        // The goal is the owner's own sentence, and the recovery note is part of the text the planner will read.
+        val text = if (done.isEmpty()) {
+            run.goal
+        } else {
+            run.goal + "\n\n" + texts.text(TextKey.ResumeAlreadyDone, done.size, done.joinToString("\n") { "- $it" })
+        }
+        send(text, RunOptions())
+        return true
+    }
+
     private fun failDispatch(message: String) {
+        reportWindowInterrupted()
         receiptJob?.cancel()
         // End the live task row first so `busy` clears and the next send is accepted, even
         // though updateTask() cannot run once the plan is gone.
@@ -199,6 +694,8 @@ class EngineSession(
         activeRunId = null
         AgentRunService.stop(context)
         say(message)
+        // The queue is not the failed task's: the next line still gets its turn.
+        drainQueue()
     }
 
     /** A blocked app is named by the display name the plan carries, falling back to the package id. */
@@ -231,18 +728,48 @@ class EngineSession(
      * Every send resolves its own, which is why the plain overload delegates here with no override — a
      * long-press choice belongs to the one task it was made for (S4 review).
      */
-    override fun send(text: String, options: RunOptions) {
+    override fun send(text: String, options: RunOptions) = sendInternal(text, options, addUserRow = true)
+
+    /**
+     * The one send implementation.
+     *
+     * [addUserRow] is false for a line drained from the queue: it was already shown when the owner queued it, and a
+     * second copy would read as two messages. [plannerInput] is what the planner is asked to do; it differs from
+     * [text] only for a condition check, whose row names the plan while its instruction is the check's own.
+     */
+    private fun sendInternal(text: String, options: RunOptions, addUserRow: Boolean, plannerInput: String = text) {
         if (text.isBlank()) return
+        // A run frozen on a question takes the next line as its answer: it is the reply the card asked for, not a new
+        // task to queue behind the run that is waiting for it (which would wait forever). Checked before the queue.
         activeRunMode = options.resolveMode(preferredRunMode())
+        if (addUserRow && waitingFlow.value?.actions?.contains(WaitingForOwner.Action.Answer) == true) {
+            mutable.update { it.copy(rows = it.rows + Row.User(++seq, text)) }
+            answerOwner(text)
+            return
+        }
         if (AgentLogic.rejectsSend(state.value)) {
-            say(texts.text(TextKey.Busy))
+            // A send during a running task is queued, not refused: the running task finishes and this one starts
+            // (Mika's rule, and the reason `agent_busy` is no longer what the owner reads on this path). It also
+            // covers the approval card: that keeps asking about the task in flight, and the owner's new line waits
+            // its turn instead of being told to press stop.
+            enqueue(text, QueuedSource.Explicit)
+            return
+        }
+        // W4a: "记住…" and "忘掉…" are answered here, before the model is asked. They are not tasks — nothing is
+        // opened and no screen is read — and asking the planner first would cost a call and then have to undo
+        // whatever the model invented. A sentence this does not recognise falls through exactly as before.
+        if (dev.pocketagent.agent.memory.MemoryCommands.parse(text) != null) {
+            memoryCommand(text)
             return
         }
         // The thought row exists from the first moment, even before any reasoning arrives: the UI
         // shows "thinking · Ns" from it, and it ends when planning ends (whatever the outcome).
         // Inserted after the user's line, so rows read "you said…" then "thinking…".
         mutable.update {
-            it.copy(rows = it.rows + Row.User(++seq, text), thinking = true, mood = Mood.Thinking, waiting = null)
+            it.copy(
+                rows = if (addUserRow) it.rows + Row.User(++seq, text) else it.rows,
+                thinking = true, mood = Mood.Thinking, waiting = null,
+            )
         }
         val thoughtId = ++seq
         mutable.update { it.copy(rows = ThoughtRows.start(it.rows, thoughtId, clock())) }
@@ -253,11 +780,19 @@ class EngineSession(
             val thought = LiveThought(token, thoughtId, buffer)
             liveThought = thought
             var flushJob: Job? = null
+            val planLanguage = LlmPlanner.reasoningLanguage(context.resources.configuration.locales[0].language)
             val planContext = PlanContext(
                 // The language the UI actually renders with: the first locale, mapped onto the two
                 // resource sets the app ships (a French phone shows Chinese, so it reasons in Chinese).
-                language = LlmPlanner.reasoningLanguage(context.resources.configuration.locales[0].language),
-            ) { piece ->
+                language = planLanguage,
+                // Resolved from the owner's own sentence, before any screen exists: the planner cannot know the
+                // package yet, and the name or alias they used is exactly what a guide is keyed on.
+                knowledge = AppKnowledge.forText(context, text, planLanguage),
+                // W4a: the memories relevant to this sentence, capped and rendered. Read here rather than cached:
+                // a memory stored a second ago must be usable by this plan, and the block is recomputed from a few
+                // dozen items — cheaper than keeping an index in sync with the file.
+                memory = runCatching { memoryRuntime()?.block(text, appPackage = null)?.text }.getOrNull(),
+                reasoning = { piece ->
                 // Called on the client's worker thread. The callback may arrive after Stop (it was
                 // already in flight); the token check drops it, and nothing is ever published for an
                 // ended row (ThoughtRows.withText refuses one anyway).
@@ -272,12 +807,15 @@ class EngineSession(
                         }
                     }
                 }
-            }
+                },
+            )
             val result = runCatching {
                 // runInterruptible: cancelling this job interrupts the blocking await(), which the
                 // client contract treats as cancel() — the HTTP stream really stops.
                 // A replay run has its route already; asking a model for one would make the harness need a key.
-                replayPlan ?: kotlinx.coroutines.runInterruptible(Dispatchers.IO) { planner.plan(text, planContext) }
+                replayPlan ?: kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                    planner.plan(plannerInput, planContext)
+                }
             }
             flushJob?.cancel()
             // An older send (stopped, reset, replaced) must not finish, report, or start anything.
@@ -292,20 +830,28 @@ class EngineSession(
                 }
             }
             if (token != sendToken) return@launch
-            result.onSuccess { p ->
+            result.onSuccess { planned ->
+                // W1f: a plan for *later* is saved, not run. This comes before the app checks and before any
+                // launch, because "每天早上八点帮我看看天气" must not open the weather app now: the owner asked
+                // for a plan, and the first run is the plan's own first slot.
+                val schedule = planned.schedule
+                if (schedule != null) {
+                    savedSchedule(planned, schedule)
+                    return@onSuccess
+                }
                 // App-blocklist: a plan that lands in a bank, wallet or password manager is refused here, before
                 // the target is opened and before the engine is asked to do anything inside it.
-                if (dev.pocketagent.engine.AppBlocklist.blocked(p.pkg)) {
+                if (dev.pocketagent.engine.AppBlocklist.blocked(planned.pkg)) {
                     mutable.update {
                         it.copy(thinking = false, mood = Mood.Tripped,
-                            rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.BlockedApp, appLabelOf(p))))
+                            rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.BlockedApp, appLabelOf(planned))))
                     }
                     return@onSuccess
                 }
-                if (!AgentLogic.supportsPackage(p.pkg)) {
+                if (!AgentLogic.supportsPackage(planned.pkg)) {
                     mutable.update {
                         it.copy(thinking = false, mood = Mood.Tripped,
-                            rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.UnsupportedPkg, p.pkg)))
+                            rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.UnsupportedPkg, planned.pkg)))
                     }
                     return@onSuccess
                 }
@@ -313,10 +859,10 @@ class EngineSession(
                 // installed, launchable, not on the blocklist — rather than a package allowlist. A refusal
                 // happens here, before anything is opened, so the announcement and the task row never promise a
                 // run that will not happen.
-                when (val resolved = apps(p.pkg)) {
+                when (val resolved = apps(planned.pkg)) {
                     is InstalledApps.Result.Refused -> {
                         val (key, args) = LoopOutcome.launchRefusedLine(
-                            appLabelOf(p),
+                            appLabelOf(planned),
                             resolved.reason,
                         )
                         mutable.update {
@@ -333,8 +879,15 @@ class EngineSession(
                     }
                     is InstalledApps.Result.Ready -> Unit
                 }
-                val p = p.copy(
-                    pkg = AgentLogic.resolvePackage(p.pkg, context.packageName, bundledInbox()),
+                // Poki's find_app, applied where it changes an outcome: the planner writes `pkg` itself, and a
+                // task about an app the model has never heard of produces a guessed id whose only symptom is
+                // "not installed" at launch. When the owner named an app that is actually installed, that name
+                // wins over the guess. No name, or an unresolvable one, leaves the plan exactly as it was.
+                val named = runCatching { appsForNaming?.resolveNamed(planned.app) }.getOrNull()
+                    ?: runCatching { appsForNaming?.resolveNamed(text) }.getOrNull()
+                val p = planned.copy(
+                    pkg = (named as? dev.pocketagent.agent.knowledge.AppNameResolver.Result.Resolved)?.pkg
+                        ?: AgentLogic.resolvePackage(planned.pkg, context.packageName, bundledInbox()),
                 )
                 plan = p
                 mutable.update { ui ->
@@ -367,8 +920,107 @@ class EngineSession(
                         rows = it.rows + Row.Assistant(++seq, plannerMessage(t)),
                     )
                 }
+                finishCheckpoint("failed")
+                // A scheduled run that never got a plan did not happen: the window has to say so, or the plan page
+                // shows a run that neither finished nor failed.
+                reportWindowInterrupted()
+                drainQueue()
             }
         }
+    }
+
+    /**
+     * W1f: saves the plan the owner asked for in words, or asks the one question it needs.
+     *
+     * Rules, and where each comes from:
+     *  - **no time means ask, not guess** (Mika's tool contract: only a saved plan may be called arranged, and
+     *    "remind me to buy milk" has no time in it). The owner's line is answered with [TextKey.ScheduleNeedsTime]
+     *    and nothing is stored;
+     *  - the plan is built by [SchedulePlanner], which goes through the same `editedTrigger` the plans page uses,
+     *    so a plan made here is valid by exactly the rules the page enforces;
+     *  - the confirmation is composed from the **saved** plan, so it cannot name a time the alarm is not set for;
+     *  - a refusal says which field was wrong ([ScheduleProblem]) rather than "something went wrong".
+     *
+     * Runs on the planner's coroutine, off Main: saving re-arms the system alarm and may post the exact-alarm
+     * notice.
+     */
+    private fun savedSchedule(planned: AgentPlan, request: dev.pocketagent.agent.scheduling.ScheduleRequest) {
+        val now = clock()
+        val zone = java.time.ZoneId.systemDefault()
+        val result = dev.pocketagent.agent.scheduling.SchedulePlanner.plan(
+            request = request,
+            nowMs = now,
+            zone = zone,
+            threadId = conversationId,
+        )
+        val problem = result.exceptionOrNull()
+        if (problem != null) {
+            val abort = problem as? dev.pocketagent.agent.scheduling.ScheduleAbort
+            val key = if (abort?.problem is dev.pocketagent.agent.scheduling.ScheduleProblem.NoTime) {
+                TextKey.ScheduleNeedsTime
+            } else {
+                TextKey.ScheduleNotSaved
+            }
+            val args = if (key == TextKey.ScheduleNotSaved) {
+                arrayOf(problemText(abort?.problem))
+            } else {
+                emptyArray()
+            }
+            mutable.update {
+                it.copy(thinking = false, mood = Mood.Tripped, rows = it.rows + Row.Assistant(++seq, texts.text(key, *args)))
+            }
+            return
+        }
+        val plan = result.getOrThrow()
+        // Store first, then speak: the same order Mika's tool uses ("Do not claim that a future task is arranged
+        // until this tool succeeds"), so a failing save cannot leave a confirmation behind.
+        val scheduled = runCatching {
+            TriggerRuntime.schedule(context, plan.trigger)
+        }.getOrElse {
+            Log.w("EngineSession", "schedule save failed", it)
+            mutable.update {
+                it.copy(
+                    thinking = false, mood = Mood.Tripped,
+                    rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.ScheduleNotSaved, it.javaClass.simpleName)),
+                )
+            }
+            return
+        }
+        val line = dev.pocketagent.agent.scheduling.ScheduleConfirmation.text(
+            plan = plan.copy(upcoming = runCatching {
+                dev.pocketagent.trigger.upcoming(plan.trigger, now + 1, dev.pocketagent.agent.scheduling.SchedulePlanner.UPCOMING)
+            }.getOrDefault(plan.upcoming)),
+            texts = texts,
+            nowMs = now,
+            zone = zone,
+            exactAlarms = scheduled.onTime,
+        )
+        mutable.update {
+            it.copy(thinking = false, mood = Mood.Done, rows = it.rows + Row.Assistant(++seq, line))
+        }
+    }
+
+    /** The sentence fragment for an editor refusal, one key per reason so both languages have it. */
+    private fun problemText(problem: dev.pocketagent.agent.scheduling.ScheduleProblem?): String = when (problem) {
+        is dev.pocketagent.agent.scheduling.ScheduleProblem.NoTime -> texts.text(TextKey.ScheduleNeedsTime)
+        is dev.pocketagent.agent.scheduling.ScheduleProblem.Unreadable -> texts.text(TextKey.ScheduleBadTime)
+        dev.pocketagent.agent.scheduling.ScheduleProblem.InThePast -> texts.text(TextKey.ScheduleTimePast)
+        is dev.pocketagent.agent.scheduling.ScheduleProblem.Invalid -> when (problem.reason) {
+            dev.pocketagent.trigger.PlanValidation.InvalidFirstTime, dev.pocketagent.trigger.PlanValidation.TimeNotFuture ->
+                texts.text(TextKey.ScheduleBadTime)
+            dev.pocketagent.trigger.PlanValidation.InvalidClock -> texts.text(TextKey.ScheduleBadClock)
+            dev.pocketagent.trigger.PlanValidation.InvalidWeekdays -> texts.text(TextKey.ScheduleBadWeekdays)
+            dev.pocketagent.trigger.PlanValidation.InvalidInterval -> texts.text(TextKey.ScheduleBadInterval)
+            dev.pocketagent.trigger.PlanValidation.InvalidZone -> texts.text(TextKey.ScheduleBadZone)
+            dev.pocketagent.trigger.PlanValidation.InvalidCooldown -> texts.text(TextKey.ScheduleBadCooldown)
+            dev.pocketagent.trigger.PlanValidation.MissingContent -> texts.text(TextKey.ScheduleEmptyGoal)
+            dev.pocketagent.trigger.PlanValidation.ReminderWithCondition ->
+                texts.text(TextKey.ScheduleReminderWithCondition)
+            dev.pocketagent.trigger.PlanValidation.ContentTooLong,
+            dev.pocketagent.trigger.PlanValidation.ConditionTooLong,
+            -> texts.text(TextKey.ScheduleTooLong)
+        }
+        null -> texts.text(TextKey.ScheduleNotSaved)
     }
 
     private fun plannerMessage(t: Throwable): String = when (AgentLogic.plannerFailureKind(t)) {
@@ -413,6 +1065,20 @@ class EngineSession(
         }
         val runId = "m1-${UUID.randomUUID().toString().take(8)}"
         activeRunId = runId
+        // The checkpoint exists from the first moment: a process that dies during planning is still a run that was
+        // interrupted, and its goal is what "continue" needs.
+        runCatching {
+            checkpoints.write(
+                dev.pocketagent.resume.RunCheckpoint(
+                    runId = runId,
+                    goal = userText,
+                    app = p.app.ifBlank { p.pkg },
+                    pkg = p.pkg,
+                    startedAtMs = clock(),
+                    updatedAtMs = clock(),
+                ),
+            )
+        }
         accepted = true
         receiptJob?.cancel()
         AgentRunService.start(context)
@@ -420,7 +1086,7 @@ class EngineSession(
         // FIX1 P1-5: the planner comes first. Without a model the run cannot plan a screen it has not seen, and
         // opening the app anyway would have put a window in front of the owner for a task that was already over.
         val plannerForLoop: dev.pocketagent.agent.display.DisplayPlanner = runCatching {
-            modelDisplayPlanner()
+            modelDisplayPlanner(plan?.pkg)
         }.getOrElse {
             activeRunId = null
             AgentRunService.stop(context)
@@ -442,7 +1108,18 @@ class EngineSession(
             // observation then reports a screen the task is not on), and a display outliving the task keeps a
             // shell process and a hidden window alive with nobody driving them.
             var release: (suspend () -> Unit)? = null
+            // W1d: everything this run holds outside the engine — the CPU lock and the muted apps — is in one
+            // handle, and every way out of the task goes through its close() in the finally below. The screen
+            // lock is not here: `keepAwake` above already follows the task's state for every task.
+            val runCare = care()?.forRun(
+                onOwnerScreen = { pkg -> service?.visibleOnMainScreen(pkg) == true },
+                onMuteFailed = { pkg -> scope.launch { if (activeRunId == runId) say(texts.text(TextKey.MuteFailed, pkg)) } },
+            )
             try {
+                runCare?.begin()
+                // Before the launch: an app that starts with sound would beep in the owner's pocket before the
+                // mute below ever runs.
+                runCare?.muteBeforeOpen(p.pkg)
                 val screen = startTaskDisplay(mode, runId)
                 if (!screen.run) return@launch
                 release = screen.release
@@ -450,6 +1127,7 @@ class EngineSession(
                 // It runs here and not on Main: a virtual-display launch is a round trip through the lease shell (up
                 // to its 20 s timeout), and on Main that froze the app into an ANR before the first step.
                 launchTargetFromForeground(p)
+                runCare?.muted(p.pkg)
                 val displayId = service.currentTaskDisplay()
                 val engineHandle = runCatching { service.newEngine(runId, displayId = displayId) }.getOrNull()
                 if (engineHandle == null) {
@@ -472,8 +1150,29 @@ class EngineSession(
                     clock = object : dev.pocketagent.contracts.Clock {
                         override fun now(): Long = System.currentTimeMillis()
                     },
+                    waitForOwner = waitForOwner,
                     // Emitted from the loop thread; the row is UI state, so the write happens on Main.
                     emit = { event -> scope.launch { applyStep(event) } },
+                    // W1d: a locked or dark phone gets no actions. Waiting for the unlock is not charged to the
+                    // run's budget (the loop pauses its own clock around the wait).
+                    deviceGate = runCare?.let { rc ->
+                        dev.pocketagent.agent.display.DeviceGateHook {
+                            // Per call, not cumulative: the third step of a run that waited once must not be told
+                            // to re-read because of that earlier wait.
+                            val waitsBefore = rc.gate.waits
+                            if (rc.gate.awaitUsable()) {
+                                if (rc.gate.waits != waitsBefore) dev.pocketagent.agent.display.DeviceGateAnswer.Waited
+                                else dev.pocketagent.agent.display.DeviceGateAnswer.Ready
+                            } else {
+                                // Announced here, on Main, because the loop's own handback arrives a moment later
+                                // and the owner would otherwise read "I stopped" with no reason for the pause.
+                                scope.launch {
+                                    if (activeRunId == runId) say(texts.text(TextKey.ReasonLocked))
+                                }
+                                dev.pocketagent.agent.display.DeviceGateAnswer.Blocked
+                            }
+                        }
+                    },
                 )
                 val result = runCatching { run.run(userText) }.getOrElse {
                     Log.w("EngineSession", "loop failed", it)
@@ -496,8 +1195,22 @@ class EngineSession(
                     return@launch
                 }
                 if (activeRunId != runId) return@launch
+                // W1d: "I cannot read the screen" has a cause the app can name, and on vivo it is usually that the
+                // accessibility service was switched off under us. Resolved HERE, on the loop's own thread: the
+                // check reads a system setting and, with the owner's consent, may restart the helper (a grace
+                // period plus a shell round trip). On Main that is an ANR, and finishRun is on Main.
+                //
+                // Only after a NO_VIEW: that is the one outcome the helper can explain, and a task that ended for
+                // another reason must not blame a setting that is fine.
+                val helperLine = if (result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
+                    result.reason == dev.pocketagent.agent.display.LoopHandback.NO_VIEW
+                ) {
+                    careLine()
+                } else {
+                    null
+                }
                 // Back on Main: the row, the mood and the task state are all UI.
-                scope.launch { finishRun(runId, result, p) }
+                scope.launch { finishRun(runId, result, p, helperLine) }
             } finally {
                 // Every way out of a task passes here: done, ask, handback, stop, an exception. The release is
                 // idempotent, so a path that already ended the display costs nothing.
@@ -506,6 +1219,9 @@ class EngineSession(
                 // of a cancelled job throws before it does anything — the display and its helper would then
                 // outlive the task with nobody driving them. Everything inside must run to completion.
                 releaseDisplayRegardlessOfCancellation(release) { line -> Log.w("EngineSession", line) }
+                // W1d: the muted apps and the CPU lock are given back even when stop() cancelled this job.
+                // RunCare.close is idempotent, so a path that already ended it costs nothing.
+                withContext(kotlinx.coroutines.NonCancellable) { runCare?.close() }
             }
         }
     }
@@ -578,12 +1294,30 @@ class EngineSession(
         }.getOrNull()
     }
 
-    /** The loop's planner, backed by whatever model the owner configured (see [ModelDisplayPlanner.from]). */
-    private fun modelDisplayPlanner(): dev.pocketagent.agent.display.DisplayPlanner =
-        loopPlanner ?: dev.pocketagent.agent.display.ModelDisplayPlanner.from(context)
+    /**
+     * The loop's planner, backed by whatever model the owner configured (see [ModelDisplayPlanner.from]).
+     *
+     * [pkg] is the app this run will drive, resolved before the loop starts. It is passed so the bundled guide
+     * for *that* app is what goes into the prompt: knowledge for a different app would describe a screen the
+     * loop is not looking at, which is worse than no guide at all.
+     */
+    private fun modelDisplayPlanner(pkg: String?): dev.pocketagent.agent.display.DisplayPlanner =
+        loopPlanner ?: dev.pocketagent.agent.display.ModelDisplayPlanner.from(context, pkg)
 
     /** One line for how the run ended, from [LoopOutcome] so both languages have it. */
-    private fun finishRun(runId: String, result: dev.pocketagent.agent.display.LoopResult, p: AgentPlan) {
+    private fun finishRun(
+        runId: String,
+        result: dev.pocketagent.agent.display.LoopResult,
+        p: AgentPlan,
+        /**
+         * W1d: what the care facade said about the phone-control helper, resolved by the caller.
+         *
+         * Passed in rather than looked up here because this runs on Main, and resolving it reads a system setting
+         * and — with the owner's consent — spends a grace period and a shell round trip. Null when the run failed
+         * for a reason the helper cannot explain, or when there is nothing to say.
+         */
+        helperLine: String? = null,
+    ) {
         activeRunId = null
         AgentRunService.stop(context)
         // FIX1 P1-7: the engine belongs to this run; leaving it behind would let a later task reuse the
@@ -610,6 +1344,7 @@ class EngineSession(
                 handbackReason(result.reason, p),
             )
         }
+
         // The card leads with the reason when the run failed: a failed task's first line used to be
         // "Settings, not finished", and a wrong key was only explained in the chat below it. The reason is
         // also what carries the way to fix it, so the card and its action cannot disagree.
@@ -629,7 +1364,144 @@ class EngineSession(
                 )
             }
         }
-        mutable.update { it.copy(mood = Mood.Done, thinking = false, waiting = null, rows = it.rows + Row.Assistant(++seq, line)) }
+        mutable.update {
+            it.copy(
+                mood = Mood.Done, thinking = false, waiting = null,
+                rows = it.rows + Row.Assistant(++seq, line) + listOfNotNull(helperLine?.let { text -> Row.Assistant(++seq, text) }),
+            )
+        }
+        // The checkpoint learns how it ended before the queue moves on: a run that finished (or failed) on purpose
+        // is not something "continue" should offer.
+        finishCheckpoint(
+            reason = when (result) {
+                is dev.pocketagent.agent.display.LoopResult.Done -> "done"
+                is dev.pocketagent.agent.display.LoopResult.Ask -> "needs_owner"
+                is dev.pocketagent.agent.display.LoopResult.HandedBack -> result.reason.name.lowercase()
+            },
+            answer = (result as? dev.pocketagent.agent.display.LoopResult.Done)?.answer,
+        )
+        reportWindowOutcome(result)
+        drainQueue()
+    }
+
+    /**
+     * Tells the plan how its run ended, and forgets the window this session was carrying.
+     *
+     * A condition check answers with its own machine result ([TriggerRuntime.checked]): its "answer" is a `met`
+     * value, and treating it as a normal completion would retire the plan without ever running its action. Every
+     * other run reports delivered only for a real answer; an ask, a handback, or a run that could not finish is a
+     * failed window, so the plan page shows why and the failure streak counts it.
+     */
+    private fun reportWindowOutcome(result: dev.pocketagent.agent.display.LoopResult) {
+        val window = activeWindowKey ?: return
+        val check = activeCheckGoal
+        activeWindowKey = null
+        activeCheckGoal = null
+        runCatching {
+            when {
+                check != null -> TriggerRuntime.checked(
+                    context, window,
+                    if (result is dev.pocketagent.agent.display.LoopResult.Done) {
+                        dev.pocketagent.trigger.ConditionOutcome.parse(result.answer)
+                    } else {
+                        dev.pocketagent.trigger.ConditionOutcome.Error(
+                            (result as? dev.pocketagent.agent.display.LoopResult.HandedBack)?.reason?.name ?: "check_did_not_finish",
+                        )
+                    },
+                )
+                result is dev.pocketagent.agent.display.LoopResult.Done ->
+                    TriggerRuntime.delivered(context, window)
+                // The loop asked the owner and the run ended there (this session ends a run at Ask, where Mika
+                // keeps it alive and waits for the answer). The window must still be closed: left open it stays
+                // "in progress" in the ledger, rearm keeps arming a watchdog every idleRetryMs, and the plan page
+                // shows a run that never resolves. A run that needed the owner did not do its action, so the
+                // honest outcome is a failure with that reason.
+                result is dev.pocketagent.agent.display.LoopResult.Ask ->
+                    TriggerRuntime.actionFailed(context, window, "needs_owner")
+                result is dev.pocketagent.agent.display.LoopResult.HandedBack ->
+                    TriggerRuntime.actionFailed(context, window, result.reason.name.lowercase())
+            }
+        }.onFailure { Log.w("EngineSession", "could not record the scheduled outcome", it) }
+    }
+
+    /** A scheduled run that never started or was interrupted has an unknown outcome, which is never "done". */
+    private fun reportWindowInterrupted() {
+        val window = activeWindowKey ?: return
+        activeWindowKey = null
+        activeCheckGoal = null
+        runCatching { TriggerRuntime.interrupted(context, window, "run did not finish") }
+            .onFailure { Log.w("EngineSession", "could not record an interrupted window", it) }
+    }
+
+    /**
+     * What the care facade says about the phone-control helper, or null when there is nothing to say.
+     *
+     * Blocking, and deliberately called only from the loop's own thread (see the call site), never from Main: with
+     * the owner's consent it may restart the helper, which is a grace period plus a shell round trip. Without that
+     * consent it only reports, and the permission is checked inside
+     * `AccessibilityRepairPolicy.mayRepair` before any byte is written.
+     */
+    private fun careLine(): String? {
+        val dc = care() ?: return null
+        return when (val notice = runCatching { dc.noticeAndMaybeRepair() }.getOrNull()) {
+            null, is dev.pocketagent.m0c.care.AccessibilityNotice.None -> null
+            is dev.pocketagent.m0c.care.AccessibilityNotice.Repaired -> texts.text(TextKey.AccessibilityRepaired)
+            is dev.pocketagent.m0c.care.AccessibilityNotice.AskToRepair -> texts.text(TextKey.AccessibilityOff)
+            is dev.pocketagent.m0c.care.AccessibilityNotice.RepairFailed -> texts.text(TextKey.AccessibilityRepairFailed)
+            dev.pocketagent.m0c.care.AccessibilityNotice.NoChannel -> texts.text(TextKey.AccessibilityNoChannel)
+        }
+    }
+
+    private fun memoryRuntime(): dev.pocketagent.agent.memory.MemoryPort? = memory
+
+    /**
+     * Answers one memory request and ends the send there.
+     *
+     * No task row, no engine, no model: this is a store-and-say operation, and running it through the task path
+     * would make an ordinary sentence's machinery pretend a task was done.
+     *
+     * The sentence is stored as its own `quote`, so a memory the owner later disagrees with can be traced back to
+     * what they actually said.
+     */
+    private fun memoryCommand(text: String) {
+        val runtime = memoryRuntime()
+        val command = dev.pocketagent.agent.memory.MemoryCommands.parse(text)
+        val reply = when {
+            runtime == null -> texts.text(TextKey.MemoryRefused, texts.text(TextKey.MemoryRefusedEmpty))
+            command is dev.pocketagent.agent.memory.MemoryCommand.Remember -> {
+                // The app this is about is not known before planning (there is no plan): a memory said in the chat
+                // is about the owner, and a memory about an app is stored from the app's own sentence next time.
+                when (val edit = runtime.remember(command.content, command.quote)) {
+                    is dev.pocketagent.memory.MemoryEdit.Stored ->
+                        if (edit.replacedExisting) texts.text(TextKey.MemoryUpdated, edit.item.content)
+                        else texts.text(TextKey.MemorySaved, edit.item.content)
+                    is dev.pocketagent.memory.MemoryEdit.RefusedSensitive -> texts.text(
+                        TextKey.MemoryRefused,
+                        when (edit.sensitivity.kind) {
+                            dev.pocketagent.memory.SensitiveKind.PASSWORD,
+                            dev.pocketagent.memory.SensitiveKind.ONE_TIME_CODE,
+                            -> texts.text(TextKey.MemoryRefusedPassword)
+                            dev.pocketagent.memory.SensitiveKind.PAYMENT,
+                            dev.pocketagent.memory.SensitiveKind.ID_NUMBER,
+                            -> texts.text(TextKey.MemoryRefusedPayment)
+                            dev.pocketagent.memory.SensitiveKind.API_KEY -> texts.text(TextKey.MemoryRefusedApiKey)
+                        },
+                    )
+                    is dev.pocketagent.memory.MemoryEdit.RefusedEmpty ->
+                        if (edit.tooLong) texts.text(TextKey.MemoryRefusedTooLong) else texts.text(TextKey.MemoryRefusedEmpty)
+                    dev.pocketagent.memory.MemoryEdit.RefusedFull -> texts.text(TextKey.MemoryRefusedFull)
+                    else -> texts.text(TextKey.MemoryRefused, texts.text(TextKey.MemoryRefusedEmpty))
+                }
+            }
+            command is dev.pocketagent.agent.memory.MemoryCommand.Forget -> when (val edit = runtime.forget(command.query)) {
+                is dev.pocketagent.memory.MemoryEdit.Forgotten -> texts.text(TextKey.MemoryForgotten, edit.item.content)
+                dev.pocketagent.memory.MemoryEdit.NothingToForget -> texts.text(TextKey.MemoryNothingToForget)
+                else -> texts.text(TextKey.MemoryNothingToForget)
+            }
+            command is dev.pocketagent.agent.memory.MemoryCommand.ForgetUnnamed -> texts.text(TextKey.MemoryNothingToForget)
+            else -> texts.text(TextKey.MemoryNothingToForget)
+        }
+        mutable.update { it.copy(mood = Mood.Done, thinking = false, waiting = null, rows = it.rows + Row.Assistant(++seq, reply)) }
     }
 
     /** The reason a handback gives, as one sentence, from the shared table. */
@@ -680,6 +1552,9 @@ class EngineSession(
             // A verified action after an approval means the owner answered and it happened: the card is no longer
             // waiting on them.
             val answered = event is StepEvent.Appended && ui.waiting is Waiting.Approve
+            // A verified action is what "already happened" means for recovery: it is recorded *after* the gate said
+            // it happened, never before, so a resumed task is never told a step happened that did not.
+            if (event is StepEvent.Appended) runCatching { recordCheckpointStep(event.text) }
             ui.copy(
                 rows = ui.rows.map {
                     if (it.id == task.id) {
@@ -857,6 +1732,10 @@ class EngineSession(
                 if (AgentLogic.shouldStopRunService(activeRunId, runId)) {
                     activeRunId = null
                     AgentRunService.stop(context)
+                    // A scheduled run that ends on this path still has a window to resolve, and a line may be
+                    // waiting behind it. Both are no-ops when neither applies.
+                    reportWindowInterrupted()
+                    drainQueue()
                 }
             }
         }
@@ -968,6 +1847,21 @@ class EngineSession(
                 rows = ThoughtRows.endAllLive(it.rows, endedAt),
             )
         }
+        // A stopped run is the owner's own doing: it is not "interrupted" and not something to offer for
+        // continuation — they stopped it on purpose.
+        finishCheckpoint("stopped")
+        // Stopping must also end a wait: otherwise the loop sits in a wait that only a timeout would end, and the
+        // job's cancellation is what the owner expects. Completing the deferred is what returns it at once.
+        synchronized(waitLock) { waiter?.complete(null) }
+        // The stop interrupts a scheduled run as readily as a typed one: its window is unknown, never "done".
+        reportWindowInterrupted()
+        // Stop ends this task, not the queue: the next line starts, which is Mika's rule and the only reading that
+        // makes "queued" mean "it will run". The owner clears the queue explicitly (clearQueue).
+        scope.launch {
+            // After the current frame, so the row and the mood above are already published and `busy` is false.
+            kotlinx.coroutines.yield()
+            drainQueue()
+        }
     }
 
     override fun restore(rows: List<Row>): Boolean {
@@ -992,6 +1886,8 @@ class EngineSession(
     }
 
     override fun reset() {
+        // A new conversation starts empty: the old one's waiting lines belong to it, not to this blank page.
+        followUps.dropConversation(conversationId)
         sendToken++
         // The rows go away, but the old buffer must stop accumulating: a callback already in flight
         // would otherwise keep appending to a thought nobody will ever read.
@@ -1013,6 +1909,9 @@ class EngineSession(
     }
 
     override fun close() {
+        closed = true
+        keepAwake.close()
+        if (TriggerRuntime.host === triggerHost) TriggerRuntime.host = null
         AgentRunService.stop(context)
         runCatching { context.unregisterReceiver(receiver) }
         scope.cancel()

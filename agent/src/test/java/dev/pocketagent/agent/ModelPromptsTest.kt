@@ -48,6 +48,41 @@ class ModelPromptsTest {
     }
 
     @Test
+    fun thePromptTeachesTheScheduleShapeInBothLanguages() {
+        // W1f: a model that does not know the key cannot ever produce one, and the *fields* are the contract the
+        // parser reads. This is the half that keeps a prompt edit from silently disabling scheduling.
+        for (language in listOf("zh", "en")) {
+            val prompt = ModelPrompts.plannerSystem(language)
+            for (field in listOf(
+                "schedule", "goal", "reminder", "at", "repeatAt", "repeatTimes",
+                "zone", "weekdays", "intervalMinutes", "condition", "notifyWhen", "cooldownMinutes", "whenIdle",
+            )) {
+                assertTrue("$language prompt never mentions \"$field\"", prompt.contains("\"$field\""))
+            }
+        }
+    }
+
+    @Test
+    fun thePromptSaysNotToPromiseAPlanBeforeItIsSavedAndNotToGuessATime() {
+        // The two rules whose absence produces the two worst outcomes: a chat that says "arranged" while nothing was
+        // stored, and a 09:00 plan for "remind me to buy milk".
+        val zh = ModelPrompts.plannerSystem("zh")
+        assertTrue("zh: must not claim it is arranged before saving", zh.contains("绝不要说"))
+        assertTrue("zh: must ask instead of guessing", zh.contains("不要把时间猜成早上九点"))
+        val en = ModelPrompts.plannerSystem("en")
+        assertTrue("en: must not claim it is arranged before saving", en.contains("never say a future task is arranged"))
+        assertTrue("en: must ask instead of guessing", en.contains("do NOT guess"))
+    }
+
+    @Test
+    fun thePromptSaysAReminderIsNotATask() {
+        // A reminder is delivered as text and runs no model: if the model puts a "check the weather" goal on a
+        // reminder, the owner gets text instead of the answer they asked for.
+        assertTrue(ModelPrompts.plannerSystem("zh").contains("提醒我"))
+        assertTrue(ModelPrompts.plannerSystem("en").contains("Remind me"))
+    }
+
+    @Test
     fun thePlannerUsesThisOneSourceOfTruth() {
         // The members on `LlmPlanner` exist so call sites read as before; they must not drift into a second copy.
         for (language in listOf("zh", "en")) {

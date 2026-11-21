@@ -32,6 +32,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonNoView -> R.string.agent_reason_no_view
         TextKey.ReasonDeclined -> R.string.agent_reason_declined
         TextKey.ReasonNoLock -> R.string.agent_reason_no_lock
+        TextKey.ReasonLocked -> R.string.agent_reason_locked
         TextKey.ReasonModelKey -> R.string.agent_reason_model_key
         TextKey.ReasonModelCredit -> R.string.agent_reason_model_credit
         TextKey.ReasonModelRate -> R.string.agent_reason_model_rate
@@ -47,6 +48,11 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.CardModelUnreachableShort -> R.string.agent_card_model_unreachable_short
         TextKey.CardModelReplyShort -> R.string.agent_card_model_reply_short
         TextKey.LoopStopped -> R.string.agent_loop_stopped
+        TextKey.MuteFailed -> R.string.agent_mute_failed
+        TextKey.AccessibilityOff -> R.string.agent_accessibility_off
+        TextKey.AccessibilityRepaired -> R.string.agent_accessibility_repaired
+        TextKey.AccessibilityRepairFailed -> R.string.agent_accessibility_repair_failed
+        TextKey.AccessibilityNoChannel -> R.string.agent_accessibility_no_channel
         TextKey.StepTapped -> R.string.agent_step_tapped
         TextKey.StepTyped -> R.string.agent_step_typed
         TextKey.StepScrolled -> R.string.agent_step_scrolled
@@ -77,6 +83,59 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.TerminalFailed -> R.string.agent_terminal_failed
         TextKey.TerminalUnknown -> R.string.agent_terminal_unknown
         TextKey.TerminalBodyEqualsHint -> R.string.agent_terminal_body_equals_hint
+        TextKey.TriggerQueued -> R.string.agent_trigger_queued
+        TextKey.TriggerAlarmTitle -> R.string.agent_trigger_alarm_title
+        TextKey.TriggerAlarmBody -> R.string.agent_trigger_alarm_body
+        TextKey.TriggerReminderTitle -> R.string.agent_trigger_reminder_title
+        TextKey.TriggerNotStarted -> R.string.agent_trigger_not_started
+        TextKey.TriggerFinished -> R.string.agent_trigger_finished
+        TextKey.ScheduleOnce -> R.string.agent_schedule_once
+        TextKey.ScheduleInterval -> R.string.agent_schedule_interval
+        TextKey.ScheduleDaily -> R.string.agent_schedule_daily
+        TextKey.ScheduleWeekly -> R.string.agent_schedule_weekly
+        TextKey.ScheduleReminderOnce -> R.string.agent_schedule_reminder_once
+        TextKey.ScheduleReminderInterval -> R.string.agent_schedule_reminder_interval
+        TextKey.ScheduleReminderDaily -> R.string.agent_schedule_reminder_daily
+        TextKey.ScheduleReminderWeekly -> R.string.agent_schedule_reminder_weekly
+        TextKey.ScheduleConditionEachTime -> R.string.agent_schedule_condition_each_time
+        TextKey.ScheduleConditionOnChange -> R.string.agent_schedule_condition_on_change
+        TextKey.ScheduleAlarmLate -> R.string.agent_schedule_alarm_late
+        TextKey.ScheduleTomorrow -> R.string.agent_schedule_tomorrow
+        TextKey.ScheduleInMinutes -> R.string.agent_schedule_in_minutes
+        TextKey.ScheduleInHours -> R.string.agent_schedule_in_hours
+        TextKey.ScheduleNotSaved -> R.string.agent_schedule_not_saved
+        TextKey.ScheduleNeedsTime -> R.string.agent_schedule_needs_time
+        TextKey.ScheduleBadTime -> R.string.agent_schedule_bad_time
+        TextKey.ScheduleTimePast -> R.string.agent_schedule_time_past
+        TextKey.ScheduleBadClock -> R.string.agent_schedule_bad_clock
+        TextKey.ScheduleBadWeekdays -> R.string.agent_schedule_bad_weekdays
+        TextKey.ScheduleBadInterval -> R.string.agent_schedule_bad_interval
+        TextKey.ScheduleBadZone -> R.string.agent_schedule_bad_zone
+        TextKey.ScheduleBadCooldown -> R.string.agent_schedule_bad_cooldown
+        TextKey.ScheduleEmptyGoal -> R.string.agent_schedule_empty_goal
+        TextKey.ScheduleReminderWithCondition -> R.string.agent_schedule_reminder_with_condition
+        TextKey.ScheduleTooLong -> R.string.agent_schedule_too_long
+        TextKey.OwnerReasonCaptcha -> R.string.agent_owner_reason_captcha
+        TextKey.OwnerReasonPayment -> R.string.agent_owner_reason_payment
+        TextKey.OwnerReasonLogin -> R.string.agent_owner_reason_login
+        TextKey.OwnerReasonCode -> R.string.agent_owner_reason_code
+        TextKey.OwnerMoveFailed -> R.string.agent_owner_move_failed
+        TextKey.OwnerFinishedAnswer -> R.string.agent_owner_finished_answer
+        TextKey.OwnerStillWaiting -> R.string.agent_owner_still_waiting
+        TextKey.ResumeAlreadyDone -> R.string.agent_resume_already_done
+        TextKey.MemorySaved -> R.string.agent_memory_saved
+        TextKey.MemoryUpdated -> R.string.agent_memory_updated
+        TextKey.MemoryForgotten -> R.string.agent_memory_forgotten
+        TextKey.MemoryNothingToForget -> R.string.agent_memory_nothing_to_forget
+        TextKey.MemoryRefused -> R.string.agent_memory_refused
+        TextKey.MemoryRefusedPassword -> R.string.agent_memory_refused_password
+        TextKey.MemoryRefusedPayment -> R.string.agent_memory_refused_payment
+        TextKey.MemoryRefusedApiKey -> R.string.agent_memory_refused_api_key
+        TextKey.MemoryRefusedTooLong -> R.string.agent_memory_refused_too_long
+        TextKey.MemoryRefusedEmpty -> R.string.agent_memory_refused_empty
+        TextKey.MemoryRefusedFull -> R.string.agent_memory_refused_full
+        TextKey.MemoryUndoExpired -> R.string.agent_memory_undo_expired
+        TextKey.MemoryCleared -> R.string.agent_memory_cleared
         TextKey.DemoTitle -> R.string.agent_demo_title
         TextKey.DemoApp -> R.string.agent_demo_app
         TextKey.DemoTo -> R.string.agent_demo_to

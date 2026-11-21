@@ -95,6 +95,9 @@ enum class TextKey {
     /** "this phone has no screen lock, so I can’t check it’s you…" */
     ReasonNoLock,
 
+    /** "you did not unlock the phone, so I stopped; unlock it and ask me again" — the W1d locked-phone stop. */
+    ReasonLocked,
+
     /**
      * The model service failed, one key per cause.
      *
@@ -138,6 +141,25 @@ enum class TextKey {
     /** "Stopped." — the owner stopped a run that was not asking anything. */
     LoopStopped,
 
+    /**
+     * "I could not silence %1$s, so it may still make sounds."
+     *
+     * Said once when a mute was wanted and did not take (an app the owner has open, a shell that went away): a
+     * task that beeps in a meeting reads as a task that does not work, and silence about it would hide why.
+     */
+    MuteFailed,
+
+    /**
+     * The phone-control helper (the accessibility service) is switched off, so nothing can be driven.
+     *
+     * Four keys, because the four situations need four different next steps: ask the owner to allow the repair,
+     * say it worked, say it failed, and say this phone has no paired channel to write the setting through.
+     */
+    AccessibilityOff,
+    AccessibilityRepaired,
+    AccessibilityRepairFailed,
+    AccessibilityNoChannel,
+
     // ---- a verified step, as the task card says it ----
     /** "Tapped “%1$s”" */
     StepTapped,
@@ -164,6 +186,144 @@ enum class TextKey {
     TerminalFailed,
     TerminalUnknown,
     TerminalBodyEqualsHint,
+
+    // ---- the queue and scheduled tasks ----
+
+    /**
+     * "Queued. I will start this when the current task finishes." — a send during a running task.
+     *
+     * Not a refusal: the owner's line is kept and will run, so this sentence has to say that rather than repeat
+     * [Busy]'s "wait for it or tap stop", which was the old answer and is now wrong.
+     */
+    TriggerQueued,
+
+    /** "Scheduled tasks may be late" — the exact-alarm notice's title. */
+    TriggerAlarmTitle,
+
+    /** "Allow exact alarms in system settings, or a scheduled task may start late." */
+    TriggerAlarmBody,
+
+    /** "Reminder" — the title of a reminder's notification. */
+    TriggerReminderTitle,
+
+    /** "This scheduled task did not start: %1$s" — one line in the conversation a failed scheduled run belongs to. */
+    TriggerNotStarted,
+
+    /** "Scheduled task finished." — the line a completed scheduled run ends with, when nobody asked in person. */
+    TriggerFinished,
+
+    // ---- W1f: what the chat says when the owner makes a plan by talking ----
+    /**
+     * "Every day at 08:00, starting tomorrow: %2$s. Next: %3$s."
+     *
+     * One key per repeat shape, because "every day at 8" and "in twenty minutes" are different sentences and a
+     * single template with a filled-in phrase reads like a form letter. [ScheduleConfirmation] picks the key;
+     * the arguments are the plan's own words for the time, the goal and the next runs.
+     */
+    ScheduleOnce,
+    ScheduleInterval,
+    ScheduleDaily,
+    ScheduleWeekly,
+    /** The same four, for a fixed reminder (delivered as text, no model, no app). */
+    ScheduleReminderOnce,
+    ScheduleReminderInterval,
+    ScheduleReminderDaily,
+    ScheduleReminderWeekly,
+    /** "…and tell me each time it does / …only when it changes" — the condition clause, appended. */
+    ScheduleConditionEachTime,
+    ScheduleConditionOnChange,
+    /** "I saved it, but this phone does not allow exact alarms, so it may start late." */
+    ScheduleAlarmLate,
+    /**
+     * The relative parts of a "next run" phrase: "tomorrow %1$s", "in %1$s minutes", "in %1$s hours".
+     *
+     * Relative words rather than a clock time for anything under an hour, and "tomorrow" rather than a date for
+     * the next day: a person planning 明天八点 reads their own words back. A model paraphrase is not used for
+     * this, because the sentence must agree with the alarm exactly.
+     */
+    ScheduleTomorrow,
+    ScheduleInMinutes,
+    ScheduleInHours,
+    /** "I could not save that plan: %1$s" */
+    ScheduleNotSaved,
+    /** "When should I do that? Give me a time, like “tomorrow at 8” or “every day at 8”." */
+    ScheduleNeedsTime,
+    /** The reason fragments [ScheduleNotSaved] and the chat use for a refusal (one per [PlanValidation]). */
+    ScheduleBadTime,
+    ScheduleTimePast,
+    ScheduleBadClock,
+    ScheduleBadWeekdays,
+    ScheduleBadInterval,
+    ScheduleBadZone,
+    ScheduleBadCooldown,
+    ScheduleEmptyGoal,
+    /** "A reminder cannot also have a condition — tell me which one you want." */
+    ScheduleReminderWithCondition,
+    /** "That plan is too long for me to keep." */
+    ScheduleTooLong,
+    // ---- waiting for the owner (W2a) ----
+
+    /** "A verification step needs you." — the wait card when a captcha is in the way. */
+    OwnerReasonCaptcha,
+
+    /** "This needs your payment." */
+    OwnerReasonPayment,
+
+    /** "Sign in on the phone and I'll carry on." */
+    OwnerReasonLogin,
+
+    /** "I need the verification code." */
+    OwnerReasonCode,
+
+    /** "I couldn't move the app to your screen. Use the live view to do it here, then tap Handled." */
+    OwnerMoveFailed,
+
+    /** "The owner finished it." — the answer a run records when they say they did it themselves. */
+    OwnerFinishedAnswer,
+
+    /**
+     * "Still waiting on you: %1$s" — a hand-over nobody answered, said again every fifteen minutes.
+     *
+     * Mika's rule is that an unanswered hand-over is re-announced and never becomes a failure; the sentence is what
+     * that re-announcement says in the conversation.
+     */
+    OwnerStillWaiting,
+
+    /**
+     * "Picking up where I stopped: %1$d steps were already done.\n%2$s" — what a resumed run is told.
+     *
+     * Part of the *task text*, not decoration: the model reads it, so it says plainly what already happened and
+     * therefore must not be done again.
+     */
+    ResumeAlreadyDone,
+
+    // ---- W4a: memory the owner asked for by talking ----
+    /** "Saved: %1$s" — the confirmation after storing one memory. */
+    MemorySaved,
+    /** "Saved: %1$s (replacing what I had)" — said when the same content was already there. */
+    MemoryUpdated,
+    /** "I forgot: %1$s" / the line a successful forget ends with. */
+    MemoryForgotten,
+    /** "I could not tell which one you meant; say a few more words." */
+    MemoryNothingToForget,
+    /** "I did not save that: %1$s" — with the reason fragment appended. */
+    MemoryRefused,
+    /** "I cannot remember passwords or codes — please keep them somewhere else." */
+    MemoryRefusedPassword,
+    /** "I cannot remember card or ID numbers — please keep them somewhere else." */
+    MemoryRefusedPayment,
+    /** "I cannot remember API keys or tokens." */
+    MemoryRefusedApiKey,
+    /** "That is too long for one memory." */
+    MemoryRefusedTooLong,
+    /** "There is nothing there to store." */
+    MemoryRefusedEmpty,
+    /** "My memory is full — delete something on the memory page first." */
+    MemoryRefusedFull,
+    /** "Time to undo has passed." */
+    MemoryUndoExpired,
+    /** "Those memories are gone." — after clear-all, with the count as %1$d. */
+    MemoryCleared,
 
     /** The preview/demo plan [FixedPlanner] and [FakeAgentSession] hand out. */
     DemoTitle,

@@ -32,6 +32,8 @@ class EngineThoughtTest {
     /** A planner that blocks until the test releases it, so the live state can be observed. */
     private class HoldingPlanner : Planner {
         private val gate = java.util.concurrent.CountDownLatch(1)
+        /** Counted down once both pieces were handed over, so a test can stop after the second one, not before. */
+        val wrote = java.util.concurrent.CountDownLatch(1)
         var lastContext: PlanContext? = null
         var failWith: Throwable? = null
         val plan = AgentPlan("t", "M0 Inbox", "dev.pocketagent.m0target", "测试收件人", "b", listOf("s"))
@@ -42,6 +44,7 @@ class EngineThoughtTest {
             lastContext = context
             context.reasoning("先想")
             context.reasoning("一下")
+            wrote.countDown()
             gate.await()
             failWith?.let { throw it }
             return plan
@@ -104,6 +107,9 @@ class EngineThoughtTest {
         try {
             session.send("x")
             awaitRows { session.state.value.rows.filterIsInstance<Row.Thought>().single().text == "先想" }
+            // The second piece is written on the planner's thread: under load it can still be on its way when the
+            // first is published. Stop only after it was handed over — that is the case this test is about.
+            assertTrue(planner.wrote.await(5, java.util.concurrent.TimeUnit.SECONDS))
             session.stop()
             val ended = session.state.value.rows.filterIsInstance<Row.Thought>().single()
             assertNotNull("stop ends the row", ended.endedAt)

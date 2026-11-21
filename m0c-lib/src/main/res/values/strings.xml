@@ -38,4 +38,21 @@
     <string name="vd_pair_forgotten_hint">下次用虚拟屏前需要重新配对</string>
     <string name="vd_pair_enter">输入配对码</string>
     <string name="vd_pair_cancel_action">取消</string>
+    <!-- W1d device care: the waiting-for-unlock state and the two repair prompts. -->
+    <string name="care_waiting_unlock">等你解锁手机，解锁后我自己接着做</string>
+    <string name="care_unlock_too_long">你一直没解锁，这次先停下了；解锁后再让我试一次</string>
+    <string name="care_mute_failed">这个 App 可能还会出声</string>
+    <string name="care_a11y_lost_removed">手机操作助手被关掉了（有些手机管家会自动关它）。要我替你打开吗？</string>
+    <string name="care_a11y_lost_unbound">手机操作助手在系统里是开着的，但没有连上。要我重新打开一次吗？</string>
+    <string name="care_a11y_repair_action">替我打开</string>
+    <string name="care_a11y_repair_ok">手机操作助手已重新打开</string>
+    <string name="care_a11y_repair_failed">没能替你打开，去系统设置里手动打开吧</string>
+    <string name="care_a11y_no_channel">还没配对上这台手机自己的调试通道，打开不了，去系统设置里手动打开吧</string>
+    <string name="care_a11y_setting_title">无障碍被关时自动替我打开</string>
+    <string name="care_a11y_setting_hint">默认关。打开后会自己动系统设置，有些手机管家会把这样的 App 当成可疑</string>
+    <string name="care_keep_awake_title">干活时让屏幕不熄灭</string>
+    <string name="care_keep_awake_hint">熄屏后系统会丢掉我点的每一处</string>
+    <string name="care_mute_title">干活时把被操作的 App 静音</string>
+    <string name="care_mute_hint">结束时把声音还回去；被系统杀掉的话，下次打开还会还</string>
+    <string name="care_mute_pending">上次有 App 没来得及恢复声音：%1$s</string>
 </resources>

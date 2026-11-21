@@ -1,6 +1,5 @@
 Pocket Agent
-============
-
+=====
 The app itself is licensed under the GNU Affero General Public License v3.0; see LICENSE.
 
 This file lists third-party material that is included in this repository rather than
@@ -73,3 +72,305 @@ The Kotlin was translated into this code base's own types (`OcrScreen`, `OcrNode
 pixel bounds instead of Mika's 0-999 grid) rather than copied as-is; each derived file states its upstream
 source and the changes made. The thresholds — how many missing lines make a tree "partial", which lines OCR
 noise looks like, when a screen is too small to judge — are Mika's measured values, deliberately unchanged.
+Portions derived from Mika (Apache-2.0)
+--------------------------------------
+
+The bundled app knowledge in `agent/src/main/assets/knowledge/` is copied from:
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    core/src/main/resources/knowledge/apps/**   (36 apps, APP.md plus references/)
+            core/src/main/resources/knowledge/sites/**  (site descriptions)
+
+The loader and prompt segment in `agent/src/main/java/dev/pocketagent/agent/knowledge/`
+are derived from Mika's core/knowledge (FrontMatter.kt, Knowledge.kt, KnowledgeStore.kt,
+SiteMatch.kt) at the same commit. Each file carries a header naming its origin.
+
+Copyright Mika authors. Licensed under the Apache License, Version 2.0.
+
+Portions derived from PhoneGo (MIT)
+-----------------------------------
+
+The launch verification in `m0c-lib/src/main/java/dev/pocketagent/m0c/display/LaunchVerify.kt`
+is derived from:
+
+  Project:  HKUDS/PhoneGo — https://github.com/HKUDS/PhoneGo
+  Commit:   fd08dc8
+  Files:    phoneagent/devices/virtual.py (Device.launch, lines 572-746), apps.py
+
+Portions derived from Poki (AGPL-3.0)
+-------------------------------------
+
+Logic and data only; the Swift sources were rewritten in Kotlin. No iOS bundle identifiers are used.
+
+  Project:  poki/poki — https://github.com/poki/poki
+  Commit:   1d27f306
+  Files:    native/ios-app/Shared/KnownApps.swift          → agent/.../knowledge/KnownApps.kt
+            native/ios-app/Poki/App/InstalledApps.swift   → agent/.../knowledge/AppNameResolver.kt
+            native/ios/PokiCore/Sources/PokiCore/Repair.swift
+            native/ios/PokiCore/Sources/PokiCore/Routines.swift (the close loop, ~1200-1280)
+                                                          → m0c-lib/.../display/PopupDismiss.kt
+
+Portions derived from wangzan101/Mika (Apache-2.0)
+------------------------------------------------
+
+The follow-up queue, the scheduled/conditional task engine and the screen wake lock are derived from:
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    app/src/main/java/com/wangzan101/mika/task/FollowUpQueue.kt
+            app/src/main/java/com/wangzan101/mika/task/TaskRegistry.kt   (TaskCenter's queue rules)
+            app/src/main/java/com/wangzan101/mika/task/TaskService.kt     (queue, its drain, and the
+                                                                          scheduled-run entry)
+            app/src/main/java/com/wangzan101/mika/task/TriggerRuntime.kt
+            app/src/main/java/com/wangzan101/mika/task/LocalScheduleAdmin.kt
+            app/src/main/java/com/wangzan101/mika/task/FileTriggerStore.kt
+            app/src/main/java/com/wangzan101/mika/task/KeepAwake.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/trigger/Triggers.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/trigger/ConditionCheck.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/trigger/ConditionOutcome.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/trigger/PlanEditor.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/trigger/ScheduleAdmin.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/observation/Untrusted.kt
+  Tests:    app/src/test/java/com/wangzan101/mika/task/FollowUpQueueTest.kt
+            app/src/test/java/com/wangzan101/mika/task/FileFollowUpStoreTest.kt
+            app/src/test/java/com/wangzan101/mika/task/FollowUpDrainTest.kt
+            core/src/test/kotlin/com/wangzan101/mika/core/trigger/*.kt
+  Licence:  Apache License 2.0
+
+Where the port lives:
+
+  m0c-core/src/main/kotlin/dev/pocketagent/trigger/   Triggers.kt, ConditionCheck.kt, ConditionOutcome.kt,
+                                                     PlanEditor.kt, ScheduleAdmin.kt, TriggerCodec.kt,
+                                                     FileTriggerStore.kt, Untrusted.kt
+  agent/src/main/java/dev/pocketagent/agent/queue/   FollowUpQueue.kt
+  agent/src/main/java/dev/pocketagent/agent/trigger/ TriggerRuntime.kt
+  agent/src/main/java/dev/pocketagent/agent/       KeepAwake.kt
+
+The tests that came across are named after Mika's originals and keep their assertions; each ported file
+carries a header naming its source. Changes made while porting (each is also stated in the file it affects):
+
+  - kotlinx.serialization is not introduced. `:m0c-core` is plain JVM with its own strict JSON tree, so the
+    plan format lives in `TriggerCodec` and the queue's format in `FollowUpQueue`. Mika's primary-file /
+    `.conditions` sidecar split is therefore gone: it existed so an older release could still read the main
+    file, and there is no older release of this app.
+  - Mika's `TaskCenter` capacity queue, parallel slots, `ResourceScheduler` and channel (`RunProvenance` /
+    `ChannelPeer`) layers are not ported: this app runs one task at a time in one conversation, and has no
+    channel layer. The queue rules that survive that cut are in `FollowUpQueue` and `TaskCenterState`'s
+    equivalent, `EngineSession` (one run, the rest queued, drained on every way a run ends).
+  - the scheduled entry calls this app's `EngineSession` through `TriggerHost` rather than Mika's
+    `TaskService`.
+  - `KeepAwake` drops `TaskState.Held` (there is no capacity queue), so "still working" is `Running`.
+
+No upstream NOTICE file existed at that commit; this attribution was written from its LICENSE and its
+per-file headers.
+
+Portions derived from Poki (AGPL-3.0) — W1b
+-------------------------------------------
+
+Logic only; the Swift sources were rewritten in Kotlin.
+
+  Project:  poki/poki — https://github.com/poki/poki
+  Commit:   1d27f306
+  Files:    native/ios/PokiCore/Sources/PokiCore/Computer.swift (recoverType, sendCheck)
+                                                          → m0c-core/.../engine/TextLanded.kt
+            native/ios/PokiCore/Sources/PokiCore/Actions.swift (scroll_to, wait_until)
+                                                          → m0c-core/.../engine/ScreenSearch.kt
+
+Portions derived from Mika (Apache-2.0) — W1b
+---------------------------------------------
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    core/src/main/kotlin/com/wangzan101/mika/core/uistate/ActionEffect.kt, EffectTuning.kt
+                                                          → m0c-core/.../engine/ActionEffect.kt
+            app/src/main/java/com/wangzan101/mika/cap/phone/a11y/ClickFallback.kt
+                                                          → m0c-core/.../engine/ClickFallback.kt
+
+W1d device care: unlock gate, accessibility repair, mute ledger (Apache-2.0 / MIT)
+-----------------------------------------------------------------------------------
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Text:     third_party/mika/LICENSE
+
+The task wake lock itself is the port recorded above (`agent/.../KeepAwake.kt`), and it stays the only
+copy: W1d reuses it rather than porting a second one. What this section covers is everything else that
+keeps a task alive end to end:
+
+  Files:    app/src/main/java/com/wangzan101/mika/task/DeviceStateWatcher.kt (LockState and the polling rule)
+            app/src/main/java/com/wangzan101/mika/task/TaskGate.kt           (the locked branch only)
+            core/src/main/kotlin/com/wangzan101/mika/core/shell/AccessibilityRepair.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/shell/RecoveryPolicy.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/shell/RecoveryPermissions.kt
+              (AccessibilityList, PermissionCommands, restartAccessibility)
+            app/src/main/java/com/wangzan101/mika/cap/phone/shell/AudioMuteLedger.kt
+            app/src/main/java/com/wangzan101/mika/task/AppMuter.kt
+            app/src/main/java/com/wangzan101/mika/task/TaskRecovery.kt           (AudioMute)
+  Also:     HKUDS/PhoneGo (MIT, c46fc0b), android-app/app/src/main/java/com/phoneagent/app/AgentService.kt
+            — the thirty-minute partial CPU wake lock, held alongside the screen lock above.
+
+Where the port lives:
+
+  m0c-lib/src/main/java/dev/pocketagent/m0c/care/      DeviceState.kt, DeviceGate.kt, Accessibility.kt,
+                                                      Audio.kt, WakeLock.kt (the CPU lock only), DeviceCare.kt
+
+Changes made while porting (each is also stated in the file it affects):
+
+  - the accessibility auto-repair is **off by default and never silent**. It reports what it saw, and only
+    restarts the service when the owner has turned the switch on. Reason: vivo's iManager treats an app that
+    re-enables its own accessibility service as suspicious (INV-MIKA-CORE #6), and a silent self-heal is
+    exactly that pattern;
+  - the mute ledger records the user id and refuses to write a mode it did not read, so a failed read can
+    never be "restored" to a guessed value;
+  - waiting for the unlock is charged to nobody: the loop pauses its own budget clock around it, the same
+    rule the approval gate already follows;
+  - no binder shell: every command goes through the pairing shell this app already owns.
+
+No upstream NOTICE file existed at that commit; this attribution was written from its LICENSE and its
+per-file headers.
+
+Portions derived from Mika (Apache-2.0) — W3
+---------------------------------------------
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    core/src/main/kotlin/com/wangzan101/mika/core/verify/EvidenceLedger.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/verify/Grounding.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/agent/StopSummary.kt
+                                                          → m0c-core/.../engine/{EvidenceLedger,Grounding,StopSummary}.kt
+
+W1f scheduling from chat: the prompt contract (Apache-2.0)
+---------------------------------------------------------
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Text:     third_party/mika/LICENSE
+
+  Files:    core/src/main/resources/prompts/tools/schedule_task.md   (the rules)
+            core/src/main/kotlin/com/wangzan101/mika/core/general/ScheduleTask.kt
+              (editedPlan: the `floor` that keeps a start time from firing early)
+
+The scheduling engine itself was already ported for the queue/trigger work (see the section above:
+`m0c-core/.../trigger/*`, `agent/.../trigger/TriggerRuntime.kt`). W1f adds only the path from a sentence in
+the chat to that engine, and it reuses the ported plan editor rather than re-deriving the rules:
+
+  agent/src/main/java/dev/pocketagent/agent/scheduling/SchedulePlanner.kt      (a request → PlanDraft → editedTrigger)
+  agent/src/main/java/dev/pocketagent/agent/scheduling/ScheduleConfirmation.kt (the sentence the chat answers with)
+
+The prompt block in `ModelPrompts.kt` is a restatement of Mika's tool description for a planner that returns
+one JSON object instead of calling a tool; the rules are theirs, the wording is written for this contract.
+Changes made while porting, each stated in the file it affects:
+
+  - the "ask instead of guessing" rule is enforced in code, not only in the prompt: a request with no time
+    produces `ScheduleProblem.NoTime`, so a model that ignores the instruction still cannot make a 09:00 plan
+    out of "remind me to buy milk";
+  - `8:00` is zero-padded to `08:00` before the editor sees it (strict `LocalTime.parse` would refuse it), and a
+    value that is not a clock at all is left as written so the editor's refusal names it;
+  - an unreadable weekday is a refusal, never a silent widening to every day;
+  - the confirmation is composed from the *saved* plan, so it cannot name a time the alarm is not set for.
+
+Portions derived from Mika (Apache-2.0) — W5e
+---------------------------------------------
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    core/src/main/kotlin/com/wangzan101/mika/core/selfcheck/{SelfCheck,SelfCheckRunner}.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/record/Redactor.kt
+            app/src/main/java/com/wangzan101/mika/about/DiagnosticsCollector.kt (shape only)
+                                                          → m0c-core/.../selfcheck/, m0c-core/.../diagnostics/
+
+Portions derived from wangzan101/Mika and HKUDS/PhoneGo (W2a: hand-over and resume)
+-----------------------------------------------------------------------------------
+
+Waiting for the owner, naming what needs a person, and the per-app challenge cooldown are derived from:
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    app/src/main/java/com/wangzan101/mika/takeover/Takeover.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/uistate/ScreenDiagnosis.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/general/HandleObstacle.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/observation/Untrusted.kt (already credited above)
+            app/src/main/java/com/wangzan101/mika/task/RunRecovery.kt
+            app/src/main/java/com/wangzan101/mika/task/TaskRecovery.kt (the write-ahead ledger idea)
+  Licence:  Apache License 2.0
+  Where:    m0c-core/src/main/kotlin/dev/pocketagent/obstacle/ScreenDiagnosis.kt
+            m0c-core/src/main/kotlin/dev/pocketagent/obstacle/HandOver.kt
+            m0c-core/src/main/kotlin/dev/pocketagent/resume/Checkpoints.kt
+            agent/src/main/java/dev/pocketagent/agent/display/WaitForOwner.kt
+            agent/src/main/java/dev/pocketagent/agent/WaitingForOwner.kt
+
+  Project:  HKUDS/PhoneGo — https://github.com/HKUDS/PhoneGo
+  Commit:   c46fc0b
+  Files:    phoneagent/devices/virtual.py (hand_over, task_on, pull_back, has_task_on)
+            phoneagent/risk.py
+            phoneagent/core/agent.py (CHALLENGE_RE, ask_user/hand_over waiting in one run)
+  Licence:  MIT, Copyright (c) 2024 xuyifan-0731, Copyright (c) 2025 yangqin-jiang
+  Text:     third_party/phonego/LICENSE
+  Where:    m0c-core/src/main/kotlin/dev/pocketagent/obstacle/RiskLedger.kt
+            m0c-lib/src/main/java/dev/pocketagent/m0c/display/TaskMove.kt
+            m0c-core/src/main/kotlin/dev/pocketagent/obstacle/ScreenDiagnosis.kt (the challenge words)
+
+  Project:  poki/poki — https://github.com/poki/poki
+  Commit:   1d27f30698d434d0170df49aef1e54029ecc6fdf
+  Files:    native/ios-app/Poki/Sessions/SessionStore.swift — `enum ChatContinuation`
+  Licence:  AGPL-3.0 (this repository's own licence)
+  Where:    m0c-core/src/main/kotlin/dev/pocketagent/resume/Continuation.kt
+
+Changes made while porting (each is also stated in the file that carries it):
+
+  - Mika's `Takeover` timer and its web-tab branch are not ported: the reminder deadline is a value the session
+    checks (so the rule is testable without a clock), and this app has no built-in browser. Its
+    `TakeoverQueue` (several tasks taking turns on the owner's screen) is not ported either: one task runs at a
+    time here, so "only one thing on the owner's screen" holds by construction.
+  - Mika's `RunRecovery` never resumes from the middle, and neither does this port. What is kept is the durable
+    record of what a run had verified and the rule that a run without an ending is *interrupted*, never done.
+    The outbox/delivery half is not ported (no channel layer).
+  - PhoneGo's `pull_back` retry and its 1.2 s sleep are dropped: a move whose outcome is unknown must not be sent
+    twice. The listing is `cmd activity stack list` (the spelling `DisplayTaskRemoval` already uses) rather than
+    `dumpsys activity activities`.
+  - `ScreenDiagnosis` lists Chinese terms in both scripts instead of folding traditional into simplified: this
+    code base has no `Hant` table and one check does not justify importing one.
+  - Poki's resolver is adapted to this app's one conversation: candidates are the interrupted runs, not saved
+    sessions, and a time-bound goal needs a confirmation before it is resumed (which Poki does not do).
+
+W4a memory: explicit "remember this", encrypted at rest (Apache-2.0 / MIT)
+-----------------------------------------------------------------------
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Text:     third_party/mika/LICENSE
+
+  Files:    core/src/main/kotlin/com/wangzan101/mika/core/memory/MemoryItem.kt      (the item and its source)
+            core/src/main/kotlin/com/wangzan101/mika/core/memory/SensitiveFilter.kt (the credential rules)
+            core/src/main/kotlin/com/wangzan101/mika/core/memory/MemoryIndex.kt     (tokenising and BM25)
+            core/src/main/kotlin/com/wangzan101/mika/core/memory/MemoryContext.kt   (the block and its budgets)
+            app/src/main/java/com/wangzan101/mika/memory/EncryptedMemoryFile.kt     (atomic encrypted file,
+                                                                                     move-aside on a bad read)
+
+  Also:     HKUDS/PhoneGo (MIT, c46fc0b), phoneagent/core/memory.py — the four choices stated in its
+            header (fixed prefix over retrieval, a two-sided sensitive filter, a procedure is not a fact,
+            every item keeps the sentence it came from) and the "auto: everything if it fits" rule.
+
+Where the port lives:
+
+  m0c-core/src/main/kotlin/dev/pocketagent/memory/   MemoryItem.kt, SensitiveGate.kt, MemoryIndex.kt,
+                                                    MemoryContext.kt, MemoryStore.kt
+  agent/src/main/java/dev/pocketagent/agent/memory/  EncryptedMemoryFile.kt, MemoryRuntime.kt,
+                                                    MemoryCommands.kt
+
+Changes made while porting (each is also stated in the file it affects):
+
+  - **no automatic extraction.** Mika's `MemoryExtractor` and PhoneGo's post-task extraction are not ported;
+    this app only stores what the owner explicitly asked it to remember, which is what W4a scopes. An item is
+    therefore saved with `source = userSaid` and the sentence it came from, and there is no inferred kind to
+    distinguish;
+  - the credential gate is *ours*: it calls `CredentialFields` (the same OTP/password vocabulary the engine's
+    gate uses) instead of a second word list, and adds `RiskWords`-based payment-credential terms. One source
+    of truth for "this is a secret" matters more than a slightly larger table;
+  - there is no `pending` status: a `procedure` was only pending in Mika because a model had inferred it. The
+    owner saying "以后点外卖默认不要辣" is an instruction, not an inference, so it is active immediately;
+  - the injection block is rendered after `knowledgeBlock` in one fixed position and is capped both by item
+    count and by characters (not tokens: this app has no tokeniser, and a character cap is the honest bound);
+  - `lastUsedAt`/`useCount` are not written on every plan. They would rewrite the encrypted file on each send
+    for a field only the memory page displays, so the counter is in memory only.

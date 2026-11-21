@@ -43,6 +43,9 @@ object LoopOutcome {
         LoopHandback.NO_VIEW -> TextKey.ReasonNoView
         LoopHandback.DECLINED -> TextKey.ReasonDeclined
         LoopHandback.NO_LOCK -> TextKey.ReasonNoLock
+        // The phone was left locked: nothing was refused and nothing failed, so the sentence is "unlock it and
+        // ask again" rather than any of the engine's own reasons.
+        LoopHandback.LOCKED -> TextKey.ReasonLocked
         // One key per cause: a rejected key, an empty account, a rate limit, the provider's own error and a
         // network that cannot reach it are five different next steps, and the card must not blur them.
         LoopHandback.MODEL_KEY -> TextKey.ReasonModelKey

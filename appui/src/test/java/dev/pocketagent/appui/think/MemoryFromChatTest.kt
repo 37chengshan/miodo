@@ -1,0 +1,234 @@
+package dev.pocketagent.appui.think
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import dev.pocketagent.agent.EngineSession
+import dev.pocketagent.agent.PlanContext
+import dev.pocketagent.agent.Planner
+import dev.pocketagent.agent.PlannerUnavailable
+import dev.pocketagent.agent.Row
+import dev.pocketagent.agent.memory.MemoryPort
+import dev.pocketagent.memory.MemoryBlock
+import dev.pocketagent.memory.MemoryEdit
+import dev.pocketagent.memory.MemoryItem
+import dev.pocketagent.memory.MemoryKind
+import dev.pocketagent.memory.MemorySource
+import dev.pocketagent.memory.MemoryUndo
+import dev.pocketagent.memory.Tokenize
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * W4a: what a "记住…" does to a conversation.
+ *
+ * The rules under test are the ones the owner would notice: the answer says what was saved, nothing is planned or
+ * opened, a credential is refused with a reason, "忘掉…" removes it, and the memory reaches the *next* plan.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class MemoryFromChatTest {
+
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    /**
+     * A memory port that behaves like the real one for the rules the session depends on, minus the cipher.
+     *
+     * Deliberately not a mock of every call: the session's questions are "did it store", "what did it say" and "was
+     * the stored text in the next plan's prompt", so those are what this answers.
+     */
+    private class FakeMemory : MemoryPort {
+        /** The real store, with persistence in memory: the rules under test are the session's, not the file's. */
+        private val store = dev.pocketagent.memory.MemoryStore(
+            object : dev.pocketagent.memory.MemoryPersistence {
+                private var list = emptyList<MemoryItem>()
+                override fun load(): List<MemoryItem> = list
+                override fun save(items: List<MemoryItem>) { list = items.toList() }
+                override val brokenAside: String? = null
+            },
+        )
+        var lastBlockGoal: String? = null
+        private val _items = MutableStateFlow<List<MemoryItem>>(emptyList())
+        override val items: StateFlow<List<MemoryItem>> = _items.asStateFlow()
+
+        init { store.load() }
+
+        val stored: List<MemoryItem> get() = items.value
+
+        override fun byApp(): Map<String?, List<MemoryItem>> = items.value.groupBy { it.appPackage }
+
+        override fun remember(content: String, quote: String, appPackage: String?): MemoryEdit {
+            val edit = store.remember(content, quote, appPackage = appPackage)
+            _items.value = store.all()
+            return edit
+        }
+
+        override fun forget(text: String): MemoryEdit {
+            val edit = store.forget(text)
+            _items.value = store.all()
+            return edit
+        }
+
+        override fun undo(undo: MemoryUndo): MemoryEdit {
+            val edit = store.undo(undo)
+            _items.value = store.all()
+            return edit
+        }
+
+        override fun remove(id: String): Boolean = store.remove(id).also { _items.value = store.all() }
+
+        override fun setPinned(id: String, pinned: Boolean): Boolean =
+            store.setPinned(id, pinned).also { _items.value = store.all() }
+
+        override fun clearAll(): Int = store.clearAll().also { _items.value = store.all() }
+
+        override fun block(goal: String?, appPackage: String?): MemoryBlock {
+            lastBlockGoal = goal
+            return dev.pocketagent.memory.MemoryContext.build(store.all(), goal, appPackage)
+        }
+    }
+
+    /** A planner that records what it was asked and never plans anything: these cases are not about tasks. */
+    private class Recorder : Planner {
+        var calls = 0
+        var memorySeen: String? = null
+        override fun plan(userText: String, context: PlanContext): dev.pocketagent.agent.AgentPlan {
+            calls++
+            memorySeen = context.memory
+            throw PlannerUnavailable("no model in this test")
+        }
+    }
+
+    private fun settle(session: EngineSession) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (!session.state.value.thinking) return
+            Thread.sleep(20)
+        }
+        throw AssertionError("did not finish; rows=${session.state.value.rows}")
+    }
+
+    private fun lastAssistant(session: EngineSession): String? =
+        session.state.value.rows.filterIsInstance<Row.Assistant>().lastOrNull()?.text
+
+    private fun sessionWith(planner: Planner, memory: FakeMemory) = EngineSession(
+        context, planner, clock = { 1_700_000_000_000L }, memory = memory,
+    )
+
+    @Test
+    fun rememberingSaysWhatWasSavedAndPlansNothing() {
+        val planner = Recorder()
+        val memory = FakeMemory()
+        val session = sessionWith(planner, memory)
+
+        session.send("记住我妈电话是 13812345678")
+        settle(session)
+
+        assertEquals("no task row for a memory", 0, session.state.value.rows.count { it is Row.Task })
+        assertEquals("and the model was not asked", 0, planner.calls)
+        assertEquals(listOf("我妈电话是 13812345678"), memory.stored.map { it.content })
+        val reply = assertNotNull(lastAssistant(session))
+        assertTrue("the reply names what was saved: $reply", reply!!.contains("13812345678"))
+        // The session here is built without injected copy, so it speaks FixedTexts' English; what matters is that
+        // it says the thing *was saved* rather than dropping the news.
+        assertTrue("and says it is saved: $reply", reply.contains("Saved"))
+        session.close()
+    }
+
+    @Test
+    fun aCredentialIsRefusedWithTheReasonAndNotStored() {
+        val planner = Recorder()
+        val memory = FakeMemory()
+        val session = sessionWith(planner, memory)
+
+        session.send("记住我的密码是 hunter2")
+        settle(session)
+
+        assertTrue("nothing stored", memory.stored.isEmpty())
+        assertEquals("and no task", 0, session.state.value.rows.count { it is Row.Task })
+        assertEquals("and no model call", 0, planner.calls)
+        val reply = assertNotNull(lastAssistant(session))
+        assertTrue("the reply names the reason: $reply", reply!!.contains("密码") || reply.contains("password"))
+        session.close()
+    }
+
+    @Test
+    fun forgettingRemovesItAndSaysSo() {
+        val memory = FakeMemory()
+        memory.remember("我妈电话是 13812345678", "记住我妈电话是 13812345678", null)
+        val session = sessionWith(Recorder(), memory)
+
+        session.send("忘掉我妈电话")
+        settle(session)
+
+        assertTrue(memory.stored.isEmpty())
+        val reply = assertNotNull(lastAssistant(session))
+        assertTrue("the reply names what was forgotten: $reply", reply!!.contains("13812345678"))
+        session.close()
+    }
+
+    @Test
+    fun aStoredMemoryReachesTheNextPlan() {
+        // The end-to-end point of W4a: what was said is in the prompt of the task that follows.
+        val planner = Recorder()
+        val memory = FakeMemory()
+        val session = sessionWith(planner, memory)
+
+        session.send("记住以后点外卖默认不要辣")
+        settle(session)
+        session.send("帮我点一份外卖")
+        settle(session)
+
+        assertEquals("the second sentence was planned", 1, planner.calls)
+        val seen = assertNotNull(planner.memorySeen)
+        assertTrue("the memory is in the plan's prompt: $seen", seen!!.contains("不要辣"))
+        // And the block was built for that sentence, not for the one before it.
+        assertEquals("帮我点一份外卖", memory.lastBlockGoal)
+        session.close()
+    }
+
+    @Test
+    fun anOrdinaryTaskStillReachesThePlanner() {
+        // The control: a sentence the recogniser declines must behave exactly as it did before W4a.
+        val planner = Recorder()
+        val memory = FakeMemory()
+        val session = sessionWith(planner, memory)
+
+        session.send("打开设置看看 Wi-Fi")
+        settle(session)
+
+        assertEquals(1, planner.calls)
+        assertTrue(memory.stored.isEmpty())
+        session.close()
+    }
+
+    @Test
+    fun anUnnamedForgetAsksWhichOneInsteadOfDeletingAnything() {
+        val memory = FakeMemory()
+        memory.remember("我妈电话是 13812345678", "记住", null)
+        memory.remember("我爸电话是 13912345678", "记住", null)
+        val session = sessionWith(Recorder(), memory)
+
+        session.send("忘掉吧")
+        settle(session)
+
+        assertEquals("nothing may be deleted at random", 2, memory.stored.size)
+        val reply = assertNotNull(lastAssistant(session))
+        assertFalse("and it does not claim to have forgotten anything: $reply", reply!!.contains("13812345678"))
+        session.close()
+    }
+
+    private fun <T> assertNotNull(value: T?): T? {
+        org.junit.Assert.assertNotNull(value)
+        return value
+    }
+}

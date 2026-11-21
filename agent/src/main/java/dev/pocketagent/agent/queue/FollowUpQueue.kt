@@ -1,0 +1,262 @@
+package dev.pocketagent.agent.queue
+
+import dev.pocketagent.contracts.json.Json
+import dev.pocketagent.contracts.json.JsonValue
+import dev.pocketagent.contracts.json.jsonArray
+import dev.pocketagent.contracts.json.jsonObject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+
+/*
+ * Portions derived from wangzan101/Mika (Apache-2.0) — the per-conversation follow-up queue.
+ *
+ *   Source:   https://github.com/wangzan101/Mika
+ *   Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+ *   Files:    app/src/main/java/com/wangzan101/mika/task/FollowUpQueue.kt
+ *   Licence:  Apache-2.0, Copyright Mika authors — see NOTICE.
+ *
+ * Edits of substance, all three because this app has one conversation per session rather than a
+ * conversation table:
+ *   - no `RunProvenance` / `ChannelPeer` / `channelMessageId`: there is no channel layer, and the run origin
+ *     is implied by who enqueued (the owner, or a scheduled task), which [QueuedFollowUp.source] already says;
+ *   - the JSON is written through this module's own tree (`dev.pocketagent.contracts.json`) instead of
+ *     kotlinx.serialization, and the store is a [File] that the host supplies;
+ *   - [FollowUpQueue.claimNext] keeps Mika's rule (one item per conversation, only when that conversation
+ *     is free) but the free test is a `Boolean` supplied by the caller, since this session runs one task.
+ */
+
+/** Where a queued item came from: the owner chose to queue it, or a scheduled run landed while one was running. */
+enum class QueuedSource { Explicit, Fallback, Scheduled }
+
+/**
+ * One line waiting for the next run to start.
+ *
+ * [claimed] lives only in memory: the session has taken it and is registering the run. If the process dies
+ * right now, the item is still pending after the restart (Better to run it twice than to lose it — except that
+ * the run ledger's `followUpId` is what actually de-duplicates, so a restart does not re-run it).
+ */
+data class QueuedFollowUp(
+    val id: String,
+    /** Which conversation the line belongs to. One session can hold one conversation; this is the owner's id. */
+    val conversationId: String,
+    val text: String,
+    val createdAt: Long = 0L,
+    val source: QueuedSource = QueuedSource.Explicit,
+    /**
+     * For a line a scheduled task put here: the trigger window it belongs to.
+     *
+     * Mika carries the whole run provenance through the queue for the same reason ("a queued item does not change
+     * the task's identity"): the run that finally happens must report its outcome to the same window, or the plan
+     * page shows a run that never resolved. Null for a line the owner queued.
+     */
+    val windowKey: String? = null,
+    /**
+     * For a scheduled *check*: the read-only instruction the loop runs. [text] is the plan's own goal, which is what
+     * the conversation shows; the check is what the loop is asked to do.
+     *
+     * Without this the queued check would be run as its action on the next drain — the plan would "act" by
+     * performing a read-only check and then be retired as delivered, which is the one way a conditional plan can
+     * look like it worked while never having done anything.
+     */
+    val checkGoal: String? = null,
+    val claimed: Boolean = false,
+)
+
+/** Where the queue is persisted; a test swaps in an in-memory implementation. */
+interface FollowUpQueueStore {
+    fun load(): List<QueuedFollowUp>
+    fun save(items: List<QueuedFollowUp>)
+}
+
+/** In-memory queue: the default dependency of [FollowUpQueue] for tests and previews. */
+class MemoryFollowUpQueueStore(initial: List<QueuedFollowUp> = emptyList()) : FollowUpQueueStore {
+    private var items = initial.toList()
+
+    @Synchronized override fun load(): List<QueuedFollowUp> = items
+
+    @Synchronized override fun save(items: List<QueuedFollowUp>) {
+        this.items = items.toList()
+    }
+}
+
+/**
+ * The queue as a file in the app's private directory: every change writes a temp file, syncs it, then replaces
+ * the real one atomically.
+ *
+ * A file that cannot be read is renamed to `.corrupt-<time>` and treated as an empty queue, so the next write
+ * cannot be what destroys the owner's pending lines. `claimed` is not written: an item taken but not yet
+ * registered is still pending after a restart.
+ */
+class FileFollowUpQueueStore(private val file: File) : FollowUpQueueStore {
+
+    @Synchronized override fun load(): List<QueuedFollowUp> {
+        if (!file.isFile) return emptyList()
+        return runCatching {
+            val root = Json.parse(file.readText()) as? JsonValue.JsonArray
+                ?: error("follow-up queue is not an array")
+            root.items.mapNotNull { element ->
+                val o = (element as? JsonValue.JsonObject)?.fields ?: return@mapNotNull null
+                val id = (o["id"] as? JsonValue.JsonString)?.value ?: return@mapNotNull null
+                val conversationId = (o["conversationId"] as? JsonValue.JsonString)?.value ?: return@mapNotNull null
+                val text = (o["text"] as? JsonValue.JsonString)?.value ?: return@mapNotNull null
+                QueuedFollowUp(
+                    id = id,
+                    conversationId = conversationId,
+                    text = text,
+                    createdAt = (o["createdAt"] as? JsonValue.JsonNumber)?.value?.toLong() ?: 0L,
+                    source = QueuedSource.entries.firstOrNull { it.name == (o["source"] as? JsonValue.JsonString)?.value }
+                        ?: QueuedSource.Explicit,
+                    windowKey = (o["windowKey"] as? JsonValue.JsonString)?.value,
+                    checkGoal = (o["checkGoal"] as? JsonValue.JsonString)?.value,
+                )
+            }.distinctBy { it.id }
+        }.getOrElse {
+            // Keep the bad file: whatever is in it may still be what the owner wants, and a later write must not
+            // be the thing that erases it.
+            var backup = File(file.parentFile, file.name + ".corrupt-" + System.currentTimeMillis())
+            var n = 1
+            while (backup.exists()) backup = File(file.parentFile, file.name + ".corrupt-" + System.currentTimeMillis() + "-" + n++)
+            runCatching { file.renameTo(backup) }
+            emptyList()
+        }
+    }
+
+    @Synchronized override fun save(items: List<QueuedFollowUp>) {
+        file.parentFile?.mkdirs()
+        val json = Json.stringify(
+            jsonArray(
+                items.map { q ->
+                    jsonObject(
+                        "id" to JsonValue.JsonString(q.id),
+                        "conversationId" to JsonValue.JsonString(q.conversationId),
+                        "text" to JsonValue.JsonString(q.text),
+                        "createdAt" to JsonValue.JsonNumber(q.createdAt.toDouble()),
+                        "source" to JsonValue.JsonString(q.source.name),
+                        "windowKey" to (q.windowKey?.let { JsonValue.JsonString(it) } ?: JsonValue.JsonNull),
+                        "checkGoal" to (q.checkGoal?.let { JsonValue.JsonString(it) } ?: JsonValue.JsonNull),
+                    )
+                },
+            ),
+        )
+        val temp = File(file.parentFile, file.name + ".tmp")
+        FileOutputStream(temp).use { out ->
+            out.write(json.toByteArray(Charsets.UTF_8))
+            out.fd.sync()
+        }
+        if (!temp.renameTo(file)) {
+            temp.delete()
+            error("follow-up queue rename failed")
+        }
+    }
+}
+
+/**
+ * The next tasks in this conversation, in order.
+ *
+ * The session takes one per conversation with [claimNext] and removes it with [remove] once the run is
+ * registered. [changes] is what the UI reads — including items that are claimed but not yet removed, which the
+ * UI hides by [QueuedFollowUp.claimed], so a line never disappears from the list before its run starts.
+ */
+class FollowUpQueue(private val store: FollowUpQueueStore = MemoryFollowUpQueueStore()) {
+    private val _changes = MutableStateFlow(store.load())
+    val changes: StateFlow<List<QueuedFollowUp>> = _changes.asStateFlow()
+
+    /** Idempotent by id: the same line enqueued twice replaces the old one unclaimed (send races with run end). */
+    @Synchronized
+    fun add(item: QueuedFollowUp): Boolean {
+        val current = _changes.value
+        val next = if (current.any { it.id == item.id }) {
+            current.map { if (it.id == item.id) item.copy(claimed = false) else it }
+        } else {
+            current + item.copy(claimed = false)
+        }
+        return publish(next)
+    }
+
+    /** The owner cancels: an item already claimed (its run is starting) cannot be cancelled. */
+    @Synchronized
+    fun cancel(id: String): QueuedFollowUp? {
+        val item = _changes.value.firstOrNull { it.id == id && !it.claimed } ?: return null
+        return if (publish(_changes.value.filterNot { it.id == id })) item else null
+    }
+
+    /**
+     * Takes the next item: only for a free conversation and not yet claimed. With [onlyConversation], only that
+     * one is considered. Without it, at most one item per conversation is taken, in queue order.
+     *
+     * The claim is not persisted: a death before registration retries, and one after registration is
+     * de-duplicated by the run ledger's own record of the item.
+     */
+    @Synchronized
+    fun claimNext(
+        isFree: (String) -> Boolean,
+        onlyConversation: String? = null,
+        alreadyStarted: (QueuedFollowUp) -> Boolean = { false },
+    ): List<QueuedFollowUp> {
+        val picked = mutableListOf<QueuedFollowUp>()
+        val conversations = mutableSetOf<String>()
+        for (item in _changes.value) {
+            if (item.claimed || alreadyStarted(item)) continue
+            if (onlyConversation != null && item.conversationId != onlyConversation) continue
+            if (!conversations.add(item.conversationId)) continue
+            if (!isFree(item.conversationId)) {
+                conversations.remove(item.conversationId)
+                continue
+            }
+            picked += item
+            if (onlyConversation != null) break
+        }
+        if (picked.isEmpty()) return emptyList()
+        val ids = picked.map { it.id }.toSet()
+        _changes.value = _changes.value.map { if (it.id in ids) it.copy(claimed = true) else it }
+        return picked
+    }
+
+    /** The run started, or a capacity queue was cancelled: take this one out of the ledger and write it. */
+    @Synchronized
+    fun remove(id: String): Boolean {
+        val current = _changes.value
+        if (current.none { it.id == id }) return false
+        return publish(current.filterNot { it.id == id })
+    }
+
+    @Synchronized
+    fun dropConversation(conversationId: String) {
+        val current = _changes.value
+        if (current.none { it.conversationId == conversationId }) return
+        publish(current.filterNot { it.conversationId == conversationId })
+    }
+
+    /** This conversation's items that have not been taken yet, in order. */
+    @Synchronized
+    fun pendingFor(conversationId: String): List<QueuedFollowUp> =
+        _changes.value.filter { it.conversationId == conversationId && !it.claimed }
+
+    @Synchronized
+    fun containsId(id: String): Boolean = _changes.value.any { it.id == id }
+
+    @Synchronized
+    fun contains(conversationId: String): Boolean =
+        _changes.value.any { it.conversationId == conversationId && !it.claimed }
+
+    /**
+     * Writes to disk before publishing memory state; a caller must not report an item as durably queued when
+     * the write failed. Returns whether it was written.
+     */
+    private fun publish(items: List<QueuedFollowUp>): Boolean {
+        val next = items.toList()
+        return runCatching {
+            store.save(next)
+            _changes.value = next
+        }.isSuccess
+    }
+
+    companion object {
+        /** A fresh id for a line the owner queued. */
+        fun newId(): String = UUID.randomUUID().toString()
+    }
+}

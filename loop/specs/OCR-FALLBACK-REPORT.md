@@ -1,6 +1,22 @@
 # VD-PROD-A — 树描述不了的页面，从画面读
 
-分支 `vd/ocr-fallback`，基线 `3dc4c2d`。11 个 commit。
+分支 `vd/ocr-fallback`，基线 `3dc4c2d`，已合 `t10/integrate 8a21aa5`。
+
+## 合并说明（8a21aa5）
+
+进 `DisplayAgentLoop` 的两套机制和新代码共存，冲突都是「两边各加了东西」，不是语义打架：
+
+| 冲突文件 | 怎么解的 |
+|---|---|
+| `ModelDisplayPlanner.kt` | 保留 B 的 `knowledge` 参数 **和** 我的 `TextScreenPlanner`；`nextFromText` 同样把 `knowledge` 传进 system prompt |
+| `ModelPrompts.kt` | 保留 `displayLoopTextScreen`（我的）与 `plannerSystem(language, knowledge, memory)`（B 的） |
+| `DisplayRun.kt` | 三个参数并存：`textFallback`（我）、`deviceGate`（W1d）、`waitForOwner`（W2a） |
+| `EngineSession.kt` | `replayPlan` 优先于 B 的 `plannerInput`（replay 不该问模型要路由）；`textFallbackFor` 与 B 的 `modelDisplayPlanner(pkg)` 都在 |
+| `ModelDisplayPlannerTest.kt` | 工具表合并：`tap_text` + B 的 `scroll_to`/`wait_until` |
+| `LeaseVirtualDisplayDeviceTest.kt` | FakeTransport 同时答 `stat`（我的文件轮询）和 `am start`/`dumpsys`（W1c 的启动校验） |
+| `strings.xml` / `values-en` / `NOTICE` | 两侧条目全保留，无重复 key |
+
+语义上最需要想清楚的是 **STRANDED**：B 的 W2a 让 run 可以「等人」，而我的规则是「无树页面不参与 STRANDED 判定」。两者方向一致——等人和无树页都不该被当成卡死；B 的 `PausableClock` 把等人的时间排除出预算，我的改动把无树页的重复读排除出 identical 计数，互不覆盖。树视图的 STRANDED 语义原样保留。
 
 ## 做了什么
 
