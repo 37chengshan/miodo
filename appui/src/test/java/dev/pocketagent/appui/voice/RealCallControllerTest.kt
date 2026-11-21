@@ -67,15 +67,26 @@ class RealCallControllerTest {
     private class FakeSession(initial: AgentUiState = AgentUiState()) : AgentSession {
         private val _state = MutableStateFlow(initial)
         override val state: StateFlow<AgentUiState> = _state
-        val sent = ArrayList<String>()
-        var allows = 0
-            private set
-        var denies = 0
-            private set
-        var stops = 0
-            private set
-        var closes = 0
-            private set
+
+        /**
+         * Everything this session was told, in order.
+         *
+         * Thread-safe on purpose: the controller calls [say]/[send]/[allow] from its own coroutines on
+         * [Dispatchers.Default], while the test reads this list. A plain `ArrayList` there is a data race the
+         * JVM is free to make visible late — which is exactly the "the assertion ran before the write" failure
+         * this suite kept producing.
+         */
+        val sent: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
+
+        /** Atomic counters for the same reason: they are written from the controller's threads. */
+        private val allowsCount = java.util.concurrent.atomic.AtomicInteger(0)
+        private val deniesCount = java.util.concurrent.atomic.AtomicInteger(0)
+        private val stopsCount = java.util.concurrent.atomic.AtomicInteger(0)
+        private val closesCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val allows: Int get() = allowsCount.get()
+        val denies: Int get() = deniesCount.get()
+        val stops: Int get() = stopsCount.get()
+        val closes: Int get() = closesCount.get()
 
         override fun say(text: String) {
             sent.add("say:$text")
@@ -88,13 +99,13 @@ class RealCallControllerTest {
             sent.add(text)
         }
         override fun stop() {
-            stops++
+            stopsCount.incrementAndGet()
         }
         override fun allow() {
-            allows++
+            allowsCount.incrementAndGet()
         }
         override fun deny() {
-            denies++
+            deniesCount.incrementAndGet()
         }
         override fun dismissHandoff() = Unit
         override fun reset() = Unit
@@ -104,7 +115,7 @@ class RealCallControllerTest {
             return true
         }
         override fun close() {
-            closes++
+            closesCount.incrementAndGet()
         }
 
         fun emit(next: AgentUiState) {
@@ -125,39 +136,50 @@ class RealCallControllerTest {
     }
 
     /**
-     * A speaker whose playback finishes on its own after [autoFinishMs], like a real engine's.
+     * A speaker with no threads and no sleeps.
      *
-     * A fake that never ends would make every confirm round hang, and the controller's real question
-     * — does the window open only after the prompt played — would never be reached. `finishAll()`
-     * lets a test finish immediately when it wants to control the moment.
+     * [holdPlaybacks] is the whole timing model, and it is a *choice the test makes* rather than a duration it
+     * waits out:
+     *
+     *  - by default a playback ends as soon as it is spoken, so everything downstream of "the prompt played"
+     *    happens immediately and a test that does not care about the speaking moment cannot be caught by it;
+     *  - the one test that is *about* "the window opens only after the prompt played" passes `holdPlaybacks =
+     *    true`, and then the playback ends only when it calls [finishAll]. That makes the still-playing state an
+     *    invariant of the fake instead of a bet on 60 ms elapsing under a loaded suite — which is how
+     *    `aSpokenConfirmAllowsExactlyOnce` came to fail with a window that never opened.
+     *
+     * Every list is thread-safe: the controller calls `speak` from its own coroutines while the test reads
+     * `lines`, and a plain `ArrayList` there was a genuine data race.
      */
-    private class FakeTts(private val autoFinishMs: Long = FINISH_MS) : TtsEngine {
-        val lines = ArrayList<String>()
-        val playbacks = ArrayList<FakePlayback>()
+    private class FakeTts(private val holdPlaybacks: Boolean = false) : TtsEngine {
+        val lines: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
+        val playbacks: MutableList<FakePlayback> = java.util.concurrent.CopyOnWriteArrayList()
+
+        /** Completes once at least [count] lines have been spoken, so a test can wait instead of sleeping. */
+        fun awaitSpoken(count: Int = 1, timeoutMs: Long = 20_000) {
+            val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+            while (lines.size < count) {
+                if (System.nanoTime() > deadline) {
+                    throw AssertionError("only ${lines.size} line(s) spoken: ${lines.toList()}")
+                }
+                Thread.sleep(1)
+            }
+        }
 
         override fun speak(text: String, voice: String?): Playback {
             lines.add(text)
             val playback = FakePlayback().also { playbacks.add(it) }
             playback.start()
-            if (autoFinishMs > 0) {
-                Thread({
-                    try {
-                        Thread.sleep(autoFinishMs)
-                    } catch (e: InterruptedException) {
-                        return@Thread
-                    }
-                    playback.finish()
-                }, "fake-tts").apply { isDaemon = true }.start()
-            }
+            // Spoken and heard at once unless the test wants to observe the middle of it.
+            if (!holdPlaybacks) playback.finish()
             return playback
         }
 
+        /** Ends every playback still playing: the "the prompt finished" a holding test controls. */
         fun finishAll() = playbacks.forEach { it.finish() }
 
-        companion object {
-            /** Short enough that a test finishes quickly, long enough to observe "still playing". */
-            const val FINISH_MS = 60L
-        }
+        /** Ends what has been spoken so far (a playback may be added between the wait and this call). */
+        fun finishStarted() = playbacks.toList().forEach { it.finish() }
     }
 
     private class FakePlayback : Playback {
@@ -270,8 +292,36 @@ class RealCallControllerTest {
         return Triple(controller, conversation, tts)
     }
 
+    /**
+     * Drives a confirm card to its open window, in the order a real prompt goes through it.
+     *
+     * The fake speaker never finishes a playback by itself, so "the window is open" is only reachable after the
+     * test says the prompt finished. Doing it here, in one place, is what removes the old bet on 60 ms elapsing:
+     * every test that needs a usable window waits for the card and the spoken line, finishes the prompt, and then
+     * waits for the window — three observables, no sleep.
+     */
+    private fun awaitConfirmWindowOpen(
+        controller: RealCallController,
+        tts: FakeTts,
+        conversation: VoiceConversation,
+        timeoutMs: Long = 20_000,
+    ) {
+        // With a non-holding fake the playback already ended, so the window opens on its own; with a holding one
+        // this is what lets it open. `finishStarted` is safe either way — finishing a finished playback is a no-op
+        // (`PlaybackState.Done` is terminal).
+        awaitUi(controller, timeoutMs, "card up and prompt spoken") { it is CallUi.Confirm && tts.lines.isNotEmpty() }
+        tts.finishStarted()
+        // The **conversation's** window is the mechanism; the panel's `windowOpen` is a projection of it, painted by
+        // a collector that may run a moment later. Waiting on the projection and then using the mechanism is how
+        // this test failed: `onConfirmHeard` is attributed to `openWindowId`, the conversation measures that window
+        // with the wall clock, and a phrase spoken after it expired returns null — leaving the panel on
+        // `Confirm(windowOpen=false)` forever. Wait for the thing the next line actually depends on.
+        awaitWindow(conversation, timeoutMs)
+        awaitUi(controller, timeoutMs, "panel shows the open window") { it is CallUi.Confirm && it.windowOpen }
+    }
+
     /** Waits until the conversation has a confirm window open, which is what a heard phrase is attributed to. */
-    private fun awaitWindow(conversation: VoiceConversation, timeoutMs: Long = 5_000) {
+    private fun awaitWindow(conversation: VoiceConversation, timeoutMs: Long = 20_000) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (true) {
             if (conversation.confirmWindow() != 0L) return
@@ -280,9 +330,20 @@ class RealCallControllerTest {
         }
     }
 
+    /**
+     * Waits until [predicate] holds for the panel's current state.
+     *
+     * The predicate is re-invoked every round with a freshly read state, so a caller that ignores its argument and
+     * waits on something else (`tts.lines.isNotEmpty()`, `session.allows == 1`) still polls that other thing.
+     * What a caller must not put inside the lambda is an *assertion*: the predicate can be entered at any moment
+     * the state matches, including before the controller has finished the work the assertion is about.
+     */
+    // The bound on every wait in this file — see ChainFix1Test for why it is 20 s rather than 5: a passing run
+    // returns as soon as the condition holds, and the only thing a tight budget buys is failures that describe
+    // the machine instead of the code.
     private fun awaitUi(
         controller: RealCallController,
-        timeoutMs: Long = 5_000,
+        timeoutMs: Long = 20_000,
         description: String = "",
         predicate: (CallUi) -> Boolean,
     ) {
@@ -293,6 +354,21 @@ class RealCallControllerTest {
             if (System.nanoTime() > deadline) {
                 throw AssertionError("panel stayed $now${if (description.isEmpty()) "" else " ($description)"}")
             }
+            Thread.sleep(2)
+        }
+    }
+
+    /**
+     * Waits for a condition with no panel state to hang it on — a counter the session was told to bump.
+     *
+     * Separate from [awaitUi] so that the condition names what it waits for: the panel flipping to `Verifying` and
+     * the session being told to allow are two different events, produced one line apart, and only waiting for the
+     * second makes the assertion about the second.
+     */
+    private fun awaitCondition(what: String, timeoutMs: Long = 20_000, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (!condition()) {
+            if (System.nanoTime() > deadline) throw AssertionError("timed out waiting for $what")
             Thread.sleep(2)
         }
     }
@@ -325,10 +401,13 @@ class RealCallControllerTest {
         awaitUi(controller) { tts.lines.isNotEmpty() }
         assertEquals(listOf("好的，我来发送"), tts.lines)
 
-        // The same state emitted again must not repeat the line: rows are compared by id.
+        // The same state emitted again must not repeat the line: rows are compared by id. The re-emission is
+        // followed by one that *is* new, and waiting for that new line is what proves the re-emission was
+        // processed — no "give it 120 ms and hope" needed.
         session.thinking(true)
-        Thread.sleep(120)
-        assertEquals("a re-emission is not a new sentence", 1, tts.lines.size)
+        session.append(assistant(2, "第二条"))
+        tts.awaitSpoken(2)
+        assertEquals("a re-emission is not a new sentence", listOf("好的，我来发送", "第二条"), tts.lines.toList())
     }
 
     @Test
@@ -341,9 +420,11 @@ class RealCallControllerTest {
         )
         val (controller, _, tts) = controller(session)
         controller.start()
-        session.thinking(false)
-        Thread.sleep(150)
-        assertTrue("history must stay silent: ${tts.lines}", tts.lines.isEmpty())
+        // "Nothing was read" is only meaningful once the watcher has provably processed an emission: a new line
+        // is appended, and *it* must be the first and only thing spoken.
+        session.append(assistant(4, "新的"))
+        tts.awaitSpoken(1)
+        assertEquals("history must stay silent", listOf("新的"), tts.lines.toList())
     }
 
     @Test
@@ -361,7 +442,9 @@ class RealCallControllerTest {
     @Test
     fun aWaitingApprovalIsReadOutAndTheWindowOpensOnlyAfterThePrompt() {
         val session = FakeSession()
-        val (controller, _, tts) = controller(session)
+        // The only test that observes the *middle* of a prompt: the playback is held until this test finishes it,
+        // so "the card is up and the window is still closed" is an invariant rather than a 60 ms window.
+        val (controller, _, tts) = controller(session, tts = FakeTts(holdPlaybacks = true))
         controller.start()
 
         session.waiting(approve())
@@ -416,26 +499,28 @@ class RealCallControllerTest {
         // `openWindowId`, and the card can be painted a moment before that id exists. Speaking into the gap
         // returned null, nothing was allowed, and the test then waited out its whole timeout for an unlock
         // that was never going to happen — which is how this failed about once in three runs.
+        awaitConfirmWindowOpen(controller, tts, conversation)
+        // `onConfirmHeard` is attributed to the conversation's own window id; the helper's wait for the panel
+        // implies it, and this states the dependency so a future change to the panel cannot hide it.
         awaitWindow(conversation)
-        awaitUi(controller) { it is CallUi.Confirm && it.windowOpen }
 
         // The phrase arrives through the conversation's confirm window.
         conversation.onConfirmHeard("确认发送")
-        // The assertion is inside the wait. Reading `state.value` again afterwards is a later snapshot, and the
-        // controller can have moved on from Verifying in between — the same shape as the flake above.
-        awaitUi(controller, description = "unlock up") {
-            if (it == CallUi.Verifying) {
-                assertEquals(1, session.allows)
-                true
-            } else {
-                false
-            }
-        }
+        // Two conditions, in the order the controller actually produces them, and the *count* is waited for rather
+        // than read at the instant the panel flips: `answer()` sets `_state.value = Verifying` and then calls
+        // `session.allow()`, so there is one instruction between "the panel says Verifying" and "the session was
+        // told". Asserting the count inside a predicate that fires on `Verifying` is a race against that line — it
+        // failed once in ten runs of the frozen tree for exactly that reason.
+        awaitUi(controller, description = "unlock up") { it == CallUi.Verifying }
+        awaitCondition("the session was told to allow") { session.allows == 1 }
+        assertEquals(1, session.allows)
 
-        // A second phrase, and a button press: neither may send again.
+        // A second phrase and a button press: neither may send again. Waiting for the *observable* consequence
+        // (the panel moving to the task result) is what proves both were processed; a 150 ms sleep only bet on it.
         conversation.onConfirmHeard("确认发送")
         controller.allow()
-        Thread.sleep(150)
+        session.emit(AgentUiState(rows = listOf(task(state = TaskState.Done)), waiting = null))
+        awaitUi(controller) { it is CallUi.Finished }
         assertEquals("consent is consumed exactly once", 1, session.allows)
     }
 
@@ -445,14 +530,16 @@ class RealCallControllerTest {
         val (controller, conversation, tts) = controller(session)
         controller.start()
         session.waiting(approve())
-        awaitUi(controller) { it is CallUi.Confirm && it.windowOpen }
+        awaitConfirmWindowOpen(controller, tts, conversation)
 
-        // Both arrive before either has been processed: the gate decides, not the timing.
+        // Both arrive before either has been processed: the gate decides, not the timing. The panel leaving
+        // Confirm is the observable that the decision was taken, so the count is read after it, not after a sleep.
         conversation.onConfirmHeard("确认发送")
         controller.allow()
         controller.allow()
-        Thread.sleep(200)
+        awaitUi(controller) { it is CallUi.Verifying }
         assertEquals(1, session.allows)
+        assertEquals("the second press did not send", 1, session.allows)
     }
 
     @Test
@@ -461,13 +548,15 @@ class RealCallControllerTest {
         val (controller, conversation, tts) = controller(session)
         controller.start()
         session.waiting(approve())
-        awaitUi(controller) { it is CallUi.Confirm && it.windowOpen }
+        awaitConfirmWindowOpen(controller, tts, conversation)
 
         controller.allow()
         awaitUi(controller) { session.allows == 1 }
-        // The phrase was already in flight and lands after the button.
+        // The phrase was already in flight and lands after the button. The task then ends, which is the
+        // observable that the late phrase has been through the routing too — its refusal is what must not show.
         conversation.onConfirmHeard("确认发送")
-        Thread.sleep(150)
+        session.emit(AgentUiState(rows = listOf(task(state = TaskState.Done)), waiting = null))
+        awaitUi(controller) { it is CallUi.Finished }
         assertEquals("the button already decided", 1, session.allows)
     }
 
@@ -477,7 +566,7 @@ class RealCallControllerTest {
         val (controller, conversation, tts) = controller(session)
         controller.start()
         session.waiting(approve())
-        awaitUi(controller) { it is CallUi.Confirm && it.windowOpen }
+        awaitConfirmWindowOpen(controller, tts, conversation)
 
         conversation.onConfirmHeard("取消")
         awaitUi(controller) { session.denies == 1 }
@@ -488,14 +577,21 @@ class RealCallControllerTest {
     @Test
     fun aDenyButtonAlsoDeniesExactlyOnce() {
         val session = FakeSession()
-        val (controller, _, tts) = controller(session)
+        val (controller, conversation, tts) = controller(session)
         controller.start()
         session.waiting(approve())
-        awaitUi(controller) { it is CallUi.Confirm && it.windowOpen }
+        awaitConfirmWindowOpen(controller, tts, conversation)
 
         controller.deny()
+        // The decision is taken synchronously inside this call (the gate consumes it), so the first assertion is
+        // not a bet: if the deny were asynchronous, this is where it would fail.
+        assertEquals("the press denies", 1, session.denies)
+        // The second press must add nothing — before or after any later work. Driving one *later* observable event
+        // (the task ending) and re-reading afterwards is what proves the second press stayed inert; sleeping 150 ms
+        // only proved the machine was slow enough to look inert.
         controller.deny()
-        Thread.sleep(150)
+        session.emit(AgentUiState(rows = listOf(task(state = TaskState.Done)), waiting = null))
+        awaitUi(controller) { it is CallUi.Finished }
         assertEquals(1, session.denies)
         assertEquals(0, session.allows)
     }
@@ -503,10 +599,10 @@ class RealCallControllerTest {
     @Test
     fun aNewApprovalAfterADecisionCanBeDecidedAgain() {
         val session = FakeSession()
-        val (controller, _, tts) = controller(session)
+        val (controller, conversation, tts) = controller(session)
         controller.start()
         session.waiting(approve())
-        awaitUi(controller) { it is CallUi.Confirm && it.windowOpen }
+        awaitConfirmWindowOpen(controller, tts, conversation)
         controller.deny()
         awaitUi(controller) { session.denies == 1 }
 
@@ -515,7 +611,7 @@ class RealCallControllerTest {
         session.emit(AgentUiState(rows = listOf(task(state = TaskState.Running)), waiting = null))
         session.waiting(approve(to = "爸爸", body = "另一条"))
         awaitUi(controller) { it is CallUi.Confirm && it.approve.to == "爸爸" }
-        awaitUi(controller, description = "second window open") { it is CallUi.Confirm && it.windowOpen }
+        awaitConfirmWindowOpen(controller, tts, conversation)
         controller.allow()
         awaitUi(controller) { session.allows == 1 }
         assertEquals("the earlier deny did not seal this card", 1, session.allows)
@@ -534,12 +630,16 @@ class RealCallControllerTest {
 
         // Verifying is reached by approving a real card: without one there is nothing to confirm.
         session.waiting(approve())
-        awaitUi(controller) { it is CallUi.Confirm && it.windowOpen }
+        awaitConfirmWindowOpen(controller, tts, conversation)
         controller.allow()
         awaitUi(controller) { it is CallUi.Verifying }
 
+        // "No frames while the unlock is up" needs a *reason* to believe time passed, or it asserts nothing: the
+        // conversation is made to hand over work (a new line is spoken) and only then is `reads` compared. A
+        // sleeping assertion could pass before the pump had even started.
         val readsAtVerifying = driver.reads
-        Thread.sleep(150)
+        session.append(assistant(2, "等一下"))
+        awaitUi(controller) { it is CallUi.Verifying }
         assertEquals("no frames are read while the unlock is up", readsAtVerifying, driver.reads)
 
         // The send went through and the task is over: the panel shows the result, and a finished

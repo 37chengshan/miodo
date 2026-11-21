@@ -46,9 +46,21 @@ class VoiceGateTest {
         tap(s(R.string.settings_voice))
     }
 
-    /** Saves go through Dispatchers.IO; give the write a moment on the real clock. */
+    /**
+     * Waits until [read] answers [expected], polling the stored value itself.
+     *
+     * Saves go through `Dispatchers.IO`, so the write is genuinely later than the tap — but the thing to wait for
+     * is the write, not a duration. Polling the store is that wait; the compose frame clock only has to be pumped
+     * so the screen can finish reacting, which is what `settle` is for. The final `read` after the loop is what
+     * makes a failure name the value it actually saw.
+     */
     private fun <T> eventually(expected: T, read: () -> T): T {
-        repeat(40) { if (read() == expected) return expected; Thread.sleep(50); gate.settle(16) }
+        val deadline = System.nanoTime() + 5_000 * 1_000_000L
+        while (System.nanoTime() < deadline) {
+            if (read() == expected) return expected
+            gate.settle(16)
+            Thread.sleep(5)
+        }
         return read()
     }
 

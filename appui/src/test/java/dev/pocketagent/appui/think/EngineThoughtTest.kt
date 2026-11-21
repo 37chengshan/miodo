@@ -75,6 +75,22 @@ class EngineThoughtTest {
     private var probe: EngineSession? = null
     private fun lastRows(): List<Row> = probe?.state?.value?.rows ?: emptyList()
 
+    /**
+     * Runs whatever the main looper has queued, for up to [withinMs], then stops.
+     *
+     * The successor to "sleep 150 ms and hope": the session does its work through `Dispatchers.Main.immediate`,
+     * which under Robolectric is this thread's looper, so draining the queue is what actually lets queued work
+     * run. The bound only protects against a looper that keeps producing work; it is not a wait for a condition.
+     */
+    private fun drainMainLooper(withinMs: Long) {
+        val shadow = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        val until = System.currentTimeMillis() + withinMs
+        while (System.currentTimeMillis() < until && shadow.isIdle.not()) {
+            shadow.idleFor(java.time.Duration.ofMillis(10))
+        }
+        shadow.idle()
+    }
+
     @Test
     fun aSendInsertsALiveThoughtRowAndSuccessEndsIt() {
         val planner = HoldingPlanner()
@@ -228,9 +244,11 @@ class EngineThoughtTest {
 
             planner.go = true
             awaitRows { planner.lateCallbackDelivered }
-            // Let the (dropped) publication run, then assert nothing changed.
-            Thread.sleep(150)
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            // The dropped publication runs on the main looper, which this test thread owns. Draining it for a
+            // bounded stretch is the deterministic form of "let anything queued run": everything the session
+            // posts goes through this queue, so after it has been idle the assertion is about a settled state —
+            // unlike a 150 ms sleep, which bet on the machine getting there.
+            drainMainLooper(withinMs = 200)
             val after = session.state.value.rows.filterIsInstance<Row.Thought>().single()
             assertEquals("an ended row is never rewritten", atStop.text, after.text)
             assertEquals(1_000L, after.endedAt)

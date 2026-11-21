@@ -286,9 +286,11 @@ class VoiceBarFixGateTest {
         c.mute()
         assertTrue("the panel can draw it", c.muted.value)
         assertEquals(CallUi.Listening(), c.state.value)
-        // A muted script must not walk on to Speaking on its own: give it longer than a whole phase and
-        // assert it is still Listening, then let it resume and wait for the state that proves it did.
-        assertFalse("mute must freeze the script", awaitChanges(c, 350))
+        // "Mute froze the script" needs a duration (there is no event for an absence), so the duration is chosen
+        // against the script's own phase length rather than as a guess: one phase is 100 ms and a muted script
+        // never reaches its `delay` at all, so ten phases of silence is not a timing assumption — any advance
+        // would have shown up within the first one. The positive half follows immediately: unmute *does* advance.
+        assertFalse("mute must freeze the script", awaitChanges(c, 1_000))
         c.mute()
         assertFalse(c.muted.value)
         awaitPanel(c, description = "resumed") { it !is CallUi.Listening }
@@ -330,7 +332,9 @@ class VoiceBarFixGateTest {
         c.deny()                             // a real answer, not a stray tap
         val result = c.state.value
         assertTrue("the outcome is a result the owner can read", result is CallUi.Finished && result.line.isNotBlank())
-        assertFalse("and it stays until dismissed", awaitChanges(c, 120))
+        // A finished result is the script's last word: there is no further state for it to reach, so the absence
+        // is structural. The wait stays as the negative control, sized against the phase rather than arbitrarily.
+        assertFalse("and it stays until dismissed", awaitChanges(c, 300))
     }
 
     @Test
