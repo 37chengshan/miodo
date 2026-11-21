@@ -118,7 +118,11 @@ class EngineStreamStopTest {
 
     private var probe: EngineSession? = null
 
-    private fun awaitRows(timeoutMs: Long = 5_000, condition: () -> Boolean) {
+    // Budget for a verdict, not a timing model: this waits on a real HTTP stream through MockWebServer, so it
+    // cannot be driven by a fake clock, and a passing run returns as soon as the rows appear. 5 s was measured on
+    // a quiet machine; at a load average of 30 (several agents' full suites at once) the same wait legitimately
+    // takes longer, and failing there says nothing about the code.
+    private fun awaitRows(timeoutMs: Long = 20_000, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
