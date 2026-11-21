@@ -289,14 +289,31 @@ class PairingWirelessDebugging(
         submitCode(port, code)
     }
 
+    /**
+     * The owner pressed "reconnect".
+     *
+     * With wireless debugging off there is nothing to build and no port that could appear, so this answers
+     * [DebugDisconnectReason.DEBUGGING_DISABLED] at once instead of spending the arm's budget on a scan that
+     * cannot succeed — the reported symptom was exactly that: a press with no log and a state stuck on
+     * "disconnected" for minutes. Every other case goes through the same budgeted, single-flight arm as the task
+     * path, so a reconnect cannot be the one entry point without a ten-second answer.
+     */
     override suspend fun reconnect() {
         if (!hasPairingKey()) {
             mutableState.value = DebugConnectionState.Unpaired
             return
         }
         if (state.value == DebugConnectionState.Pairing) return
+        if (!environment()?.debuggingEnabled().orTrue()) {
+            mutableState.value = DebugConnectionState.Disconnected(DebugDisconnectReason.DEBUGGING_DISABLED)
+            notice(PairingNotice.Failed(PairingFailure.DEBUGGING_OFF))
+            return
+        }
         armAndPublish()
     }
+
+    /** Null-safe read of [PairingEnvironment.debuggingEnabled], which the interface cannot default through `?.`. */
+    private fun Boolean?.orTrue(): Boolean = this ?: true
 
     override suspend fun forget() {
         pairing = false
@@ -358,6 +375,15 @@ interface PairingEnvironment {
         onWifiAvailable: () -> Unit,
         onDebuggingDisabled: () -> Unit,
     ): AutoCloseable
+
+    /**
+     * Whether wireless debugging is on **right now**.
+     *
+     * A watcher answers "did it change"; a reconnect the owner asked for needs "is it on", because when it is off
+     * there is nothing to build and no port that could appear. Defaults to "unknown" (true) so an environment that
+     * cannot read the setting never blocks an attempt — the attempt's own budget still bounds it.
+     */
+    fun debuggingEnabled(): Boolean = true
 }
 
 /** What the service should show, one notice per step. */
@@ -371,4 +397,16 @@ sealed interface PairingNotice {
 }
 
 /** The three failures an owner can act on differently. */
-enum class PairingFailure { WRONG_CODE, NO_PORT, OTHER }
+enum class PairingFailure {
+    WRONG_CODE,
+    NO_PORT,
+    OTHER,
+
+    /**
+     * The owner asked to reconnect while wireless debugging is off.
+     *
+     * Its own value because it is the one failure the owner fixes in one tap (turn the switch on), and telling them
+     * "connection failed" would send them looking at their network instead.
+     */
+    DEBUGGING_OFF,
+}

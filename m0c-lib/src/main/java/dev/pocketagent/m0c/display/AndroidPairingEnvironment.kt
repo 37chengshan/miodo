@@ -71,6 +71,10 @@ class AndroidPairingEnvironment(private val context: Context) : PairingEnvironme
         }
     }
 
+    override fun debuggingEnabled(): Boolean =
+        runCatching { Settings.Global.getInt(context.applicationContext.contentResolver, WIFI_DEBUGGING, 0) == 1 }
+            .getOrDefault(true)
+
     private companion object {
         const val TAG = "M0C-VD-LINK"
         /** The setting Android's own wireless-debugging switch writes. */

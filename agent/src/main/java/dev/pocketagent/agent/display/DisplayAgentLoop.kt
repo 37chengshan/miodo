@@ -224,6 +224,9 @@ internal class DisplayAgentLoop(
         var turns = 0
         var identical = 0
         var previous: String? = null
+        // W5A: the screen this run is on, and the switches it asked for. Declared with the other per-run state so
+        // the identity is per run, not per process: two runs on two displays must not share an answer.
+        var screenWatch: ScreenWatch? = null
         // FIX1 P1-4: the verified lines, so the model can see what it already did instead of repeating it.
         val done = mutableListOf<String>()
         // Questions the owner answered while this run waited, so the next model turn learns what they said
@@ -249,6 +252,21 @@ internal class DisplayAgentLoop(
             if (elapsed.budgetNow() - startAt >= budget.maxDurationMs) return LoopResult.HandedBack(LoopHandback.TIME)
 
             val observation = observe()
+            // W5A contract: ownership is the screen (display + backend incarnation), not the front package, and a
+            // switch this loop asked for is neither a stall nor a loss. The route comes from the observation
+            // itself, so a run whose backend was rebuilt is told, and one that walked into another app on the same
+            // screen is not.
+            val watch = screenWatch ?: ScreenWatch(ScreenRoute.of(observation)).also { screenWatch = it }
+            when (watch.classify(ScreenRoute.of(observation))) {
+                ScreenChange.Lost -> return LoopResult.HandedBack(LoopHandback.NO_VIEW)
+                ScreenChange.Planned -> {
+                    // The new app is the point of the switch: the identical-screen counter starts over, or the two
+                    // reads a launch takes would count towards STRANDED.
+                    identical = 0
+                    previous = null
+                }
+                ScreenChange.Progress -> Unit
+            }
 
             // Something that is not the task's app is drawn over it: reported once, and never counted as one of
             // the route's steps (it is something in the way, not something the task does).

@@ -33,3 +33,64 @@ logcat 同段：`21:39:16.039 EngineSession: target-launch-decision … display=
 1. 虚拟屏不可用 **≤10 s 内**决定：arm 带截止时间（每次尝试也带），任务起始的预算 8 s；`TaskDisplay` 再兜一层 `join(budget)`，任何不守预算的 arm 都不能把任务拖住。
 2. 回落主屏前**先在聊天里说一句**（中英 strings），且**只有主人在喵办里（我们在前台）**才把别的 App 拉起来；不在前台就先问（`WaitingForOwner`，OwnerCard 已有 Answer/Skip），不答或答否 → 交还并说原因。
 3. 单飞：并发的第二个 arm 调用按自己的预算排队，拿不到就如实返回「不可用」，不再叠加扫描。
+
+## 做了什么（commit `07d4c81`）
+
+| 层 | 改动 |
+|---|---|
+| `ArmPolicy` | `BUDGET_MS = 8_000`；`retrying` 接 `deadlineAtMs` + 注入的 `now`，**到点不再起新尝试**，退避也计入预算（剩余时间不足时把 sleep 截短）。 |
+| `AdbPortScanner` | `discover(context, deadlineAtMs)` / `scan(deadlineAtMs=…)`：mDNS 与端口扫描都按同一截止时间收口，不再各自跑自己的时钟。 |
+| `M0cService.armPairingTransport(budgetMs)` | 单飞改为**共享同一次尝试**（`ArmAttempt` + latch）：第二个调用方等到同一个结果，最多等到自己预算剩余；已有 shell 直接返回 true。`id` 探测的 `timeoutMs` 也按剩余预算收口。记录 `transport-arm-budget`（ok/budgetMs/spentMs）与 `transport-arm{reason=joined\|joined_timeout}`。 |
+| `TaskDisplay.armBudgetMs` | `start()` 里 `armWithinBudget()`：起线程 `join(预算)`，超时记 `task-display arm abandoned after Nms budget` 并返回 `NO_TRANSPORT`——**任何不守预算的 arm 都不能把任务拖住**。 |
+| `fallbackDecision(mode, chatVisible)` | 纯函数（`RunOptions.kt`）：Auto+聊天在前 → `SayThenOpen`；Auto+不在 → `AskFirst`；Foreground → `JustOpen`；VirtualOnly 落下问。 |
+| `EngineSession.startTaskDisplay` | 回落不再 `scope.launch`：`sayNow()` 在**loop 线程上、launch 之前**把这句写进聊天；需要问时把问题放进 `TaskScreen.ask`。 |
+| `EngineSession.confirmOpenOnOwnerScreen` | 走**现有** owner-wait（OwnerCard 的 Answer/Skip/Cancel + 通知回复），只有明确的「是」（`ConfirmWords`）才开；否则写「好，那我没打开。」/「你没有回答，所以我没打开。」并把任务行关成 Stopped、`activeRunId` 清空、FGS 停止，队列继续。 |
+| 文案 | `agent_virtual_fallback_ask` / `_declined` / `_unanswered`，中英各一份（`TextKey` 三个新键，`ResourcesTexts` 穷尽映射）。 |
+| 无线调试页「重新连接」 | `PairingWirelessDebugging.reconnect()`：开关关着（`PairingEnvironment.debuggingEnabled()`）→ 立刻 `Disconnected(DEBUGGING_DISABLED)` + `PairingFailure.DEBUGGING_OFF` 通知，不再花预算去找一个不可能存在的端口；开着则仍走同一条预算化、单飞的 arm。新增 `vd_pair_debugging_off{,_hint}` 中英文案。 |
+
+## 验证
+
+**JVM（先红后绿，每条都用「把修复改回去」证明会红）**
+
+| 测试 | 断言 | 变异 |
+|---|---|---|
+| `TaskDisplayBudgetTest.aStuckArmIsADecisionNotAWait` | 5 s 的 arm + 300 ms 预算 → `FellBackToMain(NO_TRANSPORT)` 且在预算量级内返回 | 把 `armWithinBudget()` 换回 `armTransport()` → **红** |
+| `TaskDisplayBudgetTest.anArmThatAnswersInTimeIsStillUsed` | 预算内返回的 arm 仍然拿到 `OnVirtual` | — |
+| `ArmPolicyTest.anAttemptIsNotStartedPastTheDeadline` | 已过期 → 一次都不跑 | — |
+| `ArmPolicyTest.theSleepAfterAFailedAttemptIsChargedToTheBudget` | 退避被截短到剩余时间，下一次尝试不越界 | — |
+| `ArmPolicyTest.aSuccessInsideTheBudgetStillWins` | 预算内的成功照常 | — |
+| `FallbackDecisionTest.*` | 四种 mode × 前台/非前台 | 去掉 `chatVisible` 分支 → **红**（`autoWithTheOwnerElsewhereAsksFirst`） |
+| `EngineDisplayOrderTest.theFallbackLineIsSaidBeforeTheTargetIsOpenedAndOnlyAfterAnAnswer` | 源码级：`scope.launch{say(VirtualFellBack)}` 不复存在、`sayNow` 在回落路径里、`confirmOpenOnOwnerScreen` 在 `launchTargetFromForeground` 之前 | — |
+| `VdReconnectBudgetTest.reconnectingWithWirelessDebuggingOffAnswersAtOnceAndSaysSo` | 开关关 → 不 arm、`DEBUGGING_DISABLED`、`DEBUGGING_OFF` 通知、<1 s | 把开关判断短路掉 → **红** |
+
+四模块 `--rerun-tasks` 串行：`:m0c-core` exit=0、`:m0c-lib` exit=0、`:agent` 全绿、`:appui` 全绿（见交付说明）。
+
+**设备（emulator-5556，无配对键 = 必然 arm 失败；replay planner，不需要 key）**
+
+```
+23:12:49.380  M0C: task-display arm abandoned after 8000ms budget
+23:12:49.394  M0C: task-display arm ok=false
+23:12:49.417  M0C: transport-arm refused reason=no_adb_port
+23:12:49.436  EngineSession: target-launch-decision display=0 anyVd=false
+23:12:49.474  ActivityTaskManager: START … com.android.settings/.Settings
+```
+
+发送 → 放弃 arm → 说明 → 打开，全部在 9 秒内（此前 124 s）。聊天里先出现「I could not open a hidden screen, so this task runs on yours.」，之后才是 Settings（`loop/specs/auto-stall/leg2-chat-says-first.png`，Settings 在主人屏幕上见 `leg1-settings-on-owner-screen.png`）。
+
+> 设备腿暴露的**另一个**问题（不在本次范围）：replay planner 的路线字符串被当成源文本，`tap:Network|done:wifi` 出现在任务卡上，随后读不到 `com.android.settings` 的节点而 `NO_VIEW`。这与停摆的根因无关：arm、预算、告知、询问四条路径都按预期走完。
+
+## 跨 App 的两条接口（W5A §3.2 依赖）
+
+`agent/display/ScreenRoute.kt`：
+
+1. **归属看屏，不看前台包名。** `ScreenRoute(displayId, incarnation)`；`ScreenWatch.classify` 只比这两者。同一块虚拟屏上依次开两个 App → `Progress`（包名怎么变都不影响）；display 号被复用但 backend 重建（`incarnation` 变）→ `Lost`。接进 `DisplayAgentLoop` 的读屏路径：`Lost` → `NO_VIEW` 交还。
+2. **计划内切 App 不计数。** `ScreenWatch.planSwitch()` 是给 W5A `switch(app)` 用的入口：之后**两次**读屏归为 `Planned`，调用方把「屏幕没变」计数器清零（否则启动动画的两次相同读屏会算成 STRANDED）；计划用完后再次换屏照常判 `Lost`。`ScreenRouteTest` 7 条覆盖上述四类。
+
+> 注：`Observation` 里没有 `leaseId`，却有 `incarnation`（每次 backend 重建都换），这才是「还是不是同一块屏」的可判定依据；`leaseId` 在 `Observation` 之外，需要 lease 的调用方自己拼，故接口用 `incarnation`。W5A 若要按 lease 判定，把 `ScreenRoute.incarnation` 换成 lease 即可，`ScreenWatch` 的判定规则不变。
+
+## 未做 / 需要注意
+
+- **主控的 UI 部分**（按钮文案、跳转、连接中状态）由主控做，本报告只给出状态值与文案键。
+- 设备腿用的是 replay planner，因此任务本身在 Settings 上没有可读节点 → `NO_VIEW`（见上）。真实模型腿需要 key，本轮未跑。
+- `:m0c-lib` 的 arm 路径只在 JVM 上验证；`5556` 上 `no_adb_port` 是预期（没配对），**成功 arm** 的那条路要靠有配对键的设备腿复验。
+

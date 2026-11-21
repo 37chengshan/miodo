@@ -27,6 +27,8 @@
     <string name="vd_pair_code_wrong_hint">Check the 6-digit code in settings and enter it again</string>
     <string name="vd_pair_no_port">No pairing port found</string>
     <string name="vd_pair_no_port_hint">Keep “Pair device with pairing code” open, then tap retry</string>
+    <string name="vd_pair_debugging_off">Wireless debugging is off</string>
+    <string name="vd_pair_debugging_off_hint">Turn on “Wireless debugging” under Settings > Developer options, then tap retry</string>
     <string name="vd_pair_other">Pairing did not go through</string>
     <string name="vd_pair_other_hint">Close the dialog, tap “Pair device with pairing code” again</string>
     <string name="vd_pair_retry">Retry</string>
