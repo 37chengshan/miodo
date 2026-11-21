@@ -370,3 +370,63 @@ run6 0  run7 0  run8 0  run9 0  run10 0
 
 `loop/specs/APPUI-DEFLAKE-REPORT.md` 已写（内容与本笔记一致但更偏结构说明）。
 本笔记是给暂停期间的进度快照，放行后可继续用，最终以 REPORT 为准。
+
+---
+
+# 第五轮（`test/appui-deflake2` @ `ui/walk-1120` a25c239）
+
+staging 上 `appui --rerun-tasks` 351 里红 1：`RealCallControllerTest.aSpokenConfirmAllowsExactlyOnce`，
+`time=20.053`，`panel stayed Confirm(requestId=5, windowOpen=false)`，当时 load 11–13。
+按判据（time ≈ 预算）这是**卡死不是慢**。
+
+## 已做并已提交（`57021e4`）
+
+**让测试拥有确认窗口的时钟。** `VoiceConversation` 本来就接 `clock: () -> Long`，而且**只**用于
+`awaitConfirm` 的 deadline 判断。之前测试一直用 `System.nanoTime`，于是窗口是 3 秒真实时间：
+`CallMapping.ui` 在 `agent.waiting` 仍是那个 Approve 时永远返回 `Confirm(approve, windowOpen)`，
+窗口一过期面板就停在 `Confirm(windowOpen=false)`，`answer()` 在「卡片还在等」的检查处 early return，
+**再也不动**。现在注入冻结时钟，测试自己决定窗口开多久。
+
+两个测试原本靠墙钟过期来收尾（`aDenyButtonAlsoDeniesExactlyOnce`、`theMicrophoneIsClosed…`），
+改成显式 `conversation.closeConfirmWindow()` —— 说出意图，而不是等状态机自己收拾。
+
+**验证这是根因而非更大预算**：加临时探针在窗口打开后立刻把时钟推到过期之后（正是失败跑卡住的形态），
+`aSpokenConfirmAllowsExactlyOnce` **仍然通过**，说明它不再依赖窗口存活。探针已删。
+
+## 但它没修完：探针复现 4/60
+
+写了一个临时循环测试重复同一场景 60 次，**稳定复现 4/60**。诊断数据（每轮打印）：
+
+```
+SAMPLES=[Confirm]                  <- 从短语被消费起每 1ms 采样，Verifying 一次都没出现
+heard=CONFIRMED allows=1 denises=0 <- 但三步全走完了
+AFTER-CLEAR panel=Finished(...)    <- 清掉 session 的 waiting 后面板立刻正常
+```
+
+**结论：这是产品缺陷，不是测试问题。**
+
+`RealCallController.answer()` 的 CONFIRMED 分支：
+
+```kotlin
+publish(ConvState.Thinking)      // 1
+verifying = true                 // 2
+_state.value = CallUi.Verifying  // 3
+session.allow()
+```
+
+`publish()` 的第一行是 `if (verifying) return`。如果会话 collector 的 `publish()` 落在 1 和 2 之间，
+它读到 `verifying == false`，把面板设成从 `Thinking` 派生的值；随后第 2 步立起锁存，
+**之后所有 publish 都被丢弃**，面板永久停在那个错误值。`verifying` 只在
+`watchSession` 看到 `agent.waiting !is Approve` 时才释放——而在门锁住、没有任何 emission 变化时，
+它永远不会被观察到。
+
+这与 staging 那条失败的形态、`time=20.05x` 完全吻合。
+
+## 状态
+
+- 测试侧根因修复已提交（`57021e4`），并已用探针证明它修掉了「墙钟窗口过期」这一半。
+- 剩余的那一半需要改 `appui/src/main`，**已按任务要求上报主控等批准**（`msg_54d67751f1c1`）。
+- 建议修法：把 `verifying = true` 提到 `publish(ConvState.Thinking)` 之前，或对
+  「设置锁存 + 发布 `Verifying`」用同一把锁，使中间无法插入一次 `publish()`。两者都不改断言语义。
+- 若不允许改产品代码：测试侧唯一诚实的做法是断言 `allows == 1` 而不等 `Verifying`，
+  但那会掩盖真实的锁存缺陷，**不建议**。
