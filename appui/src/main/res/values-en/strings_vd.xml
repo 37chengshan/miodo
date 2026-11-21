@@ -43,6 +43,7 @@
     <string name="pair_why_waiting">The code shows in the system dialog; type it in Miodo’s notification</string>
     <string name="pair_not_wired">Pairing is not wired up in this build yet; next one</string>
     <string name="pair_reconnect">Reconnect</string>
+    <string name="pair_turn_on_wireless">Turn on wireless debugging</string>
     <string name="pair_forget">Pair again</string>
     <string name="pair_forget_title">Pair again?</string>
     <string name="pair_forget_body">This deletes the pairing on this phone. You’ll type a new code once.</string>

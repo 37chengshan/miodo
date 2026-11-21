@@ -164,8 +164,24 @@ fun PairingPage(onBack: () -> Unit) {
             }
             StatusRow(stringResource(R.string.pair_title), pairingStateText(state), if (ok) t.green else t.amberInk, why, ok,
                 last = state !is DebugConnectionState.Disconnected && !VdLink.paired())
-            if (state is DebugConnectionState.Disconnected) SettingRow(stringResource(R.string.pair_reconnect), titleColor = t.blue, chevron = false, last = !VdLink.paired(),
-                onClick = { scope.launch { runCatching { port.reconnect() } } })
+            if (state is DebugConnectionState.Disconnected) {
+                // Walkthrough 11-20: with wireless debugging off (every reboot turns it off) the old row armed for
+                // minutes with no sign of life. Off → the row takes the owner to the switch; on → it shows it is
+                // connecting until the attempt ends. adb_wifi_enabled is a global setting any app may read.
+                var reconnecting by remember { mutableStateOf(false) }
+                val wirelessOn = remember(state) {
+                    android.provider.Settings.Global.getInt(ctx.contentResolver, "adb_wifi_enabled", 0) == 1
+                }
+                SettingRow(
+                    stringResource(when { reconnecting -> R.string.pair_state_connecting; wirelessOn -> R.string.pair_reconnect; else -> R.string.pair_turn_on_wireless }),
+                    titleColor = if (reconnecting) t.secondaryLabel else t.blue, chevron = false, last = !VdLink.paired(),
+                    onClick = {
+                        if (reconnecting) return@SettingRow
+                        if (!wirelessOn) openWirelessDebugging(ctx)
+                        scope.launch { reconnecting = true; try { runCatching { port.reconnect() } } finally { reconnecting = false } }
+                    },
+                )
+            }
             // Forgetting deletes the key, so it asks first; the safe answer is the big button.
             var askForget by remember { mutableStateOf(false) }
             if (VdLink.paired()) SettingRow(stringResource(R.string.pair_forget), titleColor = t.red, chevron = false, last = true,
