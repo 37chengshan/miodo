@@ -101,6 +101,49 @@ class ActionEffectInLoopTest {
     }
 
     @Test
+    fun `a screen that changes only after settling is not called no_effect`() {
+        // The reviewer's finding: judging before `settle()` reads the tree of a page mid-transition, so on a
+        // device a perfectly good tap looks like no change and the model is told "do something different" every
+        // turn. The loop's own settle is what "the screen stopped changing" means; the verdict has to come after
+        // it, not before.
+        val before = screen(1, "Home", "Settings")
+        val afterSettle = screen(2, "Home", "Settings", "Wi-Fi", "Bluetooth", "Display")
+        var index = 0
+        var current = before
+        val prompts = mutableListOf<String>()
+        val loop = DisplayAgentLoop(
+            budget = LoopBudget(maxTurns = 4, maxDurationMs = 600_000L),
+            clock = object : Clock { override fun now(): Long = 0L },
+            route = null,
+            // Observation stays on the old tree until settle has run, exactly as a transition does.
+            observe = { current },
+            stamp = { current.stamp() },
+            settle = {
+                index++
+                current = afterSettle
+                current
+            },
+            planner = object : DisplayPlanner {
+                override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool {
+                    prompts += userText
+                    // One action, then answer: the question here is what the verdict says about *that* action,
+                    // not what a second action with nothing left to change would say.
+                    return if (prompts.size == 1) DisplayTool.Back else DisplayTool.Done("ok")
+                }
+            },
+            submitter = Gate(),
+            displayId = display,
+            packageName = pkg,
+            emit = { },
+        )
+        runBlocking { loop.run("x") }
+        assertTrue(
+            "a page that moved after settling is not a no-effect: $prompts",
+            prompts.drop(1).none { it.contains("no effect", ignoreCase = true) },
+        )
+    }
+
+    @Test
     fun `the judge is what decides, and it calls an identical tree no_effect`() {
         // The wiring must not reimplement the rule: Mika's thresholds are the point of the port.
         val node = ActionEffect.Node(

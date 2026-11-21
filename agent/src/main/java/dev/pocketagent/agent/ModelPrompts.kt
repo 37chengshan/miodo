@@ -225,6 +225,28 @@ object ModelPrompts {
         }
     }
 
+    /**
+     * The reminder for a turn that talked instead of acting.
+     *
+     * Mika's `prompts/feedback/loop.md`: it has to say what the model *did* ("you did not call a tool") and what
+     * to do instead ("call exactly one now"), because a model told only "try again" repeats the same sentence.
+     */
+    internal fun replyReminder(language: String, talked: Boolean): String {
+        val chinese = language.startsWith("zh")
+        return when {
+            chinese && talked ->
+                "你上一条只是说了要做什么，没有调用工具。现在就调一个工具；要回答用户，就用 done。"
+            chinese ->
+                "你上一条既没有文字也没有调用工具。现在就调一个工具；要回答用户，就用 done。"
+            talked ->
+                "Your last message described what you would do but did not call a tool. Call exactly one tool " +
+                    "now; to answer the owner, call done."
+            else ->
+                "Your last turn had neither text nor a tool call. Call exactly one tool now; to answer the " +
+                    "owner, call done."
+        }
+    }
+
     fun plannerSystem(language: String, knowledge: String? = null, memory: String? = null): String {
         val chinese = language.startsWith("zh")
         val reasoning = if (chinese) {

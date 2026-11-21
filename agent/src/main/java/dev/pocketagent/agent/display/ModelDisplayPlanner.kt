@@ -49,6 +49,14 @@ internal class ModelDisplayPlanner(
     /** One reminder per run when the model talks instead of acting (Mika's TurnPolicy.afterEmpty). */
     private val reply = ReplyFallback()
 
+    /**
+     * The reminder owed to the model on its next request, if any.
+     *
+     * It has to travel in the *request*, not just in the verdict: a reminder the model never reads is a comment.
+     * Set when a turn talked instead of acting, cleared as soon as it has been sent.
+     */
+    private var pendingReminder: String? = null
+
     override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool =
         next(userText, nodes, done, TurnContext(turn = 0, maxTurns = Int.MAX_VALUE))
 
@@ -66,7 +74,7 @@ internal class ModelDisplayPlanner(
                     listOf(
                         Part.Text(
                             userText + "\n\n" + ModelPrompts.displayLoopScreen(nodes, done) +
-                                ModelPrompts.turnNotice(context),
+                                ModelPrompts.turnNotice(context) + takeReminder(),
                         ),
                     ),
                 ),
@@ -76,9 +84,7 @@ internal class ModelDisplayPlanner(
             timeoutMs = timeoutMs,
         )
         val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
-        val call = turn.toolCalls.firstOrNull()
-            ?: return DisplayTool.Wait
-        return parse(call)
+        return turnToTool(turn)
     }
 
     override suspend fun nextFromText(
@@ -94,7 +100,8 @@ internal class ModelDisplayPlanner(
                 Message.User(
                     listOf(
                         Part.Text(
-                            userText + "\n\n" + ModelPrompts.displayLoopTextScreen(language, lines, quality, done),
+                            userText + "\n\n" + ModelPrompts.displayLoopTextScreen(language, lines, quality, done) +
+                                takeReminder(),
                         ),
                     ),
                 ),
@@ -105,6 +112,13 @@ internal class ModelDisplayPlanner(
         )
         val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
         return turnToTool(turn)
+    }
+
+    /** The reminder this request owes the model, consumed as it is read. */
+    private fun takeReminder(): String {
+        val line = pendingReminder ?: return ""
+        pendingReminder = null
+        return "\n\n$line"
     }
 
     /**
@@ -136,11 +150,19 @@ internal class ModelDisplayPlanner(
                 reply.reset()
                 call?.let { parse(it) } ?: DisplayTool.Wait
             }
-            // One reminder, in the words that make the next turn actionable. Not a Wait: a wait would spend the
-            // turn on the same screen and invite the same answer.
-            ReplyVerdict.TalkOnly -> DisplayTool.Wait
-            ReplyVerdict.Empty -> DisplayTool.Wait
+            // One reminder, carried in the *next request* (see [takeReminder]). The tool answer for this turn is
+            // still a wait — there is nothing else to do with it — but the model is told, which is what makes the
+            // next turn different from this one.
+            ReplyVerdict.TalkOnly -> {
+                pendingReminder = ModelPrompts.replyReminder(language, talked = true)
+                DisplayTool.Wait
+            }
+            ReplyVerdict.Empty -> {
+                pendingReminder = ModelPrompts.replyReminder(language, talked = false)
+                DisplayTool.Wait
+            }
             // Reminded already and it did it again: treat it as the wait it is, and stop spending turns on it.
+            // No second reminder — that is the loop this exists to prevent.
             ReplyVerdict.GiveUp -> DisplayTool.Wait
         }
     }
