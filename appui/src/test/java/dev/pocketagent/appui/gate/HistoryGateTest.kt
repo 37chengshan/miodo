@@ -57,6 +57,22 @@ class HistoryGateTest {
         return FileChatStorage(ApplicationProvider.getApplicationContext())
     }
 
+    /**
+     * Advances the compose clock until the restored conversation holds [count] rows.
+     *
+     * The frame clock is virtual here, so the only way time passes on screen is `settle`; polling that loop is what
+     * turns "give it 1.2 s" into "wait for the rows the assertion is about", with the same failure when they never
+     * arrive.
+     */
+    private fun awaitRows(count: Int, timeoutMs: Long = 5_000) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (System.nanoTime() < deadline) {
+            if (SessionHolder.session?.rows?.size == count) return
+            gate.settle(50)
+        }
+        throw AssertionError("rows never reached $count: ${SessionHolder.session?.rows}")
+    }
+
     @Test
     fun aSavedConversationIsInTheNextLaunchAndReopens() {
         val chat = StoredChat(
@@ -72,9 +88,11 @@ class HistoryGateTest {
         compose.onNode(hasText("给妈妈发一条消息")).assertExists()
 
         compose.onNode(hasClickAction() and hasText("给妈妈发一条消息")).performClick()
-        gate.settle(1_200)
 
-        // The rows are really back in the session (not just the drawer title).
+        // The rows are really back in the session (not just the drawer title). Waiting for them is the assertion:
+        // a fixed settle only bets that the click's handler finished, and reading `rows` straight after it is how
+        // this test could observe an empty conversation on a slow machine.
+        awaitRows(2)
         val rows = SessionHolder.session!!.rows
         assertEquals(2, rows.size)
         assertEquals("给妈妈发一条消息", (rows[0] as Row.User).text)
@@ -115,9 +133,11 @@ class HistoryGateTest {
         gate.settle(400)
         val delete = ApplicationProvider.getApplicationContext<android.content.Context>().getString(R.string.drawer_delete)
         compose.onNode(hasText(delete)).performClick()
-        // The delete is written off the main thread: wait for the file, not for a fixed time.
-        runCatching { compose.waitUntil(5_000) { storage().load().isEmpty() } }
-
+        // The delete is written off the main thread: wait for the file, not for a fixed time. The final assertion
+        // is the same either way, but it now runs after a real wait rather than after `runCatching` swallowed the
+        // timeout — a swallowed timeout turned a failure into a second read of the same stale value.
+        val deadline = System.nanoTime() + 5_000 * 1_000_000L
+        while (System.nanoTime() < deadline && storage().load().isNotEmpty()) gate.settle(50)
         assertTrue("the next launch has nothing to show", storage().load().isEmpty())
     }
 }

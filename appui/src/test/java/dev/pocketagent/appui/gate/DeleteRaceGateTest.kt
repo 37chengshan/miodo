@@ -39,9 +39,14 @@ class DeleteRaceGateTest {
     @get:Rule val compose = createEmptyComposeRule()
     private val gate = Gate(compose)
 
-    /** In memory, so the delete the bug performs is visible without touching the device's files. */
+    /**
+     * In memory, so the delete the bug performs is visible without touching the device's files.
+     *
+     * Thread-safe: the drawer writes through `Dispatchers.IO` while this test polls from its own thread, and a
+     * plain `ArrayList` there is a data race whose symptom is exactly "the assertion read before the write".
+     */
     private class Memory : ChatStorage {
-        val saved = ArrayList<StoredChat>()
+        private val saved = java.util.concurrent.CopyOnWriteArrayList<StoredChat>()
         override fun load(): List<StoredChat> = saved.toList()
         override fun save(chats: List<StoredChat>) {
             saved.clear()
@@ -61,7 +66,9 @@ class DeleteRaceGateTest {
         AppStorage.chats = storage
         storage.save(listOf(StoredChat(1L, title, System.currentTimeMillis(), listOf(Row.User(1, title, at = System.currentTimeMillis())))))
         gate.launch("skipWelcome" to true, "page" to "drawer")
-        gate.settle(600)
+        // The drawer animates in; the entry the test is about starts with the chat's title, so waiting for *it* is
+        // the same readiness the 600 ms was standing in for.
+        awaitNode(hasText(title))
     }
 
     private fun deleteLabel() = gate.context.getString(R.string.drawer_delete)

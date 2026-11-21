@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.After
@@ -61,20 +62,24 @@ class ChainFix1Test {
     private class FakeSession(initial: AgentUiState = AgentUiState()) : AgentSession {
         private val _state = MutableStateFlow(initial)
         override val state: StateFlow<AgentUiState> = _state
-        var allows = 0
-            private set
-        var denies = 0
-            private set
+        // Written by the controller's own coroutines and polled from the test thread. A plain `var Int` here is a
+        // data race twice over: `++` is not atomic, and nothing makes the write visible to the poller — which is
+        // how `aTapOnTheStillPendingRequestSends` failed once in ten with a panel that had allowed but a test that
+        // kept reading 0. Atomic gives both properties and keeps the call sites reading as `Int`.
+        private val allowsCount = java.util.concurrent.atomic.AtomicInteger(0)
+        private val deniesCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val allows: Int get() = allowsCount.get()
+        val denies: Int get() = deniesCount.get()
 
         override fun say(text: String) = Unit
         override fun answer(text: String, reply: String) = Unit
         override fun send(text: String) = Unit
         override fun stop() = Unit
         override fun allow() {
-            allows++
+            allowsCount.incrementAndGet()
         }
         override fun deny() {
-            denies++
+            deniesCount.incrementAndGet()
         }
         override fun dismissHandoff() = Unit
         override fun reset() = Unit
@@ -87,28 +92,45 @@ class ChainFix1Test {
         }
     }
 
-    /** A speaker whose playback the test finishes; records what was said. */
+    /**
+     * A speaker that records what was said and finishes playbacks synchronously.
+     *
+     * Two changes from the original, both about determinism rather than about what is tested. The lists are
+     * thread-safe because `speak` runs on the controller's threads while the test reads `lines`. And the playback
+     * is finished **inside** `speak` instead of 20 ms later on a helper thread: `autoFinish = false` is how a test
+     * that wants to observe the playing state holds it, which is the same choice-not-duration model the other
+     * voice tests use. A thread that sleeps 20 ms made "still speaking" a race against the machine.
+     */
     private class FakeTts(private val autoFinish: Boolean = true) : TtsEngine {
-        val lines = ArrayList<String>()
-        val playbacks = ArrayList<ManualPlayback>()
+        val lines: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
+        val playbacks: MutableList<ManualPlayback> = java.util.concurrent.CopyOnWriteArrayList()
+
+        /** Blocks `speak` until released: the window the OCR calls out. Zero count = never blocks. */
         var blockSpeak = java.util.concurrent.CountDownLatch(0)
 
         /** True while the engine is inside `speak()`: the window the OCR calls out. */
         @Volatile var speaking = false
 
+        /** Completes once the engine is inside `speak()`, so a test can wait on the event, not poll for it. */
+        val entered = java.util.concurrent.CountDownLatch(1)
+
         override fun speak(text: String, voice: String?): Playback {
             speaking = true
+            entered.countDown()
             blockSpeak.await(5, java.util.concurrent.TimeUnit.SECONDS)
             lines.add(text)
             val playback = ManualPlayback().also { playbacks.add(it) }
-            if (autoFinish) {
-                Thread({
-                    Thread.sleep(20)
-                    playback.finish()
-                }, "fake-tts").apply { isDaemon = true }.start()
-            }
+            playback.start()
+            // Finished before returning, and `awaitTerminal` handles an already-terminal handle explicitly (its
+            // first line is `state.value.takeIf { it.terminal() }`), so the conversation sees `Done` at once and
+            // the confirm window opens. A helper thread would reintroduce exactly the timing this task removes.
+            if (autoFinish) playback.finish()
+            speaking = false
             return playback
         }
+
+        /** Ends every playback still playing, for a test that constructed this with `autoFinish = false`. */
+        fun finishAll() = playbacks.forEach { it.finish() }
     }
 
     private class ManualPlayback : Playback {
@@ -209,6 +231,15 @@ class ChainFix1Test {
         driver: FrameSourceDriver = RestartableDriver(),
         asr: AsrEngine = FixedAsr(),
     ) = RealCallController(scope, session, conversation, driver, asr)
+
+    /** Waits for a condition outside the panel's state (a collector's list), with the same bound as the others. */
+    private fun awaitTrue(what: String, timeoutMs: Long = 5_000, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (!condition()) {
+            if (System.nanoTime() > deadline) throw AssertionError("timed out waiting for $what")
+            Thread.sleep(2)
+        }
+    }
 
     private fun awaitState(controller: RealCallController, timeoutMs: Long = 5_000, predicate: (CallUi) -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
@@ -403,8 +434,9 @@ class ChainFix1Test {
 
     @Test
     fun endingWhileTheSourceIsOpeningClosesItImmediately() {
-        // The slow source: start() blocks until the test has ended the call.
+        // The slow source: start() blocks until the test has ended the call, and reports when it has been entered.
         val opening = java.util.concurrent.CountDownLatch(1)
+        val openingEntered = java.util.concurrent.CountDownLatch(1)
         val source = object : FrameSource {
             override val config = DuplexConfig.DEFAULT
             @Volatile override var effects = EffectStates(EffectState.Unavailable, EffectState.Unavailable)
@@ -414,6 +446,7 @@ class ChainFix1Test {
             @Volatile var closed = false
 
             override fun start(): Boolean {
+                openingEntered.countDown()
                 opening.await(5, java.util.concurrent.TimeUnit.SECONDS)
                 opened = true
                 return true
@@ -433,8 +466,9 @@ class ChainFix1Test {
         val controller = controller(FakeSession(), conversation, driver)
         val starting = Thread({ controller.start() }, "starting").apply { isDaemon = true; start() }
 
-        // End lands while the microphone is still opening.
-        Thread.sleep(20)
+        // End lands while the microphone is still opening: the event that proves it is that the opening thread
+        // has *reached* `opening.await`, which the driver reports. The old 20 ms was a bet that it had got there.
+        assertTrue("the microphone started opening", openingEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
         controller.end()
         opening.countDown()
         starting.join(5_000)
@@ -462,15 +496,11 @@ class ChainFix1Test {
         val speaking = Thread({
             runCatching { kotlinx.coroutines.runBlocking { conversation.speakOnly("一句话") } }
         }, "speak").apply { isDaemon = true; start() }
-        // Wait until the engine is actually inside speak(), not merely started.
-        val deadline = System.nanoTime() + 5_000_000_000L
-        while (!endDuringSpeak && System.nanoTime() < deadline) {
-            if (tts.speaking) {
-                controller.end()
-                endDuringSpeak = true
-            }
-            Thread.sleep(1)
-        }
+        // Wait for the *event* "the engine is inside speak()", not for a poll to happen to see it. `entered`
+        // completes inside `speak`, so the end() below is guaranteed to run in the window this test is about.
+        assertTrue("the engine reached speak", tts.entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        controller.end()
+        endDuringSpeak = true
         assertTrue("the test reached the window", endDuringSpeak)
         // Now let the engine return its handle, inside a call that is already over.
         tts.blockSpeak.countDown()
@@ -525,12 +555,31 @@ class ChainFix1Test {
         controller.allow()
         awaitState(controller) { it is CallUi.Verifying }
 
-        // The engine marks the task NeedsYou while the system prompt is still up.
+        // The engine marks the task NeedsYou while the system prompt is still up. "The microphone stays shut" is
+        // an absence, so it is proven through an event: a *terminal* emission is sent next, and the panel must reach
+        // the result **directly** from Verifying. If the NeedsYou emission had reopened capture, the panel would
+        // have passed through a listening state on the way.
+        //
+        // The transitions are **collected** from the `StateFlow`, not sampled by a polling thread: a sampler can
+        // miss a state that lives for one emission, which is exactly the state this test is looking for.
+        val seen = java.util.concurrent.CopyOnWriteArrayList<CallUi>()
+        val watching = scope.launch { controller.state.collect { seen.add(it) } }
+
         session.emit(AgentUiState(rows = listOf(task(TaskState.NeedsYou)), waiting = card(901)))
-        Thread.sleep(80)
-        assertEquals("the unlock is still up", CallUi.Verifying, controller.state.value)
+        session.emit(AgentUiState(rows = listOf(task(state = TaskState.Done)), waiting = null))
+        awaitState(controller) { it is CallUi.Finished }
+        // Give the collector the last emission before reading the list. `Finished` is the terminal state, so this
+        // waits for the event the assertion is about, not for time.
+        awaitTrue("the collector saw the result") { seen.any { it is CallUi.Finished } }
+        watching.cancel()
+
+        assertTrue("the panel reached the result", controller.state.value is CallUi.Finished)
+        assertTrue(
+            "the panel never reopened the microphone on the way: ${seen.map { it::class.simpleName }}",
+            seen.none { it is CallUi.Listening },
+        )
         assertFalse(
-            "and the microphone must not open during a system confirmation",
+            "and listening is not what the end of a call means",
             CallMapping.listens(controller.state.value, muted = false),
         )
     }

@@ -175,9 +175,14 @@ class SessionQueueTest {
             assertTrue(session.queued.value.isEmpty())
             planner.release()
             await { !session.state.value.busy }
-            Thread.sleep(50)
-            pump()
-            assertEquals("the cancelled line never ran", listOf("first task"), planner.asked)
+            // "The cancelled line never ran" is a negative. Proving it needs more than the run ending: a later
+            // task is sent and awaited, so the planner is provably still being driven — and the cancelled text
+            // is still absent from everything it was asked. The 50 ms sleep only bet the queue had finished
+            // deciding, which this shows instead.
+            session.send("a later task")
+            await { planner.asked.contains("a later task") }
+            assertFalse("the cancelled line never ran", planner.asked.contains("second task"))
+            assertEquals(listOf("first task", "a later task"), planner.asked)
         } finally {
             planner.release()
             session.close()
@@ -240,9 +245,10 @@ class SessionQueueTest {
             assertTrue(session.queued.value.isEmpty())
             planner.release()
             await { !session.state.value.busy }
-            Thread.sleep(50)
-            pump()
-            assertEquals(listOf("first task"), planner.asked)
+            // Same shape as above: drive one more task, await it, and only then claim nothing else was queued.
+            session.send("a later task")
+            await { planner.asked.contains("a later task") }
+            assertEquals(listOf("first task", "a later task"), planner.asked)
         } finally {
             planner.release()
             session.close()
