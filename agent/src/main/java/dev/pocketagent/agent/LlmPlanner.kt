@@ -111,11 +111,14 @@ object PlannerJson {
     fun parse(text: String?, stop: StopReason, context: PlanContext): AgentPlan {
         if (stop != StopReason.EndTurn) throw PlannerUnavailable("planner did not finish normally")
         if (text == null) throw PlannerUnavailable("empty planner response")
-        val json = try {
+        var json = try {
             JSONObject(text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
         } catch (e: JSONException) {
-            throw PlannerUnavailable("planner sent invalid JSON")
+            throw PlannerUnavailable("planner sent invalid JSON: ${structureOf(text)}")
         }
+        // Some providers answer with the plan one level down (`{"plan": {…}}`) when the schema was described that
+        // way. Unwrapping here keeps every field lookup below in one place.
+        json.optJSONObject("plan")?.let { json = it }
         fun required(name: String): String {
             val value = json.opt(name)
             if (value !is String || value.isBlank()) throw PlannerUnavailable("planner missing $name")
@@ -144,17 +147,52 @@ object PlannerJson {
         val steps = (0 until stepsArr.length()).map {
             val v = stepsArr.opt(it)
             if (v !is String || v.isBlank()) throw PlannerUnavailable("planner bad step")
-            v
+            // A step is a short phrase on the owner's card, not the model's plan paragraph: see shortStep.
+            LoopOutcome.shortStep(v)
         }
+        // A reminder has no app: it is a schedule and nothing to open. Requiring `app`/`pkg` for it made the
+        // planner call every such plan unreadable, and the owner got "the model's reply was unusable" for a
+        // perfectly good reminder (device run, 5560, 2026-11-19).
+        val schedule = scheduleOrNull(json)
+        val reminderOnly = schedule != null
+        fun requiredUnlessReminder(name: String): String = if (reminderOnly) optional(name) else required(name)
         return AgentPlan(
             title = required("title"),
-            app = required("app"),
-            pkg = required("pkg"),
+            app = requiredUnlessReminder("app"),
+            pkg = requiredUnlessReminder("pkg"),
             to = if (sendsMessage) to else "",
             body = if (sendsMessage) body else "",
             steps = steps,
-            schedule = scheduleOrNull(json),
+            schedule = schedule,
         )
+    }
+
+    /**
+     * The shape of a reply we could not read: key names and value kinds, never the values.
+     *
+     * A model that answers with the wrong shape is a prompt problem, and the only way to see it is to know which
+     * keys arrived and what kind each was. The values are the owner's words and the model's output — neither
+     * belongs in a log line, and a key could be echoed into one too, so only the *set* of top-level names and
+     * their JSON types are reported.
+     */
+    private fun structureOf(text: String): String {
+        val body = text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        return runCatching {
+            val obj = JSONObject(body)
+            val keys = obj.keys().asSequence().sorted().joinToString(",") { key ->
+                val kind = when (val value = obj.opt(key)) {
+                    null, JSONObject.NULL -> "null"
+                    is String -> "string"
+                    is Number -> "number"
+                    is Boolean -> "boolean"
+                    is JSONObject -> "object"
+                    is org.json.JSONArray -> "array"
+                    else -> "other"
+                }
+                "$key:$kind"
+            }
+            "keys=[$keys]"
+        }.getOrElse { "not an object" }
     }
 
     /**
