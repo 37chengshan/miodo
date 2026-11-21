@@ -96,6 +96,14 @@ enum class TextKey {
     ReasonTurns,
     ReasonTime,
     ReasonStranded,
+
+    /**
+     * "the same step kept landing on the same screen, and trying something else did not help".
+     *
+     * Distinct from [ReasonStranded]: that one says nothing on screen changed, this one says the run kept doing
+     * the same thing anyway — which is the model's behaviour, not the phone's.
+     */
+    ReasonStalled,
     ReasonEngine,
     ReasonUncertain,
     /** "I could not read the screen of %1$s." */

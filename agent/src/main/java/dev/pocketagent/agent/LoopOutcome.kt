@@ -38,6 +38,7 @@ object LoopOutcome {
         LoopHandback.TURNS -> TextKey.ReasonTurns
         LoopHandback.TIME -> TextKey.ReasonTime
         LoopHandback.STRANDED -> TextKey.ReasonStranded
+        LoopHandback.STALLED -> TextKey.ReasonStalled
         LoopHandback.ENGINE -> TextKey.ReasonEngine
         LoopHandback.UNCERTAIN -> TextKey.ReasonUncertain
         LoopHandback.NO_VIEW -> TextKey.ReasonNoView
@@ -109,6 +110,25 @@ object LoopOutcome {
      * ("Network & internet Mobile, Wi-Fi, hotspot"); the title is what the owner recognises. Counted in code
      * points so Chinese and emoji are never split, and cut at the last space inside the limit when there is one.
      */
+    /**
+     * A planned step as the card can show it.
+     *
+     * A model asked for a step writes a sentence: "Launch the Settings app (com.android.settings) from the
+     * launcher or an intent", or a Chinese line with a condition in it. On the task card that folds over two
+     * lines and carries a package id the owner does not need. The prompt asks for a short phrase; this is the
+     * parser's backstop for when it does not get one, using the same limit [shortLabel] uses for row labels.
+     */
+    internal fun shortStep(step: String): String {
+        // A package id in a step is noise: the card already says which app this is.
+        val withoutPkg = PKG_IN_STEP.replace(step, " ")
+        // A conditional in a step is the model talking to itself; the loop decides those on the screen.
+        val withoutParens = PARENTHESISED.replace(withoutPkg, " ").replace(Regex("""\s{2,}"""), " ").trim()
+        return shortLabel(withoutParens.ifEmpty { step }.trim().trimEnd('，', ',', '。', '.'))
+    }
+
+    private val PKG_IN_STEP = Regex("""\b([a-z][a-z0-9_]*\.){2,}[A-Za-z][A-Za-z0-9_]*\b""")
+    private val PARENTHESISED = Regex("""[（(][^)）]{0,120}[)）]""")
+
     internal fun shortLabel(label: String, max: Int = STEP_LABEL_MAX): String {
         if (label.codePointCount(0, label.length) <= max) return label
         val end = label.offsetByCodePoints(0, max)

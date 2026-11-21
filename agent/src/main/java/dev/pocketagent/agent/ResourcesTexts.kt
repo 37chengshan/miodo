@@ -28,6 +28,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonTurns -> R.string.agent_reason_turns
         TextKey.ReasonTime -> R.string.agent_reason_time
         TextKey.ReasonStranded -> R.string.agent_reason_stranded
+        TextKey.ReasonStalled -> R.string.agent_reason_stalled
         TextKey.ReasonEngine -> R.string.agent_reason_engine
         TextKey.ReasonUncertain -> R.string.agent_reason_uncertain
         TextKey.ReasonNoView -> R.string.agent_reason_no_view

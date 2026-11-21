@@ -134,4 +134,5 @@
     <string name="agent_memory_undo_expired">The time to undo that has passed.</string>
     <string name="agent_memory_cleared">Cleared %1$s memories.</string>
     <string name="agent_calendar_handed_over">The calendar is open on your screen — confirm the save there.</string>
+    <string name="agent_reason_stalled">it kept doing the same thing on the same screen</string>
 </resources>
