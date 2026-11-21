@@ -26,6 +26,11 @@ class RunObserver(
     private val ledger: EvidenceLedger = EvidenceLedger(),
     /** Called with the verdict once the answer is in, so the UI can mark it. */
     private val onVerdict: (Grounding.Record) -> Unit = {},
+    /**
+     * M02: where the run's live progress goes. The observer already exists once per run, so the card's progress
+     * rides the same handle rather than a second callback with its own lifecycle.
+     */
+    private val progressSink: (RunProgress) -> Unit = {},
 ) : LoopObserver {
 
     /** The verdict for the finished run, or null while it is still running. */
@@ -43,6 +48,12 @@ class RunObserver(
         ledger.add(text, step = step, pkg = pkg)
         record.step(index = step, action = "observe", target = pkg)
     }
+
+    /**
+     * M02: forwarded as-is. The record is about what the run *did* (screens and steps) and is read afterwards; the
+     * card is about what it is doing right now, so progress is not written into the record.
+     */
+    override fun onProgress(progress: RunProgress) = progressSink(progress)
 
     override fun onDone(answer: String) {
         val checked = Grounding.check(answer, ledger.checkable())

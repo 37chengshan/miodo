@@ -173,5 +173,16 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.DemoWorking -> R.string.agent_demo_working
         TextKey.DemoApproved -> R.string.agent_demo_approved
         TextKey.DemoDenied -> R.string.agent_demo_denied
+        TextKey.WaitWirelessDebuggingOff -> R.string.agent_wait_wireless_debugging_off
+        TextKey.WaitNoWindow -> R.string.agent_wait_no_window
+        TextKey.WaitElementsMissing -> R.string.agent_wait_elements_missing
+        TextKey.WaitScreenshotUnavailable -> R.string.agent_wait_screenshot_unavailable
+        TextKey.WaitProtectedWindow -> R.string.agent_wait_protected_window
+        TextKey.WaitModelSlow -> R.string.agent_wait_model_slow
+        TextKey.WaitConfirmDraft -> R.string.agent_wait_confirm_draft
+        TextKey.WaitUnlock -> R.string.agent_wait_unlock
+        TextKey.WaitNoEffect -> R.string.agent_wait_no_effect
+        TextKey.WaitResultUnknown -> R.string.agent_wait_result_unknown
+        TextKey.WaitMainDisplayFallback -> R.string.agent_wait_main_display_fallback
     }
 }

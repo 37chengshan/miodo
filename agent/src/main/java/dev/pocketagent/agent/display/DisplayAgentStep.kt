@@ -379,6 +379,13 @@ class DisplayAgentStep(
      * the loop's business rather than this class's opinion.
      */
     private val tick: suspend () -> Unit = { kotlinx.coroutines.delay(WAIT_TICK_MS) },
+    /**
+     * Brackets the one model call, for a caller that must publish "planning" *while* it runs.
+     *
+     * The loop uses it to start the slow-model timer. Identity by default, so every existing caller and test is
+     * unchanged; the model call itself is untouched.
+     */
+    private val aroundPlan: suspend (suspend () -> DisplayTool) -> DisplayTool = { block -> block() },
 ) {
     /**
      * Read until [text] appears (or disappears), or until [timeoutMs] of budget time has passed.
@@ -425,14 +432,16 @@ class DisplayAgentStep(
         view: DisplayPlanningView,
         done: List<String>,
         context: TurnContext,
-    ): DisplayTool = if (view.textLines.isNotEmpty()) {
-        // A view built from a picture has no nodes to name: the planner must be asked in the vocabulary that view
-        // supports, or it would answer with refs that cannot resolve.
-        val textPlanner = planner as? TextScreenPlanner ?: return DisplayTool.Wait
-        textPlanner.nextFromText(userText, view.textLines, view.treeQuality, done)
-    } else {
-        val aware = planner as? TurnAwarePlanner
-        if (aware != null) aware.next(userText, view.nodes, done, context) else planner.next(userText, view.nodes, done)
+    ): DisplayTool = aroundPlan {
+        if (view.textLines.isNotEmpty()) {
+            // A view built from a picture has no nodes to name: the planner must be asked in the vocabulary that view
+            // supports, or it would answer with refs that cannot resolve.
+            val textPlanner = planner as? TextScreenPlanner ?: return@aroundPlan DisplayTool.Wait
+            textPlanner.nextFromText(userText, view.textLines, view.treeQuality, done)
+        } else {
+            val aware = planner as? TurnAwarePlanner
+            if (aware != null) aware.next(userText, view.nodes, done, context) else planner.next(userText, view.nodes, done)
+        }
     }
 
     suspend fun run(

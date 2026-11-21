@@ -135,6 +135,15 @@ data class AgentUiState(
     val mood: Mood = Mood.Ready,
     val thinking: Boolean = false,
     val waiting: Waiting? = null,
+    /**
+     * M02: the live run's phase and wait reason, or null when no run is publishing.
+     *
+     * A single value rather than a field on the task row: the card must be updated every second, and copying the
+     * whole rows list for a line that changes independently is the kind of churn a running task should not pay.
+     * Only the current run may set it (EngineSession guards the run id); it is cleared when the run ends or is
+     * stopped, so a stale phase never outlives its task.
+     */
+    val progress: dev.pocketagent.agent.display.RunProgress? = null,
 ) {
     val started: Boolean get() = rows.isNotEmpty()
     val busy: Boolean

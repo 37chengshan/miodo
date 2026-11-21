@@ -6,6 +6,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.util.Log
 import dev.pocketagent.agent.display.OwnerAnswer
+import dev.pocketagent.agent.display.RunPhase
+import dev.pocketagent.agent.display.RunProgress
+import dev.pocketagent.agent.display.WaitReason
 import dev.pocketagent.agent.queue.FileFollowUpQueueStore
 import dev.pocketagent.agent.queue.FollowUpQueue
 import dev.pocketagent.agent.queue.QueuedFollowUp
@@ -393,6 +396,16 @@ class EngineSession(
     private var seq = 0L
     private var plan: AgentPlan? = null
     private var activeRunId: String? = null
+    /**
+     * M02: which run may write [AgentUiState.progress].
+     *
+     * Distinct from [activeRunId], which is kept for fifteen seconds after Stop so the engine's terminal message
+     * still passes the strict run filter. The card's live line must stop at Stop, so it has its own identity and is
+     * cleared earlier; a slow-model timer or a step in flight from the cancelled loop is then dropped instead of
+     * overwriting whatever runs next.
+     */
+    @Volatile
+    private var progressRunId: String? = null
     private var accepted = false
     private var receiptJob: Job? = null
 
@@ -812,6 +825,7 @@ class EngineSession(
         receiptJob?.cancel()
         // End the live task row first so `busy` clears and the next send is accepted, even
         // though updateTask() cannot run once the plan is gone.
+        endProgress()
         mutable.update { AgentLogic.engineAbsentState(it, clock()) }
         plan = null
         activeRunId = null
@@ -1330,6 +1344,17 @@ class EngineSession(
         }
         val runId = "m1-${UUID.randomUUID().toString().take(8)}"
         activeRunId = runId
+        // M02: from this moment the card has a line. The first phase is the helper/display setup, which can take
+        // seconds on a lease shell; saying nothing there was the same silence the owner reported for a stuck page.
+        beginProgress(runId)
+        publishProgress(
+            RunProgress(
+                runId = runId,
+                phase = RunPhase.Connecting,
+                app = appLabelOf(p),
+                sinceMs = clock(),
+            ),
+        )
         // The checkpoint exists from the first moment: a process that dies during planning is still a run that was
         // interrupted, and its goal is what "continue" needs.
         runCatching {
@@ -1354,6 +1379,7 @@ class EngineSession(
             modelDisplayPlanner(plan?.pkg)
         }.getOrElse {
             activeRunId = null
+            endProgress()
             AgentRunService.stop(context)
             updateTask(TaskState.Failed, ended = true)
             mutable.update {
@@ -1403,16 +1429,42 @@ class EngineSession(
                 // Before the launch: an app that starts with sound would beep in the owner's pocket before the
                 // mute below ever runs.
                 runCare?.muteBeforeOpen(p.pkg)
+                // M02: the screen is being made and the target is about to be opened. This can be seconds of shell
+                // round trips; the card says what for instead of showing only the task title.
+                publishProgress(
+                    RunProgress(runId, RunPhase.OpeningTarget, app = appLabelOf(p), sinceMs = clock()),
+                )
                 val screen = startTaskDisplay(mode, runId)
                 if (!screen.run) return@launch
                 release = screen.release
                 // The owner is elsewhere and there is no hidden screen: ask before putting a window in front of
                 // what they are actually doing (AUTO-STALL). A "no" (or no answer) ends the task here, with the
                 // reason said, instead of opening something they never agreed to.
-                if (screen.ask != null && !confirmOpenOnOwnerScreen(runId, screen.ask)) {
-                    runCare?.notOpened(p.pkg)
-                    return@launch
+                if (screen.ask != null) {
+                    // M02: the question itself is a wait on the owner, not a task failure.
+                    publishProgress(
+                        RunProgress(runId, RunPhase.AwaitingOwner, app = appLabelOf(p), sinceMs = clock()),
+                    )
+                    if (!confirmOpenOnOwnerScreen(runId, screen.ask)) {
+                        runCare?.notOpened(p.pkg)
+                        return@launch
+                    }
                 }
+                if (screen.fellBackToMain) {
+                    // M02: the owner is about to see an app open on their own screen; the card says why.
+                    publishProgress(
+                        RunProgress(
+                            runId,
+                            RunPhase.OpeningTarget,
+                            WaitReason.MainDisplayFallback,
+                            app = appLabelOf(p),
+                            sinceMs = clock(),
+                        ),
+                    )
+                }
+                publishProgress(
+                    RunProgress(runId, RunPhase.OpeningTarget, app = appLabelOf(p), sinceMs = clock()),
+                )
                 // One launch, on the task's display, before the loop reads anything (TargetLaunch owns the decision).
                 // It runs here and not on Main: a virtual-display launch is a round trip through the lease shell (up
                 // to its 20 s timeout), and on Main that froze the app into an ANR before the first step.
@@ -1430,6 +1482,8 @@ class EngineSession(
                     store = recordStore,
                     runId = runId,
                     onVerdict = { verified -> verdictForRun = verified },
+                    // M02: the card's live line rides the run's own observer.
+                    progressSink = { progress -> publishProgress(progress) },
                 )
                 runObserver = observer
                 val run = DisplayRun(
@@ -1437,6 +1491,7 @@ class EngineSession(
                     planner = plannerForLoop,
                     displayId = displayId,
                     packageName = p.pkg,
+                    appName = appLabelOf(p),
                     runId = runId,
                     observer = observer,
                     // The picture path: a page whose tree is withheld (Android 14's accessibilityDataSensitive) is
@@ -1511,6 +1566,9 @@ class EngineSession(
                 // Back on Main: the row, the mood and the task state are all UI.
                 scope.launch { finishRun(runId, result, p, helperLine) }
             } finally {
+                // M02: the live progress ends with the run, on every way out. It is cleared before the display
+                // release because the card must stop claiming to work even if the release blocks on a shell.
+                endProgress()
                 // Every way out of a task passes here: done, ask, handback, stop, an exception. The release is
                 // idempotent, so a path that already ended the display costs nothing.
                 //
@@ -1542,6 +1600,13 @@ class EngineSession(
          * decision and puts it through the same owner-wait the approval card uses.
          */
         val ask: String? = null,
+        /**
+         * M02: Auto could not make a hidden screen and this run is on the owner's own screen.
+         *
+         * Distinct from [release] being null, which is also true for a Foreground run by request: only the
+         * fallback is worth a line, and only the fallback is a reason to tell the card about.
+         */
+        val fellBackToMain: Boolean = false,
     )
 
     /**
@@ -1584,14 +1649,14 @@ class EngineSession(
      */
     private suspend fun fellBackToOwnerScreen(mode: RunMode, runId: String): TaskScreen =
         when (fallbackDecision(mode, chatVisible())) {
-            ForegroundFallback.JustOpen -> TaskScreen(run = true)
+            ForegroundFallback.JustOpen -> TaskScreen(run = true, fellBackToMain = true)
             ForegroundFallback.SayThenOpen -> {
                 // On this thread and not through scope.launch: the loop is about to open the target, and a
                 // sentence queued for Main would arrive after the screen had already changed.
                 sayNow(runId, texts.text(TextKey.VirtualFellBack))
-                TaskScreen(run = true)
+                TaskScreen(run = true, fellBackToMain = true)
             }
-            ForegroundFallback.AskFirst -> TaskScreen(run = true, ask = texts.text(TextKey.VirtualFallbackAsk))
+            ForegroundFallback.AskFirst -> TaskScreen(run = true, ask = texts.text(TextKey.VirtualFallbackAsk), fellBackToMain = true)
         }
 
     /** One line published on Main, or nothing when this run is no longer the live one. */
@@ -1631,6 +1696,7 @@ class EngineSession(
                 if (activeRunId == runId) {
                     endLoopTask(TaskState.Stopped)
                     activeRunId = null
+                    endProgress()
                     AgentRunService.stop(context)
                 }
             }
@@ -1924,6 +1990,32 @@ class EngineSession(
         )
 
     /**
+     * M02: publishes the live run's phase to the card.
+     *
+     * The run id is checked **inside** the Main coroutine, not on the emitting thread: a new task can start between
+     * an old event's arrival (the loop thread, or a slow-model timer) and this state write, and the guard has to
+     * close that window to be worth having.
+     */
+    private fun publishProgress(progress: RunProgress) {
+        scope.launch {
+            if (!AgentLogic.acceptsProgress(progressRunId, progress)) return@launch
+            mutable.update { it.copy(progress = progress) }
+        }
+    }
+
+    /** M02: a run starts publishing; whatever the previous card showed is not this run's. */
+    private fun beginProgress(runId: String) {
+        progressRunId = runId
+        mutable.update { it.copy(progress = null) }
+    }
+
+    /** M02: the run is over (or stopped). No later event from it may touch the card. */
+    private fun endProgress() {
+        progressRunId = null
+        mutable.update { it.copy(progress = null) }
+    }
+
+    /**
      * S4: one line from the agent loop becomes one line of the task.
      *
      * [StepEvent.applyTo] owns the ordering rules (an appended action goes last, an interruption goes before
@@ -2082,6 +2174,7 @@ class EngineSession(
                 accepted = true
                 receiptJob?.cancel()
                 activeRunId = null
+                endProgress()
                 AgentRunService.stop(context)
                 updateTask(TaskState.Failed, ended = true)
                 mutable.update { it.copy(thinking = false, mood = Mood.Tripped,
@@ -2262,8 +2355,13 @@ class EngineSession(
             it.copy(
                 thinking = false, waiting = null, mood = Mood.Ready,
                 rows = ThoughtRows.endAllLive(it.rows, endedAt),
+                // M02: the run is over the moment the owner presses Stop, even though `activeRunId` stays for a
+                // moment so the engine's terminal message can still be attributed to this run.
+                progress = null,
             )
         }
+        // A late timer from the cancelled loop must not put the line back: the live-progress identity ends here.
+        progressRunId = null
         // A stopped run is the owner's own doing: it is not "interrupted" and not something to offer for
         // continuation — they stopped it on purpose.
         finishCheckpoint("stopped")
@@ -2299,6 +2397,7 @@ class EngineSession(
             else row
         }
         mutable.value = AgentUiState(rows = restored)
+        progressRunId = null
         seq = restored.maxOfOrNull { it.id } ?: 0L
         return true
     }
@@ -2317,6 +2416,7 @@ class EngineSession(
         val runId = activeRunId
         if (runId != null) command(mapOf("cmd" to "stop"))
         activeRunId = null
+        progressRunId = null
         AgentRunService.stop(context)
         mutable.value = AgentUiState()
         plan = null

@@ -176,5 +176,16 @@ object FixedTexts : Texts {
         TextKey.DemoWorking -> "Sure, I’ll send this message."
         TextKey.DemoApproved -> "Sent to ${args.getOrNull(0)}."
         TextKey.DemoDenied -> "OK, that message was not sent."
+        TextKey.WaitWirelessDebuggingOff -> "Wireless debugging is off, so I can't open a hidden screen."
+        TextKey.WaitNoWindow -> "I can't find ${args.getOrNull(0)}'s window yet."
+        TextKey.WaitElementsMissing -> "Waiting for ${args.getOrNull(0)} to load."
+        TextKey.WaitScreenshotUnavailable -> "Can't see ${args.getOrNull(0)}'s screen yet."
+        TextKey.WaitProtectedWindow -> "${args.getOrNull(0)} blocks screenshots; you'll need to take this one."
+        TextKey.WaitModelSlow -> "The model is taking a while…"
+        TextKey.WaitConfirmDraft -> "Waiting for you to confirm the draft."
+        TextKey.WaitUnlock -> "Waiting for you to unlock the phone."
+        TextKey.WaitNoEffect -> "The last step didn't change the screen; I'm trying a different way."
+        TextKey.WaitResultUnknown -> "I can't tell whether the last step happened, so I won't repeat it."
+        TextKey.WaitMainDisplayFallback -> "There was no hidden screen, so this runs on your screen."
     }
 }

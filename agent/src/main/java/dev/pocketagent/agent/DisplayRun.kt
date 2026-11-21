@@ -25,6 +25,8 @@ internal class DisplayRun(
     private val planner: DisplayPlanner,
     private val displayId: Int,
     private val packageName: String,
+    /** M02: the app as the owner knows it, for the progress line. Null in a host/test that has no plan. */
+    private val appName: String? = null,
     private val runId: String,
     private val clock: Clock,
     private val emit: (StepEvent) -> Unit,
@@ -98,9 +100,12 @@ internal class DisplayRun(
             },
             displayId = displayId,
             packageName = packageName,
+            appName = appName,
             ocrFallback = textFallback?.let { fallback ->
                 { observation -> fallback.viewFor(observation, displayId, packageName) }
             },
+            // M02: why a fallback gave nothing (no capture, protected, empty), for the progress line.
+            fallbackOutcome = { textFallback?.lastOutcome },
             fallbackRefusal = {
                 if (textFallback?.protected == true) {
                     dev.pocketagent.agent.display.LoopHandback.PROTECTED_SCREEN

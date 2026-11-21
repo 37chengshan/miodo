@@ -102,6 +102,17 @@ object AgentLogic {
     fun acceptsRun(activeRunId: String?, incomingRunId: String): Boolean =
         activeRunId != null && incomingRunId.isNotBlank() && incomingRunId == activeRunId
 
+    /**
+     * M02: whether a progress event belongs to the run whose card is live.
+     *
+     * Separate from [acceptsRun] on purpose: a stopped run keeps `activeRunId` for fifteen seconds so the engine's
+     * terminal message can still pass the strict filter, but its progress must stop the moment the owner presses
+     * Stop. The session clears its live-progress id at that point, and this check is what makes a late event from
+     * the cancelled loop (a slow-model timer, a step that was in flight) harmless.
+     */
+    fun acceptsProgress(liveRunId: String?, progress: dev.pocketagent.agent.display.RunProgress): Boolean =
+        liveRunId != null && progress.runId.isNotBlank() && progress.runId == liveRunId
+
     fun rejectsSend(state: AgentUiState): Boolean = state.busy
 
     /** Engine-absent failure: end the live task row so `busy` clears and the next send is allowed. */
