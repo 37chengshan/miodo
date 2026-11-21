@@ -115,6 +115,9 @@ class Chats(private val storage: ChatStorage = MemoryChatStorage()) {
     fun keep(session: AgentSession) {
         if (!session.started) return
         val rows = session.rows.toList()
+        // Only our own lines (the greeting, a name ask) is a conversation nobody had: listing it would fill the
+        // drawer with identical "嗨，我是喵办…" rows (walkthrough 11-20).
+        if (rows.all { it is Row.Assistant }) return
         val title = rows.firstNotNullOfOrNull { (it as? Row.User)?.text?.takeIf(String::isNotBlank) }
             ?: rows.firstNotNullOfOrNull { (it as? Row.Assistant)?.text } ?: return
         val saved = SavedChat(current, title.lines().first().take(60), System.currentTimeMillis(), rows)
