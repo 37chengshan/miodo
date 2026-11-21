@@ -185,6 +185,59 @@ muted 脚本连第一个 `delay` 都到不了），并在 mute 那条紧跟一�
   然后四模块 1 次。若 `ChainFix1Test` 仍有波动，下一步是把 `aTapOnTheStillPendingRequestSends`
   的等待从"轮询计数"改成"等面板进入 `Verifying`（可观察）+ 计数"，即形状 B 的正面写法。
 
+## 四点五、冻结树 10 次结果与第 9 次的真红（已修）
+
+合并 `t10/integrate` `5342f8a` 后（`b04695c`，**0 冲突**，我的 13 个文件原封不动、md5 不变），
+冻结树（`appui/src/test` 指纹 `79691b91`，10 次跑完指纹不变）串行 10 次：
+
+```
+run1 EXIT=0   run2 EXIT=0   run3 EXIT=0   run4 EXIT=0   run5 EXIT=0
+run6 EXIT=0   run7 EXIT=0   run8 EXIT=0   run9 EXIT=1   run10 EXIT=0
+```
+
+**9/10。**第 9 次是真红，不是污染（指纹没变、无并发 gradle）：
+
+```
+RealCallControllerTest > aSpokenConfirmAllowsExactlyOnce FAILED
+    java.lang.AssertionError at RealCallControllerTest.kt:476
+
+345 tests completed, 1 failed
+```
+
+### 原因：我把断言放进了谓语
+
+`RealCallController.kt` 的 `answer()`：
+
+```kotlin
+verifying = true
+_state.value = CallUi.Verifying   // 259
+session.allow()                   // 260
+```
+
+我原写法是 `awaitUi { if (it == CallUi.Verifying) { assertEquals(1, session.allows); true } else false }`。
+`awaitUi` 每轮重新读 `state.value` 再调谓语，所以 `Verifying` 一发布谓语就进；而 `session.allow()`
+是**下一行**——断言正好卡在这一条指令的缝里。这是本单自己要消灭的形状：断言的对象（计数）和等待的对象
+（面板状态）不是同一个事件。
+
+### 改法
+
+两个条件，按 controller 真实产生的顺序：
+
+```kotlin
+awaitUi(controller, description = "unlock up") { it == CallUi.Verifying }
+awaitCondition("the session was told to allow") { session.allows == 1 }
+assertEquals(1, session.allows)
+```
+
+新增 `awaitCondition`（不挂面板状态的等待），并在 `awaitUi` 的 KDoc 里写明「可以忽略参数等别的东西，
+但**不许放断言**」。
+
+> 记录一个我自己的错误判断：我一度以为 `awaitUi` 的 `(CallUi) -> Boolean` 签名会让 7 个
+> `session.*` / `tts.*` 谓语变成常量（一次求值）。复查 `awaitUi` 是**每轮重调谓语**的，那些调用点
+> 都在正常轮询，签名不需要改，我把已经改坏的签名回退了。真正错的只有这一处「谓语里断言」。
+
+**验证**：`RealCallControllerTest` 单类 `--rerun-tasks` 绿。随后重跑 10 次（见 §四.六）。
+
 ## 五、报告
 
 `loop/specs/APPUI-DEFLAKE-REPORT.md` 已写（内容与本笔记一致但更偏结构说明）。

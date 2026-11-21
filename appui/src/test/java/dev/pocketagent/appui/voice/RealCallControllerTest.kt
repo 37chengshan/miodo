@@ -319,6 +319,14 @@ class RealCallControllerTest {
         }
     }
 
+    /**
+     * Waits until [predicate] holds for the panel's current state.
+     *
+     * The predicate is re-invoked every round with a freshly read state, so a caller that ignores its argument and
+     * waits on something else (`tts.lines.isNotEmpty()`, `session.allows == 1`) still polls that other thing.
+     * What a caller must not put inside the lambda is an *assertion*: the predicate can be entered at any moment
+     * the state matches, including before the controller has finished the work the assertion is about.
+     */
     private fun awaitUi(
         controller: RealCallController,
         timeoutMs: Long = 5_000,
@@ -332,6 +340,21 @@ class RealCallControllerTest {
             if (System.nanoTime() > deadline) {
                 throw AssertionError("panel stayed $now${if (description.isEmpty()) "" else " ($description)"}")
             }
+            Thread.sleep(2)
+        }
+    }
+
+    /**
+     * Waits for a condition with no panel state to hang it on — a counter the session was told to bump.
+     *
+     * Separate from [awaitUi] so that the condition names what it waits for: the panel flipping to `Verifying` and
+     * the session being told to allow are two different events, produced one line apart, and only waiting for the
+     * second makes the assertion about the second.
+     */
+    private fun awaitCondition(what: String, timeoutMs: Long = 5_000, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (!condition()) {
+            if (System.nanoTime() > deadline) throw AssertionError("timed out waiting for $what")
             Thread.sleep(2)
         }
     }
@@ -469,16 +492,14 @@ class RealCallControllerTest {
 
         // The phrase arrives through the conversation's confirm window.
         conversation.onConfirmHeard("确认发送")
-        // The assertion is inside the wait. Reading `state.value` again afterwards is a later snapshot, and the
-        // controller can have moved on from Verifying in between — the same shape as the flake above.
-        awaitUi(controller, description = "unlock up") {
-            if (it == CallUi.Verifying) {
-                assertEquals(1, session.allows)
-                true
-            } else {
-                false
-            }
-        }
+        // Two conditions, in the order the controller actually produces them, and the *count* is waited for rather
+        // than read at the instant the panel flips: `answer()` sets `_state.value = Verifying` and then calls
+        // `session.allow()`, so there is one instruction between "the panel says Verifying" and "the session was
+        // told". Asserting the count inside a predicate that fires on `Verifying` is a race against that line — it
+        // failed once in ten runs of the frozen tree for exactly that reason.
+        awaitUi(controller, description = "unlock up") { it == CallUi.Verifying }
+        awaitCondition("the session was told to allow") { session.allows == 1 }
+        assertEquals(1, session.allows)
 
         // A second phrase and a button press: neither may send again. Waiting for the *observable* consequence
         // (the panel moving to the task result) is what proves both were processed; a 150 ms sleep only bet on it.
