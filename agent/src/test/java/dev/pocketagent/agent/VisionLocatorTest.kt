@@ -66,6 +66,31 @@ class VisionLocatorTest {
     }
 
     @Test
+    fun theFrameIsDrawnOnTheOriginalAndTheZoomCropsThat() {
+        // The frame's coordinates are the picture's own; a crop is the one image they no longer describe. So the
+        // frame must be applied first, and the zoom must receive its output — not the other way round.
+        val fake = FakeVision("""{"bbox":[100,200,300,400]}""", "Yes")
+        var framedInput = 0
+        var zoomInput = 0
+        val v = VisionLocator(
+            ask = fake::ask,
+            frame = { image, _ ->
+                framedInput = image.size
+                // A byte the original does not have: proof that the zoom was given the framed image, not the raw one.
+                image + byteArrayOf(0x7F)
+            },
+            zoom = { image, _ ->
+                zoomInput = image.size
+                image
+            },
+            size = { screen },
+        )
+        v.locate(ByteArray(3) { 1 }, "发送")
+        assertEquals("the frame was drawn on the original", 3, framedInput)
+        assertEquals("the zoom cropped the framed picture", 4, zoomInput)
+    }
+
+    @Test
     fun aSecondLookThatSaysNoIsNotAFound() {
         val (v, _) = locator(listOf("""{"bbox":[100,200,300,400]}""", "No"))
         assertEquals(VisionLocator.Result.NotFound(VisionLocator.Reason.NOT_CONFIRMED), v.locate(ByteArray(1), "发送"))

@@ -1,6 +1,8 @@
 package dev.pocketagent.model
 
+import android.content.Context
 import dev.pocketagent.secrets.KeyValueStore
+import dev.pocketagent.secrets.PrefsKeyValueStore
 import dev.pocketagent.secrets.SecretStore
 
 /**
@@ -133,8 +135,22 @@ class ProviderListStore(
         return ProviderList(profiles)
     }
 
-    private companion object {
-        const val KEY_LIST = "provider_list"
-        const val HEADER = "#providers\tv1"
+    companion object {
+        /**
+         * The on-disk list, built from a Context. One factory so every reader (the chat planner and W1e's vision
+         * lookup) opens the same prefs file — two copies of the name are two ways for a later rename to split
+         * the list.
+         */
+        fun android(context: Context, secrets: SecretStore): ProviderListStore =
+            ProviderListStore(
+                PrefsKeyValueStore(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)),
+                secrets,
+            )
+
+        /** The prefs file this list lives in. */
+        const val PREFS = "model_providers"
+
+        private const val KEY_LIST = "provider_list"
+        private const val HEADER = "#providers\tv1"
     }
 }

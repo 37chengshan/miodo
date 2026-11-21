@@ -39,6 +39,8 @@
   而 W1e 在**决定要不要提供这个功能之前**就需要答案。
 - 选谁：列表顺序里第一个能看的（与故障转移同一条规则）。
 - 没有能看的 → `NO_VISION_PROVIDER`；一个都没配 → `NO_PROVIDER`。**两者是不同的答案**，因为主人要做的事不同。
+  接线时补了第三种：选中了能看的 provider、但它的 key 现在读不出来 → `NO_KEY`（下一步是重新输入 key，不是去找 provider，
+  见 §10）。
 
 把图片发给纯文本模型不会返回「我看不到」，而是 `Malformed` 或一个没人读的 400 body —— 主人看到的是一个没有下一步的
 模型失败，而真正的答案是「你的服务商看不了截图」。
@@ -109,3 +111,72 @@ OCR 已找到不发；**OCR 跑了但没答上**要发；`wanted` 为空时 OCR 
 这解释了我之前遇到的现象：几次 `EXIT=137`（SIGKILL）、Gradle daemon `stop command received`、"机器内存顶不住"。
 当时我判定为「别的 worker 的构建抢了 daemon / 内存」，结论没错，但处置是错的——正确的做法是**排队**而不是重试。
 `heavy.sh` 的锁是有持有者进程检查的（持有者死了会自动接管），所以它不会因为某个人崩掉而卡死整机。
+
+## 10. 接线（2026-11-21，合 `t10/integrate f9b1a27` 之后）
+
+**接在哪里**：`EngineSession.screenReadingFor` 一次建两件——`TextScreenFallback`（OCR）和 `VisionFallback`（看图），
+后者读前者的 `lastFrame`。所以一帧只抓一次、敏感判定只做一次。线从 `DisplayRun` → `DisplayAgentLoop` →
+`DisplayAgentStep` 的 `sight` 口进去，模型那头是 `tap_text` 的两个新可选参数 `text` / `label`（`index` 仍是首选）。
+
+**判定顺序**（`VisionFallback.locate`）：
+
+1. 开关 `vision_fallback`（默认开）关掉 → `DISABLED`；
+2. 帧的结论（`FrameSample.shareable`，来自 OCR 兜底的那次判定）不共享 → `PROTECTED`。**这一条在“值不值得发”之前**：
+   黑名单应用、敏感字段、平色 FLAG_SECURE 平局都不发，哪怕它是唯一能答上的通道；
+3. 本页是树视图（`view.textLines` 为空）→ `TREE_SUFFICIENT`。反之，文本视图存在本身就说明树没有答上这一屏；
+4. OCR 已经找到要找的字 → `OCR_SUFFICIENT`（`wanted` 为空时 OCR 永不算够，这是纯逻辑层的老规则）；
+5. 没有能看的 provider → `NO_PROVIDER` / `NO_VISION_PROVIDER` / `NO_KEY`，不试。
+
+**模型从哪来**：`VisionRuntime.resolve()` 每次请求时读 App 自己的设置。有 provider list 时按主人的顺序取第一个声明
+`vision` 的（与 chat failover 同一条规则）；没有 list 时用单模型设置，能力查 `ProviderPresets` 的声明，没声明的 provider
+（自定义代理）按纯文本处理。**代码、测试、fixture 里没有任何 key**；没配就什么都不发。key 只在 `VisionClient`
+构造时从 `SecretStore` 取出并交给 adapter，不出现在 label、log 或异常里（测试断言 `Ready.toString()` 不含 key）。
+
+**框选到点按之间的四道校验**：
+
+- **名字**：模型读出的 `seen` 与调用方给的 `label` 不符就拒绝（是拒绝，不是警告）；
+- **复看**：红框 + 裁剪放大再问一次 yes/no，模型不认就不点；
+- **原始像素**：点永远是**原框**的中心；框越界拒绝而不是夹回屏内（夹回会把“看错了图”变成“一个像成功的点”）；
+- **观察戳**：两次模型调用可能几秒，屏幕变了就 `Refresh`，旧帧上的点不会进 gate（`SightTapTest` 有专门一条）。
+
+**实现细节（写的时候抓到的两件事）**：
+
+1. 原组合是 `frame(zoom(image, box), box)`：`frame` 拿到的是裁剪图，却拿着**原图坐标**——真实实现里红框会画到裁剪图的错误位置。
+   改成 `zoom(frame(image, box), box)`（先在原图上画框，再裁/放大），并在 `VisionLocatorTest` 加了一条只认这个顺序的测试；
+   纯逻辑层原有的 15 条不变。
+2. `frame` 最后没用 `Canvas` 描边，而是四条实心像素带。原因不是审美：agent 的 host 测试里 `Canvas` 是 no-op
+   （画完 `getPixel` 仍是 0），而 `setPixels` / PNG / 缩放都正常。像素带让真机行为和 Robolectric 测试验证的行为
+   是同一条路径；`appui` 的 `VisionPngTest` 因此测的是真实现。
+
+**测试（新增 45 条）**：
+
+| 文件 | 条数 | 覆盖 |
+|---|---|---|
+| `VisionFallbackTest` | 16 | 何时允许发图（树够 / OCR 够 / 开关关 / 没帧 / 没 provider）；敏感页三种（blocked / sensitive / secure）；框校验（名字不符 / 复看不认 / 越界）；复看看的是裁剪图；provider 失败是 `Unavailable` 而非崩溃 |
+| `SightTapTest` | 8 | 行命中不花图；确认后的点以 `TAP_XY` + 观察戳提交；未确认不进 gate；敏感页拒绝；无 fallback 有理由；看图期间屏幕变了就 Refresh；`index` 路径不变 |
+| `TapTextParseTest` | 6 | `index` 优先；`text` / `label` 解析；空调用是 wait |
+| `VisionRuntimeTest` | 9 | list 顺序；纯文本 list 不发；无 key 是 `NO_KEY`；keyless；单模型（OpenAI 发 / DeepSeek 不发）；没配置；请求形状（一条 user message、text + PNG、无 tools、非 stream）；label 不含 key |
+| `VisionPngTest`（appui，Robolectric） | 5 | 裁剪尺寸、放大、裁剪中心是原框中心、红框在框边、坏字节 fail-closed |
+| `VisionLocatorTest`（+1） | 1 | frame 在 zoom 之前 |
+
+**变异（5/5 被抓）**：
+
+| 变异 | 红 |
+|---|---|
+| 帧结论写死 `false`（敏感页照发） | 3 |
+| 去掉看图后的 stale 检查 | 1 |
+| 忽略 provider list（只走单模型） | 6 |
+| 去掉 PNG 签名检查 | 1（Robolectric 的 BitmapFactory 对 1,2,3 字节返回了非空 bitmap——这正是签名检查存在的理由） |
+| 跳过名字核对 | 2 |
+
+**没做 / 残余风险**：
+
+1. **没有真机 + 真 provider 跑过整条路**：本轮没有 key、没有借模拟器，真实网络调用与设备截图只在代码和
+   Robolectric 层验证。要真跑需要一个配了 vision 模型、且 `vision_fallback` 打开的构建。
+2. **无树页的元素级敏感检查看不见密码框**（树被 withheld，`elements` 为空）。现有帧判定靠黑名单应用、
+   FLAG_SECURE 平色、以及可见的敏感字段；这是 `OCR-FALLBACK` 已有的“一处判定”，W1e 没有另起一套（另起会漂移）。
+   但它是本功能最重要的残余风险：真机验证时应专门用设置里的锁屏/密码页确认 FLAG_SECURE 确实覆盖到。
+3. 设置页没有开关 UI（`VisionPref` 的键已有，默认开）；按共同规则，Compose UI 归主控。
+4. provider list 的 UI（W5c）还没写；resolver 两个来源都支持，list 为空时回落到单模型设置。
+5. 两次调用各 20 s 超时；最坏 40 s 会吃掉一步的预算。这是“宁可慢也不跳过复看”的取舍。真机若太慢，下一步是
+   把确认调用降到 10 s，或只对 `unverified` 的框做复看（需要再讨论，不在本轮偷改）。

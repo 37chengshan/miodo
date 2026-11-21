@@ -189,8 +189,19 @@ internal class ModelDisplayPlanner(
         return when (call.name) {
             "tap" -> args.optString("ref").takeIf { it.isNotBlank() }?.let { DisplayTool.Tap(it) } ?: DisplayTool.Wait
             "tap_text" -> {
+                // Index first: a line the model was shown is the cheap, already-validated route. `text` is the
+                // sight route for something the list does not have — a description, or words OCR missed.
                 val index = args.optInt("index", -1)
-                if (index < 0) DisplayTool.Wait else DisplayTool.TapText(index, 0, 0)
+                if (index >= 0) {
+                    DisplayTool.TapText(index, 0, 0)
+                } else {
+                    val text = args.optString("text").takeIf { it.isNotBlank() }
+                    if (text == null) {
+                        DisplayTool.Wait
+                    } else {
+                        DisplayTool.TapBySight(text, args.optString("label").takeIf { it.isNotBlank() })
+                    }
+                }
             }
             "type" -> {
                 val ref = args.optString("ref")
@@ -345,8 +356,12 @@ internal class ModelDisplayPlanner(
         val TOOLS = listOf(
             ToolSpec(
                 "tap_text",
-                "Tap the recognised line with this index (a coordinate tap on its centre). Only on a page that gives no accessibility tree.",
-                """{"type":"object","properties":{"index":{"type":"integer"}},"required":["index"]}""",
+                "Tap the recognised line with this index (a coordinate tap on its centre). Only on a page that " +
+                    "gives no accessibility tree. If what you need is not in the recognised list — an icon, a " +
+                    "switch, a picture button, or words OCR missed — give `text` instead: a short description of " +
+                    "it, or the words to find; `label` optionally says what you expect the element to read. That " +
+                    "route looks at the screenshot, so it costs more and is refused on a sensitive page.",
+                """{"type":"object","properties":{"index":{"type":"integer"},"text":{"type":"string"},"label":{"type":"string"}}}""",
             ),
             ToolSpec("tap", "Tap the element with this ref.", """{"type":"object","properties":{"ref":{"type":"string"}},"required":["ref"]}"""),
             ToolSpec("type", "Replace the text of the field with this ref.", """{"type":"object","properties":{"ref":{"type":"string"},"text":{"type":"string"}},"required":["ref","text"]}"""),

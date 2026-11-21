@@ -12,7 +12,6 @@ import dev.pocketagent.model.ModelConfigStore
 import dev.pocketagent.model.ModelPair
 import dev.pocketagent.model.ModelPairState
 import dev.pocketagent.model.ModelSettings
-import dev.pocketagent.model.Providers
 import dev.pocketagent.model.ModelStorage
 import dev.pocketagent.secrets.SecretStore
 import org.json.JSONException
@@ -42,12 +41,7 @@ class LlmPlanner(
     constructor(context: Context) : this(
         ModelStorage.config(context),
         ModelStorage.secrets(context),
-        dev.pocketagent.model.ProviderListStore(
-            dev.pocketagent.secrets.PrefsKeyValueStore(
-                context.getSharedPreferences("model_providers", Context.MODE_PRIVATE),
-            ),
-            ModelStorage.secrets(context),
-        ),
+        dev.pocketagent.model.ProviderListStore.android(context, ModelStorage.secrets(context)),
     )
 
     companion object {
@@ -216,15 +210,10 @@ class LlmPlanner(
     /**
      * The settings for one profile.
      *
-     * The **provider id is the flavour's built-in id**, not the profile's own: `ModelSettings.spec` resolves the
-     * adapter from that id, so a custom profile id would silently fall back to the default flavour and send the
-     * wrong wire format. The address and model are the profile's; only the id is borrowed, because that is the field
-     * this app already uses to mean "which wire format".
+     * The conversion lives on [dev.pocketagent.model.ProviderProfile] so every reader (this failover, W1e's vision
+     * lookup) derives the wire format from the same rule.
      */
-    private fun activeFor(profile: dev.pocketagent.model.ProviderProfile): ModelSettings? {
-        val builtIn = Providers.all.firstOrNull { it.flavor == profile.flavor } ?: return null
-        return ModelSettings(provider = builtIn.id, baseUrl = profile.baseUrl, model = profile.model)
-    }
+    private fun activeFor(profile: dev.pocketagent.model.ProviderProfile): ModelSettings? = profile.asSettings()
 
     /**
      * The provider this task is currently using, once one has succeeded.

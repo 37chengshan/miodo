@@ -1260,6 +1260,9 @@ class EngineSession(
                     onVerdict = { verified -> verdictForRun = verified },
                 )
                 runObserver = observer
+                // Built once per run, before the loop starts: the vision fallback reads the frame the OCR
+                // fallback captured, so the two must be the same instance for the life of the run.
+                val reading = screenReadingFor(displayId)
                 val run = DisplayRun(
                     engine = engineHandle,
                     planner = plannerForLoop,
@@ -1269,8 +1272,10 @@ class EngineSession(
                     observer = observer,
                     // The picture path: a page whose tree is withheld (Android 14's accessibilityDataSensitive) is
                     // read from the display's own frame through the helper, recognised on the device, and offered
-                    // to the model as text with coordinates — Mika's route.
-                    textFallback = textFallbackFor(displayId),
+                    // to the model as text with coordinates — Mika's route. W1e's vision route is built beside it
+                    // and shares the same frame, so a picture is captured once and judged once.
+                    textFallback = reading?.text,
+                    visionFallback = reading?.vision,
                     // FIX3: the engine's own clock is `currentTimeMillis` (see M0cService.WallClock) and an action's
                     // deadline is compared with it, so the run must measure time the same way. `elapsedRealtime` is a
                     // different epoch entirely: a deadline built from it is always in the past for the gate.
@@ -1476,6 +1481,50 @@ class EngineSession(
             failDispatch(texts.text(TextKey.EngineUnreachable))
         }
         return TaskScreen(run = false)
+    }
+
+    /**
+     * The picture readers for a task display: local OCR, and the vision route that shares its frame.
+     *
+     * One function so the pairing cannot be forgotten or pointed at two different fallbacks: [VisionFallback]
+     * reads `lastFrame` from the very instance whose OCR judged it, which is what keeps "captured once, judged
+     * once" true.
+     */
+    private class ScreenReading(
+        val text: dev.pocketagent.agent.display.TextScreenFallback,
+        val vision: dev.pocketagent.agent.vision.VisionFallback?,
+    )
+
+    private fun screenReadingFor(displayId: Int): ScreenReading? {
+        val text = textFallbackFor(displayId) ?: return null
+        return ScreenReading(text, visionFallbackFor(text))
+    }
+
+    /**
+     * W1e's picture route, wired to the app's own model settings.
+     *
+     * Everything device-specific lives here: the provider is resolved at request time from [VisionRuntime]
+     * (settings store + provider list), the image operations are [VisionPng], and the frame comes from the OCR
+     * fallback — never a fresh capture. Null when this build cannot build it, which leaves the loop exactly as it
+     * was.
+     */
+    private fun visionFallbackFor(
+        text: dev.pocketagent.agent.display.TextScreenFallback,
+    ): dev.pocketagent.agent.vision.VisionFallback? {
+        val service = engine() ?: return null
+        val runtime = runCatching { dev.pocketagent.agent.vision.VisionRuntime.android(context) }.getOrNull()
+            ?: return null
+        return runCatching {
+            dev.pocketagent.agent.vision.VisionFallback(
+                sample = { text.lastFrame },
+                enabled = { dev.pocketagent.agent.vision.VisionPref.enabled(context) },
+                resolve = { runtime.resolve() },
+                frame = dev.pocketagent.agent.vision.VisionPng::frame,
+                zoom = dev.pocketagent.agent.vision.VisionPng::zoom,
+                size = { service.displayWidth() to service.displayHeight() },
+                log = { line -> Log.i("M0C", line) },
+            )
+        }.getOrNull()
     }
 
     /**

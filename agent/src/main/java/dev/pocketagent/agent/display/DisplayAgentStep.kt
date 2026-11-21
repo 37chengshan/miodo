@@ -1,5 +1,6 @@
 package dev.pocketagent.agent.display
 
+import dev.pocketagent.agent.vision.VisionFallback
 import dev.pocketagent.contracts.ActionParams
 import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionTarget
@@ -222,6 +223,7 @@ internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
         is DisplayTool.Scroll -> "scroll:" + tool.direction.name.lowercase()
         // The view that produced a TapText has no nodes; its lines are the labels.
         is DisplayTool.TapText -> "tapText:#${tool.index}"
+        is DisplayTool.TapBySight -> "tapSight:" + labelize(tool.text)
         DisplayTool.Wait -> "wait"
         is DisplayTool.Back -> "back"
         is DisplayTool.Done -> "done"
@@ -257,6 +259,18 @@ sealed interface DisplayTool {
      * not shown. The gate treats it as `TAP_XY` — a coordinate tap — which is exactly what it is.
      */
     data class TapText(val index: Int, val x: Int, val y: Int) : DisplayTool
+
+    /**
+     * Tap something by sight, for a page whose recognised text did not contain it.
+     *
+     * [text] is what the model is looking for: the words OCR missed, or a description of a control that has no
+     * words at all (an icon, a switch, a picture button). [label] is the words it expects on the element when it
+     * knows them; the locator compares that against what the vision model reads, and a disagreement refuses the tap.
+     *
+     * A separate [DisplayTool] from [TapText] rather than extra fields on it: this one spends a picture and two
+     * model calls, and the loop must be able to report "the picture route did not find it" as its own thing.
+     */
+    data class TapBySight(val text: String, val label: String? = null) : DisplayTool
 
     data object Wait : DisplayTool
 
@@ -341,6 +355,15 @@ sealed interface DisplayStepResult {
      * thing.
      */
     data class WaitTimedOut(val text: String, val gone: Boolean) : DisplayStepResult
+
+    /**
+     * A `tap_by_sight` looked at the picture and did not tap.
+     *
+     * Its own result because the next turn is the model's chance to answer with what it has: [reason] is a wire
+     * word (`not_found`, `protected`, `no_provider` …), and the model is told it — silently waiting would just
+     * spend the same turn again.
+     */
+    data class SightFailed(val text: String, val reason: String) : DisplayStepResult
     /**
      * The gate ran. [line] is what the owner reads for this step, derived from the *request* that was actually
      * dispatched (never from what the model asked for), so a model cannot relabel a step in the UI.
@@ -379,6 +402,13 @@ class DisplayAgentStep(
      * the loop's business rather than this class's opinion.
      */
     private val tick: suspend () -> Unit = { kotlinx.coroutines.delay(WAIT_TICK_MS) },
+    /**
+     * W1e: looks for something on the picture when the recognised text did not contain it.
+     *
+     * Null is a host with no device layer (previews, replays, unit tests): the sight half of `tap_text` is then
+     * unavailable and the model is told so, rather than the loop pretending it looked.
+     */
+    private val sight: (suspend (DisplayPlanningView, String, String?) -> VisionFallback.Outcome)? = null,
 ) {
     /**
      * Read until [text] appears (or disappears), or until [timeoutMs] of budget time has passed.
@@ -477,15 +507,34 @@ class DisplayAgentStep(
                 // The model tapped words it read off the picture. The point comes from the line it named, never
                 // from its own numbers: a coordinate it invented could land anywhere on the screen.
                 val line = view.textLines.getOrNull(tool.index) ?: return DisplayStepResult.InvalidRef
-                val request = ActionRequest(
-                    actionId = actionId,
-                    toolCallId = actionId,
-                    observationGeneration = view.stamp.generation,
-                    target = view.backTarget(),
-                    params = ActionParams.TapAt(line.x, line.y),
-                    deadline = deadline,
-                )
-                DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, "tapText:" + line.text)
+                submitPoint(view, line.x, line.y, actionId, deadline, "tapText:" + line.text)
+            }
+            is DisplayTool.TapBySight -> {
+                // The cheap channel first: the words may be on screen after all (a model may name text instead of
+                // an index), and a line's centre is a validated point. Only a miss spends a picture.
+                val line = matchLine(view.textLines, tool.text)
+                if (line != null) {
+                    submitPoint(view, line.x, line.y, actionId, deadline, "tapText:" + line.text)
+                } else {
+                    val look = sight ?: return DisplayStepResult.SightFailed(tool.text, "no_vision")
+                    when (val found = look(view, tool.text, tool.label)) {
+                        is VisionFallback.Outcome.Found -> {
+                            // The picture was asked about the screen this view was built from; the screen may have
+                            // moved while two model calls were in flight. The gate would refuse a stale request too,
+                            // but checking here keeps a doomed tap out of the approval path and its record.
+                            if (stale(latestStamp, view, "after sight")) return DisplayStepResult.Refresh
+                            submitPoint(
+                                view,
+                                found.x,
+                                found.y,
+                                actionId,
+                                deadline,
+                                "tapSight:" + labelize(tool.text),
+                            )
+                        }
+                        else -> DisplayStepResult.SightFailed(tool.text, reasonWire(found))
+                    }
+                }
             }
             is DisplayTool.Done -> DisplayStepResult.Done(tool.answer)
             is DisplayTool.AskUser -> DisplayStepResult.AskUser(tool.question)
@@ -577,6 +626,56 @@ class DisplayAgentStep(
                 DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, view.stepLine(tool))
             }
         }
+    }
+
+    /**
+     * The one way a coordinate tap leaves this class: the point, and the view's own observation stamp.
+     *
+     * Kept as one function so `TapText` and `TapBySight` cannot drift: both are `TAP_XY`, both carry the generation
+     * they were planned against, and neither can name an element.
+     */
+    private fun submitPoint(
+        view: DisplayPlanningView,
+        x: Int,
+        y: Int,
+        actionId: String,
+        deadline: Long,
+        line: String,
+    ): DisplayStepResult {
+        val request = ActionRequest(
+            actionId = actionId,
+            toolCallId = actionId,
+            observationGeneration = view.stamp.generation,
+            target = view.backTarget(),
+            params = ActionParams.TapAt(x, y),
+            deadline = deadline,
+        )
+        return DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, line)
+    }
+
+    /**
+     * The recognised line a named text matches: exact first, then one that contains it.
+     *
+     * The same rule the replay planner uses (`ReplayDisplayPlanner.nextFromText`): "Internet" is a substring of
+     * "Network & internet", and taking the container would tap the back row and walk out of the page.
+     */
+    private fun matchLine(lines: List<OcrLineView>, wanted: String): OcrLineView? {
+        val needle = wanted.trim()
+        if (needle.isEmpty() || lines.isEmpty()) return null
+        val exact = lines.indexOfFirst { it.text.trim().equals(needle, ignoreCase = true) }
+        if (exact >= 0) return lines[exact]
+        val containing = lines.indexOfFirst { it.text.contains(needle, ignoreCase = true) }
+        return if (containing >= 0) lines[containing] else null
+    }
+
+    /** A sight outcome as the wire word the model is told (see [DisplayStepResult.SightFailed]). */
+    private fun reasonWire(outcome: VisionFallback.Outcome): String = when (outcome) {
+        is VisionFallback.Outcome.Found -> "found"
+        is VisionFallback.Outcome.Skipped -> outcome.reason.name.lowercase()
+        is VisionFallback.Outcome.NoPicture -> outcome.reason
+        is VisionFallback.Outcome.NotConfigured -> outcome.reason.name.lowercase()
+        is VisionFallback.Outcome.NotFound -> outcome.reason.name.lowercase()
+        is VisionFallback.Outcome.Unavailable -> outcome.reason
     }
 
     /**

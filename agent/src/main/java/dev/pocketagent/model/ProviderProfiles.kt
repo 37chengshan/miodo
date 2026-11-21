@@ -35,6 +35,19 @@ data class ProviderProfile(
     /** The [SecretStore] id for this profile's key. Derived, so a list edit cannot point at another profile's key. */
     val keyId: String get() = "$KEY_PREFIX$id"
 
+    /**
+     * The [ModelSettings] shape the adapters take, or null when no built-in provider has this wire family.
+     *
+     * The **provider id is the flavour's built-in id**, not this profile's own: [ModelSettings.spec] resolves the
+     * adapter from that id, so a custom profile id would silently fall back to the default flavour and send the
+     * wrong wire format. The address and model are this profile's; only the id is borrowed, because it is the
+     * field this app already uses to mean "which wire format".
+     */
+    fun asSettings(): ModelSettings? {
+        val builtIn = Providers.all.firstOrNull { it.flavor == flavor } ?: return null
+        return ModelSettings(provider = builtIn.id, baseUrl = baseUrl, model = model)
+    }
+
     companion object {
         const val KEY_PREFIX = "llm.profile."
     }

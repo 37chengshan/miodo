@@ -208,6 +208,13 @@ internal class DisplayAgentLoop(
      * genuinely has nothing to offer.
      */
     private val ocrFallback: (suspend (Observation) -> DisplayPlanningView?)? = null,
+    /**
+     * W1e: the picture route for something the recognised text did not contain.
+     *
+     * Null is a host with no vision fallback (a replay, a unit test, a build with no capture path): `tap_text`'s
+     * sight half then answers "no vision" and the run carries on with the words it has.
+     */
+    private val visionFallback: dev.pocketagent.agent.vision.VisionFallback? = null,
     /** Why the fallback had nothing, when it had nothing: a protected screen is the owner's, not a retry. */
     private val fallbackRefusal: () -> LoopHandback? = { null },
     /** A known route (from the planner): planned once up front, then the loop works the screen. */
@@ -266,6 +273,11 @@ internal class DisplayAgentLoop(
         // reader and a clock: reading every 250 ms here is what keeps a slow page from costing a turn per read.
         readScreen = { observe() },
         clock = clock,
+        // W1e: only when a fallback exists. The step decides *when* to ask (after the words missed), and the
+        // fallback decides whether the picture may leave the phone; neither needs the other's rules.
+        sight = visionFallback?.let { fallback ->
+            { view, wanted, label -> fallback.locate(view, wanted, label) }
+        },
 
     )
     private val startAt = elapsed.budgetNow()
@@ -584,6 +596,14 @@ internal class DisplayAgentLoop(
                 // next turn is the model's chance to answer with what it has instead of waiting again.
                 is DisplayStepResult.WaitTimedOut -> {
                     nudge = "wait timed out: \"${result.text}\" never ${if (result.gone) "went away" else "appeared"}"
+                    turns++
+                    afterTurn()
+                }
+                // W1e: the picture was looked at and nothing was tapped. The model is told which rule stopped it,
+                // so it can answer with what it has or try the words it does have — a silent wait would spend the
+                // same turn again, and a handback would end a run that may still be one OCR line away from done.
+                is DisplayStepResult.SightFailed -> {
+                    nudge = "the picture route could not tap \"${result.text}\": ${result.reason}"
                     turns++
                     afterTurn()
                 }

@@ -23,6 +23,14 @@ object VisionProviders {
 
         /** No provider is configured at all. */
         NO_PROVIDER,
+
+        /**
+         * The chosen provider declares it can see, but its key is not readable right now.
+         *
+         * Its own answer because the next step is the owner's: re-enter the key. Reporting this as
+         * `NO_PROVIDER` would send them looking for a provider that is already listed.
+         */
+        NO_KEY,
     }
 
     /** The profile to ask, or why none can be. */

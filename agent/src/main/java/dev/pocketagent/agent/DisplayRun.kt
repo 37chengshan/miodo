@@ -37,6 +37,13 @@ internal class DisplayRun(
      */
     private val textFallback: dev.pocketagent.agent.display.TextScreenFallback? = null,
     /**
+     * W1e: the picture route for a target the recognised text did not contain.
+     *
+     * Built beside [textFallback] and sharing its frame, so no second capture happens and the share/no-share
+     * verdict is the one already made for that picture. Null keeps every existing caller unchanged.
+     */
+    private val visionFallback: dev.pocketagent.agent.vision.VisionFallback? = null,
+    /**
      * W1d: whether the run may touch the screen right now. Passed straight through to the loop, which keeps the
      * wait out of the budget; null for a host with no device layer (previews, the gallery, every replay).
      */
@@ -101,6 +108,7 @@ internal class DisplayRun(
             ocrFallback = textFallback?.let { fallback ->
                 { observation -> fallback.viewFor(observation, displayId, packageName) }
             },
+            visionFallback = visionFallback,
             fallbackRefusal = {
                 if (textFallback?.protected == true) {
                     dev.pocketagent.agent.display.LoopHandback.PROTECTED_SCREEN

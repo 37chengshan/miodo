@@ -40,10 +40,16 @@ class VisionLocator(
      * [Result.Unavailable] with the reason, never an exception escaping into the loop.
      */
     private val ask: (prompt: String, image: ByteArray) -> String,
-    /** Crops [image] to [box] and scales it up, for the confirmation pass. */
-    private val zoom: (image: ByteArray, box: Box) -> ByteArray,
-    /** Draws the box on [image] as a red frame, so "look again" is looking at the same thing. */
+    /**
+     * Draws the box on the **original** picture as a red frame.
+     *
+     * Run before [zoom] on purpose: the frame's coordinates are the picture's own, and a crop is the one image
+     * whose coordinates they no longer describe. Drawing after cropping would need the crop's scale and origin
+     * to be carried back — the sort of silent offset the original-pixel rule below exists to avoid.
+     */
     private val frame: (image: ByteArray, box: Box) -> ByteArray,
+    /** Crops the framed picture to [box], with a little margin so the red frame is visible, and scales it up. */
+    private val zoom: (image: ByteArray, box: Box) -> ByteArray,
     /** The screen's pixel size, to keep boxes inside it. */
     private val size: () -> Pair<Int, Int>,
 ) {
@@ -117,10 +123,11 @@ class VisionLocator(
             return Result.NotFound(Reason.NAME_MISMATCH)
         }
 
-        // The confirmation pass: framed, zoomed, asked a yes/no. A model that marked the wrong thing often disagrees
-        // with itself here; one that marked the right thing has no reason to.
+        // The confirmation pass: framed, cropped, zoomed, asked a yes/no. The frame is drawn on the original — the
+        // only image its coordinates describe — and the crop carries it into the close-up. A model that marked the
+        // wrong thing often disagrees with itself here; one that marked the right thing has no reason to.
         val confirmed = try {
-            val framed = frame(zoom(image, box), box)
+            val framed = zoom(frame(image, box), box)
             val answer = ask(confirmPrompt(target), framed)
             VisionAnswer.isYes(answer)
         } catch (t: kotlinx.coroutines.CancellationException) {

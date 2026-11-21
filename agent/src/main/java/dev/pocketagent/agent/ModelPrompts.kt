@@ -178,6 +178,17 @@ object ModelPrompts {
                         "tap_text with its index; the tap lands on that line's centre and is a coordinate tap."
                 },
             )
+            appendLine(
+                if (chinese) {
+                    "列表里没有的目标（图标、开关、图片按钮，或者识别漏掉的字），也可以给 tap_text 一个 text = " +
+                        "一句描述或要找的字；label 选填，写你期望元素上显示的字。这条路会看截图，比按行贵，敏感页会被拒绝。"
+                } else {
+                    "If what you need is not in the list — an icon, a switch, a picture button, or words OCR " +
+                        "missed — give tap_text a `text` = a short description or the words to find; `label` is " +
+                        "optional and says what you expect the element to read. That route looks at the " +
+                        "screenshot, so it costs more, and a sensitive page refuses it."
+                },
+            )
             quality?.quality?.let { q ->
                 val wire = q.wire
                 appendLine(
