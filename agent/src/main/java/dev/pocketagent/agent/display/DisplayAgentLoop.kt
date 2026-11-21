@@ -112,6 +112,28 @@ fun interface DeviceGateHook {
     suspend fun awaitUsable(): DeviceGateAnswer
 }
 
+/**
+ * What the loop reports as it runs, so the pieces that need a run's history can be attached without changing the
+ * loop itself.
+ *
+ * A listener rather than state inside the loop: the loop is where two other people are working, and everything here
+ * is "answer a question about what happened" rather than "decide what to do next".
+ */
+interface LoopObserver {
+    /** One screen as it was read, before the model is asked about it. [step] is the turn number. */
+    fun onObserved(step: Int, pkg: String?, text: String) {}
+
+    /** The screen a step acted on had ended: the answer arrived. */
+    fun onDone(answer: String) {}
+
+    /** The run stopped without an answer. [reason] is the loop's own word, never a sentence. */
+    fun onStopped(reason: String) {}
+
+    companion object {
+        val NONE: LoopObserver = object : LoopObserver {}
+    }
+}
+
 sealed interface LoopResult {
     /** The owner's question is answered. */
     data class Done(val answer: String) : LoopResult
@@ -139,6 +161,11 @@ sealed interface LoopResult {
  * The loop never decides a run's outcome: it returns a [LoopResult] and the session turns that into rows.
  */
 internal class DisplayAgentLoop(
+    /**
+     * Where a run's history goes: the evidence ledger and the run record. Defaulted so every existing caller and
+     * test is unchanged.
+     */
+    private val observer: LoopObserver = LoopObserver.NONE,
     private val observe: () -> Observation,
     /**
      * The backend's current stamp — a *peek*, not a new capture. This is what the step compares before and
@@ -399,7 +426,10 @@ internal class DisplayAgentLoop(
                     turns++
                     afterTurn()
                 }
-                is DisplayStepResult.Done -> return LoopResult.Done(result.answer)
+                is DisplayStepResult.Done -> {
+                    observer.onDone(result.answer)
+                    return LoopResult.Done(result.answer)
+                }
                 is DisplayStepResult.AskUser -> {
                     // The owner's answer, if there is one, becomes the next thing the model reads: the run keeps
                     // its screen, its budget and its verified steps, which is the whole point of waiting here.
