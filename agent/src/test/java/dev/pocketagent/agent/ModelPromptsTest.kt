@@ -1,5 +1,6 @@
 package dev.pocketagent.agent
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,6 +45,30 @@ class ModelPromptsTest {
                 assertTrue("$language prompt is missing \"$field\"", prompt.contains("\"$field\""))
             }
             assertTrue(prompt.startsWith("You plan one Android task."))
+        }
+    }
+
+    /**
+     * M04: the settings section is part of the cacheable prefix.
+     *
+     * Two constructions must be the same bytes — a date, a name or any other state interpolated in would break the
+     * provider's prefix cache on every request — and both languages must actually carry the ids the parser accepts,
+     * because a model never told about `persona.agentName` cannot emit it.
+     */
+    @Test
+    fun settingsSectionIsByteStable() {
+        for (language in listOf("zh", "en")) {
+            val first = ModelPrompts.plannerSystem(language).toByteArray(Charsets.UTF_8)
+            val second = ModelPrompts.plannerSystem(language).toByteArray(Charsets.UTF_8)
+            assertArrayEquals("$language system prompt changed between constructions", first, second)
+            val prompt = String(first, Charsets.UTF_8)
+            for (token in listOf("settings", "persona.agentName", "persona.ownerName", "appearance.theme", "live.fps")) {
+                assertTrue("$language prompt never mentions $token", prompt.contains(token))
+            }
+            for (page in listOf("model", "voice", "pairing", "approval", "appearance", "schedules", "shortcuts", "live")) {
+                assertTrue("$language prompt never names the $page page", prompt.contains(page))
+            }
+            assertTrue("$language prompt names the JSON key", prompt.contains("\"settings\""))
         }
     }
 

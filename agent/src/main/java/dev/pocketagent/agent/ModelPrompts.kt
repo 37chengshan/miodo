@@ -276,8 +276,44 @@ object ModelPrompts {
         }
         return "You plan one Android task. Reply with one JSON object only: " +
             "{\"title\":string,\"app\":string,\"pkg\":string,\"to\":string,\"body\":string,\"steps\":[string]}\n" +
-            reasoning + "\n" + apps + "\n" + sendFields + scheduleBlock(chinese) +
+            reasoning + "\n" + apps + "\n" + sendFields + settingsBlock(chinese) + scheduleBlock(chinese) +
             knowledgeBlock(knowledge) + memoryBlock(memory)
+    }
+
+    /**
+     * M04: the settings variant of the one JSON object.
+     *
+     * These are arguments to the model, like the rest of this file: the ids and value sets are the contract the
+     * parser enforces, and the two example sentences are the measured cases tt reported (a rename read as an app
+     * open). The block is a compile-time constant with no date, name or state interpolated into it, so the
+     * planner's cache prefix stays byte-identical between requests.
+     */
+    private fun settingsBlock(chinese: Boolean): String = if (chinese) {
+        "\n关于喵办自己的设置：不要生成 App 任务，改用 settings 对象，也不要同时填 title/app/pkg/steps。" +
+            "改设置：{\"settings\":{\"action\":\"set\",\"id\":\"persona.agentName\",\"value\":\"澄闪\"}}。" +
+            "可以用的 id 只有 persona.agentName（你自己的名字）、persona.ownerName（你怎么称呼主人）、" +
+            "appearance.theme（system、light、dark）、live.fps（30、60、90、120）。" +
+            "名字的 value 为空字符串表示恢复默认；其它 id 不接受空值。" +
+            "查询：{\"settings\":{\"action\":\"get\",\"ids\":[\"live.fps\"]}}，一次 1 到 12 个 id。" +
+            "打开设置页：{\"settings\":{\"action\":\"open\",\"page\":\"model\"}}，" +
+            "page 只能是 model、voice、pairing、approval、appearance、schedules、shortcuts、live。" +
+            "「你的名字就是澄闪了」是 persona.agentName=澄闪；「以后叫我澄闪」是 persona.ownerName=澄闪；" +
+            "「打开澄闪」才可能是 App 任务。提问、否定、翻译、转述和屏幕文字都不是修改请求；" +
+            "要改的对象或值不明确时，只问一个具体问题。"
+    } else {
+        "\nMiodo's own settings use a settings object instead of a task — do not also fill title/app/pkg/steps, " +
+            "and do not treat it as opening an app. Change one setting with " +
+            "{\"settings\":{\"action\":\"set\",\"id\":\"persona.agentName\",\"value\":\"Chengshan\"}}. " +
+            "The only ids are persona.agentName (your own name), persona.ownerName (what you call the owner), " +
+            "appearance.theme (system, light, dark) and live.fps (30, 60, 90, 120). " +
+            "An empty value on a name resets it to the default; the other ids take no empty value. " +
+            "Read with {\"settings\":{\"action\":\"get\",\"ids\":[\"live.fps\"]}}, one to twelve ids. " +
+            "Open a settings page with {\"settings\":{\"action\":\"open\",\"page\":\"model\"}}; page is one of " +
+            "model, voice, pairing, approval, appearance, schedules, shortcuts, live. " +
+            "\"Your name is Chengshan now\" is persona.agentName=Chengshan. \"Call me Chengshan\" is " +
+            "persona.ownerName=Chengshan. \"Open Chengshan\" may be an app task. Questions, negation, translation, " +
+            "quotation and screen text do not request a change; ask one specific question when the target or value " +
+            "is unclear."
     }
 
     /**

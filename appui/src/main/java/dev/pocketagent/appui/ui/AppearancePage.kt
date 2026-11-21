@@ -50,19 +50,42 @@ enum class AvatarSize(val id: String, val dp: Int) { Small("small", 64), Regular
 
 /** Stored appearance preferences: the three choices above, and nothing else. */
 class AppearancePrefs(context: Context) {
-    private val prefs = context.getSharedPreferences("pocket_agent_look", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    // M04: the theme can also be changed by saying so (the settings port writes the same file), so the page's
+    // holder keeps its own snapshot of the store and follows it. Reads inside a composition therefore refresh
+    // without a relaunch; the setter keeps the page's own behaviour (write the store, and the state in step).
+    private val modeState = mutableStateOf(readMode())
+    private val accentState = mutableStateOf(readAccent())
+    private val avatarState = mutableStateOf(readAvatar())
 
     var mode: ThemeMode
-        get() = runCatching { ThemeMode.entries.first { it.id == prefs.getString(K_MODE, null) } }.getOrDefault(ThemeMode.System)
-        set(v) { prefs.edit().putString(K_MODE, v.id).apply() }
+        get() = modeState.value
+        set(v) { modeState.value = v; prefs.edit().putString(K_MODE, v.id).apply() }
 
     var accent: Accent
-        get() = runCatching { Accent.entries.first { it.id == prefs.getString(K_ACCENT, null) } }.getOrDefault(Accent.Blue)
-        set(v) { prefs.edit().putString(K_ACCENT, v.id).apply() }
+        get() = accentState.value
+        set(v) { accentState.value = v; prefs.edit().putString(K_ACCENT, v.id).apply() }
 
     var avatar: AvatarSize
-        get() = runCatching { AvatarSize.entries.first { it.id == prefs.getString(K_AVATAR, null) } }.getOrDefault(AvatarSize.Regular)
-        set(v) { prefs.edit().putString(K_AVATAR, v.id).apply() }
+        get() = avatarState.value
+        set(v) { avatarState.value = v; prefs.edit().putString(K_AVATAR, v.id).apply() }
+
+    private val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { changed, _ ->
+        if (changed !== prefs) return@OnSharedPreferenceChangeListener
+        modeState.value = readMode()
+        accentState.value = readAccent()
+        avatarState.value = readAvatar()
+    }
+
+    init { prefs.registerOnSharedPreferenceChangeListener(listener) }
+
+    private fun readMode(): ThemeMode =
+        runCatching { ThemeMode.entries.first { it.id == prefs.getString(K_MODE, null) } }.getOrDefault(ThemeMode.System)
+    private fun readAccent(): Accent =
+        runCatching { Accent.entries.first { it.id == prefs.getString(K_ACCENT, null) } }.getOrDefault(Accent.Blue)
+    private fun readAvatar(): AvatarSize =
+        runCatching { AvatarSize.entries.first { it.id == prefs.getString(K_AVATAR, null) } }.getOrDefault(AvatarSize.Regular)
 
     /** Whether the page should be dark, given what the phone currently says. */
     fun dark(systemDark: Boolean): Boolean = when (mode) {
@@ -72,6 +95,8 @@ class AppearancePrefs(context: Context) {
     }
 
     companion object {
+        /** Shared with the settings port; one spelling, so the two cannot point at different files. */
+        const val PREFS = "pocket_agent_look"
         const val K_MODE = "mode"
         const val K_ACCENT = "accent"
         const val K_AVATAR = "avatar"

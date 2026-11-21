@@ -169,6 +169,14 @@ data class AgentPlan(
      * it has at least two entries.
      */
     val subtasks: List<Subtask> = emptyList(),
+    /**
+     * M04: when the sentence was a request about Miodo's *own* settings, that request instead of a task.
+     *
+     * Non-null means the two other shapes this send could have taken — a schedule to save, a task to run — do not
+     * happen at all: the session applies the request and answers, without resolving a package, building a
+     * display or creating a task row. Every existing construction site keeps working because null is the default.
+     */
+    val settings: dev.pocketagent.agent.settings.SettingsRequest? = null,
 ) {
     /**
      * Whether this plan sends something to a recipient.

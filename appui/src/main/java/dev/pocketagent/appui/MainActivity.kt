@@ -206,6 +206,11 @@ class MainActivity : ComponentActivity() {
                 else PrefsPlanner(applicationContext),
                 loopPlanner = replay?.let { spec -> dev.pocketagent.agent.ReplayDisplayPlanner.parse(spec) },
                 replayPlan = replayPlan,
+                // M04: one settings port for the process. The host wires navigation later by setting its
+                // `openPage`; until then an open request fails honestly instead of pretending.
+                settingsPort = dev.pocketagent.appui.settings.AppSettings.port
+                    ?: dev.pocketagent.appui.settings.AppSettingsPort(applicationContext)
+                        .also { dev.pocketagent.appui.settings.AppSettings.port = it },
             )
         }
         val gallery = session is FakeSession && intent.getBooleanExtra("gallery", true)

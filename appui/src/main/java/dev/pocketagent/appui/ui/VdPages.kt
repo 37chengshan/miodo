@@ -288,12 +288,44 @@ private fun StepRow(n: Int, title: String, sub: String, last: Boolean = false) {
 
 /** How smooth the live picture is (tt 2026-11-18: 60 by default; 30 / 60 / 90 / 120). The phone's own refresh rate caps it. */
 object LiveFpsPref {
-    val choices = listOf(30, 60, 90, 120)
-    private const val KEY = "live_fps"
-    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("app", Context.MODE_PRIVATE)
+    /** The same closed set the settings parser accepts; the phone's own refresh rate caps each choice. */
+    val choices = dev.pocketagent.agent.settings.SettingId.FPS.map { it.toInt() }
+
+    /** Shared with the settings port: a rate set by saying so is the rate the stream reads. */
+    const val KEY = "live_fps"
+
+    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(
+        dev.pocketagent.appui.settings.SettingsKeys.APP, Context.MODE_PRIVATE,
+    )
+
     /** Read by the stream when it starts and whenever the owner changes it. */
     val current = MutableStateFlow(60)
-    fun load(ctx: Context) { current.value = prefs(ctx).getInt(KEY, 60).takeIf { it in choices } ?: 60 }
+
+    /**
+     * M04: the rate can also be changed by saying so. The listener keeps [current] in step with the store, so an
+     * open live window follows a "把帧率改成 60" without reopening the page.
+     *
+     * Held on the object: SharedPreferences keeps listeners weakly, and this one must outlive the call that
+     * registered it.
+     */
+    private val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { changed, key ->
+        if (key != KEY) return@OnSharedPreferenceChangeListener
+        current.value = changed.getInt(KEY, 60).takeIf { it in choices } ?: 60
+    }
+
+    /** The store instance the listener was registered on; a different one (a test's fresh context) re-registers. */
+    private var listeningTo: android.content.SharedPreferences? = null
+
+    fun load(ctx: Context) {
+        val prefs = prefs(ctx)
+        if (listeningTo !== prefs) {
+            listeningTo?.unregisterOnSharedPreferenceChangeListener(listener)
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            listeningTo = prefs
+        }
+        current.value = prefs.getInt(KEY, 60).takeIf { it in choices } ?: 60
+    }
+
     fun set(ctx: Context, fps: Int) { prefs(ctx).edit().putInt(KEY, fps).apply(); current.value = fps }
 }
 

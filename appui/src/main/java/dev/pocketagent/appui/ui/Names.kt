@@ -33,20 +33,47 @@ import dev.pocketagent.appui.R
  * Kept on this phone only.
  */
 
-const val MAX_NAME = 20
+/** One limit for the card and for 「你的名字就是…」: the value is validated before it reaches this store. */
+const val MAX_NAME = dev.pocketagent.agent.settings.SettingId.NAME_MAX
 
 class Names(context: Context) {
-    private val prefs = context.getSharedPreferences("names", Context.MODE_PRIVATE)
-    var agent by mutableStateOf(prefs.getString("agent", "").orEmpty()); private set
-    var user by mutableStateOf(prefs.getString("user", "").orEmpty()); private set
+    private val prefs = context.getSharedPreferences(
+        dev.pocketagent.appui.settings.SettingsKeys.NAMES, Context.MODE_PRIVATE,
+    )
+    var agent by mutableStateOf(prefs.getString(AGENT, "").orEmpty()); private set
+    var user by mutableStateOf(prefs.getString(USER, "").orEmpty()); private set
     /** The first-launch card has been seen (saved or skipped). */
-    var asked by mutableStateOf(prefs.getBoolean("asked", false)); private set
+    var asked by mutableStateOf(prefs.getBoolean(ASKED, false)); private set
+
+    /**
+     * M04: a name can now also be changed by saying so (the settings port writes the same file). The card's own
+     * state follows the store, so the greeting and the naming page show the new name without a relaunch.
+     *
+     * The listener is a field on purpose: SharedPreferences keeps its listeners weakly, and an inline lambda would
+     * be collected while the value it reads is still wanted.
+     */
+    private val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { changed, key ->
+        if (changed !== prefs) return@OnSharedPreferenceChangeListener
+        when (key) {
+            AGENT -> agent = changed.getString(key, "").orEmpty()
+            USER -> user = changed.getString(key, "").orEmpty()
+            ASKED -> asked = changed.getBoolean(key, false)
+        }
+    }
+
+    init { prefs.registerOnSharedPreferenceChangeListener(listener) }
 
     fun save(agent: String, user: String) {
         this.agent = agent.trim().take(MAX_NAME); this.user = user.trim().take(MAX_NAME); asked = true
-        prefs.edit().putString("agent", this.agent).putString("user", this.user).putBoolean("asked", true).apply()
+        prefs.edit().putString(AGENT, this.agent).putString(USER, this.user).putBoolean(ASKED, true).apply()
     }
-    fun skip() { asked = true; prefs.edit().putBoolean("asked", true).apply() }
+    fun skip() { asked = true; prefs.edit().putBoolean(ASKED, true).apply() }
+
+    private companion object {
+        const val AGENT = dev.pocketagent.appui.settings.SettingsKeys.NAMES_AGENT
+        const val USER = dev.pocketagent.appui.settings.SettingsKeys.NAMES_USER
+        const val ASKED = dev.pocketagent.appui.settings.SettingsKeys.NAMES_ASKED
+    }
 }
 
 val LocalNames = staticCompositionLocalOf<Names> { error("no Names") }

@@ -1,0 +1,137 @@
+package dev.pocketagent.agent.settings
+
+/**
+ * M04: the app's own settings the owner may change by saying so.
+ *
+ * A **closed** set on purpose. The model proposes one of these ids; the runtime, not the model, decides what the
+ * id means, what values it accepts and which store it reaches. An id outside this set can never reach a store,
+ * because [SettingsJson] turns it into a question instead of a write.
+ *
+ * The first batch is names, appearance and the live preview rate: all local preferences with no outside effect.
+ */
+enum class SettingId(val wire: String) {
+    /** The assistant's own name: 「你的名字就是澄闪了」. */
+    AgentName("persona.agentName"),
+
+    /** What the assistant calls the owner: 「以后叫我澄闪」. */
+    OwnerName("persona.ownerName"),
+
+    /** The appearance mode, spelled exactly like the appearance page's ids. */
+    Theme("appearance.theme"),
+
+    /** The live preview's target rate, in frames per second. */
+    LiveFps("live.fps");
+
+    /**
+     * The value this id stores, after the normalisation every writer shares, or null when the value is not one
+     * this id accepts. An empty name is the deliberate "clear, go back to the default"; no other id has a clear.
+     *
+     * Normalisation is here rather than in the adapter so two stores (the chat path and the settings page) cannot
+     * disagree about what "a valid name" is.
+     */
+    fun normalize(raw: String): String? = when (this) {
+        AgentName, OwnerName -> normalizeName(raw)
+        Theme -> raw.trim().lowercase().takeIf { it in THEMES }
+        LiveFps -> raw.trim().takeIf { it in FPS }
+    }
+
+    companion object {
+        /** The same limit the naming card uses (`MAX_NAME` in the app). */
+        const val NAME_MAX = 20
+
+        val THEMES: List<String> = listOf("system", "light", "dark")
+
+        /** The live preview's existing choices: 30 / 60 / 90 / 120. The phone's own refresh rate caps them. */
+        val FPS: List<String> = listOf("30", "60", "90", "120")
+
+        fun ofWire(value: String?): SettingId? = entries.firstOrNull { it.wire == value }
+
+        private fun normalizeName(raw: String): String? {
+            val trimmed = raw.trim()
+            // Control characters are refused rather than stripped: a name that needs invisible characters to
+            // look right is a paste accident, and silently keeping a cleaned version is the kind of guess the
+            // parser is not allowed to make.
+            if (trimmed.any { it.isISOControl() }) return null
+            val normalized = java.text.Normalizer.normalize(trimmed, java.text.Normalizer.Form.NFC).trim()
+            if (normalized.any { it.isISOControl() }) return null
+            if (normalized.length > NAME_MAX) return null
+            return normalized
+        }
+    }
+}
+
+/**
+ * One change the owner explicitly asked for, with its already-normalized value.
+ *
+ * `value` empty means "clear that setting back to the default"; only the name ids accept it (see [SettingId]).
+ */
+data class SettingChange(val id: SettingId, val value: String) {
+    val clears: Boolean get() = value.isEmpty()
+}
+
+/** Why a settings proposal could not be carried out as it arrived. */
+enum class SettingProblem {
+    UnknownSetting,
+    UnknownPage,
+    InvalidValue,
+    MissingValue,
+    BadShape,
+    TooManyIds,
+}
+
+/** The pages the settings tools may navigate to. Navigation only: the page itself does the work. */
+enum class SettingsPage(val wire: String) {
+    Model("model"),
+    Voice("voice"),
+    Pairing("pairing"),
+    Approval("approval"),
+    Appearance("appearance"),
+    Schedules("schedules"),
+    Shortcuts("shortcuts"),
+    Live("live");
+
+    companion object {
+        fun ofWire(value: String?): SettingsPage? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+/**
+ * What the planner's `settings` object asked for, after the runtime's own validation.
+ *
+ * [Clarify] is a first-class outcome rather than an exception: an unknown id or an impossible value is the
+ * owner's sentence not being specific enough, and the honest answer is one question — never a guess at a value.
+ */
+sealed interface SettingsRequest {
+    data class Set(val change: SettingChange) : SettingsRequest
+    // Fully qualified: inside SettingsRequest, the unqualified `Set` is this interface's own `Set` proposal.
+    data class Get(val ids: kotlin.collections.Set<SettingId>) : SettingsRequest
+    data class Open(val page: SettingsPage) : SettingsRequest
+    data class Clarify(val problem: SettingProblem) : SettingsRequest
+}
+
+/** The result of a write that has already been read back. */
+sealed interface SettingWriteResult {
+    data class Written(val value: String) : SettingWriteResult
+    data class Failed(val problem: SettingProblem) : SettingWriteResult
+}
+
+/**
+ * Where settings live. The engine speaks this interface; the app supplies its SharedPreferences-backed adapter.
+ *
+ * [write] must read the value back before answering: a store that silently kept the old value is a failed write,
+ * not a success the owner was told about.
+ */
+interface SettingsPort {
+    fun read(ids: Set<SettingId>): Map<SettingId, String?>
+    fun write(change: SettingChange): SettingWriteResult
+    fun open(page: SettingsPage)
+}
+
+/**
+ * Where the sentence being planned came from.
+ *
+ * Only [Owner] — something the owner typed or said in this run — may change a setting. A line replayed from the
+ * queue, or a goal a schedule fired, is not a fresh request: the owner is not looking at it now, and a change
+ * made there would tell them about something they never asked for at that moment.
+ */
+enum class OwnerInputOrigin { Owner, Queue, Schedule }
