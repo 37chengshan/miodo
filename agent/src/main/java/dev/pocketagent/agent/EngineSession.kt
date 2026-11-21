@@ -82,11 +82,6 @@ private object AppKnowledge {
 
 class EngineSession(
     private val context: Context,
-    /**
-     * W3b: where finished runs are written, or null to keep them in memory only (previews, tests, a host with no
-     * storage). One store for the session, one record per run inside it.
-     */
-    private val recordStore: dev.pocketagent.agent.display.RunRecordStore? = null,
     private val planner: Planner = LlmPlanner(context),
     private val clock: () -> Long = System::currentTimeMillis,
     /**
@@ -159,6 +154,11 @@ class EngineSession(
      */
     private val memory: dev.pocketagent.agent.memory.MemoryPort? =
         runCatching { dev.pocketagent.agent.memory.MemoryRuntime.of(context.applicationContext) }.getOrNull(),
+    /**
+     * W3b: where finished runs are written, or null to keep them in memory only (previews, tests, a host with no
+     * storage). One store for the session, one record per run inside it.
+     */
+    private val recordStore: dev.pocketagent.agent.display.RunRecordStore? = null,
 ) : AgentSession {
     private val mutable = MutableStateFlow(AgentUiState())
 
