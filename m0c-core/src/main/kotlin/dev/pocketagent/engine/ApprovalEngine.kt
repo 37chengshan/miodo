@@ -131,6 +131,21 @@ class ApprovalEngine(
         gate.precheck(request)?.let { refusal ->
             return refuse(refusal, request.actionId, approval = null)
         }
+        // M11: a system intent is judged before anything is prepared, and before the owner is asked what the
+        // answer would be about: what the numbers say, then which app would receive it. A refusal here costs
+        // nothing — no capture, no card, no shell command — which is the point of checking this early, and it is
+        // what keeps "the owner approved an alarm, then the phone turned out to have no clock app" from happening.
+        (request.params as? ActionParams.System)?.let { sys ->
+            when (val verdict = dev.pocketagent.sysintent.SystemIntents.check(sys.intent, config.intentHandlers.resolve(sys.intent))) {
+                is dev.pocketagent.sysintent.SystemIntentResult.Refused ->
+                    return reject(request.actionId, verdict.code.wire, approval = null)
+                // The owner's word is required: the classification below takes the outward-intent path, which is
+                // the one place that asks and that binds the ticket to the event itself.
+                is dev.pocketagent.sysintent.SystemIntentResult.NeedsOwner -> Unit
+                // Nothing stands in the way: the intent is this caller's to send.
+                dev.pocketagent.sysintent.SystemIntentResult.Started -> Unit
+            }
+        }
 
         val observation = observationBackend.observe(taskId, epoch)
         if (stopBlocks()) return stopped(request.actionId)

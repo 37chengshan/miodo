@@ -7,7 +7,11 @@ import dev.pocketagent.contracts.AuthResult
 import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.contracts.Stage
+import dev.pocketagent.contracts.ActionResult
+import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.engine.TaskState
+import dev.pocketagent.sysintent.IntentHandler
+import dev.pocketagent.sysintent.IntentHandlerAnswer
 import dev.pocketagent.sysintent.SettingsPage
 import dev.pocketagent.sysintent.SystemIntent
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -182,5 +186,41 @@ class SystemIntentApprovalTest {
         assertTrue(facts == null, "an alarm has no card facts; only intents that need a card do")
         assertFalse(dev.pocketagent.sysintent.SystemIntents.need(SystemIntent.SetAlarm(7, 30)) ==
             dev.pocketagent.sysintent.ApprovalNeed.OWNER_CARD)
+    }
+
+    @Test
+    fun thirdPartyHandlerNeverReceivesPreparedIntent() {
+        // A phone whose alarm intent resolves to a store-installed clock app. The system's own app is the only one
+        // that may receive an intent we built: "the system sets the alarm" cannot quietly mean "some app does".
+        val world = ScenarioWorld("intent-third-party")
+            .withIntentHandler(IntentHandlerAnswer.Found(IntentHandler("com.example.clock", system = false)))
+        var asked = 0
+        world.onAuth = { asked++; AuthResult.SUCCESS }
+        var dispatched = 0
+        world.onDispatch = { dispatched++; ActionResult(ActionStatus.COMPLETED, "intent") }
+
+        val result = world.engine.submit(request(SystemIntent.SetAlarm(hour = 7, minute = 30)))
+
+        assertEquals("third_party_handler", result.action.reason)
+        assertEquals(0, asked, "a phone that cannot set it must not ask the owner to")
+        assertTrue(world.inputBackend.prepared.isEmpty(), "nothing is prepared for a third-party handler")
+        assertEquals(0, dispatched, "and nothing is sent")
+        assertEquals(0, world.inputBackend.physicalInjections)
+    }
+
+    @Test
+    fun aHandlerInAnotherProfileIsRefusedRatherThanSentIntoIt() {
+        // A work-profile copy's screens are not the ones this task can see: sending the alarm there would set
+        // something on a display nothing here can observe, and the owner's card would be about the wrong phone.
+        val world = ScenarioWorld("intent-work-profile")
+            .withIntentHandler(
+                IntentHandlerAnswer.Found(IntentHandler("com.android.deskclock", system = true, currentProfile = false)),
+            )
+
+        val result = world.engine.submit(request(SystemIntent.SetAlarm(hour = 7, minute = 30)))
+
+        assertEquals("work_profile", result.action.reason)
+        assertTrue(world.inputBackend.prepared.isEmpty())
+        assertEquals(0, world.inputBackend.physicalInjections)
     }
 }

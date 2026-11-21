@@ -145,4 +145,17 @@ class DisplayBindingTest {
         val r2 = world.engine.submit(second).action.reason
         assertTrue(r1 != null || r2 != null, "one of the two must be refused across an incarnation change")
     }
+
+    @Test
+    fun injectedActionCannotHitOwnApprovalOverlay() {
+        // The card's own "Allow" button lives in our package's overlay window. A tap the model proposed that lands
+        // on it would be the model answering its own question, so `own_ui` refuses it — and a bound display does not
+        // change that: the binding decides *which* screen, never *whose* window.
+        val world = ScenarioWorld("vd-own-overlay").withVirtualDisplay(displayId = 4)
+        val overlay = world.ownUiRequest().let { it.copy(target = it.target.copy(displayId = 4)) }
+
+        assertEquals("own_ui", world.engine.submit(overlay).action.reason)
+        assertTrue(world.inputBackend.prepared.isEmpty(), "nothing is prepared for our own overlay")
+        assertEquals(0, world.inputBackend.physicalInjections, "and nothing is injected into it")
+    }
 }

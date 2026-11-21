@@ -71,6 +71,15 @@ class ScenarioWorld(
         ActionResult(ActionStatus.COMPLETED, "fake_input")
     }
     var onAuth: (Approval) -> AuthResult = { AuthResult.SUCCESS }
+    /**
+     * How the engine answers "which app would receive a system intent".
+     *
+     * [dev.pocketagent.sysintent.IntentHandlerResolver.UNKNOWN] means this host cannot look — which is what a JVM
+     * replay is — so an intent test that wants a phone's answer replaces it. The engine reads it from the config,
+     * so [withIntentHandler] rebuilds.
+     */
+    var intentHandlers: dev.pocketagent.sysintent.IntentHandlerResolver =
+        dev.pocketagent.sysintent.IntentHandlerResolver.UNKNOWN
     var onBeforeEnqueue: (() -> Unit)? = null
     var onAfterFinalObservation: (() -> Unit)? = null
     var stopElapsedMs: Long = -1L
@@ -109,6 +118,7 @@ class ScenarioWorld(
             recipientRef = "title",
             targetActivity = targetActivity,
             displayBindings = displayBindings,
+            intentHandlers = intentHandlers,
         )
 
     private val hooks = EngineHooks { _, _ -> onBeforeEnqueue?.invoke() }
@@ -129,6 +139,13 @@ class ScenarioWorld(
             dev.pocketagent.engine.AdmissionHooks { _, _ -> onAfterFinalObservation?.invoke() },
             serviceFlight = serviceFlight,
         )
+
+    /** Answers every intent with [answer], as a phone with that handler would, and rebuilds the engine. */
+    fun withIntentHandler(answer: dev.pocketagent.sysintent.IntentHandlerAnswer): ScenarioWorld {
+        intentHandlers = dev.pocketagent.sysintent.IntentHandlerResolver { answer }
+        engine = buildEngine()
+        return this
+    }
 
     fun restartProcess() {
         engine = buildEngine()

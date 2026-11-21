@@ -123,5 +123,6 @@ object IntentCommand {
         SettingsPage.DISPLAY -> "android.settings.DISPLAY_SETTINGS"
         SettingsPage.SOUND -> "android.settings.SOUND_SETTINGS"
         SettingsPage.APP_DETAILS -> "android.settings.APPLICATION_DETAILS_SETTINGS"
+        SettingsPage.DATE -> "android.settings.DATE_SETTINGS"
     }
 }

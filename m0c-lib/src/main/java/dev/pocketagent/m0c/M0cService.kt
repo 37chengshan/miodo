@@ -1670,6 +1670,9 @@ class M0cService : AccessibilityService() {
             targetActivity = if (targetPackage == packageName) inboxComponent() else null,
             serviceSessionId = serviceSessionId,
             displayBindings = displayBindings,
+            // M11: who would receive a system intent, asked before the owner is. A phone with no clock app then
+            // refuses an alarm instead of putting a card up for one it cannot set.
+            intentHandlers = PackageManagerIntentHandlers(this),
         )
         val store: JournalStore = HookedJournalStore(JsonlJournalStore(paths.journal))
         journalStore = store
@@ -2286,10 +2289,11 @@ class M0cService : AccessibilityService() {
             seconds = extras.getStringExtra("seconds")?.toIntOrNull() ?: 60,
             label = extras.getStringExtra("label"),
         )
-        "settings" -> dev.pocketagent.sysintent.SystemIntent.OpenSettings(
-            dev.pocketagent.sysintent.SettingsPage.fromWire(extras.getStringExtra("page"))
-                ?: dev.pocketagent.sysintent.SettingsPage.WIFI,
-        )
+        // M11: an unknown page is refused rather than snapped to the nearest one. Silently opening WIFI when the
+        // caller asked for something this phone does not whitelist is the kind of "close enough" that makes a
+        // debug leg lie about what it tested.
+        "settings" -> dev.pocketagent.sysintent.SettingsPage.fromWire(extras.getStringExtra("page"))
+            ?.let { dev.pocketagent.sysintent.SystemIntent.OpenSettings(it) }
         "event" -> dev.pocketagent.sysintent.SystemIntent.AddEvent(
             title = extras.getStringExtra("title") ?: "自检日程",
             beginMs = System.currentTimeMillis() + 3_600_000L,

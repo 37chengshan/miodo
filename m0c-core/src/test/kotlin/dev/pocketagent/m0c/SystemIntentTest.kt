@@ -3,12 +3,28 @@ package dev.pocketagent.m0c
 import dev.pocketagent.contracts.ActionParams
 import dev.pocketagent.engine.SensitivityReason
 import dev.pocketagent.engine.SensitivityRules
+import dev.pocketagent.contracts.AuthResult
+import dev.pocketagent.engine.ApprovalTokenStore
+import dev.pocketagent.engine.DispatchGate
+import dev.pocketagent.engine.EngineConfig
+import dev.pocketagent.engine.EngineHooks
+import dev.pocketagent.engine.JournalWriter
+import dev.pocketagent.engine.Mutations
+import dev.pocketagent.engine.ServiceFlight
+import dev.pocketagent.engine.StopController
+import dev.pocketagent.engine.TaskOwnership
+import dev.pocketagent.engine.TaskState
+import dev.pocketagent.journal.InMemoryJournalStore
 import dev.pocketagent.sysintent.ApprovalNeed
+import dev.pocketagent.sysintent.IntentCommand
+import dev.pocketagent.sysintent.Refusal
 import dev.pocketagent.sysintent.SettingsPage
 import dev.pocketagent.sysintent.SystemIntent
 import dev.pocketagent.sysintent.SystemIntents
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -210,5 +226,113 @@ class SystemIntentTest {
         val params = ActionParams.System(SystemIntent.SetAlarm(7, 30))
         assertTrue(params is ActionParams.System)
         assertFalse(params is ActionParams.Tap)
+    }
+
+    // --- M11: the pre-flight, the gate, and the numbers --------------------------------------------------
+
+    @Test
+    fun beforeApprovalDoesNotPrepareOrStart() {
+        // The engine asks before it dispatches; the gate must not be a way around that. Called directly with no
+        // approval, an outward intent stops **before** `prepare` — and `prepare` is where an intent is built for a
+        // launch. Moving this check below it would leave the intent prepared and the owner asked about nothing.
+        val clock = FakeClock()
+        val input = FakeInputBackend()
+        val gate = DispatchGate(
+            config = EngineConfig(taskId = TASK_ID, ownPackage = OWN_PKG, targetPackage = TARGET_PKG, epoch = 1L),
+            clock = clock,
+            journal = JournalWriter(InMemoryJournalStore(), clock),
+            stopController = StopController(clock),
+            tokens = ApprovalTokenStore(),
+            mutations = Mutations(),
+            hooks = EngineHooks.NONE,
+            inputBackend = input,
+            serviceFlight = ServiceFlight(),
+        )
+        val observation = ScenarioWorld("intent-gate-observation").current
+        val intent = SystemIntent.AddEvent(title = "季度会", beginMs = 1_700_000_000_000)
+        val outcome = gate.dispatch(
+            request = requestWith(ActionParams.System(intent)),
+            approval = null,
+            capturedOwner = TaskOwnership(TASK_ID, 1L),
+            liveOwner = { TaskOwnership(TASK_ID, 1L) },
+            sensitive = false,
+            expectedTargetDigest = null,
+            expectedEffectDigest = null,
+            preBubbleCount = 0,
+            observedGeneration = 1L,
+            fallbackObservation = observation,
+        )
+        assertFalse(outcome.dispatched, "nothing may reach the input layer unapproved")
+        assertEquals("not_approved", outcome.result.reason)
+        assertTrue(input.prepared.isEmpty(), "prepare must not run before the owner has answered")
+        assertEquals(0, input.physicalInjections)
+
+        // And the engine itself stops even earlier: the owner is asked, and nothing is prepared while the answer
+        // is outstanding. (The world's authenticator answers at once; what matters is that the ask happened and
+        // that the input layer never saw the intent.) A "no" then ends it with nothing sent.
+        val world = ScenarioWorld("intent-engine-waits")
+        world.onAuth = { AuthResult.CANCEL }
+        val flow = world.engine.submit(
+            requestWith(ActionParams.System(intent)).copy(actionId = "act-wait"),
+        )
+        assertEquals(1, world.authenticator.approvals.size, "the owner is asked once")
+        assertTrue(world.inputBackend.prepared.isEmpty(), "nothing is prepared while the answer is outstanding")
+        assertEquals(0, world.inputBackend.physicalInjections, "and nothing is sent")
+        assertNotEquals(TaskState.COMPLETED, flow.state)
+    }
+
+    @Test
+    fun invalidExtrasAreRefusedWithoutLaunch() {
+        // One case per tool, because each is a different place a wrong number can come from. The previous code
+        // coerced them (a 25th hour became 23, a zero-second timer became one), which quietly actuated something
+        // nobody asked for; each of these is refused with the code that says the numbers are wrong.
+        val cases = listOf(
+            "alarm-hour" to SystemIntent.SetAlarm(hour = 25, minute = 0),
+            "alarm-minute" to SystemIntent.SetAlarm(hour = 7, minute = 60),
+            "alarm-day" to SystemIntent.SetAlarm(hour = 7, minute = 30, days = listOf(8)),
+            "timer-zero" to SystemIntent.SetTimer(seconds = 0),
+            "timer-too-long" to SystemIntent.SetTimer(seconds = SystemIntents.MAX_TIMER_SECONDS + 1),
+            "event-end" to SystemIntent.AddEvent(
+                title = "开会",
+                beginMs = 1_700_000_000_000,
+                endMs = 1_700_000_000_000,
+            ),
+            "event-title" to SystemIntent.AddEvent(title = " ", beginMs = 1_700_000_000_000),
+        )
+        cases.forEach { (name, intent) ->
+            val world = ScenarioWorld("intent-invalid-$name")
+            val flow = world.engine.submit(
+                requestWith(ActionParams.System(intent)).copy(actionId = "act-$name"),
+            )
+            assertEquals("invalid_extras", flow.action.reason, "$name: the numbers are wrong")
+            assertTrue(world.inputBackend.prepared.isEmpty(), "$name: nothing is prepared")
+            assertEquals(0, world.inputBackend.physicalInjections, "$name: nothing is launched")
+        }
+
+        // The bounds are ranges, not a blanket refusal: the well-formed ends of each are accepted.
+        assertNull(SystemIntents.invalid(SystemIntent.SetAlarm(hour = 0, minute = 0, days = listOf(1, 7))))
+        assertNull(SystemIntents.invalid(SystemIntent.SetAlarm(hour = 23, minute = 59)))
+        assertNull(SystemIntents.invalid(SystemIntent.SetTimer(seconds = 1)))
+        assertNull(SystemIntents.invalid(SystemIntent.SetTimer(seconds = SystemIntents.MAX_TIMER_SECONDS)))
+        assertNull(SystemIntents.invalid(SystemIntent.AddEvent("x", 1, endMs = 2)))
+    }
+
+    @Test
+    fun unknownSettingsPageIsNotSupported() {
+        // The whitelist is the whole guarantee: "open something similar" is exactly what it forbids. A page that is
+        // not on it gets the code, and the list stays closed.
+        assertEquals(Refusal.NotSupported, SystemIntents.settingsRefusal("developer_options"))
+        assertEquals(Refusal.NotSupported, SystemIntents.settingsRefusal(null))
+        assertNull(SystemIntents.settingsRefusal("wifi"))
+        assertNull(SystemIntents.settingsRefusal("date"), "DATE is on the whitelist now")
+
+        // Every page has a sendable shell form too — a page added without one would fail to compile, and this fails
+        // if a page is ever added with no mapping.
+        SettingsPage.entries.forEach { page ->
+            assertNotNull(
+                IntentCommand.forDisplay(SystemIntent.OpenSettings(page), displayId = 33),
+                "no shell command for $page",
+            )
+        }
     }
 }

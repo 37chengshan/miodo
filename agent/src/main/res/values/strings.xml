@@ -83,6 +83,13 @@
     <string name="agent_trigger_finished">定时任务已完成。</string>
     <string name="agent_reason_locked">你一直没解锁手机，我先停下了。解锁后再让我试一次</string>
     <string name="agent_mute_failed">暂时没法把「%1$s」静音，它可能会出声</string>
+    <string name="agent_intent_no_handler">这台手机没有能接手这个操作的应用</string>
+    <string name="agent_intent_third_party_handler">能接手的是一个第三方应用，不是系统自带的，我没有把操作交给它</string>
+    <string name="agent_intent_work_profile">能接手这个操作的应用在另一个用户资料里，那边的屏幕我看不到</string>
+    <string name="agent_intent_not_approved">这一步还没得到你的确认，所以什么都没有发生</string>
+    <string name="agent_intent_invalid_extras">时间或数字不对，我没有去设置它</string>
+    <string name="agent_intent_launch_failed">手机接受了这个操作，但没能打开它</string>
+    <string name="agent_intent_not_supported">这台手机不支持用这种方式完成这个操作</string>
     <string name="agent_accessibility_off">手机操作助手被关掉了，我看不到屏幕。去系统设置的无障碍里打开，或者让我替你打开（默认不会自己动）</string>
     <string name="agent_accessibility_repaired">手机操作助手刚才是关着的，我已经替你重新打开了</string>
     <string name="agent_accessibility_repair_failed">手机操作助手是关着的，我没能替你打开，去系统设置的无障碍里手动打开吧</string>

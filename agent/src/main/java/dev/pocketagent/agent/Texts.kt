@@ -200,6 +200,21 @@ enum class TextKey {
     LoopStopped,
 
     /**
+     * M11: the seven ways a system intent (an alarm, a countdown, a calendar event, a settings page) can fail.
+     *
+     * One key per refusal code, because each is a different next step: no clock app means "do it on the screen",
+     * a third-party handler means "this phone's clock is not the system one", a 25th hour means "the model asked
+     * for something that is not a time". The codes themselves live in `dev.pocketagent.sysintent.Refusal`.
+     */
+    IntentNoHandler,
+    IntentThirdPartyHandler,
+    IntentWorkProfile,
+    IntentNotApproved,
+    IntentInvalidExtras,
+    IntentLaunchFailed,
+    IntentNotSupported,
+
+    /**
      * "Couldn't mute %1$s — it may make sound."
      *
      * Said once when a mute was wanted and did not take (no shell channel, the platform refused the write, or the
