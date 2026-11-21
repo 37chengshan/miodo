@@ -81,3 +81,51 @@ done 那步带 verdict 让人能在时间线上看到；文案只说核对得到
    （一个参数），但那是 C 正在改的构造点，我留给你接。`ModelDisplayPlanner` 的故障转移同理——它是另一条 planning
    路径，接法与 `LlmPlanner` 相同（同一个 `ProviderFailover` 与 `ProviderListStore`）。
 3. **`StopSummary` 的调用点**同样在停止/交还路径上，属于 C 的改动范围。
+
+## 6. FIX1：三个调用点（主控：也归你接）
+
+三处都接上了，**每处配一条测试，删掉接线就会红**——这是「真的接通了」唯一说得过去的意思。
+
+### 1. `DisplayRun` → `RunObserver`
+
+`DisplayRun` 多一个 `observer` 参数（默认 `LoopObserver.NONE`，所以既有调用点与测试一行都不用改），
+`EngineSession` 每次运行**新建**一个 `RunObserver(store, runId, onVerdict)` 传进去。
+
+「每次运行新建」不是随手写的：共用一个会让两个任务的时间线交织在一起。
+
+`EngineSession` 另外暴露 `runObserver` 与 `verdictForRun`，页面要看判定时直接读，不需要轮询。
+
+### 2. `ModelDisplayPlanner` → `PlannerFailover`
+
+`PlannerFailover` 是**同一个** `ProviderFailover` + `Failover` 的薄封装——不是第二份策略实现。它只做策略做不到
+的那部分：给下一个 profile 建 client、把请求改成那家的模型名。
+
+- 429 → 切到第二家（测试断言第二家真的被调用了一次）。
+- **401 → 报出来，第二家一次都不碰**（与 `LlmPlanner` 同一条规则）。
+- 第一次尝试成功 → 列表一次都不看。
+
+### 3. 停止/交还路径 → `StopSummary`
+
+交还时在原有的原因后面追加摘要（「做了几步 / 哪几步改了东西 / 哪几步确认不了 / 没做的是哪些」），
+数据来自 `RunObserver` 的时间线——它本来就在记。**不调模型**。
+
+`StopSummary.lines` 在没有记录时返回空列表，所以交还路径只显示原因，不会多出一段空话。
+
+### 一个只有接线测试能抓到的 bug
+
+**第一次切换从来没被记录。** `onSwitch` 只在**内层** catch 里触发，而最常见的情况是「第一家失败、第二家成功」——
+那次切换在记录里**不留任何痕迹**，恰恰是主人最需要看到的那一条。现在把调用方自己的失败作为第一次切换的原因。
+
+组件测试抓不到这个：`Failover.record` 的单元测试是绿的，`PlannerFailover` 的行为也对，**少的是那一次回调**。
+
+### 测试（新增 10 条，`WiringTest`）
+
+完成一次运行 → `RunRecordStore` 里真的多一条、`latest` 会更新、verdict 回调被调用；观察者按循环的调用顺序收到
+`obs/done`；`PlannerFailover` 429 切到第二家且记录切换、401 不切、首次成功不看列表；`StopSummary` 说清做了几步 /
+确认不了 / 没做什么、什么都没做时说「还没开始」；观察者的时间线正是摘要读的那份；默认 `NONE` 不改变任何既有行为。
+
+## 7. 状态
+
+- 三个调用点：**已接**（`c9c9add`）。
+- 四模块全量：**未跑**，等主控信号（C 还在跑 10 次串行）。
+- 最新 integrate 仍是 `fd150bd`，没有新东西可合；A/D 提交后需要再合一次。
