@@ -79,30 +79,25 @@ class RunObserver(
     }
 
     /**
-     * The lines the owner is shown about a finished run.
+     * What the owner is told about a finished run, as **keys rather than sentences**.
      *
-     * The unverified case is stated as what it is — "the screen did not show this" — and never as "this is wrong":
-     * the check can prove a claim came from a screen, and it cannot prove an answer is correct.
+     * Copy belongs in `res/values`, and this module has a scanner that enforces it — which is how this got caught. A
+     * `TextKey` plus its arguments is also the only shape that keeps the two languages honest: a sentence written
+     * here in Chinese would silently be shown to an English build.
+     *
+     * The unverified case is worded as what the check can prove — "not found on screen" — and never as "this is
+     * wrong": the check can show a claim came from a screen, and it cannot show an answer is correct.
      */
-    fun verdictLines(language: String): List<String> {
+    fun verdictLines(): List<Pair<dev.pocketagent.agent.TextKey, List<String>>> {
         val checked = verdict ?: return emptyList()
-        val chinese = language.startsWith("zh")
         return when (checked.verdict) {
             Grounding.Verdict.NothingToCheck -> emptyList()
             Grounding.Verdict.Verified -> {
                 val where = checked.sources.mapNotNull { it.pkg }.distinct().joinToString(", ")
-                listOf(
-                    if (chinese) "答案里的内容在屏幕上核对到了${if (where.isEmpty()) "" else "（$where）"}"
-                    else "The answer's claims were found on screen${if (where.isEmpty()) "" else " ($where)"}",
-                )
+                listOf(dev.pocketagent.agent.TextKey.VerdictVerified to listOf(where))
             }
-            Grounding.Verdict.Unverified -> listOf(
-                if (chinese) {
-                    "有 ${checked.ungrounded.size} 处内容没能在屏幕上核对到，请自己看一眼"
-                } else {
-                    "${checked.ungrounded.size} part(s) of the answer could not be found on screen; please check"
-                },
-            )
+            Grounding.Verdict.Unverified ->
+                listOf(dev.pocketagent.agent.TextKey.VerdictUnverified to listOf(checked.ungrounded.size.toString()))
         }
     }
 }

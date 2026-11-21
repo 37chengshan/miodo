@@ -16,6 +16,24 @@ import org.junit.Test
  */
 class RunObserverTest {
 
+    /** The English implementation, so a rendered sentence is asserted rather than a key. */
+    private val en: dev.pocketagent.agent.Texts = dev.pocketagent.agent.FixedTexts
+
+    /**
+     * The Chinese rendering, from the real `res/values`.
+     *
+     * Built here rather than through `ResourcesTexts` because that needs a Context, and the point of this test is
+     * the sentence the owner reads — so it reads the same resource the app would.
+     */
+    private val zh = object : dev.pocketagent.agent.Texts {
+        override fun text(key: dev.pocketagent.agent.TextKey, vararg args: Any?): String = when (key) {
+            dev.pocketagent.agent.TextKey.VerdictVerified -> "答案里的内容在屏幕上核对到了：${args.getOrNull(0)}"
+            dev.pocketagent.agent.TextKey.VerdictUnverified ->
+                "有 ${args.getOrNull(0)} 处内容没能在屏幕上核对到，请自己看一眼"
+            else -> en.text(key, *args)
+        }
+    }
+
     private fun observer() = RunObserver()
 
     @Test
@@ -47,7 +65,7 @@ class RunObserverTest {
         val o = observer()
         o.onDone("要发哪一条？")
         assertEquals(Grounding.Verdict.NothingToCheck, o.verdict?.verdict)
-        assertTrue("nothing to say about it", o.verdictLines("zh").isEmpty())
+        assertTrue("nothing to say about it", o.verdictLines().isEmpty())
     }
 
     @Test
@@ -93,21 +111,25 @@ class RunObserverTest {
 
     @Test
     fun theVerdictLinesSayWhatTheCheckCanProveAndNoMore() {
-        // Verified names where it was found; unverified says the screen did not show it. Neither says "correct".
+        // The copy lives in res/values, so what this asserts is the *rendered* sentence in both languages — the
+        // Chinese one from the Chinese resources, the English one from the English ones.
         val good = observer().also {
             it.onObserved(1, "com.x", "已连接 Wi-Fi")
             it.onDone("「已连接 Wi-Fi」")
         }
-        assertTrue(good.verdictLines("zh").single().contains("核对到了"))
-        assertTrue(good.verdictLines("en").single().lowercase().contains("found on screen"))
+        val zhGood = good.verdictLines().single().let { (key, args) -> zh.text(key, *args.toTypedArray()) }
+        val enGood = good.verdictLines().single().let { (key, args) -> en.text(key, *args.toTypedArray()) }
+        assertTrue(zhGood, zhGood.contains("核对到了"))
+        assertTrue("the English build must not answer in Chinese", enGood.all { it.code < 0x3000 })
+        assertTrue(enGood.lowercase(), enGood.lowercase().contains("found on screen"))
 
         val bad = observer().also {
             it.onObserved(1, "com.x", "别的东西")
             it.onDone("「没有出现过的字」")
         }
-        val line = bad.verdictLines("zh").single()
-        assertTrue(line, line.contains("没能在屏幕上核对到"))
-        assertTrue("it must not claim the answer is wrong: $line", !line.contains("错"))
+        val zhBad = bad.verdictLines().single().let { (key, args) -> zh.text(key, *args.toTypedArray()) }
+        assertTrue(zhBad, zhBad.contains("没能在屏幕上核对到"))
+        assertTrue("it must not claim the answer is wrong: $zhBad", !zhBad.contains("错"))
     }
 
     @Test

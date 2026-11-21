@@ -136,4 +136,6 @@
     <string name="agent_calendar_handed_over">The calendar is open on your screen — confirm the save there.</string>
     <string name="agent_reason_stalled">it kept doing the same thing on the same screen</string>
     <string name="agent_popup_closed">Closed a popup: %1$s</string>
+    <string name="agent_verdict_verified">The answer\'s claims were found on screen: %1$s</string>
+    <string name="agent_verdict_unverified">%1$s part(s) of the answer could not be found on screen; please check</string>
 </resources>
