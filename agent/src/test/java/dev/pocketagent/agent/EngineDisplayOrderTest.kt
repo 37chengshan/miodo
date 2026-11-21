@@ -75,6 +75,32 @@ class EngineDisplayOrderTest {
     }
 
     @Test
+    fun theFallbackLineIsSaidBeforeTheTargetIsOpenedAndOnlyAfterAnAnswer() {
+        // AUTO-STALL: the shipped path said the line from `scope.launch` and opened the target on the next
+        // line, so the sentence was queued behind the switch it was meant to announce — and on the reported
+        // run it never appeared at all while Settings covered the chat.
+        assertTrue(
+            "the fallback line must not be queued asynchronously",
+            "scope.launch { if (activeRunId == runId) say(texts.text(TextKey.VirtualFellBack)) }" !in session,
+        )
+        val fallback = session.substringAfter("private suspend fun fellBackToOwnerScreen(")
+            .substringBefore("    private suspend fun sayNow(")
+        val say = fallback.indexOf("sayNow(runId, texts.text(TextKey.VirtualFellBack))")
+        assertTrue("Auto says the line on the run's own thread", say >= 0)
+        assertTrue(
+            "and only reaches the owner's screen through the decision",
+            "fallbackDecision(mode, chatVisible())" in fallback,
+        )
+        // The question comes before the launch in the loop: an ask after the launch would announce a switch
+        // that had already happened.
+        val loop = session.substringAfter("val screen = startTaskDisplay(mode, runId)")
+        val ask = loop.indexOf("confirmOpenOnOwnerScreen(")
+        val launch = loop.indexOf("launchTargetFromForeground(")
+        assertTrue("the loop must be able to ask first", ask >= 0)
+        assertTrue("the question comes before the launch", ask < launch)
+    }
+
+    @Test
     fun theRunModeIsMappedInExactlyOnePlace() {
         val mappings = Regex("RunMode\\.[A-Za-z]+ -> dev\\.pocketagent\\.m0c\\.display\\.DisplayMode")
             .findAll(session).count()

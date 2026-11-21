@@ -69,6 +69,54 @@ class ArmPolicyTest {
     }
 
     @Test
+    fun anAttemptIsNotStartedPastTheDeadline() {
+        // AUTO-STALL: attempts were the only limit, and each one measured 27–44 s, so "three attempts" was two
+        // minutes of a task frozen on its first step. The deadline is what bounds it now: a clock that has
+        // already passed means no attempt runs at all.
+        var attempts = 0
+        var now = 1_000L
+        val ok = ArmPolicy.retrying(
+            arm = { attempts++; false },
+            sleep = {},
+            deadlineAtMs = 1_000L,
+            now = { now },
+        )
+        assertFalse(ok)
+        assertEquals("nothing may run once the budget is spent", 0, attempts)
+    }
+
+    @Test
+    fun theSleepAfterAFailedAttemptIsChargedToTheBudget() {
+        // The bug this pins: a deadline that only stops the *next* attempt still spends a full backoff, so a
+        // caller waits for a call it had already given up on. Attempt 1 runs at 0–3 s, the sleep is then capped
+        // to the 2 s that are left, and attempt 2 therefore starts at 5 s — where the check says stop.
+        val slept = mutableListOf<Long>()
+        var attempts = 0
+        var now = 0L
+        val ok = ArmPolicy.retrying(
+            arm = { attempts++; now += 3_000; false },
+            sleep = { slept += it; now += it },
+            deadlineAtMs = 5_000,
+            now = { now },
+        )
+        assertFalse(ok)
+        assertEquals("the pause is clipped to the time that is actually left", listOf(2_000L), slept)
+        assertEquals("and no attempt starts at or after the deadline", 1, attempts)
+    }
+
+    @Test
+    fun aSuccessInsideTheBudgetStillWins() {
+        var now = 0L
+        val ok = ArmPolicy.retrying(
+            arm = { now += 500; true },
+            sleep = { now += it },
+            deadlineAtMs = 8_000,
+            now = { now },
+        )
+        assertTrue("a shell that arrives in time must be used", ok)
+    }
+
+    @Test
     fun theMainThreadIsRecognisedByItsLooperNotByItsName() {
         val main = Any()
         val worker = Any()

@@ -22,6 +22,16 @@ object ArmPolicy {
     /** The pause between two arms: long enough for adbd to finish coming up after a pairing. */
     const val BACKOFF_MS = 2_000L
 
+    /**
+     * How long the whole arming may take before the answer is "no shell", in milliseconds.
+     *
+     * Counting attempts was not a budget: one attempt is an mDNS lookup plus a walk of the ephemeral port
+     * range, and on the emulator that measured 27–44 seconds — so "three attempts" was up to two minutes of a
+     * task sitting on its first step. AUTO-STALL: a task must know within ten seconds whether it has a hidden
+     * screen, so the deadline is what bounds the work and the attempt count is only a secondary stop.
+     */
+    const val BUDGET_MS = 8_000L
+
     /** The thread name is the contract [onMainThread] checks, so a caller cannot claim the wrong one. */
     const val LOOP_THREAD = "pocket-agent-loop"
 
@@ -37,10 +47,16 @@ object ArmPolicy {
     fun isShellIdentity(output: String): Boolean = output.contains("uid=2000(shell)")
 
     /**
-     * Runs [arm] up to [ATTEMPTS] times, pausing [BACKOFF_MS] between attempts.
+     * Runs [arm] up to [ATTEMPTS] times, pausing [BACKOFF_MS] between attempts — and never starting one
+     * that cannot finish before [deadlineAtMs].
      *
-     * Returns true for the first success. [sleep] is injected so a test does not spend six seconds
-     * proving a loop.
+     * Returns true for the first success. [sleep] is injected so a test does not spend six seconds proving a
+     * loop; [now] is injected for the same reason, and it is what makes the deadline a property a test can
+     * move instead of a wall it has to wait on.
+     *
+     * An attempt that is already running when the deadline passes is left to finish on its own thread (the
+     * caller bounds it separately): abandoning a half-run shell command mid-write is how a pair of
+     * transports ends up disagreeing about who owns the lease.
      */
     fun retrying(
         arm: () -> Boolean,
@@ -48,13 +64,22 @@ object ArmPolicy {
         attempts: Int = ATTEMPTS,
         backoffMs: Long = BACKOFF_MS,
         onAttempt: (Int, Boolean) -> Unit = { _, _ -> },
+        deadlineAtMs: Long = Long.MAX_VALUE,
+        now: () -> Long = System::currentTimeMillis,
     ): Boolean {
         var last = false
         for (attempt in 1..attempts) {
+            if (now() >= deadlineAtMs) return last
             last = runCatching(arm).getOrElse { false }
             onAttempt(attempt, last)
             if (last) return true
-            if (attempt < attempts) runCatching { sleep(backoffMs) }
+            if (attempt < attempts) {
+                // The pause is part of the budget: a deadline that only stops the *next* attempt still
+                // spends this one sleeping.
+                val left = deadlineAtMs - now()
+                if (left <= 0) return last
+                runCatching { sleep(minOf(backoffMs, left)) }
+            }
         }
         return last
     }

@@ -1123,6 +1123,29 @@ class M0cService : AccessibilityService() {
     }.getOrDefault(false)
 
     /**
+     * The arming attempt in flight, or null when there is none.
+     *
+     * Counting attempts was never the real limit: one attempt is an mDNS lookup plus a walk of the whole
+     * ephemeral port range, measured at 27–44 seconds on the emulator. And on the run that produced
+     * AUTO-STALL there were **two** chains at once — the task display's own arm and the pairing link's
+     * auto-rearm — so the same scan was done twice, interleaved, and the task sat on its first step for
+     * 124 seconds.
+     *
+     * A second caller **waits on the same attempt** rather than starting a competing scan or being told no:
+     * a task that arrives while the app is already arming is asking the same question, and the honest answer
+     * is that attempt's result. Its own budget still bounds the wait, so a caller cannot be held past the
+     * point where it must decide.
+     */
+    private class ArmAttempt(val startedAtMs: Long) {
+        val done = java.util.concurrent.CountDownLatch(1)
+        @Volatile
+        var result: Boolean = false
+    }
+
+    @Volatile
+    private var armAttempt: ArmAttempt? = null
+
+    /**
      * Builds the shell a virtual display may be launched through, from the pairing this owner already made.
      *
      * The product path: the app talks to its own adbd over TLS with the key its pairing produced, so no
@@ -1132,8 +1155,11 @@ class M0cService : AccessibilityService() {
      *
      * Returns false when there is nothing to build from — no pairing, no endpoint, or no port. The caller
      * then has no shell, and every virtual-display launch fails closed.
+     *
+     * [budgetMs] is a wall-clock limit, not an attempt count: the task that asks for a display must know
+     * within it whether it has one, whether or not another caller is already arming.
      */
-    fun armPairingTransport(): Boolean {
+    fun armPairingTransport(budgetMs: Long = dev.pocketagent.m0c.display.ArmPolicy.BUDGET_MS): Boolean {
         // Arming is a TLS handshake plus a shell round trip. On Main that is NetworkOnMainThreadException
         // at best and an ANR at worst, both of which have happened, so a caller on Main is told no and
         // the reason is recorded instead of being left to look like "this phone has no adbd".
@@ -1142,18 +1168,56 @@ class M0cService : AccessibilityService() {
             recorder.record("transport-arm", mapOf("ok" to false, "reason" to "main_thread"))
             return false
         }
-        return ArmPolicy.retrying(
-            arm = { armOnce() },
-            onAttempt = { attempt, ok ->
-                recorder.record("transport-arm-attempt", mapOf("attempt" to attempt, "ok" to ok))
-            },
-        )
+        val now = System.currentTimeMillis()
+        // A shell that is already installed needs no arming at all: this is the answer a second caller wants.
+        if (shellTransport != null) return true
+        val mine = ArmAttempt(now)
+        val existing = synchronized(this) {
+            armAttempt ?: mine.also { armAttempt = it }
+        }
+        if (existing !== mine) {
+            // Wait for the attempt that is already running, but only for what is left of *this* caller's budget:
+            // the joiner has its own deadline to meet, and it is usually later than the attempt's start.
+            val left = (existing.startedAtMs + budgetMs - now).coerceAtLeast(0)
+            val waited = runCatching { existing.done.await(left, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                .getOrDefault(false)
+            val ok = waited && existing.result
+            Log.i(TAG, "transport-arm joined attempt inFlightMs=${now - existing.startedAtMs} ok=$ok")
+            recorder.record(
+                "transport-arm",
+                mapOf(
+                    "ok" to ok,
+                    "reason" to if (waited) "joined" else "joined_timeout",
+                    "alreadyMs" to (now - existing.startedAtMs),
+                ),
+            )
+            return ok
+        }
+        val deadlineAt = now + budgetMs
+        try {
+            val ok = ArmPolicy.retrying(
+                arm = { armOnce(deadlineAt) },
+                onAttempt = { attempt, ok ->
+                    recorder.record("transport-arm-attempt", mapOf("attempt" to attempt, "ok" to ok))
+                },
+                deadlineAtMs = deadlineAt,
+            )
+            mine.result = ok
+            recorder.record(
+                "transport-arm-budget",
+                mapOf("ok" to ok, "budgetMs" to budgetMs, "spentMs" to (System.currentTimeMillis() - now)),
+            )
+            return ok
+        } finally {
+            synchronized(this) { if (armAttempt === mine) armAttempt = null }
+            mine.done.countDown()
+        }
     }
 
     /** One arming attempt: find the port, build the shell, and prove it with `id`. */
-    private fun armOnce(): Boolean {
+    private fun armOnce(deadlineAtMs: Long): Boolean {
         val dir = pairingStoreDir()
-        val port = discoverAdbPort()
+        val port = discoverAdbPort(deadlineAtMs)
         if (port == null) {
             Log.w(TAG, "transport-arm refused reason=no_adb_port")
             recorder.record("transport-arm", mapOf("ok" to false, "reason" to "no_adb_port"))
@@ -1180,7 +1244,9 @@ class M0cService : AccessibilityService() {
         )
         // Success is the shell's own identity, not "the socket answered": a loopback listener can
         // finish a TLS handshake and still be nothing. Only uid 2000 is this phone's adbd.
-        val probe = runCatching { transport.exec("id", timeoutMs = 8_000) }
+        // The probe is part of the same budget: an 8 s handshake after the deadline is a task already late.
+        val probeBudget = (deadlineAtMs - System.currentTimeMillis()).coerceIn(1_000L, 8_000L).toInt()
+        val probe = runCatching { transport.exec("id", timeoutMs = probeBudget) }
         val output = probe.getOrNull()
         if (output == null || !ArmPolicy.isShellIdentity(output)) {
             val cause = probe.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message?.take(160)}" }
@@ -1209,17 +1275,24 @@ class M0cService : AccessibilityService() {
      * when it is not: the record outlives a toggle and has been seen naming a port that was already
      * gone. [MdnsAdbFinder.findLivePort] refuses both a foreign address and a port nobody listens on,
      * so a stale record costs one discovery rather than a wrong connection.
+     *
+     * Everything here is bounded by [deadlineAtMs] (AUTO-STALL): waiting for a record nobody advertises
+     * used to cost 27–44 seconds per attempt, which is how a task ended up frozen on its first step.
      */
-    private fun discoverAdbPort(): Int? {
+    private fun discoverAdbPort(deadlineAtMs: Long): Int? {
+        val remaining = deadlineAtMs - System.currentTimeMillis()
+        if (remaining <= 0) return null
         val advertised = runCatching {
-            dev.pocketagent.m0c.display.MdnsAdbFinder.findLivePort(this, timeoutMs = 4_000)
+            dev.pocketagent.m0c.display.MdnsAdbFinder.findLivePort(this, timeoutMs = minOf(remaining, 2_000))
         }.getOrNull()
         if (advertised != null) {
             Log.i(TAG, "adb-port source=mdns port=$advertised")
             recorder.record("adb-port", mapOf("source" to "mdns", "port" to advertised))
             return advertised
         }
-        val scanned = runCatching { dev.pocketagent.m0c.display.AdbPortScanner.discover(this) }.getOrNull()
+        val scanned = runCatching {
+            dev.pocketagent.m0c.display.AdbPortScanner.discover(this, deadlineAtMs = deadlineAtMs)
+        }.getOrNull()
         if (scanned != null) {
             Log.i(TAG, "adb-port source=scan port=$scanned")
             recorder.record("adb-port", mapOf("source" to "scan", "port" to scanned))
