@@ -1,0 +1,95 @@
+package dev.pocketagent.appui.gate
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import dev.pocketagent.agent.AgentSession
+import dev.pocketagent.agent.AgentUiState
+import dev.pocketagent.agent.Row
+import dev.pocketagent.appui.glass.Shaders
+import dev.pocketagent.appui.ui.ChatPage
+import dev.pocketagent.appui.ui.LocalTint
+import dev.pocketagent.appui.ui.Need
+import dev.pocketagent.appui.ui.Tint
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Walkthrough 11-20: two behaviours of the first conversation that had no test. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "zh-w411dp-h891dp-xxhdpi")
+class WalkthroughChatGateTest {
+    @get:Rule val compose = createComposeRule()
+    @Before fun noShaders() { Shaders.enabled = false }
+
+    private class Rec(rows: List<Row> = emptyList()) : AgentSession {
+        val flow = MutableStateFlow(AgentUiState(rows = rows))
+        override val state: StateFlow<AgentUiState> = flow
+        val said = mutableListOf<String>()
+        val sent = mutableListOf<String>()
+        private var next = 100L
+        override fun say(text: String) { said += text; flow.update { it.copy(rows = it.rows + Row.Assistant(next++, text)) } }
+        override fun send(text: String) {
+            sent += text
+            flow.update { it.copy(rows = it.rows + Row.User(next++, text) + Row.Thought(next++, "", System.currentTimeMillis()), thinking = true) }
+        }
+        fun answer(text: String) = flow.update { ui ->
+            ui.copy(rows = ui.rows.map { if (it is Row.Thought) it.copy(endedAt = System.currentTimeMillis()) else it } + Row.Assistant(next++, text), thinking = false)
+        }
+        fun owner(text: String) = flow.update { it.copy(rows = it.rows + Row.User(next++, text)) }
+        override fun answer(text: String, reply: String) {}
+        override fun stop() {}; override fun allow() {}; override fun deny() {}; override fun dismissHandoff() {}; override fun reset() {}
+        override fun restore(rows: List<Row>) = false; override fun close() {}
+        override fun quoteLast(quote: dev.pocketagent.agent.Quote) {}
+    }
+
+    private fun show(s: AgentSession, missing: List<Need> = emptyList()) = compose.setContent {
+        CompositionLocalProvider(LocalTint provides Tint(false), dev.pocketagent.appui.ui.LocalNames provides dev.pocketagent.appui.ui.rememberNames()) {
+            ChatPage(s, "zh", null, missing = missing)
+        }
+    }
+
+    /** A first line that is not a name goes out as a task; the second ask waits for that task's answer. */
+    @Test fun theNameIsAskedAgainOnlyAfterTheTaskIsAnswered() {
+        val s = Rec()
+        compose.mainClock.autoAdvance = false
+        show(s)
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(1, s.said.size)
+        compose.onNode(hasSetTextAction()).performTextInput("打开设置看看连的是哪个 Wi-Fi")
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithContentDescription("发送").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        assertEquals(listOf("打开设置看看连的是哪个 Wi-Fi"), s.sent)
+        assertEquals("no second ask under the request itself", 1, s.said.size)
+        s.answer("当前连接 AndroidWifi。")
+        compose.mainClock.advanceTimeBy(800)
+        assertEquals(2, s.said.size)
+        assertEquals("对了，我该怎么称呼你？", s.said.last())
+    }
+
+    /** The ready card is the empty page's; once the owner has written anything it gives way to the notice. */
+    @Test fun theReadyCardGoesOnceTheOwnerHasSpoken() {
+        val s = Rec(rows = listOf(Row.Assistant(1, "嗨")))
+        compose.mainClock.autoAdvance = false
+        show(s, missing = listOf(Need.Accessibility))
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("准备好就能开始", useUnmergedTree = true).assertExists()
+        s.owner("每天 8 点提醒我看天气")
+        compose.mainClock.advanceTimeBy(800)
+        compose.onNodeWithText("准备好就能开始", useUnmergedTree = true).assertDoesNotExist()
+    }
+}

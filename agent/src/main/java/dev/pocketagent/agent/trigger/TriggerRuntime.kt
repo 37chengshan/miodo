@@ -112,6 +112,7 @@ object TriggerRuntime {
 
     private const val PREFS = "triggers"
     private const val PROMPTED = "exact_alarm_prompted"
+private const val REMINDER_CHANNEL = "agent_reminder"
     private const val KEY_DEVICE_ZONE = "device_timezone"
     private const val TAG = "Trigger"
     private const val FILE_NAME = "triggers.json"
@@ -427,20 +428,36 @@ object TriggerRuntime {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        notice(context, key.hashCode(), ResourcesTexts(context).text(TextKey.TriggerReminderTitle), text, open)
+        notice(context, key.hashCode(), ResourcesTexts(context).text(TextKey.TriggerReminderTitle), text, open, reminder = true)
         store.mark(key, TriggerWindowState.Delivered)
         store.retireDeliveredOneShots()
     }
 
-    private fun notice(context: Context, id: Int, title: String, text: String, open: PendingIntent?): Boolean {
+    /**
+     * [reminder]: the owner asked to be reminded, so it rings and peeks on its own high-importance channel. Walkthrough
+     * 11-20: it shared the quiet run channel and arrived silently, which for a reminder is not arriving at all.
+     */
+    private fun notice(context: Context, id: Int, title: String, text: String, open: PendingIntent?, reminder: Boolean = false): Boolean {
         val notifications = context.getSystemService(NotificationManager::class.java) ?: return false
         if (!notifications.areNotificationsEnabled()) return false
-        AgentRunService.ensureChannel(context)
+        val channel = if (reminder) {
+            // Created every time on purpose: the platform keeps the importance the owner chose but takes the new name,
+            // so the channel follows a language change.
+            notifications.createNotificationChannel(
+                android.app.NotificationChannel(
+                    REMINDER_CHANNEL, ResourcesTexts(context).text(TextKey.TriggerReminderTitle), NotificationManager.IMPORTANCE_HIGH,
+                ),
+            )
+            REMINDER_CHANNEL
+        } else {
+            AgentRunService.ensureChannel(context)
+            AgentRunService.CHANNEL
+        }
         return runCatching {
             notifications.notify(
                 id,
-                Notification.Builder(context, AgentRunService.CHANNEL)
-                    .setSmallIcon(android.R.drawable.stat_notify_sync)
+                Notification.Builder(context, channel)
+                    .setSmallIcon(if (reminder) android.R.drawable.ic_lock_idle_alarm else android.R.drawable.stat_notify_sync)
                     .setContentTitle(title)
                     .setContentText(text)
                     .setStyle(Notification.BigTextStyle().bigText(text))
