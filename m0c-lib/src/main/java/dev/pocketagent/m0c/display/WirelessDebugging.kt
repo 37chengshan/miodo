@@ -33,6 +33,19 @@ interface WirelessDebugging {
     val state: StateFlow<DebugConnectionState>
 
     /**
+     * Why the last pairing attempt ended without pairing, or null when there is nothing to explain.
+     *
+     * [state] already says the attempt is over — it goes back to Unpaired — but not *why*, so a page the owner is
+     * still looking at could only fall silent: the device leg showed the five-minute window expiring with the page
+     * going back to "未配对" while only the system notification explained it. This is that explanation, carried to
+     * whoever is on the page.
+     *
+     * Null means "nothing to say": no attempt has ended, or the last one ended by pairing successfully. A new
+     * [beginPairing] clears it for the same reason, so a stale "it expired" can never sit next to a fresh attempt.
+     */
+    val lastEnding: StateFlow<PairingNotice?>
+
+    /**
      * Starts looking for the system's pairing service and, once found, asks the owner for the code.
      *
      * Non-suspending on purpose: the wait for a code is a person, not work, and it must survive the screen
