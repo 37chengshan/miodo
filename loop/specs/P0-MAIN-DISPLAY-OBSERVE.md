@@ -161,7 +161,7 @@ main-capture source=none windows= chosen=null/null flags=-1 connected=75815ms
 ### 根因：`serviceInfo` 在 `onServiceConnected` 时可以是 null，而代码把 null 永久留下
 
 `AccessibilityService.getServiceInfo()` 是平台在连接时交给服务的**配置快照**；在某些时序下（重连、
-进程刚起、系统还在起无障碍）它为 null，而**没有它 `windows` 就是空**（三个来源都是ziao）。
+进程刚起、系统还在起无障碍）它为 null，而**没有它 `windows` 就是空**（三个来源都是空）。
 
 代码里那行是关键：
 
@@ -205,6 +205,125 @@ serviceInfo = serviceInfo?.apply { eventTypes = eventTypes or … }
 |---|---|
 | 正常连接 | `svc-connected … flags=83` → `observation active=com.android.settings elements=58` |
 | `root kill` 后重连 | 新进程 `flags=83`、`elements=58`（不再出现 `flags=-1` 的永久死实例） |
+
+## 3d. 第四轮（5560）：0.4 s STRANDED，模型一次没被调
+
+主控的日志（03:06，14e0ba7 之后）：
+
+```
+main-wait … stable=false admitted=false
+main-wait … stable=true  admitted=true      ← 约 100 ms 一个来回
+observation gen=1 … elements=58
+observation gen=2 … elements=58
+observation gen=3 … elements=58
+observation gen=4 … elements=58
+engine-ended                                ← 中间没有任何 planning
+```
+
+推断是「内容没变也发新 generation，所以规划前代号永远对不上」。**这个推断错在最后一环**：真正对不上的
+不是 generation，而是**peek 根本不存在**。
+
+### 真因：主屏 backend 没实现 `currentStamp()`，peek 永远是 null
+
+`DisplayAgentStep.run` 第一行就是 `if (latestStamp() != view.stamp) return Refresh`。`latestStamp` 来自
+`ApprovalEngine.latestStampForRun()`：
+
+```kotlin
+(observationBackend as? DisplayObservationBackend)?.currentStamp()
+```
+
+主屏的 `DeviceObservationBackend` 此前只实现 `ObservationBackend`，**不是** `DisplayObservationBackend`，
+所以转型失败 → `null`；`null != view.stamp` 永远成立 → 每一轮在 planning 之前就 Refresh。四次读取、
+无 planning、0.4 s STRANDED，全部由这一行解释。
+
+这条由主控在 401 期间修掉（`019c1a4`：主屏 backend 实现 `currentStamp()`，返回最后一次 capture 的
+stamp）。**不是我的 7628a6a 造成的**，也不是 generation 语义的问题。
+
+### 100 ms 的 stable 来回不是 churn，是 settle 的轮询节奏
+
+`main-wait` 的 `stable=false → stable=true` 两条一对，来自 `observe()` 内部的 `ObservationStability`：
+每次 `observe()` 新建一个采样器，`requiredSamples = 3`，所以**每次读取都必然**先 false、第三采才 true。
+而 100 ms 的间隔来自 `DisplayRun.settleStable()`（`POLL_MS = 100`，要求 `STABLE_MS = 400` 不变才返回）。
+也就是说：
+
+- 这十几条读取大多数是**一次 settle 里的轮询**（4 次以上），不是「每 100 ms 发一个新 generation」；
+- 每一次轮询都会经历「false→true」，所以日志看起来在翻，屏幕其实没动。
+
+因此「内容没变不该发新 generation」**没有做**：generation 的用途是「这次快照的代号」，不是「内容指纹」；
+要让「没变」的两次 capture 得到同一个 stamp，得同时冻结 `contentVersion`（`ObservationStamp` 的第六个
+字段），那是契约级改动，而当前没有任何并发 capture 会在 planning 中途发生。真正缺的是**证据**，见下。
+
+### 新增：`step-refresh` 一行日志
+
+```kotlin
+private fun stale(latestStamp: () -> ObservationStamp?, view: DisplayPlanningView, phase: String): Boolean
+```
+
+不匹配时写
+
+```
+step-refresh <before planning|after planning|before submitting> peek=<stamp|null> view=<stamp>
+```
+
+`peek=null` = backend 答不出来（这次的 bug），`peek=<另一个 stamp>` = 屏幕真的动了。匹配时**不写**。
+没有这一行，全场唯一的线索是「0.4 s 后 STRANDED」，把人指向页面而不是 peek。
+
+### Loop：被丢掉的读不是「模型改不动的屏幕」
+
+原来的 identical 规则数的是**读取**，于是四次没人规划过的读累积成「屏幕停止变化」——模型一次都没被问过。
+改成：
+
+| 规则 | 语义 |
+|---|---|
+| `previous` | 模型**最后一次真正看到**的屏幕签名 |
+| 每次读先算 `lookRepeats = (本读签名 == previous) ? identical+1 : 0` | 判 STRANDED 在 `step.run` **之前**，所以第三个相同读数仍然只花 2 次模型调用（旧时序，测量过） |
+| `step.run` 返回非 Refresh 才提交 `identical/previous` | Refresh = 模型没看到：pre-plan 是压根没问，post-plan 是它看到的屏已经变了 |
+| `LoopBudget.maxRefreshes = 4` | 连续 Refresh 的独立上限；peek 永远答不出来时约 1 s 结束，而不是重读到 90 s |
+
+`maxRefreshes` 命中时仍报 STRANDED（主人那边屏幕确实没变），**原因留在日志里**。
+
+### 测试与变异
+
+`RefreshAccountingTest`，7 测试：
+
+| 测试 | 钉住的性质 |
+|---|---|
+| 两次 stale 之后模型仍拿到完整的两次 look | Refresh 不吃 identical 额度 |
+| peek 永远 null：`maxIdenticalObservations=50` 下 4 次读就结束 | 独立上限存在（旧代码在冻结时钟下会无限循环，故带 `timeout=5s`） |
+| 同一屏两次 look = 2 次模型调用 | 修复没有让 STRANDED 变贵 |
+| 每读都变：3 turn → TURNS | 相同签名才算重复（防「任何后读都算重复」） |
+| `peek=null` 写一行且写明 phase | 诊断行 |
+| 规划后才变：写 `after planning` 且不含 `peek=null` | 两种 Refresh 分得开 |
+| stamp 匹配时零行 | 不制造噪音 |
+
+7 个变异，**7/7 被抓**：每个读都计数（挂 2 个）、无上限（超时那测试）、上限 off-by-one、重复=第一读之后的
+任何读（挂「每读都变」）、计数永不累积、stale 检查永不触发（挂 4 个）、行里丢掉 phase（挂 2 个）。
+
+### 设备（5560，我的构建，无模型）
+
+`ced6f2b` + 本轮，debug APK（无 `seed-model.properties`，并删掉设备上旧的 `pocket_agent_secrets.xml`
+以免误用真模型），把 Settings 先 `force-stop` 回根页，再：
+
+```
+--es draft 'Open Settings and tell me which Wi-Fi I am connected to'
+--ez autoSend true
+--es replayApp com.android.settings
+--es replayPlanner 'tap:Network & internet;tap:Internet;done:AndroidWifi'
+```
+
+| 观测量 | 值 |
+|---|---|
+| 结果 | `完成了：AndroidWifi`，用时 **0:14**（`probe.txt`: `STATE=Done`） |
+| 三个 replay 步骤 | 全部走完（根页 `elements=58` → `55` → Wi-Fi 页 `48/53`） |
+| `step-refresh` | **0 行**（每次规划前的 peek 都等于 view 的 stamp） |
+| 虚拟屏 | `task-display arm ok=false` / `transport-arm refused reason=no_adb_port` → 回落到主人主屏（P0 场景） |
+| 读取次数 | 13，其中多数是 `settleStable` 的轮询（100 ms 一条），不是 Refresh |
+
+证据：`loop/specs/p0-four/device-success-log.txt`、`card-done.png`。
+
+**第一个尝试（未清 Settings）**：Settings 上次停在下级页面，replay 的前两步 `tap:` 在根页标签上找不到 →
+两次 `Wait` 打在同一个屏上 → **STRANDED 是正确的判定**（旧计数会**更早**触发，把 settle 的读也算进去）。
+两个尝试都没有出现「模型一次没被调」的 0.4 s STRANDED。
 
 ## 4. 下一步（拿到设备后）
 

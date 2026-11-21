@@ -19,6 +19,16 @@ data class LoopBudget(
     val maxDurationMs: Long = DEFAULT_DURATION_MS,
     /** Consecutive turns that produced the same screen before we conclude nothing will change. */
     val maxIdenticalObservations: Int = DEFAULT_IDENTICAL,
+    /**
+     * Consecutive reads the loop threw away as stale (`Refresh`) before it stops trying.
+     *
+     * A `Refresh` is not a turn: no screen the model saw went by, so a run that only refreshes has asked the model
+     * nothing at all. It is bounded on its own so that a loop which can never get a current view — a backend that
+     * cannot answer the stamp peek, a view that keeps being replaced — ends in about a second instead of spending
+     * the whole 90-second budget re-reading the same screen. Four: a screen that moved once while the model was
+     * planning costs one, a pair costs two, and four in a row means the loop is not converging.
+     */
+    val maxRefreshes: Int = DEFAULT_REFRESHES,
 ) {
     companion object {
         /** 12 turns: a Settings task takes 2–3, a long app task 8–10, a runaway model stops at 12. */
@@ -26,6 +36,7 @@ data class LoopBudget(
         const val DEFAULT_DURATION_MS = 90_000L
         /** PhoneGo's "stranded" rule: three identical screens mean waiting will not help. */
         const val DEFAULT_IDENTICAL = 3
+        const val DEFAULT_REFRESHES = 4
     }
 }
 
@@ -265,6 +276,8 @@ internal class DisplayAgentLoop(
         var turns = 0
         var identical = 0
         var previous: String? = null
+        /** Reads thrown away as stale since the last turn that reached the model; see [LoopBudget.maxRefreshes]. */
+        var refreshes = 0
         // W5A: the screen this run is on, and the switches it asked for. Declared with the other per-run state so
         // the identity is per run, not per process: two runs on two displays must not share an answer.
         var screenWatch: ScreenWatch? = null
@@ -484,13 +497,16 @@ internal class DisplayAgentLoop(
             // from two sides, so only one of them may end the run: once anything has been dispatched, the stall
             // watch owns that judgement (it counts the calls, and it gives one change of approach first).
             // STRANDED is what is left — a screen that never moves while nothing is being done at all.
-            if (view.textLines.isEmpty()) {
-                val signature = signatureOf(observation)
-                identical = if (signature == previous) identical + 1 else 0
-                previous = signature
-                if (identical >= budget.maxIdenticalObservations - 1 && !dispatched) {
-                    return LoopResult.HandedBack(LoopHandback.STRANDED)
-                }
+            //
+            // Counted over the reads the model is actually shown. [previous] is the screen of its last look, so a
+            // read equal to it is another look at a screen the model already failed to change, and the third one
+            // is where asking again stops being worth a call. The count is *committed* only after the step proves
+            // the read reached the model: a `Refresh` means it did not, and a stale view must not eat the
+            // allowance that says "the model has had its chances" (see the read after `step.run`).
+            val lookSignature = if (view.textLines.isEmpty()) signatureOf(observation) else null
+            val lookRepeats = if (lookSignature != null && lookSignature == previous) identical + 1 else 0
+            if (lookSignature != null && lookRepeats >= budget.maxIdenticalObservations - 1 && !dispatched) {
+                return LoopResult.HandedBack(LoopHandback.STRANDED)
             }
 
             // W1d: the phone must be usable before anything is dispatched. Asked here — after a screen was read
@@ -531,10 +547,32 @@ internal class DisplayAgentLoop(
                     ?: return LoopResult.HandedBack(LoopHandback.ENGINE, t.javaClass.simpleName)
                 return LoopResult.HandedBack(cause.handback, t.javaClass.simpleName)
             }
+            // Commit the read as a look the model had — unless the step threw it away. A `Refresh` means the view
+            // was never planned against: before planning the model was not asked at all, and after it the screen
+            // it saw had already moved on (the next read is a different screen anyway). Counting those reads as
+            // "screens the model failed to change" was a real bug on 5560: a backend that could not answer the
+            // stamp peek produced four identical reads ~100 ms apart, a STRANDED verdict 0.4 s after Settings
+            // opened, and a model that was never called — "the screen stopped changing" about a screen nobody had
+            // asked to change it.
+            if (result != DisplayStepResult.Refresh) {
+                refreshes = 0
+                if (lookSignature != null) {
+                    identical = lookRepeats
+                    previous = lookSignature
+                }
+            }
             when (result) {
                 // The screen moved under the proposal: read it again instead of acting. Not a turn — no model
                 // call was wasted on our side, and the next one is against the new screen.
-                DisplayStepResult.Refresh -> continue
+                DisplayStepResult.Refresh -> {
+                    // Its own budget, so a peek that never answers ends the run instead of re-reading until the
+                    // wall clock runs out. Still STRANDED for the owner: the screen they see is not changing
+                    // under them either; the line that says *why* is the step's `step-refresh` log.
+                    if (++refreshes >= budget.maxRefreshes) {
+                        return LoopResult.HandedBack(LoopHandback.STRANDED)
+                    }
+                    continue
+                }
                 // The last turn refused an action: the run cannot act any more, so it answers with what it has.
                 DisplayStepResult.FinalTurnRefused -> {
                     return LoopResult.HandedBack(
