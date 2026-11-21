@@ -36,6 +36,15 @@ sealed interface StepEvent {
     data class Updated(override val runId: String, val index: Int, val state: StepState) : StepEvent
 }
 
+/**
+ * The event as the owner will read it: a line's copy key is resolved here, where the copy table is.
+ *
+ * Separate from the update that consumes it so the resolution can be tested on its own — the loop only knows
+ * which key it means, and a step that reaches a Chinese card in English is exactly the failure this prevents.
+ */
+internal fun StepEvent.resolved(texts: Texts): StepEvent =
+    if (this is StepEvent.Inserted && key != null) copy(text = texts.text(key, keyArg.orEmpty())) else this
+
 /** Maps S4 events onto the existing task row. */
 internal fun StepEvent.applyTo(steps: List<Step>): List<Step> = when (this) {
     is StepEvent.Planned -> if (steps.isEmpty()) {

@@ -1574,11 +1574,7 @@ class EngineSession(
         if (event.runId != (activeRunId ?: event.runId)) return
         // A line the loop inserted names its copy key; the sentence is built here, where the copy table lives, so
         // a Chinese phone never reads an English line the loop happened to hold.
-        val event = if (event is StepEvent.Inserted && event.key != null) {
-            event.copy(text = texts.text(event.key, event.keyArg.orEmpty()))
-        } else {
-            event
-        }
+        val event = event.resolved(texts)
         mutable.update { ui ->
             val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
             // A plan that arrives before the row exists creates it: the loop plans, then acts.
