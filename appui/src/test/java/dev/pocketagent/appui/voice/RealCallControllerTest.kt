@@ -66,7 +66,9 @@ class RealCallControllerTest {
     /** An agent session whose rows and waiting card the test writes directly. */
     private class FakeSession(initial: AgentUiState = AgentUiState()) : AgentSession {
         private val _state = MutableStateFlow(initial)
-        override val state: StateFlow<AgentUiState> = _state
+        /** The flow the controller reads; swappable so a test can hold one `.value` read inside `publish()`. */
+        private var backing: StateFlow<AgentUiState> = _state
+        override val state: StateFlow<AgentUiState> get() = backing
 
         /**
          * Everything this session was told, in order.
@@ -120,6 +122,11 @@ class RealCallControllerTest {
 
         fun emit(next: AgentUiState) {
             _state.value = next
+        }
+
+        /** Routes the controller's reads through [gated], so a test can hold one of them mid-`publish()`. */
+        fun gateReads(gated: GatedStateFlow) {
+            backing = gated
         }
 
         fun append(row: Row) {
@@ -240,6 +247,63 @@ class RealCallControllerTest {
         }
 
         fun push(frame: ShortArray) = queue.offer(frame)
+    }
+
+    /**
+     * A [StateFlow] whose `.value` can be stopped once at an exact moment.
+     *
+     * The defect this exists for is a check-then-write race inside `publish()`: it reads the `verifying`
+     * latch at the top and writes the panel at the bottom, and `answer()` raises that latch *between* the
+     * two. A collector publish that read "not verifying" then writes after `answer()` published `Verifying`
+     * clobbers it — and because the latch is now up, no later publish will ever correct the panel.
+     *
+     * Replaying that through timing needs dozens of full-suite runs (it reproduced 4/60 in a loop). This
+     * makes it deterministic: [armHold] stops the next read of `.value`, which is the read inside
+     * `publish()`, so the four steps can be interleaved on purpose rather than by luck.
+     */
+    private class GatedStateFlow(private val inner: kotlinx.coroutines.flow.MutableStateFlow<AgentUiState>) :
+        StateFlow<AgentUiState> {
+        private val hold = java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CountDownLatch?>(null)
+        private val inside = java.util.concurrent.CountDownLatch(1)
+
+        /** Stops the next `.value` read until [releaseHold], so a publish can be held mid-write. */
+        fun armHold() {
+            hold.set(java.util.concurrent.CountDownLatch(1))
+        }
+
+        /** Completes once a read is actually held: the test waits for the event, not for time. */
+        fun awaitHeld(timeoutMs: Long = 5_000) {
+            check(inside.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                "no read was held within ${timeoutMs}ms"
+            }
+        }
+
+        /** True when a read was held within the window; false when none was, without failing the test. */
+        fun awaitHeldOrNot(timeoutMs: Long): Boolean =
+            inside.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+
+        fun releaseHold() {
+            hold.getAndSet(null)?.countDown()
+        }
+
+        override val value: AgentUiState
+            get() {
+                val gate = hold.get()
+                if (gate != null && hold.compareAndSet(gate, null)) {
+                    inside.countDown()
+                    gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                return inner.value
+            }
+
+        override val replayCache: List<AgentUiState> get() = inner.replayCache
+
+        override suspend fun collect(
+            collector: kotlinx.coroutines.flow.FlowCollector<AgentUiState>,
+        ): Nothing {
+            inner.collect(collector)
+            throw IllegalStateException("unreachable")
+        }
     }
 
     /** A source that never yields frames: the pump then has nothing to drive but stays alive. */
@@ -522,6 +586,51 @@ class RealCallControllerTest {
         session.emit(AgentUiState(rows = listOf(task(state = TaskState.Done)), waiting = null))
         awaitUi(controller) { it is CallUi.Finished }
         assertEquals("consent is consumed exactly once", 1, session.allows)
+    }
+
+    @Test
+    fun anUnlockIsNeverOverwrittenByAPublishThatDecidedEarlier() {
+        // The defect, as the user sees it: you say 确认, the message goes out, and the card stays on screen. That
+        // happens because `publish()` decides the panel from the state it read, and `answer()` raises the
+        // `verifying` latch that silences it — so a publish that decided before the latch and wrote after it
+        // leaves the card up permanently, since every later publish returns at the top.
+        //
+        // Deterministic construction: hold a read inside a *collector* publish (not the one `answer()` makes), let
+        // the unlock finish entirely, then release. Pre-fix, that held publish writes the card last; post-fix it
+        // cannot, because the unlock could not have completed while a publish held the guard.
+        val session = FakeSession()
+        val (controller, conversation, tts) = controller(session)
+        controller.start()
+        session.waiting(approve())
+        awaitConfirmWindowOpen(controller, tts, conversation)
+
+        val gated = GatedStateFlow(session.state as kotlinx.coroutines.flow.MutableStateFlow)
+        session.gateReads(gated)
+        gated.armHold()
+        // A collector publish: an unrelated emission makes the watcher re-derive the panel, and that derivation
+        // reads the session, which is what the gate stops.
+        val collector = Thread({ session.emit(session.state.value.copy(thinking = true)) }, "collector").apply {
+            isDaemon = true
+            start()
+        }
+        gated.awaitHeld()
+
+        // The unlock runs to completion while that publish is mid-decision.
+        val unlock = Thread({ conversation.onConfirmHeard("确认发送") }, "unlock").apply {
+            isDaemon = true
+            start()
+        }
+        awaitCondition("the session was told to allow") { session.allows == 1 }
+        // The unlock has been published. Now the held publisher writes.
+        gated.releaseHold()
+        collector.join(5_000)
+        unlock.join(5_000)
+
+        // The message went out, so the panel must not be asking for confirmation any more.
+        awaitUi(controller, description = "the panel is not still asking after the send") {
+            it !is CallUi.Confirm
+        }
+        assertEquals(1, session.allows)
     }
 
     @Test

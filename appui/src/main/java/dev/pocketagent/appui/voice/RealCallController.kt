@@ -78,6 +78,17 @@ class RealCallController(
     /** True between a spoken/tapped allow and the task moving on: the panel shows the unlock. */
     @Volatile private var verifying = false
 
+    /**
+     * Guards the decision *and* the write in [publish].
+     *
+     * `publish` reads [verifying] at the top and writes the panel at the bottom; [answer] raises that latch and
+     * publishes the unlock. Without one lock around both, a collector `publish` can read "not verifying", be
+     * overtaken by `answer` writing `Verifying`, and then write its stale panel *last* — and because the latch
+     * is up by then, every later publish returns at the top and the panel keeps showing the card after the
+     * message has gone out. One lock makes the decision and its write indivisible with respect to the unlock.
+     */
+    private val publishLock = Any()
+
     private var pump: Job? = null
     private var watcher: Job? = null
     private var confirmRound: Job? = null
@@ -89,9 +100,11 @@ class RealCallController(
      * the card back to "closed" on every unrelated emission, and the card must not flicker between
      * "reading" and "you may speak" while the prompt is still playing.
      */
-    private fun publish(conv: ConvState = conversation.state.value, window: Boolean = windowOpen) {
+    private fun publish(conv: ConvState = conversation.state.value, window: Boolean = windowOpen) = synchronized(publishLock) {
         if (ended) return
         // The unlock is up: the card is behind it, and nothing re-derives it while a human confirms.
+        // Read under [publishLock]: [answer] raises it inside the same lock, so a publish can no longer decide
+        // "not verifying" and be overtaken by the unlock before it writes.
         if (verifying) return
         if (confirmRound?.isActive == true && currentConfirm != null) {
             // The card is derived from the *conversation's* state, and only while the conversation is in
@@ -251,11 +264,15 @@ class RealCallController(
         windowOpen = false
         pending = null
         when (answer) {
-            ConfirmAnswer.CONFIRMED -> {
+            ConfirmAnswer.CONFIRMED -> synchronized(publishLock) {
+                // The latch is raised **before** this block publishes, and the publication happens in the same
+                // lock, so the invariant holds: once `verifying` is true, no publish can overwrite `Verifying`
+                // with a value derived from an earlier state. Raising it after `publish(Thinking)` left a gap in
+                // which a collector publish wrote a card-derived panel and then never corrected it.
+                verifying = true
                 publish(ConvState.Thinking)
                 // The system unlock comes up now (M0-C's ApprovalActivity); the panel says so and the
                 // microphone is closed by CallMapping.listens() while it is on screen.
-                verifying = true
                 _state.value = CallUi.Verifying
                 session.allow()
             }
@@ -287,7 +304,7 @@ class RealCallController(
             // up, and treating it as "the engine moved on" would clear the latch and reopen the
             // microphone while a human is confirming on screen (group-7).
             if (verifying && agent.waiting !is Waiting.Approve) {
-                verifying = false
+                synchronized(publishLock) { verifying = false }
                 gate.reset()
             }
             if (agent.waiting !is Waiting.Approve && confirmRound?.isActive != true) {
@@ -374,9 +391,12 @@ class RealCallController(
         // unlock. Only a real terminal state releases the latch, or the Panel resumes capturing during
         // a system confirmation.
         if (verifying && agent.waiting is Waiting.Approve) return
-        // The task is over: whatever the unlock was doing, this is the news now.
-        verifying = false
-        publish()
+        // The task is over: whatever the unlock was doing, this is the news now. Released under [publishLock] for
+        // the same reason it is raised under it: the latch and the panel it guards change together or not at all.
+        synchronized(publishLock) {
+            verifying = false
+            publish()
+        }
     }
 
     // ---- the frame pump -----------------------------------------------------------------------
