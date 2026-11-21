@@ -267,18 +267,37 @@ class RealCallControllerTest {
         override fun read(pcm: ShortArray): Int = 0
     }
 
+    /**
+     * A conversation whose confirm window the test drives, not the machine.
+     *
+     * `VoiceConversation.awaitConfirm` measures the window with its `clock` injection, and that clock is used for
+     * nothing else (a `System.nanoTime` default, read only at the deadline check). Leaving it on the wall clock made
+     * the window a 3 s real-time race: `CallMapping.ui` returns `Confirm(approve, windowOpen)` whenever the session
+     * still has that approval waiting, so once the window expired the panel sat on `Confirm(windowOpen=false)`
+     * *forever* — `answer()` then returns early on its "the card is still pending" check and nothing moves again.
+     * Under load that expiry landed between "the window opened" and "the test spoke or tapped" often enough to fail
+     * roughly once in a few full runs.
+     *
+     * A frozen clock removes the race without weakening a single assertion: the window stays open for as long as
+     * the test needs it. Nothing here waits for the prompt to time out — `aButtonPressEndsTheWindowSoALatePhrase…`
+     * drives that through the button, not the clock — so freezing it cannot turn a failing test green.
+     */
+    private val confirmClock = java.util.concurrent.atomic.AtomicLong(0)
+
     private fun conversation(
         tts: FakeTts,
         source: FrameSource = SilentSource(),
         asr: AsrEngine = FakeAsr(),
         onUserSaid: suspend (String) -> String? = { null },
+        confirmMs: Long = 3_000,
     ) = VoiceConversation(
         config = config,
         source = source,
         asr = asr,
         tts = tts,
         onUserSaid = onUserSaid,
-        confirmTimeoutMs = 3_000,
+        confirmTimeoutMs = confirmMs,
+        clock = { confirmClock.get() },
     )
 
     private fun controller(
@@ -586,6 +605,11 @@ class RealCallControllerTest {
         // The decision is taken synchronously inside this call (the gate consumes it), so the first assertion is
         // not a bet: if the deny were asynchronous, this is where it would fail.
         assertEquals("the press denies", 1, session.denies)
+        // The round's own `speakAndAwaitConfirm` is still inside its wait — the button decided the approval, but the
+        // *conversation* has not been told the window is over. On the wall clock that happened by expiry three
+        // seconds later, which is what these assertions used to ride on; with the test owning the clock it is said
+        // outright, and the assertions below no longer depend on a real-time timeout firing mid-test.
+        conversation.closeConfirmWindow()
         // The second press must add nothing — before or after any later work. Driving one *later* observable event
         // (the task ending) and re-reading afterwards is what proves the second press stayed inert; sleeping 150 ms
         // only proved the machine was slow enough to look inert.
@@ -633,6 +657,12 @@ class RealCallControllerTest {
         awaitConfirmWindowOpen(controller, tts, conversation)
         controller.allow()
         awaitUi(controller) { it is CallUi.Verifying }
+        // The tap decided the approval, but the *round* is still inside `speakAndAwaitConfirm` — its window belongs
+        // to the conversation, and on the wall clock the round only ever ended because that window expired three
+        // seconds later. With this test owning the clock, the end of the window is said here instead. Without it
+        // `publish` keeps returning `Confirm` (the round is still active and still owns the card), so the panel
+        // would never reach the result this test is about.
+        conversation.closeConfirmWindow()
 
         // "No frames while the unlock is up" needs a *reason* to believe time passed, or it asserts nothing: the
         // conversation is made to hand over work (a new line is spoken) and only then is `reads` compared. A
