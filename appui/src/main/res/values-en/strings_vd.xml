@@ -30,6 +30,10 @@
     <string name="pair_why_timeout">Timed out: a pairing code lasts two minutes, make a new one and try again</string>
     <string name="pair_why_revoked">This phone’s pairing was removed in the system’s wireless debugging list; pair again</string>
     <string name="pair_steps">Three steps</string>
+    <string name="pair_steps_four">Four steps</string>
+    <string name="pair_step0">Turn on developer options first</string>
+    <string name="pair_step0_sub">In About phone, tap the build number seven times until it says you are a developer, then come back</string>
+    <string name="pair_enable_dev">Open About phone</string>
     <string name="pair_step1">Open Wireless debugging</string>
     <string name="pair_step1_sub">In Developer options, tap the words, not just the switch</string>
     <string name="pair_step2">Tap “Pair device with pairing code”</string>

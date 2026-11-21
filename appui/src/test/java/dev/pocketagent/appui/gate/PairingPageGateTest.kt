@@ -42,6 +42,10 @@ class PairingPageGateTest {
     private fun open() = gate.launch("skipWelcome" to true, "page" to "pairing")
     private fun allowNotifications() =
         shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    private fun developerOptions(on: Boolean) = android.provider.Settings.Global.putInt(
+        ApplicationProvider.getApplicationContext<android.app.Application>().contentResolver,
+        android.provider.Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, if (on) 1 else 0,
+    )
 
     @Test fun thereIsNoFieldForTheCodeOrThePort() {
         allowNotifications()
@@ -58,8 +62,24 @@ class PairingPageGateTest {
         assertEquals("pairing must not start before the code has somewhere to go", 0, (VdLink.port as FakeWirelessDebugging).beganPairing)
     }
 
+    /** Walkthrough 11-20: with developer options never turned on, starting pairing went nowhere. */
+    @Test fun withDeveloperOptionsOffTheFirstStepIsTurningThemOn() {
+        allowNotifications()
+        developerOptions(false)
+        open()
+        assertTrue(shows(R.string.pair_step0))
+        assertTrue("the heading counts the extra step", shows(R.string.pair_steps_four))
+        assertFalse(shows(R.string.pair_start))
+        button(R.string.pair_enable_dev).performClick()
+        gate.settle(300)
+        assertEquals("nothing listens for a code the owner cannot reach yet", 0, (VdLink.port as FakeWirelessDebugging).beganPairing)
+        val started = shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>()).nextStartedActivity
+        assertEquals(android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS, started?.action)
+    }
+
     @Test fun startListensThenCancelStops() {
         allowNotifications()
+        developerOptions(true)
         open()
         val port = VdLink.port as FakeWirelessDebugging
         button(R.string.pair_start).performClick()

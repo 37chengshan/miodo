@@ -30,6 +30,10 @@
     <string name="pair_why_timeout">连接超时：配对码两分钟内有效，重新生成一个再试</string>
     <string name="pair_why_revoked">在系统的无线调试里，这台手机的配对被撤销了，需要重新配对</string>
     <string name="pair_steps">三步配好</string>
+    <string name="pair_steps_four">四步配好</string>
+    <string name="pair_step0">先打开开发者选项</string>
+    <string name="pair_step0_sub">在「关于手机」里连续点 7 次版本号，看到「已处于开发者模式」再回来</string>
+    <string name="pair_enable_dev">去「关于手机」</string>
     <string name="pair_step1">打开「无线调试」</string>
     <string name="pair_step1_sub">在开发者选项里，点文字进入，不只是打开开关</string>
     <string name="pair_step2">点「使用配对码配对设备」</string>

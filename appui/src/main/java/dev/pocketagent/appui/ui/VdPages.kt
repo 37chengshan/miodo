@@ -145,6 +145,11 @@ fun PairingPage(onBack: () -> Unit) {
     // The code arrives through a notification, so without them pairing cannot finish; Readiness re-reads on resume.
     val notifyOff = Need.Notifications in Readiness.missing.collectAsState().value
     val fix = rememberFixer(openModel = {})
+    // Walkthrough 11-20: on a phone whose developer options were never turned on, the old button landed on the
+    // platform's "not available" stub and nothing happened. Read again on resume: the owner comes back from turning it on.
+    fun readDevOn() = android.provider.Settings.Global.getInt(ctx.contentResolver, android.provider.Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
+    var devOn by remember { mutableStateOf(readDevOn()) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { devOn = readDevOn(); onPauseOrDispose {} }
     GroupedPage(stringResource(R.string.pair_title), onBack) {
         Section {
             val ok = state is DebugConnectionState.Ready
@@ -191,19 +196,26 @@ fun PairingPage(onBack: () -> Unit) {
                 onConfirm = { askForget = false; scope.launch { runCatching { port?.forget() } } }, onCancel = { askForget = false })
         }
         if (!VdLink.paired()) {
-            Section(stringResource(R.string.pair_steps), footer = stringResource(R.string.pair_footer)) {
-                StepRow(1, stringResource(R.string.pair_step1), stringResource(R.string.pair_step1_sub))
-                StepRow(2, stringResource(R.string.pair_step2), stringResource(R.string.pair_step2_sub))
-                StepRow(3, stringResource(R.string.pair_step3), stringResource(R.string.pair_step3_sub), last = true)
+            Section(stringResource(if (devOn) R.string.pair_steps else R.string.pair_steps_four), footer = stringResource(R.string.pair_footer)) {
+                val first = if (devOn) 1 else 2
+                if (!devOn) StepRow(1, stringResource(R.string.pair_step0), stringResource(R.string.pair_step0_sub))
+                StepRow(first, stringResource(R.string.pair_step1), stringResource(R.string.pair_step1_sub))
+                StepRow(first + 1, stringResource(R.string.pair_step2), stringResource(R.string.pair_step2_sub))
+                StepRow(first + 2, stringResource(R.string.pair_step3), stringResource(R.string.pair_step3_sub), last = true)
             }
             Spacer(Modifier.height(16.dp))
             val waiting = state == DebugConnectionState.Pairing
             MainButton(stringResource(when {
                 notifyOff -> R.string.pair_allow_notify
+                !devOn -> R.string.pair_enable_dev
                 waiting -> R.string.pair_open_dev
                 else -> R.string.pair_start
             }), enabled = port != null) {
                 if (notifyOff) { fix(Need.Notifications); return@MainButton }
+                if (!devOn) {
+                    runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    return@MainButton
+                }
                 if (!waiting) port?.beginPairing()
                 openWirelessDebugging(ctx)
             }
