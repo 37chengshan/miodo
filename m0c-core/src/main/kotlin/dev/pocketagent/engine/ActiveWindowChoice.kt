@@ -1,0 +1,47 @@
+package dev.pocketagent.engine
+
+/**
+ * What one captured window is, as far as choosing the screen is concerned.
+ *
+ * Deliberately not the platform's `AccessibilityWindowInfo`: this decision is about evidence, and it is worth
+ * testing without Android. The backends map their windows onto this.
+ */
+data class WindowFacts(
+    val pkg: String,
+    val windowId: Int,
+    val layer: Int,
+    /** The platform's `isActive || isFocused`. On a virtual display nothing sets it; on the main display it can. */
+    val active: Boolean,
+    val focused: Boolean,
+    val elements: Int,
+)
+
+/**
+ * Which captured window is "the screen" for an observation.
+ *
+ * Written because the two backends disagreed, and the disagreement was a user-visible bug. The virtual-display
+ * backend had been fixed (FIX3) to ignore the active flag: on a display nothing marks as active, the flag is not
+ * evidence of anything, and an empty window is not a screen. The main-display backend still chose by the flag,
+ * so a window the platform did not mark active was dropped and every read came back empty — on a phone whose
+ * accessibility service could read the tree perfectly well.
+ *
+ * The rule, in one sentence: **the topmost window that has content; the active flag only breaks a tie.**
+ *
+ * [windows] must be sorted by layer, ascending — the last one is the one in front.
+ */
+object ActiveWindowChoice {
+    fun choose(windows: List<WindowFacts>): WindowFacts? {
+        if (windows.isEmpty()) return null
+        val withContent = windows.filter { it.elements > 0 }
+        // Nothing has content: every candidate is a page that has drawn no nodes yet. That is a loading screen,
+        // and the topmost one is what the caller should wait on — returning null would make "still loading"
+        // indistinguishable from "nothing is there".
+        if (withContent.isEmpty()) return windows.last()
+        // The active window wins when it has content: it is the platform's own answer to "what is in front", and
+        // it is worth preferring when it agrees with having content.
+        withContent.lastOrNull { it.active }?.let { return it }
+        // Otherwise content decides, topmost first. This is the fix: the flag is not evidence that a window is
+        // not the screen.
+        return withContent.last()
+    }
+}

@@ -102,6 +102,16 @@ class M0cService : AccessibilityService() {
     private val contentVersions = ContentVersionTracker()
     @Volatile
     private var foregroundStateChangedNanos: Long = 0L
+
+    /**
+     * When this service last connected, in elapsed-realtime nanos.
+     *
+     * The window list is empty for a moment after a reconnect — the platform has not pushed anything yet — and a
+     * diagnostic that says "empty" without saying "connected 200 ms ago" sends the reader looking for the wrong
+     * bug. That distinction cost a whole device session on 2026-11-20.
+     */
+    @Volatile
+    private var connectedAtNanos: Long = 0L
     @Volatile
     private var authReturnedNanos: Long = 0L
     val serviceSessionId: String = java.util.UUID.randomUUID().toString()
@@ -167,6 +177,7 @@ class M0cService : AccessibilityService() {
             "svc-connected pkg=$packageName pid=${android.os.Process.myPid()} " +
                 "canRetrieve=${serviceInfo?.canRetrieveWindowContent} flags=${serviceInfo?.flags}",
         )
+        connectedAtNanos = android.os.SystemClock.elapsedRealtimeNanos()
         contentVersions.onReceivedEvent("SERVICE_CONNECTED", null, windowKnown = false)
         // Subscribe the frozen K04 event families at runtime as well as in XML;
         // the platform config is authoritative but this keeps the two in sync.
@@ -421,11 +432,65 @@ class M0cService : AccessibilityService() {
      * display was invisible to both the observation and the node lookup; `windowsOnAllDisplays[displayId]` is what
      * a virtual-display path has to read. A display that is gone reads as empty (fail-closed).
      */
+    /**
+     * The accessibility windows of one display, from whichever of the three sources has anything to say.
+     *
+     * `windows` is the platform's list for the display the service is *interacting with*, and it is empty in
+     * states that look identical to "there is no screen": just after the service reconnects, and while the
+     * display the service is attached to is not the one being asked about. The device run behind this change had
+     * `windows=` (empty) on every read for eight seconds while `uiautomator` could see the whole tree, and the
+     * run reported "I cannot read the screen" on a phone whose accessibility service was bound and working.
+     *
+     * So: try the direct list, then the per-display map the platform pushes, and — for the owner's own display
+     * only — the active window's own root. The last one is a single window rather than a list, which is exactly
+     * right: "what is in front on the owner's screen" is one window, and it is the one an action would target.
+     */
     private fun windowsForDisplay(displayId: Int): List<AccessibilityWindowInfo> {
-        if (displayId == MAIN_DISPLAY_ID) return runCatching { windows }.getOrNull().orEmpty()
+        val direct = runCatching { windows }.getOrNull().orEmpty()
         val perDisplay = runCatching { windowsOnAllDisplays }.getOrNull()
-        return runCatching { perDisplay?.get(displayId) }.getOrNull().orEmpty()
+        val pushed = runCatching { perDisplay?.get(displayId) }.getOrNull().orEmpty()
+        // The order is a value, not an `if` ladder spread through this method: the bug was that only the first
+        // source existed, and it answers "empty" in states that look exactly like "no screen".
+        val order = dev.pocketagent.engine.WindowSources.pick(
+            direct = direct.size,
+            perDisplay = pushed.size,
+            activeRootMatched = displayId == MAIN_DISPLAY_ID &&
+                runCatching { rootInActiveWindow }.getOrNull() != null,
+        )
+        lastWindowSource = order.wire
+        when (order) {
+            dev.pocketagent.engine.WindowSource.DIRECT -> return direct
+            dev.pocketagent.engine.WindowSource.PER_DISPLAY -> return pushed
+            dev.pocketagent.engine.WindowSource.NONE -> return emptyList()
+            dev.pocketagent.engine.WindowSource.ACTIVE_ROOT -> Unit
+        }
+        // Last resort on the owner's screen: the platform's own answer to "what is in front".
+        val active = runCatching { rootInActiveWindow }.getOrNull() ?: run {
+            lastWindowSource = "none"
+            return emptyList()
+        }
+        lastWindowSource = "rootInActiveWindow"
+        val matched = runCatching { windowsOnAllDisplays }.getOrNull()
+            ?.let { all -> (0 until all.size()).flatMap { all.valueAt(it).orEmpty() } }
+            ?.firstOrNull { info -> runCatching { info.root === active }.getOrDefault(false) }
+            ?.let { listOf(it) }
+            .orEmpty()
+        if (matched.isEmpty()) lastWindowSource = "rootInActiveWindow-unmatched"
+        return matched
     }
+
+    /** Milliseconds since the service connected, for the one diagnostic line ("is this a fresh reconnect"). */
+    fun sinceConnectedMs(): Long =
+        if (connectedAtNanos == 0L) -1L
+        else (android.os.SystemClock.elapsedRealtimeNanos() - connectedAtNanos) / 1_000_000
+
+    /** The service's own accessibility flags, for the one diagnostic line ("is it allowed to see windows"). */
+    fun serviceFlags(): Int = runCatching { serviceInfo?.flags ?: -1 }.getOrDefault(-1)
+
+    /** Which source the last [windowsForDisplay] call answered from, for the one diagnostic line. */
+    @Volatile
+    var lastWindowSource: String = "windows"
+        private set
 
     /**
      * What the accessibility service currently knows about each display, for the one log line that answers

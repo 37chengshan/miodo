@@ -90,7 +90,33 @@ class DeviceObservationBackend(
             val versionBefore = service.currentContentVersion()
             captured = service.captureAppWindows()
             service.pauseBetweenAppAndIme()
-            val active = captured.lastOrNull { it.active }
+            // Which window is "the screen": the shared rule, not `lastOrNull { it.active }`.
+            //
+            // Choosing by the active flag alone was the bug behind "I cannot read the screen of 设置" on a phone
+            // whose accessibility service could read it perfectly well: the main-display path can return windows
+            // that the platform does not mark active (the owner's screen holds no focus while a virtual display
+            // is being armed, and the flag is not always set for an app that is plainly in front). The rule is
+            // the same one the virtual-display backend already used: topmost window with content, the flag only
+            // breaking a tie.
+            val facts = captured.map {
+                dev.pocketagent.engine.WindowFacts(
+                    pkg = it.pkg,
+                    windowId = it.windowId,
+                    layer = it.layer,
+                    active = it.active,
+                    focused = it.focused,
+                    elements = it.elements.size,
+                )
+            }
+            val chosen = dev.pocketagent.engine.ActiveWindowChoice.choose(facts)
+            android.util.Log.i(
+                "M0C",
+                "main-capture source=${service.lastWindowSource} " +
+                    "windows=${captured.joinToString { "${it.pkg}/${it.windowId}:${it.elements.size}${if (it.active) "*" else ""}" }} " +
+                    "chosen=${chosen?.pkg}/${chosen?.windowId} note=${service.lastCaptureNote} " +
+                    "flags=${service.serviceFlags()} connected=${service.sinceConnectedMs()}ms",
+            )
+            val active = chosen?.let { picked -> captured.firstOrNull { it.windowId == picked.windowId } }
             // IME capture is part of the same coherent bracket as the app tree.
             val imeKey = service.captureImeKeyElement()
             val versionAfter = service.currentContentVersion()

@@ -104,7 +104,20 @@ class DisplayObservationBackend(
         // `captured` is sorted by layer, so the last window with content is the topmost one the owner would see.
         // The `active` flag is not used to choose: on a virtual display it can still sit on the page a tap just
         // left, and reading that page would plan against a screen that is no longer in front.
-        val active = captured.lastOrNull { it.elements.isNotEmpty() } ?: captured.lastOrNull()
+        // The same rule the main-display backend uses, in one place: topmost window with content, the active
+        // flag only breaking a tie. Two backends deciding this separately is how they drifted apart once already.
+        val facts = captured.map {
+            dev.pocketagent.engine.WindowFacts(
+                pkg = it.pkg,
+                windowId = it.windowId,
+                layer = it.layer,
+                active = it.active,
+                focused = it.focused,
+                elements = it.elements.size,
+            )
+        }
+        val picked = dev.pocketagent.engine.ActiveWindowChoice.choose(facts)
+        val active = picked?.let { p -> captured.firstOrNull { it.windowId == p.windowId } }
         if (active == null) {
             stamp = null
             return empty(taskId, epoch)
