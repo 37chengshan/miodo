@@ -1,6 +1,8 @@
 package dev.pocketagent.agent
 
 import org.junit.Assert.assertArrayEquals
+import dev.pocketagent.llm.Message
+import dev.pocketagent.llm.Part
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -55,6 +57,55 @@ class ModelPromptsTest {
      * provider's prefix cache on every request — and both languages must actually carry the ids the parser accepts,
      * because a model never told about `persona.agentName` cannot emit it.
      */
+    /**
+     * M10a: the cacheable prefix does not move when the request context does.
+     *
+     * Two requests with different dates, installed app lists, guides and memories must share the system message
+     * byte for byte — that is what a provider's prefix cache hits on — and every one of those values must be in
+     * the context message after it, never in the prefix.
+     */
+    @Test
+    fun plannerPrefixIsByteIdenticalAcrossContexts() {
+        fun sha256(text: String): String = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+        assertEquals("planner-v2", ModelPrompts.PLANNER_PROMPT_VERSION)
+        for (language in listOf("zh", "en")) {
+            val first = LlmPlanner.plannerMessages(
+                language = language,
+                userText = "first",
+                today = "2027-03-05",
+                candidates = listOf("微信 = com.tencent.mm"),
+                knowledge = "GUIDE-A",
+                memory = "MEM-A",
+            )
+            val second = LlmPlanner.plannerMessages(
+                language = language,
+                userText = "second",
+                today = "2031-02-03",
+                candidates = listOf("支付宝 = com.eg.android.AlipayGphone"),
+                knowledge = "GUIDE-B",
+                memory = "MEM-B",
+            )
+            val systemFirst = (first.first() as Message.System).text
+            val systemSecond = (second.first() as Message.System).text
+            assertEquals("$language system prefix differs between contexts", sha256(systemFirst), sha256(systemSecond))
+            assertTrue("$language prefix must not carry a date", !systemFirst.contains("2027-03-05"))
+            assertTrue("$language prefix must not carry a guide", !systemFirst.contains("GUIDE-A"))
+            assertTrue("$language prefix must not carry a memory", !systemFirst.contains("MEM-A"))
+            assertTrue("$language prefix must not carry an app list", !systemFirst.contains("com.tencent.mm"))
+
+            // The context is its own message, before the owner's sentence; it carries exactly those values.
+            val contextMessage = (first[1] as Message.User).parts.joinToString("\n") { (it as Part.Text).text }
+            assertTrue("$language context is missing the date", contextMessage.contains("2027-03-05"))
+            assertTrue("$language context is missing the guide", contextMessage.contains("GUIDE-A"))
+            assertTrue("$language context is missing the memory", contextMessage.contains("MEM-A"))
+            assertTrue("$language context is missing the app list", contextMessage.contains("com.tencent.mm"))
+            assertEquals("$language owner sentence comes last", "first", (first.last() as Message.User).parts.single().let { (it as Part.Text).text })
+        }
+    }
+
     @Test
     fun settingsSectionIsByteStable() {
         for (language in listOf("zh", "en")) {

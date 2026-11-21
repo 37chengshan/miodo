@@ -31,3 +31,22 @@ dependencies {
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.1")
     testImplementation("org.json:json:20250517")
 }
+
+/**
+ * M10a: the online planner evaluation, run by whoever owns the provider quota.
+ *
+ * Deliberately not part of `check` or `test`: it calls a real endpoint and spends tokens. Endpoint, model and key
+ * come only from the environment (`PLANNER_EVAL_BASE` / `PLANNER_EVAL_MODEL` / `PLANNER_EVAL_KEY`); nothing is
+ * read from a properties file, and the key is never printed or written into the report.
+ */
+tasks.register<JavaExec>("plannerEval") {
+    group = "verification"
+    description = "Run the M10a case file against a real OpenAI-compatible endpoint (env: PLANNER_EVAL_BASE, PLANNER_EVAL_MODEL, PLANNER_EVAL_KEY)"
+    dependsOn("compileDebugUnitTestSources")
+    classpath = tasks.named<org.gradle.api.tasks.testing.Test>("testDebugUnitTest").get().classpath
+    mainClass.set("dev.pocketagent.agent.eval.PlannerEval")
+    listOf(
+        "PLANNER_EVAL_BASE", "PLANNER_EVAL_MODEL", "PLANNER_EVAL_KEY",
+        "PLANNER_EVAL_DATE", "PLANNER_EVAL_OUT",
+    ).forEach { name -> System.getenv(name)?.let { environment(name, it) } }
+}
