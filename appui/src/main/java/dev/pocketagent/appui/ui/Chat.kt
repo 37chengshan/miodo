@@ -157,6 +157,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val renamePrefix = stringResource(R.string.rename_prefix)
     LaunchedEffect(renameAsk) { if (renameAsk > 0) { draft = renamePrefix; kotlinx.coroutines.delay(60); runCatching { focus.requestFocus() } } }
+    // Walkthrough 11-21: after a task the owner comes back to read its result, and the field still focused from the
+    // send brought the keyboard up over it. Leaving with nothing typed lets the field go; a half-typed line keeps it.
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { if (draft.isBlank()) runCatching { focusManager.clearFocus() } }
     val feel = rememberFeel()
     val zh = lang.startsWith("zh")
     val renamedLine = stringResource(R.string.rename_ok)
