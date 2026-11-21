@@ -15,14 +15,14 @@ class WindowSourceTest {
 
     @Test
     fun `the direct list wins when it has anything`() {
-        val source = WindowSources.pick(direct = 2, perDisplay = 3, activeRootMatched = true)
+        val source = WindowSources.pick(mainDisplay = true, direct = 2, perDisplay = 3, activeRootMatched = true)
         assertEquals(WindowSource.DIRECT, source)
     }
 
     @Test
     fun `an empty direct list falls through to the per-display map`() {
         // The platform pushes this map on its own; it survives states where `windows` has gone empty.
-        val source = WindowSources.pick(direct = 0, perDisplay = 3, activeRootMatched = true)
+        val source = WindowSources.pick(mainDisplay = true, direct = 0, perDisplay = 3, activeRootMatched = true)
         assertEquals(WindowSource.PER_DISPLAY, source)
     }
 
@@ -30,13 +30,25 @@ class WindowSourceTest {
     fun `both empty lists fall through to the active window's root`() {
         // Last resort, and only on the owner's own display: "what is in front" is one window, and it is the one
         // an action would target.
-        val source = WindowSources.pick(direct = 0, perDisplay = 0, activeRootMatched = true)
+        val source = WindowSources.pick(mainDisplay = true, direct = 0, perDisplay = 0, activeRootMatched = true)
         assertEquals(WindowSource.ACTIVE_ROOT, source)
     }
 
     @Test
     fun `nothing at all is no source, not an empty screen`() {
-        val source = WindowSources.pick(direct = 0, perDisplay = 0, activeRootMatched = false)
+        val source = WindowSources.pick(mainDisplay = true, direct = 0, perDisplay = 0, activeRootMatched = false)
         assertEquals(WindowSource.NONE, source)
+    }
+
+    @Test
+    fun `a hidden display answers only from its own list, never from the owner's screen`() {
+        assertEquals(
+            WindowSource.PER_DISPLAY,
+            WindowSources.pick(mainDisplay = false, direct = 3, perDisplay = 1, activeRootMatched = true),
+        )
+        assertEquals(
+            WindowSource.NONE,
+            WindowSources.pick(mainDisplay = false, direct = 3, perDisplay = 0, activeRootMatched = true),
+        )
     }
 }

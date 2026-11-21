@@ -476,6 +476,7 @@ class M0cService : AccessibilityService() {
         // The order is a value, not an `if` ladder spread through this method: the bug was that only the first
         // source existed, and it answers "empty" in states that look exactly like "no screen".
         val order = dev.pocketagent.engine.WindowSources.pick(
+            mainDisplay = displayId == MAIN_DISPLAY_ID,
             direct = direct.size,
             perDisplay = pushed.size,
             activeRootMatched = displayId == MAIN_DISPLAY_ID &&

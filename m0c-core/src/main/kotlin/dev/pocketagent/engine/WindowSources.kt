@@ -23,7 +23,13 @@ enum class WindowSource(val wire: String) {
  * from "no screen".
  */
 object WindowSources {
-    fun pick(direct: Int, perDisplay: Int, activeRootMatched: Boolean): WindowSource = when {
+    /**
+     * [mainDisplay]: `windows` and the active root both describe the owner's own screen. Asked about a hidden display
+     * they answer with the *owner's* windows, which the capture then drops one by one (our own app, system bars) —
+     * the vivo run of 11-21 read 0 elements from a hidden display with Settings on it for exactly this reason.
+     */
+    fun pick(mainDisplay: Boolean, direct: Int, perDisplay: Int, activeRootMatched: Boolean): WindowSource = when {
+        !mainDisplay -> if (perDisplay > 0) WindowSource.PER_DISPLAY else WindowSource.NONE
         direct > 0 -> WindowSource.DIRECT
         perDisplay > 0 -> WindowSource.PER_DISPLAY
         activeRootMatched -> WindowSource.ACTIVE_ROOT
