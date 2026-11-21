@@ -116,8 +116,21 @@ class MainActivity : ComponentActivity() {
      */
     private fun seedModel() {
         if (BuildConfig.SEED_KEY.isEmpty() || android.os.Build.FINGERPRINT == "robolectric") return
+        // tt 11-21: the test build's model is fixed, not a default. "Only when empty" let the vivo keep an old
+        // deepseek-reasoner setup on the DeepSeek key, which tt pays for and allows for voice only — so the planner
+        // is put back to the built-in model on every start, and the voice key goes to its own slot.
+        val secrets = dev.pocketagent.model.ModelStorage.secrets(applicationContext)
         val prefs = dev.pocketagent.appui.ui.ModelPrefs(applicationContext)
-        if (!prefs.hasKey) prefs.save(dev.pocketagent.model.Providers.CUSTOM, BuildConfig.SEED_BASE_URL, BuildConfig.SEED_MODEL, BuildConfig.SEED_KEY)
+        if (prefs.provider != dev.pocketagent.model.Providers.CUSTOM || prefs.model != BuildConfig.SEED_MODEL ||
+            secrets.get(dev.pocketagent.secrets.SecretStore.LLM) != BuildConfig.SEED_KEY
+        ) {
+            prefs.save(dev.pocketagent.model.Providers.CUSTOM, BuildConfig.SEED_BASE_URL, BuildConfig.SEED_MODEL, BuildConfig.SEED_KEY)
+        }
+        if (BuildConfig.SEED_ASR_KEY.isNotEmpty() &&
+            secrets.get(dev.pocketagent.secrets.SecretStore.ASR) != BuildConfig.SEED_ASR_KEY
+        ) {
+            secrets.put(dev.pocketagent.secrets.SecretStore.ASR, BuildConfig.SEED_ASR_KEY)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
