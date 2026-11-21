@@ -19,6 +19,8 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.LoopNotReady -> R.string.agent_loop_not_ready
         TextKey.PlanReadyApp -> R.string.agent_plan_ready_app
         TextKey.LoopDone -> R.string.agent_loop_done
+        TextKey.VerdictVerified -> R.string.agent_verdict_verified
+        TextKey.VerdictUnverified -> R.string.agent_verdict_unverified
         TextKey.CalendarHandedOver -> R.string.agent_calendar_handed_over
         TextKey.LoopAsk -> R.string.agent_loop_ask
         TextKey.LoopHandedBack -> R.string.agent_loop_handed_back

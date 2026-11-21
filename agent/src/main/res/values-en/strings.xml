@@ -134,4 +134,6 @@
     <string name="agent_memory_undo_expired">The time to undo that has passed.</string>
     <string name="agent_memory_cleared">Cleared %1$s memories.</string>
     <string name="agent_calendar_handed_over">The calendar is open on your screen — confirm the save there.</string>
+    <string name="agent_verdict_verified">The answer\'s claims were found on screen: %1$s</string>
+    <string name="agent_verdict_unverified">%1$s part(s) of the answer could not be found on screen; please check</string>
 </resources>

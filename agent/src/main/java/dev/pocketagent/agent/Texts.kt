@@ -62,6 +62,22 @@ enum class TextKey {
     LoopDone,
 
     /**
+     * "The answer's claims were found on screen (%1$s)" — the apps named where they were found, or empty.
+     *
+     * The wording says what the check can prove. It cannot prove an answer is *correct*, and a sentence that implied
+     * it could would be trusted more than the check deserves.
+     */
+    VerdictVerified,
+
+    /**
+     * "%1$d part(s) of the answer could not be found on screen" — the count, then the advice to look.
+     *
+     * Deliberately not "the answer is wrong": the phone not showing something and the answer being false are
+     * different, and only the first is what was checked.
+     */
+    VerdictUnverified,
+
+    /**
      * "The calendar is open on your screen — confirm the save there."
      *
      * The loop's answer when a calendar intent was handed over: the editor is open on the owner's own screen — the
