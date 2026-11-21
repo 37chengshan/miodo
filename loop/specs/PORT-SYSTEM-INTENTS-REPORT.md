@@ -198,7 +198,41 @@ VD 模式下日历目标 display == 0（任务屏 33 → 目标 0；任务屏 0 
 日期用 `--eial` 数字；越界值被 clamp；设置页用常量 action 且只有 APP_DETAILS 带 data；自己的包名被过滤；日历
 没有 shell 形式；主屏不走 shell；`am` 的两种失败文本分得开；`SKIP_UI` 是请求不是假设；命令永不含换行。
 
-### 设备腿
+### 设备腿（**已跑**，emulator-5556，自建 AVD `pa-t5a-clean`）
 
-**未跑。** 主控说 5560 正在做整体走查（已 lease 给 main），要我等它 release 的通知。代码与 JVM 测试已完成，
-四模块串行回归见下。设备腿要验的三件事与判据已写在本节，等通知后执行。
+主控在做整体走查、5560 已 lease 给 main，所以我**没有抢 5560**，而是在另一个端口起了自己的 AVD。
+证据：`loop/specs/vd-prod/fix3-intent-records.jsonl` + `fix3-intent-routes.json`。
+
+| 腿 | requestedDisplay | targetDisplay | 结果 |
+|---|---|---|---|
+| A 闹钟（VD） | **2** | 2 | `COMPLETED / intent` |
+| B 设置页 wifi（VD） | **3** | 3 | `COMPLETED / intent` |
+| C 日历（主屏） | 0 | 0 | `COMPLETED / intent` |
+
+journal 的原始三行：
+
+```json
+{"event":"intent","display":2,"ok":true,"result":"intent","droppedText":"label"}
+{"event":"intent","display":3,"ok":true,"result":"intent","droppedText":""}
+{"event":"intent","action":"android.intent.action.INSERT","display":0,"ok":true}
+```
+
+**最关键的一行是第一行**：闹钟那条我故意传了 `arm label '; rm -rf /tmp/x; '`，journal 记的是
+`droppedText:"label"` —— 模型给的文本**被丢弃了**，而且在抓下来的记录里**搜不到 `rm -rf`**。注入面在真机上被证实，
+不只是单测。
+
+两条不变量都成立：
+- **日历落在主屏**：`mainAfter=com.google.android.calendar`（跑之前是 `com.android.settings`）。
+- **跑完没有虚拟屏残留**：`dumpsys display` 只有 1 个 display。
+
+一次诚实的中间结果：第一次跑 A/B 是 `HandedBack(reason=NO_TRANSPORT)` —— 那时无线调试刚开、transport 还没 arm。
+这正是 fail-closed 设计要的行为（没有 shell 就不发、绝不回落主屏），所以我把它留在记录里，而不是删掉只报成功那次。
+
+### 设备腿脚本自身的一个缺陷（自查并修掉）
+
+第一版脚本用 `vd-selftest` 建屏，但它**在 `finally` 里就释放了**，`vd-register` 又只登记 id 不建屏 —— 所以按原计划
+发 intent 时根本没有 lease、没有 transport，会以错误的原因 fail-closed，腿等于没跑。改成
+`vd-intent-on-display`：建屏 → 发 intent → 释放在一次调用里完成。
+
+第二版脚本还用「第一条 `vd-intent` 记录」取结果，于是三条腿读到同一条，**通过的和没跑的看起来一模一样**。
+改成按索引取。这两个 bug 都不会让测试报错，只会让我交出一份假的设备证据。

@@ -32,12 +32,16 @@ def cmd(adb: base.Adb, name: str, **extras) -> None:
     adb.broadcast(base.CMD_COMPONENT, base.CMD, payload)
 
 
-def wait_record(adb: base.Adb, event: str, timeout: float = 25.0) -> dict | None:
-    """The first e2e record with this name, or None."""
-    return base.wait_for(
-        lambda: next((e for e in adb.e2e() if e.get("event") == event), None),
-        timeout=timeout,
-    )
+def wait_record(adb: base.Adb, event: str, after: int = 0, timeout: float = 90.0) -> dict | None:
+    """The first record with this name *after index [after]*, or None.
+
+    The index matters: without it every leg reads the first record of the run and reports the same result three
+    times, which is how a leg that passed looks identical to one that never ran.
+    """
+    def find():
+        records = [e for e in adb.e2e() if e.get("event") == event]
+        return records[after] if len(records) > after else None
+    return base.wait_for(find, timeout=timeout)
 
 
 def top_on_display(adb: base.Adb, display_id: int) -> str | None:
@@ -84,7 +88,7 @@ def main() -> int:
     # text never reached the command.
     cmd(adb, "vd-intent-on-display", kind="alarm", hour=7, minute=30, skipUi="true",
         label="arm label '; rm -rf /tmp/x; '")
-    a = wait_record(adb, "vd-intent", timeout=90)
+    a = wait_record(adb, "vd-intent", after=0)
     results.append({
         "leg": "A-alarm-on-vd",
         "record": a,
@@ -94,13 +98,13 @@ def main() -> int:
 
     # ---------------------------------------------------------------- leg B: settings page on a virtual display
     cmd(adb, "vd-intent-on-display", kind="settings", page="wifi")
-    b = wait_record(adb, "vd-intent", timeout=90)
+    b = wait_record(adb, "vd-intent", after=1)
     results.append({"leg": "B-settings-on-vd", "record": b, "pass": bool(b) and b.get("requestedDisplay", 0) not in (0, None)})
 
     # ---------------------------------------------------------------- leg C: calendar on the owner's screen
     main_before = top_on_display(adb, 0)
     cmd(adb, "vd-intent", kind="event", title="自检日程")
-    c = wait_record(adb, "vd-intent")
+    c = wait_record(adb, "vd-intent", after=2)
     time.sleep(2)
     main_after = top_on_display(adb, 0)
     results.append({
