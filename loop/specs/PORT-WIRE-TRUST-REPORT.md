@@ -129,3 +129,19 @@ done 那步带 verdict 让人能在时间线上看到；文案只说核对得到
 - 三个调用点：**已接**（`c9c9add`）。
 - 四模块全量：**未跑**，等主控信号（C 还在跑 10 次串行）。
 - 最新 integrate 仍是 `fd150bd`，没有新东西可合；A/D 提交后需要再合一次。
+
+## 8. 主控修正（我的流程失误）
+
+**`recordStore` 被我插在 `EngineSession` 第 2 个位置参数**，而 appui 里 `MainActivity` 和 9 个测试按位置传 `planner`——
+`EngineSession(context, planner)` 直接编不过。**我只编了 `:agent` 就交付了**，这是我的流程错误，不是运气问题。
+
+主控的 `2174ec4` 做了两件事，我把它 cherry-pick 进分支（不重复写一份，避免两份同时改同一个文件）：
+
+1. `recordStore` 挪到构造参数**最后**——位置传参的调用方不该被迫察觉新参数。
+2. `MainActivity` 接上 `RunRecordStore(filesDir/runs)`——**原先没有任何地方构造 store，真机上一条记录都不会写**。
+   这条比第一处更严重：它意味着 W3b 在真机上是完全空转的，而我的测试全是内存里的 store，一个都发现不了。
+
+### 以后的做法（写进这里，不只记在脑子里）
+
+**改公开构造或签名后，交付前至少跑一遍 `:appui:compileDebugUnitTestKotlin`。** 我这次的教训不是「忘了跑测试」，
+而是「跑错了模块」——`:agent` 绿说明不了任何关于 appui 的事。
