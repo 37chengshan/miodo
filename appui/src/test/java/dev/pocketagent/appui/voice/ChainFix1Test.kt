@@ -313,9 +313,13 @@ class ChainFix1Test {
     @Test
     fun aTapOnTheStillPendingRequestSends() {
         val session = FakeSession()
-        val controller = controller(session, conversation())
+        val conversation = conversation()
+        val controller = controller(session, conversation)
         controller.start()
         session.emit(AgentUiState(rows = listOf(task()), waiting = card(703)))
+        // Mechanism first (the window `allow()` consumes), projection second — see the note in the verification
+        // test: waiting for the projection and then acting on the mechanism is what broke under load.
+        awaitConversation(conversation) { it is ConvState.AwaitingConfirm }
         awaitState(controller) { it is CallUi.Confirm && it.windowOpen }
         controller.allow()
         awaitState(controller) { session.allows == 1 }
@@ -571,12 +575,14 @@ class ChainFix1Test {
         val controller = controller(session, conversation)
         controller.start()
         session.emit(AgentUiState(rows = listOf(task()), waiting = card(901)))
-        awaitState(controller) { it is CallUi.Confirm && it.windowOpen }
-        // The panel's `windowOpen` is a projection painted by a collector; the *conversation's* window is the
-        // mechanism `allow()` needs, and it is measured with the wall clock. Waiting only for the projection and
-        // then acting can land after the window expired, at which point `answer()` sees a card that is no longer
-        // pending and returns early — the panel then stays on `Confirm(windowOpen=false)` forever.
+        // Wait for the **conversation's** window, which is the thing `allow()` consumes. The panel's `windowOpen`
+        // is a projection painted by a collector a moment later, so waiting for it and then acting can land after
+        // the window has moved on — that ordering is what made this fail under load, at this very line, with the
+        // panel stuck on `Confirm(windowOpen=false)`.
         awaitConversation(conversation) { it is ConvState.AwaitingConfirm }
+        // The projection is still worth asserting, but only *after* the mechanism: it proves the panel caught up,
+        // and it can no longer be what the tap depends on.
+        awaitState(controller) { it is CallUi.Confirm && it.windowOpen }
 
         controller.allow()
         awaitState(controller) { it is CallUi.Verifying }
