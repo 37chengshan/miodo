@@ -208,13 +208,26 @@ class ChainFix1Test {
         override suspend fun transcribe(pcm: ShortArray): AsrResult = AsrResult(text, AsrEngineKind.Offline, 1)
     }
 
+    /**
+     * The clock the confirm window is measured with. Frozen by default, so a window stays open for as long as the
+     * test needs it rather than for three seconds of real time.
+     *
+     * The default was the wall clock, and that is what made `awaitState { Confirm && windowOpen }` flaky: under
+     * load the window could open and expire again before the poll saw it, leaving the panel on
+     * `Confirm(windowOpen=false)` — the same symptom as the staging failure, from a different cause. A window
+     * nobody waits to expire only needs to outlast the poll. The one test that *does* assert expiry
+     * (`aStaleWindowIdCannotAnswerTheNextWindow`) passes [wallClock] explicitly.
+     */
+    private val confirmClock = java.util.concurrent.atomic.AtomicLong(0)
+    private val wallClock: () -> Long = { System.nanoTime() / 1_000_000L }
+
     private fun conversation(
         tts: FakeTts = FakeTts(),
         source: FrameSource = SilentSource(),
         asr: AsrEngine = FixedAsr(),
         onUserSaid: suspend (String) -> String? = { null },
         confirmMs: Long = 3_000,
-        clock: () -> Long = { System.nanoTime() / 1_000_000L },
+        clock: () -> Long = { confirmClock.get() },
     ) = VoiceConversation(
         config = config,
         source = source,
@@ -365,7 +378,7 @@ class ChainFix1Test {
     @Test
     fun aStaleWindowIdCannotAnswerTheNextWindow() {
         val tts = FakeTts(autoFinish = false)
-        val conversation = conversation(tts = tts, confirmMs = 300)
+        val conversation = conversation(tts = tts, confirmMs = 300, clock = wallClock)
         conversation.start()
         val first = Thread({ runCatching { runBlockingConfirm(conversation) } }, "confirm1").apply {
             isDaemon = true
