@@ -1,6 +1,6 @@
 # VD-PROD-A — 树描述不了的页面，从画面读
 
-分支 `vd/ocr-fallback`，基线 `3dc4c2d`，已合 `t10/integrate 8a21aa5`。
+分支 `vd/ocr-fallback`，基线 `3dc4c2d`，已合 `t10/integrate` 的 `8a21aa5` 与 `0c0ce65`（saved routes / routines）。
 
 ## 合并说明（8a21aa5）
 
@@ -15,6 +15,8 @@
 | `ModelDisplayPlannerTest.kt` | 工具表合并：`tap_text` + B 的 `scroll_to`/`wait_until` |
 | `LeaseVirtualDisplayDeviceTest.kt` | FakeTransport 同时答 `stat`（我的文件轮询）和 `am start`/`dumpsys`（W1c 的启动校验） |
 | `strings.xml` / `values-en` / `NOTICE` | 两侧条目全保留，无重复 key |
+
+第二次合并（`0c0ce65`，saved routes / 记录回放 / stale ledger）无冲突：它没碰观察层，进的是 `m0c-core/routines`、`m0c-lib/routines`、`selfcheck` 这些新目录，以及 `AgentTypes`/`EngineSession` 的 plan 结构（自动合并）。
 
 语义上最需要想清楚的是 **STRANDED**：B 的 W2a 让 run 可以「等人」，而我的规则是「无树页面不参与 STRANDED 判定」。两者方向一致——等人和无树页都不该被当成卡死；B 的 `PausableClock` 把等人的时间排除出预算，我的改动把无树页的重复读排除出 identical 计数，互不覆盖。树视图的 STRANDED 语义原样保留。
 
