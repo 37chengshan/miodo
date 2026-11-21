@@ -368,7 +368,16 @@ class RealCallController(
         // the card from it — so a card can only appear once the prompt has actually been handed to the
         // speaker. Publishing it here first is what made the panel show a silent card for a few
         // milliseconds: invisible alone, a failing `tts.lines.single()` under a loaded suite.
-        val answer = conversation.speakAndAwaitConfirm(CallMapping.approvePrompt(waiting))
+        val prompt = CallMapping.approvePrompt(waiting)
+        // Deriving the card from the flow is right, but relying on the flow's *only* emission to draw it is not:
+        // `currentConfirm` is assigned on this coroutine, so a collector `publish()` that ran just before this
+        // line found it null and returned without a card, and if `AwaitingConfirm` was then published before
+        // that assignment became visible, no later emission re-drew the card. The panel then sat on
+        // `Confirm(windowOpen = false)` for good. Re-deriving once *after* the round owns its slot closes that
+        // ordering hole without publishing a card early: by here the prompt is the round's own, and `publish`
+        // still only shows a card for `AwaitingConfirm`.
+        scope.launch { publish() }
+        val answer = conversation.speakAndAwaitConfirm(prompt)
         // The conversation returns only once the window closed (answered or timed out).
         windowOpen = false
         if (answer == ConfirmAnswer.CONFIRMED || answer == ConfirmAnswer.DENIED) {
