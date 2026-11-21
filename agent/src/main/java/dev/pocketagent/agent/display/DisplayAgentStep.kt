@@ -156,10 +156,6 @@ class DisplayPlanningView private constructor(
 }
 
 /**
- * The line a verified step shows the owner. Built from the dispatched request, so it names what happened
- * (which role, which label) rather than what the model intended to do.
- */
-/**
  * The answer marker for a calendar event that was handed to its own editor.
  *
  * A marker rather than a sentence so this module stays free of user-facing copy; the session renders it through
@@ -171,6 +167,10 @@ internal const val CALENDAR_HANDED_OVER = "\u0000calendar-handed-over"
 /** A search target on the step line: enough to recognise it, never the whole text of a long label. */
 private fun labelize(text: String): String = if (text.length <= 24) text else text.take(22) + "…"
 
+/**
+ * The line a verified step shows the owner. Built from the dispatched request, so it names what happened
+ * (which role, which label) rather than what the model intended to do.
+ */
 internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
     val node = nodes.firstOrNull { it.ref == (tool as? DisplayTool.NodeAction)?.ref }
     val label = node?.label?.takeIf { it.isNotBlank() } ?: node?.role?.name?.lowercase()
@@ -209,12 +209,6 @@ sealed interface DisplayTool {
     data object Wait : DisplayTool
 
     /**
-     * Scroll until the text is on screen.
-     *
-     * A separate tool rather than `scroll` repeated by the model: the loop is read → swipe → read, and a model
-     * doing it by hand spends a turn per swipe and can act on a screen it has not read since the move.
-     */
-    /**
      * A system action: an alarm, a timer, a calendar event, a settings page.
      *
      * Its own tool because it is its own kind of thing — it does not look at the screen and does not touch a ref.
@@ -222,6 +216,12 @@ sealed interface DisplayTool {
      */
     data class SystemAction(val intent: dev.pocketagent.sysintent.SystemIntent) : DisplayTool
 
+    /**
+     * Scroll until the text is on screen.
+     *
+     * A separate tool rather than `scroll` repeated by the model: the loop is read → swipe → read, and a model
+     * doing it by hand spends a turn per swipe and can act on a screen it has not read since the move.
+     */
     data class ScrollTo(val text: String, val maxSwipes: Int = 12) : DisplayTool
 
     /**

@@ -165,3 +165,40 @@ VD 模式下日历目标 display == 0（任务屏 33 → 目标 0；任务屏 0 
 
 四模块**串行** `--rerun-tasks`，四个都 **exit=0**：**1689 tests / 0 failures**
 （m0c-core 498、m0c-lib 147、agent 704、appui 340）。
+
+## 11. FIX3（主控审查：VD 上的 intent 必须走 shell 通道）
+
+**P1 是真 bug，而且我 FIX2 的写法会让它在 VD 上 100% 失败。** 仓库自己就有实证：`M0cService.kt:1289` 与
+`TargetLaunch.kt:17` 都写着「app 进程用 `setLaunchDisplayId` 会抛 SecurityException，从 app uid 跑 `am start` 同样被拒」。
+我 FIX2 用 `service.startActivity(..., launchDisplayId = 任务屏)` —— 在 VD 上必然 `launch_failed`。
+
+### 改法
+
+1. **`IntentCommand`（新文件，纯 JVM）**：把 intent 变成 `am start --display N -a … --ei/--ez …` 命令串。
+   纯函数，所以命令构造和转义都能在没有设备的情况下测。
+2. **`commitIntentOnDisplay`**：目标屏 ≠ 主屏时走 `service.shell()`（lease 的 `ShellTransport`）执行该命令。
+   **没有 transport 就 `launch_failed`，绝不回落主屏** —— 与 `LeaseLaunch` 同一条规则。
+3. **注入面（审查第 2 点，我选的方案）**：VD 路径**只传数字与布尔 extras**，模型给的 `label` 直接不传，
+   并在 journal 记 `droppedText=label`。理由：`am` 自己的参数解析叠在 shell 解析之上，两层引号正确转义是
+   很难保证的事；而「不传」是可以证明安全的。代价是 VD 上的闹钟没有标签，这点被记下来而不是被掩盖。
+4. **`not_supported` 现在真的能到**：
+   - 主屏路径：`packageManager.resolveActivity` 解析不到 → `not_supported`（顺带修掉了「`buildIntent` 永不返回
+     null、所以这个分支永远到不了」的旧问题）。
+   - shell 路径：`am` 输出含 `unable to resolve intent` / `activity not started, unable` → `not_supported`；
+     其它 `Error:` / `Exception` → `launch_failed`。
+5. **三处 KDoc 挂错对象**（审查第 5 点）：`CALENDAR_HANDED_OVER` 抢了 `stepLine` 的注释、`SystemAction` 抢了
+   `ScrollTo` 的、`IntentPreparation` 抢了 `BackPreparation` 的 —— 都挪回去了。`Texts.kt` 里那句「editor is open
+   on the task's display」改成主屏。修第一处时我不小心把 `SystemAction` 整个删掉了（重复 KDoc 挡住了它），
+   编译立刻抓到，已恢复。
+
+### 测试（新增 12 条，`IntentCommandTest`，纯 JVM）
+
+闹钟带数字/布尔且**不含**模型给的 label（并报告 `droppedText`）；**六种注入 label**（`'; rm -rf …; '`、`; reboot`、
+`$(id)`、反引号、换行、`&& am force-stop`）逐个断言命令里不含 `;`/`&&`/`$(`/反引号/换行；计时器同样丢 label；
+日期用 `--eial` 数字；越界值被 clamp；设置页用常量 action 且只有 APP_DETAILS 带 data；自己的包名被过滤；日历
+没有 shell 形式；主屏不走 shell；`am` 的两种失败文本分得开；`SKIP_UI` 是请求不是假设；命令永不含换行。
+
+### 设备腿
+
+**未跑。** 主控说 5560 正在做整体走查（已 lease 给 main），要我等它 release 的通知。代码与 JVM 测试已完成，
+四模块串行回归见下。设备腿要验的三件事与判据已写在本节，等通知后执行。

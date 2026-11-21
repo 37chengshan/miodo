@@ -211,6 +211,10 @@ private data class IntentPreparation(
     override val description: String = "intent:${request.actionId}"
 }
 
+/**
+ * The system back key. It resolves nothing, so there is no target to go stale and nothing to rebind: the whole
+ * action is "press back once", which is why it is the one gesture that can be prepared without an element.
+ */
 private data class BackPreparation(
     val request: ActionRequest,
 ) : AndroidPreparation() {
@@ -765,6 +769,26 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             prep.intent,
             prep.request.target.displayId,
         )
+        // A launch onto the virtual display CANNOT go through this process: `setLaunchDisplayId` throws
+        // SecurityException for an app uid, and `am start` from here is refused for the same reason (the device layer
+        // documents both — see M0cService's launch note). It must go through the lease's shell, like every other
+        // virtual-display launch.
+        if (displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
+            return commitIntentOnDisplay(prep, displayId)
+        }
+        // The owner's screen: this process may start there, and the calendar's editor is the case that does.
+        val resolved = runCatching {
+            service.packageManager.resolveActivity(built, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+        }.getOrNull()
+        if (resolved == null) {
+            // Nobody accepts this intent on this phone. Distinct from a failed launch: the loop should do it on the
+            // screen instead of trying again.
+            service.recorder.record(
+                "intent",
+                mapOf("actionId" to prep.request.actionId, "action" to built.action.orEmpty(), "result" to "not_supported"),
+            )
+            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "not_supported"))
+        }
         val options = android.app.ActivityOptions.makeBasic().apply { launchDisplayId = displayId }
         val started = runCatching { service.startActivity(built, options.toBundle()) }
         val ok = started.isSuccess
@@ -782,6 +806,75 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         return ImmediateCommit(
             if (ok) ActionResult(ActionStatus.COMPLETED, "intent")
             else ActionResult(ActionStatus.NOT_DISPATCHED, "launch_failed"),
+        )
+    }
+
+    /**
+     * Sends an intent onto the task's virtual display, through the lease's shell.
+     *
+     * The only channel that can: an app uid may not start an activity on another display, and `am start` run from
+     * this process is refused for the same reason. Fail-closed — no shell means no launch, never a fallback to the
+     * owner's screen, because a fallback there would put a screen they did not ask for in front of them.
+     *
+     * Only numeric and boolean extras travel: see [dev.pocketagent.sysintent.IntentCommand] for why a model-supplied
+     * label is dropped rather than quoted.
+     */
+    private fun commitIntentOnDisplay(prep: IntentPreparation, displayId: Int): InputCommit {
+        val built = dev.pocketagent.sysintent.IntentCommand.forDisplay(
+            prep.intent,
+            displayId,
+            ownPackage = service.packageName,
+        )
+        if (built == null) {
+            // No shell-sendable form (the calendar is the case): it belongs on the owner's display, so reaching here
+            // with a virtual display is a routing error rather than a phone that cannot do it.
+            service.recorder.record("intent", mapOf("actionId" to prep.request.actionId, "result" to "no_shell_form"))
+            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "launch_failed"))
+        }
+        val transport = runCatching { service.shell() }.getOrNull()
+        if (transport == null) {
+            service.recorder.record(
+                "intent",
+                mapOf("actionId" to prep.request.actionId, "display" to displayId, "result" to "no_transport"),
+            )
+            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "launch_failed"))
+        }
+        val output = runCatching { transport.exec(built.command, timeoutMs = 20_000) }.getOrElse { error ->
+            service.recorder.record(
+                "intent",
+                mapOf(
+                    "actionId" to prep.request.actionId,
+                    "display" to displayId,
+                    "result" to "shell_failed",
+                    "cause" to error.javaClass.simpleName,
+                ),
+            )
+            return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "launch_failed"))
+        }
+        val unsupported = dev.pocketagent.sysintent.IntentCommand.isUnresolved(output)
+        val failed = !unsupported && dev.pocketagent.sysintent.IntentCommand.isFailure(output)
+        service.recorder.record(
+            "intent",
+            mapOf(
+                "actionId" to prep.request.actionId,
+                "display" to displayId,
+                "ok" to (!unsupported && !failed),
+                "result" to when {
+                    unsupported -> "not_supported"
+                    failed -> "launch_failed"
+                    else -> "intent"
+                },
+                // Which text extras the shell command had to leave out, so a missing alarm label is explained rather
+                // than mysterious.
+                "droppedText" to built.droppedText.joinToString(","),
+            ),
+        )
+        return ImmediateCommit(
+            when {
+                unsupported -> ActionResult(ActionStatus.NOT_DISPATCHED, "not_supported")
+                failed -> ActionResult(ActionStatus.NOT_DISPATCHED, "launch_failed")
+                else -> ActionResult(ActionStatus.COMPLETED, "intent")
+            },
         )
     }
 

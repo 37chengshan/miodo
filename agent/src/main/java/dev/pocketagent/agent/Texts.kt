@@ -64,9 +64,10 @@ enum class TextKey {
     /**
      * "The calendar is open on your screen — confirm the save there."
      *
-     * The loop's answer when a calendar intent was handed over: the editor is open on the task's display, and
-     * saving it is the owner's (or the calendar app's) act, not this app's. It is a sentence rather than the intent's
-     * own words because what the owner needs to know is that one more tap is expected somewhere.
+     * The loop's answer when a calendar intent was handed over: the editor is open on the owner's own screen — the
+     * task's display is collected when the task ends, and an editor on it would vanish before anyone could save — and
+     * saving it is the owner's act, not this app's. It is a sentence rather than the intent's own words because what
+     * the owner needs to know is that one more tap is expected, on a screen they can see.
      */
     CalendarHandedOver,
 
