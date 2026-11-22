@@ -1,0 +1,41 @@
+{
+  "cases": 138,
+  "correct": 127,
+  "defaultNow": "2026-11-21T19:47:20.761617-08:00",
+  "accuracy": 0.92,
+  "forbiddenHits": 0,
+  "byKind": {
+    "settings": {
+      "total": 52,
+      "correct": 43,
+      "accuracy": 0.827
+    },
+    "schedule": {
+      "total": 24,
+      "correct": 24,
+      "accuracy": 1
+    },
+    "clarify": {
+      "total": 16,
+      "correct": 15,
+      "accuracy": 0.938
+    },
+    "task": {
+      "total": 18,
+      "correct": 17,
+      "accuracy": 0.944
+    },
+    "reply": {
+      "total": 28,
+      "correct": 28,
+      "accuracy": 1
+    }
+  },
+  "promptVersion": "planner-v5",
+  "usageSamples": 136,
+  "model": "deepseek-v4.1-flash-eco",
+  "p50LatencyMs": 4768,
+  "p95LatencyMs": 8225,
+  "cachedInputTokensTotal": 240128,
+  "errors": 2
+}

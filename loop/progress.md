@@ -31,3 +31,27 @@
 - 08:30 T10-i：按 tt 真机反馈缩尺寸、AI 首句问称呼、加图标、release 包 → /Users/cc/Downloads/Miodo-t10-a4de58f-release.apk
 - 09:45 T5-fix6c 复核通过并提交 4c31fa4，派 Codex r6b 只看 ⑤⑥。worker A 旧 dispatch（T5-fix4）停在 idle，故意保留。
 - 10:31 Codex r6b PASS（⑤⑥ 闭合，harness 未放松）；M0-C 定向复核收尾。今天转主攻 T10 UI，等 tt 定 A（UI 完整/假数据）还是 B（接真引擎）。
+
+- 2026-11-19 21:17 主控：App 内配对一腿在 5560 跑通（通知输码→arm→生产 VD 任务→清理）；发现 VD 内容 release 后迁主屏（派 A）、配对 3 处（派 B）。
+- 2026-11-19 22:35 主控事故：建临时 worktree 复现测试时误把 local.properties 复制到 /tmp/pa-int-prev（未读、未打印、未提交），发现后立即删除并移除该 worktree。以后复现旧提交用 --offline 构建不复制它（gradle 不需要它跑单测）。
+- 2026-11-20T10:00:27.231Z DeepSeek GET /user/balance (status check, no tokens spent)
+- 2026-11-20T10:03:16.528Z DeepSeek in-app "Test connection" on emulator-5560 (1 tiny call)
+- 2026-11-20T10:03:55.658Z REAL-MODEL LEG start on emulator-5560: draft "打开设置看看连的是哪个 Wi-Fi" (PrefsPlanner + ModelDisplayPlanner, no fixedPlanner/replay)
+- 2026-11-20T10:06:58.633Z REAL-MODEL LEG aborted by tt: no DeepSeek model calls/search. App force-stopped on emulator-5560 (several model calls had already been made in the ~2.5 min it ran; key still saved in the emulator app).
+- 2026-11-20T10:12:04.138Z Open Design GET /v1/models (list only) → HTTP 200
+- 2026-11-20T10:13:32.707Z Open Design in-app "Test connection" (deepseek-v4.1-flash-eco) on emulator-5560
+- 2026-11-20T10:13:58.947Z REAL-MODEL LEG start (Open Design deepseek-v4.1-flash-eco) on emulator-5560: "打开设置看看连的是哪个Wi-Fi", no fixedPlanner/replay
+- 2026-11-20T10:14:55.923Z REAL-MODEL LEG #2 (eco, no uiautomator polling) on emulator-5560
+- 2026-11-20T10:19:05.973Z REAL-MODEL LEG #2 result: planned OK (eco), VD 18 launched Settings, handback NO_VIEW 2.3s after launch (cold start not awaited) → dispatched A vd/real-model-fixes. Leg #1 failure was my harness (uiautomator dump polling kills the a11y service).
+- 2026-11-20T10:58:58.442Z REAL-MODEL LEG #3 (eco, integrate after vd/real-model-fixes) on emulator-5560
+- 2026-11-20T11:03:56.300Z REAL-MODEL LEG #4 (eco) on emulator-5560 (a11y verified connected)
+- 2026-11-20T11:05:12.309Z LEG #4: eco planned+tapped Network & internet → Internet on VD 19, then NO_VIEW (new window 3 elements). Clean release. Dispatched A vd/midrun-noview; 5560 lease released to A (replay only).
+- 2026-11-20T13:06:46.037Z REAL-MODEL LEG #5 (eco, after vd/midrun-noview) on emulator-5560
+- 2026-11-20T13:12:26.676Z REAL-MODEL LEG #6 (eco) on emulator-5560
+- 2026-11-20T13:14:53.668Z DIAG LEG #7 (eco; local-only build with isAccessibilityTool=true, not committed) on emulator-5560
+- 2026-11-20T13:16:08.408Z LEG #6 (committed build): no_root on Settings Internet page again (w1242). DIAG #7 (local build isAccessibilityTool=true, not committed): eco DONE in 19s, answered AndroidWifi → root cause = Android 14 accessibilityDataSensitive hides those views from non-tool services. Mika (Apache-2.0, refs/mika) does NOT set isAccessibilityTool; it uses treeQuality + ML Kit OCR + screenshot fallback.
+- 2026-11-21 08:56 PST 真实调用（Open Design eco，主控在 5560 用测试包内置配置）：M04 设置句 4 次（改助理名、改主人称呼、打开模型页、深色模式），全部正确；key 未打印。
+- 2026-11-21 09:31 主控在线评测 planner-v2（M10a，eco 模型 deepseek-v4.1-flash-eco，88 次真实调用，key 走环境变量未打印，日志查 key 0 命中）：79/88=0.898；settings 24/24、task 15/16、reply 19/22、schedule 12/14、clarify 9/12；forbidden 4；p50 3695ms p95 9298ms；cached 121088。
+- 2026-11-21 19:05 主控在线评测 planner-v3（M10b，eco，113 次真实调用，key 走环境变量未打印，0 泄漏）：113/113，forbidden 0，p50 3.5s p95 6.0s。
+- 2026-11-21 19:47 主控在线评测 planner-v5（M04b+M13a 后，eco，138 次真实调用，key 走环境变量未打印，日志+报告 0 泄漏）：127/138=0.92；settings 43/52、schedule 24/24、clarify 15/16、task 17/18、reply 28/28；forbidden 0；p50 4.8s p95 8.2s；errors 2。
+- 2026-11-21 20:04–20:15 主控 5560 VD 设备腿（eco 真规划 ×5 次任务「Open Settings and tell me which Wi-Fi network is connected」）：发现并修悬浮窗黑屏（28402e2），最后一次全程实时画面 + 答出 AndroidWifi。
