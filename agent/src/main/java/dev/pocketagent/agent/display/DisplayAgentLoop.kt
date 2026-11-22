@@ -280,6 +280,13 @@ internal class DisplayAgentLoop(
      * it immediately would instead flash "waiting for you" on every hands-off action.
      */
     private val ownerWaitMs: Long = DEFAULT_OWNER_WAIT_MS,
+    /**
+     * M08b: asked after a send's screen settles, with the action key and the screen before and after the tap.
+     *
+     * Null keeps the old behaviour (no ledger, no receipt) so every replay and every test that does not ask for it
+     * is unchanged.
+     */
+    private val sendOutcome: ((String, dev.pocketagent.contracts.Observation, dev.pocketagent.contracts.Observation) -> dev.pocketagent.agent.crossapp.SendSettlement?)? = null,
 ) {
     private val elapsed = PausableClock(clock)
 
@@ -779,6 +786,19 @@ internal class DisplayAgentLoop(
                             // changes the sentence without waiting for the throttle.
                             progress.post(RunPhase.Verifying)
                             val settled = settle()
+                            // M08b: a send is proven by the settled screen, not by the tap returning. Only a
+                            // readable new bubble counts as delivery; an unknown outcome is recorded and the next
+                            // turn is told not to send again.
+                            val sentRequest = result.request
+                            if (sendOutcome != null && sentRequest != null &&
+                                dev.pocketagent.agent.crossapp.SendEvidence.isSendClass(sentRequest, observation)
+                            ) {
+                                val sendSettled = sendOutcome.invoke("${runId}:${result.line}", observation, settled)
+                                if (sendSettled != null && !sendSettled.mayRetry) {
+                                    nudge = "the send's outcome is unconfirmed: do NOT tap send again. Tell the " +
+                                        "owner to check the conversation and say it needs sending again."
+                                }
+                            }
                             val effect = dev.pocketagent.engine.ActionEffect.judge(
                                 before = effectNodes(observation),
                                 after = effectNodes(settled),

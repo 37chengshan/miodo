@@ -83,6 +83,12 @@
     <string name="agent_send_delivered">Sent to %1$s.</string>
     <string name="agent_send_unknown">I tapped send but couldn\'t confirm it arrived — please check.</string>
     <string name="agent_send_not_sent">Not sent — the draft is still there, and I didn\'t retry.</string>
+    <string name="agent_send_refused_wrong_app">I did not send: the screen is a different app now. Confirm again.</string>
+    <string name="agent_send_refused_wrong_conversation">I did not send: another conversation is open. Confirm again with the right one.</string>
+    <string name="agent_send_refused_body_changed">I did not send: the text on screen is not the text you approved. Confirm the new text.</string>
+    <string name="agent_send_refused_stale">I did not send: that approval is no longer valid. Confirm it again.</string>
+    <string name="agent_send_refused_unreadable">I did not send: I cannot read the draft on screen. Open the conversation and confirm again.</string>
+    <string name="agent_send_refused_not_approved">I did not send: this text came from a screen, so it needs your confirmation first.</string>
     <string name="agent_trigger_reminder_title">Reminder</string>
     <string name="agent_trigger_not_started">This scheduled task did not start: %1$s</string>
     <string name="agent_trigger_finished">Scheduled task finished.</string>

@@ -63,6 +63,13 @@ internal class DisplayRun(
      * would claim it did. Defaulted so every existing caller and test is unchanged.
      */
     private val onAction: (dev.pocketagent.contracts.ActionRequest) -> Unit = {},
+    /**
+     * M08b: what a settled send tells the caller, or null to keep the old behaviour.
+     *
+     * Called with the action's key and the screen before and after the tap; the answer's `mayRetry` is what stops
+     * an unknown outcome from being sent again.
+     */
+    private val sendOutcome: ((String, dev.pocketagent.contracts.Observation, dev.pocketagent.contracts.Observation) -> dev.pocketagent.agent.crossapp.SendSettlement?)? = null,
 ) {
 
     /**
@@ -75,6 +82,7 @@ internal class DisplayRun(
         var current: Observation = engine.observeForRun()
         val loop = DisplayAgentLoop(
             observer = observer,
+            sendOutcome = sendOutcome,
             budget = budget,
             clock = clock,
             route = null,

@@ -198,6 +198,38 @@ class EngineSession(
      */
     private val settingsPort: SettingsPort? = null,
 ) : AgentSession {
+
+    /**
+     * M08b: the approved draft of this run, for the send guard the gate asks.
+     *
+     * The guard compares the draft the owner approved with the screen at the moment of the tap; what it was missing
+     * was a record of *which* draft that is. This book is the record, and [finishRun]/[stop] clear it.
+     */
+    private val sendDrafts = dev.pocketagent.agent.crossapp.SendDraftBook()
+
+    /** M08b: sends whose outcome is unknown, on disk, so a reconnect or a restart cannot replay one. */
+    private val sendLedger by lazy {
+        dev.pocketagent.agent.crossapp.SendLedger(
+            dev.pocketagent.secrets.PrefsKeyValueStore(
+                context.applicationContext.getSharedPreferences(SEND_LEDGER_PREFS, android.content.Context.MODE_PRIVATE),
+            ),
+        )
+    }
+
+    /**
+     * M08b: the guard the engine is built with.
+     *
+     * Hands-off is read at every check, not once: switching the mode off must apply to the very next send, and a
+     * cached answer is how a screen-sourced draft would slip through a mode that was still "every" when the run
+     * started.
+     */
+    private val sendGuard: dev.pocketagent.engine.SendGuard by lazy {
+        dev.pocketagent.agent.crossapp.SendWiring.guard(sendDrafts) {
+            runCatching { settingsPort?.read(setOf(SettingId.ApprovalMode))?.get(SettingId.ApprovalMode) }
+                .getOrNull() == "hands_off"
+        }
+    }
+
     private val mutable = MutableStateFlow(AgentUiState())
 
     /**
@@ -1774,7 +1806,9 @@ class EngineSession(
                 launchTargetFromForeground(p)
                 runCare?.muted(p.pkg)
                 val displayId = service.currentTaskDisplay()
-                val engineHandle = runCatching { service.newEngine(runId, displayId = displayId) }.getOrNull()
+                val engineHandle = runCatching {
+                    service.newEngine(runId, displayId = displayId, sendGuard = sendGuard)
+                }.getOrNull()
                 if (engineHandle == null) {
                     scope.launch { if (activeRunId == runId) failDispatch(texts.text(TextKey.EngineUnreachable)) }
                     return@launch
@@ -1794,6 +1828,18 @@ class EngineSession(
                 runObserver = observer
                 val run = DisplayRun(
                     engine = engineHandle,
+                    // M08b: the settled screen after a send is its evidence. The receipt is said here, where the
+                    // copy table is; the loop only asks whether a retry is allowed.
+                    sendOutcome = { key, before, after ->
+                        val settled = runCatching {
+                            dev.pocketagent.agent.crossapp.SendSettlements.settle(key, before, after, sendLedger)
+                        }.getOrNull()
+                        if (settled != null) {
+                            val recipient = runCatching { sendDrafts.current()?.recipient }.getOrNull().orEmpty()
+                            scope.launch { say(texts.text(settled.receipt, recipient)) }
+                        }
+                        settled
+                    },
                     planner = plannerForLoop,
                     displayId = displayId,
                     packageName = p.pkg,
@@ -2121,6 +2167,9 @@ class EngineSession(
          */
         helperLine: String? = null,
     ) {
+        // M08b: the approval that ends with this run ends with its draft; the guard must never compare a finished
+        // run's words against the next run's screen.
+        runCatching { sendDrafts.clear() }
         activeRunId = null
         AgentRunService.stop(context)
         // FIX1 P1-7: the engine belongs to this run; leaving it behind would let a later task reuse the
@@ -2576,6 +2625,17 @@ class EngineSession(
                 val app = plan?.takeIf { it.pkg == pkg && it.app.isNotBlank() }?.app ?: pkg.ifBlank { plan?.app ?: "" }
                 val to = payload.optString("to", plan?.to ?: "")
                 val body = payload.optString("body", plan?.body ?: "")
+                // M08b: the ticket the gate will compare, recorded before the card is shown — the owner's answer
+                // is about these words, this conversation, this approval.
+                sendDrafts.approve(
+                    runId = payload.optString("runId").takeIf { it.isNotBlank() } ?: activeRunId.orEmpty(),
+                    approvalId = payload.optString("approvalId").takeIf { it.isNotBlank() },
+                    epoch = payload.optString("epoch").toLongOrNull() ?: 1L,
+                    pkg = pkg,
+                    recipientRef = payload.optString("recipientRef").takeIf { it.isNotBlank() },
+                    recipient = to,
+                    body = body,
+                )
                 mutable.update { it.copy(waiting = Waiting.Approve(app, to, body), mood = Mood.Waiting) }
                 // The loop's steps stay: rebuilding them from the plan here wiped every verified action off the card.
                 setTaskState(TaskState.NeedsYou)
@@ -2681,6 +2741,8 @@ class EngineSession(
     }
 
     override fun stop() {
+        // M08b: a stop ends the approval, so it ends the draft the send guard would compare.
+        runCatching { sendDrafts.clear() }
         // Invalidating the token first means anything already in flight (a callback parsed before
         // cancel(), a result that wins the dispatch race) is dropped instead of reporting an error
         // or touching the next conversation.
@@ -2830,6 +2892,9 @@ class EngineSession(
 
     companion object {
         const val ACTION_AGENT_EVENT = "dev.pocketagent.m0c.AGENT_EVENT"
+
+        /** M08b: where the send outcomes live, next to the rest of the app's own prefs files. */
+        const val SEND_LEDGER_PREFS = "send_ledger"
 
         /**
          * M01b: where the floating live window's switches live.

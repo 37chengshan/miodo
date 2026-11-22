@@ -230,8 +230,13 @@ class SendEvidenceTest {
             SendProblem.NotApproved,
             guard.check(request, chat(), auto),
         )
-        // With the owner's SUCCESS the same draft may go.
-        assertEquals(null, guard.check(request, chat(), auto.copy(authResult = dev.pocketagent.contracts.AuthResult.SUCCESS)))
+        // M08b: even a SUCCESS in hands-off is the *automatic* approver's, not the owner's — the mode skipped the
+        // card — so the screen-sourced draft is still refused. That is the difference this fix makes: the auto path
+        // can never carry words the owner has not seen.
+        assertEquals(
+            SendProblem.NotApproved,
+            guard.check(request, chat(), auto.copy(authResult = dev.pocketagent.contracts.AuthResult.SUCCESS)),
+        )
         // An ordinary (non-screen-sourced) draft is what hands-off is for.
         val ordinary = DraftSendGuard({ approved(screenSourced = false) }, handsOff = { true })
         assertEquals(null, ordinary.check(request, chat(), auto))
