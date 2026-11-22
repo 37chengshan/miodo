@@ -37,6 +37,8 @@ class AudioTest {
         var allowReadsBackUnset = false
         /** A read that fails with an exit status: the platform (or an OEM) refusing to answer. */
         var failReads = false
+        /** The next N successful read replies lose their exit marker: a reply cut short by the channel. */
+        var truncatedReads = 0
         /** A channel that drops right after a successful write, so the read-back cannot be made. */
         var dropAfterSet = false
 
@@ -52,7 +54,10 @@ class AudioTest {
             val key = keyOf(pkg, user)
             return when (verb) {
                 "get" -> {
-                    if (failReads) "Error: appop not found\n__pa_exit=1"
+                    if (truncatedReads > 0) {
+                        truncatedReads--
+                        "No operations.\n"
+                    } else if (failReads) "Error: appop not found\n__pa_exit=1"
                     else {
                         val current = modes[key]
                         if (current == null) "No operations.\n__pa_exit=0" else "PLAY_AUDIO: $current; time=+1s\n__pa_exit=0"
@@ -225,6 +230,76 @@ class AudioTest {
         assertTrue("an unknown prior mode is never written over", shell.commands.none { it.startsWith("appops set") })
         assertTrue(m.held().isEmpty())
         assertTrue(ledger().isEmpty())
+    }
+
+    @Test
+    fun transientUnparsableReadIsRetriedOnce() {
+        // A busier channel can cut the first reply short (no exit marker). The same question a moment later
+        // is a different answer, and only reads are retried: the mute still starts from a real prior mode.
+        val shell = FakeAudio()
+        shell.put("com.example.app", "allow")
+        shell.truncatedReads = 1
+        val recorded = Recorder()
+        val m = muter(shell, recorded = recorded)
+
+        m.beforeOpen("com.example.app")
+
+        assertEquals(listOf(MuteOutcome.Muted to "com.example.app"), recorded.outcomes)
+        assertEquals("the first read, the retry, and the read-back", 3, shell.commands.count { it.startsWith("appops get") })
+        assertEquals("the retry is a read, not a write", 1, shell.commands.count { it.startsWith("appops set") })
+        assertTrue("two reads before the first write", shell.commands.take(2).all { it.startsWith("appops get") })
+        assertTrue("the ledger has the prior mode it read", ledger().contains("com.example.app"))
+        assertEquals(setOf("com.example.app"), m.held())
+    }
+
+    @Test
+    fun aRetriedReadThatAlsoCannotBeReadStillNeverWrites() {
+        // The safety rule is unchanged by the retry: once the second question also fails, there is no prior
+        // mode and therefore no write that could overwrite somebody else's mode later.
+        val shell = FakeAudio()
+        shell.truncatedReads = 2
+        val recorded = Recorder()
+        val m = muter(shell, recorded = recorded)
+
+        m.opened("com.example.app")
+
+        assertEquals(listOf(MuteOutcome.OriginalUnknown to "com.example.app"), recorded.outcomes)
+        assertEquals(2, shell.commands.count { it.startsWith("appops get") })
+        assertEquals(0, shell.commands.count { it.startsWith("appops set") })
+        assertTrue(m.held().isEmpty())
+        assertTrue(ledger().isEmpty())
+    }
+
+    @Test
+    fun exitCodeFailureIsNotRetriedIntoAWrite() {
+        // A non-zero exit is the platform's answer, not a moment: asking the same question again changes
+        // nothing, and a failed read must never turn into a write.
+        val shell = FakeAudio()
+        shell.failReads = true
+        val recorded = Recorder()
+        val m = muter(shell, recorded = recorded)
+
+        m.opened("com.example.app")
+
+        assertEquals(listOf(MuteOutcome.OriginalUnknown to "com.example.app"), recorded.outcomes)
+        assertEquals("one question, not two", 1, shell.commands.count { it.startsWith("appops get") })
+        assertEquals("and it never becomes a write", 0, shell.commands.count { it.startsWith("appops set") })
+    }
+
+    @Test
+    fun aFailedReadIsLoggedWithItsKindAndNotItsOutput() {
+        // The line the 20:15 log was missing: which read failure it was. The command's own sentences stay out
+        // of the log — they can quote a screen, and a kind is enough to tell the causes apart.
+        val shell = FakeAudio()
+        shell.failReads = true
+        val recorded = Recorder()
+        val m = muter(shell, recorded = recorded)
+
+        m.opened("com.example.app")
+
+        val line = recorded.lines.single()
+        assertTrue("the failure kind: $line", line.contains("why=ExitCode"))
+        assertFalse("the command's output is not in the log: $line", line.contains("appop not found"))
     }
 
     @Test
