@@ -277,4 +277,74 @@ class LiveVideoChannelTest {
         assertTrue(channel.offer(byteArrayOf(5), 4, keyFrame = true))
         assertEquals(3, decoder.fed.size)
     }
+
+    /** A decoder that is slow to configure and refuses a surface another codec already holds, like MediaCodec. */
+    private class SlowExclusiveDecoder(private val configureMs: Long = 60) : LiveVideoChannel.VideoDecoder {
+        private val inside = java.util.concurrent.atomic.AtomicInteger()
+        val maxInside = java.util.concurrent.atomic.AtomicInteger()
+        val configureCalls = java.util.concurrent.atomic.AtomicInteger()
+        @Volatile var holder: Surface? = null
+
+        override fun configure(surface: Surface, width: Int, height: Int) {
+            configureCalls.incrementAndGet()
+            val now = inside.incrementAndGet()
+            maxInside.accumulateAndGet(now) { a, b -> maxOf(a, b) }
+            try {
+                if (holder === surface) throw IllegalArgumentException("already connected")
+                Thread.sleep(configureMs)
+                holder = surface
+            } finally {
+                inside.decrementAndGet()
+            }
+        }
+
+        override fun feed(bytes: ByteArray, presentationTimeUs: Long, keyFrame: Boolean): Boolean = true
+
+        override fun release() { holder = null }
+    }
+
+    @Test
+    fun anAttachRacingTheStreamThreadConfiguresTheSurfaceOnce() {
+        // 5560: attach (Main) and offer (stream thread) both saw "attached, not configured" and configured the same
+        // surface; the second codec was refused with "already connected" and the exception killed the app.
+        val decoder = SlowExclusiveDecoder()
+        val channel = LiveVideoChannel(1080, 2400, decoder)
+        val s = surface()
+        val go = java.util.concurrent.CountDownLatch(1)
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val feeder = Thread {
+            go.await()
+            while (!stop.get()) channel.offer(ByteArray(8), 0, keyFrame = true)
+        }.apply { start() }
+        go.countDown()
+        channel.attach(s)
+        Thread.sleep(150)
+        stop.set(true)
+        feeder.join(2_000)
+        assertEquals("one surface, one configure", 1, decoder.configureCalls.get())
+        assertEquals("never two configures at once", 1, decoder.maxInside.get())
+        assertTrue(channel.drawing)
+    }
+
+    @Test
+    fun aDecoderThatRefusesTheSurfaceLeavesTheStillFrameInsteadOfThrowing() {
+        val decoder = object : LiveVideoChannel.VideoDecoder {
+            var configureCalls = 0
+            var releaseCalls = 0
+            override fun configure(surface: Surface, width: Int, height: Int) {
+                configureCalls++
+                throw IllegalArgumentException("already connected")
+            }
+            override fun feed(bytes: ByteArray, presentationTimeUs: Long, keyFrame: Boolean): Boolean = true
+            override fun release() { releaseCalls++ }
+        }
+        val channel = LiveVideoChannel(1080, 2400, decoder)
+        val s = surface()
+        channel.attach(s) // must not throw: on Main this is the app
+        repeat(5) { assertFalse(channel.offer(ByteArray(8), 0, keyFrame = true)) }
+        assertEquals("a refused surface is not retried on every frame", 1, decoder.configureCalls)
+        assertTrue("the half-configured codec is released", decoder.releaseCalls >= 1)
+        channel.attach(surface())
+        assertEquals("a new window gets a fresh try", 2, decoder.configureCalls)
+    }
 }

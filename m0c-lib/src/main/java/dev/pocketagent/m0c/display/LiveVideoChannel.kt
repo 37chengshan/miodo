@@ -74,6 +74,37 @@ class LiveVideoChannel(
 
     private var configuredFor: Surface? = null
 
+    /**
+     * Serialises decoder configuration and release. [attach] runs on Main while [offer]/[pump] run on the stream
+     * thread; both used to see "attached but not configured" and configure the same surface, and the second
+     * MediaCodec was refused with "already connected" — on Main that took the whole app down.
+     */
+    private val decoderLock = Any()
+
+    /** A surface the decoder could not be configured for; not retried on every frame. A new surface tries again. */
+    private var failedFor: Surface? = null
+
+    private enum class Configured { READY, FRESH, FAILED }
+
+    private fun ensureConfigured(surface: Surface): Configured = synchronized(decoderLock) {
+        if (configuredFor === surface) return@synchronized Configured.READY
+        if (stopped || currentSurface !== surface || failedFor === surface) return@synchronized Configured.FAILED
+        try {
+            // M01b: the parameter set goes in before configure, so the decoder can use it as `csd-0` instead of
+            // needing a separately queued codec-config buffer.
+            latestConfig?.let { decoder.config(it) }
+            decoder.configure(surface, width, height)
+            configuredFor = surface
+            Configured.FRESH
+        } catch (refused: RuntimeException) {
+            // A decoder that cannot take this surface leaves the window on its still frame; it never crashes the app.
+            configuredFor = null
+            failedFor = surface
+            runCatching { decoder.release() }
+            Configured.FAILED
+        }
+    }
+
     /** M01b: the latest SPS/PPS handed over by the stream, kept for the next surface. */
     @Volatile
     private var latestConfig: ByteArray? = null
@@ -130,13 +161,7 @@ class LiveVideoChannel(
         if (currentSurface === surface) return
         currentSurface = surface
         // A new surface needs a fresh decoder configuration; the previous output is gone with it.
-        if (configuredFor !== surface) {
-            // M01b: the parameter set goes in before configure, so the decoder can use it as `csd-0` instead of
-            // needing a separately queued codec-config buffer.
-            latestConfig?.let { decoder.config(it) }
-            decoder.configure(surface, width, height)
-            configuredFor = surface
-        }
+        if (ensureConfigured(surface) == Configured.FAILED) return
         // The decoder has no reference frames for this window: ask for an I frame and drop pictures until it arrives.
         awaitingKeyFrame = true
         requestKeyFrame()
@@ -152,21 +177,24 @@ class LiveVideoChannel(
         if (bytes.isEmpty() || stopped) return
         latestConfig = bytes
         val surface = currentSurface
-        if (surface != null && configuredFor === surface) decoder.config(bytes)
+        if (surface != null) synchronized(decoderLock) { if (configuredFor === surface) decoder.config(bytes) }
         awaitingKeyFrame = true
     }
 
     override fun detach(surface: Surface) {
         if (currentSurface !== surface) return
         currentSurface = null
-        // The decoder keeps a reference to the surface; without this a detached window would still
-        // be painted into.
-        configuredFor = null
         // M12a: no old frame survives a detach. A window that is gone is not handed a stale picture, and the
         // slot itself must not outlive the surface it was meant for.
         forgetPending()
         awaitingKeyFrame = false
-        releaseNow()
+        synchronized(decoderLock) {
+            // The decoder keeps a reference to the surface; without this a detached window would still
+            // be painted into.
+            configuredFor = null
+            if (failedFor === surface) failedFor = null
+            releaseNow()
+        }
     }
 
     override fun setFps(fps: Int) {
@@ -208,11 +236,17 @@ class LiveVideoChannel(
             dropped.incrementAndGet()
             return false
         }
-        if (configuredFor !== surface) {
-            decoder.configure(surface, width, height)
-            configuredFor = surface
-            awaitingKeyFrame = true
-            requestKeyFrame()
+        when (ensureConfigured(surface)) {
+            Configured.READY -> Unit
+            Configured.FRESH -> {
+                awaitingKeyFrame = true
+                requestKeyFrame()
+            }
+            Configured.FAILED -> {
+                forgetPending()
+                dropped.incrementAndGet()
+                return false
+            }
         }
         if (decoder.feed(bytes, presentationTimeUs, keyFrame)) {
             pending = null
@@ -246,9 +280,10 @@ class LiveVideoChannel(
             dropped.incrementAndGet()
             return false
         }
-        if (configuredFor !== surface) {
-            decoder.configure(surface, width, height)
-            configuredFor = surface
+        if (ensureConfigured(surface) == Configured.FAILED) {
+            forgetPending()
+            dropped.incrementAndGet()
+            return false
         }
         if (!decoder.feed(frame.bytes, frame.presentationTimeUs, frame.keyFrame)) return false
         // A concurrent offer may have replaced the slot while the decoder read this one; clearing only this frame
@@ -269,10 +304,12 @@ class LiveVideoChannel(
         if (stopped) return
         stopped = true
         currentSurface = null
-        configuredFor = null
         awaitingKeyFrame = false
         forgetPending()
-        releaseNow()
+        synchronized(decoderLock) {
+            configuredFor = null
+            releaseNow()
+        }
     }
 
     /** M12a: forgets the one pending frame and counts it as dropped, because it will never be drawn. */

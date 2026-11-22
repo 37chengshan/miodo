@@ -53,8 +53,14 @@ class MediaCodecVideoDecoder : LiveVideoChannel.VideoDecoder {
         val format = MediaFormat.createVideoFormat(MIME, width, height)
         config?.let { format.setByteBuffer("csd-0", ByteBuffer.wrap(it)) }
         val created = MediaCodec.createDecoderByType(MIME)
-        created.configure(format, surface, null, 0)
-        created.start()
+        try {
+            created.configure(format, surface, null, 0)
+            created.start()
+        } catch (refused: RuntimeException) {
+            // A codec that never started still holds a hardware instance; give it back before reporting.
+            runCatching { created.release() }
+            throw refused
+        }
         synchronized(lock) {
             codec = created
             running = true
