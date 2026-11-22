@@ -1,0 +1,154 @@
+package dev.pocketagent.m0c
+
+import dev.pocketagent.contracts.ActionParams
+import dev.pocketagent.contracts.ActionRequest
+import dev.pocketagent.contracts.ActionTarget
+import dev.pocketagent.contracts.Approval
+import dev.pocketagent.contracts.AuthResult
+import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.EffectDigests
+import dev.pocketagent.contracts.Element
+import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.TargetDigest
+import dev.pocketagent.contracts.Window
+import dev.pocketagent.contracts.WindowType
+import dev.pocketagent.engine.ApprovalTokenStore
+import dev.pocketagent.engine.DispatchGate
+import dev.pocketagent.engine.EngineConfig
+import dev.pocketagent.engine.EngineHooks
+import dev.pocketagent.engine.EnqueueRevalidation
+import dev.pocketagent.engine.Mutations
+import dev.pocketagent.engine.ObservationFacts
+import dev.pocketagent.engine.SendGuard
+import dev.pocketagent.engine.SendProblem
+import dev.pocketagent.engine.ServiceFlight
+import dev.pocketagent.engine.StopController
+import dev.pocketagent.engine.TaskOwnership
+import dev.pocketagent.engine.JournalWriter
+import dev.pocketagent.journal.InMemoryJournalStore
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/**
+ * M08a: the gate asks the send guard **before** the approval token is spent.
+ *
+ * What this pins is the ordering, which is the whole point of the sentence: a draft that no longer matches the
+ * screen is a new card, and a new card needs the approval that a refused attempt would otherwise have consumed.
+ */
+class DispatchGateSendTest {
+
+    private val clock = FakeClock()
+    private val stops = StopController(clock)
+    private val store = InMemoryJournalStore()
+    private val tokens = ApprovalTokenStore()
+    private val pkg = TARGET_PKG
+
+    private fun observation(body: String?) = Observation(
+        taskId = TASK_ID,
+        epoch = 1L,
+        capturedAt = clock.now(),
+        generation = 1L,
+        contentVersion = 1L,
+        incarnation = "inc",
+        windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 10)),
+        elements = buildList {
+            add(Element("title", ElementRole.TEXT, label = "妈妈", pkg = pkg, windowId = 10, bounds = Bounds(0, 0, 700, 80)))
+            if (body != null) {
+                add(Element("box", ElementRole.EDIT_TEXT, value = body, pkg = pkg, windowId = 10, bounds = Bounds(0, 80, 700, 160)))
+            }
+            add(Element("send", ElementRole.BUTTON, label = "发送", pkg = pkg, windowId = 10, bounds = Bounds(700, 160, 900, 220)))
+        },
+    )
+
+    private fun request() = ActionRequest(
+        actionId = "act-send",
+        toolCallId = "call-send",
+        observationGeneration = 1,
+        target = ActionTarget("send", pkg, 10, WindowType.APPLICATION, ElementRole.BUTTON, null),
+        params = ActionParams.Tap,
+        deadline = clock.now() + 60_000,
+    )
+
+    private fun approval() = Approval(
+        approvalId = "ap-send",
+        taskId = TASK_ID,
+        epoch = 1L,
+        ttl = clock.now() + 60_000,
+        action = request(),
+        targetDigest = TargetDigest(pkg, 10, "send", ElementRole.BUTTON, null, EffectDigests.sha256("send")),
+        effectDigest = EffectDigests.compute("妈妈", "原文"),
+        authResult = AuthResult.SUCCESS,
+        ttlElapsed = Long.MAX_VALUE,
+    )
+
+    /** A guard that calls every action a send and compares the fresh body with the one on the approved card. */
+    private fun guard(approvedBody: String) = object : SendGuard {
+        override fun isSend(request: ActionRequest, observation: Observation): Boolean =
+            request.params is ActionParams.Tap && request.target.ref == "send"
+
+        override fun check(request: ActionRequest, fresh: Observation, approval: Approval?): SendProblem? =
+            if (ObservationFacts.body(fresh, pkg) == approvedBody) null else SendProblem.BodyChanged
+    }
+
+    private fun gate(input: FakeInputBackend, guard: SendGuard) = DispatchGate(
+        config = EngineConfig(taskId = TASK_ID, ownPackage = OWN_PKG, targetPackage = pkg, epoch = 1L, sendGuard = guard),
+        clock = clock,
+        journal = JournalWriter(store, clock),
+        stopController = stops,
+        tokens = tokens,
+        mutations = Mutations(),
+        hooks = EngineHooks.NONE,
+        inputBackend = input,
+        serviceFlight = ServiceFlight(),
+    )
+
+    private fun DispatchGate.send(fresh: Observation): dev.pocketagent.engine.GateOutcome = dispatch(
+        request = request(),
+        approval = approval(),
+        capturedOwner = TaskOwnership(TASK_ID, 1L),
+        liveOwner = { TaskOwnership(TASK_ID, 1L) },
+        sensitive = true,
+        expectedTargetDigest = null,
+        expectedEffectDigest = null,
+        preBubbleCount = 0,
+        observedGeneration = 1L,
+        fallbackObservation = observation("原文"),
+        revalidate = { EnqueueRevalidation.Ok(fresh) },
+    )
+
+    @Test
+    fun precommitBlocksMismatchedDraft() {
+        val input = FakeInputBackend()
+        val gate = gate(input, guard(approvedBody = "原文"))
+
+        // The screen now holds different words than the approved draft: the tap must not reach the input layer.
+        val refused = gate.send(observation("改过的"))
+        assertFalse(refused.dispatched, "a mismatched draft is not dispatched")
+        assertEquals("send_body_changed", refused.result.reason)
+        assertTrue(input.prepared.isEmpty(), "nothing was prepared for it")
+
+        // And the approval was not spent: the very same ticket still works once the screen matches again. That
+        // is the difference between "a new card" and "approve again from scratch".
+        val second = gate.send(observation("原文"))
+        assertTrue(
+            second.dispatched || second.refusal?.result?.reason !in setOf("consumed", "expired"),
+            "the refused attempt consumed no approval; got ${second.refusal?.result?.reason}",
+        )
+        assertTrue(input.prepared.isNotEmpty(), "the matching attempt did reach prepare")
+    }
+
+    @Test
+    fun aGuardThatAllowsSendsKeepsTheOrdinaryPath() {
+        // The seam's other half: with a guard that agrees, a send dispatches exactly as before (so the test
+        // above is not passing because every send is refused).
+        val input = FakeInputBackend()
+        val gate = gate(input, guard(approvedBody = "原文"))
+        val outcome = gate.send(observation("原文"))
+        assertTrue(outcome.dispatched, "a matching draft dispatches")
+        assertEquals("fake", outcome.result.reason)
+        assertEquals(1, input.prepared.size)
+    }
+}

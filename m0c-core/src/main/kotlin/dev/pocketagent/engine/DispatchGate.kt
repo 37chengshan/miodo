@@ -150,6 +150,21 @@ internal class DispatchGate(
             return GateOutcome(refusal.result, dispatched = false, refusal = refusal)
         }
 
+        // M08a: the approved draft and the screen's draft must still be the same person and the same words, and
+        // the check happens **before the one-shot token is consumed**: a mismatch is a new card, never a spent
+        // approval. Nothing is prepared for it either — `prepare` is where an input action is built.
+        // The guard lives in the config: it is a property of the host, and the gate is built per engine.
+        if (config.sendGuard.isSend(request, fallbackObservation)) {
+            val fresh = when (val verdict = requestedVerdict(revalidate, approval, fallbackObservation)) {
+                is EnqueueRevalidation.Ok -> verdict.observation
+                is EnqueueRevalidation.Cancel -> return cancelled(verdict)
+            }
+            config.sendGuard.check(request, fresh, approval)?.let { problem ->
+                val refusal = GateRefusal(refuse(problem.wire), Stage.REJECTED)
+                return GateOutcome(refusal.result, dispatched = false, refusal = refusal)
+            }
+        }
+
         if (approval != null) {
             if (!mutations.skipEpochCheck &&
                 (approval.epoch != capturedOwner.epoch || approval.taskId != capturedOwner.taskId)

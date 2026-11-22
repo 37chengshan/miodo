@@ -109,6 +109,9 @@ object FixedTexts : Texts {
         TextKey.TriggerNotificationsOff ->
             "Notifications are off, so the reminder may not appear at the due time — the task still runs."
         TextKey.CrossAppInserted -> "Temporarily switching to ${args.getOrNull(0)}."
+        TextKey.SendDelivered -> "Sent to ${args.getOrNull(0)}."
+        TextKey.SendUnknown -> "I tapped send but couldn't confirm it arrived — please check."
+        TextKey.SendNotSent -> "Not sent — the draft is still there, and I didn't retry."
         TextKey.TriggerReminderTitle -> "Reminder"
         TextKey.TriggerNotStarted -> "This scheduled task did not start: ${args.getOrNull(0)}"
         TextKey.TriggerFinished -> "Scheduled task finished."
