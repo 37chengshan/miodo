@@ -5,6 +5,7 @@ import dev.pocketagent.agent.SlotName
 import dev.pocketagent.agent.SlotNeed
 import dev.pocketagent.agent.SlotShape
 import dev.pocketagent.agent.Subtask
+import dev.pocketagent.agent.crossapp.ApprovalOrigin
 import dev.pocketagent.agent.crossapp.ApprovedSend
 import dev.pocketagent.agent.crossapp.BubbleDirection
 import dev.pocketagent.agent.crossapp.BubbleReader
@@ -19,6 +20,7 @@ import dev.pocketagent.agent.crossapp.DeliveryResult
 import dev.pocketagent.agent.crossapp.EvidenceSlots
 import dev.pocketagent.agent.crossapp.HandoffResult
 import dev.pocketagent.agent.crossapp.ObservedFact
+import dev.pocketagent.agent.crossapp.OwnerAuth
 import dev.pocketagent.agent.crossapp.SendDraftBook
 import dev.pocketagent.agent.crossapp.SendLedger
 import dev.pocketagent.agent.crossapp.SendSettlements
@@ -240,7 +242,9 @@ object DualAppFixture {
             val problem = guard.check(sendTap(before.generation), before, approval)
             if (problem != null) return TapOutcome(problem, before, before, dispatched = false)
             // The gate calls this after authorization and before the input; the fixture models that one call.
-            guard.onDispatchAuthorized(sendTap(before.generation), approval)
+            guard.onDispatchAuthorized(sendTap(before.generation), approval)?.let {
+                return TapOutcome(it, before, before, dispatched = false)
+            }
             effects++
             val added = when (effect) {
                 Effect.NewOutgoing -> Bubble("m.out.$effects", Direction.Outgoing, body)
@@ -265,6 +269,13 @@ object DualAppFixture {
             return settlement.result
         }
     }
+
+    private fun fixtureGuard(drafts: SendDraftBook, ledger: SendLedger? = null): SendGuard =
+        SendWiring.guard(drafts, SendWiring.SendGuardOptions(
+            handsOff = { false },
+            ledger = ledger,
+            ownerAuth = OwnerAuth { ApprovalOrigin.Owner },
+        ))
 
     data class TapOutcome(
         val problem: SendProblem?,
@@ -346,14 +357,14 @@ object DualAppFixture {
 
         val (drafts, approved) = draftBook(ROUTE_ONE)
         state.observeScreen(APP_B, refsOf(inboxScreen(ROUTE_ONE, draft = BODY)))
-        val guard = SendWiring.guard(drafts, handsOff = { false })
+        val guard = fixtureGuard(drafts)
         val inbox = Inbox(ROUTE_ONE)
         val ledger = SendLedger(MemoryKeyValueStore())
         val tap = inbox.tap(guard, approvalFor(approved))
         check(tap.problem == null)
-        val settled = inbox.settle(tap.before, tap.after, "$RUN_ID/send-1", ledger, approved)
+        val settled = inbox.settle(tap.before, tap.after, approved.ledgerKey, ledger, approved)
         check(settled == DeliveryResult.Delivered)
-        check(!ledger.mayRetry("$RUN_ID/send-1"))
+        check(!ledger.mayRetry(approved.ledgerKey))
 
         ScenarioResult(
             id = "read-to-draft",
@@ -376,7 +387,7 @@ object DualAppFixture {
     /** The pre-M08c screen (static title, no route) cannot confirm a ticket that carries a route: zero. */
     fun staticTitleIsZero(): ScenarioResult {
         val (drafts, approved) = draftBook(ROUTE_ONE)
-        val guard = SendWiring.guard(drafts, handsOff = { false })
+        val guard = fixtureGuard(drafts)
         val inbox = Inbox(route = null, initialScreen = inboxScreen(route = null, draft = BODY))
         val tap = inbox.tap(guard, approvalFor(approved))
         check(tap.problem == SendProblem.Unreadable)
@@ -397,7 +408,7 @@ object DualAppFixture {
     /** Two conversations titled the same, different routes: the ticket's route is not on this screen. */
     fun sameNameRouteMismatch(): ScenarioResult {
         val (drafts, approved) = draftBook(ROUTE_ONE)
-        val guard = SendWiring.guard(drafts, handsOff = { false })
+        val guard = fixtureGuard(drafts)
         val inbox = Inbox(route = ROUTE_TWO)
         val tap = inbox.tap(guard, approvalFor(approved))
         check(tap.problem == SendProblem.WrongConversation)
@@ -423,7 +434,7 @@ object DualAppFixture {
     /** One screen that presents two routes cannot be guessed: the send is handed back. */
     fun ambiguousRoutes(): ScenarioResult {
         val (drafts, approved) = draftBook(ROUTE_ONE)
-        val guard = SendWiring.guard(drafts, handsOff = { false })
+        val guard = fixtureGuard(drafts)
         val inbox = Inbox(routes = listOf(ROUTE_ONE, ROUTE_TWO), initialScreen = inboxScreen(routes = listOf(ROUTE_ONE, ROUTE_TWO), draft = BODY))
         val tap = inbox.tap(guard, approvalFor(approved))
         check(tap.problem == SendProblem.AmbiguousConversation)
@@ -524,7 +535,7 @@ object DualAppFixture {
     /** The body on screen is not the approved one: refused as BodyChanged, no dispatch. */
     fun bodyChanged(): ScenarioResult {
         val (drafts, approved) = draftBook(ROUTE_ONE)
-        val guard = SendWiring.guard(drafts, handsOff = { false })
+        val guard = fixtureGuard(drafts)
         val changed = "杭州明天 18°C，多云！"
         val inbox = Inbox(ROUTE_ONE, initialScreen = inboxScreen(ROUTE_ONE, draft = changed))
         val tap = inbox.tap(guard, approvalFor(approved))
@@ -544,12 +555,12 @@ object DualAppFixture {
     /** The same approved draft is tapped twice; the second tap sees an empty box and is refused. */
     fun duplicateClick(): ScenarioResult {
         val (drafts, approved) = draftBook(ROUTE_ONE)
-        val guard = SendWiring.guard(drafts, handsOff = { false })
         val ledger = SendLedger(MemoryKeyValueStore())
+        val guard = fixtureGuard(drafts, ledger)
         val inbox = Inbox(ROUTE_ONE)
         val first = inbox.tap(guard, approvalFor(approved))
         check(first.problem == null)
-        inbox.settle(first.before, first.after, "$RUN_ID/send-1", ledger, approved)
+        inbox.settle(first.before, first.after, approved.ledgerKey, ledger, approved)
         val second = inbox.tap(guard, approvalFor(approved))
         check(second.problem != null)
         check(!second.dispatched)
@@ -572,10 +583,10 @@ object DualAppFixture {
     /** An UNKNOWN send (box cleared, no new bubble) is recorded, not retried; a restart sends zero more. */
     fun unknownThenRestart(): ScenarioResult {
         val (drafts, approved) = draftBook(ROUTE_ONE)
-        val guard = SendWiring.guard(drafts, handsOff = { false })
         val store = MemoryKeyValueStore()
         val ledger = SendLedger(store)
-        val key = "$RUN_ID/send-1"
+        val guard = fixtureGuard(drafts, ledger)
+        val key = approved.ledgerKey
         val inbox = Inbox(ROUTE_ONE)
         val tap = inbox.tap(guard, approvalFor(approved), effect = Effect.NoNewBubble)
         check(tap.problem == null)
@@ -588,10 +599,10 @@ object DualAppFixture {
         check(!restart.mayRetry(key))
         check(restart.unconfirmed() == listOf(key))
         check(restart.outcome(key) == DeliveryResult.Unknown)
-        val restartGuard = SendWiring.guard(SendDraftBook(), handsOff = { false })
+        val restartGuard = fixtureGuard(drafts, restart)
         val restarted = Inbox(ROUTE_ONE)
         val restartTap = restarted.tap(restartGuard, approvalFor(approved))
-        check(restartTap.problem != null)
+        check(restartTap.problem == SendProblem.AlreadyPending)
         check(restarted.effects == 0)
 
         return ScenarioResult(
@@ -614,12 +625,12 @@ object DualAppFixture {
     /** An inbound bubble with the same words is the other person's sentence, not a delivery. */
     fun inboundSameText(): ScenarioResult {
         val (drafts, approved) = draftBook(ROUTE_ONE)
-        val guard = SendWiring.guard(drafts, handsOff = { false })
         val ledger = SendLedger(MemoryKeyValueStore())
+        val guard = fixtureGuard(drafts, ledger)
         val inbox = Inbox(ROUTE_ONE)
         val tap = inbox.tap(guard, approvalFor(approved), effect = Effect.InboundSameText)
         check(tap.problem == null)
-        val result = inbox.settle(tap.before, tap.after, "$RUN_ID/send-1", ledger, approved)
+        val result = inbox.settle(tap.before, tap.after, approved.ledgerKey, ledger, approved)
         check(result == DeliveryResult.Unknown)
 
         return ScenarioResult(
@@ -636,12 +647,12 @@ object DualAppFixture {
     /** A bubble whose direction the backend cannot read proves nothing, even with the same words. */
     fun unknownDirection(): ScenarioResult {
         val (drafts, approved) = draftBook(ROUTE_ONE)
-        val guard = SendWiring.guard(drafts, handsOff = { false })
         val ledger = SendLedger(MemoryKeyValueStore())
+        val guard = fixtureGuard(drafts, ledger)
         val inbox = Inbox(ROUTE_ONE)
         val tap = inbox.tap(guard, approvalFor(approved), effect = Effect.UnknownDirection)
         check(tap.problem == null)
-        val result = inbox.settle(tap.before, tap.after, "$RUN_ID/send-1", ledger, approved)
+        val result = inbox.settle(tap.before, tap.after, approved.ledgerKey, ledger, approved)
         check(result == DeliveryResult.Unknown)
 
         return ScenarioResult(
@@ -658,13 +669,13 @@ object DualAppFixture {
     /** An outgoing bubble that was already on the earlier screen is not a new one. */
     fun existingOutgoingIsNotNew(): ScenarioResult {
         val (drafts, approved) = draftBook(ROUTE_ONE)
-        val guard = SendWiring.guard(drafts, handsOff = { false })
+        val guard = fixtureGuard(drafts)
         val ledger = SendLedger(MemoryKeyValueStore())
         val prior = Bubble("m.out.old", Direction.Outgoing, BODY)
         val inbox = Inbox(ROUTE_ONE, initialBubbles = listOf(prior))
         val tap = inbox.tap(guard, approvalFor(approved), effect = Effect.NoNewBubble)
         check(tap.problem == null)
-        val result = inbox.settle(tap.before, tap.after, "$RUN_ID/send-1", ledger, approved)
+        val result = inbox.settle(tap.before, tap.after, approved.ledgerKey, ledger, approved)
         check(result == DeliveryResult.Unknown)
 
         return ScenarioResult(

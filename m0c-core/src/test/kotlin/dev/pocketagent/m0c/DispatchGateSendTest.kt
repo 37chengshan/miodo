@@ -151,8 +151,9 @@ class DispatchGateSendTest {
         override fun check(request: ActionRequest, fresh: Observation, approval: Approval?): SendProblem? =
             if (ObservationFacts.body(fresh, pkg = TARGET_PKG) == approvedBody) null else SendProblem.BodyChanged
 
-        override fun onDispatchAuthorized(request: ActionRequest, approval: Approval?) {
+        override fun onDispatchAuthorized(request: ActionRequest, approval: Approval?): SendProblem? {
             authorised++
+            return null
         }
     }
 
@@ -181,6 +182,27 @@ class DispatchGateSendTest {
         assertFalse(second.dispatched, "the one-shot ticket cannot be spent twice")
         assertEquals(1, guard.authorised, "no second write-ahead for a repeat tap")
         assertEquals(1, input.prepared.size, "and no second prepare")
+    }
+
+    @Test
+    fun theGateExecutesTheWriteAheadsRefusal() {
+        // M08c: the answer of `onDispatchAuthorized` is not a hint. A guard that could not make the record durable
+        // refuses the barrier, and the gate reports it instead of dispatching without one.
+        val input = FakeInputBackend()
+        val guard = object : SendGuard {
+            override fun isSend(request: ActionRequest, observation: Observation): Boolean =
+                request.params is ActionParams.Tap && request.target.ref == "send"
+
+            override fun check(request: ActionRequest, fresh: Observation, approval: Approval?): SendProblem? = null
+
+            override fun onDispatchAuthorized(request: ActionRequest, approval: Approval?): SendProblem? =
+                SendProblem.LedgerUnavailable
+        }
+        val gate = gate(input, guard)
+        val outcome = gate.send(observation("原文"))
+        assertFalse(outcome.dispatched, "the barrier refused")
+        assertEquals("send_ledger_unavailable", outcome.result.reason)
+        assertTrue(input.prepared.isEmpty(), "nothing was prepared after the refusal")
     }
 
     @Test

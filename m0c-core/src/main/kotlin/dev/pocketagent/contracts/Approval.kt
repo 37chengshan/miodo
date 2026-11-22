@@ -53,6 +53,15 @@ data class Approval(
      * inherit an approval meant for its predecessor.
      */
     val displayBinding: dev.pocketagent.contracts.DisplayBinding? = null,
+    /**
+     * True when this ticket may only be spent by the owner's own confirmation, in every approval mode.
+     *
+     * Today every send is issued with this set: the words on a card can be typed by the owner or read off another
+     * screen, and until trusted production data can tell those two apart, an automatic approver must never stand
+     * in for a person on a send. The authenticator reads it and only answers with the owner's own SUCCESS; the
+     * send guard refuses a send whose answer is not provably the owner's.
+     */
+    val requiresHumanConfirmation: Boolean = false,
 ) {
     /** True when the monotonic TTL has elapsed at [nowElapsed]. */
     fun isExpired(nowElapsed: Long): Boolean = nowElapsed >= ttlElapsed

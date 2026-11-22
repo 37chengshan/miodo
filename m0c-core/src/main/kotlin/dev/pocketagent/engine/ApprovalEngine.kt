@@ -192,6 +192,9 @@ class ApprovalEngine(
         val effectDigest = ObservationFacts.effect(observation, request.target.pkg, config.recipientRef)
             ?: return handoff(request.actionId, "effect_unobservable", approval = null)
         val boundRequest = bindToObserved(request, observedTarget)
+        // M08c: every send is the owner's own confirmation, whatever the approval mode would otherwise do. The
+        // guard identifies the send class from the pre-card screen; the field is what the authenticator consumes.
+        val requiresHuman = config.sendGuard.isSend(boundRequest, observation)
         val approval = Approval(
             approvalId = "ap-$taskId-${++approvalCounter}",
             taskId = taskId,
@@ -208,7 +211,19 @@ class ApprovalEngine(
             // Frozen now: the two later re-checks compare the live binding against this, so a screen that is
             // replaced or rebound mid-approval cannot inherit the permission.
             displayBinding = gate.bindingFor(boundRequest.target.displayId),
+            requiresHumanConfirmation = requiresHuman,
         )
+        // M08c: the conversation is bound against this exact observation, before the card exists: an approval
+        // process that lands on a same-named conversation afterwards cannot rebind what the owner saw.
+        config.sendGuard.onApprovalSnapshot(boundRequest, observation, approval)?.let { problem ->
+            journal.record(
+                taskId = taskId,
+                actionId = request.actionId,
+                stage = Stage.DENIED,
+                mapOf("approvalId" to approval.approvalId, "reason" to problem.wire, "at" to "approval_snapshot"),
+            )
+            return reject(request.actionId, problem.wire, approval = null)
+        }
         journal.record(
             taskId = taskId,
             actionId = request.actionId,
@@ -227,7 +242,7 @@ class ApprovalEngine(
         state = TaskState.AWAITING_APPROVAL
 
         val authResult = authenticator.requestAuth(approval)
-        return handleAuth(approval.copy(authResult = authResult), authResult)
+        return handleAuth(approval.copy(authResult = authResult), authResult, observation)
     }
 
     /**
@@ -292,7 +307,7 @@ class ApprovalEngine(
         )
         state = TaskState.AWAITING_APPROVAL
         val authResult = authenticator.requestAuth(approval)
-        return handleAuth(approval.copy(authResult = authResult), authResult)
+        return handleAuth(approval.copy(authResult = authResult), authResult, observation)
     }
 
     private fun bindToObserved(request: ActionRequest, element: Element): ActionRequest =
@@ -436,7 +451,7 @@ class ApprovalEngine(
         }
     }
 
-    private fun handleAuth(approval: Approval, authResult: AuthResult): FlowResult {
+    private fun handleAuth(approval: Approval, authResult: AuthResult, approvedObservation: Observation): FlowResult {
         if (stopBlocks()) return stopped(approval.action.actionId, approval)
         return when (authResult) {
             AuthResult.NO_SECURE_LOCK -> handoff(approval.action.actionId, "no_secure_lock", approval)
@@ -471,12 +486,12 @@ class ApprovalEngine(
                     ),
                 )
                 state = TaskState.AUTHORIZED
-                dispatchApproved(approval)
+                dispatchApproved(approval, approvedObservation)
             }
         }
     }
 
-    private fun dispatchApproved(approval: Approval): FlowResult {
+    private fun dispatchApproved(approval: Approval, approvedObservation: Observation): FlowResult {
         val actionId = approval.action.actionId
         if (stopBlocks()) return stopped(actionId, approval)
 
@@ -529,6 +544,19 @@ class ApprovalEngine(
         } else {
             null
         }
+        // M08c: the snapshot the guard bound the conversation from must be the one the approval was issued
+        // against — its generation and incarnation, not the fresh capture's. A new capture advances the
+        // generation on every real backend, so requiring the fresh observation to equal the old one would refuse
+        // every send on a device. What the fresh screen still has to satisfy is everything below (target, effect,
+        // lease/display binding) plus the guard's stable route.
+        if (config.sendGuard.isSend(approval.action, approvedObservation) &&
+            !mutations.skipRecheck &&
+            (approvedObservation.generation != approval.observedGeneration ||
+                approvedObservation.incarnation != approval.observedIncarnation)
+        ) {
+            return handoff(actionId, "approval_snapshot_stamp_mismatch", approval)
+        }
+
         val isIntentAction = approval.action.params is ActionParams.System
         val observedEffect = if (!mutations.skipRecheck && !isIntentAction) {
             ObservationFacts.effect(observation, approval.action.target.pkg, config.recipientRef)!!

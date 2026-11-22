@@ -48,6 +48,14 @@ enum class SendProblem(val wire: String) {
      * action id, not by an automatic continuation, not by a resume flow.
      */
     AlreadyPending("send_already_pending"),
+
+    /**
+     * The send record could not be made durable, so the send was refused rather than made unrecorded.
+     *
+     * An unrecorded send is one a restart cannot see: it could be repeated as a first attempt. Refusing is the
+     * only answer that keeps "never send twice" true.
+     */
+    LedgerUnavailable("send_ledger_unavailable"),
 }
 
 interface SendGuard {
@@ -69,8 +77,21 @@ interface SendGuard {
      * This is the write-ahead point: a guard with a ledger records "this may have executed" here, *before* any
      * physical input, so a crash between the two leaves a record that says so rather than a silent gap. A guard
      * with no ledger does nothing.
+     *
+     * A non-null answer is **executed**: the gate refuses the barrier and nothing reaches the screen. It is only
+     * asked after every other check and after the one-shot token is spent, so an answer here is the last word
+     * (a store that could not make the record durable is a refusal, not a pass with no record).
      */
-    fun onDispatchAuthorized(request: ActionRequest, approval: Approval?) {}
+    fun onDispatchAuthorized(request: ActionRequest, approval: Approval?): SendProblem? = null
+
+    /**
+     * Called with the approval and the screen the approval was issued against, before the token is spent.
+     *
+     * A send whose conversation has no stable route on the approved screen has no identity to verify later, and
+     * this is the last place to say so without spending the owner's card: a non-null answer refuses the send
+     * before consumption and before dispatch. A guard that does not prove conversations answers null.
+     */
+    fun onApprovalSnapshot(request: ActionRequest, observation: Observation, approval: Approval?): SendProblem? = null
 
     companion object {
         /** A host with no send path: nothing is a send, so nothing is checked. */

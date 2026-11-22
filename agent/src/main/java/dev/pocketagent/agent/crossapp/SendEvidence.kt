@@ -58,12 +58,21 @@ fun interface ConversationReader {
 
     companion object {
         /** Title elements' refs: `conv:<route>`. More than one distinct route means the screen is ambiguous. */
-        val ByRef = ConversationReader { observation ->
+        val ByRef: ConversationReader = byEvidence { it.ref }
+
+        /**
+         * The same rules over an accessor that is not [Element.ref].
+         *
+         * Production reads its own Inbox's `chatEvidence` field through this: `byEvidence { it.chatEvidence }`.
+         * Ambiguity, unreadability and the prefix are decided here once, so the two readers cannot drift.
+         */
+        fun byEvidence(accessor: (Element) -> String?): ConversationReader = ConversationReader { observation ->
             val pkg = ObservationFacts.foregroundPackage(observation) ?: return@ConversationReader ConversationRead.Unreadable
             val window = ObservationFacts.foregroundWindow(observation)
             val routes = observation.elements
-                .filter { it.pkg == pkg && it.visible && !it.sensitive && it.ref.startsWith(TITLE_ROUTE_PREFIX) }
-                .map { it.ref.removePrefix(TITLE_ROUTE_PREFIX) }
+                .filter { it.pkg == pkg && it.visible && !it.sensitive }
+                .mapNotNull { accessor(it)?.takeIf { evidence -> evidence.startsWith(TITLE_ROUTE_PREFIX) } }
+                .map { it.removePrefix(TITLE_ROUTE_PREFIX) }
                 .filter { it.isNotBlank() }
                 .distinct()
             when (routes.size) {
@@ -92,13 +101,35 @@ fun interface BubbleReader {
     fun of(element: Element): BubbleDirection
 
     companion object {
-        val ByRef = BubbleReader { element ->
+        val ByRef: BubbleReader = byEvidence { it.ref }
+
+        /** The same direction rule over another evidence source: production reads `chatEvidence` through it. */
+        fun byEvidence(accessor: (Element) -> String?): BubbleReader = BubbleReader { element ->
             when {
-                element.ref.startsWith("out:") -> BubbleDirection.Outgoing
-                element.ref.startsWith("in:") -> BubbleDirection.Inbound
+                accessor(element)?.startsWith("out:") == true -> BubbleDirection.Outgoing
+                accessor(element)?.startsWith("in:") == true -> BubbleDirection.Inbound
                 else -> BubbleDirection.Unknown
             }
         }
+    }
+}
+
+/**
+ * Who answered the approval card.
+ *
+ * The one fact that separates the owner's own confirmation from the automatic approver's, and the fact a crash
+ * left in no record at all before M08c. The authenticator decides this — it is the only code that knows which
+ * path it took — and hands it over as an [OwnerAuth]; the ledger keeps it next to the send.
+ */
+enum class ApprovalOrigin { Owner, Automatic, Unknown }
+
+/** How the approval path reports which way a card was answered. */
+fun interface OwnerAuth {
+    fun origin(approval: Approval): ApprovalOrigin
+
+    companion object {
+        /** When no one can say (a caller that does not know which path answered): unknown, never Owner. */
+        val Unknown: OwnerAuth = OwnerAuth { ApprovalOrigin.Unknown }
     }
 }
 
@@ -124,7 +155,16 @@ data class ApprovedSend(
     val screenSourced: Boolean = false,
     /** The stable route of the conversation, when the app supplied one (M08c). */
     val conversation: ConversationRef? = null,
-)
+) {
+    /**
+     * The ledger key of this draft: the run and the ticket it was approved under.
+     *
+     * This is what a settle or a write-ahead names — never an action id, which a retry can mint afresh and which
+     * would make the same message look like a different send.
+     */
+    val ledgerKey: String
+        get() = runId + ":" + (approvalId ?: "body:" + body.trim().hashCode())
+}
 
 /** The verdict of [SendEvidence.verifyDraft]. */
 sealed interface SendCheck {
@@ -224,13 +264,27 @@ object SendEvidence {
         after: Observation,
         approved: ApprovedSend? = null,
         bubbles: BubbleReader = BubbleReader.ByRef,
+        conversations: ConversationReader = ConversationReader.ByRef,
     ): DeliveryResult {
         val pkg = ObservationFacts.foregroundPackage(after)
             ?: return DeliveryResult.Unknown
         // The app changed under the tap: nothing about the new screen says what happened to this send.
         if (pkg != ObservationFacts.foregroundPackage(before)) return DeliveryResult.Unknown
         if (approved != null) {
-            if (verifyDraft(approved, before) != SendCheck.Passed ||
+            // M08c: the proof is about *this* conversation, on both screens. A card bound to chat A whose tap
+            // landed on same-named chat B shows no proof of delivery, whatever the new bubble says.
+            when (val read = conversations.of(after)) {
+                ConversationRead.Ambiguous -> return DeliveryResult.Unknown
+                ConversationRead.Unreadable -> if (approved.conversation != null) return DeliveryResult.Unknown
+                is ConversationRead.Found -> approved.conversation?.let { want ->
+                    if (want.pkg != read.ref.pkg || want.route != read.ref.route ||
+                        (want.activity != null && read.ref.activity != null && want.activity != read.ref.activity)
+                    ) {
+                        return DeliveryResult.Unknown
+                    }
+                }
+            }
+            if (verifyDraft(approved, before, conversations) != SendCheck.Passed ||
                 after.taskId != approved.runId || after.epoch != approved.epoch ||
                 (approved.recipientRef != null &&
                     ObservationFacts.recipient(after, pkg, approved.recipientRef)?.let(::fold) != fold(approved.recipient)) ||
@@ -346,6 +400,22 @@ class DraftSendGuard(
     private val approved: () -> ApprovedSend?,
     private val handsOff: () -> Boolean = { false },
     private val ledger: SendLedger? = null,
+    private val conversations: ConversationReader = ConversationReader.ByRef,
+    private val ownerAuth: OwnerAuth = OwnerAuth.Unknown,
+    /**
+     * A send whose conversation cannot be read on the card's own screen has no identity to verify later.
+     *
+     * When true (the production setting), such a send is refused at card time — before the token exists — instead
+     * of being guessed at the tap. Tests that predate this rule leave it off and keep the title-only screen.
+     */
+    private val requireProvenConversation: Boolean = true,
+    /** How a bubble's direction is read for this app (ledger settles use the same one). */
+    private val bubbles: BubbleReader = BubbleReader.ByRef,
+    /**
+     * Where the card's own snapshot is written: the book keeps the complete draft, so the approval that arrives
+     * later renders it instead of replacing it.
+     */
+    private val record: (ApprovedSend) -> Unit = {},
 ) : SendGuard {
 
     override fun isSend(request: ActionRequest, observation: Observation): Boolean =
@@ -359,36 +429,77 @@ class DraftSendGuard(
         if (approval != null && draft.approvalId != null && approval.approvalId != draft.approvalId) {
             return SendProblem.StaleApproval
         }
-        // A body that came off a screen must be seen by the owner once. In hands-off mode the approval at this
-        // point *is* the automatic one (the mode skips the card before the gate ever sees it), so a SUCCESS there
-        // is the machine's and not the owner's: refused rather than sent.
-        if (draft.screenSourced && handsOff()) return SendProblem.NotApproved
-        if (SendEvidence.requiresOwnerCard(draft, handsOff()) &&
-            approval?.authResult != dev.pocketagent.contracts.AuthResult.SUCCESS
-        ) {
+        // M08c: the owner's own confirmation, whatever the mode. A send that the ticket says needs a human, or
+        // whose words came off a screen, is sent only when the answer is provably the owner's: an automatic or
+        // unknown answer is refused even while hands-off is on.
+        val demandsOwner = draft.screenSourced || approval?.requiresHumanConfirmation == true
+        if (demandsOwner) {
+            if (approval?.authResult != dev.pocketagent.contracts.AuthResult.SUCCESS) return SendProblem.NotApproved
+            if (ownerAuth.origin(approval) != ApprovalOrigin.Owner) return SendProblem.NotApproved
+        } else if (handsOff() && draft.screenSourced) {
+            // Unreachable while `demandsOwner` covers screen-sourced drafts; kept honest for any future split.
+            return SendProblem.NotApproved
+        } else if (!handsOff() && approval?.authResult != dev.pocketagent.contracts.AuthResult.SUCCESS) {
             return SendProblem.NotApproved
         }
-        val verdict = when (val check = SendEvidence.verifyDraft(draft, fresh)) {
+        val verdict = when (val check = SendEvidence.verifyDraft(draft, fresh, conversations)) {
             SendCheck.Passed -> null
             is SendCheck.Refused -> check.problem
         }
         if (verdict != null) return verdict
         // M08c: the words to this conversation may already have gone under another action id, an automatic
         // continuation or a resume. The question is asked of the content, not of the ticket that asks it.
-        return if (ledger?.conflicts(draft, keyOf(draft)) == true) SendProblem.AlreadyPending else null
+        return if (ledger?.conflicts(draft, draft.ledgerKey) == true) SendProblem.AlreadyPending else null
     }
 
-    override fun onDispatchAuthorized(request: ActionRequest, approval: Approval?) {
-        val ledger = ledger ?: return
-        val draft = approved() ?: return
-        // The gate calls this after every check, right before the input layer: from here on a crash leaves a
-        // record that says the message may have gone.
-        ledger.willDispatch(keyOf(draft), draft)
+    /**
+     * Called at card time, with the screen the approval was built from (M08c).
+     *
+     * Binds the conversation before anything is shown, so a same-named chat reached during the approval cannot
+     * become the bound one later; records the card in the ledger; and refuses a send whose screen shows no
+     * provable conversation when this guard requires one.
+     */
+    override fun onApprovalSnapshot(request: ActionRequest, observation: Observation, approval: Approval?): SendProblem? {
+        if (approval == null || !isSend(request, observation)) return null
+        val read = conversations.of(observation)
+        var ref: ConversationRef? = null
+        when (read) {
+            ConversationRead.Ambiguous -> if (requireProvenConversation) return SendProblem.AmbiguousConversation
+            ConversationRead.Unreadable -> if (requireProvenConversation) return SendProblem.Unreadable
+            is ConversationRead.Found -> ref = read.ref
+        }
+        val ticket = ApprovedSend(
+            runId = approval.taskId,
+            approvalId = approval.approvalId,
+            epoch = approval.epoch,
+            pkg = approval.action.target.pkg,
+            recipientRef = null,
+            recipient = approval.effectDigest.recipient,
+            body = approval.effectDigest.body,
+            screenSourced = approval.requiresHumanConfirmation,
+            conversation = ref,
+        )
+        // Synchronously, before the asynchronous card event can arrive: the run's draft *is* this ticket.
+        record(ticket)
+        ledger?.approvalSnapshot(ticket, ownerAuth.origin(approval))
+        return null
     }
 
-    /** The record's key: the run plus the approval it was confirmed under; the body identifies it otherwise. */
-    private fun keyOf(draft: ApprovedSend): String =
-        draft.runId + ":" + (draft.approvalId ?: "body:" + draft.body.hashCode())
+    /**
+     * The gate's last barrier: make the write-ahead record, or refuse.
+     *
+     * [SendLedger.beginDispatch] checks for an unresolved identical send and writes "may have executed" in one
+     * durable transaction. A refusal here is executed by the gate — nothing reaches the screen without a record.
+     */
+    override fun onDispatchAuthorized(request: ActionRequest, approval: Approval?): SendProblem? {
+        val ledger = ledger ?: return null
+        val draft = approved() ?: return SendProblem.StaleApproval
+        val origin = approval?.let(ownerAuth::origin) ?: ApprovalOrigin.Unknown
+        return when (val begin = ledger.beginDispatch(draft, origin)) {
+            is SendLedger.DispatchBegin.Recorded -> null
+            is SendLedger.DispatchBegin.Refused -> begin.problem
+        }
+    }
 }
 
 /**
@@ -396,69 +507,146 @@ class DraftSendGuard(
  *
  * A record is what makes "never replay an unconfirmed send" survive a reconnect: the process that tapped send may
  * be gone before anything readable came back, and the next one must not treat its own retry as a first attempt.
- * Only [DeliveryResult.NotSent] may be retried — Delivered is finished, and Unknown is the state that must be
- * shown to the owner instead of repeated.
+ *
+ * Two identities, deliberately different:
+ *  - [ApprovedSend.ledgerKey] names *this ticket* (run + approval id) — the write-ahead and the settle use it;
+ *  - the **body key** (`pkg` + conversation route + SHA-256 of the folded body) names *the message* — it is what
+ *    blocks a resend across a restart, where the run id is new.
+ *
+ * Every record and the index are written in **one** `putAll`, and the answer is checked: a record that is not
+ * durable was not made, and the send it would have covered is refused rather than left unrecorded.
  */
 class SendLedger(
     private val store: KeyValueStore,
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
 
-    /** A send's persisted state: either it may have reached the screen, or it has an outcome. */
+    /** A send's persisted state. */
     sealed interface State {
+        /** A card was answered against the approved screen; nothing has reached the input layer yet. */
+        data object Approving : State
+
         /** Written before the physical input: the message may have gone, and nothing here can prove it did not. */
         data object Dispatching : State
+
         data class Settled(val result: DeliveryResult) : State
     }
 
-    /**
-     * Records that [key] is about to reach the screen (M08c write-ahead).
-     *
-     * Returns false when a record already exists: a second attempt with the same ticket is a repeat, not a first
-     * try, and the caller must not prepare anything for it.
-     */
-    fun willDispatch(key: String, draft: ApprovedSend): Boolean {
-        if (store.get(prefix + key) != null) return false
-        store.put(prefix + key, "dispatching@${fingerprint(draft)}@${clock()}")
-        indexAdd(key)
-        return true
+    /** The answer to [beginDispatch]: either the write-ahead record is durable, or the send must not happen. */
+    sealed interface DispatchBegin {
+        data class Recorded(val key: String) : DispatchBegin
+        data class Refused(val problem: SendProblem) : DispatchBegin
     }
+
+    private val lock = Any()
+
+    /**
+     * Records the answered card before the token is spent, and binds the conversation it was read from.
+     *
+     * [draft] may be a ticket built from the approval (the session's book records its own draft later); its body
+     * key comes from the same effect digest the card showed, so the two agree.
+     */
+    fun approvalSnapshot(draft: ApprovedSend, origin: ApprovalOrigin = ApprovalOrigin.Unknown): Boolean =
+        synchronized(lock) {
+            val key = draft.ledgerKey
+            if (read(key) != null) return synchronized(lock) { true }
+            put(key, encode("approving", bodyKeyOf(draft), draft.runId, origin.name))
+        }
+
+    /**
+     * Atomically: no conflicting send of these exact words may be unresolved, and this ticket is recorded as
+     * "about to reach the screen".
+     *
+     * The duplicate check and the placeholder happen under one lock and land in one `putAll`: a second tap, a
+     * restart's replay or an automatic continuation sees the other's record or the placeholder, never a gap.
+     * A store that cannot write durably answers [DispatchBegin.Refused] with [SendProblem.LedgerUnavailable] —
+     * the send then does not happen, because an unrecorded send could be repeated as a first attempt.
+     */
+    fun beginDispatch(draft: ApprovedSend, origin: ApprovalOrigin = ApprovalOrigin.Unknown): DispatchBegin =
+        synchronized(lock) {
+            val key = draft.ledgerKey
+            val existing = read(key)
+            val conflicting = records().any { it.key != key && it.blocks && it.bodyKey == bodyKeyOf(draft) }
+            when {
+                conflicting -> return DispatchBegin.Refused(SendProblem.AlreadyPending)
+                existing?.state?.isBlocking == true -> return DispatchBegin.Refused(SendProblem.AlreadyPending)
+                existing?.state is State.Settled -> return DispatchBegin.Refused(SendProblem.AlreadyPending)
+                put(key, encode("dispatching", bodyKeyOf(draft), draft.runId, origin.name)) -> DispatchBegin.Recorded(key)
+                else -> DispatchBegin.Refused(SendProblem.LedgerUnavailable)
+            }
+        }
 
     /** The persisted state, or null when this send has no record at all. */
-    fun state(key: String): State? {
-        val record = store.get(prefix + key) ?: return null
-        return when (record.substringBefore('@')) {
-            "dispatching" -> State.Dispatching
-            "delivered" -> State.Settled(DeliveryResult.Delivered)
-            "not_sent" -> State.Settled(DeliveryResult.NotSent)
-            "unknown" -> State.Settled(DeliveryResult.Unknown)
-            else -> null
+    fun state(key: String): State? = read(key)?.state
+
+    /**
+     * Records an outcome for [key] (an [ApprovedSend.ledgerKey]), preserving the identity fields it carried.
+     *
+     * The answer is whether the record is durable: a caller that has to promise "this is written down" must
+     * check it.
+     */
+    fun record(key: String, result: DeliveryResult, draft: ApprovedSend? = null): Boolean = synchronized(lock) {
+        val existing = read(key)
+        val body = existing?.bodyKey?.takeIf { it.isNotEmpty() } ?: draft?.let(::bodyKeyOf).orEmpty()
+        val run = existing?.runId?.takeIf { it.isNotEmpty() } ?: draft?.runId.orEmpty()
+        put(key, encode(stateWire(result), body, run, ""))
+    }
+
+    /** The explicit settle API: the key is the draft's, never an action id the caller invented. */
+    fun settle(
+        draft: ApprovedSend,
+        before: Observation,
+        after: Observation,
+        bubbles: BubbleReader = BubbleReader.ByRef,
+        conversations: ConversationReader = ConversationReader.ByRef,
+    ): SendSettlement {
+        val key = draft.ledgerKey
+        val result = SendEvidence.classifyPostSend(before, after, draft, bubbles, conversations)
+        record(key, result, draft)
+        return SendSettlement(result, SendEvidence.outcomeKey(result), mayRetry(key))
+    }
+
+    /** The recorded outcome, or null when this send was never recorded. */
+    fun outcome(key: String): DeliveryResult? =
+        (read(key)?.state as? State.Settled)?.result
+
+    /**
+     * Whether this exact send may be attempted again.
+     *
+     * Only a recorded [DeliveryResult.NotSent] may: it is the one outcome that says the message did not go.
+     */
+    fun mayRetry(key: String): Boolean = outcome(key) == DeliveryResult.NotSent
+
+    /**
+     * Whether a draft with these exact words to this exact conversation is unresolved (may have gone, unproven).
+     *
+     * The question is asked of the *content* — app, route, body hash — and not of the run or the action id, because
+     * a restart mints a new run id and a retry mints a new action id, and neither is a reason to send it twice.
+     * [exceptKey] keeps a record from blocking itself.
+     */
+    fun conflicts(draft: ApprovedSend, exceptKey: String? = null): Boolean =
+        synchronized(lock) {
+            records().any { it.key != exceptKey && it.blocks && it.bodyKey == bodyKeyOf(draft) }
         }
+
+    /** Which way the card was answered, when a record kept that fact. */
+    fun originOf(key: String): ApprovalOrigin? = read(key)?.extra?.let { extra ->
+        ApprovalOrigin.entries.firstOrNull { it.name == extra }
+    }
+
+    /** Sends still waiting for evidence, for the card's "I tapped send and could not confirm" line. */
+    fun unconfirmed(): List<String> = synchronized(lock) {
+        records().filter { it.state == State.Dispatching || it.state == State.Settled(DeliveryResult.Unknown) }
+            .map { it.key }
     }
 
     /**
-     * Whether a draft with these exact words to this exact conversation has a record that is not "did not go".
-     *
-     * This is the answer to "a new action id, an automatic continuation, or a resume must not send it again":
-     * the question is asked of the *content* (app, conversation route, folded body) and the run it belongs to,
-     * not of an action id the retry can mint afresh. [exceptKey] is the send's own key, so its record does not
-     * block itself.
-     */
-    fun conflicts(draft: ApprovedSend, exceptKey: String? = null): Boolean =
-        records().any { record ->
-            record.key != exceptKey &&
-                record.fingerprint == fingerprint(draft) &&
-                record.state != State.Settled(DeliveryResult.NotSent) &&
-                record.runId == draft.runId
-        }
-
-    /**
-     * Settles a send from read-only evidence after a crash or a reconnect (M08c).
+     * Settles a send from read-only evidence after a crash or a reconnect.
      *
      * This never sends anything: it reads the two screens and the bubble directions, and either settles the record
      * (the outgoing bubble proves it went; the box still holding the words proves it did not) or leaves it
-     * `Dispatching`/`Unknown` — which is also the answer that forbids a replay. A record that is already settled
-     * is not rewritten: post-crash evidence cannot undo a delivery the app already showed.
+     * `Dispatching`/`Unknown` — which is also the answer that forbids a replay. A settled record is not rewritten:
+     * post-crash evidence cannot undo a delivery the app already showed.
      */
     fun reconcile(
         key: String,
@@ -470,63 +658,59 @@ class SendLedger(
         val current = state(key)
         if (current !is State.Dispatching && current != State.Settled(DeliveryResult.Unknown)) return null
         val result = SendEvidence.classifyPostSend(before, after, approved, bubbles)
-        record(key, result)
+        record(key, result, approved)
         return result
     }
 
-    /** Records an outcome for [key] (a runId + approvalId pair). */
-    fun record(key: String, result: DeliveryResult, draft: ApprovedSend? = null) {
-        val wire = when (result) {
-            DeliveryResult.Delivered -> "delivered"
-            DeliveryResult.NotSent -> "not_sent"
-            DeliveryResult.Unknown -> "unknown"
-        }
-        // The fingerprint is preserved across a settle so a later attempt's content check sees the same draft.
-        val existing = store.get(prefix + key)?.split('@')?.getOrNull(1)?.takeIf { it.contains('') }
-        val fp = existing ?: draft?.let(::fingerprint).orEmpty()
-        store.put(prefix + key, "$wire@${fp}@${clock()}")
-        // The store cannot list its keys, so the ledger keeps its own index: without it a restart could not
-        // answer "which sends are still unknown".
+    private data class Record(
+        val key: String,
+        val state: State,
+        val bodyKey: String,
+        val runId: String,
+        val extra: String,
+    ) {
+        /** A record that says "may have gone, unproven" — the only kind that blocks an identical new send. */
+        val blocks: Boolean
+            get() = state == State.Dispatching || state == State.Settled(DeliveryResult.Unknown)
+    }
+
+    private val State.isBlocking: Boolean
+        get() = this == State.Dispatching || this == State.Settled(DeliveryResult.Unknown)
+
+    /** One durable write: the record and the index together, or nothing. */
+    private fun put(key: String, value: String): Boolean {
         val index = store.get(KEY_INDEX)?.split('\n')?.filter { it.isNotBlank() }?.toMutableSet() ?: mutableSetOf()
-        if (index.add(key)) store.put(KEY_INDEX, index.joinToString("\n"))
+        index.add(key)
+        return store.putAll(
+            mapOf(
+                prefix + key to value,
+                KEY_INDEX to index.joinToString("\n"),
+            ),
+        )
     }
 
-    /** The recorded outcome, or null when this send was never recorded. */
-    fun outcome(key: String): DeliveryResult? = when (store.get(prefix + key)?.substringBefore('@')) {
-        "delivered" -> DeliveryResult.Delivered
-        "not_sent" -> DeliveryResult.NotSent
-        "unknown" -> DeliveryResult.Unknown
-        else -> null
+    private fun read(key: String): Record? {
+        val raw = store.get(prefix + key) ?: return null
+        val parts = raw.split('@')
+        val state = when (parts[0]) {
+            "approving" -> State.Approving
+            "dispatching" -> State.Dispatching
+            "delivered" -> State.Settled(DeliveryResult.Delivered)
+            "not_sent" -> State.Settled(DeliveryResult.NotSent)
+            "unknown" -> State.Settled(DeliveryResult.Unknown)
+            else -> return null
+        }
+        return Record(
+            key = key,
+            state = state,
+            bodyKey = parts.getOrNull(1).orEmpty(),
+            runId = parts.getOrNull(2).orEmpty(),
+            extra = if (parts.size >= 5) parts.getOrNull(3).orEmpty() else "",
+        )
     }
-
-    /**
-     * Whether this exact send may be attempted again.
-     *
-     * Only a recorded [DeliveryResult.NotSent] may: it is the one outcome that says the message did not go.
-     */
-    fun mayRetry(key: String): Boolean = outcome(key) == DeliveryResult.NotSent
-
-    /** Sends still waiting for evidence, for the card's "I tapped send and could not confirm" line. */
-    fun unconfirmed(): List<String> = store.get(KEY_INDEX)?.split('\n')?.filter { it.isNotBlank() }
-        ?.filter { state(it) == SendLedger.State.Dispatching || outcome(it) == DeliveryResult.Unknown }
-        ?.toList().orEmpty()
-
-    private data class Record(val key: String, val state: SendLedger.State, val fingerprint: String, val runId: String)
 
     private fun records(): List<Record> = store.get(KEY_INDEX)?.split('\n')?.filter { it.isNotBlank() }
-        ?.mapNotNull { key ->
-            val raw = store.get(prefix + key) ?: return@mapNotNull null
-            val parts = raw.split('@')
-            val state = state(key) ?: return@mapNotNull null
-            val fingerprint = if (parts.size >= 3) parts[1] else ""
-            val runId = fingerprint.substringBefore('\u0001')
-            Record(key, state, fingerprint, runId)
-        }.orEmpty()
-
-    private fun indexAdd(key: String) {
-        val index = store.get(KEY_INDEX)?.split('\n')?.filter { it.isNotBlank() }?.toMutableSet() ?: mutableSetOf()
-        if (index.add(key)) store.put(KEY_INDEX, index.joinToString("\n"))
-    }
+        ?.map { it to read(it) }?.mapNotNull { (_, record) -> record }.orEmpty()
 
     private companion object {
         const val prefix = "send."
@@ -534,18 +718,28 @@ class SendLedger(
         /** [prefix] holds the other end of the key: an index, because the store cannot list its own keys. */
         const val KEY_INDEX = "send.index"
 
+        fun stateWire(result: DeliveryResult): String = when (result) {
+            DeliveryResult.Delivered -> "delivered"
+            DeliveryResult.NotSent -> "not_sent"
+            DeliveryResult.Unknown -> "unknown"
+        }
+
+        /** `state@bodyKey@runId@extra@ts` — the body key never contains `@`. */
+        fun encode(state: String, bodyKey: String, runId: String, extra: String): String =
+            "$state@$bodyKey@$runId@$extra@${System.currentTimeMillis()}"
+
         /**
-         * The content identity of a draft: app, conversation route, folded body.
+         * The message's identity across runs: app, conversation route, SHA-256 of the folded body.
          *
          * A hash rather than the body itself so the ledger does not persist message text: the outcome is what has
          * to survive a restart, and the words are already on the owner's screen.
          */
-        fun fingerprint(draft: ApprovedSend): String {
+        fun bodyKeyOf(draft: ApprovedSend): String {
             val folded = draft.body.trim().replace(Regex("\\s+"), " ")
             val digest = java.security.MessageDigest.getInstance("SHA-256")
                 .digest(folded.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
-            return draft.runId + "\u0001" + draft.pkg + "\u0001" + (draft.conversation?.route ?: "") + "\u0001" + digest
+            return draft.pkg + "\u0001" + (draft.conversation?.route ?: "") + "\u0001" + digest
         }
     }
 }

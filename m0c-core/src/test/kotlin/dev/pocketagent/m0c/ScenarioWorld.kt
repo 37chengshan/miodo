@@ -108,6 +108,9 @@ class ScenarioWorld(
     private val bindings = mutableMapOf<Int, dev.pocketagent.contracts.DisplayBinding>()
     private val displayBindings = dev.pocketagent.contracts.DisplayBindings { displayId -> bindings[displayId] }
 
+    /** The send guard the engine is built with (M08c tests swap it; the default is the pre-M08a behaviour). */
+    var sendGuard: dev.pocketagent.engine.SendGuard = dev.pocketagent.engine.SendGuard.NONE
+
     private val config: EngineConfig
         get() = EngineConfig(
             taskId = TASK_ID,
@@ -119,6 +122,7 @@ class ScenarioWorld(
             targetActivity = targetActivity,
             displayBindings = displayBindings,
             intentHandlers = intentHandlers,
+            sendGuard = sendGuard,
         )
 
     private val hooks = EngineHooks { _, _ -> onBeforeEnqueue?.invoke() }
@@ -149,6 +153,13 @@ class ScenarioWorld(
 
     fun restartProcess() {
         engine = buildEngine()
+    }
+
+    /** Rebuilds the engine with another send guard, so the guard is the config's, as production's is. */
+    fun withSendGuard(guard: dev.pocketagent.engine.SendGuard): ScenarioWorld {
+        sendGuard = guard
+        engine = buildEngine()
+        return this
     }
 
     fun useStore(newStore: JournalStore) {
