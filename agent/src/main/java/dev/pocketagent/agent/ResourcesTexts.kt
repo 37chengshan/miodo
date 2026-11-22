@@ -127,6 +127,9 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.TriggerAlarmBody -> R.string.agent_trigger_alarm_body
         TextKey.TriggerNotificationsOff -> R.string.agent_trigger_notifications_off
         TextKey.CrossAppInserted -> R.string.agent_cross_app_inserted
+        TextKey.SendDelivered -> R.string.agent_send_delivered
+        TextKey.SendUnknown -> R.string.agent_send_unknown
+        TextKey.SendNotSent -> R.string.agent_send_not_sent
         TextKey.TriggerReminderTitle -> R.string.agent_trigger_reminder_title
         TextKey.TriggerNotStarted -> R.string.agent_trigger_not_started
         TextKey.TriggerFinished -> R.string.agent_trigger_finished

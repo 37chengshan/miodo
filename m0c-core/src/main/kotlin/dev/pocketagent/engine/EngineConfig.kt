@@ -50,6 +50,12 @@ data class EngineConfig(
     val intentHandlers: dev.pocketagent.sysintent.IntentHandlerResolver =
         dev.pocketagent.sysintent.IntentHandlerResolver.UNKNOWN,
 
+    /**
+     * M08a: the send guard the gate asks before a send is prepared, or [SendGuard.NONE] when this host has no send
+     * path. The app layer supplies a [SendGuard] that compares the approved draft with a fresh screen.
+     */
+    val sendGuard: SendGuard = SendGuard.NONE,
+
     /** Reject observations older than this many wall-clock millis. */
     val observationMaxAgeMillis: Long = 15_000L,
     val serviceSessionId: String = "default",

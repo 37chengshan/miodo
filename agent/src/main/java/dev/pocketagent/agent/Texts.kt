@@ -286,6 +286,16 @@ enum class TextKey {
      */
     TriggerNotificationsOff,
 
+    /** M08a: the three receipts of a send. */
+    /** "Sent to %1$s" — the message is on the conversation and nothing is left in the box. */
+    SendDelivered,
+
+    /** "I tapped send but could not confirm it arrived — please check" (the Unknown case, said as it is). */
+    SendUnknown,
+
+    /** "Not sent — the draft is still there, and I did not retry." */
+    SendNotSent,
+
     /**
      * M07a: "Temporarily switching to %1$s" — the card line for an app the model added mid-run that the owner's
      * confirmation already covers. The state machine hands over the app's name; the sentence is copy.
