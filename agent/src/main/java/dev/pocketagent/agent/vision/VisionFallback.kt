@@ -88,7 +88,7 @@ class VisionFallback(
     }
 
     /** True when a provider that may be shown a picture is configured right now. */
-    fun available(): Boolean = resolve() !is VisionAccess.Resolution.None
+    fun available(): Boolean = enabled() && resolve() !is VisionAccess.Resolution.None
 
     /**
      * Looks for [wanted] on the screen [view] describes.
@@ -161,6 +161,7 @@ class VisionFallback(
         budget.locate()
         var calls = 0
         val ask = { prompt: String, image: ByteArray ->
+            if (!enabled() || cancelled()) throw dev.pocketagent.llm.LlmError.Empty()
             calls++
             // The gate reserved two calls; the locator makes at most two. A third would be a programming error,
             // and the exception is mapped to Unavailable rather than silently spent.
@@ -177,10 +178,12 @@ class VisionFallback(
                 ask = ask,
                 confirm = { image, box -> crop(image, box) },
                 size = { frame.geometry.width to frame.geometry.height },
-                cancel = cancelled,
+                cancel = { cancelled() || !enabled() },
             ).locate(whole, wanted, expectedLabel = expectedLabel)
         }
         budget.spend(calls)
+        if (!enabled()) return refuse(FrameRefusalKind.DISABLED, "disabled")
+        if (cancelled()) return refuse(FrameRefusalKind.CANCELLED, "cancelled")
         return when (result) {
             is VisionLocator.Result.Found -> {
                 log(

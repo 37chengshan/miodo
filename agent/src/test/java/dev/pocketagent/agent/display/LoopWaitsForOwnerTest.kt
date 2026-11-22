@@ -189,7 +189,7 @@ class LoopWaitsForOwnerTest {
         val planner = DisplayPlanner { _, _, _ -> DisplayTool.AskUser("please sign in") }
         val result = loop(planner, gate, wait, AdvancingClock()).run("order the thing")
 
-        assertTrue("the run ends as done", result is LoopResult.Done)
+        assertTrue("the result records the owner's completion", result is LoopResult.Done && result.ownerFinished)
         // The model is asked exactly once: the owner's "I did it" is not another turn, and nothing is tapped.
         assertEquals(0, gate.submissions.size)
     }

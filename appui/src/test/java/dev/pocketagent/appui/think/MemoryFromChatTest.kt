@@ -15,6 +15,7 @@ import dev.pocketagent.memory.MemoryKind
 import dev.pocketagent.memory.MemorySource
 import dev.pocketagent.memory.MemoryUndo
 import dev.pocketagent.memory.Tokenize
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -202,6 +203,33 @@ class MemoryFromChatTest {
         val reply = assertNotNull(lastAssistant(session))
         assertTrue("the reply names what was forgotten: $reply", reply!!.contains("13812345678"))
         session.close()
+    }
+
+    @Test
+    fun undoIsBoundToTheForgetReceiptAndRestoresOnlyOnce() {
+        val memory = FakeMemory()
+        val note = "我的工位在十二楼"
+        memory.remember(note, "记住$note", null)
+        val session = sessionWith(Recorder(), memory)
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate)
+        try {
+            session.send("忘掉我的工位")
+            settleUntil("forget receipt has undo") { session.state.value.memoryUndoRowId != null }
+            val receipt = checkNotNull(session.state.value.memoryUndoRowId)
+            val stale = scope.async { session.undoMemory(receipt + 1) }
+            settleUntil("stale click was rejected") { stale.isCompleted }
+            assertFalse(kotlinx.coroutines.runBlocking { stale.await() })
+            assertTrue(memory.stored.isEmpty())
+            val valid = scope.async { session.undoMemory(receipt) }
+            val duplicate = scope.async { session.undoMemory(receipt) }
+            settleUntil("undo completed") { valid.isCompleted && duplicate.isCompleted }
+            assertTrue(kotlinx.coroutines.runBlocking { valid.await() })
+            assertFalse(kotlinx.coroutines.runBlocking { duplicate.await() })
+            assertEquals(listOf(note), memory.stored.map { it.content })
+            assertEquals(null, session.state.value.memoryUndoRowId)
+        } finally {
+            session.close()
+        }
     }
 
     @Test

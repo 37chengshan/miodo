@@ -334,6 +334,7 @@ object LiveFpsPref {
 fun LiveViewPage(onBack: () -> Unit) {
     val ctx = LocalContext.current
     var overlayOn by remember { mutableStateOf(LiveOverlay.enabled(ctx)) }
+    var visionOn by remember { mutableStateOf(dev.pocketagent.agent.vision.VisionPref.enabled(ctx)) }
     val canOverlay = remember(Readiness.missing.collectAsState().value) { Settings.canDrawOverlays(ctx) }
     LaunchedEffect(Unit) { LiveFpsPref.load(ctx) }
     val fps by LiveFpsPref.current.collectAsState()
@@ -344,6 +345,14 @@ fun LiveViewPage(onBack: () -> Unit) {
                 onClick = {
                     if (!canOverlay) runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                     else { overlayOn = !overlayOn; LiveOverlay.setEnabled(ctx, overlayOn) }
+                })
+        }
+        Section {
+            SettingRow(stringResource(R.string.vision_fallback_toggle), sub = stringResource(R.string.vision_fallback_sub),
+                chevron = false, last = true, trailing = { SwitchDot(visionOn) },
+                onClick = {
+                    visionOn = !visionOn
+                    dev.pocketagent.agent.vision.VisionPref.setEnabled(ctx, visionOn)
                 })
         }
         Section(stringResource(R.string.live_fps), footer = stringResource(R.string.live_fps_footer)) {

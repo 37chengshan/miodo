@@ -110,6 +110,20 @@ class VisionFallbackTest {
     }
 
     @Test
+    fun switchingOffAfterTheFirstLookPreventsConfirmationAndTapping() = runBlocking {
+        val asks = mutableListOf<String>()
+        val obs = observation()
+        val vision = fallback(asks, enabled = { asks.isEmpty() })
+        val result = vision.locate(
+            view(obs), proven(obs), "Login", ScreenEvidence(false, 0, 0, false), obs, "lease-1",
+            VisionFallback.Budget(),
+        )
+        assertEquals(VisionFallback.Outcome.Refused(FrameRefusalKind.DISABLED), result)
+        assertEquals(1, asks.size)
+        assertTrue(!vision.available())
+    }
+
+    @Test
     fun unprovenFrameIsRefusedWithType() = runBlocking {
         val asks = mutableListOf<String>()
         val obs = observation()

@@ -234,4 +234,6 @@
     <string name="agent_settings_keep_awake_on">Okay — the screen will stay on while a task runs.</string>
     <string name="agent_settings_mute_on">I\'ll try to mute the target app during background tasks.</string>
     <string name="agent_settings_repair_ask_first_line">I\'ll ask you before repairing the connection.</string>
+    <string name="agent_memory_restored">Memory restored.</string>
+    <string name="agent_cross_app_unavailable">This task needs more than one app. Try the steps as separate tasks.</string>
 </resources>

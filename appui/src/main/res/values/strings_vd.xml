@@ -71,4 +71,6 @@
     <string name="pair_why_link">已配对。打开无线调试后会自动连上</string>
     <string name="pair_why_expired">等了 5 分钟没收到配对码，先停下了。准备好再点「开始配对」</string>
     <string name="pair_why_failed">上次配对没成功，再点「开始配对」试一次</string>
+    <string name="vision_fallback_toggle">截图识别兜底</string>
+    <string name="vision_fallback_sub">本机读不到任务画面时，可将任务截图交给已配置的识图模型。敏感画面不会发送。</string>
 </resources>

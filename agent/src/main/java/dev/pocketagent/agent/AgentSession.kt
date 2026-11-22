@@ -112,6 +112,9 @@ interface AgentSession {
     /** Drops every waiting line for this conversation. */
     fun clearQueue() {}
 
+    /** Restores the memory offered by this receipt, while its token is valid. */
+    suspend fun undoMemory(receiptId: Long): Boolean = false
+
     // ---- scheduled and conditional tasks ----
 
     /**

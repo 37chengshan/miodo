@@ -165,7 +165,7 @@ interface LoopObserver {
 
 sealed interface LoopResult {
     /** The owner's question is answered. */
-    data class Done(val answer: String) : LoopResult
+    data class Done(val answer: String, val ownerFinished: Boolean = false) : LoopResult
 
     /** The model needs something only the owner knows. */
     data class Ask(val question: String) : LoopResult
@@ -300,7 +300,7 @@ internal class DisplayAgentLoop(
      * Null keeps the old behaviour (no ledger, no receipt) so every replay and every test that does not ask for it
      * is unchanged.
      */
-    private val sendOutcome: ((String, dev.pocketagent.contracts.Observation, dev.pocketagent.contracts.Observation) -> dev.pocketagent.agent.crossapp.SendSettlement?)? = null,
+    private val sendOutcome: ((String, Observation, Observation?) -> LoopResult)? = null,
 ) {
     private val elapsed = PausableClock(clock)
 
@@ -840,7 +840,7 @@ internal class DisplayAgentLoop(
                     progress.post(RunPhase.AwaitingOwner)
                     val answer = awaitOwner(null, result.question)
                         ?: return LoopResult.Ask(result.question)
-                    if (answer is OwnerAnswer.FinishedMyself) return LoopResult.Done(OWNER_FINISHED)
+                    if (answer is OwnerAnswer.FinishedMyself) return LoopResult.Done(OWNER_FINISHED, ownerFinished = true)
                     // The question and its answer are not a step of the task (nothing happened on screen), so they
                     // are not appended; the next model turn is given the answer instead.
                     answered += if (answer is OwnerAnswer.Said) {
@@ -865,6 +865,14 @@ internal class DisplayAgentLoop(
                 is DisplayStepResult.Submitted -> {
                     turns++
                     dispatched = true
+                    val send = result.request?.let {
+                        dev.pocketagent.agent.crossapp.SendEvidence.isSendClass(it, observation)
+                    } == true
+                    val sendKey = "$runId:${result.request?.actionId}"
+                    val refusal = result.flow.action.reason
+                    if (dev.pocketagent.agent.crossapp.SendProblemCopy.refusalKey(refusal) != null) {
+                        return LoopResult.HandedBack(LoopHandback.ENGINE, refusal)
+                    }
                     when (result.flow.state) {
                         TaskState.COMPLETED -> {
                             // Verified effect: it becomes a line of the task, in dispatch order. A line that
@@ -884,19 +892,8 @@ internal class DisplayAgentLoop(
                             // changes the sentence without waiting for the throttle.
                             progress.post(RunPhase.Verifying)
                             val settled = settle()
-                            // M08b: a send is proven by the settled screen, not by the tap returning. Only a
-                            // readable new bubble counts as delivery; an unknown outcome is recorded and the next
-                            // turn is told not to send again.
-                            val sentRequest = result.request
-                            if (sendOutcome != null && sentRequest != null &&
-                                dev.pocketagent.agent.crossapp.SendEvidence.isSendClass(sentRequest, observation)
-                            ) {
-                                val sendSettled = sendOutcome.invoke("${runId}:${result.line}", observation, settled)
-                                if (sendSettled != null && !sendSettled.mayRetry) {
-                                    nudge = "the send's outcome is unconfirmed: do NOT tap send again. Tell the " +
-                                        "owner to check the conversation and say it needs sending again."
-                                }
-                            }
+                            // Sending ends the run with locally classified evidence. The planner never gets a retry.
+                            if (send && sendOutcome != null) return sendOutcome.invoke(sendKey, observation, settled)
                             val effect = dev.pocketagent.engine.ActionEffect.judge(
                                 before = effectNodes(observation),
                                 after = effectNodes(settled),
@@ -937,7 +934,7 @@ internal class DisplayAgentLoop(
                             val answer = awaitOwner(engineReason?.let(::reasonFor), null)
                                 ?: return LoopResult.HandedBack(LoopHandback.ENGINE, "needs_owner")
                             when (answer) {
-                                OwnerAnswer.FinishedMyself -> return LoopResult.Done(OWNER_FINISHED)
+                                OwnerAnswer.FinishedMyself -> return LoopResult.Done(OWNER_FINISHED, ownerFinished = true)
                                 OwnerAnswer.Skipped, OwnerAnswer.Handled, is OwnerAnswer.Said -> {
                                     // The screen may have changed under the owner's hands: settle (or re-read after
                                     // an unlock), then let the model look again. Nothing is re-dispatched here.
@@ -958,6 +955,9 @@ internal class DisplayAgentLoop(
                                 return LoopResult.HandedBack(LoopHandback.DECLINED, engineReason)
                             }
                             val status = result.flow.action.status
+                            if (send && status == ActionStatus.UNKNOWN && sendOutcome != null) {
+                                return sendOutcome.invoke(sendKey, observation, null)
+                            }
                             // M11: a refused system intent says *why* (no handler, a third-party clock, bad extras…):
                             // the wire name travels as the detail so the session can give its own sentence.
                             if (status == ActionStatus.NOT_DISPATCHED && dev.pocketagent.agent.IntentCopy.refusalOf(engineReason) != null) {

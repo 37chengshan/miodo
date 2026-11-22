@@ -153,6 +153,38 @@ class ActionEffectInLoopTest {
         assertEquals(ActionEffect.Kind.NoEffect, ActionEffect.judge(listOf(node), listOf(node)))
     }
 
+    @Test
+    fun uncertainSendEndsBeforeThePlannerCanRetry() {
+        val before = screen(1, "Send")
+        val gate = Gate()
+        var plans = 0
+        var settlements = 0
+        val handback = LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
+        val loop = DisplayAgentLoop(
+            budget = LoopBudget(maxTurns = 4, maxDurationMs = 600_000L),
+            clock = object : Clock { override fun now(): Long = 0L },
+            route = null,
+            observe = { before },
+            stamp = { before.stamp() },
+            settle = { before },
+            planner = object : DisplayPlanner {
+                override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool {
+                    plans++
+                    return DisplayTool.Tap(checkNotNull(nodes.single().ref))
+                }
+            },
+            submitter = gate,
+            displayId = display,
+            packageName = pkg,
+            emit = {},
+            sendOutcome = { _, _, _ -> settlements++; handback },
+        )
+        assertEquals(handback, runBlocking { loop.run("send draft") })
+        assertEquals(1, settlements)
+        assertEquals(1, plans)
+        assertEquals(1, gate.submissions.size)
+    }
+
     // ---- fixtures ------------------------------------------------------------------------------------------
 
     private fun screen(generation: Long, vararg labels: String): Observation {

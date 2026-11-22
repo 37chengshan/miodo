@@ -452,6 +452,7 @@ class EngineSession(
      * move it — that one appends its own rows after the answer's reserved place (see `memoryCommand`).
      */
     private var conversationEpoch = 0L
+    private var pendingMemoryUndo: dev.pocketagent.memory.MemoryUndo? = null
 
     /** The buffer and row of the send in flight; stop() closes them with their real text. */
     private var liveThought: LiveThought? = null
@@ -1137,6 +1138,16 @@ class EngineSession(
                     pkg = (named as? dev.pocketagent.agent.knowledge.AppNameResolver.Result.Resolved)?.pkg
                         ?: AgentLogic.resolvePackage(planned.pkg, context.packageName, bundledInbox()),
                 )
+                if (p.subtasks.any { it.pkg != p.pkg || it.needs.isNotEmpty() || it.produces != null }) {
+                    mutable.update { ui ->
+                        ui.copy(thinking = false, mood = Mood.Tripped,
+                            rows = ui.rows + Row.Assistant(++seq, texts.text(TextKey.CrossAppUnavailable)))
+                    }
+                    finishCheckpoint("cross_app_unavailable")
+                    reportWindowInterrupted()
+                    drainQueue()
+                    return@onSuccess
+                }
                 plan = p
                 mutable.update { ui ->
                     ui.copy(
@@ -1857,17 +1868,22 @@ class EngineSession(
                 val runVision = visionFor(loopClock)
                 val run = DisplayRun(
                     engine = engineHandle,
-                    // M08b: the settled screen after a send is its evidence. The receipt is said here, where the
-                    // copy table is; the loop only asks whether a retry is allowed.
                     sendOutcome = { key, before, after ->
-                        val settled = runCatching {
-                            dev.pocketagent.agent.crossapp.SendSettlements.settle(key, before, after, sendLedger)
-                        }.getOrNull()
-                        if (settled != null) {
-                            val recipient = runCatching { sendDrafts.current()?.recipient }.getOrNull().orEmpty()
-                            scope.launch { say(texts.text(settled.receipt, recipient)) }
+                        val approved = sendDrafts.current()
+                        val delivery = if (approved != null && after != null) {
+                            dev.pocketagent.agent.crossapp.SendEvidence.classifyPostSend(before, after, approved)
+                        } else dev.pocketagent.agent.crossapp.DeliveryResult.Unknown
+                        runCatching { sendLedger.record(key, delivery) }
+                        if (delivery == dev.pocketagent.agent.crossapp.DeliveryResult.Delivered) {
+                            dev.pocketagent.agent.display.LoopResult.Done(
+                                texts.text(TextKey.SendDelivered, approved?.recipient.orEmpty()),
+                            )
+                        } else {
+                            val reason = if (delivery == dev.pocketagent.agent.crossapp.DeliveryResult.Unknown)
+                                dev.pocketagent.agent.display.LoopHandback.UNCERTAIN
+                            else dev.pocketagent.agent.display.LoopHandback.ENGINE
+                            dev.pocketagent.agent.display.LoopResult.HandedBack(reason, if (delivery == dev.pocketagent.agent.crossapp.DeliveryResult.Unknown) "send_unknown" else "send_not_sent")
                         }
-                        settled
                     },
                     planner = plannerForLoop,
                     displayId = displayId,
@@ -2147,9 +2163,7 @@ class EngineSession(
      * loop keeps NO_VIEW. There is no speech slot here: [VisionAccess] takes the [dev.pocketagent.model.ModelPair]
      * the planner would use, which carries a `PlannerCredential` and nothing else.
      *
-     * The dimensions/crop work runs on the fallback's IO dispatcher; this factory only wires the phone's Bitmap
-     * helpers. The owner's on/off switch (`vision_fallback`) is not on this branch yet, so the feature is enabled
-     * by default (tt's 11-20 decision); the settings task can pass a live read here later.
+     * The fallback reads the owner's switch for every image it is about to share.
      */
     private fun visionFor(clock: dev.pocketagent.contracts.Clock): dev.pocketagent.agent.vision.VisionFallback? {
         val service = engine() ?: return null
@@ -2159,7 +2173,7 @@ class EngineSession(
             planner = { dev.pocketagent.model.ModelPair.read(config, secrets) },
         )
         return dev.pocketagent.agent.vision.VisionFallback(
-            enabled = { true },
+            enabled = { dev.pocketagent.agent.vision.VisionPref.enabled(context) },
             now = { clock.now() },
             size = { service.displayWidth() to service.displayHeight() },
             resolve = access::resolve,
@@ -2216,6 +2230,7 @@ class EngineSession(
          */
         helperLine: String? = null,
     ) {
+        if (activeRunId != runId) return
         // M08b: the approval that ends with this run ends with its draft; the guard must never compare a finished
         // run's words against the next run's screen.
         runCatching { sendDrafts.clear() }
@@ -2244,17 +2259,17 @@ class EngineSession(
             // A calendar event ends with its editor open for the owner; the answer is our own sentence rather than
             // whatever marker the step carried, and it comes from res/values like every other line.
             is dev.pocketagent.agent.display.LoopResult.Done ->
-                if (result.answer == dev.pocketagent.agent.display.CALENDAR_HANDED_OVER) {
-                    texts.text(TextKey.CalendarHandedOver)
-                } else {
-                    texts.text(TextKey.LoopDone, result.answer)
+                when {
+                    result.ownerFinished -> texts.text(TextKey.OwnerFinishedAnswer)
+                    result.answer == dev.pocketagent.agent.display.CALENDAR_HANDED_OVER -> texts.text(TextKey.CalendarHandedOver)
+                    else -> texts.text(TextKey.LoopDone, result.answer)
                 }
             is dev.pocketagent.agent.display.LoopResult.Ask -> texts.text(TextKey.LoopAsk, result.question)
             // A handback explains why it stopped; the summary explains how far it got and what it changed, which is
             // the thing someone has to know before they decide whether to retry. Both, because they answer different
             // questions — and the summary comes from the record, never from a model.
             is dev.pocketagent.agent.display.LoopResult.HandedBack -> {
-                val reason = LoopOutcome.intentRefusalKey(result.detail)?.let { texts.text(it) }
+                val reason = actionOutcomeKey(result.detail)?.let { texts.text(it) }
                     ?: texts.text(TextKey.LoopHandedBack, handbackReason(result.reason, p))
                 val summary = stopSummaryLines()
                 if (summary.isEmpty()) reason else (listOf(reason) + summary).joinToString("\n")
@@ -2267,7 +2282,7 @@ class EngineSession(
         if (result is dev.pocketagent.agent.display.LoopResult.HandedBack) {
             // A model failure gets a short label on the card (the chat line below has the whole sentence);
             // any other handback keeps the card's own "didn't finish" line.
-            val reason = (LoopOutcome.cardKey(result.reason) ?: LoopOutcome.intentRefusalKey(result.detail))?.let { texts.text(it) }
+            val reason = (actionOutcomeKey(result.detail) ?: LoopOutcome.cardKey(result.reason))?.let { texts.text(it) }
             mutable.update { ui ->
                 ui.copy(
                     rows = ui.rows.map { row ->
@@ -2283,6 +2298,8 @@ class EngineSession(
         mutable.update {
             it.copy(
                 mood = Mood.Done, thinking = false, waiting = null,
+                ownerCompletedTaskId = if (result is dev.pocketagent.agent.display.LoopResult.Done && result.ownerFinished)
+                    it.rows.filterIsInstance<Row.Task>().lastOrNull()?.id else it.ownerCompletedTaskId,
                 rows = it.rows + Row.Assistant(++seq, line) + listOfNotNull(helperLine?.let { text -> Row.Assistant(++seq, text) }),
             )
         }
@@ -2370,6 +2387,24 @@ class EngineSession(
 
     private fun memoryRuntime(): dev.pocketagent.agent.memory.MemoryPort? = memory
 
+    override suspend fun undoMemory(receiptId: Long): Boolean = withContext(Dispatchers.Main.immediate) {
+        val runtime = memoryRuntime() ?: return@withContext false
+        val undo = pendingMemoryUndo ?: return@withContext false
+        if (state.value.busy || state.value.memoryUndoRowId != receiptId) return@withContext false
+        val epoch = conversationEpoch
+        pendingMemoryUndo = null
+        mutable.update { it.copy(memoryUndoRowId = null) }
+        val edit = withContext(memoryWork) { runtime.undo(undo) }
+        if (epoch != conversationEpoch) return@withContext false
+        val key = when (edit) {
+            is dev.pocketagent.memory.MemoryEdit.Stored -> TextKey.MemoryRestored
+            dev.pocketagent.memory.MemoryEdit.RefusedFull -> TextKey.MemoryRefusedFull
+            else -> TextKey.MemoryUndoExpired
+        }
+        say(texts.text(key))
+        edit is dev.pocketagent.memory.MemoryEdit.Stored
+    }
+
     /**
      * Answers one memory request and ends the send there.
      *
@@ -2390,16 +2425,27 @@ class EngineSession(
         val epoch = conversationEpoch
         val token = sendToken
         scope.launch {
-            val reply = withContext(memoryWork) { memoryReply(runtime, command) }
+            var undo: dev.pocketagent.memory.MemoryUndo? = null
+            val reply = withContext(memoryWork) { memoryReply(runtime, command) { undo = it } }
             // A new conversation or restored history owns the rows now; the answer belongs to neither.
             if (epoch != conversationEpoch) return@launch
+            if (undo != null) pendingMemoryUndo = undo
             mutable.update { ui ->
                 val rows = if (anchor <= ui.rows.size) ui.rows.take(anchor) + Row.Assistant(replyId, reply) + ui.rows.drop(anchor)
                 else ui.rows + Row.Assistant(replyId, reply)
                 // A later send set its own mood while this write was open: the line still lands, but its
                 // "thinking"/waiting state is that send's, not this answer's to clear.
-                if (token != sendToken) ui.copy(rows = rows)
-                else ui.copy(mood = Mood.Done, thinking = false, waiting = null, rows = rows)
+                val updated = ui.copy(rows = rows, memoryUndoRowId = if (undo != null) replyId else ui.memoryUndoRowId)
+                if (token != sendToken) updated
+                else updated.copy(mood = Mood.Done, thinking = false, waiting = null)
+            }
+            val offered = undo
+            if (offered != null) {
+                kotlinx.coroutines.delay((offered.expiresAtMs - clock()).coerceAtLeast(0L))
+                if (pendingMemoryUndo === offered) {
+                    pendingMemoryUndo = null
+                    mutable.update { it.copy(memoryUndoRowId = null) }
+                }
             }
         }
     }
@@ -2408,6 +2454,7 @@ class EngineSession(
     private fun memoryReply(
         runtime: dev.pocketagent.agent.memory.MemoryPort?,
         command: dev.pocketagent.agent.memory.MemoryCommand?,
+        offerUndo: (dev.pocketagent.memory.MemoryUndo) -> Unit,
     ): String = when {
         runtime == null -> texts.text(TextKey.MemoryRefused, texts.text(TextKey.MemoryRefusedEmpty))
         command is dev.pocketagent.agent.memory.MemoryCommand.Remember -> {
@@ -2436,12 +2483,21 @@ class EngineSession(
             }
         }
         command is dev.pocketagent.agent.memory.MemoryCommand.Forget -> when (val edit = runtime.forget(command.query)) {
-            is dev.pocketagent.memory.MemoryEdit.Forgotten -> texts.text(TextKey.MemoryForgotten, edit.item.content)
+            is dev.pocketagent.memory.MemoryEdit.Forgotten -> {
+                offerUndo(edit.undo)
+                texts.text(TextKey.MemoryForgotten, edit.item.content)
+            }
             dev.pocketagent.memory.MemoryEdit.NothingToForget -> texts.text(TextKey.MemoryNothingToForget)
             else -> texts.text(TextKey.MemoryNothingToForget)
         }
         command is dev.pocketagent.agent.memory.MemoryCommand.ForgetUnnamed -> texts.text(TextKey.MemoryNothingToForget)
         else -> texts.text(TextKey.MemoryNothingToForget)
+    }
+
+    private fun actionOutcomeKey(detail: String?): TextKey? = when (detail) {
+        "send_unknown" -> TextKey.SendUnknown
+        "send_not_sent" -> TextKey.SendNotSent
+        else -> LoopOutcome.intentRefusalKey(detail) ?: dev.pocketagent.agent.crossapp.SendProblemCopy.refusalKey(detail)
     }
 
     /** The reason a handback gives, as one sentence, from the shared table. */
@@ -2874,6 +2930,7 @@ class EngineSession(
         // told to wait (or stop it first).
         if (!AgentLogic.mayRestoreHistory(state.value, activeRunId)) return false
         conversationEpoch++
+        pendingMemoryUndo = null
         // History replaces the conversation: the send in flight (if any) is superseded, so a late
         // callback or result must not append to rows that no longer belong to it.
         sendToken++
@@ -2894,6 +2951,7 @@ class EngineSession(
 
     override fun reset() {
         conversationEpoch++
+        pendingMemoryUndo = null
         // A new conversation starts empty: the old one's waiting lines belong to it, not to this blank page.
         followUps.dropConversation(conversationId)
         sendToken++

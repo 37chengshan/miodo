@@ -56,7 +56,7 @@ sealed interface MemoryEdit {
 class MemoryUndo internal constructor(
     internal val item: MemoryItem,
     /** When the undo stops working. Compared by the store, which owns the clock. */
-    internal val expiresAtMs: Long,
+    val expiresAtMs: Long,
 ) {
     override fun toString(): String = "MemoryUndo(expires=$expiresAtMs)"
 }

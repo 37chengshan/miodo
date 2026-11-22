@@ -113,11 +113,18 @@ object SendEvidence {
      * remembered. Delivered needs both halves: a *new* bubble with the words, and an empty box. Anything less is
      * Unknown, and a box that still holds the words is NotSent.
      */
-    fun classifyPostSend(before: Observation, after: Observation): DeliveryResult {
+    fun classifyPostSend(before: Observation, after: Observation, approved: ApprovedSend? = null): DeliveryResult {
         val pkg = ObservationFacts.foregroundPackage(after)
             ?: return DeliveryResult.Unknown
         // The app changed under the tap: nothing about the new screen says what happened to this send.
         if (pkg != ObservationFacts.foregroundPackage(before)) return DeliveryResult.Unknown
+        if (approved != null) {
+            if (verifyDraft(approved, before) != SendCheck.Passed ||
+                after.taskId != approved.runId || after.epoch != approved.epoch ||
+                ObservationFacts.recipient(after, pkg, approved.recipientRef)?.let(::fold) != fold(approved.recipient) ||
+                ObservationFacts.inputElement(after, pkg) == null
+            ) return DeliveryResult.Unknown
+        }
         val words = ObservationFacts.body(before, pkg)?.takeIf { it.isNotBlank() }
             ?: return DeliveryResult.Unknown
 
@@ -187,7 +194,7 @@ class DraftSendGuard(
         SendEvidence.isSendClass(request, observation)
 
     override fun check(request: ActionRequest, fresh: Observation, approval: Approval?): SendProblem? {
-        if (!isSend(request, fresh)) return null
+        if (!isSend(request, fresh)) return SendProblem.Unreadable
         val draft = approved() ?: return SendProblem.StaleApproval
         // The approval the gate holds must be the ticket the draft was confirmed under; another one is a stale
         // draft, not a new approval.

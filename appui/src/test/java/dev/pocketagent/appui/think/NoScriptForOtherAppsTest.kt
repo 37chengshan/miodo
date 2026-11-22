@@ -101,6 +101,23 @@ class NoScriptForOtherAppsTest {
     }
 
     @Test
+    fun unimplementedCrossAppPlanStopsBeforeStartingItsFirstTask() {
+        val first = plan("com.android.settings", "Settings")
+        val session = session(Planned(first.copy(subtasks = listOf(
+            dev.pocketagent.agent.Subtask("Read connection", first.app, first.pkg),
+            dev.pocketagent.agent.Subtask("Write a draft", "Inbox", "dev.pocketagent.m0target"),
+        ))))
+        try {
+            session.send("Read the connection and write a draft")
+            awaitPlanner(session)
+            assertTrue(session.state.value.rows.none { it is Row.Task })
+            assertEquals("This task needs more than one app. Try the steps as separate tasks.", answers(session).last())
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun theInboxGoesThroughTheSamePathAsAnyOtherApp() {
         // The inbox is no longer special-cased: it is one more app the loop drives. There is no engine under
         // Robolectric, so what is asserted is that it is not refused for its package either.

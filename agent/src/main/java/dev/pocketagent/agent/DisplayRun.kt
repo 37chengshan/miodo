@@ -79,7 +79,7 @@ internal class DisplayRun(
      * Called with the action's key and the screen before and after the tap; the answer's `mayRetry` is what stops
      * an unknown outcome from being sent again.
      */
-    private val sendOutcome: ((String, dev.pocketagent.contracts.Observation, dev.pocketagent.contracts.Observation) -> dev.pocketagent.agent.crossapp.SendSettlement?)? = null,
+    private val sendOutcome: ((String, dev.pocketagent.contracts.Observation, dev.pocketagent.contracts.Observation?) -> dev.pocketagent.agent.display.LoopResult)? = null,
 ) {
 
     /**

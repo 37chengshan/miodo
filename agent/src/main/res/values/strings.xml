@@ -234,4 +234,6 @@
     <string name="agent_settings_keep_awake_on">好，任务运行时屏幕会尽量保持常亮。</string>
     <string name="agent_settings_mute_on">后台任务会尝试把目标应用静音。</string>
     <string name="agent_settings_repair_ask_first_line">以后修复连接前会先问你。</string>
+    <string name="agent_memory_restored">已恢复这条记忆。</string>
+    <string name="agent_cross_app_unavailable">这个任务需要多个应用，请分开执行。</string>
 </resources>

@@ -144,6 +144,8 @@ data class AgentUiState(
      * stopped, so a stale phase never outlives its task.
      */
     val progress: dev.pocketagent.agent.display.RunProgress? = null,
+    val ownerCompletedTaskId: Long? = null,
+    val memoryUndoRowId: Long? = null,
 ) {
     val started: Boolean get() = rows.isNotEmpty()
     val busy: Boolean

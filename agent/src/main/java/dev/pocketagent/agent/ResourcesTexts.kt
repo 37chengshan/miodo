@@ -135,6 +135,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.TriggerAlarmBody -> R.string.agent_trigger_alarm_body
         TextKey.TriggerNotificationsOff -> R.string.agent_trigger_notifications_off
         TextKey.CrossAppInserted -> R.string.agent_cross_app_inserted
+        TextKey.CrossAppUnavailable -> R.string.agent_cross_app_unavailable
         TextKey.SendDelivered -> R.string.agent_send_delivered
         TextKey.SendUnknown -> R.string.agent_send_unknown
         TextKey.SendNotSent -> R.string.agent_send_not_sent
@@ -193,6 +194,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.MemoryRefusedEmpty -> R.string.agent_memory_refused_empty
         TextKey.MemoryRefusedFull -> R.string.agent_memory_refused_full
         TextKey.MemoryUndoExpired -> R.string.agent_memory_undo_expired
+        TextKey.MemoryRestored -> R.string.agent_memory_restored
         TextKey.MemoryCleared -> R.string.agent_memory_cleared
         TextKey.SettingsGetLine -> R.string.agent_settings_get_line
         TextKey.SettingsSetLine -> R.string.agent_settings_set_line

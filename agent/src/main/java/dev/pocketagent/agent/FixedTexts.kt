@@ -117,6 +117,7 @@ object FixedTexts : Texts {
         TextKey.TriggerNotificationsOff ->
             "Notifications are off, so the reminder may not appear at the due time — the task still runs."
         TextKey.CrossAppInserted -> "Temporarily switching to ${args.getOrNull(0)}."
+        TextKey.CrossAppUnavailable -> "This task needs more than one app. Try the steps as separate tasks."
         TextKey.SendDelivered -> "Sent to ${args.getOrNull(0)}."
         TextKey.SendUnknown -> "I tapped send but couldn't confirm it arrived — please check."
         TextKey.SendNotSent -> "Not sent — the draft is still there, and I didn't retry."
@@ -175,6 +176,7 @@ object FixedTexts : Texts {
         TextKey.MemoryRefusedEmpty -> "There is nothing there to store."
         TextKey.MemoryRefusedFull -> "My memory is full — delete something on the memory page first."
         TextKey.MemoryUndoExpired -> "The time to undo that has passed."
+        TextKey.MemoryRestored -> "Memory restored."
         TextKey.MemoryCleared -> "Cleared ${args.getOrNull(0)} memories."
         TextKey.SettingsGetLine -> "Current ${args.getOrNull(0)}: ${args.getOrNull(1)}."
         TextKey.SettingsSetLine -> "${args.getOrNull(0)} is now ${args.getOrNull(1)}."

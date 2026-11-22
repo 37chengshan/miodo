@@ -231,10 +231,12 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val delight = remember { dev.pocketagent.appui.mascot.DelightPrefs(dev.pocketagent.secrets.PrefsKeyValueStore(
         ctx.applicationContext.getSharedPreferences(dev.pocketagent.appui.mascot.DelightPrefs.PREFS, android.content.Context.MODE_PRIVATE))) }
     val delightSession = remember { java.util.UUID.randomUUID().toString() }
+    val delightLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     fun delightFor(trigger: dev.pocketagent.appui.mascot.DelightTrigger): dev.pocketagent.appui.mascot.Delight? = delight.decide(
         dev.pocketagent.appui.mascot.DelightEvent(trigger),
         dev.pocketagent.appui.mascot.DelightGates(
-            taskRunning = ui.busy, waitingForOwner = ui.waiting != null, inCall = callController != null,
+            foreground = delightLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED),
+            taskRunning = session.state.value.busy, waitingForOwner = session.state.value.waiting != null, inCall = callController != null,
             reduceMotion = reduce,
             lowBattery = ctx.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true,
             sessionId = delightSession,
@@ -274,11 +276,21 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             val occurrence = pokes
             delightScope.launch {
                 delay(250)
-                if (pokes == occurrence && pokeFace == d.mascotState && !session.state.value.busy && !reduceNow && delight.enabled) {
+                if (pokes == occurrence && pokeFace == d.mascotState && !session.state.value.busy && !reduceNow &&
+                    delight.enabled && delightLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+                ) {
                     pokeFace = MascotState.PhoneUse
                 }
             }
         }
+    }
+    var ownerCompleted by remember(session) { mutableStateOf(ui.ownerCompletedTaskId) }
+    LaunchedEffect(ui.ownerCompletedTaskId) {
+        val finished = ui.ownerCompletedTaskId
+        if (finished != null && finished != ownerCompleted) {
+            playDelight(dev.pocketagent.appui.mascot.DelightTrigger.OwnerFinished)
+        }
+        ownerCompleted = finished
     }
     // A real save of the agent's name, from the settings page or a sentence (not the first read of it).
     var seenAgentName by remember { mutableStateOf(names.agent) }
@@ -537,6 +549,22 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 onCancel = { session.stop() },
                 onOpenLive = { viewerOpen = true })
             QueueTray(queued, onCancel = { session.cancelQueued(it) }, onClear = session::clearQueue)
+            ui.memoryUndoRowId?.takeUnless { ui.busy }?.let { receiptId ->
+                Box(
+                    Modifier.padding(horizontal = COMPOSER_EDGE).heightIn(min = 48.dp)
+                        .clip(CircleShape).background(t.card)
+                        .clickable(role = Role.Button) {
+                            ownerScope.launch {
+                                if (session.undoMemory(receiptId)) {
+                                    playDelight(dev.pocketagent.appui.mascot.DelightTrigger.MemoryUndo)
+                                }
+                            }
+                        }.padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText(stringResource(R.string.memory_undo_action), style = TextStyle(color = t.blueText, fontSize = IosType.footnote))
+                }
+            }
             replyTo?.let { (id, text) ->
                 // AUDIT-H-FIX1 #3: the same width as the field (16 dp in, which is the Composer's own padding),
                 // a 3 dp brand bar instead of an arrow that read as "send", and a full 48 dp target for ×.

@@ -317,6 +317,7 @@ enum class TextKey {
      * confirmation already covers. The state machine hands over the app's name; the sentence is copy.
      */
     CrossAppInserted,
+    CrossAppUnavailable,
 
     /** "Reminder" — the title of a reminder's notification. */
     TriggerReminderTitle,
@@ -437,6 +438,7 @@ enum class TextKey {
     MemoryRefusedFull,
     /** "Time to undo has passed." */
     MemoryUndoExpired,
+    MemoryRestored,
     /** "Those memories are gone." — after clear-all, with the count as %1$d. */
     MemoryCleared,
 

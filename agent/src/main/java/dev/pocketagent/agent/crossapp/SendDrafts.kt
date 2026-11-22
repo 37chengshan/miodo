@@ -113,6 +113,8 @@ object SendSettlements {
 /** The sentence for one send refusal: why the tap did not happen, and what the owner has to do. */
 object SendProblemCopy {
 
+    fun refusalKey(wire: String?): TextKey? = SendProblem.entries.firstOrNull { it.wire == wire }?.let(::key)
+
     fun key(problem: SendProblem): TextKey = when (problem) {
         SendProblem.WrongApp -> TextKey.SendRefusedWrongApp
         SendProblem.WrongConversation -> TextKey.SendRefusedWrongConversation

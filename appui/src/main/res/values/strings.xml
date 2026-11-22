@@ -299,4 +299,5 @@
     <string name="look_preview_out">这是一条你说的话</string>
     <string name="look_preview_in">这是猫的回答</string>
     <string name="agent_open_model_and_key_ui">打开「模型与密钥」</string>
+    <string name="memory_undo_action">撤销忘记</string>
 </resources>
