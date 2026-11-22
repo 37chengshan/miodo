@@ -2600,7 +2600,7 @@ class EngineSession(
     }
 
     private fun actionOutcomeKey(detail: String?): TextKey? = when (detail) {
-        "cross_app_unavailable" -> TextKey.CrossAppUnavailable
+        "cross_app_stage_unverified" -> TextKey.CrossAppStageUnverified
         "send_unknown" -> TextKey.SendUnknown
         "send_not_sent" -> TextKey.SendNotSent
         else -> LoopOutcome.intentRefusalKey(detail) ?: dev.pocketagent.agent.crossapp.SendProblemCopy.refusalKey(detail)
@@ -2777,8 +2777,7 @@ class EngineSession(
                 mood = Mood.Working,
                 rows = ui.rows + Row.Assistant(
                     ++seq,
-                    if (!p.sendsMessage) texts.text(TextKey.PlanReadyApp, p.app)
-                    else texts.text(TextKey.PlanReady, p.app, p.to),
+                    texts.text(TextKey.PlanReadyApp, p.app),
                 ) + Row.Task(
                     ++seq, p.title, p.app, p.pkg,
                     AgentLogic.steps(p.steps, TaskState.Running, current = 0, waiting = false, doneCount = 0),
@@ -2828,13 +2827,13 @@ class EngineSession(
                         dev.pocketagent.agent.display.LoopResult.Done(p.title)
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.NeedsOwner ->
                         dev.pocketagent.agent.display.LoopResult.HandedBack(
-                            dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_unavailable",
+                            dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_stage_unverified",
                         )
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Failed ->
                         dev.pocketagent.agent.display.LoopResult.HandedBack(
                             if (result.reconcile) dev.pocketagent.agent.display.LoopHandback.UNCERTAIN
                             else dev.pocketagent.agent.display.LoopHandback.ENGINE,
-                            "cross_app_unavailable",
+                            "cross_app_stage_unverified",
                         )
                     dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Cancelled,
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Refused ->
@@ -2845,7 +2844,7 @@ class EngineSession(
             } catch (failure: Exception) {
                 Log.w("EngineSession", "staged task failed", failure)
                 dev.pocketagent.agent.display.LoopResult.HandedBack(
-                    dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_unavailable",
+                    dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_stage_unverified",
                 )
             } finally {
                 crossAppState = null

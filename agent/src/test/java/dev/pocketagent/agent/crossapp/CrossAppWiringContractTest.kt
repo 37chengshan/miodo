@@ -62,6 +62,7 @@ class CrossAppWiringContractTest {
         )
         var frontPkg = pkgA
         var generation = 0L
+        var staleFrontAfterSwitch = false
         val inputs = mutableListOf<StagedCrossAppRun.StepInput>()
         val runner = StagedCrossAppRun(
             runId = "run-1",
@@ -70,12 +71,18 @@ class CrossAppWiringContractTest {
             displayId = 4,
             now = { 0L },
             launch = { pkg ->
+                staleFrontAfterSwitch = pkg != frontPkg
                 frontPkg = pkg
                 true
             },
             observe = {
                 generation++
-                screen(frontPkg, generation)
+                if (staleFrontAfterSwitch) {
+                    staleFrontAfterSwitch = false
+                    screen(pkgA, generation)
+                } else {
+                    screen(frontPkg, generation)
+                }
             },
             runStep = { input ->
                 inputs += input

@@ -6,6 +6,8 @@ import dev.pocketagent.agent.SlotName
 import dev.pocketagent.agent.Subtask
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.engine.ObservationFacts
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * M07b: the rule for when a plan needs the owner's cross-app card.
@@ -138,17 +140,17 @@ class StagedCrossAppRun(
             // The same display, a new front app. Verification is the launch's own postcondition: a task never
             // plans against a screen that is not the app it is about to touch. Every step observes again — a page
             // that scrolled or a stage whose app was replaced must not reuse the previous screen's refs.
-            if (currentFront != step.pkg) {
-                if (!launch(step.pkg)) return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false)
-                currentFront = step.pkg
+            if (currentFront != step.pkg && !launch(step.pkg)) {
+                return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false)
             }
-            val screen = observe() ?: return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false)
-            val front = ObservationFacts.foregroundPackage(screen)
-            if (front != step.pkg) {
-                log("cross-app front-mismatch wanted=${step.pkg} got=$front")
+            val screen = awaitFront(step.pkg)
+            if (cancelled) return Result.Cancelled
+            if (screen == null) {
+                log("cross-app front-unverified pkg=${step.pkg}")
                 currentFront = ""
                 return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false)
             }
+            currentFront = step.pkg
             state.observeScreen(step.pkg, screen.elements.map { it.ref }.toSet())
             val slots = state.plannerView(now())
             val missing = step.needs.mapNotNull { need -> need.slot.raw.takeIf { state.slot(need.slot, now()) == null } }.toSet()
@@ -186,4 +188,17 @@ class StagedCrossAppRun(
             }
         }
     }
+
+    /** Activity launch can return one frame before the destination's accessibility window is published. */
+    private suspend fun awaitFront(pkg: String): Observation? = withTimeoutOrNull(3_000L) {
+        while (!cancelled) {
+            val screen = observe()
+            if (screen != null && screen.displayId == displayId &&
+                ObservationFacts.foregroundPackage(screen) == pkg
+            ) return@withTimeoutOrNull screen
+            delay(120L)
+        }
+        null
+    }
+
 }
