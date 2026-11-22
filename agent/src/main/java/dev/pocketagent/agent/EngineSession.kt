@@ -2835,10 +2835,19 @@ class EngineSession(
             waitForOwner = waitForOwner,
         )
         return when (val result = run.run(prompt)) {
-            is dev.pocketagent.agent.display.LoopResult.Done ->
+            is dev.pocketagent.agent.display.LoopResult.Done -> {
+                // M07b: a fill step leaves a draft on screen; record it with the provenance of the slots it used,
+                // so the M08 approval marks a cross-app body as screen-sourced (and hands-off cannot auto-send it).
+                runCatching {
+                    val after = engineHandle.observeForLoop()
+                    dev.pocketagent.agent.crossapp.CrossAppDrafts.composed(plan, input, after)?.let { draft ->
+                        sendDrafts.compose(draft)
+                    }
+                }
                 dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Completed(
                     claimed = input.subtask.produces?.let { mapOf(it to result.answer) } ?: emptyMap(),
                 )
+            }
             is dev.pocketagent.agent.display.LoopResult.Ask ->
                 // An owner question mid-stage ends the stage; the answer is not a screen observation.
                 dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Failed(

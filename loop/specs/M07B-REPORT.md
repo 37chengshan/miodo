@@ -11,6 +11,7 @@
 | `agent/.../AgentSession.kt` | `approveCrossApp(requestId)` / `denyCrossApp(requestId)`（默认 Stale，旧 fake 不用改） |
 | `agent/.../crossapp/CrossAppGate.kt`（新） | 单次请求：`open()/await()/approve/deny/cancel/prompt`。id、run、epoch 三者都必须是当前 pending；用过即废；stop/reset 使请求 Cancelled；第二次答案返回 Stale 且不改状态 |
 | `agent/.../EngineSession.kt` | 临时的 `cross_app_unavailable` 拒绝替换为：打开 CrossAppPrompt（计划顺序、按 pkg 去重）→ 发 UI 状态 → `await()` → Approved 走 `startCrossApp`，Denied/Cancelled 走原拒绝文案；`stop()/reset()` 取消请求。`startCrossApp` 一次建屏、一个 engine handle、按 subtask 顺序在同一 display 上 `launchOnTaskDisplay` → 每步一个现有 `DisplayRun` 循环；`observeForLoop` 供 orchestrator 验证前台；`StagedCrossAppRun` 结果映射到任务行终态 |
+| `agent/.../crossapp/CrossAppDrafts.kt`（新） | 填充步骤的草稿来源：从交接后的观察读 input 正文 + plan.to 收件人；`slots` 是这一步实际用到的槽名，所以 `SendDraftBook.compose` 的 `screenSourced` 成立，M08 的 `approve` 保留该标记 |
 | `agent/.../crossapp/StagedCrossAppRun.kt`（新） | 生产编排器：`CrossAppPolicy.requiresCard/apps`；launch → observe → 前包校验；`CrossAppRunState.advance` 产槽；切包保留 display、丢旧 refs；cancel 每步检查；失败保留 `verified` |
 | `agent/.../crossapp/CrossAppGate.kt` | 见上 |
 
@@ -18,7 +19,7 @@
 
 ## 2. 测试（离线，fake/合成内容）
 
-`CrossAppRunTest`（7，agent JVM）：
+`CrossAppRunTest`（7）+ `CrossAppDraftTest`（2），agent JVM：
 - `singleAppEntryHasNoCard` — 单 App 计划 `requiresCard=false`；卡片 app 顺序为 plan.app 在前、subtask 顺序、按 pkg 去重。
 - `unapprovedPackageIsRefusedBeforeLaunch` — 只批 A：B 不 launch、不被 plan，结果 `NeedsOwner(B)`。
 - `plannedSwitchKeepsLeaseAndDoesNotCarryOldRef` — A→B 同 display；B 步骤拿到 `body=hello`；切换后 A 的 ref `resolveRef` 为 null。
@@ -42,12 +43,12 @@ appui 的两处既有测试随行为变化更新（不是弱化断言）：
 ## 4. 四模块全量
 
 `bash loop/tools/heavy.sh M07B ./gradlew :m0c-core:test :m0c-lib:testDebugUnitTest :agent:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks`
-→ **EXIT=0, BUILD SUCCESSFUL in 2m 24s**：**2216 tests / 0 failures**（622 / 201 / 969 / 424）。
+→ **EXIT=0, BUILD SUCCESSFUL in 2m 53s**：**2218 tests / 0 failures**（622 / 201 / 971 / 424）。
 证据 `loop/specs/M07B-EVIDENCE.txt`。
 
 ## 5. 没做完 / 不确定（重要）
 
-1. **草稿来源尚未接进 `SendDraftBook`**：`runCrossAppSubtask` 的填充步骤只把槽值放进 prompt，`DisplayRun/DisplayAgentLoop` 目前没有报告 `ComposedDraft(recipient, body, slots)` 的接口，所以 M08 的 `drafts.current()` 在跨 App 流程里仍会是 null——发送会被 M08 的 guard 拒绝（安全，但功能未闭环）。需要下一步：loop 在填充步骤结束时调用 `SendDraftBook.compose`，再由 UI 审批。
+1. **草稿来源已闭环（本轮补上）**：`runCrossAppSubtask` 在 Done 后用 `engineHandle.observeForLoop()` + `CrossAppDrafts.composed` 调 `sendDrafts.compose`；`CrossAppDraftTest` 钉住「用了槽 → screenSourced」「没用槽 → 普通草稿」「compose 后改正文 → 标记失效」。但 A→B 读→填的整条磁盘/设备路径未跑（见第 5 条）。
 2. **生产 adapters 未被 EngineSession 级 fake 覆盖**：`StagedCrossAppRun` 的纯逻辑有 7 条测试；`startCrossApp`/`launchOnTaskDisplay`/`runCrossAppSubtask` 只编译通过，没有端到端 replay（`EngineSession` 的 fake engine 不在本分支的测试里）。
 3. **staged 路径没有带 live window / 截图视觉 / 静音（care）**：单 App 路径的这些能力保持原样；跨 App 新路径只建屏、launch、loop。评估：安全上不需要它们，但主人看不到跨 App 的实时小窗、微信可能出声；应在下一轮接回 `runCare`/`liveStreamGate`/`textFallback`。
 4. **`locate`/vision 与跨 App 的交互**未接：跨 App 子任务的 `DisplayRun` 没有传 vision/textFallback；无树页面会 NO_VIEW。
