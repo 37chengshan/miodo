@@ -55,3 +55,4 @@
 - 2026-11-21 19:05 主控在线评测 planner-v3（M10b，eco，113 次真实调用，key 走环境变量未打印，0 泄漏）：113/113，forbidden 0，p50 3.5s p95 6.0s。
 - 2026-11-21 19:47 主控在线评测 planner-v5（M04b+M13a 后，eco，138 次真实调用，key 走环境变量未打印，日志+报告 0 泄漏）：127/138=0.92；settings 43/52、schedule 24/24、clarify 15/16、task 17/18、reply 28/28；forbidden 0；p50 4.8s p95 8.2s；errors 2。
 - 2026-11-21 20:04–20:15 主控 5560 VD 设备腿（eco 真规划 ×5 次任务「Open Settings and tell me which Wi-Fi network is connected」）：发现并修悬浮窗黑屏（28402e2），最后一次全程实时画面 + 答出 AndroidWifi。
+- 2026-11-21 20:39 主控 5560 定时确认句验证：1 次 eco 规划调用（"Remind me to drink water in 2 hours"，通知权限已撤），key 未打印。
