@@ -110,6 +110,32 @@ class VisionFallbackTest {
     }
 
     @Test
+    fun downscaledLocateUsesOriginalPixelsForItsCropAndTap() = runBlocking {
+        val obs = observation()
+        val boxes = mutableListOf<VisionLocator.Box>()
+        val vision = VisionFallback(
+            enabled = { true },
+            now = { 1_000L },
+            size = { 1080 to 2400 },
+            resolve = {
+                VisionAccess.Resolution.Ready("fake/model") { prompt, _ ->
+                    if (prompt.contains("Yes or No")) "Yes" else """{"bbox":[100,200,300,400],"seen":"OK"}"""
+                }
+            },
+            prepareWhole = { PreparedVisionImage(it.png, 432, 960) },
+            crop = { _, box -> boxes += box; byteArrayOf(9) },
+        )
+        val result = vision.locate(
+            view(obs), proven(obs), "OK", ScreenEvidence(false, 0, 0, false), obs, "lease-1",
+            VisionFallback.Budget(), expectedLabel = "OK",
+        ) as VisionFallback.Outcome.Found
+        assertEquals(VisionLocator.Box(250, 500, 750, 1000), boxes.single())
+        assertEquals(result.box, boxes.single())
+        assertEquals(500, result.point.x)
+        assertEquals(750, result.point.y)
+    }
+
+    @Test
     fun switchingOffAfterTheFirstLookPreventsConfirmationAndTapping() = runBlocking {
         val asks = mutableListOf<String>()
         val obs = observation()

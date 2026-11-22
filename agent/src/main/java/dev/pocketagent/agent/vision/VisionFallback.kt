@@ -6,6 +6,8 @@ import dev.pocketagent.contracts.WindowType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+data class PreparedVisionImage(val png: ByteArray, val width: Int, val height: Int)
+
 /**
  * M06a: the one place a screenshot may leave the phone for visual locating.
  *
@@ -33,7 +35,9 @@ class VisionFallback(
     /** Who may be asked, resolved per call so a settings change applies to the very next screen. */
     private val resolve: () -> VisionAccess.Resolution,
     /** Compresses the whole screenshot for the locating call; null means it could not be encoded. */
-    private val prepareWhole: (ByteArray) -> ByteArray? = { it },
+    private val prepareWhole: (dev.pocketagent.contracts.FrameSample) -> PreparedVisionImage? = {
+        PreparedVisionImage(it.png, it.width, it.height)
+    },
     /** Crops/frames/scales the box for the confirmation call; null means the close-up could not be produced. */
     private val crop: (ByteArray, VisionLocator.Box) -> ByteArray?,
     /** How old a capture may be. A screen read for OCR is fresh; a reused or delayed one is not. */
@@ -168,31 +172,38 @@ class VisionFallback(
             if (budget.stepCalls + calls > budget.maxStepCalls) throw dev.pocketagent.llm.LlmError.Empty()
             who.ask(prompt, image)
         }
-        val whole = prepareWhole(frame.sample.png)
+        val whole = withContext(Dispatchers.IO) { prepareWhole(frame.sample) }
             ?: return Outcome.Unavailable(VisionLocator.Reason.UNAVAILABLE).also {
                 budget.spend(calls)
                 log("vision outcome=unavailable reason=encode provider=${who.label}")
             }
+        fun originalBox(box: VisionLocator.Box) = VisionLocator.Box(
+            left = box.left * frame.geometry.width / whole.width,
+            top = box.top * frame.geometry.height / whole.height,
+            right = box.right * frame.geometry.width / whole.width,
+            bottom = box.bottom * frame.geometry.height / whole.height,
+        )
         val result = withContext(Dispatchers.IO) {
             VisionLocator(
                 ask = ask,
-                confirm = { image, box -> crop(image, box) },
-                size = { frame.geometry.width to frame.geometry.height },
+                confirm = { _, box -> crop(frame.sample.png, originalBox(box)) },
+                size = { whole.width to whole.height },
                 cancel = { cancelled() || !enabled() },
-            ).locate(whole, wanted, expectedLabel = expectedLabel)
+            ).locate(whole.png, wanted, expectedLabel = expectedLabel)
         }
         budget.spend(calls)
         if (!enabled()) return refuse(FrameRefusalKind.DISABLED, "disabled")
         if (cancelled()) return refuse(FrameRefusalKind.CANCELLED, "cancelled")
         return when (result) {
             is VisionLocator.Result.Found -> {
+                val box = originalBox(result.box)
                 log(
-                    "vision outcome=found provider=${who.label} box=${result.box.left},${result.box.top}," +
-                        "${result.box.right},${result.box.bottom} confirmed=${result.confirmed}",
+                    "vision outcome=found provider=${who.label} box=${box.left},${box.top}," +
+                        "${box.right},${box.bottom} confirmed=${result.confirmed}",
                 )
                 Outcome.Found(
-                    point = Point(result.x, result.y),
-                    box = result.box,
+                    point = Point(box.centerX, box.centerY),
+                    box = box,
                     confirmed = result.confirmed,
                     unverified = result.unverified,
                 )

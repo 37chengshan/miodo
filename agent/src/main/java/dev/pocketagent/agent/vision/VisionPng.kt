@@ -99,7 +99,7 @@ object VisionPng {
                     crop
                 }
                 try {
-                    return compress(scaled)
+                    return checkNotNull(underByteCap(scaled)).png
                 } finally {
                     if (scaled !== crop) scaled.recycle()
                 }
@@ -112,7 +112,7 @@ object VisionPng {
     }
 
     /** M06b: the whole screenshot for the first locate, downscaled to the 1024 long edge and under the byte cap. */
-    fun wholeForUpload(png: ByteArray): ByteArray? = runCatching {
+    fun wholeForUpload(png: ByteArray): PreparedVisionImage? = runCatching {
         val bitmap = decode(png)
         try {
             val fit = VisionCropPlan.fit(bitmap.width, bitmap.height, VisionCropPlan.MAX_EDGE)
@@ -143,13 +143,15 @@ object VisionPng {
      * JPEG order for the day this switches format. A picture that cannot fit after the last step is refused rather
      * than sent oversized.
      */
-    private fun underByteCap(bitmap: Bitmap): ByteArray? {
+    private fun underByteCap(bitmap: Bitmap): PreparedVisionImage? {
         var current = bitmap
         var ownsCurrent = false
         try {
             for (step in VisionCropPlan.ladder()) {
                 val bytes = compress(current)
-                if (bytes.size <= VisionCropPlan.MAX_BYTES) return bytes
+                if (bytes.size <= VisionCropPlan.MAX_BYTES) {
+                    return PreparedVisionImage(bytes, current.width, current.height)
+                }
                 val next = Bitmap.createScaledBitmap(
                     current,
                     (current.width * VisionCropPlan.SHRINK).toInt().coerceAtLeast(1),

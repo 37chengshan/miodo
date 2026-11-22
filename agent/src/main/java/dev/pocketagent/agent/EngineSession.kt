@@ -2177,7 +2177,7 @@ class EngineSession(
             now = { clock.now() },
             size = { service.displayWidth() to service.displayHeight() },
             resolve = access::resolve,
-            prepareWhole = { png -> dev.pocketagent.agent.vision.VisionPng.wholeForUpload(png) },
+            prepareWhole = { sample -> dev.pocketagent.agent.vision.VisionPng.wholeForUpload(sample.png) },
             crop = { png, box -> dev.pocketagent.agent.vision.VisionPng.confirmCrop(png, box) },
             log = { line -> Log.i("M0C", line) },
         )
