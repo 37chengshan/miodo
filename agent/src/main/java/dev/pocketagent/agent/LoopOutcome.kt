@@ -101,6 +101,20 @@ object LoopOutcome {
             "type" -> texts.text(TextKey.StepTyped, label)
             "scroll" -> texts.text(TextKey.StepScrolled)
             "back" -> texts.text(TextKey.StepWentBack)
+            // The rest used to reach the card raw ("system:OpenSettings", 5560 2026-11-21).
+            "system" -> when (line.substringAfter(':')) {
+                "SetAlarm" -> texts.text(TextKey.StepSetAlarm)
+                "SetTimer" -> texts.text(TextKey.StepSetTimer)
+                "AddEvent" -> texts.text(TextKey.StepAddEvent)
+                else -> texts.text(TextKey.StepOpenSettings)
+            }
+            "tapText" -> texts.text(TextKey.StepTappedText)
+            "scroll_to" -> texts.text(TextKey.StepScrolledTo, label)
+            "wait_until" -> if (line.endsWith(" (gone)")) {
+                texts.text(TextKey.StepWaitedGone, shortLabel(line.substringAfter(':').removeSuffix(" (gone)")))
+            } else {
+                texts.text(TextKey.StepWaitedFor, label)
+            }
             else -> line
         }
     }

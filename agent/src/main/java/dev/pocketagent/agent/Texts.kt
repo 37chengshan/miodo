@@ -242,6 +242,14 @@ enum class TextKey {
     StepTyped,
     StepScrolled,
     StepWentBack,
+    StepSetAlarm,
+    StepSetTimer,
+    StepAddEvent,
+    StepOpenSettings,
+    StepTappedText,
+    StepScrolledTo,
+    StepWaitedFor,
+    StepWaitedGone,
 
     // ---- why an app was not opened ----
     RefusalNotInstalled,

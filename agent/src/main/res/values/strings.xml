@@ -57,6 +57,14 @@
     <string name="agent_step_typed">在「%1$s」里输入</string>
     <string name="agent_step_scrolled">滑动了一下</string>
     <string name="agent_step_went_back">返回上一页</string>
+    <string name="agent_step_set_alarm">设好了闹钟</string>
+    <string name="agent_step_set_timer">设好了计时器</string>
+    <string name="agent_step_add_event">打开了新日程</string>
+    <string name="agent_step_open_settings">打开了系统设置页</string>
+    <string name="agent_step_tapped_text">点了屏幕上的文字</string>
+    <string name="agent_step_scrolled_to">滑到「%1$s」</string>
+    <string name="agent_step_waited_for">等「%1$s」出现</string>
+    <string name="agent_step_waited_gone">等「%1$s」消失</string>
     <string name="agent_refusal_not_installed">它没有装在这台手机上</string>
     <string name="agent_refusal_no_launcher">它没有可以打开的界面</string>
     <string name="agent_refusal_blocked">它在我永远不碰的名单里（银行、钱包、密码管理器）</string>

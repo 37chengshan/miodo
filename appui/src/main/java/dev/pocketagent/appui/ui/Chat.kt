@@ -259,6 +259,26 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         session.answer(said, line); pokeFace = d.mascotState; pokes++
         return true
     }
+    // M13: an indirect moment (setup finished, a name saved, the first live view, a look tried on) is the cat's face and
+    // motion only — no new bubble in the room. Its line goes to the screen reader, the one place words help here.
+    val delightView = androidx.compose.ui.platform.LocalView.current
+    val delightScope = androidx.compose.runtime.rememberCoroutineScope()
+    fun playDelight(trigger: dev.pocketagent.appui.mascot.DelightTrigger) {
+        val d = delightFor(trigger) ?: return
+        pokeFace = d.mascotState; pokes++
+        d.text?.let { delightView.announceForAccessibility(ctx.getString(it.resource)) }
+        // The first live view picks the phone up, then uses it.
+        if (trigger == dev.pocketagent.appui.mascot.DelightTrigger.FirstLiveFrame) delightScope.launch { kotlinx.coroutines.delay(250); pokeFace = MascotState.PhoneUse }
+    }
+    // A real save of the agent's name, from the settings page or a sentence (not the first read of it).
+    var seenAgentName by remember { mutableStateOf(names.agent) }
+    LaunchedEffect(names.agent) {
+        if (names.agent != seenAgentName) { seenAgentName = names.agent; if (names.agent.isNotBlank()) playDelight(dev.pocketagent.appui.mascot.DelightTrigger.NameSaved) }
+    }
+    // The last thing blocking a task got fixed while the owner watched.
+    val setupBlocked = blocking(missing).isNotEmpty()
+    var wasBlocked by remember { mutableStateOf(setupBlocked) }
+    LaunchedEffect(setupBlocked) { if (wasBlocked && !setupBlocked) playDelight(dev.pocketagent.appui.mascot.DelightTrigger.SetupDone); wasBlocked = setupBlocked }
     // One send path for the button and for the bar's "stop and send", so the two can never drift apart.
     fun sendNow() {
         feel.sent()
@@ -433,7 +453,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         val statusColor = when (mood) { Mood.Thinking, Mood.Working -> t.blue; Mood.Waiting -> t.amber; else -> if (blocking(missing).isNotEmpty()) t.amber else t.green }
         val statusSub = "${remember(missing) { ModelPrefs(ctxStatus).model }} · ${stringResource(R.string.approval_every)}"
         TopBar(home, ui.busy, backdrop, onNew = { onNew(); draft = "" }, onRename = { renameAsk++ },
-            topPlace = { topRaw = it }, bottom = { barBottom = it }, onMenu = onMenu, status = Triple(statusWord, statusColor, statusSub))
+            topPlace = { topRaw = it }, bottom = { barBottom = it }, onMenu = onMenu, status = Triple(statusWord, statusColor, statusSub),
+            onLook = { playDelight(dev.pocketagent.appui.mascot.DelightTrigger.OutfitTry) })
         // VD-UI-ALIGN v1 A: on the home page the three things VD needs show as one ready card; in a conversation
         // the one-line notice keeps asking for whatever blocks a task.
         if (readyShown) ReadyCard(missing, fix, Modifier.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height; issueH = it.size.height })
@@ -573,6 +594,10 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         val liveOn = (liveFrame != null || liveStream != null) && liveTask != null &&
             (liveTask.state == dev.pocketagent.agent.TaskState.Running || liveTask.state == dev.pocketagent.agent.TaskState.NeedsYou)
         LaunchedEffect(liveOn) { if (!liveOn) viewerOpen = false }
+        // M13: the first time the owner watched it work. Said when that task ends — never on top of the task.
+        var watchedLive by remember { mutableStateOf(false) }
+        LaunchedEffect(liveOn) { if (liveOn) watchedLive = true }
+        LaunchedEffect(ui.busy, watchedLive) { if (!ui.busy && watchedLive) { watchedLive = false; playDelight(dev.pocketagent.appui.mascot.DelightTrigger.FirstLiveFrame) } }
         // The overlay was tapped from another app: open straight into the viewer.
         val openAsked by dev.pocketagent.appui.LiveRequests.open.collectAsState()
         LaunchedEffect(openAsked, liveOn) { if (openAsked) { if (liveOn) viewerOpen = true; dev.pocketagent.appui.LiveRequests.open.value = false } }
@@ -654,7 +679,7 @@ private fun RoundGlassButton(glyph: Glyph, label: String, backdrop: Backdrop, di
 /** iOS ChatTopBar: two round glass buttons at the sides, the picture and the name in a glass capsule between them. */
 @Composable
 private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -> Unit, onRename: () -> Unit, topPlace: (Offset) -> Unit, bottom: (Float) -> Unit,
-    onMenu: () -> Unit, status: Triple<String, Color, String>) {
+    onMenu: () -> Unit, status: Triple<String, Color, String>, onLook: () -> Unit = {}) {
     val t = tint
     val haptics = LocalHapticFeedback.current
     val landing = animateFloatAsState(if (home) 0f else 1f, HomeMotion.landing(home), label = "landing")
@@ -673,7 +698,7 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
             Box(Modifier.size(HomeMotion.avatar).onGloballyPositioned { topPlace(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)) })
             var menu by remember { mutableStateOf(false) }
             Box(Modifier.heightIn(min = 24.dp).graphicsLayer { val k = landing.value; alpha = k; scaleX = 0.9f + 0.1f * k; scaleY = scaleX }) {
-                NameMenu(status, onDismiss = { menu = false }, rename = { menu = false; onRename() }, visible = menu, ctxApp = androidx.compose.ui.platform.LocalContext.current.applicationContext)
+                NameMenu(status, onDismiss = { menu = false }, rename = { menu = false; onRename() }, visible = menu, onLook = onLook, ctxApp = androidx.compose.ui.platform.LocalContext.current.applicationContext)
                 if (landed) BasicText(agentName(),
                     Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); menu = !menu }.liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
                         .padding(horizontal = 12.dp, vertical = 4.dp),
@@ -1099,10 +1124,10 @@ private fun Pictures(pics: List<androidx.compose.ui.graphics.ImageBitmap>) {
 
 /** Tapping the name: Edit Name (asks in the message field), Change Look (later). */
 @Composable
-private fun NameMenu(status: Triple<String, Color, String>, onDismiss: () -> Unit, rename: () -> Unit, visible: Boolean, ctxApp: android.content.Context) {
+private fun NameMenu(status: Triple<String, Color, String>, onDismiss: () -> Unit, rename: () -> Unit, visible: Boolean, ctxApp: android.content.Context, onLook: () -> Unit = {}) {
     // AUDIT-H #4: the cat's look is a preference, so the picker reads it directly.
     val look = remember { LookPrefs(ctxApp) }
-    val onPick = { }
+    val onPick = onLook
     val t = tint
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     MenuPopup(

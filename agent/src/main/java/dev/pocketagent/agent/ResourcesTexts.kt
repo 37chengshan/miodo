@@ -96,6 +96,14 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.StepTyped -> R.string.agent_step_typed
         TextKey.StepScrolled -> R.string.agent_step_scrolled
         TextKey.StepWentBack -> R.string.agent_step_went_back
+        TextKey.StepSetAlarm -> R.string.agent_step_set_alarm
+        TextKey.StepSetTimer -> R.string.agent_step_set_timer
+        TextKey.StepAddEvent -> R.string.agent_step_add_event
+        TextKey.StepOpenSettings -> R.string.agent_step_open_settings
+        TextKey.StepTappedText -> R.string.agent_step_tapped_text
+        TextKey.StepScrolledTo -> R.string.agent_step_scrolled_to
+        TextKey.StepWaitedFor -> R.string.agent_step_waited_for
+        TextKey.StepWaitedGone -> R.string.agent_step_waited_gone
         TextKey.RefusalNotInstalled -> R.string.agent_refusal_not_installed
         TextKey.RefusalNoLauncher -> R.string.agent_refusal_no_launcher
         TextKey.RefusalBlocked -> R.string.agent_refusal_blocked
