@@ -56,3 +56,10 @@
 - 2026-11-21 19:47 主控在线评测 planner-v5（M04b+M13a 后，eco，138 次真实调用，key 走环境变量未打印，日志+报告 0 泄漏）：127/138=0.92；settings 43/52、schedule 24/24、clarify 15/16、task 17/18、reply 28/28；forbidden 0；p50 4.8s p95 8.2s；errors 2。
 - 2026-11-21 20:04–20:15 主控 5560 VD 设备腿（eco 真规划 ×5 次任务「Open Settings and tell me which Wi-Fi network is connected」）：发现并修悬浮窗黑屏（28402e2），最后一次全程实时画面 + 答出 AndroidWifi。
 - 2026-11-21 20:39 主控 5560 定时确认句验证：1 次 eco 规划调用（"Remind me to drink water in 2 hours"，通知权限已撤），key 未打印。
+
+- 2026-11-22 07:52 PST 主控 5560（ui/walk-1120）：跨应用「读 A → 填 B → 同一任务内发送」打通。提交 f92a5ae adfdc9b 3064aa6 68469f1 92f17e1 b81bec1 aa6acbb a5cad44；heavy 2531/0。
+  - 已验（5560，replay 规划，临时 PIN 已清）：发送阶段出 owner 卡 → PIN → m0target sent.jsonl 恰好 +1，结尾「Sent to 测试收件人.」，ledger=delivered；紧接第二次同样送达（未被 pending 拦）；hands-off 开着时仍要卡+PIN（已关回）；Settings 单应用 replay 仍完成（adfdc9b 回归）；journal 里 vd-s1-0 / vd-send-0 分开。
+  - 审计：confirmedByOwner 比较整个 Approval（含 action/digest），且每次 requestAuth 先清空，跨阶段同号 ap-id 不会串。
+  - 修掉的崩溃：直播解码器 attach/offer 竞态（3064aa6）；helper pa-frames 在拆 display 时 "Image is already closed"（b81bec1）。
+  - 未验 / 遗留：vivo L4；真微信；重启/UNKNOWN 一腿上真机；未做 OCR 复核（发送路径属大迭代）；A 阶段 front-unverified 偶发 3/~12（宿主 load 18–25 时，已加 last= 日志待下次定位）。
+  - 验收阻塞（叫 tt 上 vivo 前必须处理）：auth_cancel 后卡片「Allow and unlock」还亮约 20s，晚点会显示「你没允许」（不实）；owner 授权窗口 30s 对真人偏紧；卡片 App 行显示原始包名（replay 计划）。
