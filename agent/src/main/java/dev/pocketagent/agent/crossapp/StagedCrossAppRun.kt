@@ -194,15 +194,21 @@ class StagedCrossAppRun(
      * observation backend's own (8 s): on 5560 a cold start after an update took 2.5 s to draw plus its splash, and
      * a 3 s bound handed the task back while the app was still opening.
      */
-    private suspend fun awaitFront(pkg: String): Observation? = withTimeoutOrNull(8_000L) {
-        while (!cancelled) {
-            val screen = observe()
-            if (screen != null && screen.displayId == displayId &&
-                ObservationFacts.foregroundPackage(screen) == pkg
-            ) return@withTimeoutOrNull screen
-            delay(120L)
-        }
-        null
+    private suspend fun awaitFront(pkg: String): Observation? {
+        var seen = "none"
+        var polls = 0
+        return withTimeoutOrNull(8_000L) {
+            while (!cancelled) {
+                val screen = observe()
+                polls++
+                seen = screen?.let { "display=${it.displayId} front=${ObservationFacts.foregroundPackage(it)}" } ?: "null"
+                if (screen != null && screen.displayId == displayId &&
+                    ObservationFacts.foregroundPackage(screen) == pkg
+                ) return@withTimeoutOrNull screen
+                delay(120L)
+            }
+            null
+        }.also { if (it == null) log("cross-app front-wait pkg=$pkg polls=$polls last=$seen") }
     }
 
 }

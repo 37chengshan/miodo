@@ -2822,6 +2822,8 @@ class EngineSession(
                     // M07b: the verification read is the *display's* front, not one engine's fixed target.
                     observe = { runCatching { service.observeStageDisplay(displayId, runId, 1L) }.getOrNull() },
                     runStep = { input -> runCrossAppSubtask(service, displayId, p, input, runId, observer, wallClock) },
+                    // 5560: a stage that stopped before B left nothing in logcat to say why.
+                    log = { line -> Log.i("EngineSession", line) },
                 )
                 crossAppState = staged
                 when (val result = staged.run()) {
@@ -2901,6 +2903,9 @@ class EngineSession(
         Log.i("EngineSession", "cross-app send stage pkg=$pkg")
         return DisplayRun(
             engine = engineHandle,
+            // The same settlement as a single-app send: delivery is classified from the screen and the ledger
+            // entry the guard wrote ahead is settled, so an unconfirmed send says so and is never repeated.
+            sendOutcome = ::finishSend,
             planner = planner,
             displayId = displayId,
             packageName = pkg,

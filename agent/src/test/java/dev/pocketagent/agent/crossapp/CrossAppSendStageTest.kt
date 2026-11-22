@@ -102,6 +102,7 @@ class CrossAppSendStageTest {
         val engine = body.indexOf("service.newEngine(")
         assertTrue("the fresh-screen check runs before the engine exists", check in 0 until engine)
         assertTrue("the send stage uses the real guard", body.contains("sendGuard = sendGuard,"))
+        assertTrue("and settles delivery like a single-app send", body.contains("sendOutcome = ::finishSend"))
         assertTrue("and its own package", body.contains("targetPackageOverride = pkg"))
         val subtaskAt = session.indexOf("private suspend fun runCrossAppSubtask(")
         val subtask = session.substring(subtaskAt, session.indexOf("/** appui is foreground", subtaskAt))
