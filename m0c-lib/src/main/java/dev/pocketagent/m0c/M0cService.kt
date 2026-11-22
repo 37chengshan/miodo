@@ -1187,6 +1187,43 @@ class M0cService : AccessibilityService() {
     /** True when any virtual display is currently registered, whatever display the caller resolved. */
     fun hasAnyVirtualDisplay(): Boolean = displayLeases.isNotEmpty()
 
+    /**
+     * M01b: starts the helper's H.264 encoder for the current task display.
+     *
+     * The session calls this after the display exists. Returns the loopback port, or null when there is no task
+     * display or the helper refused; the null must reach the owner as "no live picture", never as a blank stream.
+     */
+    suspend fun startTaskStream(
+        lease: dev.pocketagent.m0c.display.VirtualDisplayLease?,
+        fps: Int,
+    ): Int? = lease?.let { taskDevice?.startStream(it, fps) }
+
+    /** M01b: the owner changed the frame rate; the helper caps it at the panel and encoder. */
+    suspend fun setTaskStreamFps(
+        lease: dev.pocketagent.m0c.display.VirtualDisplayLease?,
+        fps: Int,
+    ): Int? = lease?.let { taskDevice?.setStreamFps(it, fps) }
+
+    /** M01b: asks for an immediate key frame after a UI surface attached. */
+    suspend fun requestTaskKeyFrame(lease: dev.pocketagent.m0c.display.VirtualDisplayLease?): Boolean =
+        lease?.let { taskDevice?.requestKeyFrame(it) } ?: false
+
+    /** M01b: tells the encoder to stop; fire-and-forget, the display release closes the helper anyway. */
+    fun sendTaskStreamStop(lease: dev.pocketagent.m0c.display.VirtualDisplayLease?) {
+        lease?.let { taskDevice?.sendStreamStop(it) }
+    }
+
+    /**
+     * M01b: one journal line when the live stream could not start.
+     *
+     * A failed stream is not a failed task: the run continues with step screenshots. The line carries the reason and
+     * the lease only — never screen content, and never a promise that there is a picture.
+     */
+    fun recordLiveStream(line: String) {
+        Log.w(TAG, line)
+        recorder.record("live-stream", mapOf("line" to line))
+    }
+
     /** The shell this process has, or null when there is no pairing. Read by the care facade. */
     fun shell(): dev.pocketagent.m0c.display.ShellTransport? = shellTransport
 

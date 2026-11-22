@@ -38,6 +38,9 @@ object HelperProtocol {
         /** `FPS <n>` — the encoder accepted a new frame-rate ceiling. */
         data class FpsChanged(val fps: Int) : Reply
 
+        /** `KEYFRAME` — the encoder accepted a request for an immediate I frame. */
+        data object KeyFrame : Reply
+
         /** `RELEASED` / `STREAMSTOPPED` — the helper acknowledged a shutdown. */
         data class Stopped(val kind: String) : Reply
 
@@ -80,6 +83,7 @@ object HelperProtocol {
         if (text.isEmpty()) return Reply.Unexpected("")
         if (text.length > MAX_LINE_CHARS) return Reply.Failed("reply_too_long")
         if (text == "NOFRAME") return Reply.NoFrame
+        if (text == "KEYFRAME") return Reply.KeyFrame
         if (text.startsWith("NOTE ")) return Reply.Note(text.removePrefix("NOTE "))
         if (text == "HB" || text.startsWith("HB ")) {
             // A heartbeat that cannot name its display is a broken helper, not an answer: reporting it
@@ -129,6 +133,9 @@ object HelperProtocol {
     fun streamCommand(port: Int = 0): String = if (port > 0) "stream $port" else "stream"
 
     fun fpsCommand(fps: Int): String = "fps $fps"
+
+    /** M01b: ask the encoder for an immediate I frame (a new decoder surface has no reference frames). */
+    fun keyframeCommand(): String = "keyframe"
 
     const val STOP_COMMAND: String = "stop"
     const val STREAM_STOP_COMMAND: String = "streamstop"

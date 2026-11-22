@@ -19,12 +19,21 @@ class LiveVideoChannelTest {
         val fed = mutableListOf<Pair<Int, Boolean>>()
         /** Which frame was fed, by its first byte; lets a test tell the newest from the older ones. */
         val fedFirstBytes = mutableListOf<Byte>()
+        /** Every configure/config call in order, for the M01b surface-prime test. */
+        val calls = mutableListOf<String>()
+        val configs = mutableListOf<ByteArray>()
         var accept = true
         var lastSurface: Surface? = null
 
         override fun configure(surface: Surface, width: Int, height: Int) {
             configureCalls++
+            calls += "configure"
             lastSurface = surface
+        }
+
+        override fun config(bytes: ByteArray) {
+            calls += "config"
+            configs += bytes
         }
 
         override fun feed(bytes: ByteArray, presentationTimeUs: Long, keyFrame: Boolean): Boolean {
@@ -76,7 +85,8 @@ class LiveVideoChannelTest {
         // The decoder is reconfigured for the latest window; the older one is not painted into.
         assertEquals(2, decoder.configureCalls)
         assertTrue(decoder.lastSurface === fullscreen)
-        assertTrue(channel.offer(ByteArray(8), 2000, keyFrame = false))
+        // M01b: the first picture after an attach must be a key frame; a non-key one would be dropped by design.
+        assertTrue(channel.offer(ByteArray(8), 2000, keyFrame = true))
         assertEquals(1, decoder.fed.size)
     }
 
@@ -208,10 +218,12 @@ class LiveVideoChannelTest {
         val channel = channel(decoder)
         channel.attach(surface())
 
-        // The decoder is not ready for three frames in a row: one slot, and the newest one wins.
+        // The decoder is not ready for three frames in a row: one slot, and the newest one wins. They are key frames
+        // because M01b drops non-key pictures until the first key frame arrives; latest-only is about the frames that
+        // are eligible at all.
         assertFalse(channel.offer(ByteArray(4) { 10 }, 0, keyFrame = true))
-        assertFalse(channel.offer(ByteArray(4) { 11 }, 1, keyFrame = false))
-        assertFalse(channel.offer(ByteArray(4) { 12 }, 2, keyFrame = false))
+        assertFalse(channel.offer(ByteArray(4) { 11 }, 1, keyFrame = true))
+        assertFalse(channel.offer(ByteArray(4) { 12 }, 2, keyFrame = true))
 
         val stats = channel.stats()
         assertEquals("one pending frame, not a queue", 1, stats.pending)
@@ -223,5 +235,46 @@ class LiveVideoChannelTest {
         assertEquals("the older frames are never fed later", listOf(12.toByte()), decoder.fedFirstBytes)
         assertEquals(1, channel.stats().decoded)
         assertEquals(0, channel.stats().pending)
+    }
+
+    // --- M01b: a new surface gets the parameter set, then waits for a key frame -----------------------------
+
+    @Test
+    fun newSurfaceGetsConfigThenWaitsForKeyFrame() {
+        val decoder = FakeDecoder()
+        var requested = 0
+        val channel = LiveVideoChannel(
+            1080, 2400, decoder,
+            requestKeyFrame = { requested++ },
+        )
+        val config = byteArrayOf(7, 8, 9)
+
+        val first = surface()
+        channel.attach(first)
+        assertEquals("an attach asks the helper for an I frame", 1, requested)
+        channel.config(config)
+        assertEquals("the config is handed to the running decoder", 1, decoder.configs.size)
+        assertFalse(
+            "a non-key picture is dropped until the requested key frame",
+            channel.offer(byteArrayOf(1), 0, keyFrame = false),
+        )
+        assertEquals(0, decoder.fed.size)
+        assertTrue(channel.offer(byteArrayOf(2), 1, keyFrame = true))
+        assertEquals(listOf(2.toByte()), decoder.fedFirstBytes)
+        // After the key frame, ordinary pictures flow again.
+        assertTrue(channel.offer(byteArrayOf(3), 2, keyFrame = false))
+        assertEquals(2, decoder.fed.size)
+
+        // A new window: config goes in before configure, the helper is asked again, and non-key pictures wait.
+        val second = surface()
+        channel.attach(second)
+        assertEquals("config precedes configure on a new surface", listOf("config", "configure"), decoder.calls.takeLast(2))
+        assertEquals(2, decoder.configureCalls)
+        assertEquals(2, decoder.configs.size)
+        assertEquals(2, requested)
+        assertFalse(channel.offer(byteArrayOf(4), 3, keyFrame = false))
+        assertEquals(2, decoder.fed.size)
+        assertTrue(channel.offer(byteArrayOf(5), 4, keyFrame = true))
+        assertEquals(3, decoder.fed.size)
     }
 }

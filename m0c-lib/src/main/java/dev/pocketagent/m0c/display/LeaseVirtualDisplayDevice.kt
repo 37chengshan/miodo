@@ -372,6 +372,42 @@ class LeaseVirtualDisplayDevice(
         return (readReply(active, timeoutMs = 5_000) as? HelperProtocol.Reply.FpsChanged)?.fps
     }
 
+    /**
+     * M01b: asks the encoder for an immediate key frame.
+     *
+     * A decoder that has just attached a surface has no reference frames, so it cannot draw anything until an
+     * I frame arrives. Returns false when the command could not be sent or the helper did not acknowledge it;
+     * the stream keeps running either way (the next GOP still comes).
+     */
+    suspend fun requestKeyFrame(lease: VirtualDisplayLease): Boolean {
+        val current = liveLease(lease) ?: return false
+        if (!current.usable) return false
+        val active = session ?: return false
+        val sent = runCatching {
+            sessionLock.lock()
+            try { active.sendLine(HelperProtocol.keyframeCommand()) } finally { sessionLock.unlock() }
+        }.isSuccess
+        if (!sent) return false
+        return readReply(active, timeoutMs = 2_000) is HelperProtocol.Reply.KeyFrame
+    }
+
+    /**
+     * M01b: tells the helper to stop encoding, without waiting for its reply.
+     *
+     * Fire-and-forget on purpose: this runs on the stop path, where the display is about to be released anyway
+     * (`teardownSession` sends `streamstop` too). Waiting for `STREAMSTOPPED` here would make the owner's Stop
+     * hang on a helper that is already behind.
+     */
+    fun sendStreamStop(lease: VirtualDisplayLease): Boolean {
+        val current = liveLease(lease) ?: return false
+        if (!current.usable) return false
+        val active = session ?: return false
+        return runCatching {
+            sessionLock.lock()
+            try { active.sendLine(HelperProtocol.STREAM_STOP_COMMAND) } finally { sessionLock.unlock() }
+        }.isSuccess
+    }
+
     override suspend fun close(lease: VirtualDisplayLease) {
         val current = this.lease ?: return
         // A stale lease must never close a newer display: display ids are reused.
@@ -464,6 +500,10 @@ class LeaseVirtualDisplayDevice(
             // with something the helper did not say about it.
             if (reply is HelperProtocol.Reply.Heartbeat) continue
             if (reply is HelperProtocol.Reply.Note) continue
+            // M01b: a still capture answers on stdout with `FRAME ...`, and the capture itself waits on the
+            // file rather than this line. If a capture happened while a stream command was waiting, that
+            // stale answer is not the reply to the command.
+            if (reply is HelperProtocol.Reply.Frame) continue
             return reply
         }
         return null
