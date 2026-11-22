@@ -355,12 +355,24 @@ public final class Main {
         // fight over the display (2026-11-21, 5560: the encoder surface was never attached, offered=0).
         final Encoder encoder = new Encoder(width, height, display.getDisplay().getRefreshRate());
         reader.setOnImageAvailableListener(r -> {
-            Image image = r.acquireLatestImage();
+            Image image;
+            try {
+                image = r.acquireLatestImage();
+            } catch (IllegalStateException closed) {
+                return; // teardown closed the reader; there is no frame to take
+            }
             if (image == null) return;
             try {
                 Bitmap bitmap = Bitmap.createBitmap(
                         image.getWidth(), image.getHeight(), Bitmap.Config.ARGB_8888);
-                bitmap.copyPixelsFromBuffer(image.getPlanes()[0].getBuffer());
+                try {
+                    bitmap.copyPixelsFromBuffer(image.getPlanes()[0].getBuffer());
+                } catch (IllegalStateException closed) {
+                    // 5560: teardown closed the reader (and this image) between acquire and copy. The frame is
+                    // gone; the helper must not be — this used to kill pa-frames at the end of every staged run.
+                    bitmap.recycle();
+                    return;
+                }
                 synchronized (latest) {
                     if (retired[0] != null) retired[0].recycle();
                     retired[0] = latest[0];
