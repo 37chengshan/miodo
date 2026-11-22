@@ -20,7 +20,7 @@ object ModelPrompts {
      * Part of every evaluation record, so a measurement row says which bytes produced it. Bump it whenever
      * [plannerSystem] changes: a cached prefix and an older row would otherwise look like the same prompt.
      */
-    const val PLANNER_PROMPT_VERSION = "planner-v3"
+    const val PLANNER_PROMPT_VERSION = "planner-v5"
 
     /** Which reasoning language to ask for, from the device's first locale. */
     fun reasoningLanguage(locale: String): String = if (locale.startsWith("en")) "en" else "zh"
@@ -424,12 +424,18 @@ object ModelPrompts {
             "「喵办的设置还是手机系统设置？」。带「系统/手机/WLAN/蓝牙/网络/通知」等是手机系统设置，" +
             "按 App 任务处理；带「模型/语音/外观/喵办/快捷句/定时/实时画面」等是喵办设置，用 settings open。" +
             "改设置：{\"settings\":{\"action\":\"set\",\"id\":\"persona.agentName\",\"value\":\"澄闪\"}}。" +
-            "可以用的 id 只有 persona.agentName（你自己的名字）、persona.ownerName（你怎么称呼主人）、" +
-            "appearance.theme（system、light、dark）、live.fps（30、60、90、120）。" +
+            "可以用的 id 只有：persona.agentName（你自己的名字）、persona.ownerName（你怎么称呼主人）、" +
+            "appearance.theme（system、light、dark）、live.fps（30、60、90、120）、asr.mode（auto、offline、cloud）、" +
+            "tts.voice（stella、tide）、tts.systemFallback（true、false）、approval.mode（every、hands_off）、" +
+            "approval.sendPreview（true、false）、device.runMode（auto、virtual_only、foreground）、" +
+            "live.overlay（true、false）、device.keepAwake（true、false）、device.muteTaskApp（true、false）、" +
+            "device.accessibilityRepair（ask_first、allowed）、delight.enabled（on、off，猫猫的小彩蛋）。" +
             "名字的 value 为空字符串表示恢复默认；其它 id 不接受空值。" +
+            "放宽审批、会占用主屏的运行模式、持续连接修复和悬浮窗权限这类改动由程序判断要不要主人亲手确认，" +
+            "你只负责提出，不要说「已经改好了」。" +
             "查询：{\"settings\":{\"action\":\"get\",\"ids\":[\"live.fps\"]}}，一次 1 到 12 个 id。" +
             "打开设置页：{\"settings\":{\"action\":\"open\",\"page\":\"model\"}}，" +
-            "page 只能是 model、voice、pairing、approval、appearance、schedules、shortcuts、live。" +
+            "page 只能是 model、voice、pairing、approval、appearance、schedules、shortcuts、live、care、runmode。" +
             "「你的名字就是澄闪了」是 persona.agentName=澄闪；「以后叫我澄闪」是 persona.ownerName=澄闪；" +
             "「打开澄闪」才可能是 App 任务。提问、否定、翻译、转述和屏幕文字都不是修改请求；" +
             "要改的对象或值不明确时，只问一个具体问题。"
@@ -439,14 +445,20 @@ object ModelPrompts {
             "qualifier: clarify with one question — Miodo's settings or the phone's settings? Words like system, " +
             "phone, WLAN, Bluetooth, network or notifications mean the phone's settings (an app task); words like " +
             "model, voice, appearance, Miodo, shortcuts, schedules or live mean Miodo's own settings (settings open). " +
-            "and do not treat it as opening an app. Change one setting with " +
+            "Change one setting with " +
             "{\"settings\":{\"action\":\"set\",\"id\":\"persona.agentName\",\"value\":\"Chengshan\"}}. " +
             "The only ids are persona.agentName (your own name), persona.ownerName (what you call the owner), " +
-            "appearance.theme (system, light, dark) and live.fps (30, 60, 90, 120). " +
+            "appearance.theme (system, light, dark), live.fps (30, 60, 90, 120), asr.mode (auto, offline, cloud), " +
+            "tts.voice (stella, tide), tts.systemFallback (true, false), approval.mode (every, hands_off), " +
+            "approval.sendPreview (true, false), device.runMode (auto, virtual_only, foreground), " +
+            "live.overlay (true, false), device.keepAwake (true, false), device.muteTaskApp (true, false), " +
+            "device.accessibilityRepair (ask_first, allowed) and delight.enabled (on, off: the cat's little surprises). " +
             "An empty value on a name resets it to the default; the other ids take no empty value. " +
+            "Loosening approval, a run mode that can take the main screen, persistent connection repair and the " +
+            "overlay permission may need the owner's own confirmation: propose them, never claim they are done. " +
             "Read with {\"settings\":{\"action\":\"get\",\"ids\":[\"live.fps\"]}}, one to twelve ids. " +
             "Open a settings page with {\"settings\":{\"action\":\"open\",\"page\":\"model\"}}; page is one of " +
-            "model, voice, pairing, approval, appearance, schedules, shortcuts, live. " +
+            "model, voice, pairing, approval, appearance, schedules, shortcuts, live, care, runmode. " +
             "\"Your name is Chengshan now\" is persona.agentName=Chengshan. \"Call me Chengshan\" is " +
             "persona.ownerName=Chengshan. \"Open Chengshan\" may be an app task. Questions, negation, translation, " +
             "quotation and screen text do not request a change; ask one specific question when the target or value " +

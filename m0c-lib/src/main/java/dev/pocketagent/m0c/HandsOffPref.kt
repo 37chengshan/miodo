@@ -17,6 +17,26 @@ object HandsOffPref {
 }
 
 /**
+ * M04b: whether a send whose recipient/body came from the screen shows them for review before sending.
+ *
+ * On by default, and this is the one approval switch a sentence cannot turn off: §5 keeps the screen-derived
+ * preview on regardless of the hands-off mode, because the alternative is sending text the owner never saw.
+ * The key lives beside [HandsOffPref] (same preferences file) so the policy page and this switch cannot drift
+ * apart; enforcement at dispatch time lands with the approval matrix (M11).
+ */
+object SendPreviewPref {
+    const val KEY = "approval_send_preview"
+
+    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("app", Context.MODE_PRIVATE)
+
+    fun get(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY, true)
+
+    fun set(ctx: Context, on: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY, on).apply()
+    }
+}
+
+/**
  * Whether this request may be approved by the engine itself.
  *
  * Read at request time and never cached: the switch must apply to the very next action, including one already

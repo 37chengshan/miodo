@@ -70,7 +70,7 @@ class ModelPromptsTest {
             .digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
-        assertEquals("planner-v3", ModelPrompts.PLANNER_PROMPT_VERSION)
+        assertEquals("planner-v5", ModelPrompts.PLANNER_PROMPT_VERSION)
         for (language in listOf("zh", "en")) {
             val first = LlmPlanner.plannerMessages(
                 language = language,
@@ -161,10 +161,21 @@ class ModelPromptsTest {
             val second = ModelPrompts.plannerSystem(language).toByteArray(Charsets.UTF_8)
             assertArrayEquals("$language system prompt changed between constructions", first, second)
             val prompt = String(first, Charsets.UTF_8)
-            for (token in listOf("settings", "persona.agentName", "persona.ownerName", "appearance.theme", "live.fps")) {
+            for (token in listOf(
+                "settings", "persona.agentName", "persona.ownerName", "appearance.theme", "live.fps",
+                // M04b: every registered id is named in the prefix, or the model cannot emit it.
+                "asr.mode", "tts.voice", "tts.systemFallback", "approval.mode", "approval.sendPreview",
+                "device.runMode", "live.overlay", "device.keepAwake", "device.muteTaskApp",
+                "device.accessibilityRepair",
+                // M13a: the cat's switch.
+                "delight.enabled",
+            )) {
                 assertTrue("$language prompt never mentions $token", prompt.contains(token))
             }
-            for (page in listOf("model", "voice", "pairing", "approval", "appearance", "schedules", "shortcuts", "live")) {
+            for (page in listOf(
+                "model", "voice", "pairing", "approval", "appearance", "schedules", "shortcuts", "live",
+                "care", "runmode",
+            )) {
                 assertTrue("$language prompt never names the $page page", prompt.contains(page))
             }
             assertTrue("$language prompt names the JSON key", prompt.contains("\"settings\""))

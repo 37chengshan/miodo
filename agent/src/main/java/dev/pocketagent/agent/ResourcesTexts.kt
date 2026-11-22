@@ -176,6 +176,39 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.MemoryRefusedFull -> R.string.agent_memory_refused_full
         TextKey.MemoryUndoExpired -> R.string.agent_memory_undo_expired
         TextKey.MemoryCleared -> R.string.agent_memory_cleared
+        TextKey.SettingsGetLine -> R.string.agent_settings_get_line
+        TextKey.SettingsSetLine -> R.string.agent_settings_set_line
+        TextKey.SettingsNeedsOwner -> R.string.agent_settings_needs_owner
+        TextKey.SettingsOverlayPermission -> R.string.agent_settings_overlay_permission
+        TextKey.SettingsPolicyLocked -> R.string.agent_settings_policy_locked
+        TextKey.SettingsLabelAsr -> R.string.agent_settings_label_asr
+        TextKey.SettingsLabelTtsVoice -> R.string.agent_settings_label_tts_voice
+        TextKey.SettingsLabelTtsFallback -> R.string.agent_settings_label_tts_fallback
+        TextKey.SettingsLabelApproval -> R.string.agent_settings_label_approval
+        TextKey.SettingsLabelSendPreview -> R.string.agent_settings_label_send_preview
+        TextKey.SettingsLabelRunMode -> R.string.agent_settings_label_run_mode
+        TextKey.SettingsLabelOverlay -> R.string.agent_settings_label_overlay
+        TextKey.SettingsLabelKeepAwake -> R.string.agent_settings_label_keep_awake
+        TextKey.SettingsLabelMute -> R.string.agent_settings_label_mute
+        TextKey.SettingsLabelRepair -> R.string.agent_settings_label_repair
+        TextKey.SettingsAsrCloudLine -> R.string.agent_settings_asr_cloud_line
+        TextKey.SettingsTtsVoiceLine -> R.string.agent_settings_tts_voice_line
+        TextKey.SettingsRunModeVirtualLine -> R.string.agent_settings_run_mode_virtual_line
+        TextKey.SettingsKeepAwakeOn -> R.string.agent_settings_keep_awake_on
+        TextKey.SettingsMuteOn -> R.string.agent_settings_mute_on
+        TextKey.SettingsRepairAskFirstLine -> R.string.agent_settings_repair_ask_first_line
+        TextKey.SettingsValueOn -> R.string.agent_settings_value_on
+        TextKey.SettingsValueOff -> R.string.agent_settings_value_off
+        TextKey.SettingsAsrAuto -> R.string.agent_settings_asr_auto
+        TextKey.SettingsAsrOffline -> R.string.agent_settings_asr_offline
+        TextKey.SettingsAsrCloud -> R.string.agent_settings_asr_cloud
+        TextKey.SettingsApprovalEvery -> R.string.agent_settings_approval_every
+        TextKey.SettingsApprovalHandsOff -> R.string.agent_settings_approval_hands_off
+        TextKey.SettingsRunAuto -> R.string.agent_settings_run_auto
+        TextKey.SettingsRunVirtual -> R.string.agent_settings_run_virtual
+        TextKey.SettingsRunForeground -> R.string.agent_settings_run_foreground
+        TextKey.SettingsRepairAskFirst -> R.string.agent_settings_repair_ask_first
+        TextKey.SettingsRepairAllowed -> R.string.agent_settings_repair_allowed
         TextKey.SettingsAgentNameSet -> R.string.agent_settings_agent_name_set
         TextKey.SettingsAgentNameCleared -> R.string.agent_settings_agent_name_cleared
         TextKey.SettingsOwnerNameSet -> R.string.agent_settings_owner_name_set

@@ -29,7 +29,38 @@ enum class SettingId(val wire: String) {
      * sentence and the page cannot disagree. The values are `on` / `off`, and nothing else — a delight is either
      * allowed or it is not.
      */
-    DelightEnabled("delight.enabled");
+    DelightEnabled("delight.enabled"),
+
+    // ---- M04b: the second batch, all existing stores ----
+    /** Voice input: automatic, on-device only, or the configured cloud service. */
+    AsrMode("asr.mode"),
+
+    /** The cloud voice id (`stella`, `tide`). */
+    TtsVoice("tts.voice"),
+
+    /** Whether an unheard cloud voice may fall back to the phone's own voice. */
+    TtsSystemFallback("tts.systemFallback"),
+
+    /** Every action asks, or low-risk actions may be approved without the owner. */
+    ApprovalMode("approval.mode"),
+
+    /** Whether screen-derived sends show the recipient and text for review before sending. */
+    ApprovalSendPreview("approval.sendPreview"),
+
+    /** Where the next task runs by default: auto, virtual display only, or the owner's screen. */
+    RunMode("device.runMode"),
+
+    /** The live preview window outside the app. */
+    LiveOverlay("live.overlay"),
+
+    /** Keep the screen on while a task runs. */
+    KeepAwake("device.keepAwake"),
+
+    /** Mute the app being driven while a task runs in the background. */
+    MuteTaskApp("device.muteTaskApp"),
+
+    /** Whether a lost accessibility service is repaired automatically, or only after asking. */
+    AccessibilityRepair("device.accessibilityRepair");
 
     /**
      * The value this id stores, after the normalisation every writer shares, or null when the value is not one
@@ -47,6 +78,15 @@ enum class SettingId(val wire: String) {
             "off", "false" -> "off"
             else -> null
         }
+        AsrMode -> canonical(raw, ASR_MODES) { it == "on_device" || it == "on-device" }
+        TtsVoice -> canonical(raw, TTS_VOICES)
+        ApprovalMode -> canonical(raw, APPROVAL_MODES) { it == "hands-off" }
+        RunMode -> canonical(raw, RUN_MODES) { it == "virtual-only" }
+        AccessibilityRepair -> canonical(raw, REPAIR_CONSENTS) { it == "ask-first" }
+        // Booleans are stored as the same two words everywhere; "yes"/"no" would be a third spelling of a
+        // switch, and a model that writes one is asking the runtime to guess.
+        TtsSystemFallback, ApprovalSendPreview, LiveOverlay, KeepAwake, MuteTaskApp ->
+            raw.trim().lowercase().takeIf { it == "true" || it == "false" }
     }
 
     companion object {
@@ -58,7 +98,24 @@ enum class SettingId(val wire: String) {
         /** The live preview's existing choices: 30 / 60 / 90 / 120. The phone's own refresh rate caps them. */
         val FPS: List<String> = listOf("30", "60", "90", "120")
 
+        val ASR_MODES: List<String> = listOf("auto", "offline", "cloud")
+        val TTS_VOICES: List<String> = listOf("stella", "tide")
+        val APPROVAL_MODES: List<String> = listOf("every", "hands_off")
+        val RUN_MODES: List<String> = listOf("auto", "virtual_only", "foreground")
+        val REPAIR_CONSENTS: List<String> = listOf("ask_first", "allowed")
+
         fun ofWire(value: String?): SettingId? = entries.firstOrNull { it.wire == value }
+
+        /**
+         * One spelling for a closed value set: lowercase, trimmed, with a single stated alias (the hyphenated
+         * form a person writes). Anything else is null, which the parser turns into a question.
+         */
+        private fun canonical(raw: String, values: List<String>, alias: (String) -> Boolean = { false }): String? {
+            val trimmed = raw.trim().lowercase()
+            if (trimmed in values) return trimmed
+            if (alias(trimmed)) return values.first { value -> value.replace('_', '-') == trimmed }
+            return null
+        }
 
         private fun normalizeName(raw: String): String? {
             val trimmed = raw.trim()
@@ -91,6 +148,25 @@ enum class SettingProblem {
     MissingValue,
     BadShape,
     TooManyIds,
+
+    /**
+     * The change is not the owner's to make by sentence: this app's own policy keeps it on, and a sentence
+     * cannot turn it off (send-derived previews always ask).
+     */
+    PolicyLocked,
+}
+
+/**
+ * A page that belongs to Android, not to this app: the only way to change it is the system's own screen.
+ *
+ * M04b: the overlay switch needs "display over other apps", which no app may grant itself.
+ */
+enum class SystemPage(val wire: String) {
+    OverlayPermission("overlay");
+
+    companion object {
+        fun ofWire(value: String?): SystemPage? = entries.firstOrNull { it.wire == value }
+    }
 }
 
 /** The pages the settings tools may navigate to. Navigation only: the page itself does the work. */
@@ -102,7 +178,10 @@ enum class SettingsPage(val wire: String) {
     Appearance("appearance"),
     Schedules("schedules"),
     Shortcuts("shortcuts"),
-    Live("live");
+    Live("live"),
+    // M04b: pages the second batch navigates to when the owner has to act there.
+    Care("care"),
+    RunMode("runmode");
 
     companion object {
         fun ofWire(value: String?): SettingsPage? = entries.firstOrNull { it.wire == value }
@@ -127,6 +206,16 @@ sealed interface SettingsRequest {
 sealed interface SettingWriteResult {
     data class Written(val value: String) : SettingWriteResult
     data class Failed(val problem: SettingProblem) : SettingWriteResult
+    /**
+     * Nothing was written: the owner has to make this change where they can see what it means.
+     *
+     * [page] is one of this app's settings pages, [systemPage] is Android's own screen. The session opens the
+     * target and says why, never pretending the sentence changed it.
+     */
+    data class NeedsOwner(
+        val page: SettingsPage? = null,
+        val systemPage: SystemPage? = null,
+    ) : SettingWriteResult
 }
 
 /**
@@ -139,6 +228,9 @@ interface SettingsPort {
     fun read(ids: Set<SettingId>): Map<SettingId, String?>
     fun write(change: SettingChange): SettingWriteResult
     fun open(page: SettingsPage)
+
+    /** Open a system screen whose switch this app cannot flip (the overlay grant, today). */
+    fun openSystem(page: SystemPage)
 }
 
 /**
