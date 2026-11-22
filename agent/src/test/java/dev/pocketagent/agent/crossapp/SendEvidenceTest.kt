@@ -49,7 +49,8 @@ class SendEvidenceTest {
         elements = buildList {
             add(element("title", ElementRole.TEXT, label = recipient, pkg = pkg))
             if (body != null) add(element("box", ElementRole.EDIT_TEXT, value = body, pkg = pkg))
-            bubbles.forEachIndexed { i, text -> add(element("b$i", ElementRole.TEXT, label = text, pkg = pkg)) }
+            // M08c: bubbles carry their direction; only outgoing ones are this send's proof.
+            bubbles.forEachIndexed { i, text -> add(element("out:$i", ElementRole.TEXT, label = text, pkg = pkg)) }
             // The send button exists in every screen: the guard classifies it from this label.
             add(element("send", ElementRole.BUTTON, label = "发送", pkg = pkg))
         },

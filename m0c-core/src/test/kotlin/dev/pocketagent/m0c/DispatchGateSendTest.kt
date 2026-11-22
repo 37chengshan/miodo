@@ -140,6 +140,49 @@ class DispatchGateSendTest {
         assertTrue(input.prepared.isNotEmpty(), "the matching attempt did reach prepare")
     }
 
+    /** The M08c hook: how many times the gate told it "this send is authorised and about to become physical". */
+    private class RecordingGuard(private val approvedBody: String) : SendGuard {
+        var authorised = 0
+        val authorisedBeforePrepare = mutableListOf<Int>()
+
+        override fun isSend(request: ActionRequest, observation: Observation): Boolean =
+            request.params is ActionParams.Tap && request.target.ref == "send"
+
+        override fun check(request: ActionRequest, fresh: Observation, approval: Approval?): SendProblem? =
+            if (ObservationFacts.body(fresh, pkg = TARGET_PKG) == approvedBody) null else SendProblem.BodyChanged
+
+        override fun onDispatchAuthorized(request: ActionRequest, approval: Approval?) {
+            authorised++
+        }
+    }
+
+    @Test
+    fun theWriteAheadRunsOnceAuthorisedAndNeverForARefusedSend() {
+        // M08c: the "may have executed" record is written after every check and before anything is prepared,
+        // exactly once per authorised tap. A refused send leaves no record — otherwise the owner's next
+        // confirmation would be blocked by a send that never happened.
+        val input = FakeInputBackend()
+        val guard = RecordingGuard(approvedBody = "原文")
+        val gate = gate(input, guard)
+        input.onPrepare = { guard.authorisedBeforePrepare += guard.authorised }
+
+        val refused = gate.send(observation("改过的"))
+        assertFalse(refused.dispatched, "a mismatched draft is not dispatched")
+        assertEquals(0, guard.authorised, "nothing is written for a refused send")
+
+        val outcome = gate.send(observation("原文"))
+        assertTrue(outcome.dispatched, "a matching draft dispatches")
+        assertEquals(1, guard.authorised, "exactly one write-ahead for one dispatch")
+        assertEquals(listOf(1), guard.authorisedBeforePrepare, "the record is written before prepare")
+        assertEquals(1, input.prepared.size, "and exactly one action reached the input layer")
+
+        // A second tap with the same ticket is refused at the token: the write-ahead is not repeated for it.
+        val second = gate.send(observation("原文"))
+        assertFalse(second.dispatched, "the one-shot ticket cannot be spent twice")
+        assertEquals(1, guard.authorised, "no second write-ahead for a repeat tap")
+        assertEquals(1, input.prepared.size, "and no second prepare")
+    }
+
     @Test
     fun aGuardThatAllowsSendsKeepsTheOrdinaryPath() {
         // The seam's other half: with a guard that agrees, a send dispatches exactly as before (so the test

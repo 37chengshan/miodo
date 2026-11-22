@@ -32,6 +32,22 @@ enum class SendProblem(val wire: String) {
 
     /** This draft may not go without the owner's card (a screen-sourced body), and there is no such approval. */
     NotApproved("send_not_approved"),
+
+    /**
+     * More than one conversation on screen can plausibly be the one the draft belongs to.
+     *
+     * Same-named chats are a real thing, and a title string cannot tell two of them apart: when the screen offers
+     * two distinct conversation routes, the run hands back instead of guessing which one the message would go to.
+     */
+    AmbiguousConversation("send_ambiguous_conversation"),
+
+    /**
+     * A send with these exact words to this conversation may already have gone.
+     *
+     * The record is written before the physical tap; an unconfirmed one is never sent again — not under a new
+     * action id, not by an automatic continuation, not by a resume flow.
+     */
+    AlreadyPending("send_already_pending"),
 }
 
 interface SendGuard {
@@ -46,6 +62,15 @@ interface SendGuard {
 
     /** The refusal, or null when the screen still shows the draft the owner approved. */
     fun check(request: ActionRequest, fresh: Observation, approval: Approval?): SendProblem?
+
+    /**
+     * Called once the send is authorised and is about to reach the input layer.
+     *
+     * This is the write-ahead point: a guard with a ledger records "this may have executed" here, *before* any
+     * physical input, so a crash between the two leaves a record that says so rather than a silent gap. A guard
+     * with no ledger does nothing.
+     */
+    fun onDispatchAuthorized(request: ActionRequest, approval: Approval?) {}
 
     companion object {
         /** A host with no send path: nothing is a send, so nothing is checked. */
