@@ -119,8 +119,12 @@ class ChainFix1Test {
             entered.countDown()
             blockSpeak.await(5, java.util.concurrent.TimeUnit.SECONDS)
             lines.add(text)
-            val playback = ManualPlayback().also { playbacks.add(it) }
-            playback.start()
+            // Started *before* it is published: a test that sees the playback may finish it at once, and a late
+            // `start()` would overwrite that `Done` with `Playing` — the sentence then never ends (under load the
+            // test thread can be scheduled inside this window). Publishing after `start()` makes "visible" mean
+            // "already playing", which is the invariant every `finish()` below assumes.
+            val playback = ManualPlayback().apply { start() }
+            playbacks.add(playback)
             // Finished before returning, and `awaitTerminal` handles an already-terminal handle explicitly (its
             // first line is `state.value.takeIf { it.terminal() }`), so the conversation sees `Done` at once and
             // the confirm window opens. A helper thread would reintroduce exactly the timing this task removes.

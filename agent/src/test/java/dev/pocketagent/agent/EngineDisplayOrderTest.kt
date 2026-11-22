@@ -52,6 +52,25 @@ class EngineDisplayOrderTest {
         assertTrue("the loop never re-reads the preference", "preferredRunMode()" !in loopBody)
     }
 
+    /**
+     * M12b: the owner's own line is on screen before the knowledge/memory read starts.
+     *
+     * The read is real file work — 65 bundled guides plus the encrypted memory file — and it moved off the main
+     * thread (M10a). The row that says what the owner asked for must already be published when it runs, or a slow
+     * disk is an empty chat with no sentence. The ordering is the claim, so it is read off the source: the row
+     * publish inside [EngineSession.sendInternal] precedes the first `withContext(Dispatchers.IO)` in that method.
+     */
+    @Test
+    fun userRowIsPublishedBeforeKnowledgeIo() {
+        val send = session.substringAfter("private fun sendInternal(")
+            .substringBefore("\n    private fun ")
+        val row = send.indexOf("rows = if (addUserRow) it.rows + Row.User(++seq, text) else it.rows")
+        val io = send.indexOf("withContext(Dispatchers.IO)")
+        assertTrue("the owner's row is published in sendInternal", row >= 0)
+        assertTrue("the knowledge/memory read runs in sendInternal", io >= 0)
+        assertTrue("the row is published before the IO read: row=$row io=$io", row < io)
+    }
+
     @Test
     fun everyWayOutOfARunReleasesTheDisplay() {
         // The release lives in a finally, which is the only shape that covers done, ask, handback,

@@ -177,8 +177,10 @@ class RealCallControllerTest {
 
         override fun speak(text: String, voice: String?): Playback {
             lines.add(text)
-            val playback = FakePlayback().also { playbacks.add(it) }
-            playback.start()
+            // Started before it is published: a test that waits for the playback and then finishes it must not
+            // race a `start()` that would overwrite `Done` with `Playing`. "Visible" means "already playing".
+            val playback = FakePlayback().apply { start() }
+            playbacks.add(playback)
             // Spoken and heard at once unless the test wants to observe the middle of it.
             if (!holdPlaybacks) playback.finish()
             return playback
@@ -359,12 +361,15 @@ class RealCallControllerTest {
     }
 
     /**
-     * Drives a confirm card to its open window, in the order a real prompt goes through it.
+     * Drives a confirm card to a usable window, in the order a real prompt goes through it.
      *
-     * The fake speaker never finishes a playback by itself, so "the window is open" is only reachable after the
-     * test says the prompt finished. Doing it here, in one place, is what removes the old bet on 60 ms elapsing:
-     * every test that needs a usable window waits for the card and the spoken line, finishes the prompt, and then
-     * waits for the window — three observables, no sleep.
+     * What the next step actually uses is the **conversation's** window: `onConfirmHeard` is attributed to
+     * `openWindowId`, and a button answers [currentConfirm]. The panel's `windowOpen` is a projection painted by
+     * a collector, and the conversation closes its window after [VoiceConversation]'s 3 s wall-clock budget. Under
+     * a loaded machine the collector can be scheduled after that budget, so waiting for the projection can time out
+     * on `Confirm(windowOpen=false)` while the mechanism was open all along — the failure this round fixes. The
+     * projection is asserted by the test that is about it (`aWaitingApprovalIsReadOutAndTheWindowOpensOnlyAfter
+     * ThePrompt`); here the waiting is for the window itself.
      */
     private fun awaitConfirmWindowOpen(
         controller: RealCallController,
@@ -372,18 +377,41 @@ class RealCallControllerTest {
         conversation: VoiceConversation,
         timeoutMs: Long = 20_000,
     ) {
-        // With a non-holding fake the playback already ended, so the window opens on its own; with a holding one
-        // this is what lets it open. `finishStarted` is safe either way — finishing a finished playback is a no-op
-        // (`PlaybackState.Done` is terminal).
-        awaitUi(controller, timeoutMs, "card up and prompt spoken") { it is CallUi.Confirm && tts.lines.isNotEmpty() }
+        val card = awaitCard(controller, timeoutMs)
+        // The prompt is the card's own sentence: a line from a previous request must not be mistaken for this one.
+        val prompt = CallMapping.approvePrompt(card.approve)
+        awaitCondition("the prompt is spoken") { tts.lines.contains(prompt) }
+        // The fake publishes a playback only after it started (FakeTts.speak), so this guarantees the prompt's
+        // playback is visible *and* playing; finishing it is then what opens the window.
+        awaitStartedPlaybacks(tts, timeoutMs)
         tts.finishStarted()
-        // The **conversation's** window is the mechanism; the panel's `windowOpen` is a projection of it, painted by
-        // a collector that may run a moment later. Waiting on the projection and then using the mechanism is how
-        // this test failed: `onConfirmHeard` is attributed to `openWindowId`, the conversation measures that window
-        // with the wall clock, and a phrase spoken after it expired returns null — leaving the panel on
-        // `Confirm(windowOpen=false)` forever. Wait for the thing the next line actually depends on.
         awaitWindow(conversation, timeoutMs)
-        awaitUi(controller, timeoutMs, "panel shows the open window") { it is CallUi.Confirm && it.windowOpen }
+    }
+
+    /** The card on screen right now, or a failure naming the panel state that was there instead. */
+    private fun awaitCard(controller: RealCallController, timeoutMs: Long = 20_000): CallUi.Confirm {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (true) {
+            (controller.state.value as? CallUi.Confirm)?.let { return it }
+            if (System.nanoTime() > deadline) throw AssertionError("no confirm card: ${controller.state.value}")
+            Thread.sleep(2)
+        }
+    }
+
+    /**
+     * Waits until every line the fake was asked to speak has a playback that has started.
+     *
+     * [FakeTts] records the line first and the playback after `start()`, so `lines.isEmpty` is not "the player has
+     * the sentence"; this is the observable that does mean it.
+     */
+    private fun awaitStartedPlaybacks(tts: FakeTts, timeoutMs: Long = 20_000) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (tts.playbacks.size < tts.lines.size) {
+            if (System.nanoTime() > deadline) {
+                throw AssertionError("only ${tts.playbacks.size} playback(s) for ${tts.lines.size} line(s): ${tts.lines.toList()}")
+            }
+            Thread.sleep(2)
+        }
     }
 
     /** Waits until the conversation has a confirm window open, which is what a heard phrase is attributed to. */
