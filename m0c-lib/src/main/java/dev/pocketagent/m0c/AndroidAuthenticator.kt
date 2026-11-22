@@ -36,9 +36,13 @@ class AndroidAuthenticator(
             latch.countDown()
         }
 
+        /** True when the owner never answered: the wait ran out, nobody pressed "don't allow". */
+        @Volatile
+        var timedOut = false
+
         fun await(): AuthResult {
             latch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            return result ?: AuthResult.CANCEL
+            return result ?: AuthResult.CANCEL.also { timedOut = true }
         }
     }
 
@@ -78,6 +82,19 @@ class AndroidAuthenticator(
         if (result == AuthResult.SUCCESS) lastOwnerConfirmation = approval
         service.noteAuthReturned()
         service.onMain { ui.hide() }
+        // The chat's own card must close with the capsule. Without this it stayed live until the run ended (≈20 s
+        // on 5560), and a late "Allow" there did nothing while the run later said the owner had refused.
+        service.agentEvent(
+            "agent-approval-end",
+            mapOf(
+                "approvalId" to approval.approvalId,
+                "outcome" to when {
+                    result == AuthResult.SUCCESS -> "allowed"
+                    request.timedOut -> "timeout"
+                    else -> "declined"
+                },
+            ),
+        )
         synchronized(lock) {
             if (pending === request) pending = null
         }
@@ -135,6 +152,11 @@ class AndroidAuthenticator(
     private fun current(): Pending? = synchronized(lock) { pending }
 
     companion object {
-        private const val TIMEOUT_SECONDS = 30L
+        /**
+         * How long the owner has to answer. 30 s was too tight for a person (5560: reading the card, then the PIN,
+         * ran out twice). The approval itself lives 120 s (M0cService's approvalTtlMillis); this stays well inside
+         * it so an answer given at the last second still finds a valid approval.
+         */
+        private const val TIMEOUT_SECONDS = 90L
     }
 }

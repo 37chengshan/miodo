@@ -138,6 +138,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.CrossAppUnavailable -> R.string.agent_cross_app_unavailable
         TextKey.CrossAppRequiresVirtual -> R.string.agent_cross_app_requires_virtual
         TextKey.CrossAppStageUnverified -> R.string.agent_cross_app_stage_unverified
+        TextKey.ApprovalTimedOut -> R.string.agent_approval_timed_out
         TextKey.SendDelivered -> R.string.agent_send_delivered
         TextKey.SendUnknown -> R.string.agent_send_unknown
         TextKey.SendNotSent -> R.string.agent_send_not_sent

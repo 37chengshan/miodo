@@ -120,6 +120,7 @@ object FixedTexts : Texts {
         TextKey.CrossAppUnavailable -> "This task needs more than one app. Try the steps as separate tasks."
         TextKey.CrossAppRequiresVirtual -> "This task needs a virtual screen. Connect it before trying again."
         TextKey.CrossAppStageUnverified -> "I stopped because I couldn’t verify the next app or draft."
+        TextKey.ApprovalTimedOut -> "No answer came, so I sent nothing and stopped here."
         TextKey.SendDelivered -> "Sent to ${args.getOrNull(0)}."
         TextKey.SendUnknown -> "I tapped send but couldn't confirm it arrived — please check."
         TextKey.SendNotSent -> "Not sent — the draft is still there, and I didn't retry."

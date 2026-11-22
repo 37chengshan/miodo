@@ -221,6 +221,9 @@ class EngineSession(
      */
     private val sendDrafts = dev.pocketagent.agent.crossapp.SendDraftBook()
 
+    /** The last approval ran out unanswered (set by agent-approval-end, cleared by the next approval). */
+    @Volatile private var approvalTimedOut = false
+
     /** M08b: sends whose outcome is unknown, on disk, so a reconnect or a restart cannot replay one. */
     private val sendLedger by lazy {
         dev.pocketagent.agent.crossapp.SendLedger(
@@ -971,6 +974,7 @@ class EngineSession(
      */
     private fun appLabelFor(pkg: String, p: AgentPlan): String {
         if (pkg == p.pkg) return appLabelOf(p)
+        p.subtasks.firstOrNull { it.pkg == pkg && it.app.isNotBlank() }?.let { return it.app }
         val label = runCatching {
             context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
         }.getOrNull()
@@ -2335,7 +2339,7 @@ class EngineSession(
             // the thing someone has to know before they decide whether to retry. Both, because they answer different
             // questions — and the summary comes from the record, never from a model.
             is dev.pocketagent.agent.display.LoopResult.HandedBack -> {
-                val reason = actionOutcomeKey(result.detail)?.let { texts.text(it) }
+                val reason = (timedOutKey(result) ?: actionOutcomeKey(result.detail))?.let { texts.text(it) }
                     ?: texts.text(TextKey.LoopHandedBack, handbackReason(result.reason, p))
                 val summary = stopSummaryLines()
                 if (summary.isEmpty()) reason else (listOf(reason) + summary).joinToString("\n")
@@ -2348,7 +2352,7 @@ class EngineSession(
         if (result is dev.pocketagent.agent.display.LoopResult.HandedBack) {
             // A model failure gets a short label on the card (the chat line below has the whole sentence);
             // any other handback keeps the card's own "didn't finish" line.
-            val reason = (actionOutcomeKey(result.detail) ?: LoopOutcome.cardKey(result.reason))?.let { texts.text(it) }
+            val reason = (timedOutKey(result) ?: actionOutcomeKey(result.detail) ?: LoopOutcome.cardKey(result.reason))?.let { texts.text(it) }
             mutable.update { ui ->
                 ui.copy(
                     rows = ui.rows.map { row ->
@@ -2609,6 +2613,12 @@ class EngineSession(
     }
 
     /** The reason a handback gives, as one sentence, from the shared table. */
+    /** An approval nobody answered is not a refusal: "you didn't allow it" would put words in the owner's mouth. */
+    private fun timedOutKey(result: dev.pocketagent.agent.display.LoopResult.HandedBack): TextKey? =
+        TextKey.ApprovalTimedOut.takeIf {
+            approvalTimedOut && result.reason == dev.pocketagent.agent.display.LoopHandback.DECLINED
+        }
+
     private fun handbackReason(reason: dev.pocketagent.agent.display.LoopHandback, p: AgentPlan): String =
         texts.text(
             LoopOutcome.reasonKey(reason),
@@ -3126,14 +3136,28 @@ class EngineSession(
                 say(texts.text(TextKey.AutoApproved, to))
             }
             "agent-approval" -> {
-                // The engine names the package; the card names the app the owner asked for.
+                // The engine names the package; the card names the app — the plan's, a stage's, or the launcher's
+                // label. A staged send happens in the last stage's app, which is not the plan's own package.
                 val pkg = payload.optString("app")
-                val app = plan?.takeIf { it.pkg == pkg && it.app.isNotBlank() }?.app ?: pkg.ifBlank { plan?.app ?: "" }
+                val shown = plan
+                val app = when {
+                    pkg.isBlank() -> shown?.app.orEmpty()
+                    shown != null -> appLabelFor(pkg, shown)
+                    else -> pkg
+                }
+                approvalTimedOut = false
                 val to = payload.optString("to", plan?.to ?: "")
                 val body = payload.optString("body", plan?.body ?: "")
                 mutable.update { it.copy(waiting = Waiting.Approve(app, to, body), mood = Mood.Waiting) }
                 // The loop's steps stay: rebuilding them from the plan here wiped every verified action off the card.
                 setTaskState(TaskState.NeedsYou)
+            }
+            // The owner answered, refused, or let it run out: either way the card is no longer a question.
+            "agent-approval-end" -> {
+                approvalTimedOut = payload.optString("outcome") == "timeout"
+                if (state.value.waiting is Waiting.Approve) {
+                    mutable.update { it.copy(waiting = null, mood = Mood.Working) }
+                }
             }
             "agent-flow" -> {
                 val engineState = payload.optString("state")
