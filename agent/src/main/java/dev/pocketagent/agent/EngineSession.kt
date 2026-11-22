@@ -16,6 +16,7 @@ import dev.pocketagent.agent.queue.QueuedSource
 import dev.pocketagent.agent.settings.OwnerInputOrigin
 import dev.pocketagent.agent.settings.SettingChange
 import dev.pocketagent.agent.settings.SettingId
+import dev.pocketagent.agent.settings.SettingProblem
 import dev.pocketagent.agent.settings.SettingsPort
 import dev.pocketagent.agent.settings.SettingsRequest
 import dev.pocketagent.agent.settings.SettingWriteResult
@@ -1188,7 +1189,28 @@ class EngineSession(
                             reply = settingsWriteLine(request.change, result.value)
                             mood = Mood.Done
                         }
-                        else -> {
+                        is SettingWriteResult.NeedsOwner -> {
+                            // Navigation is the whole receipt: nothing was written, and the page is where the
+                            // owner can see what the change means. A system page is Android's own screen.
+                            result.systemPage?.let { page -> runCatching { port.openSystem(page) } }
+                            result.page?.let { page -> runCatching { port.open(page) } }
+                            reply = if (result.systemPage != null) {
+                                texts.text(TextKey.SettingsOverlayPermission)
+                            } else {
+                                texts.text(TextKey.SettingsNeedsOwner)
+                            }
+                            mood = Mood.Done
+                        }
+                        is SettingWriteResult.Failed -> {
+                            if (result.problem == SettingProblem.PolicyLocked) {
+                                reply = texts.text(TextKey.SettingsPolicyLocked)
+                                mood = Mood.Done
+                            } else {
+                                reply = texts.text(TextKey.SettingsFailed)
+                                mood = Mood.Tripped
+                            }
+                        }
+                        null -> {
                             reply = texts.text(TextKey.SettingsFailed)
                             mood = Mood.Tripped
                         }
@@ -1215,6 +1237,27 @@ class EngineSession(
             else texts.text(TextKey.SettingsOwnerNameSet, value)
         SettingId.Theme -> texts.text(TextKey.SettingsThemeSet, settingsThemeWord(value))
         SettingId.LiveFps -> texts.text(TextKey.SettingsFpsSet, value)
+        // M04b: the receipts whose wording names the consequence, not just the value.
+        SettingId.AsrMode ->
+            if (value == "cloud") texts.text(TextKey.SettingsAsrCloudLine)
+            else texts.text(TextKey.SettingsSetLine, texts.text(settingsLabel(change.id)), settingsValueWord(change.id, value))
+        SettingId.TtsVoice -> texts.text(TextKey.SettingsTtsVoiceLine, settingsValueWord(change.id, value))
+        SettingId.RunMode ->
+            if (value == "virtual_only") texts.text(TextKey.SettingsRunModeVirtualLine)
+            else texts.text(TextKey.SettingsSetLine, texts.text(settingsLabel(change.id)), settingsValueWord(change.id, value))
+        SettingId.KeepAwake ->
+            if (value == "true") texts.text(TextKey.SettingsKeepAwakeOn)
+            else texts.text(TextKey.SettingsSetLine, texts.text(settingsLabel(change.id)), settingsValueWord(change.id, value))
+        SettingId.MuteTaskApp ->
+            if (value == "true") texts.text(TextKey.SettingsMuteOn)
+            else texts.text(TextKey.SettingsSetLine, texts.text(settingsLabel(change.id)), settingsValueWord(change.id, value))
+        SettingId.AccessibilityRepair ->
+            if (value == "ask_first") texts.text(TextKey.SettingsRepairAskFirstLine)
+            else texts.text(TextKey.SettingsSetLine, texts.text(settingsLabel(change.id)), settingsValueWord(change.id, value))
+        // M04b: the remaining second-batch ids use the generic sentence, with label and value word from resources.
+        SettingId.TtsSystemFallback, SettingId.ApprovalMode,
+        SettingId.ApprovalSendPreview, SettingId.LiveOverlay ->
+            texts.text(TextKey.SettingsSetLine, texts.text(settingsLabel(change.id)), settingsValueWord(change.id, value))
     }
 
     /** The read-back answer, one short sentence per requested id, in the enum's order so it is stable. */
@@ -1230,8 +1273,69 @@ class EngineSession(
                     else texts.text(TextKey.SettingsGetOwnerName, value)
                 SettingId.Theme -> texts.text(TextKey.SettingsGetTheme, settingsThemeWord(value ?: "system"))
                 SettingId.LiveFps -> texts.text(TextKey.SettingsGetFps, value ?: "60")
+                // M04b: the generic line; a missing answer falls back to the id's default, never an empty word.
+                SettingId.AsrMode, SettingId.TtsVoice, SettingId.TtsSystemFallback, SettingId.ApprovalMode,
+                SettingId.ApprovalSendPreview, SettingId.RunMode, SettingId.LiveOverlay, SettingId.KeepAwake,
+                SettingId.MuteTaskApp, SettingId.AccessibilityRepair ->
+                    texts.text(
+                        TextKey.SettingsGetLine,
+                        texts.text(settingsLabel(id)),
+                        settingsValueWord(id, value ?: settingsDefaultWire(id)),
+                    )
             }
         }.joinToString(" ")
+
+    /** The owner-facing label of a second-batch setting, from the shared resource table. */
+    private fun settingsLabel(id: SettingId): TextKey = when (id) {
+        SettingId.AsrMode -> TextKey.SettingsLabelAsr
+        SettingId.TtsVoice -> TextKey.SettingsLabelTtsVoice
+        SettingId.TtsSystemFallback -> TextKey.SettingsLabelTtsFallback
+        SettingId.ApprovalMode -> TextKey.SettingsLabelApproval
+        SettingId.ApprovalSendPreview -> TextKey.SettingsLabelSendPreview
+        SettingId.RunMode -> TextKey.SettingsLabelRunMode
+        SettingId.LiveOverlay -> TextKey.SettingsLabelOverlay
+        SettingId.KeepAwake -> TextKey.SettingsLabelKeepAwake
+        SettingId.MuteTaskApp -> TextKey.SettingsLabelMute
+        SettingId.AccessibilityRepair -> TextKey.SettingsLabelRepair
+        // The first batch has its own sentences and never reaches the generic line.
+        SettingId.AgentName, SettingId.OwnerName, SettingId.Theme, SettingId.LiveFps -> TextKey.SettingsFailed
+    }
+
+    /** The localized word for a second-batch value; a value outside the id's set is shown as itself. */
+    private fun settingsValueWord(id: SettingId, value: String): String = when (id) {
+        SettingId.TtsSystemFallback, SettingId.ApprovalSendPreview, SettingId.LiveOverlay,
+        SettingId.KeepAwake, SettingId.MuteTaskApp ->
+            texts.text(if (value == "true") TextKey.SettingsValueOn else TextKey.SettingsValueOff)
+        SettingId.AsrMode -> texts.text(
+            when (value) {
+                "auto" -> TextKey.SettingsAsrAuto
+                "offline" -> TextKey.SettingsAsrOffline
+                else -> TextKey.SettingsAsrCloud
+            },
+        )
+        SettingId.ApprovalMode ->
+            texts.text(if (value == "hands_off") TextKey.SettingsApprovalHandsOff else TextKey.SettingsApprovalEvery)
+        SettingId.RunMode -> texts.text(
+            when (value) {
+                "virtual_only" -> TextKey.SettingsRunVirtual
+                "foreground" -> TextKey.SettingsRunForeground
+                else -> TextKey.SettingsRunAuto
+            },
+        )
+        SettingId.AccessibilityRepair ->
+            texts.text(if (value == "allowed") TextKey.SettingsRepairAllowed else TextKey.SettingsRepairAskFirst)
+        // A proper noun: the provider spells its voices, so the runtime does not translate them.
+        SettingId.TtsVoice -> value.replaceFirstChar { it.uppercaseChar() }
+        else -> value
+    }
+
+    /** The value a second-batch id reads as when a store cannot answer. */
+    private fun settingsDefaultWire(id: SettingId): String = when (id) {
+        SettingId.AsrMode, SettingId.RunMode -> "auto"
+        SettingId.TtsVoice -> "stella"
+        SettingId.AccessibilityRepair -> "ask_first"
+        else -> "true"
+    }
 
     /** The localized word for one appearance mode; an unexpected value is shown as itself rather than guessed. */
     private fun settingsThemeWord(value: String): String = texts.text(

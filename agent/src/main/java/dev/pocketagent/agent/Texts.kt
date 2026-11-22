@@ -445,6 +445,59 @@ enum class TextKey {
     SettingsThemeLight,
     SettingsThemeDark,
 
+    // ---- M04b: the second batch's replies ----
+
+    /** "Now %1$s: %2$s." — one generic sentence for a second-batch setting's current value. */
+    SettingsGetLine,
+    /** "%1$s is now %2$s." — one generic receipt for a second-batch setting that was written. */
+    SettingsSetLine,
+    /** "That one needs your own confirmation — opening the settings page." — between NeedsOwner and navigation. */
+    SettingsNeedsOwner,
+    /** "Overlay permission is not granted; allow it in system settings, then open the preview." */
+    SettingsOverlayPermission,
+    /** "Screen-derived sends always ask you to review them; that cannot be turned off." */
+    SettingsPolicyLocked,
+
+    /** The owner-facing names of the second-batch settings, used by the generic get/set sentences. */
+    SettingsLabelAsr,
+    SettingsLabelTtsVoice,
+    SettingsLabelTtsFallback,
+    SettingsLabelApproval,
+    SettingsLabelSendPreview,
+    SettingsLabelRunMode,
+    SettingsLabelOverlay,
+    SettingsLabelKeepAwake,
+    SettingsLabelMute,
+    SettingsLabelRepair,
+
+    /** The words a second-batch value is shown with. */
+    SettingsValueOn,
+    SettingsValueOff,
+    SettingsAsrAuto,
+    SettingsAsrOffline,
+    SettingsAsrCloud,
+    SettingsApprovalEvery,
+    SettingsApprovalHandsOff,
+    SettingsRunAuto,
+    SettingsRunVirtual,
+    SettingsRunForeground,
+    SettingsRepairAskFirst,
+    SettingsRepairAllowed,
+
+    // M04b: the receipts whose wording carries an impact or a destination, not just a value.
+    /** "Audio is sent to the voice provider for cloud recognition." — cloud ASR turns the network on. */
+    SettingsAsrCloudLine,
+    /** "Switched to %1$s. You can preview it now." — a voice change, with the name. */
+    SettingsTtsVoiceLine,
+    /** "The next task will run on the virtual display." */
+    SettingsRunModeVirtualLine,
+    /** "Okay — the screen will stay on while a task runs." */
+    SettingsKeepAwakeOn,
+    /** "I'll try to mute the target app during background tasks." */
+    SettingsMuteOn,
+    /** "I'll ask you before repairing the connection." */
+    SettingsRepairAskFirstLine,
+
     /** The preview/demo plan [FixedPlanner] and [FakeAgentSession] hand out. */
     DemoTitle,
     DemoApp,

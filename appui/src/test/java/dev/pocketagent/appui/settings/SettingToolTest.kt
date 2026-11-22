@@ -17,6 +17,7 @@ import dev.pocketagent.agent.settings.SettingProblem
 import dev.pocketagent.agent.settings.SettingWriteResult
 import dev.pocketagent.agent.settings.SettingsPage
 import dev.pocketagent.agent.settings.SettingsPort
+import dev.pocketagent.agent.settings.SystemPage
 import dev.pocketagent.llm.StopReason
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -98,6 +99,7 @@ class SettingToolTest {
         val writes = CopyOnWriteArrayList<SettingChange>()
         val reads = CopyOnWriteArrayList<Set<SettingId>>()
         val opens = CopyOnWriteArrayList<SettingsPage>()
+        val systemOpens = CopyOnWriteArrayList<SystemPage>()
         var failWrites = false
 
         override fun read(ids: Set<SettingId>): Map<SettingId, String?> {
@@ -113,6 +115,10 @@ class SettingToolTest {
 
         override fun open(page: SettingsPage) {
             opens += page
+        }
+
+        override fun openSystem(page: SystemPage) {
+            systemOpens += page
         }
     }
 

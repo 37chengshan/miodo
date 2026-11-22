@@ -1,26 +1,42 @@
 package dev.pocketagent.appui.settings
 
 import android.content.Context
+import android.net.Uri
+import android.provider.Settings
 import dev.pocketagent.agent.settings.SettingChange
 import dev.pocketagent.agent.settings.SettingId
 import dev.pocketagent.agent.settings.SettingProblem
 import dev.pocketagent.agent.settings.SettingWriteResult
 import dev.pocketagent.agent.settings.SettingsPage
 import dev.pocketagent.agent.settings.SettingsPort
+import dev.pocketagent.agent.settings.SystemPage
+import dev.pocketagent.agent.RunMode
+import dev.pocketagent.appui.LiveOverlay
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.ui.AppearancePrefs
 import dev.pocketagent.appui.ui.LiveFpsPref
+import dev.pocketagent.appui.ui.RunModePref
+import dev.pocketagent.m0c.HandsOffPref
+import dev.pocketagent.m0c.SendPreviewPref
+import dev.pocketagent.m0c.care.AccessibilityConsentPrefs
+import dev.pocketagent.m0c.care.CareSettings
+import dev.pocketagent.m0c.care.RepairConsent
+import dev.pocketagent.secrets.PrefsKeyValueStore
+import dev.pocketagent.voice.TtsInput
+import dev.pocketagent.voice.VoiceMode
+import dev.pocketagent.voice.VoiceSettings
 
 /**
- * M04: the first batch of Miodo's own settings, read and written through the stores the pages already use.
+ * M04/M04b: Miodo's own settings, read and written through the stores the pages already use.
  *
- * Compatible by construction: it writes the same SharedPreferences files and keys as `Names`, `AppearancePrefs`
- * and `LiveFpsPref`, so a name set by saying it and a name set on the naming card are the same value, and a
- * preference written here survives a restart exactly like one written by a page.
+ * Compatible by construction: it writes the same SharedPreferences files and keys as the naming card, the
+ * appearance page, the live preview, the run-mode page, the approval switch and the care page. A value set by
+ * saying it and a value set on a page are therefore one value, and a preference written here survives a restart
+ * exactly like one written by a page.
  *
- * [write] reads the value back before answering. The stores update synchronously in memory and the state holders
- * listen for the change, so the owner's screen refreshes without a relaunch — and a store that failed to keep the
- * value (a full disk, a modified file) becomes a failure line instead of a promise.
+ * [write] reads the value back before answering, and never reports a write that needs the owner as done: some
+ * changes return [SettingWriteResult.NeedsOwner] with the page (or Android's screen) where the owner can see what
+ * it means. Nothing is written in that case.
  */
 class AppSettingsPort(
     context: Context,
@@ -31,12 +47,22 @@ class AppSettingsPort(
      * store adapter. Until the host installs a handler, an open request fails honestly (see [open]).
      */
     var openPage: ((SettingsPage) -> Unit)? = null,
+    /** Where a system screen goes; null falls back to the matching Android intent. */
+    var openSystemPage: ((SystemPage) -> Unit)? = null,
+    /**
+     * Whether Android lets this app draw over other apps. A seam because the OS permission has no unit-test
+     * answer; production reads the same `Settings.canDrawOverlays` the preview itself asks.
+     */
+    private val canDrawOverlays: () -> Boolean = { Settings.canDrawOverlays(context.applicationContext) },
 ) : SettingsPort {
 
     private val app = context.applicationContext
     private val names = app.getSharedPreferences(SettingsKeys.NAMES, Context.MODE_PRIVATE)
     private val look = app.getSharedPreferences(AppearancePrefs.PREFS, Context.MODE_PRIVATE)
     private val main = app.getSharedPreferences(SettingsKeys.APP, Context.MODE_PRIVATE)
+    private val voice = VoiceSettings(
+        PrefsKeyValueStore(app.getSharedPreferences(VoiceSettings.PREFS, Context.MODE_PRIVATE)),
+    )
 
     override fun read(ids: Set<SettingId>): Map<SettingId, String?> = ids.associateWith { id ->
         when (id) {
@@ -51,6 +77,28 @@ class AppSettingsPort(
                 val fps = main.getInt(LiveFpsPref.KEY, DEFAULT_FPS)
                 if (fps.toString() in SettingId.FPS) fps.toString() else DEFAULT_FPS.toString()
             }
+
+            // ---- M04b: second batch, each mapped from the store's own vocabulary to the wire words ----
+            SettingId.AsrMode -> when (voice.mode) {
+                VoiceMode.Auto -> "auto"
+                VoiceMode.OnDevice -> "offline"
+                VoiceMode.Cloud -> "cloud"
+            }
+            SettingId.TtsVoice -> TtsInput.settings(app).voice.trim().lowercase()
+                .takeIf { it in SettingId.TTS_VOICES } ?: DEFAULT_TTS_VOICE
+            SettingId.TtsSystemFallback -> TtsInput.settings(app).systemFallback.toString()
+            SettingId.ApprovalMode -> if (HandsOffPref.get(app)) "hands_off" else "every"
+            SettingId.ApprovalSendPreview -> SendPreviewPref.get(app).toString()
+            SettingId.RunMode -> when (RunModePref.get(app)) {
+                RunMode.Auto -> "auto"
+                RunMode.VirtualOnly -> "virtual_only"
+                RunMode.Foreground -> "foreground"
+            }
+            SettingId.LiveOverlay -> LiveOverlay.enabled(app).toString()
+            SettingId.KeepAwake -> CareSettings(app).keepAwakeEnabled.toString()
+            SettingId.MuteTaskApp -> CareSettings(app).muteEnabled.toString()
+            SettingId.AccessibilityRepair ->
+                if (AccessibilityConsentPrefs(app).consent == RepairConsent.Allowed) "allowed" else "ask_first"
         }
     }
 
@@ -64,10 +112,70 @@ class AppSettingsPort(
                     ?: return SettingWriteResult.Failed(SettingProblem.InvalidValue)
                 main.edit().putInt(LiveFpsPref.KEY, fps).apply()
             }
+
+            // ---- M04b ----
+            SettingId.AsrMode -> voice.mode = when (change.value) {
+                "auto" -> VoiceMode.Auto
+                "offline" -> VoiceMode.OnDevice
+                else -> VoiceMode.Cloud
+            }
+            SettingId.TtsVoice -> TtsInput.settings(app).setVoice(change.value)
+            SettingId.TtsSystemFallback ->
+                TtsInput.settings(app).setSystemFallback(change.value.toBooleanStrict())
+            SettingId.ApprovalMode -> {
+                // Loosening the approval never happens by sentence: the owner has to see the page that says what
+                // hands-off skips. Tightening (back to "every") is safe and applies at once.
+                if (change.value == "hands_off") {
+                    return SettingWriteResult.NeedsOwner(page = SettingsPage.Approval)
+                }
+                HandsOffPref.set(app, false)
+            }
+            SettingId.ApprovalSendPreview -> {
+                // §5: the screen-derived preview is locked on. A sentence cannot turn it off; the page cannot
+                // either, because the gate it protects is the one that shows the owner what is about to be sent.
+                if (change.value == "false") {
+                    return SettingWriteResult.Failed(SettingProblem.PolicyLocked)
+                }
+                SendPreviewPref.set(app, true)
+            }
+            SettingId.RunMode -> {
+                // A mode that can take the owner's screen is a change they have to confirm where the page can
+                // explain it; virtual-only never takes over the main screen, so it applies directly.
+                if (change.value != "virtual_only") {
+                    return SettingWriteResult.NeedsOwner(page = SettingsPage.RunMode)
+                }
+                RunModePref.set(app, RunMode.VirtualOnly)
+            }
+            SettingId.LiveOverlay -> {
+                val on = change.value.toBooleanStrict()
+                if (on && !canDrawOverlays()) {
+                    return SettingWriteResult.NeedsOwner(systemPage = SystemPage.OverlayPermission)
+                }
+                LiveOverlay.setEnabled(app, on)
+            }
+            SettingId.KeepAwake -> CareSettings(app).keepAwakeEnabled = change.value.toBooleanStrict()
+            SettingId.MuteTaskApp -> CareSettings(app).muteEnabled = change.value.toBooleanStrict()
+            SettingId.AccessibilityRepair -> {
+                // Persistently repairing a connection writes a system setting; that is the owner's call on the
+                // page. Turning it back to "ask first" is the tighter direction and applies at once.
+                if (change.value == "allowed") {
+                    return SettingWriteResult.NeedsOwner(page = SettingsPage.Care)
+                }
+                AccessibilityConsentPrefs(app).apply {
+                    consent = RepairConsent.AskFirst
+                    asked = true
+                }
+            }
         }
-        // Read back what the store *holds*, not the effective value: clearing a name stores "" and a getter that
-        // falls back to the app name would then look like the write was ignored.
-        val stored = stored(change.id)
+        // Read back what the store *holds*, not just what a getter would say: a store that silently kept the old
+        // value is a failed write, not a success the owner was told about.
+        val stored = when (change.id) {
+            SettingId.AgentName -> names.getString(SettingsKeys.NAMES_AGENT, "").orEmpty()
+            SettingId.OwnerName -> names.getString(SettingsKeys.NAMES_USER, "").orEmpty()
+            SettingId.Theme -> look.getString(AppearancePrefs.K_MODE, null)
+            SettingId.LiveFps -> main.getInt(LiveFpsPref.KEY, -1).toString()
+            else -> read(setOf(change.id))[change.id]
+        }
         return if (stored == change.value) SettingWriteResult.Written(change.value)
         else SettingWriteResult.Failed(SettingProblem.InvalidValue)
     }
@@ -77,15 +185,24 @@ class AppSettingsPort(
         handler(page)
     }
 
-    private fun stored(id: SettingId): String? = when (id) {
-        SettingId.AgentName -> names.getString(SettingsKeys.NAMES_AGENT, "").orEmpty()
-        SettingId.OwnerName -> names.getString(SettingsKeys.NAMES_USER, "").orEmpty()
-        SettingId.Theme -> look.getString(AppearancePrefs.K_MODE, null)
-        SettingId.LiveFps -> main.getInt(LiveFpsPref.KEY, -1).toString()
+    override fun openSystem(page: SystemPage) {
+        openSystemPage?.let { handler ->
+            handler(page)
+            return
+        }
+        when (page) {
+            SystemPage.OverlayPermission -> app.startActivity(
+                android.content.Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${app.packageName}"),
+                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
     }
 
     private companion object {
         const val DEFAULT_FPS = 60
+        const val DEFAULT_TTS_VOICE = "stella"
     }
 }
 
@@ -108,6 +225,6 @@ internal object SettingsKeys {
     const val NAMES_USER = "user"
     const val NAMES_ASKED = "asked"
 
-    /** The app's own preferences file: the live preview rate already lives here. */
+    /** The app's own preferences file: the live preview rate, run mode, hands-off and care switches live here. */
     const val APP = "app"
 }
