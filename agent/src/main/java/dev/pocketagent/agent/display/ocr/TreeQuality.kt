@@ -4,6 +4,8 @@
  *   Source:  core/src/main/kotlin/com/wangzan101/mika/core/uistate/TreeQuality.kt
  *   Apache-2.0, Copyright Mika authors. See third_party/mika/LICENSE and NOTICE.
  *
+ * Updated to Mika 3f83a39b (2026-11-22): a rich-named tree is not downgraded by a few unnamed controls.
+ *
  * Changes from upstream:
  *  - package moved to dev.pocketagent.agent.display.ocr
  *  - the snapshot/元素 types are ours ([OcrScreen], [OcrNode]) and carry **pixel** bounds rather than Mika's
@@ -50,6 +52,9 @@ object TreeAdequacy {
     /** Fewer named elements than this is undecidable: a simple page with a few words looks like a tree that lost a piece. */
     private const val ENOUGH_NAMED = 6
 
+    /** This many named elements is plainly enough text: a few unnamed controls do not make it "missing a piece". */
+    private const val RICH_NAMED = 20
+
     /** A subtree with no text at all covering this much of the screen (0–1) is a blind area. */
     private const val BLIND_AREA = 0.2
 
@@ -67,7 +72,10 @@ object TreeAdequacy {
         val controls = s.nodes.filter { it.clickable || it.editable }
         // A resource id is a developer's handle, not a name a person would recognise.
         val namedControls = controls.count { it.name.isNotBlank() || !it.placeholder.isNullOrBlank() }
-        if (controls.isNotEmpty() && (namedControls == 0 || (controls.size >= 4 && namedControls * 3 <= controls.size))) {
+        // A page rich in named text (a product list: titles, prices) is readable by ref even when a few of its
+        // controls have no name; downgrading it only paid for an OCR pass the model did not need.
+        val richNamed = named.size >= RICH_NAMED
+        if (!richNamed && controls.isNotEmpty() && (namedControls == 0 || (controls.size >= 4 && namedControls * 3 <= controls.size))) {
             return TreeCheck(if (named.isEmpty()) TreeQuality.Unusable else TreeQuality.Partial, "unlabeled_controls")
         }
         if (named.isEmpty()) return TreeCheck(TreeQuality.Unusable, "no_text")
