@@ -1,12 +1,16 @@
 package dev.pocketagent.appui.ui
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -39,6 +43,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -63,6 +68,7 @@ import dev.pocketagent.agent.LiveStream
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import dev.pocketagent.appui.mascot.MascotState
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -80,6 +86,15 @@ data class LiveStatus(val step: String?, val done: Int, val total: Int, val need
 private val WINDOW_WIDTH = 112.dp
 private val EDGE = 12.dp
 
+internal fun AnimatedContentTransitionScope<Boolean>.liveFormMotion(reduced: Boolean, rightSide: Boolean): ContentTransform {
+    if (reduced) return (EnterTransition.None togetherWith ExitTransition.None).using(null)
+    val origin = TransformOrigin(if (rightSide) 1f else 0f, 0.5f)
+    return (fadeIn(tween(150, easing = HomeMotion.easeOut)) +
+        scaleIn(spring(.9f, 500f), initialScale = .96f, transformOrigin = origin)) togetherWith
+        (fadeOut(tween(110, easing = HomeMotion.easeOut)) +
+            scaleOut(tween(110, easing = HomeMotion.easeOut), targetScale = .96f, transformOrigin = origin))
+}
+
 /**
  * The floating live window over the page. [topInset]/[bottomInset] keep it off the header and the message field.
  * The window remembers where the owner put it and snaps to the nearer side when let go.
@@ -95,6 +110,7 @@ fun FloatingLive(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+    val reduce = rememberReducedMotion()
     val haptics = LocalHapticFeedback.current
     // At large text sizes the open window would sit on the task card's words: it starts as the capsule there.
     val fontScale = LocalDensity.current.fontScale
@@ -112,45 +128,56 @@ fun FloatingLive(
         // Starts low on the right, beside the task card it pictures (the newest rows), not over what was just said.
         var yFraction by rememberSaveable { mutableStateOf(1f) }
         val scope = rememberCoroutineScope()
-        val pos = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
-        fun rest(): Offset {
-            val x = if (rightSide) area.width - size.width - edge else edge
-            val span = (bottomLimit - size.height - top).coerceAtLeast(0f)
-            return Offset(x, top + span * yFraction)
+        // Fractions keep the anchored edge fixed even while the capsule and video window are changing size.
+        val pos = remember { Animatable(Offset(if (rightSide) 1f else 0f, yFraction), Offset.VectorConverter) }
+        var dragging by remember { mutableStateOf(false) }
+        LaunchedEffect(rightSide, yFraction, dragging, reduce, status.needsYou) {
+            if (dragging || status.needsYou) return@LaunchedEffect
+            val target = Offset(if (rightSide) 1f else 0f, yFraction)
+            if (reduce) pos.snapTo(target) else pos.animateTo(target, spring(.9f, 500f, visibilityThreshold = Offset(.001f, .001f)))
         }
-        // The first placement is a snap, and the window stays invisible until then: animating from Offset.Zero made it
-        // fly in from the top-left corner every time a task started (5560, 2026-11-21).
-        var placed by remember { mutableStateOf(false) }
-        LaunchedEffect(size, area, top, bottomLimit, rightSide, yFraction, collapsed) {
-            if (size.width <= 0) return@LaunchedEffect
-            if (placed) pos.animateTo(rest(), spring(.8f, 380f)) else { pos.snapTo(rest()); placed = true }
+        fun horizontalSpan() = (area.width - 2 * edge - size.width).coerceAtLeast(0f)
+        fun verticalSpan() = (bottomLimit - top - size.height).coerceAtLeast(0f)
+        fun settleDrag() {
+            rightSide = pos.value.x > .5f
+            yFraction = pos.value.y.coerceIn(0f, 1f)
+            dragging = false
         }
-        Box(
+        if (!status.needsYou) Box(
             Modifier
-                .offset { IntOffset(pos.value.x.roundToInt(), pos.value.y.roundToInt()) }
-                .graphicsLayer { alpha = if (placed) 1f else 0f }
+                .offset {
+                    val x = edge + horizontalSpan() * pos.value.x.coerceIn(0f, 1f)
+                    val y = top + verticalSpan() * pos.value.y.coerceIn(0f, 1f)
+                    IntOffset(x.roundToInt(), y.roundToInt())
+                }
+                .graphicsLayer { alpha = if (size.width > 0) 1f else 0f }
                 .onSizeChanged { size = it }
-                .pointerInput(Unit) {
+                .pointerInput(area, top, bottomLimit) {
                     detectDragGestures(
-                        onDrag = { change, delta -> change.consume(); scope.launch { pos.snapTo(pos.value + delta) } },
-                        onDragEnd = {
-                            val center = pos.value.x + size.width / 2f
-                            rightSide = center > area.width / 2f
-                            val span = (bottomLimit - size.height - top).coerceAtLeast(1f)
-                            yFraction = ((pos.value.y - top) / span).coerceIn(0f, 1f)
-                            scope.launch { pos.animateTo(rest(), spring(.75f, 420f)) }
+                        onDragStart = {
+                            dragging = true
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) { pos.stop() }
                         },
+                        onDrag = { change, delta ->
+                            change.consume()
+                            val x = pos.value.x + delta.x / horizontalSpan().coerceAtLeast(1f)
+                            val y = pos.value.y + delta.y / verticalSpan().coerceAtLeast(1f)
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                pos.snapTo(Offset(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f)))
+                            }
+                        },
+                        onDragEnd = ::settleDrag,
+                        onDragCancel = ::settleDrag,
                     )
                 },
         ) {
-            // While it needs the owner, the approval card in the chat carries the picture: the window shrinks away
-            // instead of saying so, and comes back once that is answered.
-            AnimatedVisibility(!status.needsYou, enter = fadeIn(tween(180)) + scaleIn(spring(.8f, 420f), .8f),
-                exit = fadeOut(tween(140)) + scaleOut(tween(180, easing = FastOutSlowInEasing), .8f)) {
-            AnimatedContent(collapsed, transitionSpec = { (fadeIn(tween(160)) + scaleIn(spring(.8f, 500f), .85f)) togetherWith (fadeOut(tween(110)) + scaleOut(targetScale = .9f)) }, label = "liveForm") { small ->
-                if (small) LiveCapsule(status, onExpand = { collapsed = false })
-                else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true }, stream = stream, caption = false)
-            }
+            val anchor = if (rightSide) Alignment.CenterEnd else Alignment.CenterStart
+            AnimatedContent(collapsed, contentAlignment = anchor,
+                transitionSpec = { liveFormMotion(reduce, rightSide) }, label = "liveForm") { small ->
+                val active = size.width > 0 && small == collapsed
+                if (small) LiveCapsule(status, onExpand = { collapsed = false }, enabled = active)
+                else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true },
+                    stream = if (active) stream else null, caption = false, enabled = active)
             }
         }
     }
@@ -158,7 +185,7 @@ fun FloatingLive(
 
 /** The open form: the picture, a Live badge, the current step, a collapse button. */
 @Composable
-internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () -> Unit, onCollapse: () -> Unit, stream: LiveStream? = null, caption: Boolean = true) {
+internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () -> Unit, onCollapse: () -> Unit, stream: LiveStream? = null, caption: Boolean = true, enabled: Boolean = true) {
     val t = tint
     val shape = RoundedCornerShape(18.dp)
     val ring = if (status.needsYou) t.amber else if (t.dark) Color.White.copy(alpha = .14f) else Color.Black.copy(alpha = .08f)
@@ -169,7 +196,7 @@ internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () ->
             .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = .18f), spotColor = Color.Black.copy(alpha = .18f))
             .clip(shape).background(Color(0xFF111214))
             .border(if (status.needsYou) 2.dp else 0.5.dp, ring, shape)
-            .clickable(role = Role.Button, onClickLabel = openLabel, onClick = onOpen)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = openLabel, onClick = onOpen)
             .semantics { contentDescription = openLabel; if (status.needsYou) stateDescription = needs },
     ) {
         FramePicture(frame, Modifier.fillMaxWidth().aspectRatio(frameAspect(frame, stream)), stream = stream)
@@ -184,7 +211,7 @@ internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () ->
         LiveBadge(Modifier.align(Alignment.TopStart).padding(6.dp), amber = status.needsYou)
         // Collapse: a small mark, a full 40 dp target in the corner.
         val collapse = stringResource(R.string.live_collapse)
-        Box(Modifier.align(Alignment.TopEnd).size(40.dp).clickable(role = Role.Button, onClickLabel = collapse, onClick = onCollapse)
+        Box(Modifier.align(Alignment.TopEnd).size(40.dp).clickable(enabled = enabled, role = Role.Button, onClickLabel = collapse, onClick = onCollapse)
             .semantics { contentDescription = collapse }, contentAlignment = Alignment.Center) {
             Box(Modifier.size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = .45f)), contentAlignment = Alignment.Center) {
                 GlyphIcon(Glyph.Minus, Color.White, size = 12.dp, weight = 2.dp)
@@ -195,7 +222,7 @@ internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () ->
 
 /** The collapsed form: the cat and how far it is, amber when it needs the owner. */
 @Composable
-internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit) {
+internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Boolean = true) {
     val t = tint
     val expand = stringResource(R.string.live_expand)
     val needs = stringResource(R.string.live_needs_you)
@@ -204,7 +231,7 @@ internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit) {
             .shadow(14.dp, CircleShape, ambientColor = Color.Black.copy(alpha = .16f), spotColor = Color.Black.copy(alpha = .16f))
             .clip(CircleShape).background(if (status.needsYou) t.amberSoft else t.card)
             .border(if (status.needsYou) 1.5.dp else 0.5.dp, if (status.needsYou) t.amber else if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .06f), CircleShape)
-            .clickable(role = Role.Button, onClickLabel = expand, onClick = onExpand)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = expand, onClick = onExpand)
             .semantics { contentDescription = expand; if (status.needsYou) stateDescription = needs }
             .padding(start = 6.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -239,7 +266,7 @@ fun frameAspect(frame: LiveFrame?, stream: LiveStream? = null): Float =
 
 /** The video: a TextureView (it clips and scales with Compose, unlike a SurfaceView) whose Surface the stream draws on. */
 @Composable
-private fun StreamView(stream: LiveStream, modifier: Modifier, painted: Boolean = true, onPainted: () -> Unit = {}) {
+private fun StreamView(stream: LiveStream, modifier: Modifier, onPainted: () -> Unit = {}) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val fps by dev.pocketagent.appui.ui.LiveFpsPref.current.collectAsState()
     LaunchedEffect(Unit) { dev.pocketagent.appui.ui.LiveFpsPref.load(ctx) }
@@ -262,7 +289,7 @@ private fun StreamView(stream: LiveStream, modifier: Modifier, painted: Boolean 
                 override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) { paintedNow() }
             }
         }
-    }, modifier, update = { it.alpha = if (painted) 1f else 0f })
+    }, modifier)
 }
 
 /**
@@ -274,10 +301,18 @@ fun FramePicture(frame: LiveFrame?, modifier: Modifier = Modifier, showTap: Bool
     val t = tint
     val reduce = rememberReducedMotion()
     Box(modifier.background(Color(0xFF111214)), contentAlignment = Alignment.Center) {
-        // Until the video's first picture lands, the newest still (or the waiting line) shows through instead of a
-        // black block; the video then covers it.
+        // The surface stays attached while only the placeholder fades after a decoded frame reaches the view.
         var painted by remember(stream) { mutableStateOf(false) }
-        if (stream == null || !painted) {
+        if (stream != null) key(stream) {
+            StreamView(stream, Modifier.fillMaxSize(), onPainted = { if (!painted) painted = true })
+        }
+        val placeholder by animateFloatAsState(if (painted) 0f else 1f,
+            if (reduce || !painted) snap() else tween(130, easing = HomeMotion.easeOut), label = "livePlaceholder")
+        if (!painted || placeholder > 0f) Box(
+            Modifier.matchParentSize().graphicsLayer { alpha = if (painted) placeholder else 1f }
+                .background(Color(0xFF111214)),
+            contentAlignment = Alignment.Center,
+        ) {
             if (frame == null) {
                 BasicText(stringResource(R.string.live_waiting_frame), Modifier.padding(8.dp),
                     style = TextStyle(color = Color.White.copy(alpha = .6f), fontSize = IosType.caption2))
@@ -286,7 +321,6 @@ fun FramePicture(frame: LiveFrame?, modifier: Modifier = Modifier, showTap: Bool
                 Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
         }
-        if (stream != null) StreamView(stream, Modifier.fillMaxSize(), painted = painted, onPainted = { if (!painted) painted = true })
         val tap = frame?.tap
         if (showTap && tap != null) {
             val k = remember(frame.seq) { Animatable(if (reduce) 1f else 0f) }

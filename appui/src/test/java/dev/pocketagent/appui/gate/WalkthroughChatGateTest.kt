@@ -10,6 +10,10 @@ import androidx.compose.ui.test.performTextInput
 import dev.pocketagent.agent.AgentSession
 import dev.pocketagent.agent.AgentUiState
 import dev.pocketagent.agent.Row
+import dev.pocketagent.agent.TaskState
+import dev.pocketagent.agent.display.RunPhase
+import dev.pocketagent.agent.display.RunProgress
+import dev.pocketagent.agent.display.WaitReason
 import dev.pocketagent.appui.glass.Shaders
 import dev.pocketagent.appui.ui.ChatPage
 import dev.pocketagent.appui.ui.LocalTint
@@ -53,7 +57,9 @@ class WalkthroughChatGateTest {
         }
         fun owner(text: String) = flow.update { it.copy(rows = it.rows + Row.User(next++, text)) }
         override fun answer(text: String, reply: String) {}
-        override fun stop() {}; override fun allow() {}; override fun deny() {}; override fun dismissHandoff() {}; override fun reset() {}
+        var stops = 0
+        override fun stop() { stops++ }
+        override fun allow() {}; override fun deny() {}; override fun dismissHandoff() {}; override fun reset() {}
         override fun restore(rows: List<Row>) = false; override fun close() {}
         override fun quoteLast(quote: dev.pocketagent.agent.Quote) {}
     }
@@ -81,6 +87,22 @@ class WalkthroughChatGateTest {
         compose.mainClock.advanceTimeBy(800)
         assertEquals(2, s.said.size)
         assertEquals("对了，我该怎么称呼你？", s.said.last())
+    }
+
+    @Test fun stoppingDuringTransitionKeepsStopActionReachable() {
+        val task = Row.Task(2, "检查连接", "设置", "com.android.settings", emptyList(), emptyList(),
+            TaskState.Running, System.currentTimeMillis())
+        val session = Rec(listOf(Row.User(1, "检查连接"), task))
+        compose.mainClock.autoAdvance = false
+        show(session)
+        compose.mainClock.advanceTimeBy(500)
+        session.flow.update {
+            it.copy(progress = RunProgress("test", RunPhase.WaitingForContent, WaitReason.ElementsMissing))
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithContentDescription("停止").performClick()
+        assertEquals(1, session.stops)
     }
 
     /** The ready card is the empty page's; once the owner has written anything it gives way to the notice. */

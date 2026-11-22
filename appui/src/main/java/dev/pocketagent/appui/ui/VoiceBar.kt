@@ -112,13 +112,14 @@ fun RecordingBar(
                     Modifier.clearAndSetSemantics { contentDescription = elapsed },
                     style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium),
                 )
-                Wave(phase.level, 1f, Modifier.weight(1f))
+                Wave(1f, Modifier.weight(1f)) { phase.level }
                 BarAction(Glyph.Stop, stringResource(R.string.voice_bar_stop), t.solid, t.onSolid, 36.dp, onClick = onStop)
                 BarAction(Glyph.ArrowUp, stringResource(R.string.voice_bar_send), t.blue, Color.White, 36.dp, onClick = onSend)
             }
             BarPhase.Transcribing -> {
-                val ph = rememberInfiniteTransition(label = "transcribing").animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "t")
-                Wave(ph.value * 0.35f, 0.35f, Modifier.weight(1f), still = reduce)
+                val pulse = if (reduce) null else rememberInfiniteTransition(label = "transcribing")
+                    .animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "t")
+                Wave(0.35f, Modifier.weight(1f)) { (pulse?.value ?: 0f) * 0.35f }
                 BasicText(stringResource(R.string.voice_bar_recognising), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
             }
@@ -136,20 +137,22 @@ fun RecordingBar(
     }
 }
 
-/** 5–24 bars that follow the sound; drawn only (no animation frames when [still]). */
+/** Five bars that read their level during drawing. */
 @Composable
-fun Wave(level: Float, /* 0..1 */ scale: Float, modifier: Modifier, still: Boolean = false) {
+private fun Wave(scale: Float, modifier: Modifier, level: () -> Float) {
     val t = tint
-    val reduce = rememberReducedMotion() || still
+    val reduce = rememberReducedMotion()
     val bars = 5
-    val ph = rememberInfiniteTransition(label = "wave").animateFloat(0f, 6.2832f, infiniteRepeatable(tween(800, easing = LinearEasing)), label = "w")
+    val ph = if (reduce) null else rememberInfiniteTransition(label = "wave").animateFloat(
+        0f, 6.2832f, infiniteRepeatable(tween(800, easing = LinearEasing)), label = "w",
+    )
     val colour = if (scale > 0.9f) t.blue else t.secondaryLabel.copy(alpha = .7f)
     Box(modifier.height(20.dp).clearAndSetSemantics {}.drawBehind {
         val bw = 4.dp.toPx()
         val gap = (size.width - bw * bars) / (bars - 1).coerceAtLeast(1)
-        val k = level.coerceIn(0f, 1f) * scale
+        val k = if (reduce) 0f else level().coerceIn(0f, 1f) * scale
         for (i in 0 until bars) {
-            val wobble = if (reduce) 1f else 0.55f + 0.45f * sin(ph.value + i * 1.15f)
+            val wobble = if (ph == null) 1f else 0.55f + 0.45f * sin(ph.value + i * 1.15f)
             val h = (bw + (size.height - bw) * k * wobble * (if (i == 2) 1f else if (i == 1 || i == 3) .78f else .5f)).coerceAtLeast(bw)
             drawRoundRect(colour, Offset(i * (bw + gap), (size.height - h) / 2f), Size(bw, h), CornerRadius(bw / 2f))
         }

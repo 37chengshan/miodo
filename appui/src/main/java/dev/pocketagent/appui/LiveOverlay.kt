@@ -1,5 +1,6 @@
 package dev.pocketagent.appui
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.graphics.PixelFormat
@@ -7,13 +8,6 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -35,6 +29,8 @@ import dev.pocketagent.agent.LiveFrame
 import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.StepState
 import dev.pocketagent.agent.TaskState
+import dev.pocketagent.appui.glass.rememberReducedMotion
+import dev.pocketagent.appui.ui.liveFormMotion
 import dev.pocketagent.appui.ui.LiveCapsule
 import dev.pocketagent.appui.ui.LiveMiniWindow
 import dev.pocketagent.appui.ui.LiveStatus
@@ -61,9 +57,10 @@ class LiveOverlay(context: Context) {
     private val wm = ctx.getSystemService(WindowManager::class.java)
     private var view: DragFrame? = null
     private var owner: Owner? = null
+    private var edgeAnimator: ValueAnimator? = null
     private var placed = false
     /** Which side the owner last left it on; a resize (collapse/expand) keeps it against that side. */
-    private var rightSide = true
+    private var rightSide by mutableStateOf(true)
     private val params = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -100,6 +97,7 @@ class LiveOverlay(context: Context) {
         if (!placed) { params.x = dm.widthPixels - ((112 + 20) * dm.density).roundToInt() - edge + (10 * dm.density).roundToInt(); params.y = (dm.heightPixels * .18f).roundToInt(); placed = true }
         val o = Owner().also { owner = it }
         val v = DragFrame(ctx)
+        v.onDragStart = { edgeAnimator?.cancel(); edgeAnimator = null }
         v.onMove = { dx, dy ->
             params.x += dx; params.y = (params.y + dy).coerceIn(0, (dm.heightPixels - v.height).coerceAtLeast(0))
             runCatching { wm.updateViewLayout(v, params) }
@@ -108,7 +106,15 @@ class LiveOverlay(context: Context) {
             rightSide = params.x + v.width / 2 > dm.widthPixels / 2
             snapTo(v, if (rightSide) dm.widthPixels - v.width - edge else edge)
         }
-        v.onResize = { w -> if (rightSide) snapTo(v, dm.widthPixels - w - edge) }
+        v.onResize = { w, h ->
+            if (!v.isDragging) {
+                edgeAnimator?.cancel()
+                edgeAnimator = null
+                params.x = if (rightSide) dm.widthPixels - w - edge else edge
+                params.y = params.y.coerceIn(0, (dm.heightPixels - h).coerceAtLeast(0))
+                if (v.isAttachedToWindow) runCatching { wm.updateViewLayout(v, params) }
+            }
+        }
         v.setViewTreeLifecycleOwner(o); v.setViewTreeSavedStateRegistryOwner(o)
         v.addView(ComposeView(ctx).apply {
             setContent {
@@ -116,7 +122,7 @@ class LiveOverlay(context: Context) {
                     val f by frame.collectAsState()
                     val s by status.collectAsState()
                     val st by stream.collectAsState()
-                    OverlayBody(f, s, st, onOpen = ::openApp)
+                    OverlayBody(f, s, st, rightSide = rightSide, onOpen = ::openApp)
                 }
             }
         })
@@ -125,16 +131,30 @@ class LiveOverlay(context: Context) {
     }
 
     private fun snapTo(v: android.view.View, x: Int) {
-        // A plain animator: there is no Compose frame clock outside the composition.
-        android.animation.ValueAnimator.ofInt(params.x, x).apply {
+        edgeAnimator?.cancel()
+        edgeAnimator = null
+        if (params.x == x) return
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            params.x = x
+            if (v.isAttachedToWindow) runCatching { wm.updateViewLayout(v, params) }
+            return
+        }
+        edgeAnimator = ValueAnimator.ofInt(params.x, x).apply {
             duration = 260
             interpolator = android.view.animation.DecelerateInterpolator(1.6f)
-            addUpdateListener { params.x = it.animatedValue as Int; if (v.isAttachedToWindow) runCatching { wm.updateViewLayout(v, params) } }
+            addUpdateListener {
+                if (v.isAttachedToWindow) {
+                    params.x = it.animatedValue as Int
+                    runCatching { wm.updateViewLayout(v, params) }
+                }
+            }
             start()
         }
     }
 
     private fun hide() {
+        edgeAnimator?.cancel()
+        edgeAnimator = null
         view?.let { runCatching { wm.removeView(it) } }
         view = null
         owner?.stop(); owner = null
@@ -179,40 +199,57 @@ class LiveOverlay(context: Context) {
 private class DragFrame(ctx: Context) : android.widget.FrameLayout(ctx) {
     var onMove: (Int, Int) -> Unit = { _, _ -> }
     var onRelease: () -> Unit = {}
-    var onResize: (Int) -> Unit = {}
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { super.onSizeChanged(w, h, oldw, oldh); if (oldw != 0 && w != oldw) post { onResize(w) } }
+    var onDragStart: () -> Unit = {}
+    var onResize: (Int, Int) -> Unit = { _, _ -> }
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (oldw != 0 && (w != oldw || h != oldh)) post { onResize(width, height) }
+    }
     private val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
     private var downX = 0f; private var downY = 0f; private var lastX = 0f; private var lastY = 0f
-    private var dragging = false
+    var isDragging = false
+        private set
 
     override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean {
         when (e.actionMasked) {
-            android.view.MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; lastX = e.rawX; lastY = e.rawY; dragging = false }
-            android.view.MotionEvent.ACTION_MOVE -> if (!dragging && kotlin.math.hypot(e.rawX - downX, e.rawY - downY) > slop) { dragging = true; lastX = e.rawX; lastY = e.rawY }
+            android.view.MotionEvent.ACTION_DOWN -> {
+                downX = e.rawX; downY = e.rawY; lastX = e.rawX; lastY = e.rawY; isDragging = false
+            }
+            android.view.MotionEvent.ACTION_MOVE -> if (!isDragging && kotlin.math.hypot(e.rawX - downX, e.rawY - downY) > slop) {
+                onDragStart()
+                isDragging = true
+                lastX = e.rawX
+                lastY = e.rawY
+            }
         }
-        return dragging
+        return isDragging
     }
 
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
         when (e.actionMasked) {
             android.view.MotionEvent.ACTION_MOVE -> { onMove((e.rawX - lastX).roundToInt(), (e.rawY - lastY).roundToInt()); lastX = e.rawX; lastY = e.rawY }
-            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { if (dragging) onRelease(); dragging = false }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { if (isDragging) onRelease(); isDragging = false }
         }
         return true
     }
 }
 
 @Composable
-private fun OverlayBody(frame: LiveFrame?, status: LiveStatus, stream: dev.pocketagent.agent.LiveStream?, onOpen: () -> Unit) {
+private fun OverlayBody(frame: LiveFrame?, status: LiveStatus, stream: dev.pocketagent.agent.LiveStream?, rightSide: Boolean, onOpen: () -> Unit) {
     val haptics = LocalHapticFeedback.current
+    val reduce = rememberReducedMotion()
     var collapsed by remember { mutableStateOf(false) }
     LaunchedEffect(status.needsYou) { if (status.needsYou) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
     // Room for the shadow inside the window, which clips to its own bounds.
     Box(Modifier.padding(10.dp)) {
-        AnimatedContent(collapsed, transitionSpec = { (fadeIn(tween(160)) + scaleIn(spring(.8f, 500f), .85f)) togetherWith (fadeOut(tween(110)) + scaleOut(targetScale = .9f)) }, label = "overlayForm") { small ->
-            if (small) LiveCapsule(status, onExpand = { collapsed = false })
-            else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true }, stream = stream)
+        val anchor = if (rightSide) androidx.compose.ui.Alignment.CenterEnd else androidx.compose.ui.Alignment.CenterStart
+        AnimatedContent(collapsed, contentAlignment = anchor,
+            transitionSpec = { liveFormMotion(reduce, rightSide) }, label = "overlayForm") { small ->
+            val active = small == collapsed
+            if (small) LiveCapsule(status, onExpand = { collapsed = false }, enabled = active)
+            else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true },
+                stream = if (active) stream else null, enabled = active)
         }
     }
 }

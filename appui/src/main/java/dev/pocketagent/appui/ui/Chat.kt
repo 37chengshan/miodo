@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import dev.pocketagent.appui.glass.rememberReducedMotion
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -162,6 +161,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // send brought the keyboard up over it. Leaving with nothing typed lets the field go; a half-typed line keeps it.
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { if (draft.isBlank()) runCatching { focusManager.clearFocus() } }
     val feel = rememberFeel()
+    val reduce = rememberReducedMotion()
+    val reduceNow by rememberUpdatedState(reduce)
     val zh = lang.startsWith("zh")
     // What you feel: an answer arriving, a task needing your yes (once), a task done.
     // Spec MO4/MO5/MO11: a soft tick for new lines only while a task runs; ordinary chat and the approval card arriving are silent.
@@ -172,6 +173,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     var hearts by remember { mutableIntStateOf(0) }
     var pokes by remember { mutableIntStateOf(0) }
     LaunchedEffect(pokes) { if (pokes > 0) { kotlinx.coroutines.delay(2200); pokeFace = null } }
+    LaunchedEffect(ui.busy) { if (ui.busy) pokeFace = null }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val store = remember { ShortcutStore(ctx.applicationContext) }
     val shortcutPrefs = remember { ShortcutPrefs(ctx.applicationContext) }
@@ -233,7 +235,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         dev.pocketagent.appui.mascot.DelightEvent(trigger),
         dev.pocketagent.appui.mascot.DelightGates(
             taskRunning = ui.busy, waitingForOwner = ui.waiting != null, inCall = callController != null,
-            reduceMotion = android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f,
+            reduceMotion = reduce,
             lowBattery = ctx.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true,
             sessionId = delightSession,
         ),
@@ -268,7 +270,15 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         pokeFace = d.mascotState; pokes++
         d.text?.let { delightView.announceForAccessibility(ctx.getString(it.resource)) }
         // The first live view picks the phone up, then uses it.
-        if (trigger == dev.pocketagent.appui.mascot.DelightTrigger.FirstLiveFrame) delightScope.launch { kotlinx.coroutines.delay(250); pokeFace = MascotState.PhoneUse }
+        if (trigger == dev.pocketagent.appui.mascot.DelightTrigger.FirstLiveFrame && !d.still) {
+            val occurrence = pokes
+            delightScope.launch {
+                delay(250)
+                if (pokes == occurrence && pokeFace == d.mascotState && !session.state.value.busy && !reduceNow && delight.enabled) {
+                    pokeFace = MascotState.PhoneUse
+                }
+            }
+        }
     }
     // A real save of the agent's name, from the settings page or a sentence (not the first read of it).
     var seenAgentName by remember { mutableStateOf(names.agent) }
@@ -372,7 +382,6 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             if (ctx.findActivity()?.isFinishing == true) call.end()
         }
     }
-    val reduce = rememberReducedMotion()
     // Kept as State, not unwrapped here: every use below reads them inside a draw or placement lambda, so the
     // flight and the pill fade never recompose this page. Only the two crossings that change what is composed
     // (are the pills there yet) are read while composing, through a derived flag.
@@ -852,7 +861,9 @@ private fun Conversation(
                         onQuoteTap = { id -> jumpToQuote(id) },
                     )
                 }
-                is Row.Task -> Dropping(row.id, fresh = row.id in fresh) { TaskCard(row, lastFrame = if (row.id == lastTaskId) LocalLiveFrame.current else null) }
+                is Row.Task -> TaskCard(
+                    row, lastFrame = if (row.id == lastTaskId) LocalLiveFrame.current else null, fresh = row.id in fresh,
+                )
                 is Row.Thought -> ThoughtRow(row.text, row.startedAt, row.endedAt)
             }
             }

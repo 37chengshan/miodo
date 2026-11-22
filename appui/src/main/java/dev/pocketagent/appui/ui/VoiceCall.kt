@@ -1,19 +1,19 @@
 package dev.pocketagent.appui.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -107,13 +107,16 @@ fun VoiceCallPanel(
             Spacer(Modifier.weight(0.8f))
             // The cat, with a soft light behind it that swells with the sound.
             val glow = if (speaking) t.blue else t.green
-            val pulse = rememberInfiniteTransition(label = "call").animateFloat(0f, 6.2832f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "ph")
+            val moving = (listening || speaking) && !reduce
+            val pulse = if (moving) rememberInfiniteTransition(label = "call").animateFloat(
+                0f, 6.2832f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "ph",
+            ) else null
             // The cat steps back while a send waits, to give the card the room.
-            val catSize by animateDpAsState(if (state is CallUi.Confirm || frame != null) 120.dp else 176.dp, spring(0.9f, 300f), label = "cat")
+            val catSize by animateDpAsState(if (state is CallUi.Confirm || frame != null) 120.dp else 176.dp,
+                if (reduce || state is CallUi.Confirm) snap() else spring(0.9f, 300f), label = "cat")
             Box(Modifier.size(catSize * 1.32f).drawBehind {
-                val moving = (listening || speaking) && !reduce
                 val k = if (moving) level().coerceIn(0f, 1f) else 0f
-                val breathe = if (moving) 0.02f * sin(pulse.value) else 0f
+                val breathe = pulse?.let { 0.02f * sin(it.value) } ?: 0f
                 val r = size.minDimension / 2f * (0.78f + 0.2f * k + breathe)
                 drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = if (listening || speaking) 0.22f else 0.08f), glow.copy(alpha = 0f)), center, r * 1.15f), r * 1.15f)
             }, contentAlignment = Alignment.Center) {
@@ -136,13 +139,17 @@ fun VoiceCallPanel(
             }
             // Keyed on the *presentation* state, not on the text: a partial transcript updates in place, only a
             // change between listening / speaking / confirmation animates (and only that can leave stale nodes).
-            val stage = state::class.simpleName ?: ""
-            AnimatedContent(stage to line, transitionSpec = { (fadeIn(tween(220, 60)) + slideInVertically(tween(260)) { it / 6 }) togetherWith fadeOut(tween(120)) },
-                label = "call-line", modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp)) { (_, pair) ->
+            val stage = state::class
+            AnimatedContent(stage to line, contentKey = { it.first }, transitionSpec = {
+                if (reduce) EnterTransition.None togetherWith ExitTransition.None
+                else (fadeIn(tween(120, easing = HomeMotion.easeOut)) togetherWith
+                    fadeOut(tween(120, easing = HomeMotion.easeOut))).using(null)
+            }, label = "call-line", modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp)) { (shownStage, pair) ->
                 val (text, ink) = pair
                 // No maxLines: the reply lives inside the scroll region above, so it may take its full height at
                 // 2x font. Ellipsizing it here meant the rest was unreachable — scrolling cannot recover clipped text.
-                BasicText(text, Modifier.fillMaxWidth(),
+                val caption = Modifier.fillMaxWidth().then(if (shownStage == stage) Modifier else Modifier.clearAndSetSemantics {})
+                BasicText(text, caption,
                     style = TextStyle(color = if (ink) t.label else t.secondaryLabel, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center))
             }
             // The live picture, while the task is on the agent's screen (the approval card carries its own).
@@ -150,9 +157,12 @@ fun VoiceCallPanel(
                 FramePicture(frame, Modifier.padding(top = 8.dp).width(128.dp).aspectRatio(frameAspect(frame, stream)).clip(RoundedCornerShape(16.dp)), stream = stream)
             }
             Spacer(Modifier.weight(1f))
-            AnimatedVisibility(state is CallUi.Confirm, enter = fadeIn(tween(200)) + slideInVertically(spring(0.85f, 380f)) { it / 3 },
-                exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 3 }) {
-                (state as? CallUi.Confirm)?.let { Box(Modifier.padding(bottom = 16.dp)) { CompositionLocalProvider(LocalCardBackdrop provides ground) { ApprovalCard(it.approve, onDeny, onAllow) } } }
+            if (state is CallUi.Confirm) {
+                Box(Modifier.padding(bottom = 16.dp)) {
+                    CompositionLocalProvider(LocalCardBackdrop provides ground) {
+                        ApprovalCard(state.approve, onDeny, onAllow)
+                    }
+                }
             }
             }
           }
@@ -193,13 +203,14 @@ internal fun statusOf(s: CallUi, muted: Boolean) = when (s) {
 /** Five soft bars that follow the sound; flat and still when nobody is speaking. Draw phase only. */
 @Composable
 private fun Bars(active: Boolean, color: Color, level: () -> Float) {
-    val ph = rememberInfiniteTransition(label = "bars").animateFloat(0f, 6.2832f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "b")
-    val on by animateFloatAsState(if (active) 1f else 0f, tween(220), label = "on")
+    val phase = if (active) rememberInfiniteTransition(label = "bars").animateFloat(
+        0f, 6.2832f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "b",
+    ) else null
     Box(Modifier.size(width = 96.dp, height = 36.dp).clearAndSetSemantics {}.drawBehind {
         val bw = 6.dp.toPx(); val gap = (size.width - bw * 5) / 4
-        val k = level().coerceIn(0f, 1f) * on
+        val k = if (active) level().coerceIn(0f, 1f) else 0f
         for (i in 0 until 5) {
-            val wob = 0.55f + 0.45f * sin(ph.value + i * 1.3f)
+            val wob = 0.55f + 0.45f * sin((phase?.value ?: 0f) + i * 1.3f)
             val h = (bw + (size.height - bw) * k * wob * (if (i == 2) 1f else if (i == 1 || i == 3) .8f else .55f)).coerceAtLeast(bw)
             drawRoundRect(color, Offset(i * (bw + gap), (size.height - h) / 2f), Size(bw, h), CornerRadius(bw / 2f))
         }

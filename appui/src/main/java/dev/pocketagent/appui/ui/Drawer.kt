@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -35,6 +36,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import dev.pocketagent.appui.glass.LocalCovered
+import dev.pocketagent.appui.glass.rememberReducedMotion
+import kotlinx.coroutines.CoroutineStart
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.mascot.MascotState
 import dev.pocketagent.agent.AgentSession
@@ -181,13 +186,18 @@ class Chats(
 /** Drawer progress 0..1 lives in an Animatable so a drag can hold it anywhere and let go into a spring. */
 @Composable
 fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -> Unit, content: @Composable () -> Unit) {
-    val p = remember { Animatable(0f) }
+    val p = remember { Animatable(if (open) 1f else 0f) }
     val scope = rememberCoroutineScope()
-    val reduce = dev.pocketagent.appui.glass.rememberReducedMotion()
+    val reduce = rememberReducedMotion()
     // A flick hands its speed to the spring that finishes it (progress units per second).
     var flingV by remember { mutableFloatStateOf(0f) }
-    val settle = if (reduce) spring(1f, 1500f) else spring(0.86f, 380f, visibilityThreshold = 0.0005f)
-    LaunchedEffect(open) { val v = flingV; flingV = 0f; p.animateTo(if (open) 1f else 0f, settle, v) }
+    val settle = remember { spring<Float>(0.86f, 380f, visibilityThreshold = 0.0005f) }
+    LaunchedEffect(open, reduce) {
+        val velocity = flingV
+        flingV = 0f
+        val target = if (open) 1f else 0f
+        if (reduce) p.snapTo(target) else p.animateTo(target, settle, velocity)
+    }
     if (open) BackHandler { onOpen(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val reach = constraints.maxWidth * 0.82f
@@ -198,18 +208,32 @@ fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -
         // The gesture outlives recompositions: read the latest open state, not the one it started with.
         val isOpen by rememberUpdatedState(open)
         val setOpen by rememberUpdatedState(onOpen)
+        val reduced by rememberUpdatedState(reduce)
         fun release() {
             // Positions inside this layer move with it, so the speed is taken from the summed drag, not from x.
             val v = tracker.calculateVelocity().x / reach
             val target = when { v > 1.4f -> true; v < -1.4f -> false; else -> held > 0.5f }
-            if (target == isOpen) scope.launch { p.animateTo(if (target) 1f else 0f, settle, v) } else { flingV = v; setOpen(target) }
+            if (target != isOpen) {
+                flingV = v
+                setOpen(target)
+            } else {
+                scope.launch {
+                    val endpoint = if (target) 1f else 0f
+                    if (reduced) p.snapTo(endpoint) else p.animateTo(endpoint, settle, v)
+                }
+            }
         }
         val drag = Modifier
             // Pull the chat right from anywhere to open, left to close; grabbing it mid-spring catches it.
             // Lists and the shortcut marquee take their own drags first.
             .pointerInput(reach) {
                 detectHorizontalDragGestures(
-                    onDragStart = { tracker.resetTracking(); travelled = 0f; held = p.value },
+                    onDragStart = {
+                        tracker.resetTracking()
+                        travelled = 0f
+                        held = if (reduced) { if (isOpen) 1f else 0f } else p.value
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) { p.stop() }
+                    },
                     onDragEnd = { release() },
                     onDragCancel = { release() },
                 ) { ch, dx ->
@@ -217,36 +241,44 @@ fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -
                     tracker.addPosition(ch.uptimeMillis, androidx.compose.ui.geometry.Offset(travelled, 0f))
                     held = (held + dx / reach).coerceIn(0f, 1f)
                     // Undispatched: the snap lands now, so it can never arrive after (and cancel) the release spring.
-                    scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { p.snapTo(held) }
+                    if (!reduced) scope.launch(start = CoroutineStart.UNDISPATCHED) { p.snapTo(held) }
                 }
             }
         // The panel is composed even while it is closed (it has to be there to be dragged in), so tell everything
         // inside it that it is off screen: its pictures then hold one frame instead of decoding, and its glass
         // stops watching for a finger. Progress is a draw-time value here, never read while composing the panel.
-        val panelShowing by remember(open) { derivedStateOf { open || p.value > 0.001f } }
-        val coveredAbove = dev.pocketagent.appui.glass.LocalCovered.current
-        // The panel follows too: pushing it left closes it.
-        Box(Modifier.fillMaxSize().then(drag).graphicsLayer { alpha = p.value.coerceIn(0f, 1f); translationX = -(1f - p.value) * 24.dp.toPx() }) {
-            CompositionLocalProvider(dev.pocketagent.appui.glass.LocalCovered provides (coveredAbove || !panelShowing)) { panel() }
+        val panelShowing by remember(open, reduce) { derivedStateOf { open || (!reduce && p.value > 0.001f) } }
+        val coveredAbove = LocalCovered.current
+        val panelOnTop = reduce && open
+        val dismissLabel = stringResource(R.string.cd_back)
+        // With motion off, put the drawer on top so its entries remain tappable without moving the chat.
+        Box(
+            Modifier.fillMaxSize().zIndex(if (panelOnTop) 1f else 0f).then(drag).graphicsLayer {
+                alpha = if (reduce) { if (open) 1f else 0f } else p.value.coerceIn(0f, 1f)
+                translationX = if (reduce) 0f else -(1f - p.value) * 24.dp.toPx()
+            }.then(if (reduce && !open) Modifier.semantics { hideFromAccessibility() } else Modifier),
+        ) {
+            if (panelOnTop) Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.24f))
+                    .clickable(remember { MutableInteractionSource() }, null, onClickLabel = dismissLabel) { onOpen(false) },
+            )
+            CompositionLocalProvider(LocalCovered provides (coveredAbove || !panelShowing)) { panel() }
         }
         Box(
             Modifier.fillMaxSize()
                 .graphicsLayer {
-                    val k = p.value
+                    val k = if (reduce) 0f else p.value
                     translationX = reach * k
                     val s = 1f - 0.06f * k; scaleX = s; scaleY = s
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                     shape = RoundedCornerShape((28 * k.coerceAtLeast(0f)).dp); clip = k > 0f
                     shadowElevation = 24.dp.toPx() * k.coerceAtLeast(0f)
                 }
-                // Inside the layer, so its touch area moves with the chat: outside it covered the whole screen
-                // and swallowed every tap meant for the panel underneath.
+                .then(if (panelOnTop) Modifier.semantics { hideFromAccessibility() } else Modifier)
                 .then(drag),
         ) {
-            content()
-            // While open the chat is a handle: tap or drag it back. A derived flag, so a drag does not recompose
-            // the whole chat page on every frame it moves (the position itself is only read while drawing).
-            val handle by remember(open) { derivedStateOf { open || p.value > 0.01f } }
+            CompositionLocalProvider(LocalCovered provides (coveredAbove || panelOnTop)) { content() }
+            val handle by remember(open, reduce) { derivedStateOf { !reduce && (open || p.value > 0.01f) } }
             if (handle) Box(
                 Modifier.fillMaxSize()
                     .clickable(remember { MutableInteractionSource() }, null) { onOpen(false) },
@@ -259,6 +291,7 @@ fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -
 fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, onDelete: (SavedChat) -> Unit, onSettings: () -> Unit) {
     val t = tint
     val haptics = LocalHapticFeedback.current
+    val reduce = rememberReducedMotion()
     val today = stringResource(R.string.drawer_today); val yesterday = stringResource(R.string.drawer_yesterday); val earlier = stringResource(R.string.drawer_earlier)
     val grouped = remember(chats.list.toList()) { chats.list.groupBy { dayLabel(it.at, today, yesterday, earlier) } }
     Column(Modifier.fillMaxHeight().fillMaxWidth(0.82f).background(t.page).statusBarsPadding().navigationBarsPadding()) {
@@ -279,12 +312,12 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
         } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
             grouped.forEach { (day, items) ->
                 item(key = "h-$day") {
-                    BasicText(day, Modifier.animateItem().padding(start = 10.dp, top = 14.dp, bottom = 6.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
+                    BasicText(day, Modifier.animateItem(placementSpec = if (reduce) null else spring()).padding(start = 10.dp, top = 14.dp, bottom = 6.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
                 }
                 items(items, key = { it.id }) { c ->
                     var menu by remember { mutableStateOf(false) }
                     val on = c.id == chats.current
-                    Box(Modifier.animateItem(fadeInSpec = tween(200), placementSpec = spring(0.9f, 500f), fadeOutSpec = tween(160))) {
+                    Box(Modifier.animateItem(fadeInSpec = tween(200), placementSpec = if (reduce) null else spring(0.9f, 500f), fadeOutSpec = tween(160))) {
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) t.fill else Color.Transparent)
                                 .combinedClickable(onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }) { onPick(c) }

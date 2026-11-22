@@ -59,9 +59,7 @@ private object ClipCache {
 fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: String, still: Boolean = false, onFinished: () -> Unit = {}) {
     val ctx = LocalContext.current
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
-    val reduceMotion = remember {
-        android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-    }
+    val reduceMotion = dev.pocketagent.appui.glass.rememberReducedMotion()
     val finished by rememberUpdatedState(onFinished)
     val covered = dev.pocketagent.appui.glass.LocalCovered.current
     // Whether any of this picture is on the screen at all. Bounds are read after each placement (a page that
@@ -72,7 +70,7 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
     // 512 px each time — the drawer's avatar no longer decodes full-size frames, and a loop re-uses its frames.
     var tier by remember { mutableStateOf(MascotFrames.tierFor(512)) }
     val frames = remember(ctx) { MascotFrames.of(ctx) }
-    LaunchedEffect(state, covered, still, onScreen, tier) {
+    LaunchedEffect(state, reduceMotion, covered, still, onScreen, tier) {
         val c = ClipCache.get(ctx, state) ?: return@LaunchedEffect
         frame = withContext(Dispatchers.Default) { frames.frame(c.dir, 0, tier) ?: ClipCache.decode(ctx, c, 0) }
         if (reduceMotion || covered || still || !onScreen) return@LaunchedEffect

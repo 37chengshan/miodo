@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.glass.pressableScale
 import dev.pocketagent.appui.glass.liquidGlass
+import dev.pocketagent.appui.glass.rememberReducedMotion
 import dev.pocketagent.appui.mascot.Mascot
 import dev.pocketagent.appui.mascot.MascotState
 import dev.pocketagent.agent.Row
@@ -97,11 +99,22 @@ val LocalFix = compositionLocalOf<((dev.pocketagent.appui.ui.Need) -> Unit)?> { 
 val LocalRunProgress = compositionLocalOf<dev.pocketagent.agent.display.RunProgress?> { null }
 
 @Composable
-fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null) {
+fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null, fresh: Boolean = false) {
     val t = tint
+    val reduce = rememberReducedMotion()
+    val lift = remember(task.id) { Animatable(if (fresh && !reduce) 8f else 0f) }
+    val opacity = remember(task.id) { Animatable(if (fresh && !reduce) 0f else 1f) }
+    LaunchedEffect(task.id, reduce) {
+        if (reduce) lift.snapTo(0f) else lift.animateTo(0f, spring(.88f, 240f))
+    }
+    LaunchedEffect(task.id, reduce) {
+        if (reduce) opacity.snapTo(1f) else opacity.animateTo(1f, tween(170, easing = HomeMotion.easeOut))
+    }
     val blue = task.state == TaskState.Running
     val waits = task.state == TaskState.NeedsYou || task.state == TaskState.YourTurn
     val over = !blue && !waits
+    var wasActive by remember(task.id) { mutableStateOf(!over) }
+    SideEffect { if (!over) wasActive = true }
     var open by remember(task.id) { mutableStateOf<Boolean?>(null) }
     val isOpen = blue || (open ?: (task.state == TaskState.Failed || task.state == TaskState.YourTurn))
     val tone = if (blue) Tone.Blue else if (waits) Tone.Amber else Tone.Plain
@@ -115,10 +128,13 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null)
 
     Column(
         Modifier.fillMaxWidth()
+            .graphicsLayer {
+                translationY = if (reduce) 0f else lift.value.dp.toPx()
+                alpha = if (reduce) 1f else opacity.value
+            }
             .solidCard(shape)
             .then(if (waits) Modifier.border(1.dp, t.amberLine, shape) else Modifier)
             .then(if (over) Modifier.clickable(role = Role.Button) { open = !isOpen } else Modifier)
-            .animateContentSize(spring(1f, 500f))
             .then(if (waits) Modifier.semantics { stateDescription = needsYouCd } else Modifier)
             .padding(horizontal = if (over) 12.dp else 14.dp, vertical = if (over) 10.dp else 13.dp),
         verticalArrangement = Arrangement.spacedBy(11.dp),
@@ -138,7 +154,8 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null)
                 val reasonText = task.reason
                 val progress = LocalRunProgress.current
                 val ctx = androidx.compose.ui.platform.LocalContext.current
-                val waitLine = progress?.reason?.takeIf { blue }?.let { r ->
+                val waitReason = progress?.reason?.takeIf { blue }
+                val waitLine = waitReason?.let { r ->
                     remember(r, progress.app, task.app) {
                         dev.pocketagent.agent.ResourcesTexts(ctx).text(r.textKey, progress.app ?: task.app)
                     }
@@ -154,15 +171,29 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null)
                     // for when it waits (M02 — tt on the vivo: a card that only counted seconds while WeChat showed nothing).
                     else -> waitLine?.let { "$it · $clock" } ?: clock
                 }
-                androidx.compose.animation.AnimatedContent(line, transitionSpec = {
-                    androidx.compose.animation.fadeIn(tween(140, easing = HomeMotion.easeOut)) togetherWith androidx.compose.animation.fadeOut(tween(90))
-                }, contentKey = { it.substringBefore(" · ") }, label = "taskLine") { shown ->
-                    BasicText(shown, Modifier.semantics { if (waitLine != null) liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
-                        maxLines = if (waitLine != null) 2 else 1, overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(color = soft, fontSize = if (over) IosType.footnote else IosType.caption))
+                val phase = task.state to waitReason
+                val caption = Triple(phase, line, waitLine)
+                val style = TextStyle(color = soft, fontSize = if (over) IosType.footnote else IosType.caption)
+                Box(Modifier.heightIn(min = IosType.footnote.value.dp)) {
+                    AnimatedContent(caption, contentKey = { it.first }, transitionSpec = {
+                        if (reduce) EnterTransition.None togetherWith ExitTransition.None
+                        else (fadeIn(tween(140, easing = HomeMotion.easeOut)) togetherWith
+                            fadeOut(tween(90, easing = HomeMotion.easeOut))).using(null)
+                    }, label = "taskLine") { (shownPhase, text, announcement) ->
+                        val semantics = when {
+                            shownPhase != phase -> Modifier.clearAndSetSemantics {}
+                            announcement != null -> Modifier.clearAndSetSemantics {
+                                contentDescription = announcement
+                                liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
+                            }
+                            else -> Modifier
+                        }
+                        BasicText(text, semantics, maxLines = if (announcement != null) 2 else 1,
+                            overflow = TextOverflow.Ellipsis, style = style)
+                    }
                 }
             }
-            if (over) EndMark(task.state)
+            if (over) EndMark(task.state, animate = wasActive && !reduce)
         }
         // A failure the owner can fix: one tap to the page that fixes it, using the navigation the setup
         // card already has. Only for reasons that have such a page (a key, an empty account).
@@ -189,7 +220,7 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null)
             }
             if (!over && total > 1) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val p by animateFloatAsState(finished / total.toFloat(), tween(400, easing = HomeMotion.easeInOut), label = "bar")
+                    val p by animateFloatAsState(finished / total.toFloat(), if (reduce) snap() else tween(250, easing = HomeMotion.easeInOut), label = "bar")
                     Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(t.tertiaryFill)) {
                         Box(Modifier.fillMaxHeight().fillMaxWidth(p).clip(CircleShape).background(if (blue) t.blue else t.amber))
                     }
@@ -221,12 +252,16 @@ private fun ResultFrame(task: Row.Task, frame: dev.pocketagent.agent.LiveFrame) 
 /** A new step comes in from below, faded, on a soft spring (our own parameters). */
 @Composable
 private fun Entering(content: @Composable () -> Unit) {
-    val k = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { k.animateTo(1f, spring(0.8f, 300f)) }
-    Box(Modifier.graphicsLayerCompat(k.value)) { content() }
+    val reduce = rememberReducedMotion()
+    val k = remember { Animatable(if (reduce) 1f else 0f) }
+    LaunchedEffect(reduce) {
+        if (reduce) k.snapTo(1f) else k.animateTo(1f, spring(.88f, 300f))
+    }
+    Box(Modifier.graphicsLayer {
+        alpha = if (reduce) 1f else k.value.coerceIn(0f, 1f)
+        translationY = if (reduce) 0f else (1f - k.value) * 8.dp.toPx()
+    }) { content() }
 }
-
-private fun Modifier.graphicsLayerCompat(k: Float) = this.graphicsLayer { alpha = k; translationY = (1f - k) * 10.dp.toPx() }
 
 @Composable
 private fun TaskPill(text: String, ink: Color, ground: Color) {
@@ -235,10 +270,17 @@ private fun TaskPill(text: String, ink: Color, ground: Color) {
 }
 
 @Composable
-private fun EndMark(state: TaskState) {
+private fun EndMark(state: TaskState, animate: Boolean) {
     val t = tint
+    val scale = remember(state) { Animatable(if (animate) .94f else 1f) }
+    LaunchedEffect(state, animate) {
+        if (animate) scale.animateTo(1f, spring(.92f, 300f, visibilityThreshold = .001f)) else scale.snapTo(1f)
+    }
     val (g, c) = when (state) { TaskState.Done -> Glyph.Check to t.green; TaskState.Failed -> Glyph.Cross to t.red; else -> Glyph.Stop to Color(0xFF8E8E93) }
-    Box(Modifier.size(20.dp).clip(CircleShape).background(c), contentAlignment = Alignment.Center) { GlyphIcon(g, Color.White, size = 13.dp, weight = 2.2.dp) }
+    Box(Modifier.size(20.dp).graphicsLayer {
+        scaleX = if (animate) scale.value else 1f
+        scaleY = scaleX
+    }.clip(CircleShape).background(c), contentAlignment = Alignment.Center) { GlyphIcon(g, Color.White, size = 13.dp, weight = 2.2.dp) }
 }
 
 /** A tick when done, a cross when it failed, a ring with a dot while under way, a dimmer ring for a step to come. */
@@ -251,6 +293,7 @@ private fun StepRow(text: String, state: StepState?, tone: Tone, inserted: Boole
     // A step the agent added on its own (an ad in the way) says so by where it sits, not with a tag: tucked in under
     // the step it interrupted, a size down. Screen readers still hear it.
     val detour = stringResource(R.string.live_step_inserted)
+    val reduce = rememberReducedMotion()
     Row(Modifier.then(if (inserted) Modifier.padding(start = 14.dp).semantics(mergeDescendants = true) { stateDescription = detour } else Modifier),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (inserted) 7.dp else 9.dp)) {
         Box(Modifier.size(if (inserted) 14.dp else 18.dp), contentAlignment = Alignment.Center) {
@@ -259,11 +302,12 @@ private fun StepRow(text: String, state: StepState?, tone: Tone, inserted: Boole
                     GlyphIcon(Glyph.Check, Color.White, size = 12.dp, weight = 2.dp) }
                 StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp) }
                 StepState.Current, StepState.Waiting -> {
-                    val pulse by rememberInfiniteTransition(label = "now").animateFloat(.55f, 1f, infiniteRepeatable(tween(900, easing = HomeMotion.easeInOut), RepeatMode.Reverse), label = "k")
+                    val pulse = if (reduce) null else rememberInfiniteTransition(label = "now")
+                        .animateFloat(.55f, 1f, infiniteRepeatable(tween(900, easing = HomeMotion.easeInOut), RepeatMode.Reverse), label = "k")
                     val c = if (state == StepState.Waiting) t.amber else accent
                     Canvas(Modifier.fillMaxSize()) {
                         drawCircle(c, radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.6.dp.toPx()))
-                        drawCircle(c.copy(alpha = pulse), radius = 4.dp.toPx())
+                        drawCircle(c.copy(alpha = pulse?.value ?: 1f), radius = 4.dp.toPx())
                     }
                 }
                 null -> Canvas(Modifier.fillMaxSize()) { drawCircle(soft.copy(alpha = .45f), radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.4.dp.toPx())) }

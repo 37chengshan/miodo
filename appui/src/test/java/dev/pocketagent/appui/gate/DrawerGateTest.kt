@@ -1,5 +1,8 @@
 package dev.pocketagent.appui.gate
 
+import android.provider.Settings
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -36,6 +39,23 @@ class DrawerGateTest {
         gate.settle(1_500)
         assertTrue("settings title should appear after tapping the drawer's settings entry",
             compose.onAllNodesWithText(title).fetchSemanticsNodes().size > before)
+    }
+
+    @Test fun drawerSettingsRespondsToTouchWithAnimationsOff() {
+        val resolver = gate.context.contentResolver
+        val key = Settings.Global.ANIMATOR_DURATION_SCALE
+        val previous = Settings.Global.getString(resolver, key)
+        Settings.Global.putFloat(resolver, key, 0f)
+        try {
+            gate.launch("skipWelcome" to true, "page" to "drawer")
+            val label = gate.context.getString(R.string.settings)
+            val before = compose.onAllNodesWithText(label).fetchSemanticsNodes().size
+            compose.onAllNodes(hasClickAction() and hasContentDescription(label)).onLast().performTouchInput { click() }
+            gate.settle()
+            assertTrue(compose.onAllNodesWithText(label).fetchSemanticsNodes().size > before)
+        } finally {
+            Settings.Global.putString(resolver, key, previous)
+        }
     }
 
     /** AUDIT B2: the gear and the picture open settings; the name between them is not a button. */

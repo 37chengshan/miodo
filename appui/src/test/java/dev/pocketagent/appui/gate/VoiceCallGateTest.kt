@@ -72,6 +72,20 @@ class VoiceCallGateTest {
         assertEquals(1, denied)
     }
 
+    @Test fun canDenyAfterCallTransitionsToApproval() {
+        var state by mutableStateOf<CallUi>(CallUi.Speaking("Checking the draft"))
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false)) {
+                VoiceCallPanel(state, { 0f }, false, {}, {}, {}, { denied++ }, {})
+            }
+        }
+        compose.onNodeWithText("Checking the draft").assertExists()
+        state = CallUi.Confirm(approve, false)
+        compose.onNodeWithText("Waiting for you").assertExists()
+        compose.onNode(hasText("Don’t allow") and hasClickAction()).performClick()
+        assertEquals(1, denied)
+    }
+
     @Test fun noApprovalCardOutsideConfirm() {
         show(CallUi.Speaking("OK"))
         compose.onNodeWithText("Test recipient").assertDoesNotExist()
