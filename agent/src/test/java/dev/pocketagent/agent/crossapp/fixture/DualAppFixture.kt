@@ -109,8 +109,11 @@ object DualAppFixture {
     private const val B_WINDOW = 12
     private const val T0 = 1_700_000_000_000L
 
-    /** The projected title ref M08c reads: a route is `conv:<route>`, absent is the old title ref. */
-    fun titleRef(route: String?): String = route?.let { "conv:$it" } ?: "$APP_B:id/title"
+    /** The original title view id, kept as the node ref; the route travels in [chatEvidence]. */
+    fun titleRef(): String = "$APP_B:id/title"
+
+    /** The route marker the projection puts in `chatEvidence` for a title (M08c's convention). */
+    fun routeEvidence(route: String?): String? = route?.let { "conv:$it" }
 
     /** The app-side keys this fixture's projection is built from (pinned again in each app's ChatA11y test). */
     const val KEY_ROUTE = "dev.pocketagent.chat.route"
@@ -135,11 +138,15 @@ object DualAppFixture {
 
     /** One projected chat bubble: the ref carries direction and stable id; the label is the sentence. */
     data class Bubble(val id: String, val direction: Direction, val text: String) {
-        val ref: String
+        /** The dynamic node ref; a real bubble has no resource id, so the backend mints a path. */
+        val path: String get() = "path:bubble-$id"
+
+        /** The direction marker the projection puts in `chatEvidence`; unknown direction has none. */
+        val evidence: String?
             get() = when (direction) {
                 Direction.Outgoing -> "out:$id"
                 Direction.Inbound -> "in:$id"
-                Direction.Unknown -> "path:$id"
+                Direction.Unknown -> null
             }
     }
 
@@ -154,8 +161,8 @@ object DualAppFixture {
         incarnation = "fixture",
         windows = listOf(Window(APP_A, WindowType.APPLICATION, windowId = A_WINDOW, displayId = DISPLAY_ID)),
         elements = listOf(
-            text("conv:$ROUTE_FACTS", RECIPIENT, APP_A, A_WINDOW),
-            text(Bubble("fact-1", Direction.Inbound, FACT_LINE).ref, FACT_LINE, APP_A, A_WINDOW),
+            text("$APP_A:id/title", RECIPIENT, APP_A, A_WINDOW, chatEvidence = routeEvidence(ROUTE_FACTS)),
+            text("path:$A_WINDOW:fact-1", FACT_LINE, APP_A, A_WINDOW, chatEvidence = "in:fact-1"),
             edit("$APP_A:id/input", null, APP_A, A_WINDOW),
             button("$APP_A:id/send", SEND, APP_A, A_WINDOW),
         ),
@@ -190,11 +197,16 @@ object DualAppFixture {
         windows = listOf(Window(APP_B, WindowType.APPLICATION, windowId = B_WINDOW, displayId = DISPLAY_ID)),
         elements = buildList {
             if (routes.isEmpty()) {
-                add(text(titleRef(route), recipient, APP_B, B_WINDOW))
+                add(text(titleRef(), recipient, APP_B, B_WINDOW, chatEvidence = routeEvidence(route)))
             } else {
-                routes.forEach { titleRoute -> add(text(titleRef(titleRoute), recipient, APP_B, B_WINDOW)) }
+                // One screen with two routes: same original title ref and name, distinct evidence.
+                routes.forEach { titleRoute ->
+                    add(text(titleRef(), recipient, APP_B, B_WINDOW, chatEvidence = routeEvidence(titleRoute)))
+                }
             }
-            bubbles.forEach { bubble -> add(text(bubble.ref, bubble.text, APP_B, B_WINDOW)) }
+            bubbles.forEach { bubble ->
+                add(text(bubble.path, bubble.text, APP_B, B_WINDOW, chatEvidence = bubble.evidence))
+            }
             // The box exists after a send too: Delivered needs "a new bubble and an empty box", not a missing box.
             add(edit("$APP_B:id/input", draft, APP_B, B_WINDOW))
             add(button("$APP_B:id/send", SEND, APP_B, B_WINDOW))
@@ -264,7 +276,11 @@ object DualAppFixture {
         }
 
         fun settle(before: Observation, after: Observation, key: String, ledger: SendLedger, approved: ApprovedSend): DeliveryResult {
-            val settlement = SendSettlements.settle(key, before, after, ledger, approved)
+            val settlement = SendSettlements.settle(
+                key, before, after, ledger, approved,
+                bubbles = BubbleReader.byEvidence { it.chatEvidence },
+                conversations = ConversationReader.byEvidence { it.chatEvidence },
+            )
             if (settlement.result == DeliveryResult.Delivered) deliveries++
             return settlement.result
         }
@@ -274,7 +290,10 @@ object DualAppFixture {
         SendWiring.guard(drafts, SendWiring.SendGuardOptions(
             handsOff = { false },
             ledger = ledger,
+            conversations = ConversationReader.byEvidence { it.chatEvidence },
+            bubbles = BubbleReader.byEvidence { it.chatEvidence },
             ownerAuth = OwnerAuth { ApprovalOrigin.Owner },
+            requireProvenConversation = true,
         ))
 
     data class TapOutcome(
@@ -318,7 +337,7 @@ object DualAppFixture {
             approvalId = "ap-1",
             epoch = EPOCH,
             pkg = APP_B,
-            recipientRef = recipientRef,
+            recipientRef = recipientRef ?: titleRef(),
             recipient = RECIPIENT,
             body = body,
             conversation = route?.let { ConversationRef(APP_B, null, it) },
@@ -692,16 +711,21 @@ object DualAppFixture {
     /** The `conv:`/`out:`/`in:` projection is the M08c reader's own convention, exercised directly. */
     fun projectionIsTheReadersConvention(): ScenarioResult {
         val screen = inboxScreen(ROUTE_ONE, draft = BODY, bubbles = listOf(Bubble("m.out.1", Direction.Outgoing, BODY)))
-        val read = ConversationReader.ByRef.of(screen) as ConversationRead.Found
+        val read = ConversationReader.byEvidence { it.chatEvidence }.of(screen) as ConversationRead.Found
         check(read.ref.pkg == APP_B)
         check(read.ref.route == ROUTE_ONE)
-        val outgoing = screen.elements.first { it.ref == "out:m.out.1" }
-        check(BubbleReader.ByRef.of(outgoing) == BubbleDirection.Outgoing)
-        val inbound = BubbleReader.ByRef.of(Element("in:m.in.1", ElementRole.TEXT, label = BODY, pkg = APP_B, windowId = B_WINDOW, bounds = Bounds(0, 0, 700, 100)))
+        check(screen.elements.first { it.ref == titleRef() }.label == RECIPIENT)
+        val outgoing = screen.elements.first { it.chatEvidence == "out:m.out.1" }
+        check(BubbleReader.byEvidence { it.chatEvidence }.of(outgoing) == BubbleDirection.Outgoing)
+        val inbound = BubbleReader.byEvidence { it.chatEvidence }.of(
+            Element("path:in-1", ElementRole.TEXT, label = BODY, pkg = APP_B, windowId = B_WINDOW, bounds = Bounds(0, 0, 700, 100), chatEvidence = "in:m.in.1"),
+        )
         check(inbound == BubbleDirection.Inbound)
-        val unknown = BubbleReader.ByRef.of(Element("path:1", ElementRole.TEXT, label = BODY, pkg = APP_B, windowId = B_WINDOW, bounds = Bounds(0, 0, 700, 100)))
+        val unknown = BubbleReader.byEvidence { it.chatEvidence }.of(
+            Element("path:unknown", ElementRole.TEXT, label = BODY, pkg = APP_B, windowId = B_WINDOW, bounds = Bounds(0, 0, 700, 100)),
+        )
         check(unknown == BubbleDirection.Unknown)
-        check(ConversationReader.ByRef.of(inboxScreen(route = null, draft = BODY)) == ConversationRead.Unreadable)
+        check(ConversationReader.byEvidence { it.chatEvidence }.of(inboxScreen(route = null, draft = BODY)) == ConversationRead.Unreadable)
 
         return ScenarioResult(
             id = "projection-is-the-reader-convention",
@@ -771,8 +795,11 @@ object DualAppFixture {
         return out
     }
 
-    private fun text(ref: String, label: String, pkg: String, windowId: Int): Element =
-        Element(ref = ref, role = ElementRole.TEXT, label = label, pkg = pkg, windowId = windowId, bounds = Bounds(0, 0, 700, 100))
+    private fun text(ref: String, label: String, pkg: String, windowId: Int, chatEvidence: String? = null): Element =
+        Element(
+            ref = ref, role = ElementRole.TEXT, label = label, pkg = pkg, windowId = windowId,
+            bounds = Bounds(0, 0, 700, 100), chatEvidence = chatEvidence,
+        )
 
     private fun edit(ref: String, value: String?, pkg: String, windowId: Int): Element =
         Element(ref = ref, role = ElementRole.EDIT_TEXT, value = value, pkg = pkg, windowId = windowId, bounds = Bounds(0, 600, 560, 680))

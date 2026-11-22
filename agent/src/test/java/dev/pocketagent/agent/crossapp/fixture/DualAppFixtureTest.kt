@@ -204,15 +204,16 @@ class DualAppFixtureTest {
 
     @Test
     fun theInboxShapeIsTheRealOne() {
-        // The projected B screen is the M0 Inbox: its real input/send resource ids, its title as a route element
-        // whose label is still the recipient's name (the name semantics are not replaced by the route).
+        // The projected B screen is the M0 Inbox: the original title view id and displayed name stay, the route
+        // travels in chatEvidence; input/send use the real resource ids. The production reader is the evidence one.
         val screen = DualAppFixture.inboxScreen(DualAppFixture.ROUTE_ONE, draft = DualAppFixture.BODY)
         assertTrue(screen.elements.any {
-            it.ref == "conv:${DualAppFixture.ROUTE_ONE}" && it.label == DualAppFixture.RECIPIENT
+            it.ref == DualAppFixture.titleRef() && it.label == DualAppFixture.RECIPIENT &&
+                it.chatEvidence == "conv:${DualAppFixture.ROUTE_ONE}"
         })
         assertTrue(screen.elements.any { it.ref == DualAppFixture.APP_B + ":id/input" && it.value == DualAppFixture.BODY })
         assertTrue(screen.elements.any { it.role == ElementRole.BUTTON && it.label == DualAppFixture.SEND })
-        val read = ConversationReader.ByRef.of(screen) as ConversationRead.Found
+        val read = ConversationReader.byEvidence { it.chatEvidence }.of(screen) as ConversationRead.Found
         assertNotNull("the reader finds the same route", read.ref.route)
     }
 }
