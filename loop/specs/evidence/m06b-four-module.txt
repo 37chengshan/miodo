@@ -1,0 +1,18 @@
+M06B four-module suite (2026-11-21, final code after the FixedTexts/resource wording fix and the vision-only stall exclusion)
+
+Command (under the heavy lock):
+  bash loop/tools/heavy.sh M06B ./gradlew :m0c-core:test :m0c-lib:testDebugUnitTest :agent:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks
+
+Result: BUILD SUCCESSFUL in 2m 52s, EXIT=0 (no failure lines).
+
+XML sums:
+  m0c-core: 620 tests, 0 failures, 0 errors
+  m0c-lib:  197 tests, 0 failures, 0 errors
+  agent:    942 tests, 0 failures, 0 errors
+  appui:    418 tests, 0 failures, 0 errors
+  TOTAL:   2177 tests, 0 failures
+
+New M06B tests inside agent (7): DisplayAgentLoopVisionTest (4), VisionAccessTest (2), VisionCropTest (1).
+
+Earlier run failed appui AgentLocaleGateTest because FixedTexts.WaitVisionUnavailable said "cannot/is not"
+while the English resource says "can't/isn't"; FixedTexts is the no-Android mirror and now matches verbatim.

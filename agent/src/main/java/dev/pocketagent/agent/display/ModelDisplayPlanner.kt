@@ -44,7 +44,7 @@ internal class ModelDisplayPlanner(
     private val today: String? = null,
     // Reads a screen the tree could not describe (see `TextScreenPlanner`). Both capabilities on one planner:
     // the loop picks the vocabulary by what the view has, not by which implementation it holds.
-) : DisplayPlanner, TextScreenPlanner, TurnAwarePlanner {
+) : DisplayPlanner, TextScreenPlanner, TurnAwarePlanner, VisionPlanner {
 
     /** One reminder per run when the model talks instead of acting (Mika's TurnPolicy.afterEmpty). */
     private val reply = ReplyFallback()
@@ -107,6 +107,39 @@ internal class ModelDisplayPlanner(
                 ),
             ),
             tools = TOOLS,
+            stream = false,
+            timeoutMs = timeoutMs,
+        )
+        val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
+        return turnToTool(turn)
+    }
+
+    /**
+     * M06b: one turn for a screen with neither a tree nor readable text.
+     *
+     * The system prefix is untouched — the vision section is appended to the user message, so the provider's
+     * prefix cache stays valid and this path cannot change how a normal turn is phrased. Only the three tools a
+     * vision-only screen supports are offered.
+     */
+    override suspend fun nextVision(
+        userText: String,
+        done: List<String>,
+        context: TurnContext,
+    ): DisplayTool {
+        val request = ChatRequest(
+            model = model,
+            messages = listOf(
+                Message.System(ModelPrompts.displayLoopSystem(language, knowledge, today)),
+                Message.User(
+                    listOf(
+                        Part.Text(
+                            userText + "\n\n" + ModelPrompts.displayLoopVision(language, done) +
+                                ModelPrompts.turnNotice(context) + takeReminder(),
+                        ),
+                    ),
+                ),
+            ),
+            tools = VISION_TOOLS,
             stream = false,
             timeoutMs = timeoutMs,
         )
@@ -272,6 +305,9 @@ internal class ModelDisplayPlanner(
             } ?: DisplayTool.Wait
             "done" -> DisplayTool.Done(args.optString("answer"))
             "ask_user" -> DisplayTool.AskUser(args.optString("question"))
+            "locate" -> args.optString("wanted").takeIf { it.isNotBlank() }?.let {
+                DisplayTool.Locate(it, args.optString("label").takeIf { label -> label.isNotBlank() })
+            } ?: DisplayTool.Wait
             else -> DisplayTool.Wait
         }
     }
@@ -342,6 +378,23 @@ internal class ModelDisplayPlanner(
          * `open_app` is deliberately absent: the entry point opened the app before the loop ran, and letting the
          * model ask for another one would make "which app" a decision nobody approved.
          */
+        /**
+         * M06b: the whole vocabulary of a vision-only screen.
+         *
+         * Three tools, and no tree tools on purpose: the view has no refs, so `tap`/`type`/`scroll` could only be
+         * answered with an invalid ref. `locate` is the one way to act; `ask_user` and `done` are the ways out.
+         */
+        val VISION_TOOLS = listOf(
+            ToolSpec(
+                "locate",
+                "Ask a vision model to find one described thing on this screenshot and tap its centre. " +
+                    "Only this screen has neither a tree nor readable text.",
+                """{"type":"object","properties":{"wanted":{"type":"string"},"label":{"type":"string"}},"required":["wanted"]}""",
+            ),
+            ToolSpec("done", "Answer the owner's question from what you can see or have found.", """{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}"""),
+            ToolSpec("ask_user", "Ask the owner something only they know.", """{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}"""),
+        )
+
         val TOOLS = listOf(
             ToolSpec(
                 "tap_text",

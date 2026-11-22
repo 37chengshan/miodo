@@ -1792,6 +1792,32 @@ class EngineSession(
                     progressSink = { progress -> publishProgress(progress) },
                 )
                 runObserver = observer
+                // M06b: one clock for the run and the bound frames; a frame's age must be measured the same way
+                // the loop measures its own budget.
+                val loopClock = object : dev.pocketagent.contracts.Clock {
+                    override fun now(): Long = System.currentTimeMillis()
+                }
+                val runFallback = textFallbackFor(
+                    displayId,
+                    // M01c: every capture the OCR path already takes also feeds the live still. A main-screen
+                    // run gets no sink, so it can never mirror the owner's display.
+                    onSample = if (screen.lease != null) {
+                        { sample ->
+                            frameWork.launch {
+                                liveFrames.publishStep(
+                                    runId = runId,
+                                    png = sample.png,
+                                    shareable = sample.shareable,
+                                    displayId = displayId,
+                                )
+                            }
+                            Unit
+                        }
+                    } else {
+                        null
+                    },
+                )
+                val runVision = visionFor(loopClock)
                 val run = DisplayRun(
                     engine = engineHandle,
                     planner = plannerForLoop,
@@ -1803,32 +1829,23 @@ class EngineSession(
                     // The picture path: a page whose tree is withheld (Android 14's accessibilityDataSensitive) is
                     // read from the display's own frame through the helper, recognised on the device, and offered
                     // to the model as text with coordinates — Mika's route.
-                    textFallback = textFallbackFor(
-                        displayId,
-                        // M01c: every capture the OCR path already takes also feeds the live still. A main-screen
-                        // run gets no sink, so it can never mirror the owner's display.
-                        onSample = if (screen.lease != null) {
-                            { sample ->
-                                frameWork.launch {
-                                    liveFrames.publishStep(
-                                        runId = runId,
-                                        png = sample.png,
-                                        shareable = sample.shareable,
-                                        displayId = displayId,
-                                    )
-                                }
-                                Unit
-                            }
-                        } else {
-                            null
-                        },
-                    ),
+                    textFallback = runFallback,
+                    // M06b: a page with neither a tree nor readable text may be looked at, but only through a
+                    // frame proven to be this moment and a provider whose preset declares vision.
+                    vision = runVision,
+                    visionBound = { observation ->
+                        runFallback?.bound(
+                            observation = observation,
+                            displayId = displayId,
+                            leaseId = screen.lease?.leaseId.orEmpty(),
+                            capturedAtMs = loopClock.now(),
+                        )
+                    },
+                    visionLease = { screen.lease?.leaseId },
                     // FIX3: the engine's own clock is `currentTimeMillis` (see M0cService.WallClock) and an action's
                     // deadline is compared with it, so the run must measure time the same way. `elapsedRealtime` is a
                     // different epoch entirely: a deadline built from it is always in the past for the gate.
-                    clock = object : dev.pocketagent.contracts.Clock {
-                        override fun now(): Long = System.currentTimeMillis()
-                    },
+                    clock = loopClock,
                     waitForOwner = waitForOwner,
                     // M01c: a completed coordinate tap rings on the next still. Node taps carry no coordinate.
                     onAction = { request ->
@@ -2072,6 +2089,35 @@ class EngineSession(
             failDispatch(texts.text(TextKey.EngineUnreachable))
         }
         return TaskScreen(run = false)
+    }
+
+    /**
+     * M06b: the visual fallback for this run, built from the planner's own credential slot.
+     *
+     * A preset that does not declare vision resolves to `None`, so [VisionFallback.available] is false and the
+     * loop keeps NO_VIEW. There is no speech slot here: [VisionAccess] takes the [dev.pocketagent.model.ModelPair]
+     * the planner would use, which carries a `PlannerCredential` and nothing else.
+     *
+     * The dimensions/crop work runs on the fallback's IO dispatcher; this factory only wires the phone's Bitmap
+     * helpers. The owner's on/off switch (`vision_fallback`) is not on this branch yet, so the feature is enabled
+     * by default (tt's 11-20 decision); the settings task can pass a live read here later.
+     */
+    private fun visionFor(clock: dev.pocketagent.contracts.Clock): dev.pocketagent.agent.vision.VisionFallback? {
+        val service = engine() ?: return null
+        val config = dev.pocketagent.model.ModelStorage.config(context)
+        val secrets = dev.pocketagent.model.ModelStorage.secrets(context)
+        val access = dev.pocketagent.agent.vision.VisionAccess(
+            planner = { dev.pocketagent.model.ModelPair.read(config, secrets) },
+        )
+        return dev.pocketagent.agent.vision.VisionFallback(
+            enabled = { true },
+            now = { clock.now() },
+            size = { service.displayWidth() to service.displayHeight() },
+            resolve = access::resolve,
+            prepareWhole = { png -> dev.pocketagent.agent.vision.VisionPng.wholeForUpload(png) },
+            crop = { png, box -> dev.pocketagent.agent.vision.VisionPng.confirmCrop(png, box) },
+            log = { line -> Log.i("M0C", line) },
+        )
     }
 
     /**

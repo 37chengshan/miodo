@@ -175,6 +175,44 @@ object ModelPrompts {
     }
 
     /**
+     * M06b: the section appended to a user turn for a screen with neither a tree nor readable text.
+     *
+     * Only this turn's text changes: the system prompt stays byte-identical, so a provider's prefix cache is not
+     * invalidated by the vision path. No time, name or candidate goes in here; those are turn context.
+     */
+    internal fun displayLoopVision(language: String, done: List<String> = emptyList()): String {
+        val chinese = language.startsWith("zh")
+        return buildString {
+            if (done.isNotEmpty()) {
+                appendLine(if (chinese) "这一单已经做过的（不要重复）：" else "Already done in this task (do not repeat these):")
+                done.forEachIndexed { index, line -> appendLine("  ${index + 1}. $line") }
+            }
+            appendLine(
+                if (chinese) {
+                    "这个页面既不给无障碍树，也没有能从截图里认出的文字。要找一个控件，就调用 locate：" +
+                        "wanted 写清楚要找什么（例如「Wi-Fi 开关」），label 写它在该页面上应有的文字（不知道就省略）。" +
+                        "locate 会请一个看图模型在截图上定位，然后点它的中心；它只能产生一次坐标点击，" +
+                        "永远不会替你确认发送、付款或输入凭据。"
+                } else {
+                    "This page gives neither an accessibility tree nor readable text. To find a control, call " +
+                        "locate: `wanted` describes the thing (for example \"the Wi-Fi switch\"), and `label` is the " +
+                        "text it should show on this page, when you know it. locate asks a vision model to find it " +
+                        "on the screenshot and then taps its centre; it can only produce one coordinate tap and " +
+                        "never confirms a send, a payment or a credential for you."
+                },
+            )
+            appendLine(
+                if (chinese) {
+                    "每一单最多两次 locate；用完了就 ask_user 或 done，不要重复找同一个东西。"
+                } else {
+                    "At most two locate calls per task; when they are spent, use ask_user or done instead of " +
+                        "looking for the same thing again."
+                },
+            )
+        }
+    }
+
+    /**
      * Where this turn sits in the run: the progress reminder, and the rule for the last turn.
      *
      * PhoneGo's `PROGRESS_NOTICE` and its "last round may only finish" rule, in one place so the two languages

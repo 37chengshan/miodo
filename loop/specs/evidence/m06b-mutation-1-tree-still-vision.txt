@@ -1,0 +1,4 @@
+> Task :agent:testDebugUnitTest FAILED
+DisplayAgentLoopVisionTest > treeOrOcrPresentMakesZeroVisionRequests FAILED
+4 tests completed, 1 failed
+BUILD FAILED in 2s

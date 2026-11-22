@@ -233,6 +233,20 @@ internal class DisplayAgentLoop(
      * different sentences. Null/unknown keeps the existing behaviour — no extra event.
      */
     private val fallbackOutcome: () -> String? = { null },
+    /**
+     * M06b: the visual fallback for a screen with neither a tree nor readable text.
+     *
+     * Null keeps every existing replay and test unchanged. A non-null fallback is only consulted when the tree
+     * and OCR both produced nothing, and only when its own provider resolution says a picture may be asked about.
+     */
+    private val vision: dev.pocketagent.agent.vision.VisionFallback? = null,
+    /** M06b: the capture bound to the current observation, asked once per turn for a vision-only screen. */
+    private val visionBound: (suspend (dev.pocketagent.contracts.Observation) -> dev.pocketagent.agent.vision.FrameOutcome?)? = null,
+    /** M06b: the display lease the run holds; the gate refuses a picture without it. */
+    private val visionLease: () -> String? = { null },
+    /** M06b: two model calls per step, two locates per run (M06a's constants). */
+    private val visionBudget: dev.pocketagent.agent.vision.VisionFallback.Budget =
+        dev.pocketagent.agent.vision.VisionFallback.Budget(),
     /** A known route (from the planner): planned once up front, then the loop works the screen. */
     private val route: List<String>?,
     /** Emits with the run id already attached, so a late event can be recognised as late. */
@@ -283,6 +297,12 @@ internal class DisplayAgentLoop(
 ) {
     private val elapsed = PausableClock(clock)
 
+    /** M06b: the proven frame for the current turn, if this turn is a vision-only screen. */
+    private var visionFrame: dev.pocketagent.agent.vision.FrameOutcome? = null
+
+    /** M06b: the observation that frame was bound to (the locate re-validates against it). */
+    private var visionObservation: dev.pocketagent.contracts.Observation? = null
+
     /**
      * The step, built per run because the M02 progress reporter is per run.
      *
@@ -326,6 +346,34 @@ internal class DisplayAgentLoop(
                 block()
             } finally {
                 slow()
+            }
+        },
+        // M06b: the vision turn's one action. It reads the frame/observation captured for this turn, so a locate
+        // after the screen moved is refused rather than answered from a stale picture.
+        visionLocate = vision?.let { fallback ->
+            { view, tool ->
+                val observation = visionObservation
+                if (observation == null) {
+                    dev.pocketagent.agent.vision.VisionFallback.Outcome.Refused(
+                        dev.pocketagent.agent.vision.FrameRefusalKind.NO_CAPTURE,
+                    )
+                } else {
+                    fallback.locate(
+                        view = view,
+                        bound = visionFrame,
+                        wanted = tool.wanted,
+                        evidence = dev.pocketagent.agent.vision.ScreenEvidence(
+                            treeComplete = false,
+                            treeNodes = 0,
+                            ocrLines = 0,
+                            wantedFoundByOcr = false,
+                        ),
+                        observation = observation,
+                        expectedLease = visionLease(),
+                        budget = visionBudget,
+                        expectedLabel = tool.label,
+                    )
+                }
             }
         },
         // `wait_until` is the one tool that spends wall time on purpose, so it is the one that needs the screen
@@ -425,6 +473,9 @@ internal class DisplayAgentLoop(
             progress.post(RunPhase.ReadingScreen)
             val observation = pendingObservation ?: observe()
             pendingObservation = null
+            // M06b: the locate re-validates against this very observation; a frame from another turn is refused.
+            visionObservation = observation
+            visionFrame = null
             // W5A contract: ownership is the screen (display + backend incarnation), not the front package, and a
             // switch this loop asked for is neither a stall nor a loss. The route comes from the observation
             // itself, so a run whose backend was rebuilt is told, and one that walked into another app on the same
@@ -468,6 +519,28 @@ internal class DisplayAgentLoop(
                 // M02: the tree could not describe this page, so the picture route is what is being read now.
                 progress.post(RunPhase.ReadingScreen)
                 view = ocrFallback!!.invoke(observation)
+            }
+            // M06b: the tree and OCR both had nothing, but a *proven* picture of this moment exists: the screen
+            // may still be read by a vision model. A refused or unproven frame changes nothing — NO_VIEW stays.
+            if (fromText && view == null && vision != null) {
+                val bound = visionBound?.invoke(observation)
+                val window = observation.windows.lastOrNull {
+                    it.type == dev.pocketagent.contracts.WindowType.APPLICATION
+                }
+                visionFrame = bound
+                if (bound is dev.pocketagent.agent.vision.FrameOutcome.Proven &&
+                    bound.frame.shareable && window != null && vision.available()
+                ) {
+                    view = DisplayPlanningView.fromVision(
+                        stamp = observation.stampForPlan(),
+                        packageName = packageName,
+                        windowId = window.windowId,
+                        windowType = window.type,
+                        displayId = displayId,
+                    )
+                } else {
+                    progress.post(RunPhase.WaitingForContent, WaitReason.VisionUnavailable)
+                }
             }
             if (fromText && view != null) {
                 // A view read from text is not a tree: the model's step must be a coordinate, and the planning
@@ -635,7 +708,9 @@ internal class DisplayAgentLoop(
             // is where asking again stops being worth a call. The count is *committed* only after the step proves
             // the read reached the model: a `Refresh` means it did not, and a stale view must not eat the
             // allowance that says "the model has had its chances" (see the read after `step.run`).
-            val lookSignature = if (view.textLines.isEmpty()) signatureOf(observation) else null
+            // M06b: a vision-only view has no lines either, but it is not an empty page: the model is working
+            // through a locate, and an empty tree signature would report the look itself as STRANDED.
+            val lookSignature = if (view.textLines.isEmpty() && !view.visionOnly) signatureOf(observation) else null
             val lookRepeats = if (lookSignature != null && lookSignature == previous) identical + 1 else 0
             if (lookSignature != null && lookRepeats >= budget.maxIdenticalObservations - 1 && !dispatched) {
                 return LoopResult.HandedBack(LoopHandback.STRANDED)
@@ -655,6 +730,8 @@ internal class DisplayAgentLoop(
             // phone. A key the provider rejected used to escape from here and be reported by the caller as
             // "the phone would not carry out the step", which points the owner at the wrong thing; it is
             // classified here, where it happened, and handed back as a model failure.
+            // M06b: a new step may spend its own two calls; the per-run locate count persists.
+            visionBudget.beginStep()
             val result = try {
                 step.run(
                     userText = buildTurnText(userText, answered, nudge, TurnContext(turns, budget.maxTurns)).also {
@@ -722,6 +799,27 @@ internal class DisplayAgentLoop(
                 DisplayStepResult.Wait -> {
                     settle()
                     turns++
+                    afterTurn()
+                }
+                // M06b: the gate refused the look. Budget spent is a nudge to ask/finish; anything else is the
+                // page still unreadable (NO_VIEW), and the frame that was refused is already in the log.
+                is DisplayStepResult.VisionRefused -> {
+                    if (result.kind == dev.pocketagent.agent.vision.FrameRefusalKind.BUDGET_EXHAUSTED) {
+                        nudge = "vision budget exhausted: do not call locate again; ask the owner or finish with done"
+                        turns++
+                        settle()
+                        afterTurn()
+                    } else {
+                        progress.post(RunPhase.WaitingForContent, WaitReason.VisionUnavailable)
+                        return LoopResult.HandedBack(LoopHandback.NO_VIEW)
+                    }
+                }
+                // M06b: the look happened and produced no point. One nudge, then the model must ask or finish.
+                is DisplayStepResult.VisionMissed -> {
+                    nudge = "vision could not find it (${result.reason}): do not look for the same thing again; " +
+                        "ask the owner or finish with done"
+                    turns++
+                    settle()
                     afterTurn()
                 }
                 is DisplayStepResult.Done -> {

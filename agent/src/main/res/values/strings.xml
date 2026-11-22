@@ -182,6 +182,7 @@
     <string name="agent_wait_no_effect">上一步没有改变画面，我换个办法。</string>
     <string name="agent_wait_result_unknown">上一步不确定有没有生效，我不会重复它。</string>
     <string name="agent_wait_main_display_fallback">没有隐藏屏幕，这一单在你的屏幕上跑。</string>
+    <string name="agent_wait_vision_unavailable">这个页面读不到，看图兜底也不可用。</string>
     <!-- M04b: the second batch's replies and value words. -->
     <string name="agent_settings_get_line">现在的%1$s：%2$s。</string>
     <string name="agent_settings_set_line">已设置%1$s：%2$s。</string>

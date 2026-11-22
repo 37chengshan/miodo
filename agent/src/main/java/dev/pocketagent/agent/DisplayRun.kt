@@ -39,6 +39,16 @@ internal class DisplayRun(
      */
     private val textFallback: dev.pocketagent.agent.display.TextScreenFallback? = null,
     /**
+     * M06b: the visual fallback and the frame proof for a screen with neither a tree nor readable text.
+     *
+     * All defaulted: every existing caller and test keeps the old exactly-NO_VIEW behaviour.
+     */
+    private val vision: dev.pocketagent.agent.vision.VisionFallback? = null,
+    private val visionBound: (suspend (Observation) -> dev.pocketagent.agent.vision.FrameOutcome?)? = null,
+    private val visionLease: () -> String? = { null },
+    private val visionBudget: dev.pocketagent.agent.vision.VisionFallback.Budget =
+        dev.pocketagent.agent.vision.VisionFallback.Budget(),
+    /**
      * W1d: whether the run may touch the screen right now. Passed straight through to the loop, which keeps the
      * wait out of the budget; null for a host with no device layer (previews, the gallery, every replay).
      */
@@ -116,6 +126,10 @@ internal class DisplayRun(
             },
             // M02: why a fallback gave nothing (no capture, protected, empty), for the progress line.
             fallbackOutcome = { textFallback?.lastOutcome },
+            vision = vision,
+            visionBound = visionBound,
+            visionLease = visionLease,
+            visionBudget = visionBudget,
             fallbackRefusal = {
                 if (textFallback?.protected == true) {
                     dev.pocketagent.agent.display.LoopHandback.PROTECTED_SCREEN

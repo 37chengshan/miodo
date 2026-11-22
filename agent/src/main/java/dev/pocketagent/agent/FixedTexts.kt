@@ -236,5 +236,6 @@ object FixedTexts : Texts {
         TextKey.WaitNoEffect -> "The last step didn't change the screen; I'm trying a different way."
         TextKey.WaitResultUnknown -> "I can't tell whether the last step happened, so I won't repeat it."
         TextKey.WaitMainDisplayFallback -> "There was no hidden screen, so this runs on your screen."
+        TextKey.WaitVisionUnavailable -> "This page can't be read, and the visual fallback isn't available."
     }
 }

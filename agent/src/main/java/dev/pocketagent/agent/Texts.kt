@@ -539,6 +539,7 @@ enum class TextKey {
     WaitNoEffect,
     WaitResultUnknown,
     WaitMainDisplayFallback,
+    WaitVisionUnavailable,
 }
 
 /**
