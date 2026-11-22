@@ -20,9 +20,13 @@ import java.util.LinkedHashMap
  *    exceed [maxBytes]. Evicted frames are left to the GC, never recycled: an ImageBitmap already handed to a
  *    composable may still be on screen for a frame or two after it leaves the cache.
  *
- * Decoding happens on the caller's background thread and every public method is synchronized, so a frame cannot
- * be decoded twice by two callers and a trim cannot race the map. The lock covers the decode too: the mascot plays
- * one frame at a time, and serialising it is cheaper than a second decode of the same frame.
+ * Decoding happens on the caller's background thread, outside the map's lock: one key decodes once (a per-key
+ * lock), different keys decode side by side. (11-22, 5560: with the decode under one lock, the header's loop and the
+ * cards' small mascots queued behind each other — "Long monitor contention … MascotFrameCache.get" for 15 s.)
+ *
+ * A loop longer than the budget can hold is never retained: played in order it misses every frame anyway (LRU's
+ * worst case — the idle loop is 240 frames, ≈60 MiB at the header's 256 px tier, against 8 MiB), and retaining it
+ * only pushed out the small mascots that do fit. Its last two frames are kept aside so a prefetch still pays off.
  *
  * This is a plain class on purpose (M12a's rule: no Compose changes by the worker). See [MascotFrames] for the
  * adapter the UI should call and the line in `Mascot.kt` it replaces.
@@ -60,6 +64,14 @@ class MascotFrameCache(
     /** Access-ordered, so iteration starts at the least recently used frame. */
     private val entries = object : LinkedHashMap<String, Entry>(16, 0.75f, true) {}
 
+    /** Frames of clips too long to retain: the last two, so prefetch → get is still a hit. Not in [bytes]. */
+    private val passing = object : LinkedHashMap<String, Entry>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > 2
+    }
+
+    /** One lock per key while it decodes, so two callers never decode the same frame twice. */
+    private val decoding = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
     private var bytes = 0
     private var gets = 0L
     private var hits = 0L
@@ -75,21 +87,39 @@ class MascotFrameCache(
      * upscales: a target larger than the asset returns the asset's own size, because a bigger bitmap is memory spent
      * on pixels the source does not have.
      */
-    fun get(assetPath: String, frameIndex: Int, targetPx: Int): ImageBitmap? = synchronized(lock) {
-        gets++
+    fun get(assetPath: String, frameIndex: Int, targetPx: Int): ImageBitmap? {
+        synchronized(lock) { gets++ }
         if (targetPx <= 0) return null
         val key = key(assetPath, frameIndex, targetPx)
-        entries[key]?.let {
-            hits++
-            return it.image
+        cached(key)?.let { return it }
+        val keyLock = decoding.computeIfAbsent(key) { Any() }
+        try {
+            synchronized(keyLock) {
+                // Another caller may have decoded it while this one waited for the key.
+                cached(key)?.let { return it }
+                val decoded = decode(assetPath, frameIndex, targetPx) ?: return null
+                synchronized(lock) {
+                    decodes++
+                    bytesDecoded += decoded.second
+                    val entry = Entry(decoded.first, decoded.second)
+                    val frames = source.frameCount(assetPath)
+                    if (frames > 0 && frames.toLong() * decoded.second > maxBytes) {
+                        passing[key] = entry
+                    } else {
+                        entries[key] = entry
+                        bytes += decoded.second
+                        evictDownTo(maxBytes)
+                    }
+                }
+                return decoded.first
+            }
+        } finally {
+            decoding.remove(key, keyLock)
         }
-        val decoded = decode(assetPath, frameIndex, targetPx) ?: return null
-        decodes++
-        bytesDecoded += decoded.second
-        entries[key] = Entry(decoded.first, decoded.second)
-        bytes += decoded.second
-        evictDownTo(maxBytes)
-        decoded.first
+    }
+
+    private fun cached(key: String): ImageBitmap? = synchronized(lock) {
+        (entries[key] ?: passing[key])?.image?.also { hits++ }
     }
 
     /**
@@ -118,13 +148,17 @@ class MascotFrameCache(
             level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> maxBytes / 2
             else -> return
         }
-        synchronized(lock) { evictDownTo(budget) }
+        synchronized(lock) {
+            evictDownTo(budget)
+            if (budget == 0) passing.clear()
+        }
     }
 
     /** Forgets every frame. The bitmaps already handed to a composable stay valid until the GC sees them. */
     fun clear() {
         synchronized(lock) {
             entries.clear()
+            passing.clear()
             bytes = 0
         }
     }
@@ -208,6 +242,9 @@ class MascotFrameCache(
 interface MascotFrameSource {
     /** A fresh stream for every call: the decoder reads the bounds and then the pixels through two opens. */
     fun open(assetPath: String, frameIndex: Int): InputStream?
+
+    /** How many frames the clip at [assetPath] has, or -1 when unknown (then every frame may be retained). */
+    fun frameCount(assetPath: String): Int = -1
 }
 
 /** The app's assets, `mascot/<state>/<sorted names>`, matching `Mascot.kt`'s clip layout. */
@@ -215,13 +252,18 @@ class AssetMascotFrameSource(private val assets: AssetManager) : MascotFrameSour
     /** The sorted names per asset directory, read once; the asset tree does not change while the app runs. */
     private val names = mutableMapOf<String, List<String>>()
 
-    override fun open(assetPath: String, frameIndex: Int): InputStream? = synchronized(names) {
-        val list = names.getOrPut(assetPath) {
+    private fun list(assetPath: String): List<String> = synchronized(names) {
+        names.getOrPut(assetPath) {
             runCatching { assets.list(assetPath)?.sorted().orEmpty() }.getOrDefault(emptyList())
         }
-        val name = list.getOrNull(frameIndex)
-        if (name == null) null else runCatching { assets.open("$assetPath/$name") }.getOrNull()
     }
+
+    override fun open(assetPath: String, frameIndex: Int): InputStream? {
+        val name = list(assetPath).getOrNull(frameIndex) ?: return null
+        return runCatching { assets.open("$assetPath/$name") }.getOrNull()
+    }
+
+    override fun frameCount(assetPath: String): Int = list(assetPath).size
 }
 
 /**

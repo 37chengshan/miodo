@@ -29,8 +29,14 @@ import java.util.concurrent.atomic.AtomicInteger
 class MascotFrameCacheTest {
 
     /** Serves PNGs of an exact size, counting how many streams the decoder opens. */
-    private class FakeSource(private val width: Int, private val height: Int) : MascotFrameSource {
+    private class FakeSource(
+        private val width: Int,
+        private val height: Int,
+        private val frames: Map<String, Int> = emptyMap(),
+    ) : MascotFrameSource {
         val opens = AtomicInteger()
+
+        override fun frameCount(assetPath: String): Int = frames[assetPath] ?: -1
 
         override fun open(assetPath: String, frameIndex: Int): InputStream? {
             opens.incrementAndGet()
@@ -144,6 +150,38 @@ class MascotFrameCacheTest {
         val pixels = IntArray(64 * 64)
         shown!!.readPixels(pixels, 0, 0, 64, 64, 0, 64)
         assertTrue("a cached frame stays readable after eviction", pixels.any { it != 0 })
+    }
+
+    @Test
+    fun aLoopTooLongToHoldDoesNotPushOutTheFramesThatFit() {
+        // 64×64 frames are 16,384 bytes. The budget holds 12. The header's loop has 240 frames (never fits); the
+        // card's small clip has 4 (fits). Before 11-22 the long loop evicted the small one every lap.
+        val cache = MascotFrameCache(
+            FakeSource(64, 64, frames = mapOf("mascot/idle" to 240, "mascot/card" to 4)),
+            maxBytes = 12 * 16_384,
+        )
+        val card = (0..3).map { cache.get("mascot/card", it, 64) }
+        for (frame in 0 until 40) cache.get("mascot/idle", frame, 64)
+        (0..3).forEach { assertSame("the small clip's frame $it is still cached", card[it], cache.get("mascot/card", it, 64)) }
+        assertTrue("the long loop is not counted in the retained bytes", cache.stats().currentBytes <= 4 * 16_384)
+    }
+
+    @Test
+    fun aPrefetchedFrameOfALongLoopIsStillAHit() {
+        val cache = MascotFrameCache(FakeSource(64, 64, frames = mapOf("mascot/idle" to 240)), maxBytes = 12 * 16_384)
+        val warmed = cache.prefetch("mascot/idle", 7, 64)
+        assertSame(warmed, cache.get("mascot/idle", 7, 64))
+        assertEquals(1, cache.stats().decodes)
+    }
+
+    @Test
+    fun concurrentCallersForOneFrameDecodeItOnce() {
+        val source = FakeSource(256, 256)
+        val cache = MascotFrameCache(source)
+        val threads = (0 until 6).map { Thread { cache.get("mascot/idle", 2, 128) } }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        assertEquals(1, cache.stats().decodes)
     }
 
     @Test
