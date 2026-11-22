@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.After
@@ -455,6 +456,33 @@ class RealCallControllerTest {
         Waiting.Approve(app = "M0 Inbox", to = to, body = body)
 
     // ---- new lines are spoken, history is not ------------------------------------------------
+
+    /**
+     * The microphone read blocks until a frame is full. The app's call scope is the main dispatcher, and a read on it
+     * froze input (ANR on 5560, 2026-11-21): reads must happen off the thread the controller's scope runs on.
+     */
+    @Test
+    fun micReadNeverRunsOnTheCallersThread() {
+        val main = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "call-main") }
+        val mainScope = CoroutineScope(SupervisorJob() + main.asCoroutineDispatcher())
+        val readThreads = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val driver = object : FrameSourceDriver {
+            override val exhausted: Boolean get() = false
+            override fun read(pcm: ShortArray): Int { readThreads.add(Thread.currentThread().name); Thread.sleep(5); return pcm.size }
+            override fun stop() = Unit
+        }
+        try {
+            val controller = RealCallController(mainScope, FakeSession(), conversation(FakeTts(), asr = FakeAsr()), driver, asr = FakeAsr())
+            mainScope.launch { controller.start() }
+            val deadline = System.currentTimeMillis() + 10_000
+            while (readThreads.size < 3 && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertTrue("the microphone was read", readThreads.size >= 3)
+            assertFalse("a read ran on the caller's thread: $readThreads", readThreads.any { it.startsWith("call-main") })
+            mainScope.launch { controller.end() }
+        } finally {
+            mainScope.cancel(); main.shutdownNow()
+        }
+    }
 
     @Test
     fun aNewAssistantLineIsSpokenOnce() {

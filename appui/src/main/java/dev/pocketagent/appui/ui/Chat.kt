@@ -224,6 +224,41 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             else -> session.say(ctx.getString(R.string.voice_call_failed))
         }
     }
+    // M13: every cat moment goes through one policy — its own interval, a 30 s global cooldown, nothing while a task
+    // runs, waits for the owner or a call is on, the owner's switch — so a joke never lands on top of real work.
+    val delight = remember { dev.pocketagent.appui.mascot.DelightPrefs(dev.pocketagent.secrets.PrefsKeyValueStore(
+        ctx.applicationContext.getSharedPreferences(dev.pocketagent.appui.mascot.DelightPrefs.PREFS, android.content.Context.MODE_PRIVATE))) }
+    val delightSession = remember { java.util.UUID.randomUUID().toString() }
+    fun delightFor(trigger: dev.pocketagent.appui.mascot.DelightTrigger): dev.pocketagent.appui.mascot.Delight? = delight.decide(
+        dev.pocketagent.appui.mascot.DelightEvent(trigger),
+        dev.pocketagent.appui.mascot.DelightGates(
+            taskRunning = ui.busy, waitingForOwner = ui.waiting != null, inCall = callController != null,
+            reduceMotion = android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f,
+            lowBattery = ctx.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true,
+            sessionId = delightSession,
+        ),
+        System.currentTimeMillis(),
+    )
+    // A whole-sentence joke ("喵", "are you a cat?"). Answered by the cat only when the policy allows it now; otherwise
+    // the sentence is an ordinary message and the planner answers it like any other. 摸摸头 is not a policy moment
+    // and keeps its old reply.
+    fun eggFor(said: String): Boolean {
+        val match = dev.pocketagent.appui.mascot.DelightMatcher.match(said) ?: return false
+        if (match == dev.pocketagent.appui.mascot.DelightMatch.HeadPat) {
+            session.answer(said, easterEgg(said, zh) ?: return false); pokeFace = MascotState.Wave; pokes++; return true
+        }
+        val trigger = when (match) {
+            dev.pocketagent.appui.mascot.DelightMatch.Meow -> dev.pocketagent.appui.mascot.DelightTrigger.Meow
+            dev.pocketagent.appui.mascot.DelightMatch.CatQuestion -> dev.pocketagent.appui.mascot.DelightTrigger.CatQuestion
+            dev.pocketagent.appui.mascot.DelightMatch.HighFive -> dev.pocketagent.appui.mascot.DelightTrigger.HighFive
+            else -> dev.pocketagent.appui.mascot.DelightTrigger.Goodnight
+        }
+        val d = delightFor(trigger) ?: return false
+        // The chat joke's own variants where it has them (four meows), the policy's line otherwise.
+        val line = easterEgg(said, zh) ?: d.text?.let { ctx.getString(it.resource) } ?: return false
+        session.answer(said, line); pokeFace = d.mascotState; pokes++
+        return true
+    }
     // One send path for the button and for the bar's "stop and send", so the two can never drift apart.
     fun sendNow() {
         feel.sent()
@@ -241,9 +276,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 // call you?" right under the request read as not having heard it.
                 if (nameAsks++ == 0) askAgainAfter = session.state.value.rows.size else names.skip()
             }
-        } else if (attachments.isEmpty() && easterEgg(draft, zh) != null) {
-            val said = draft.trim(); draft = ""
-            session.answer(said, easterEgg(said, zh)!!); pokeFace = MascotState.Wave; pokes++
+        } else if (attachments.isEmpty() && eggFor(draft.trim())) {
+            draft = ""
         } else if (draft.isNotBlank() || attachments.isNotEmpty()) {
             store.record(draft); shortcutsVersion++
             val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }
@@ -426,7 +460,14 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     }
                     .pokeable(feel, reduce) { p ->
                         pokes++
-                        when (p) { Poke.Tap -> if (!working) pokeFace = MascotState.Wave; Poke.Burst -> { hearts++; pokeFace = MascotState.Wave }; Poke.Hold -> { pokeFace = MascotState.Sleep; hearts++ } }
+                        when (p) {
+                            Poke.Tap -> if (!working) pokeFace = MascotState.Wave
+                            // Hearts and the nap are the cat's moments: the policy decides; otherwise it is an ordinary wave.
+                            Poke.Burst -> delightFor(dev.pocketagent.appui.mascot.DelightTrigger.AvatarDoubleTap)
+                                ?.let { hearts++; pokeFace = it.mascotState } ?: run { if (!working) pokeFace = MascotState.Wave }
+                            Poke.Hold -> delightFor(dev.pocketagent.appui.mascot.DelightTrigger.AvatarHold)
+                                ?.let { pokeFace = it.mascotState } ?: run { if (!working) pokeFace = MascotState.Wave }
+                        }
                     })
             HeartBurst(hearts, burstSide, Modifier.offset {
                 val k = flight.value

@@ -425,7 +425,10 @@ class RealCallController(
                 kotlinx.coroutines.delay(FILTER_POLL_MS)
                 continue
             }
-            val read = frames.read(buffer)
+            // AudioRecord.read blocks until a frame is filled. On the main dispatcher (CallHolder's scope) a microphone
+            // that keeps delivering never let this loop suspend, and the app stopped answering input (ANR on 5560,
+            // 2026-11-21 19:34). Only the read moves off the main thread; the conversation state stays where it was.
+            val read = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { frames.read(buffer) }
             if (read <= 0) {
                 if (frames.exhausted) break
                 kotlinx.coroutines.delay(FILTER_POLL_MS)
