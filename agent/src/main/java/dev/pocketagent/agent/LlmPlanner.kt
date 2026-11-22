@@ -428,7 +428,11 @@ object PlannerJson {
             title = required("title"),
             app = requiredUnlessReminder("app"),
             pkg = requiredUnlessReminder("pkg"),
-            to = if (sendsMessage) to else "",
+            // 11-22: a staged send leaves body empty on purpose — the prompt says so, the words come from an earlier
+            // app's screen — so the rule above would clear the recipient and the run would finish without sending.
+            // The exception is narrow: the last stage consumes a slot an earlier one produced. A recipient on any
+            // other body-less plan is still the Wi-Fi case above.
+            to = if (sendsMessage || (to.isNotEmpty() && subtasks.lastOrNull()?.needs?.isNotEmpty() == true)) to else "",
             body = if (sendsMessage) body else "",
             steps = steps,
             schedule = schedule,

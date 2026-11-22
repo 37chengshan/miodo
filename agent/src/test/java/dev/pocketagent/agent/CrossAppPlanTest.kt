@@ -59,6 +59,37 @@ class CrossAppPlanTest {
         assertNull(plan.schedule)
     }
 
+    @Test
+    fun `a staged send whose words come from the first app keeps its recipient`() {
+        // 11-22 (OCR): the prompt tells the model to leave body empty when an earlier page provides it, and the
+        // parser used to clear the recipient of every body-less plan, so the run never reached the send stage.
+        val json = """
+            {"title":"天气发给妈妈","app":"天气","pkg":"com.example.weather","to":"妈妈","body":"",
+             "steps":["查天气","发给妈妈"],
+             "subtasks":[
+               {"title":"查明天天气","app":"天气","pkg":"com.example.weather","produces":"weather"},
+               {"title":"发给妈妈","app":"微信","pkg":"com.tencent.mm","needs":[{"slot":"weather","shape":"TEXT"}]}
+             ]}
+        """.trimIndent()
+        val plan = parse(json)
+        assertEquals("妈妈", plan.to)
+        assertTrue("a staged send is a send", plan.sendsMessage)
+        assertEquals("", plan.body)
+    }
+
+    @Test
+    fun `a body-less recipient on a plan whose last stage needs nothing is still cleared`() {
+        val json = """
+            {"title":"看看 wifi","app":"设置","pkg":"com.android.settings","to":"Wi-Fi settings screen","body":"",
+             "steps":["打开设置","点 Internet"],
+             "subtasks":[
+               {"title":"看 wifi","app":"设置","pkg":"com.android.settings","produces":"ssid"},
+               {"title":"看电量","app":"设置","pkg":"com.android.settings"}
+             ]}
+        """.trimIndent()
+        assertEquals("", parse(json).to)
+    }
+
     // ---- the checks: refused at parse time --------------------------------------------------------
 
     @Test
