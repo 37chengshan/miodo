@@ -300,4 +300,8 @@
     <string name="look_preview_in">The cat\'s answer</string>
     <string name="agent_open_model_and_key_ui">Open Model &amp; key</string>
     <string name="memory_undo_action">Undo forgetting</string>
+    <string name="cross_app_scope_title">Allow these apps?</string>
+    <string name="cross_app_scope_detail">Miodo will use these apps in order. Sending a message requires a separate confirmation.</string>
+    <string name="cross_app_scope_allow">Allow apps</string>
+    <string name="cross_app_scope_notification">Open Miodo to review the apps for this task.</string>
 </resources>

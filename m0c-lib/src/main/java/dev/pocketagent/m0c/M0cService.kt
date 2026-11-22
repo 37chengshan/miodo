@@ -730,6 +730,8 @@ class M0cService : AccessibilityService() {
         allowOwnPkg: Boolean = false,
     ): List<Element> {
         val out = mutableListOf<Element>()
+        val trustedChat = rootPkg == packageName || (rootPkg == "dev.pocketagent.m0target" &&
+            packageManager.checkSignatures(packageName, rootPkg) == android.content.pm.PackageManager.SIGNATURE_MATCH)
         val stack = ArrayDeque<Pair<AccessibilityNodeInfo, String>>()
         stack.addLast(root to "")
         var visits = 0
@@ -780,6 +782,9 @@ class M0cService : AccessibilityService() {
                     visible = true,
                     actionable = actionable,
                     sensitiveField = credential,
+                    chatEvidence = if (trustedChat && pkg == rootPkg && !credential && !node.isPassword) {
+                        TrustedChatEvidence.read(node.extras)
+                    } else null,
                 )
             }
             for (index in node.childCount - 1 downTo 0) {

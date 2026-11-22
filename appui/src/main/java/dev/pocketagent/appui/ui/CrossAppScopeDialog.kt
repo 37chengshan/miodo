@@ -1,0 +1,74 @@
+package dev.pocketagent.appui.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import dev.pocketagent.agent.CrossAppPrompt
+import dev.pocketagent.appui.R
+
+@Composable
+internal fun CrossAppScopeDialog(
+    prompt: CrossAppPrompt,
+    onApprove: (String) -> Unit,
+    onDecline: (String) -> Unit,
+) {
+    val t = tint
+    val deny = { onDecline(prompt.requestId) }
+    Dialog(onDismissRequest = deny, properties = DialogProperties(dismissOnClickOutside = false)) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(t.card)
+                .verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            BasicText(
+                stringResource(R.string.cross_app_scope_title), Modifier.semantics { heading() },
+                style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.SemiBold),
+            )
+            BasicText(stringResource(R.string.cross_app_scope_detail),
+                style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline))
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(t.fill).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                prompt.apps.forEach { app ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        BasicText(app.title, style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.Medium))
+                        BasicText(app.pkg, style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
+                    }
+                }
+            }
+            MainButton(stringResource(R.string.cross_app_scope_allow), enabled = prompt.apps.isNotEmpty()) {
+                onApprove(prompt.requestId)
+            }
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = deny),
+                contentAlignment = Alignment.Center,
+            ) {
+                BasicText(stringResource(R.string.cancel), style = TextStyle(color = t.label, fontSize = IosType.body))
+            }
+        }
+    }
+}

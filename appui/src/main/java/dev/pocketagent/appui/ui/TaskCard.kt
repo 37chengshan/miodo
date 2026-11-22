@@ -323,7 +323,7 @@ private fun StepRow(text: String, state: StepState?, tone: Tone, inserted: Boole
  * the system unlock (ApprovalActivity → BiometricPrompt), so the button says so.
  */
 @Composable
-fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit) {
+fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit, enabled: Boolean = true) {
     val t = tint
     val shape = RoundedCornerShape(22.dp)
     Column(
@@ -351,8 +351,8 @@ fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CardButton(stringResource(R.string.deny), t.tertiaryFill, t.label, Modifier.weight(1f), deny)
-            CardButton(stringResource(R.string.allow), t.solid, t.onSolid, Modifier.weight(1f), allow)
+            CardButton(stringResource(R.string.deny), t.tertiaryFill, t.label, Modifier.weight(1f), deny, enabled)
+            CardButton(stringResource(R.string.allow), t.solid, t.onSolid, Modifier.weight(1f), allow, enabled)
         }
     }
 }
@@ -388,10 +388,10 @@ private fun Fact(label: String, value: String) {
 }
 
 @Composable
-private fun CardButton(text: String, ground: Color, ink: Color, modifier: Modifier, onClick: () -> Unit) {
+private fun CardButton(text: String, ground: Color, ink: Color, modifier: Modifier, onClick: () -> Unit, enabled: Boolean = true) {
     val source = remember { MutableInteractionSource() }
-    // At least 42 dp, taller when a long label or large text wraps (never clipped).
-    Box(modifier.heightIn(min = 42.dp).pressableScale(source, shape = RoundedCornerShape(21.dp)).clip(RoundedCornerShape(21.dp)).background(ground).clickable(source, null, role = Role.Button, onClick = onClick)
+    Box(modifier.heightIn(min = 48.dp).pressableScale(source, shape = RoundedCornerShape(21.dp)).clip(RoundedCornerShape(21.dp)).background(ground)
+        .clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
         BasicText(text, style = TextStyle(color = ink, fontSize = IosType.body, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
     }

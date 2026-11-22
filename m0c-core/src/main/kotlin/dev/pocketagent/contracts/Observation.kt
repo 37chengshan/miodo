@@ -58,6 +58,8 @@ data class Element(
     val actionable: Boolean = true,
     val sensitiveField: Boolean = false,
     val displayId: Int = MAIN_DISPLAY_ID,
+    /** A stable conversation or message marker from a trusted chat integration, separate from the node ref. */
+    val chatEvidence: String? = null,
 )
 
 /** Kind of window an [Observation] can see. */

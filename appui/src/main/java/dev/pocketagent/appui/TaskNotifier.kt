@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import dev.pocketagent.agent.AgentUiState
+import dev.pocketagent.agent.CrossAppPrompt
 import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.TaskState
 import dev.pocketagent.agent.Waiting
@@ -44,6 +45,23 @@ class TaskNotifier(context: Context) {
     }
 
     fun update(ui: AgentUiState, foreground: Boolean, owner: WaitingForOwner? = null) {
+        val scope = ui.crossApp?.takeIf { it.state == CrossAppPrompt.State.AwaitingOwner }
+        if (scope != null) {
+            val key = "cross-app:${scope.requestId}:$foreground"
+            if (lastKey != key) {
+                lastKey = key
+                if (foreground) nm.cancel(ID_ATTENTION)
+                else post(ID_ATTENTION, base(ATTENTION)
+                    .setContentTitle(ctx.getString(R.string.cross_app_scope_title))
+                    .setContentText(ctx.getString(R.string.cross_app_scope_notification))
+                    .setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).build())
+            }
+            return
+        }
+        if (lastKey?.startsWith("cross-app:") == true) {
+            nm.cancel(ID_ATTENTION)
+            lastKey = null
+        }
         val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
         if (task == null) { cancel(); return }
         if (task.state == TaskState.NeedsYou && ui.waiting == null) { if (shownTask == task.id) { cancel(); shownTask = null }; return }  // handoff read

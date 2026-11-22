@@ -9,6 +9,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import dev.pocketagent.agent.AgentSession
 import dev.pocketagent.agent.AgentUiState
+import dev.pocketagent.agent.CrossAppAnswer
+import dev.pocketagent.agent.CrossAppApp
+import dev.pocketagent.agent.CrossAppPrompt
 import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.TaskState
 import dev.pocketagent.agent.display.RunPhase
@@ -58,6 +61,14 @@ class WalkthroughChatGateTest {
         fun owner(text: String) = flow.update { it.copy(rows = it.rows + Row.User(next++, text)) }
         override fun answer(text: String, reply: String) {}
         var stops = 0
+        val appScopeApprovals = mutableListOf<String>()
+        override fun approveCrossApp(requestId: String): CrossAppAnswer {
+            val prompt = flow.value.crossApp ?: return CrossAppAnswer.Stale
+            if (prompt.requestId != requestId || prompt.state != CrossAppPrompt.State.AwaitingOwner) return CrossAppAnswer.Stale
+            appScopeApprovals += requestId
+            flow.update { it.copy(crossApp = prompt.copy(state = CrossAppPrompt.State.Approved(prompt.apps.map { app -> app.pkg }.toSet()))) }
+            return CrossAppAnswer.Approved
+        }
         override fun stop() { stops++ }
         override fun allow() {}; override fun deny() {}; override fun dismissHandoff() {}; override fun reset() {}
         override fun restore(rows: List<Row>) = false; override fun close() {}
@@ -103,6 +114,25 @@ class WalkthroughChatGateTest {
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithContentDescription("停止").performClick()
         assertEquals(1, session.stops)
+    }
+
+    @Test fun crossAppApprovalShowsBothPackagesAndAnswersOnlyThatRequest() {
+        val s = Rec(listOf(Row.User(1, "检查连接并填草稿")))
+        val scope = CrossAppPrompt("scope-1", "run-1", 1L, listOf(
+            CrossAppApp("设置", "com.android.settings"),
+            CrossAppApp("测试收件箱", "dev.pocketagent.m0target"),
+        ))
+        s.flow.update { it.copy(crossApp = scope) }
+        compose.mainClock.autoAdvance = false
+        show(s)
+        compose.mainClock.advanceTimeBy(800)
+        compose.onNodeWithText("允许使用这些应用？").assertExists()
+        compose.onNodeWithText("com.android.settings").assertExists()
+        compose.onNodeWithText("dev.pocketagent.m0target").assertExists()
+        compose.onNodeWithText("允许使用").performClick()
+        compose.mainClock.advanceTimeBy(300)
+        assertEquals(listOf("scope-1"), s.appScopeApprovals)
+        compose.onNodeWithText("允许使用这些应用？").assertDoesNotExist()
     }
 
     /** The ready card is the empty page's; once the owner has written anything it gives way to the notice. */

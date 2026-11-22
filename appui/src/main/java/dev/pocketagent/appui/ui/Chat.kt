@@ -66,6 +66,7 @@ import dev.pocketagent.appui.mascot.MascotState
 import dev.pocketagent.agent.AgentSession
 import dev.pocketagent.agent.WaitingForOwner
 import dev.pocketagent.agent.AgentUiState
+import dev.pocketagent.agent.CrossAppPrompt
 import dev.pocketagent.agent.Mood
 import dev.pocketagent.agent.Quote
 import dev.pocketagent.agent.Row
@@ -534,7 +535,12 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             ) {
                 CompositionLocalProvider(LocalCardBackdrop provides backdrop) {
                     when (val w = shownWaiting) {
-                        is Waiting.Approve -> ApprovalCard(w, session::deny, session::allow)
+                        is Waiting.Approve -> ApprovalCard(
+                            w,
+                            deny = { if ((session.state.value.waiting as? Waiting.Approve)?.requestId == w.requestId) session.deny() },
+                            allow = { if ((session.state.value.waiting as? Waiting.Approve)?.requestId == w.requestId) session.allow() },
+                            enabled = w.requestId == (ui.waiting as? Waiting.Approve)?.requestId,
+                        )
                         Waiting.Handoff -> HandoffCard(session::dismissHandoff)
                         null -> {}
                     }
@@ -678,6 +684,18 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             )
         }
         val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+        val scopePrompt = ui.crossApp?.takeIf { it.state == CrossAppPrompt.State.AwaitingOwner }
+        if (scopePrompt != null) key(scopePrompt.requestId) {
+            LaunchedEffect(Unit) {
+                focusManager.clearFocus()
+                keyboard?.hide()
+            }
+            CrossAppScopeDialog(
+                scopePrompt,
+                onApprove = { session.approveCrossApp(it) },
+                onDecline = { session.denyCrossApp(it) },
+            )
+        }
         // A completed turn stays on screen (its result and its live-region announcement need to be readable);
         // only Back or the red button dismisses it. A *failed* turn has nothing left to read.
         LaunchedEffect(callController) {

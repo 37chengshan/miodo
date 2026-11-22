@@ -300,4 +300,8 @@
     <string name="look_preview_in">这是猫的回答</string>
     <string name="agent_open_model_and_key_ui">打开「模型与密钥」</string>
     <string name="memory_undo_action">撤销忘记</string>
+    <string name="cross_app_scope_title">允许使用这些应用？</string>
+    <string name="cross_app_scope_detail">喵办会按下面的顺序使用这些应用。发送消息时会另行确认。</string>
+    <string name="cross_app_scope_allow">允许使用</string>
+    <string name="cross_app_scope_notification">打开喵办确认本次任务可使用的应用。</string>
 </resources>
