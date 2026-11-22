@@ -120,6 +120,31 @@ class DispatchGateSendTest {
     )
 
     @Test
+    fun anApprovalGivenLateInTheWindowIsNotRefusedAsExpired() {
+        // 11-22: the deadline is set before planning, and the authenticator waits up to 90 s for the owner. An Allow
+        // late in that window must still send; staleness is the approval's TTL plus the revalidation, not this.
+        val gate = gate(FakeInputBackend(), guard(approvedBody = "原文"))
+        val decided = request()
+        val ticket = approval()
+        clock.advance(85_000)
+        fun attempt(approval: Approval?) = gate.dispatch(
+            request = decided,
+            approval = approval,
+            capturedOwner = TaskOwnership(TASK_ID, 1L),
+            liveOwner = { TaskOwnership(TASK_ID, 1L) },
+            sensitive = approval != null,
+            expectedTargetDigest = null,
+            expectedEffectDigest = null,
+            preBubbleCount = 0,
+            observedGeneration = 1L,
+            fallbackObservation = observation("原文"),
+            revalidate = { EnqueueRevalidation.Ok(observation("原文")) },
+        )
+        assertTrue(attempt(ticket).refusal?.result?.reason != "deadline_exceeded", "an approved action is held to its approval")
+        assertEquals("deadline_exceeded", attempt(null).refusal?.result?.reason, "an unapproved one still expires")
+    }
+
+    @Test
     fun precommitBlocksMismatchedDraft() {
         val input = FakeInputBackend()
         val gate = gate(input, guard(approvedBody = "原文"))

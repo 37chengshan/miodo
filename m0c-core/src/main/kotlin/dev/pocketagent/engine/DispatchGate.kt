@@ -88,7 +88,12 @@ internal class DispatchGate(
     /** True for the main display, and for any other display a virtual-display backend is currently bound to. */
     fun isDisplayDispatchable(displayId: Int): Boolean = bindingFor(displayId) != null
 
-    fun precheck(request: ActionRequest): GateRefusal? {
+    /**
+     * @param approved the owner has answered this action's card. Its deadline was set before planning, and the
+     *   owner's answer may take most of the authenticator's window, so an approved action is held to its
+     *   approval's own TTL and to the revalidation below instead (11-22: Allow at ~85 s was refused as expired).
+     */
+    fun precheck(request: ActionRequest, approved: Boolean = false): GateRefusal? {
         if (stopBlocks()) return GateRefusal(refuse("stopped"), Stage.STOPPED)
         // S3: display 0 is always the hands-off path; any other display must have a bound VD backend behind it.
         if (!isDisplayDispatchable(request.target.displayId)) {
@@ -98,7 +103,7 @@ internal class DispatchGate(
         // App-blocklist: a bank, wallet or password manager is refused outright, whatever the action and whoever
         // approved it. Fail-closed: the refusal is the answer, there is no "temporary allow" (spec item 4).
         if (isBlockedApp(request)) return GateRefusal(refuse("blocked_app"), Stage.REJECTED)
-        if (request.deadline > 0L && clock.now() > request.deadline) {
+        if (!approved && request.deadline > 0L && clock.now() > request.deadline) {
             return GateRefusal(refuse("deadline_exceeded"), Stage.REJECTED)
         }
         return null
@@ -120,7 +125,7 @@ internal class DispatchGate(
         revalidate: (() -> EnqueueRevalidation)? = null,
         finalCheck: ((Observation) -> EnqueueRevalidation)? = null,
     ): GateOutcome {
-        precheck(request)?.let { return GateOutcome(it.result, dispatched = false, refusal = it) }
+        precheck(request, approved = approval != null)?.let { return GateOutcome(it.result, dispatched = false, refusal = it) }
 
         // M11: an outward intent must never reach the input layer without the owner's word. The engine asks
         // before it dispatches one, so arriving here with no approval means a caller skipped that step — and this
