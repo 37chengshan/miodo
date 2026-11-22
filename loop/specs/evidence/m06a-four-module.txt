@@ -1,0 +1,19 @@
+M06A four-module suite (2026-11-21, final code after the i18n waiver on VisionAnswer's model vocabulary)
+
+Command (under the heavy lock):
+  bash loop/tools/heavy.sh M06A ./gradlew :m0c-core:test :m0c-lib:testDebugUnitTest :agent:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks
+
+Result: BUILD SUCCESSFUL in 2m 46s, EXIT=0 (no failure lines).
+
+XML sums:
+  m0c-core: 620 tests, 0 failures, 0 errors
+  m0c-lib:  197 tests, 0 failures, 0 errors
+  agent:    934 tests, 0 failures, 0 errors
+  appui:    418 tests, 0 failures, 0 errors
+  TOTAL:   2169 tests, 0 failures
+
+New vision tests inside that run: 14 (dev.pocketagent.agent.vision.*).
+
+Earlier run (20:18) failed one pre-existing gate because the ported VisionAnswer has CJK model vocabulary
+(是/对) as a literal; it now carries an inline `// i18n-allow:` reason, the same rule the MemoryWords/ConfirmWords
+exemptions use. No test was weakened.
