@@ -20,7 +20,8 @@ sealed interface ModelPairState {
 
 class ModelPair internal constructor(
     val settings: ModelSettings,
-    val key: String,
+    /** A planner credential: the chat slot, carried as its own type (see [dev.pocketagent.secrets.PlannerCredential]). */
+    val key: dev.pocketagent.secrets.PlannerCredential,
 ) {
     override fun toString(): String = "ModelPair(${settings.provider}, ${settings.model})"
 
@@ -46,7 +47,9 @@ class ModelPair internal constructor(
                 SecretState.Unreadable -> ModelPairState.NeedsRepair
                 is SecretState.Readable ->
                     if (secret.value.isBlank()) ModelPairState.NoKey
-                    else ModelPairState.Ready(ModelPair(settings, secret.value))
+                    else ModelPairState.Ready(
+                        ModelPair(settings, dev.pocketagent.secrets.PlannerCredential(secret.value)),
+                    )
             }
         }
     }

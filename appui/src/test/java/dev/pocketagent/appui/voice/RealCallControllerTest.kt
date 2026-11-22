@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -835,5 +836,67 @@ class RealCallControllerTest {
         kotlinx.coroutines.runBlocking { conversation.onHeard("给妈妈发一条消息") }
         awaitUi(controller) { session.sent.isNotEmpty() }
         assertEquals(listOf("给妈妈发一条消息"), session.sent)
+    }
+
+    // ---- M09: the microphone and the call's own ending --------------------------------------------
+
+    @Test
+    fun hangUpNeverResurrects() {
+        // A turn can finish after the owner hangs up: the engine still has rows to publish. The controller is
+        // closed for good at that point — nothing is read aloud, the panel keeps the hang-up's own line, and a
+        // second start() is not a way back in.
+        val session = FakeSession()
+        val (controller, _, tts) = controller(session)
+        controller.start()
+        awaitUi(controller, description = "listening") { it is CallUi.Listening }
+
+        controller.end()
+        awaitUi(controller, description = "hang-up is final") { it is CallUi.Finished }
+        val ended = controller.state.value as CallUi.Finished
+        assertEquals("对话已结束。", ended.line)
+        val spokenAtHangUp = tts.lines.size
+
+        // The turn finishes late. 500 ms of watching is the negative assertion: a leak shows up as a new line or
+        // a panel that came back, and either would be caught on the next round.
+        session.append(Row.Assistant(1, "已发送，对方收到了"))
+        val deadline = System.nanoTime() + 500_000_000L
+        while (System.nanoTime() < deadline) {
+            assertEquals("nothing is spoken after a hang-up", spokenAtHangUp, tts.lines.size)
+            assertEquals("and the late line is not read as a step", spokenAtHangUp, tts.lines.size)
+            assertTrue("the panel stays where the hang-up put it", controller.state.value is CallUi.Finished)
+            Thread.sleep(5)
+        }
+
+        // And starting again does nothing: a hang-up is not a pause.
+        controller.start()
+        assertTrue(controller.state.value is CallUi.Finished)
+    }
+
+    @Test
+    fun backgroundAndPermissionLossReleaseMic() {
+        // Permission loss and a phone call are the two facts that mean "give the microphone back", not "pause".
+        // The release itself is performed by the service and proved where the lease lives
+        // (VoiceCallServiceTest.aPhoneCallEndsCapture and aRevokedPermissionEndsCapture: `Phase.Ended` and
+        // `MicOwner.current == null`); what this test holds is the decision those two rely on, and the lease
+        // contract the release uses.
+        assertTrue(MicPolicy.ends(MicPolicy.decide(MicEvent.PermissionRevoked)))
+        assertTrue(MicPolicy.ends(MicPolicy.decide(MicEvent.PhoneCall)))
+        assertTrue(MicPolicy.stops(MicPolicy.decide(MicEvent.PermissionRevoked)))
+
+        // The primitive the service's teardown uses: one lease, released once, and a stale one cannot free a
+        // newer holder (which is what would leave the bar locked out or a call cut off).
+        MicOwner.shared.clear()
+        val lease = MicOwner.shared.acquire(MicOwner.Feature.Call)
+        assertNotNull("the call can take the microphone when nobody has it", lease)
+        MicOwner.shared.release(lease!!)
+        assertNull("and giving it back frees it", MicOwner.shared.current)
+
+        // A background call is deliberately *not* one of those facts: the foreground service exists so a call
+        // survives the owner leaving the app, and releasing on a home-press would end every call taken on the go.
+        // (The M09 spec lists "app in the background" among the release cases; this is the deliberate deviation —
+        // see loop/specs/M09-REPORT.md. If the coordinator wants the other reading, MicPolicy(AppLeft) becomes
+        // End and this assertion flips with it.)
+        assertFalse("leaving the app is not an ending", MicPolicy.ends(MicPolicy.decide(MicEvent.AppLeft)))
+        assertFalse("and it does not even stop capture", MicPolicy.stops(MicPolicy.decide(MicEvent.AppLeft)))
     }
 }

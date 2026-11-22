@@ -65,6 +65,29 @@ object ModelFiles {
     fun isInstalled(context: Context): Boolean = model(context).length() > 0 && tokens(context).length() > 0
 }
 
+/**
+ * Which engines one press of the microphone may use, from the four facts that decide it.
+ *
+ * [VoiceInput] builds its engines from this, and the recorder bar's mode rules are tested on the JVM through it
+ * rather than on a copy of them. Two of the fields are promises:
+ *  - **OnDevice never constructs a cloud engine at all**: "the audio never leaves the phone" is a statement about
+ *    construction, not a filter applied afterwards;
+ *  - **no offline model means no offline engine**, and the router is what says `ModelMissing` out loud instead of
+ *    returning empty text.
+ */
+data class VoicePlan(
+    val mode: VoiceMode,
+    val cloudConfigured: Boolean,
+    val modelInstalled: Boolean,
+    val online: Boolean,
+) {
+    /** Whether the cloud engine will be built for this press. */
+    val withCloud: Boolean get() = mode != VoiceMode.OnDevice && cloudConfigured
+
+    /** Whether the on-device engine will be built. */
+    val withOffline: Boolean get() = modelInstalled
+}
+
 /** Whether the phone currently has a usable network (null service counts as "yes"). */
 internal object Network {
     fun online(context: Context): Boolean {
@@ -88,18 +111,24 @@ class VoiceInput(private val context: Context) : AsrEngine {
 
         val mode = settings.mode
         val spec = AsrProviders.spec(settings.provider)
-        val cloud = if (mode == VoiceMode.OnDevice) null else CloudAsr(
+        val plan = run {
+            val modelInstalled = ModelFiles.isInstalled(app)
+            VoicePlan(mode, cloudConfigured = true, modelInstalled = modelInstalled, online = Network.online(app))
+        }
+        val cloud = if (!plan.withCloud) null else CloudAsr(
             provider = spec.id,
             baseUrl = settings.baseUrl,
             model = settings.model,
             key = { keys.forProvider(spec) },
         )
-        val offline = if (ModelFiles.isInstalled(app)) {
+        val offline = if (plan.withOffline) {
             OfflineAsr.singleton(ModelFiles.dir(app), ModelFiles.model(app), ModelFiles.tokens(app))
         } else {
             null
         }
-        return VoiceRouter(mode, cloud, offline) { Network.online(app) }.transcribe(pcm)
+        // The plan's `online` was read once, when the press began: a link that drops mid-call is the router's
+        // business (it falls back or reports), and asking twice could disagree with the engine choice.
+        return VoiceRouter(plan.mode, cloud, offline) { plan.online }.transcribe(pcm)
     }
 
     companion object {

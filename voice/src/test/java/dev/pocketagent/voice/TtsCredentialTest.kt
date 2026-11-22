@@ -33,28 +33,28 @@ class TtsCredentialTest {
     @Test
     fun aDedicatedTtsKeyIsUsedForAnyConfiguredHost() {
         val c = creds(store(tts = "sk-tts-only"))
-        assertEquals("sk-tts-only", c.forTts("https://tts.example.com", AsrProviders.DEEPSEEK))
-        assertEquals("sk-tts-only", c.forTts("https://api.deepseek.com/v1", AsrProviders.DEEPSEEK))
+        assertEquals("sk-tts-only", c.forTts("https://tts.example.com", AsrProviders.DEEPSEEK)?.value)
+        assertEquals("sk-tts-only", c.forTts("https://api.deepseek.com/v1", AsrProviders.DEEPSEEK)?.value)
     }
 
     @Test
     fun theDeepSeekChatKeyIsUsedOnlyForTheDeepSeekOrigin() {
         val c = creds(store(llm = "sk-chat"))
-        assertEquals("sk-chat", c.forTts("https://api.deepseek.com/v1", AsrProviders.DEEPSEEK))
+        assertEquals("sk-chat", c.forTts("https://api.deepseek.com/v1", AsrProviders.DEEPSEEK)?.value)
         assertNull(
             "a chat bearer must not travel to another host",
             c.forTts("https://evil.example.com/v1", AsrProviders.DEEPSEEK),
         )
-        assertNull("and not over plain http either", c.forTts("http://api.deepseek.com/v1", AsrProviders.DEEPSEEK))
+        assertNull("and not over plain http either", c.forTts("http://api.deepseek.com/v1", AsrProviders.DEEPSEEK)?.value)
     }
 
     @Test
     fun anAsrKeyIsBorrowedOnlyWhenItWasConfiguredForDeepSeek() {
         // The user set up Groq ASR with its own key: that key belongs to Groq.
         val groq = creds(store(asr = "sk-groq"))
-        assertNull(groq.forTts("https://api.deepseek.com/v1", AsrProviders.GROQ))
+        assertNull(groq.forTts("https://api.deepseek.com/v1", AsrProviders.GROQ)?.value)
         val deepSeekAsr = creds(store(asr = "sk-asr-ds"))
-        assertEquals("sk-asr-ds", deepSeekAsr.forTts("https://api.deepseek.com/v1", AsrProviders.DEEPSEEK))
+        assertEquals("sk-asr-ds", deepSeekAsr.forTts("https://api.deepseek.com/v1", AsrProviders.DEEPSEEK)?.value)
     }
 
     @Test
@@ -69,7 +69,7 @@ class TtsCredentialTest {
 
     @Test
     fun withNoStoredCredentialThereIsNoKey() {
-        assertNull(creds(store()).forTts("https://api.deepseek.com/v1", AsrProviders.DEEPSEEK))
+        assertNull(creds(store()).forTts("https://api.deepseek.com/v1", AsrProviders.DEEPSEEK)?.value)
     }
 }
 

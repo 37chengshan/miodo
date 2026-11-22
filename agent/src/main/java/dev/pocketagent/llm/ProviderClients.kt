@@ -56,7 +56,20 @@ object ProviderClients {
     }
 
     /** The client the planner uses; [settings] has already been normalized or is normalized here. */
-    fun create(settings: ModelSettings, apiKey: String, maxTokens: Int = PLANNER_MAX_TOKENS): ChatClient {
+    fun create(
+        settings: ModelSettings,
+        apiKey: dev.pocketagent.secrets.PlannerCredential,
+        maxTokens: Int = PLANNER_MAX_TOKENS,
+        /**
+         * Optional transport, for a test that has to see the request without a network.
+         *
+         * Production passes nothing and gets the shared client; a replay passes a spy, which is how the isolation
+         * test can read every header and body a plan or a vision call would send.
+         */
+        wire: okhttp3.OkHttpClient? = null,
+    ): ChatClient {
+        // The credential is a type so a speech key cannot be passed here; on the wire it is still a string.
+        val key = apiKey.value
         val spec = settings.spec
         val base = Providers.normalize(spec, settings.baseUrl)
         val model = Providers.normalizeModel(spec, settings.model)
@@ -65,12 +78,13 @@ object ProviderClients {
             // an unknown field, so it is set from the provider id and the endpoint, not the flavor.
             ApiFlavor.OpenAi -> OkHttpChatClient(
                 base,
-                apiKey,
+                key,
+                http = wire ?: OkHttpChatClient.defaultHttpClient(),
                 reasoningEffort = if (wantsReasoningEffort(spec, base)) REASONING_EFFORT_HIGH else null,
                 idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS,
             )
-            ApiFlavor.Anthropic -> AnthropicChatClient(base, apiKey, maxTokens)
-            ApiFlavor.Gemini -> GeminiChatClient(base, apiKey, maxTokens)
+            ApiFlavor.Anthropic -> AnthropicChatClient(base, key, maxTokens)
+            ApiFlavor.Gemini -> GeminiChatClient(base, key, maxTokens)
         }
     }
 
@@ -86,7 +100,7 @@ object ProviderClients {
      */
     fun requestSpec(
         spec: ProviderSpec,
-        apiKey: String,
+        apiKey: dev.pocketagent.secrets.PlannerCredential,
         maxTokens: Int = PROBE_MAX_TOKENS,
         tokenLimitParam: String = MAX_TOKENS,
         /** Same shape as planning: the probe must not pass where the first plan fails. */
@@ -94,13 +108,13 @@ object ProviderClients {
         baseUrl: String = spec.defaultBaseUrl,
     ): WireRequestSpec = when (spec.flavor) {
         ApiFlavor.OpenAi -> OpenAiRequest(
-            apiKey,
+            apiKey.value,
             maxTokens,
             tokenLimitParam,
             stream && wantsReasoningEffort(spec, baseUrl),
         )
-        ApiFlavor.Anthropic -> AnthropicProtocol(apiKey, maxTokens)
-        ApiFlavor.Gemini -> GeminiProtocol(apiKey, maxTokens)
+        ApiFlavor.Anthropic -> AnthropicProtocol(apiKey.value, maxTokens)
+        ApiFlavor.Gemini -> GeminiProtocol(apiKey.value, maxTokens)
     }
 
     const val MAX_TOKENS = "max_tokens"

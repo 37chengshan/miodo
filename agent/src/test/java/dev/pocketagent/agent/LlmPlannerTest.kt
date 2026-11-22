@@ -24,7 +24,7 @@ class LlmPlannerTest {
     private val config = ModelConfigStore(configPrefs)
     private val secretPrefs = MemoryKeyValueStore()
     private val secrets = SecretStore(secretPrefs, AesGcmCrypto())
-    private val seenKeys = ArrayList<String>()
+    private val seenKeys = ArrayList<dev.pocketagent.secrets.PlannerCredential>()
     private val seenSettings = ArrayList<ModelSettings>()
     private val requests = ArrayList<ChatRequest>()
 
@@ -61,7 +61,7 @@ class LlmPlannerTest {
         config.save("anthropic", "https://api.anthropic.com", "claude-sonnet-4-5")
         planner.plan("second", PlanContext())
 
-        assertEquals(listOf("sk-test-first", "sk-test-second"), seenKeys)
+        assertEquals(listOf("sk-test-first", "sk-test-second"), seenKeys.map { it.value })
         assertEquals(listOf("deepseek", "anthropic"), seenSettings.map { it.provider })
         assertEquals(listOf("deepseek-chat", "claude-sonnet-4-5"), seenSettings.map { it.model })
         assertEquals("https://api.anthropic.com", seenSettings[1].baseUrl)
@@ -163,7 +163,7 @@ class LlmPlannerTest {
         planner.plan("a", PlanContext())
         secrets.remove(SecretStore.LLM)
         assertThrows(PlannerUnavailable::class.java) { planner.plan("b", PlanContext()) }
-        assertEquals(listOf("sk-test-old"), seenKeys)
+        assertEquals(listOf("sk-test-old"), seenKeys.map { it.value })
     }
 
     @Test

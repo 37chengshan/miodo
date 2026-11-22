@@ -70,7 +70,7 @@ class TtsInvariantsTest {
         stallMs: Long = 1_000,
     ) = DeepSeekTts(
         baseUrl = base(),
-        key = { "sk-invariant" },
+        key = { dev.pocketagent.secrets.SpeechCredential("sk-invariant") },
         http = client(readMs),
         sinks = sinks,
         firstAudioMs = firstAudioMs,
@@ -256,7 +256,7 @@ class TtsInvariantsTest {
         try {
             val playback = DeepSeekTts(
                 baseUrl = hold.base(),
-                key = { "sk" },
+                key = { dev.pocketagent.secrets.SpeechCredential("sk") },
                 http = client(readMs = 200),
                 sinks = { RecordingHeadSink() },
                 firstAudioMs = 10_000,

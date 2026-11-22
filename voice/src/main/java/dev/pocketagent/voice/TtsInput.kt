@@ -100,15 +100,18 @@ class TtsCredentials(
     var dedicated: String? = null
 
     /** The key for [endpoint], or null when the stored credentials may not be used there. */
-    fun forTts(endpoint: String, asrProvider: String): String? {
-        secrets.get(dedicatedKey)?.takeIf { it.isNotBlank() }?.let { return it }
+    fun forTts(endpoint: String, asrProvider: String): dev.pocketagent.secrets.SpeechCredential? {
+        secrets.get(dedicatedKey)?.takeIf { it.isNotBlank() }?.let { return dev.pocketagent.secrets.SpeechCredential(it) }
         if (!isDeepSeekOrigin(endpoint)) return null
         // A dedicated ASR key is only borrowed when it was configured *for* DeepSeek.
         if (AsrProviders.spec(asrProvider).flavor == AsrFlavor.DeepSeek) {
-            secrets.get(SecretStore.ASR)?.takeIf { it.isNotBlank() }?.let { return it }
+            secrets.get(SecretStore.ASR)?.takeIf { it.isNotBlank() }?.let {
+                return dev.pocketagent.secrets.SpeechCredential(it)
+            }
         }
         return if (chatProvider() == Providers.DEEPSEEK) {
             secrets.get(SecretStore.LLM)?.takeIf { it.isNotBlank() }
+                ?.let { dev.pocketagent.secrets.SpeechCredential(it) }
         } else {
             null
         }

@@ -64,7 +64,7 @@ class ModelPairTest {
                     "openai" -> "sk-test-BBB"
                     else -> "?"
                 }
-                if (pair.key != expected) torn.add("${pair.settings.provider} + ${pair.key}")
+                if (pair.key.value != expected) torn.add("${pair.settings.provider} + ${pair.key}")
             }
         }
         reader.start()

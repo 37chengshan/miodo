@@ -66,7 +66,8 @@ class LlmPlanner(
      * the same reason as [today]. The phone-backed instance supplies them; a test supplies its own or none.
      */
     private val installedCandidates: () -> List<String> = { emptyList() },
-    private val createClient: (ModelSettings, String) -> ChatClient = { settings, key -> ProviderClients.create(settings, key) },
+    private val createClient: (ModelSettings, dev.pocketagent.secrets.PlannerCredential) -> ChatClient =
+        { settings, key -> ProviderClients.create(settings, key) },
 ) : Planner {
 
     /**
@@ -279,7 +280,8 @@ class LlmPlanner(
 
     private fun clientFor(profile: dev.pocketagent.model.ProviderProfile): ChatClient? {
         val store = providers ?: return null
-        val key = runCatching { store.key(profile) }.getOrNull() ?: return null
+        val key = runCatching { store.key(profile) }.getOrNull()
+            ?.let { dev.pocketagent.secrets.PlannerCredential(it) } ?: return null
         return runCatching { createClient(activeFor(profile) ?: return null, key) }.getOrNull()
     }
 

@@ -74,7 +74,7 @@ import kotlin.math.floor
 class OkHttpChatClient(
     baseUrl: String,
     private val apiKey: String,
-    private val http: OkHttpClient = DEFAULT_HTTP_CLIENT,
+    private val http: OkHttpClient = defaultHttpClient(),
     /**
      * Sent as `reasoning_effort` in the request body when set (THINK: DeepSeek takes "high"). Only
      * the caller that knows the provider sets it: an unknown field would be rejected elsewhere.
@@ -98,6 +98,11 @@ class OkHttpChatClient(
         val base = if (baseUrl.endsWith('/')) baseUrl else "$baseUrl/"
         base.toHttpUrl().resolve("chat/completions")
             ?: throw IllegalArgumentException("cannot resolve chat/completions against '$baseUrl'")
+    }
+
+    companion object {
+        /** The shared transport a production client uses; a replay supplies its own. */
+        fun defaultHttpClient(): OkHttpClient = DEFAULT_HTTP_CLIENT
     }
 
     override fun start(request: ChatRequest): PendingTurn = PendingCall(request, null).start()

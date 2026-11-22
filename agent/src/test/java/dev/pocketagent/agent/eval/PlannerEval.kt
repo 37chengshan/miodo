@@ -65,7 +65,7 @@ object PlannerEval {
 
         // One client for the whole run: the provider's own retry/timeout behaviour is what the phone would use.
         val settings = ModelSettings(provider = Providers.CUSTOM, baseUrl = base, model = model)
-        val client = ProviderClients.create(settings, key)
+        val client = ProviderClients.create(settings, dev.pocketagent.secrets.PlannerCredential(key))
         val results = ArrayList<Result>(cases.size)
         for (case in cases) {
             val startedAt = System.nanoTime()

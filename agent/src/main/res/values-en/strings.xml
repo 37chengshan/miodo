@@ -78,6 +78,7 @@
     <string name="agent_trigger_queued">Queued. I will start this when the current task finishes.</string>
     <string name="agent_trigger_alarm_title">Scheduled tasks may be late</string>
     <string name="agent_trigger_alarm_body">Allow this app to set exact alarms in system settings, or a scheduled task may start late.</string>
+    <string name="agent_trigger_notifications_off">Notifications are off, so the reminder may not appear at the due time — the task still runs.</string>
     <string name="agent_trigger_reminder_title">Reminder</string>
     <string name="agent_trigger_not_started">This scheduled task did not start: %1$s</string>
     <string name="agent_trigger_finished">Scheduled task finished.</string>

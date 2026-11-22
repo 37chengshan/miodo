@@ -151,7 +151,7 @@ internal data class PcmFormat(
  */
 class DeepSeekTts(
     private val baseUrl: String,
-    private val key: () -> String?,
+    private val key: () -> dev.pocketagent.secrets.SpeechCredential?,
     private val http: OkHttpClient = DEFAULT_TTS_HTTP,
     private val sinks: AudioSinkFactory = AudioTrackSink.factory(),
     private val defaultVoice: String = DEFAULT_VOICE,
@@ -166,7 +166,7 @@ class DeepSeekTts(
     override fun speak(text: String, voice: String?): Playback {
         val body = text.trim()
         if (body.isEmpty()) return FixedPlayback(PlaybackState.Done)
-        val apiKey = runCatching { key() }.getOrNull()?.takeIf { it.isNotBlank() }
+        val apiKey = runCatching { key() }.getOrNull()?.value?.takeIf { it.isNotBlank() }
             ?: return FixedPlayback(PlaybackState.Failed(TtsErrorKind.NoKey))
         val named = voice?.takeIf { it.isNotBlank() } ?: defaultVoice
         return StreamedPlayback(body, named, apiKey)

@@ -39,14 +39,14 @@ class CloudAsrTest {
     private fun base() = server.url("/").toString().trimEnd('/')
 
     private fun deepSeek(
-        keyProvider: () -> String? = { key },
+        keyProvider: () -> dev.pocketagent.secrets.SpeechCredential? = { dev.pocketagent.secrets.SpeechCredential(key) },
         timeoutMs: Long = 5_000,
     ) = CloudAsr(AsrProviders.DEEPSEEK, base(), null, keyProvider, timeoutMs = timeoutMs)
 
     private fun openAi(
         provider: String = AsrProviders.OPENAI,
         model: String? = null,
-        keyProvider: () -> String? = { key },
+        keyProvider: () -> dev.pocketagent.secrets.SpeechCredential? = { dev.pocketagent.secrets.SpeechCredential(key) },
     ) = CloudAsr(provider, base(), model, keyProvider)
 
     private fun pcm(milliseconds: Int = 400): ShortArray =
@@ -122,7 +122,7 @@ class CloudAsrTest {
     @Test
     fun aMissingKeyIsNotConfigured() = runBlocking {
         assertEquals(AsrError.NotConfigured, failure { deepSeek(keyProvider = { null }).transcribe(pcm()) })
-        assertEquals(AsrError.NotConfigured, failure { deepSeek(keyProvider = { "  " }).transcribe(pcm()) })
+        assertEquals(AsrError.NotConfigured, failure { deepSeek(keyProvider = { dev.pocketagent.secrets.SpeechCredential("  ") }).transcribe(pcm()) })
         assertEquals(0, server.requestCount)
     }
 
@@ -137,7 +137,7 @@ class CloudAsrTest {
     @Test
     fun aKeyWithANewlineIsBadKeyAndNeverEchoesIt() = runBlocking {
         val badKey = "$key\nINJECTED"
-        val error = failure { deepSeek(keyProvider = { badKey }).transcribe(pcm()) }
+        val error = failure { deepSeek(keyProvider = { dev.pocketagent.secrets.SpeechCredential(badKey) }).transcribe(pcm()) }
         assertEquals(AsrError.BadKey, error)
         assertFalse(error.message.orEmpty().contains("sk-test"))
         assertEquals(0, server.requestCount)
@@ -186,7 +186,7 @@ class CloudAsrTest {
         val port = server.port
         server.shutdown()
         val error = failure {
-            CloudAsr(AsrProviders.DEEPSEEK, "http://127.0.0.1:$port", null, { key }).transcribe(pcm())
+            CloudAsr(AsrProviders.DEEPSEEK, "http://127.0.0.1:$port", null, { dev.pocketagent.secrets.SpeechCredential(key) }).transcribe(pcm())
         }
         assertEquals(AsrError.Network, error)
         assertFalse(error.message.orEmpty().contains(key))
