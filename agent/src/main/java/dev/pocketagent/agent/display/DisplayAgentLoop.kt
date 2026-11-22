@@ -840,6 +840,11 @@ internal class DisplayAgentLoop(
                                 return LoopResult.HandedBack(LoopHandback.DECLINED, engineReason)
                             }
                             val status = result.flow.action.status
+                            // M11: a refused system intent says *why* (no handler, a third-party clock, bad extras…):
+                            // the wire name travels as the detail so the session can give its own sentence.
+                            if (status == ActionStatus.NOT_DISPATCHED && dev.pocketagent.agent.IntentCopy.refusalOf(engineReason) != null) {
+                                return LoopResult.HandedBack(LoopHandback.ENGINE, engineReason)
+                            }
                             val reason = if (status == ActionStatus.UNKNOWN) {
                                 // Dispatched but unverified: a retry could repeat a real action.
                                 LoopHandback.UNCERTAIN

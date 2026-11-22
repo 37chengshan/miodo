@@ -70,7 +70,8 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
     val asked = when (startAt) {
         "model" -> SettingsPage.Model; "voice" -> SettingsPage.Voice; "pairing" -> SettingsPage.Pairing
         "approval" -> SettingsPage.Approval; "appearance" -> SettingsPage.Appearance; "schedules" -> SettingsPage.Schedules
-        "shortcuts" -> SettingsPage.Shortcuts; "live" -> SettingsPage.Live; else -> null
+        "shortcuts" -> SettingsPage.Shortcuts; "live" -> SettingsPage.Live
+        "care" -> SettingsPage.Care; "runmode" -> SettingsPage.RunMode; else -> null
     }
     val start = asked ?: if (startAtModel) SettingsPage.Model else if (startAtPairing) SettingsPage.Pairing else SettingsPage.Main
     var page by remember { mutableStateOf(start) }

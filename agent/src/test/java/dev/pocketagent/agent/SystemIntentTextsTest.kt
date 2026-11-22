@@ -60,4 +60,12 @@ class SystemIntentTextsTest {
         Regex("""<string name="${Regex.escape(name)}"[^>]*>([^<]*)</string>""").find(xml)
             ?.groupValues?.get(1)
             ?: throw AssertionError("missing <string name=\"$name\">")
+
+    /** M11 wiring: a handback carrying a refusal's wire name is told with that refusal's own sentence. */
+    @Test
+    fun aHandbackCarryingAnIntentRefusalUsesItsOwnSentence() {
+        Refusal.entries.forEach { code -> assertEquals(IntentCopy.key(code), LoopOutcome.intentRefusalKey(code.wire)) }
+        assertNull(LoopOutcome.intentRefusalKey("not_dispatched"))
+        assertNull(LoopOutcome.intentRefusalKey(null))
+    }
 }

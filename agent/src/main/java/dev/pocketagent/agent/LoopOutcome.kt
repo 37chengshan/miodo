@@ -145,6 +145,9 @@ object LoopOutcome {
         TextKey.LoopLaunchRefused to listOf(pkg, reason.name.lowercase())
 
     /** The refusal in the owner's terms; see [LaunchTarget.Refusal]. */
+    /** M11: the sentence for a handback whose detail is a refused system intent, or null for any other detail. */
+    fun intentRefusalKey(detail: String?): TextKey? = IntentCopy.refusalOf(detail)?.let(IntentCopy::key)
+
     fun refusalKey(reason: LaunchTarget.Refusal): TextKey = when (reason) {
         LaunchTarget.Refusal.NOT_INSTALLED -> TextKey.RefusalNotInstalled
         LaunchTarget.Refusal.NO_LAUNCHER -> TextKey.RefusalNoLauncher

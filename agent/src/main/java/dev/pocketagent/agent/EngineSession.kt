@@ -2159,7 +2159,8 @@ class EngineSession(
             // the thing someone has to know before they decide whether to retry. Both, because they answer different
             // questions — and the summary comes from the record, never from a model.
             is dev.pocketagent.agent.display.LoopResult.HandedBack -> {
-                val reason = texts.text(TextKey.LoopHandedBack, handbackReason(result.reason, p))
+                val reason = LoopOutcome.intentRefusalKey(result.detail)?.let { texts.text(it) }
+                    ?: texts.text(TextKey.LoopHandedBack, handbackReason(result.reason, p))
                 val summary = stopSummaryLines()
                 if (summary.isEmpty()) reason else (listOf(reason) + summary).joinToString("\n")
             }
@@ -2171,7 +2172,7 @@ class EngineSession(
         if (result is dev.pocketagent.agent.display.LoopResult.HandedBack) {
             // A model failure gets a short label on the card (the chat line below has the whole sentence);
             // any other handback keeps the card's own "didn't finish" line.
-            val reason = LoopOutcome.cardKey(result.reason)?.let { texts.text(it) }
+            val reason = (LoopOutcome.cardKey(result.reason) ?: LoopOutcome.intentRefusalKey(result.detail))?.let { texts.text(it) }
             mutable.update { ui ->
                 ui.copy(
                     rows = ui.rows.map { row ->
