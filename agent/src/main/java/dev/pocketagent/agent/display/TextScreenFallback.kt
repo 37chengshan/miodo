@@ -41,6 +41,13 @@ class TextScreenFallback(
      */
     private val blankPicture: (ByteArray) -> Boolean = ::bitmapIsSingleColour,
     private val log: (String) -> Unit = {},
+    /**
+     * M01c: the judged frame, for the live window's still picture.
+     *
+     * Called for every successful capture, including a refused one (`shareable == false`): the refused verdict is
+     * what tells the live window to clear rather than show it. Null keeps every existing caller/test unchanged.
+     */
+    private val onSample: ((dev.pocketagent.contracts.FrameSample) -> Unit)? = null,
 ) {
 
     /** What the last call decided, for the log line that answers "why is there no picture view". */
@@ -76,18 +83,22 @@ class TextScreenFallback(
         }
         val (width, height) = size()
         val refusal = frameRefusal(observation, png)
-        lastFrame = dev.pocketagent.contracts.FrameSample(
+        val judged = dev.pocketagent.contracts.FrameSample(
             png = png,
             width = width,
             height = height,
             shareable = refusal == null,
             reason = refusal,
         )
+        lastFrame = judged
+        // M01c: the live window's still comes from this same capture; a refused frame reaches the publisher too, as
+        // a clear instruction rather than a picture.
+        onSample?.invoke(judged)
         if (refusal != null) {
             lastOutcome = "frame_refused:${refusal.wire}"
             log("ocr-fallback display=$displayId outcome=frame_refused reason=${refusal.wire}")
         }
-        return lastFrame
+        return judged
     }
 
     /** The last frame judged, for the caller that wants it and for the log line about a refused one. */

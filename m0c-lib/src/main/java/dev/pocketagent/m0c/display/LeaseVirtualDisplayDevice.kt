@@ -230,20 +230,40 @@ class LeaseVirtualDisplayDevice(
      * The size is only trusted once it stops changing and the PNG signature is there: the helper writes the
      * file in place, so a half-written image would otherwise be decoded as a broken screen.
      */
-    override suspend fun capturePreviewPng(lease: VirtualDisplayLease): ByteArray? {
+    override suspend fun capturePreviewPng(lease: VirtualDisplayLease): ByteArray? =
+        captureThrough(lease, timeoutMs = 45_000, minBytes = MIN_FRAME_BYTES, tag = "ocr")
+
+    /**
+     * M01c: a still with a short deadline and no minimum size.
+     *
+     * The live window's first picture is the display right after it was made — usually before the target has drawn
+     * anything. The OCR path's 8 KiB floor would treat that as "no picture yet" and wait for content that may be
+     * seconds away (or never come), so this accepts any whole PNG and leaves the showing decision to the caller.
+     * It shares the one capture channel with [capturePreviewPng]; the caller must not run both at once.
+     */
+    suspend fun captureAnyPng(lease: VirtualDisplayLease, timeoutMs: Long = 2_000): ByteArray? =
+        captureThrough(lease, timeoutMs = timeoutMs, minBytes = 64, tag = "live-frame")
+
+    /** The one capture path: judge the lease, ask the helper, then wait for a whole PNG in the file. */
+    private suspend fun captureThrough(
+        lease: VirtualDisplayLease,
+        timeoutMs: Long,
+        minBytes: Long,
+        tag: String,
+    ): ByteArray? {
         val current = liveLease(lease)
         if (current == null) {
-            log("frame-refused why=no_live_lease asked=${lease.leaseId}")
+            log("frame-refused why=no_live_lease asked=${lease.leaseId} tag=$tag")
             return null
         }
         if (!current.usable) {
-            log("frame-refused why=not_usable lease=${current.leaseId}")
+            log("frame-refused why=not_usable lease=${current.leaseId} tag=$tag")
             return null
         }
         val path = "/data/local/tmp/pa-frame-${current.leaseId}.png"
         val active = session
         if (active == null) {
-            log("frame-refused why=no_session lease=${current.leaseId}")
+            log("frame-refused why=no_session lease=${current.leaseId} tag=$tag")
             return null
         }
         // Remove the previous image first: a stale file of the right shape would answer for the new request.
@@ -260,11 +280,11 @@ class LeaseVirtualDisplayDevice(
             // a helper that is already behind.
             log("frame-send-refused, waiting for the file anyway: ${sent.exceptionOrNull()?.message?.take(50)}")
         }
-        return awaitFrameFile(path, timeoutMs = 45_000)
+        return awaitFrameFile(path, timeoutMs = timeoutMs, minBytes = minBytes)
     }
 
     /** Reads [path] once the helper has finished writing it, or null when it never appeared. */
-    private suspend fun awaitFrameFile(path: String, timeoutMs: Long): ByteArray? {
+    private suspend fun awaitFrameFile(path: String, timeoutMs: Long, minBytes: Long): ByteArray? {
         val deadline = clock() + timeoutMs
         var lastSize = -1L
         var stableSince = 0L
@@ -289,9 +309,11 @@ class LeaseVirtualDisplayDevice(
                 kotlinx.coroutines.delay(150)
                 continue
             }
-            // A 1080x2400 screen cannot compress below this: a smaller file is a frame still being written, or a
-            // display that has not drawn yet (the first capture on a fresh display was 4.4 KB of blank page).
-            if (size < MIN_FRAME_BYTES) {
+            // A 1080x2400 screen cannot compress below ~8 KiB: for the OCR path a smaller file is a frame still being
+            // written or a display that has not drawn yet (the first capture on a fresh display was 4.4 KB of blank
+            // page). The live-window first frame passes a lower floor on purpose: a blank display is a valid picture
+            // to show while the target starts.
+            if (size < minBytes) {
                 lastSize = size
                 kotlinx.coroutines.delay(150)
                 continue

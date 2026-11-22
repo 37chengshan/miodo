@@ -1188,6 +1188,26 @@ class M0cService : AccessibilityService() {
     fun hasAnyVirtualDisplay(): Boolean = displayLeases.isNotEmpty()
 
     /**
+     * M01c: one short-deadline still of the task display, accepting any whole PNG.
+     *
+     * Used only for the live window's first picture, which is usually the display before the target has drawn. Shares
+     * the helper's capture channel; the run calls it before the loop starts, so it cannot race an OCR step capture.
+     */
+    suspend fun captureTaskFrameAny(displayId: Int, timeoutMs: Long = 2_000): ByteArray? {
+        val device = taskDevice ?: return null
+        val lease = displayLeases[displayId] ?: return null
+        if (lease.binding.displayId != displayId) return null
+        return device.captureAnyPng(
+            dev.pocketagent.m0c.display.VirtualDisplayLease(
+                displayId = displayId,
+                leaseId = lease.leaseId,
+                connection = dev.pocketagent.m0c.display.DebugConnectionId(lease.leaseId),
+            ),
+            timeoutMs = timeoutMs,
+        )
+    }
+
+    /**
      * M01b: starts the helper's H.264 encoder for the current task display.
      *
      * The session calls this after the display exists. Returns the loopback port, or null when there is no task

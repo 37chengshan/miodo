@@ -267,6 +267,20 @@ class EngineSession(
     )
 
     /**
+     * M01c: the live window's still picture, with the same run ownership rule as the video.
+     *
+     * The first picture appears at display creation; later ones come from the captures the OCR path already takes
+     * (no extra screenshots), and a refused frame clears the window instead of showing a sensitive page.
+     */
+    private val liveFrames = dev.pocketagent.agent.display.LiveFramePublisher(
+        publish = { frame -> frameFlow.value = frame },
+        isLive = { runId -> activeRunId == runId },
+    )
+
+    /** M01c: the still picture's decode lane; the loop thread only hands over bytes. */
+    private val frameWork = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
+    /**
      * M01b: the helper command lane for the stream.
      *
      * `keyframe`, `fps` and `streamstop` are line commands on the one helper session; they are serialized here and
@@ -609,7 +623,12 @@ class EngineSession(
             return false
         }
         val moved = runCatching { service.moveTask(rootTask, 0) }.getOrNull()?.ok == true
-        if (moved) handedOverTask = rootTask
+        if (moved) {
+            handedOverTask = rootTask
+            // M01c: the app now lives on the owner's own screen; a still of the hidden display is stale and the
+            // window must not keep showing the old task screen.
+            activeRunId?.let { runId -> liveFrames.clear(runId) }
+        }
         waitingFlow.value = current.copy(problem = if (moved) null else WaitingForOwner.Problem.MoveToMainFailed)
         return moved
     }
@@ -1704,6 +1723,23 @@ class EngineSession(
                 val screen = startTaskDisplay(mode, runId)
                 if (!screen.run) return@launch
                 release = screen.release
+                // M01c: the still picture is owned by this run. A main-screen/fallback run starts with virtual=false
+                // and never publishes one; a previous run's picture is cleared here so it cannot linger.
+                liveFrames.begin(
+                    runId = runId,
+                    virtual = screen.lease != null,
+                    displayWidth = service.displayWidth(),
+                    displayHeight = service.displayHeight(),
+                )
+                // M01c: the first picture, taken from the display itself before the target is opened. It is the
+                // blank/launcher screen, so it cannot be a protected page, and it lets the live window appear
+                // without waiting for the first step. A short deadline (2 s) keeps this from delaying the task.
+                if (screen.lease != null) {
+                    val first = runCatching { service.captureTaskFrameAny(screen.lease.displayId) }.getOrNull()
+                    if (first != null) {
+                        liveFrames.publishStep(runId, first, shareable = true, displayId = screen.lease.displayId)
+                    }
+                }
                 // The owner is elsewhere and there is no hidden screen: ask before putting a window in front of
                 // what they are actually doing (AUTO-STALL). A "no" (or no answer) ends the task here, with the
                 // reason said, instead of opening something they never agreed to.
@@ -1767,7 +1803,26 @@ class EngineSession(
                     // The picture path: a page whose tree is withheld (Android 14's accessibilityDataSensitive) is
                     // read from the display's own frame through the helper, recognised on the device, and offered
                     // to the model as text with coordinates — Mika's route.
-                    textFallback = textFallbackFor(displayId),
+                    textFallback = textFallbackFor(
+                        displayId,
+                        // M01c: every capture the OCR path already takes also feeds the live still. A main-screen
+                        // run gets no sink, so it can never mirror the owner's display.
+                        onSample = if (screen.lease != null) {
+                            { sample ->
+                                frameWork.launch {
+                                    liveFrames.publishStep(
+                                        runId = runId,
+                                        png = sample.png,
+                                        shareable = sample.shareable,
+                                        displayId = displayId,
+                                    )
+                                }
+                                Unit
+                            }
+                        } else {
+                            null
+                        },
+                    ),
                     // FIX3: the engine's own clock is `currentTimeMillis` (see M0cService.WallClock) and an action's
                     // deadline is compared with it, so the run must measure time the same way. `elapsedRealtime` is a
                     // different epoch entirely: a deadline built from it is always in the past for the gate.
@@ -1775,6 +1830,13 @@ class EngineSession(
                         override fun now(): Long = System.currentTimeMillis()
                     },
                     waitForOwner = waitForOwner,
+                    // M01c: a completed coordinate tap rings on the next still. Node taps carry no coordinate.
+                    onAction = { request ->
+                        val params = request.params
+                        if (params is dev.pocketagent.contracts.ActionParams.TapAt) {
+                            liveFrames.recordTap(runId, params.x, params.y)
+                        }
+                    },
                     // Emitted from the loop thread; the row is UI state, so the write happens on Main.
                     emit = { event -> scope.launch { applyStep(event) } },
                     // W1d: a locked or dark phone gets no actions. Waiting for the unlock is not charged to the
@@ -1838,6 +1900,7 @@ class EngineSession(
             } finally {
                 // M01b/M02: the video and the card's live line end with the run, before the display is released.
                 stopLiveStream(runId)
+                liveFrames.end(runId)
                 endProgress()
                 // Every way out of a task passes here: done, ask, handback, stop, an exception. The release is
                 // idempotent, so a path that already ended the display costs nothing.
@@ -2017,7 +2080,10 @@ class EngineSession(
      * The frame comes from the same helper capture the step screenshots use; the recogniser is ML Kit with its
      * bundled models, so no screen is ever sent anywhere.
      */
-    private fun textFallbackFor(displayId: Int): dev.pocketagent.agent.display.TextScreenFallback? {
+    private fun textFallbackFor(
+        displayId: Int,
+        onSample: ((dev.pocketagent.contracts.FrameSample) -> Unit)? = null,
+    ): dev.pocketagent.agent.display.TextScreenFallback? {
         val service = engine() ?: return null
         return runCatching {
             dev.pocketagent.agent.display.TextScreenFallback(
@@ -2025,6 +2091,8 @@ class EngineSession(
                 ocr = dev.pocketagent.m0c.display.MlKitOcr(),
                 size = { service.displayWidth() to service.displayHeight() },
                 log = { line -> Log.i("M0C", line) },
+                // M01c: the OCR capture is the step screenshot; it feeds the live still with the same bytes.
+                onSample = onSample,
             )
         }.getOrNull()
     }
@@ -2296,6 +2364,8 @@ class EngineSession(
         // FLAG_SECURE/blank capture; the stream is cleared now and its resources are closed off Main.
         if (progress.reason == WaitReason.ProtectedWindow) {
             clearLiveStream(progress.runId)
+            // M01c: the still picture goes too; the frame that was shown belongs to the previous, readable screen.
+            liveFrames.clear(progress.runId)
             streamWork.launch { closeLiveStreamResources(progress.runId) }
         }
         scope.launch {
@@ -2626,6 +2696,7 @@ class EngineSession(
         // the helper's streamstop go on the stream lane, so Stop does not wait on a codec release.
         activeRunId?.let { runId ->
             clearLiveStream(runId)
+            liveFrames.end(runId)
             streamWork.launch { closeLiveStreamResources(runId) }
         }
         val hadRun = activeRunId != null
@@ -2724,6 +2795,7 @@ class EngineSession(
         if (runId != null) {
             // M01b: a new conversation ends the live picture immediately; the socket/decoder close off Main.
             clearLiveStream(runId)
+            liveFrames.end(runId)
             streamWork.launch { closeLiveStreamResources(runId) }
             command(mapOf("cmd" to "stop"))
         }
@@ -2744,12 +2816,14 @@ class EngineSession(
         // M01b: a session that is going away must not leave a socket/decoder/encoder behind.
         activeRunId?.let { runId ->
             clearLiveStream(runId)
+            liveFrames.end(runId)
             closeLiveStreamResources(runId)
         }
         keepAwake.close()
         if (TriggerRuntime.host === triggerHost) TriggerRuntime.host = null
         AgentRunService.stop(context)
         runCatching { context.unregisterReceiver(receiver) }
+        frameWork.cancel()
         streamWork.cancel()
         scope.cancel()
     }
