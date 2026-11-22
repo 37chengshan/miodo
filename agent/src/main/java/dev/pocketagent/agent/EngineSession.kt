@@ -1434,7 +1434,10 @@ class EngineSession(
             nowMs = now,
             zone = zone,
             exactAlarms = scheduled.onTime,
-        )
+        ).let { confirmed ->
+            // M09: saved and armed, but the reminder may never be *seen* — say so in the same line, not a second one.
+            if (scheduled.notificationsOff) confirmed + "\n" + texts.text(TextKey.TriggerNotificationsOff) else confirmed
+        }
         mutable.update {
             it.copy(thinking = false, mood = Mood.Done, rows = it.rows + Row.Assistant(++seq, line))
         }
