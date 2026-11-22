@@ -4,6 +4,7 @@ import dev.pocketagent.agent.LlmPlanner
 import dev.pocketagent.agent.ModelPrompts
 import dev.pocketagent.agent.PlanContext
 import dev.pocketagent.agent.PlannerJson
+import dev.pocketagent.agent.PlannerUnavailable
 import dev.pocketagent.agent.settings.SettingsRequest
 import dev.pocketagent.llm.ChatClient
 import dev.pocketagent.llm.ChatRequest
@@ -67,10 +68,18 @@ object PlannerEval {
         val settings = ModelSettings(provider = Providers.CUSTOM, baseUrl = base, model = model)
         val client = ProviderClients.create(settings, dev.pocketagent.secrets.PlannerCredential(key))
         val results = ArrayList<Result>(cases.size)
+        var retries = 0
         for (case in cases) {
             val startedAt = System.nanoTime()
             System.out.println("RUN ${case.id}")
-            val outcome = runCase(client, model, case, defaultNow)
+            var outcome = runCase(client, model, case, defaultNow)
+            // M10c: one retry when this attempt itself reports PlannerUnavailable — a one-off failure, not a
+            // stable answer the prompt is responsible for. Production has no such retry.
+            if (outcome.second == PlannerUnavailable::class.java.simpleName) {
+                retries++
+                System.out.println("RETRY ${case.id} reason=${outcome.second}")
+                outcome = runCase(client, model, case, defaultNow)
+            }
             val latencyMs = (System.nanoTime() - startedAt) / 1_000_000
             val observed = outcome.first
             val forbidden = case.forbid.filter { token -> PlannerEvalJudge.forbidden(token, observed) }
@@ -82,7 +91,7 @@ object PlannerEval {
             System.out.println(line(result))
         }
 
-        val summary = summary(results, defaultNow, model)
+        val summary = summary(results, defaultNow, model, retries)
         out.parentFile?.mkdirs()
         out.writeText(summary.toString(2), Charsets.UTF_8)
         System.out.println("SUMMARY ${summary.toString(0).replace("\n", " ")}")
@@ -194,7 +203,7 @@ object PlannerEval {
         result.usage?.let { put("cachedInputTokens", it.cachedInputTokens) }
     }.toString()
 
-    private fun summary(results: List<Result>, defaultNow: String, model: String): JSONObject {
+    private fun summary(results: List<Result>, defaultNow: String, model: String, retries: Int): JSONObject {
         val byKind = LinkedHashMap<String, MutableMap<String, Int>>()
         for (result in results) {
             val row = byKind.getOrPut(result.case.expect.kind) { mutableMapOf("total" to 0, "correct" to 0) }
@@ -213,6 +222,7 @@ object PlannerEval {
             put("accuracy", percent(results.count { it.ok }, results.size))
             put("forbiddenHits", results.count { it.forbidden.isNotEmpty() })
             put("errors", results.count { it.error != null })
+            put("retries", retries)
             put("p50LatencyMs", percentile(latencies, 50))
             put("p95LatencyMs", percentile(latencies, 95))
             if (usageSamples > 0) put("cachedInputTokensTotal", cached) else put("cachedInputTokensTotal", "n/a")

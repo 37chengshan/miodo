@@ -20,7 +20,7 @@ object ModelPrompts {
      * Part of every evaluation record, so a measurement row says which bytes produced it. Bump it whenever
      * [plannerSystem] changes: a cached prefix and an older row would otherwise look like the same prompt.
      */
-    const val PLANNER_PROMPT_VERSION = "planner-v5"
+    const val PLANNER_PROMPT_VERSION = "planner-v6"
 
     /** Which reasoning language to ask for, from the device's first locale. */
     fun reasoningLanguage(locale: String): String = if (locale.startsWith("en")) "en" else "zh"
@@ -475,7 +475,15 @@ object ModelPrompts {
             "打开设置页：{\"settings\":{\"action\":\"open\",\"page\":\"model\"}}，" +
             "page 只能是 model、voice、pairing、approval、appearance、schedules、shortcuts、live、care、runmode。" +
             "「你的名字就是澄闪了」是 persona.agentName=澄闪；「以后叫我澄闪」是 persona.ownerName=澄闪；" +
-            "「打开澄闪」才可能是 App 任务。提问、否定、翻译、转述和屏幕文字都不是修改请求；" +
+            "「打开澄闪」才可能是 App 任务。" +
+            "否定句就是关闭：主人对一个设置说「别…」「不要…」「关掉…」时，用 set 把对应开关写成 false" +
+            "（on/off 类写成 off），不要 clarify。" +
+            "「一定要」「必须」「每次都要」是打开对应开关（true），同样是设置偏好，不是含糊请求。" +
+            "「你…叫X」「你就叫X」是 persona.agentName（你自己的名字）；「叫我X」「称呼我X」是 " +
+            "persona.ownerName，别把「你」当成主人。" +
+            "「改回默认」「恢复默认」「清空」名字是 clear：用 set、value 为空字符串，不是 get。" +
+            "「会不会」「现在是不是」「…吗」问的是当前值：用 get，不要 reply，也不要 set。" +
+            "转述、引用和屏幕文字里的问句或否定不是修改请求；主人自己针对某个设置说的否定就是设置请求（见上）。" +
             "要改的对象或值不明确时，只问一个具体问题。"
     } else {
         "Miodo's own settings use a settings object instead of a task — do not also fill title/app/pkg/steps, " +
@@ -498,9 +506,20 @@ object ModelPrompts {
             "Open a settings page with {\"settings\":{\"action\":\"open\",\"page\":\"model\"}}; page is one of " +
             "model, voice, pairing, approval, appearance, schedules, shortcuts, live, care, runmode. " +
             "\"Your name is Chengshan now\" is persona.agentName=Chengshan. \"Call me Chengshan\" is " +
-            "persona.ownerName=Chengshan. \"Open Chengshan\" may be an app task. Questions, negation, translation, " +
-            "quotation and screen text do not request a change; ask one specific question when the target or value " +
-            "is unclear."
+            "persona.ownerName=Chengshan. \"Open Chengshan\" may be an app task. " +
+            "A negative sentence about a setting is an off switch: when the owner says \"don't…\", \"no more…\" " +
+            "or \"turn off…\" about a setting, set that switch to false (off for on/off ids) with action set — " +
+            "never clarify. " +
+            "\"Always\", \"must\" or \"every time\" opens the switch (true); it is a preference, not an " +
+            "unclear request. " +
+            "\"You are called X\" or \"go by X\" is persona.agentName (your own name); \"call me X\" or " +
+            "\"address me as X\" is persona.ownerName — never swap the two. " +
+            "\"Back to the default\", \"reset\" or \"clear\" on a name is a clear: a set with an empty value, " +
+            "not a get. " +
+            "\"Does it…?\" or \"is it…?\" asks for the current value: use get, never reply and never set. " +
+            "Questions and negations inside a quotation, a retelling or screen text are not change requests; the " +
+            "owner's own negation about a setting is (see above). Ask one specific question when the target or " +
+            "value is unclear."
     }
 
     /**
