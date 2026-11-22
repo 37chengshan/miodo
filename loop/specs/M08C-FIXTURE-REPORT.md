@@ -12,7 +12,7 @@
 | 主人自己发的消息气泡 | `dev.pocketagent.chat.outgoing` | 消息稳定 id（如 `m.out.1`）；同一节点不再放 incoming |
 | 对方的消息气泡 | `dev.pocketagent.chat.incoming` | 消息稳定 id（如 `m.in.1`）；同一节点不再放 outgoing |
 
-**投影约定**（主控的 observation 投影照 M08c 默认 reader）：标题 route → `Element.ref = "conv:<route>"`（label 仍是名字）；气泡 → `"out:<id>"` / `"in:<id>"`；没有这三键的旧屏幕保持原 title ref / 无方向 ref，不猜 route。
+**投影约定**（真实 observation 投影）：标题的 **原 viewId/ref 不动**（`<pkg>:id/title`，label 仍是显示名），route 放进 `Element.chatEvidence = "conv:<route>"`；气泡保留自己的 ref（动态 path），方向放进 `chatEvidence = "out:<id>"` / `"in:<id>"`。没有这三键的旧屏幕 `chatEvidence=null`，不猜 route。M08c 的 `ByRef`（`conv:`/`out:` 写进 ref）只是测试用合成约定，不是生产投影。
 
 ## 2. 自有界面的实现（测试路径）
 
@@ -63,7 +63,7 @@ adb shell run-as dev.pocketagent.m0target cat files/a11y.jsonl
 | `inbound-same-text-is-not-delivery` | 1 | 1 | 0 | 同文的 **in** 气泡不算送达（Unknown） |
 | `unknown-direction-is-not-delivery` | 1 | 1 | 0 | 方向不明的同文气泡不算送达 |
 | `existing-outgoing-is-not-new` | 1 | 1 | 0 | 原来就有的 out 气泡不算“新增” |
-| `projection-is-the-reader-convention` | 0 | 0 | 0 | `conv:`/`out:`/`in:` 正是两个默认 reader 的约定；静态 title → Unreadable |
+| `projection-is-the-reader-convention` | 0 | 0 | 0 | `chatEvidence` 的 `conv:`/`out:`/`in:` 正是 `byEvidence` 的约定；标题原 ref/名字不动；静态 title → Unreadable |
 
 `allCountsMatch=true`；每行 `passed` 都由测试复核。旧的 `same-name-production-ref`（静态 title 造成 1 次错发）已被 `static-title-zero`（0 次）取代：guard 侧按 route 是安全的；真实产品还缺三个键的投影与 ticket 接线（见 §5）。
 
@@ -102,3 +102,39 @@ ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew :agent:testDebugUnitTest \
 - **真实 App 的 route/消息 id**：目前自有 Inbox/m0target 的 id 来自调试路径（route 由 `SET_ROUTE` 给定，真实发送气泡是 `mN`）；真实聊天 App 需要它自己的 chat id/message id 适配器（M08c 已说明未在真机验证）。
 - `m0target` 现在只有 3 条 Robolectric 测试（新加的），它的全量 `:m0target:testDebugUnitTest` 已并入本单的 heavy 命令；`appui` 的 3 条在 appui 全量内。
 - 本单没有改 `m0c-lib`/`EngineSession`；三键投影和票据接线是主控的下一步，未接时生产上仍走旧的静态 title 路径（对同会话不区分 route），夹具的 `static-title-zero` 就是它的安全边界证据。
+
+
+## 7. 复核 `7fa3907`（`git merge --ff-only 7fa3907`，本地）
+
+`HEAD=7fa3907273ae094030548d6581b2da4f052ff7ed`，工作树无冲突。定向结果：
+
+| 运行 | 结果 |
+|---|---|
+| `DualAppFixtureTest`（`--rerun-tasks`） | **14/14，EXIT=0** |
+| `SendLedgerTest`（`--rerun-tasks`） | **17/17，EXIT=0** |
+
+`agent/build/dualapp-fixture/report.json` 的派发次数（`allCountsMatch=true`，每行 `passed=true`）：
+
+| 场景 | effects | deliveries |
+|---|---|---|
+| read-to-draft | 1 | 1 |
+| duplicate-click | 1 | 1 |
+| unknown-then-restart | 1 | 0（重启 0） |
+| inbound / unknown-direction / existing-outgoing | 1 | 0（都 Unknown） |
+| static-title / same-name-route-mismatch / ambiguous-routes / third / stale / expired / body-changed | 0 | 0 |
+
+**夹具修正**：合并后的生产投影是 `Element.chatEvidence`（原 title ref 不动），而上一版夹具把 `conv:`/`out:` 写进了 `ref`（只是 `ByRef` 的测试约定）。已改为真实投影：标题 ref 仍 `dev.pocketagent.m0target:id/title`、label 仍是 `测试收件人`，route 放 `chatEvidence`；气泡 ref 是动态 path、方向放 `chatEvidence`；guard/settle 用 `ConversationReader.byEvidence` / `BubbleReader.byEvidence`。14 场景的计数不变。
+
+### 真实走线核对
+
+| 项 | 证据 | 结论 |
+|---|---|---|
+| **taskId** | staged `newEngine(taskId = runId, …)`；`Approval.taskId = config.taskId`；`DisplayAgentLoop.sendKey = "$runId:approvalId"`；`ApprovedSend.runId = approval.taskId` | 一致；SendLedgerTest/ApprovalSnapshotTest 通过 |
+| **display** | staged `newEngine(displayId = displayId, …)`；`DisplayRun(displayId = displayId)`；approval 的 display binding 来自同一 display | 一致 |
+| **target** | staged `newEngine(targetPackageOverride = input.pkg)` → `EngineConfig.targetPackage/recipientRef/targetActivity` 用 stage pkg；**单 App `startEngine` 的 `newEngine(runId, displayId, sendGuard)` 没有 override**，`M0cService.newEngine` 落到 `m0c-lib/.../M0cService.kt:1758` 的 `stageTarget = targetPackage`（有包内 Inbox 时是 `packageName`，否则 `TARGET_PKG`）；`EngineSession.kt:1904` 的请求 pkg 是 `p.pkg`，但 `recipientRef` 仍是全局 `$targetPackage:id/title` | **阻塞**：目标 pkg 不是全局 target（例如包内 Inbox 存在时 send 到 m0target）时，`ApprovalEngine.submit` 的 `ObservationFacts.effect(observation, request.target.pkg, config.recipientRef)` 找不到该 ref（`ApprovalEngine.kt:192-193`）→ `effect_unobservable` 交还，发不出卡。复证：`ObservationFacts.effect` 以 request pkg + 固定 recipientRef 取元素；两处 ref 不同即 null。 |
+| **审批 route** | `EngineSession.sendGuard` 的 `ConversationReader.byEvidence { it.chatEvidence }`；`M0cService.collectElements` 对 trusted root 读 `AccessibilityNodeInfo.extras`；`TrustedChatEvidence` 单键/值校验；`onApprovalSnapshot` 在发卡前读 route | 自有 Inbox 与同签名 m0target 正常；投影/票据接线已在 `7fa3907`，夹具按真实投影验证 |
+| **OwnerAuth** | `EngineSession` 的 `ownerAuth = OwnerAuth { engine()?.authenticator?.confirmedByOwner(it) }`；`AndroidAuthenticator` 只在人工 `SUCCESS` 后设 `lastOwnerConfirmation`，auto 路径不设；`requiresHumanConfirmation` 对 send 恒 true | 一致；`ApprovalSnapshotTest`/`SendLedgerTest` 的 owner/auto 用例通过 |
+| **台账 key** | `ApprovedSend.ledgerKey = runId:approvalId`；`DisplayAgentLoop.sendKey` 同形（approval 存在时）；`beginDispatch(draft)` 与 `finishSend` 都用它 | 一致；`SendLedgerTest` 17/17。残留：`flow.approval == null` 时 sendKey 退回 actionId，会与 ledgerKey 不同；当前 send 都走人工 approval，未触发 |
+| **跨 App 草稿→发送** | staged 引擎用 `draftStageGuard`（`EngineSession.kt:260/2903`）；fill step `Done` 后 `sendDrafts.compose`；`finishRun` 在 `EngineSession.kt:2300` 清 `sendDrafts`，staged 结束在 `:2860` | **阻塞/缺口**：同一 staged run 内没有预先批准的发送路径（stage guard 必拒）；run 结束清掉 composed draft，后续独立发送任务会重新拿卡/重填，不再携带这个 draft 的来源。需要主控决定：同 run 的审批发送，或保留 draft 到明确的后续发送任务。 |
+
+**没有复现/没做**：设备腿、真实 WeChat 适配器、5560 smoke 与全量构建由主控完成；本单只做本地 JVM/Robolectric 与代码核对，未改生产代码。复跑命令与夹具见 §4；JSON 在 `agent/build/dualapp-fixture/report.json`。
