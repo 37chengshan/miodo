@@ -154,7 +154,8 @@ internal class DispatchGate(
         // the check happens **before the one-shot token is consumed**: a mismatch is a new card, never a spent
         // approval. Nothing is prepared for it either — `prepare` is where an input action is built.
         // The guard lives in the config: it is a property of the host, and the gate is built per engine.
-        if (config.sendGuard.isSend(request, fallbackObservation)) {
+        val sendIsAuthorised = config.sendGuard.isSend(request, fallbackObservation)
+        if (sendIsAuthorised) {
             val fresh = when (val verdict = requestedVerdict(revalidate, approval, fallbackObservation)) {
                 is EnqueueRevalidation.Ok -> verdict.observation
                 is EnqueueRevalidation.Cancel -> return cancelled(verdict)
@@ -225,6 +226,10 @@ internal class DispatchGate(
                 }
             }
 
+            // M08c: the send is authorised and about to become physical. The guard writes its "may have executed"
+            // record here — after every check, before anything could reach the screen — so a crash from this point
+            // on leaves evidence that the send might have gone, never a silent gap.
+            if (sendIsAuthorised) config.sendGuard.onDispatchAuthorized(request, approval)
             val prepared = inputBackend.prepare(
                 request = request,
                 sensitive = sensitive,

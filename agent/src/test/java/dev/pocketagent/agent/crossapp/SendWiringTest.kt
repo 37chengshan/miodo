@@ -134,6 +134,21 @@ class SendWiringTest {
     }
 
     @Test
+    fun aScreenSourcedDraftAsksForTheOwnersCardEvenUnderHandsOff() {
+        // M08c: the approval path asks this before it lets the automatic approver answer. A screen-sourced draft
+        // is a card in every mode; an ordinary one still follows the mode, so the hook is a rule, not a block.
+        val drafts = SendDraftBook()
+        drafts.compose(ComposedDraft(recipient = "妈妈", body = "明天 18°C", slots = setOf(SlotName("weather"))))
+        val screenSourced = drafts.approve("run-1", "ap-1", 1L, chatPkg, "title", "妈妈", "明天 18°C")
+        assertTrue("a screen-sourced draft needs the owner's card", SendWiring.requiresOwnerCard(approval(), drafts))
+        assertTrue("and the guard refuses it under hands-off while that card is not wired", screenSourced.screenSourced)
+
+        val ordinary = SendDraftBook()
+        ordinary.approve("run-1", "ap-1", 1L, chatPkg, "title", "妈妈", "你好")
+        assertFalse("an ordinary draft follows the approval mode", SendWiring.requiresOwnerCard(approval(), ordinary))
+    }
+
+    @Test
     fun unknownOutcomeIsReportedAndTheSendStepIsNotRetried() {
         val store = MemoryKeyValueStore()
         val ledger = SendLedger(store) { now }

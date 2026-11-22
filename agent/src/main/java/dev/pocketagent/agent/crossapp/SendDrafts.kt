@@ -1,6 +1,7 @@
 package dev.pocketagent.agent.crossapp
 
 import dev.pocketagent.agent.TextKey
+import dev.pocketagent.contracts.Approval
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.engine.SendGuard
 import dev.pocketagent.engine.SendProblem
@@ -52,6 +53,7 @@ class SendDraftBook {
         recipientRef: String?,
         recipient: String,
         body: String,
+        conversation: ConversationRef? = null,
     ): ApprovedSend = synchronized(lock) {
         // A different epoch is a different run: the previous draft and its composition belong to a task that is
         // over, and comparing them with this run's screen would be comparing two conversations.
@@ -60,7 +62,8 @@ class SendDraftBook {
             approved = null
         }
         val screen = composed?.takeIf { it.body == body }?.screenSourced == true
-        ApprovedSend(runId, approvalId, epoch, pkg, recipientRef, recipient, body, screen).also { approved = it }
+        ApprovedSend(runId, approvalId, epoch, pkg, recipientRef, recipient, body, screen, conversation)
+            .also { approved = it }
     }
 
     /** The draft the guard compares against, or null when there is nothing approved in this run. */
@@ -82,8 +85,21 @@ object SendWiring {
      * [handsOff] is a lambda on purpose: the owner can switch the mode mid-run, and a cached answer would send a
      * screen-sourced body that became "hands-off" a second ago.
      */
-    fun guard(drafts: SendDraftBook, handsOff: () -> Boolean): SendGuard =
-        DraftSendGuard(approved = { drafts.current() }, handsOff = handsOff)
+    fun guard(drafts: SendDraftBook, ledger: SendLedger? = null, handsOff: () -> Boolean): SendGuard =
+        DraftSendGuard(approved = { drafts.current() }, handsOff = handsOff, ledger = ledger)
+
+    /**
+     * Whether this approval needs the owner's own card, even under hands-off (M08c).
+     *
+     * The coordinator wires this into the approval path: ask it *before* letting the automatic approver answer,
+     * and a screen-sourced send shows the card instead. Until that branch exists, [DraftSendGuard] keeps refusing
+     * such a send ([SendProblem.NotApproved]) — the fail-closed side of the same rule.
+     */
+    fun requiresOwnerCard(approval: Approval, drafts: SendDraftBook): Boolean {
+        val draft = drafts.current() ?: return false
+        if (draft.approvalId != null && draft.approvalId != approval.approvalId) return false
+        return draft.screenSourced
+    }
 }
 
 /** What a settled send tells the caller: the outcome, the receipt to show, and whether a retry is allowed. */
@@ -103,9 +119,10 @@ object SendSettlements {
         before: Observation,
         after: Observation,
         ledger: SendLedger,
+        approved: ApprovedSend? = null,
     ): SendSettlement {
-        val result = SendEvidence.classifyPostSend(before, after)
-        ledger.record(key, result)
+        val result = SendEvidence.classifyPostSend(before, after, approved)
+        ledger.record(key, result, approved)
         return SendSettlement(result, SendEvidence.outcomeKey(result), ledger.mayRetry(key))
     }
 }
@@ -122,5 +139,7 @@ object SendProblemCopy {
         SendProblem.StaleApproval -> TextKey.SendRefusedStale
         SendProblem.Unreadable -> TextKey.SendRefusedUnreadable
         SendProblem.NotApproved -> TextKey.SendRefusedNotApproved
+        SendProblem.AmbiguousConversation -> TextKey.SendRefusedAmbiguousConversation
+        SendProblem.AlreadyPending -> TextKey.SendRefusedAlreadyPending
     }
 }

@@ -312,6 +312,12 @@ enum class TextKey {
     SendRefusedUnreadable,
     SendRefusedNotApproved,
 
+    /** M08c: the screen shows two distinct same-named conversations; the run hands back instead of guessing. */
+    SendRefusedAmbiguousConversation,
+
+    /** M08c: these words to this conversation may already have gone; the ledger will not repeat them unconfirmed. */
+    SendRefusedAlreadyPending,
+
     /**
      * M07a: "Temporarily switching to %1$s" — the card line for an app the model added mid-run that the owner's
      * confirmation already covers. The state machine hands over the app's name; the sentence is copy.
