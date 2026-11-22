@@ -96,8 +96,9 @@ class LiveVideoChannel(
             decoder.configure(surface, width, height)
             configuredFor = surface
             Configured.FRESH
-        } catch (refused: RuntimeException) {
+        } catch (refused: Exception) {
             // A decoder that cannot take this surface leaves the window on its still frame; it never crashes the app.
+            // 11-22 (OCR): Exception, not RuntimeException — createDecoderByType's IOException comes through here too.
             configuredFor = null
             failedFor = surface
             runCatching { decoder.release() }
