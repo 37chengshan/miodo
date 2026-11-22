@@ -528,7 +528,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         // on it — draggable, collapsible to a capsule, opened full screen with a tap. Not over the voice panel, which
         // shows its own.
         val liveTask = ui.rows.lastOrNull { it is dev.pocketagent.agent.Row.Task } as? dev.pocketagent.agent.Row.Task
-        val liveOn = liveFrame != null && liveTask != null &&
+        // A frame (each step's picture) or the video stream is enough: the window must not wait for one when the other is there.
+        val liveOn = (liveFrame != null || liveStream != null) && liveTask != null &&
             (liveTask.state == dev.pocketagent.agent.TaskState.Running || liveTask.state == dev.pocketagent.agent.TaskState.NeedsYou)
         LaunchedEffect(liveOn) { if (!liveOn) viewerOpen = false }
         // The overlay was tapped from another app: open straight into the viewer.

@@ -78,7 +78,7 @@ class LiveOverlay(context: Context) {
         MainScope().launch {
             combine(session.state, session.liveFrame, session.liveStream, shown) { ui, f, s, inApp -> stream.value = s; Triple(ui, f, inApp) }.collect { (ui, f, inApp) ->
                 val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
-                val live = f != null && task != null && (task.state == TaskState.Running || task.state == TaskState.NeedsYou)
+                val live = (f != null || stream.value != null) && task != null && (task.state == TaskState.Running || task.state == TaskState.NeedsYou)
                 if (!live || inApp || !allowed()) { hide(); return@collect }
                 frame.value = f
                 status.value = LiveStatus(
