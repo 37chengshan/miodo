@@ -80,6 +80,12 @@ internal class DisplayRun(
      * an unknown outcome from being sent again.
      */
     private val sendOutcome: ((String, dev.pocketagent.contracts.Observation, dev.pocketagent.contracts.Observation?) -> dev.pocketagent.agent.display.LoopResult)? = null,
+    /**
+     * Prefix of this loop's action ids. One run can hold several loops (a staged cross-app task runs one per stage
+     * under the same task id), and the journal keys its record by task and action id: two stages both writing
+     * "vd-0" made a send's DISPATCHED look COMPLETED by the earlier stage's entry. Defaulted for single loops.
+     */
+    private val actionIdPrefix: String = "vd",
 ) {
 
     /**
@@ -93,6 +99,7 @@ internal class DisplayRun(
         val loop = DisplayAgentLoop(
             observer = observer,
             sendOutcome = sendOutcome,
+            actionIdPrefix = actionIdPrefix,
             budget = budget,
             clock = clock,
             route = null,

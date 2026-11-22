@@ -256,7 +256,7 @@ class EngineSession(
         ))
     }
 
-    /** A staged task may fill a draft. Sending needs a separate task and a fresh owner decision. */
+    /** A fill stage may type a draft but never send it; sending is the separate send stage ([runCrossAppSend]). */
     private val draftStageGuard = object : SendGuard {
         override fun isSend(request: ActionRequest, observation: Observation): Boolean =
             SendEvidence.isSendClass(request, observation)
@@ -2826,7 +2826,8 @@ class EngineSession(
                 crossAppState = staged
                 when (val result = staged.run()) {
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Completed ->
-                        dev.pocketagent.agent.display.LoopResult.Done(p.title)
+                        if (!p.sendsMessage) dev.pocketagent.agent.display.LoopResult.Done(p.title)
+                        else runCrossAppSend(service, displayId, p, runId, observer, wallClock)
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.NeedsOwner ->
                         dev.pocketagent.agent.display.LoopResult.HandedBack(
                             dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_stage_unverified",
@@ -2860,6 +2861,57 @@ class EngineSession(
             }
             withContext(Dispatchers.Main.immediate) { finishRun(runId, outcome, p) }
         }
+    }
+
+    /**
+     * M08d: sends the draft the fill stage composed, in the same run and on the same display.
+     *
+     * Its own engine, created only after a fresh screen shows the composed body still in the input, and the only
+     * stage engine with the real [sendGuard]: the card, the ticket and the ledger key are this run's, and a
+     * screen-sourced body needs the owner's own confirmation even with hands-off on.
+     */
+    private suspend fun runCrossAppSend(
+        service: dev.pocketagent.m0c.M0cService,
+        displayId: Int,
+        plan: AgentPlan,
+        runId: String,
+        observer: dev.pocketagent.agent.display.RunObserver,
+        clock: dev.pocketagent.contracts.Clock,
+    ): dev.pocketagent.agent.display.LoopResult {
+        val unverified = dev.pocketagent.agent.display.LoopResult.HandedBack(
+            dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_stage_unverified",
+        )
+        val screen = runCatching { service.observeStageDisplay(displayId, runId, 1L) }.getOrNull()
+        val pkg = when (val d = dev.pocketagent.agent.crossapp.CrossAppSendStage.decide(plan, sendDrafts.composition(), screen)) {
+            is dev.pocketagent.agent.crossapp.CrossAppSendStage.Decision.Go -> d.pkg
+            is dev.pocketagent.agent.crossapp.CrossAppSendStage.Decision.Refuse -> {
+                Log.i("EngineSession", "cross-app send refused problem=${d.problem} why=${d.why}")
+                return unverified
+            }
+        }
+        val planner = runCatching { modelDisplayPlanner(pkg) }.getOrElse { return unverified }
+        val engineHandle = runCatching {
+            service.newEngine(
+                taskId = runId,
+                displayId = displayId,
+                sendGuard = sendGuard,
+                targetPackageOverride = pkg,
+            )
+        }.getOrNull() ?: return unverified
+        Log.i("EngineSession", "cross-app send stage pkg=$pkg")
+        return DisplayRun(
+            engine = engineHandle,
+            planner = planner,
+            displayId = displayId,
+            packageName = pkg,
+            appName = appLabelFor(pkg, plan),
+            runId = runId,
+            observer = observer,
+            clock = clock,
+            emit = { event -> scope.launch { applyStep(event) } },
+            waitForOwner = waitForOwner,
+            actionIdPrefix = "vd-send",
+        ).run(dev.pocketagent.agent.crossapp.CrossAppSendStage.prompt(plan))
     }
 
     /** Opens [pkg] on the display the run already holds; never on the owner's own screen. */
@@ -2936,6 +2988,7 @@ class EngineSession(
             clock = clock,
             emit = { event -> scope.launch { applyStep(event) } },
             waitForOwner = waitForOwner,
+            actionIdPrefix = "vd-s${plan.subtasks.indexOf(input.subtask)}",
         )
         return when (val result = run.run(prompt)) {
             is dev.pocketagent.agent.display.LoopResult.Done -> {

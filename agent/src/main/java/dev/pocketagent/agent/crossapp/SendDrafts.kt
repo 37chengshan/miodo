@@ -105,6 +105,9 @@ class SendDraftBook {
             .also { approved = it }
     }
 
+    /** M08d: what the loop composed in this run, for the cross-app send stage's own pre-check. */
+    fun composition(): ComposedDraft? = synchronized(lock) { composed }
+
     /** The draft the guard compares against, or null when there is nothing approved in this run. */
     fun current(): ApprovedSend? = synchronized(lock) { approved }
 

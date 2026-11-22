@@ -1,0 +1,119 @@
+package dev.pocketagent.agent.crossapp
+
+import dev.pocketagent.agent.AgentPlan
+import dev.pocketagent.agent.SlotName
+import dev.pocketagent.agent.SlotNeed
+import dev.pocketagent.agent.SlotShape
+import dev.pocketagent.agent.Subtask
+import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.Element
+import dev.pocketagent.contracts.ElementRole
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.contracts.Window
+import dev.pocketagent.contracts.WindowType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * M08d: the cross-app send stage starts only on a fresh screen that still shows what the fill stage composed, and
+ * it is the only stage engine wired to the real send guard.
+ */
+class CrossAppSendStageTest {
+
+    private val pkgA = "dev.pocket.a"
+    private val pkgB = "dev.pocket.b"
+    private val slot = SlotName("body")
+
+    private fun plan(to: String = "Alice") = AgentPlan(
+        title = "t", app = "B", pkg = pkgA, to = to, body = "", steps = emptyList(),
+        subtasks = listOf(
+            Subtask("read", "A", pkgA, produces = slot),
+            Subtask("write", "B", pkgB, needs = listOf(SlotNeed(slot, SlotShape.TEXT))),
+        ),
+    )
+
+    private fun screen(pkg: String = pkgB, body: String = "hello") = Observation(
+        taskId = "task",
+        epoch = 1L,
+        capturedAt = 0L,
+        generation = 1L,
+        displayId = 4,
+        windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 7, displayId = 4)),
+        elements = listOf(
+            Element(
+                ref = "input",
+                role = ElementRole.EDIT_TEXT,
+                value = body,
+                pkg = pkg,
+                windowId = 7,
+                bounds = Bounds(0, 0, 500, 100),
+                displayId = 4,
+            ),
+        ),
+    )
+
+    private val composed = ComposedDraft("Alice", "hello", setOf(slot))
+
+    private fun refusal(d: CrossAppSendStage.Decision): String = (d as CrossAppSendStage.Decision.Refuse).why
+
+    @Test
+    fun theComposedDraftStillOnScreenGoesToTheLastStagesApp() {
+        assertEquals(CrossAppSendStage.Decision.Go(pkgB), CrossAppSendStage.decide(plan(), composed, screen()))
+    }
+
+    @Test
+    fun aStopOrAFillThatNeverComposedSendsNothing() {
+        // stop() clears the run's drafts; the send stage then has nothing to send.
+        assertEquals("not_composed", refusal(CrossAppSendStage.decide(plan(), null, screen())))
+    }
+
+    @Test
+    fun aBodyWithoutScreenProvenanceIsNotThisStagesToSend() {
+        val typed = composed.copy(slots = emptySet())
+        assertEquals("not_screen_sourced", refusal(CrossAppSendStage.decide(plan(), typed, screen())))
+    }
+
+    @Test
+    fun aBodyChangedAfterComposingIsRefused() {
+        assertEquals("body", refusal(CrossAppSendStage.decide(plan(), composed, screen(body = "hello!"))))
+    }
+
+    @Test
+    fun anotherAppInFrontIsRefused() {
+        assertEquals("front", refusal(CrossAppSendStage.decide(plan(), composed, screen(pkg = pkgA))))
+        assertEquals("front", refusal(CrossAppSendStage.decide(plan(), composed, null)))
+    }
+
+    @Test
+    fun aDraftForAnotherRecipientIsRefused() {
+        assertEquals("recipient", refusal(CrossAppSendStage.decide(plan(to = "Bob"), composed, screen())))
+    }
+
+    @Test
+    fun onlyTheSendStageGetsTheRealGuardAndOnlyAfterItsCheck() {
+        val session = File("src/main/java/dev/pocketagent/agent/EngineSession.kt").readText()
+        val at = session.indexOf("private suspend fun runCrossAppSend(")
+        val end = session.indexOf("/** Opens [pkg] on the display the run already holds", at)
+        assertTrue("the send stage exists", at >= 0 && end > at)
+        val body = session.substring(at, end)
+        val check = body.indexOf("CrossAppSendStage.decide(")
+        val engine = body.indexOf("service.newEngine(")
+        assertTrue("the fresh-screen check runs before the engine exists", check in 0 until engine)
+        assertTrue("the send stage uses the real guard", body.contains("sendGuard = sendGuard,"))
+        assertTrue("and its own package", body.contains("targetPackageOverride = pkg"))
+        val subtaskAt = session.indexOf("private suspend fun runCrossAppSubtask(")
+        val subtask = session.substring(subtaskAt, session.indexOf("/** appui is foreground", subtaskAt))
+        assertTrue("fill stages keep the refusing guard", subtask.contains("sendGuard = draftStageGuard"))
+        // One task id, several loops: each loop's action ids must differ or the journal merges their records.
+        assertTrue("each fill stage has its own action ids", subtask.contains("actionIdPrefix = \"vd-s"))
+        assertTrue("and so does the send stage", body.contains("actionIdPrefix = \"vd-send\""))
+        val startAt = session.indexOf("private fun startCrossApp(")
+        assertTrue(
+            "a completed staged run sends only when the plan sends",
+            session.substring(startAt, at).contains("if (!p.sendsMessage)") &&
+                session.substring(startAt, at).contains("runCrossAppSend("),
+        )
+    }
+}

@@ -301,6 +301,12 @@ internal class DisplayAgentLoop(
      * is unchanged.
      */
     private val sendOutcome: ((String, Observation, Observation?) -> LoopResult)? = null,
+    /**
+     * Prefix of this loop's action ids. One run can hold several loops (a staged cross-app task runs one per stage
+     * under the same task id), and the journal keys its record by task and action id: two stages both writing
+     * "vd-0" made a send's DISPATCHED look COMPLETED by the earlier stage's entry. Defaulted for single loops.
+     */
+    private val actionIdPrefix: String = "vd",
 ) {
     private val elapsed = PausableClock(clock)
 
@@ -664,7 +670,7 @@ internal class DisplayAgentLoop(
                     }?.ref
                     if (target != null) {
                         val request = dev.pocketagent.contracts.ActionRequest(
-                            actionId = "vd-${actionId++}",
+                            actionId = "${actionIdPrefix}-${actionId++}",
                             toolCallId = "popup",
                             observationGeneration = view.stamp.generation,
                             target = view.target(target) ?: view.backTarget(),
@@ -747,7 +753,7 @@ internal class DisplayAgentLoop(
                         nudge = null
                     },
                     view = view,
-                    actionId = "vd-${actionId++}",
+                    actionId = "${actionIdPrefix}-${actionId++}",
                     // FIX3: `ActionRequest.deadline` is an ABSOLUTE time (the engine compares it with its own
                     // clock), so passing the budget's duration made every action already expired and every run
                     // end with `deadline_exceeded`. It is "now plus what the run may still spend".

@@ -1,0 +1,42 @@
+package dev.pocketagent.agent.crossapp
+
+import dev.pocketagent.agent.AgentPlan
+import dev.pocketagent.contracts.Observation
+import dev.pocketagent.engine.ObservationFacts
+
+/**
+ * M08d: the last stage of a cross-app task that sends a message.
+ *
+ * The fill stage runs under a guard that refuses every send, so a body read from app A is only ever *typed* into
+ * app B. Sending it is a stage of its own, in the same run, and it starts only when a fresh screen still shows what
+ * was composed: the right app in front, the same words in the input. The send itself then goes through the normal
+ * guard, which for a screen-sourced body means the owner's own confirmation — hands-off cannot send it.
+ */
+object CrossAppSendStage {
+
+    sealed interface Decision {
+        data class Go(val pkg: String) : Decision
+        data class Refuse(val problem: CrossAppProblem, val why: String) : Decision
+    }
+
+    fun decide(plan: AgentPlan, composed: ComposedDraft?, screen: Observation?): Decision {
+        val pkg = plan.subtasks.lastOrNull()?.pkg
+            ?: return Decision.Refuse(CrossAppProblem.SlotMissing, "no_stage")
+        // A stop clears the run's drafts, so "nothing composed" is also what a cancelled run looks like here.
+        if (composed == null) return Decision.Refuse(CrossAppProblem.SlotMissing, "not_composed")
+        if (!composed.screenSourced) return Decision.Refuse(CrossAppProblem.SlotAltered, "not_screen_sourced")
+        if (composed.recipient != plan.to) return Decision.Refuse(CrossAppProblem.DraftChanged, "recipient")
+        if (screen == null || ObservationFacts.foregroundPackage(screen) != pkg) {
+            return Decision.Refuse(CrossAppProblem.SlotMissing, "front")
+        }
+        if (ObservationFacts.body(screen, pkg) != composed.body) {
+            return Decision.Refuse(CrossAppProblem.DraftChanged, "body")
+        }
+        return Decision.Go(pkg)
+    }
+
+    /** What the send stage's loop is asked to do: one tap on send, no edits. */
+    fun prompt(plan: AgentPlan): String =
+        "The message to ${plan.to} is already typed in the input box. Tap the send button once to send it. " +
+            "Do not change the text. If the text is not there, or this is not the conversation with ${plan.to}, stop."
+}
