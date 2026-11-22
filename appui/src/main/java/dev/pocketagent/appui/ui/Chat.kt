@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -813,16 +814,28 @@ private fun Conversation(
     // AUDIT-H #2: which bubble was jumped to, lit for a moment so the eye can find it.
     var litRow by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(litRow) { if (litRow != null) { kotlinx.coroutines.delay(900); litRow = null } }
+    var wasAtBottom by remember { mutableStateOf(true) }
     fun jumpToQuote(id: Long) {
         val i = rows.indexOfFirst { it.id == id }
-        if (i >= 0) { scope.launch { list.animateScrollToItem(i) }; litRow = id }
+        if (i >= 0) { wasAtBottom = false; scope.launch { list.animateScrollToItem(i) }; litRow = id }
     }
     // Follow new rows only while you are at the bottom or just sent something; reading back keeps its place
     // and a "new message" button appears instead.
     val atBottom by remember { derivedStateOf { !list.canScrollForward } }
     var unseen by remember { mutableStateOf(false) }
-    var wasAtBottom by remember { mutableStateOf(true) }
-    LaunchedEffect(atBottom) { if (atBottom) { unseen = false }; wasAtBottom = atBottom }
+    // 11-22: only the owner's own drag leaves the bottom. A card folding in under the field grows bottomPad frame by
+    // frame; each frame pushed the list off the bottom for an instant, that was read as "reading back", and the
+    // rest of the fold left the newest row (the reason the card is there) under the card.
+    val dragged by list.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(atBottom, dragged) {
+        when {
+            atBottom -> { unseen = false; wasAtBottom = true }
+            dragged -> wasAtBottom = false
+            // Rows also grow in place (a bubble's text, a card's steps) with no new row and no padding change, so no
+            // other effect follows them: someone who was at the bottom is kept there.
+            wasAtBottom && shown.isNotEmpty() && !list.isScrollInProgress -> list.animateScrollToItem(shown.size)
+        }
+    }
     // Walkthrough 11-20: the keyboard raises the floor (bottomPad follows it), and the newest reply was left under
     // the field. Read before this frame's layout moves the list: someone at the bottom stays at the bottom.
     val stickToBottom = wasAtBottom

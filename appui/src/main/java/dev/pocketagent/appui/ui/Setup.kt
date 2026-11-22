@@ -305,7 +305,9 @@ fun IssueNotice(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = M
                 .clickable(enabled = !fixed, role = Role.Button) { fix(need) }.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (fixed) GlyphIcon(Glyph.Check, t.green, size = 14.dp, weight = 2.2.dp) else Box(Modifier.size(8.dp).clip(CircleShape).background(t.amber))
+            // 11-22: the mark sits on the first line's centre; centred on the block it floated beside line two of three.
+            val firstLine = Modifier.align(Alignment.Top).padding(top = with(androidx.compose.ui.platform.LocalDensity.current) { ((18.sp.toPx() - (if (fixed) 14 else 8).dp.toPx()) / 2).coerceAtLeast(0f).toDp() })
+            if (fixed) GlyphIcon(Glyph.Check, t.green, firstLine, size = 14.dp, weight = 2.2.dp) else Box(firstLine.size(8.dp).clip(CircleShape).background(t.amber))
             Spacer(Modifier.width(10.dp))
             BasicText(stringResource(if (fixed) R.string.issue_fixed else when (need) {
                 Need.Network -> R.string.issue_network; Need.Accessibility -> R.string.issue_access; Need.Model -> R.string.issue_model; else -> R.string.issue_unlock }),

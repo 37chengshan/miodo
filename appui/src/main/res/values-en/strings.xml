@@ -91,7 +91,7 @@
     <string name="setup_title">Access &amp; permissions</string>
     <string name="setup_all_ok">All set.</string>
     <string name="setup_footer">Come back here after turning one on; it updates by itself.</string>
-    <string name="issue_access">Accessibility is off, so I can’t use the phone for you yet</string>
+    <string name="issue_access">Accessibility is off, so I can’t use the phone yet</string>
     <string name="issue_model">No model key yet, so I can’t understand tasks</string>
     <string name="issue_unlock">No screen lock, so I can’t confirm it’s you before sending</string>
     <string name="welcome_1_title">Hi, I’m %1$s</string>

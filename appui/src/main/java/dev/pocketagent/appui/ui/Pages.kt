@@ -131,7 +131,18 @@ private fun TitleValue(modifier: Modifier, title: @Composable () -> Unit, value:
         val tm = titles.first()
         val vm = values.firstOrNull()
         val vp = vm?.let {
-            val room = c.maxWidth - tm.minIntrinsicWidth(c.maxHeight) - gap
+            // 11-22: "Model & key" broke in two beside a long model name. Both whole when they fit; a short value (a
+            // status such as "Disconnected") stays whole and the title wraps; a long one (a model name) yields to a
+            // one-line title of up to 60 % of the row. The title always keeps its longest word.
+            val titleLine = tm.maxIntrinsicWidth(c.maxHeight)
+            val titleMin = tm.minIntrinsicWidth(c.maxHeight)
+            val valueFull = minOf(it.maxIntrinsicWidth(c.maxHeight), 180.dp.roundToPx())
+            val titleW = when {
+                titleLine + gap + valueFull <= c.maxWidth -> titleLine
+                valueFull <= c.maxWidth / 2 -> titleMin
+                else -> maxOf(minOf(titleLine, c.maxWidth * 3 / 5), titleMin)
+            }
+            val room = c.maxWidth - titleW - gap
             val cap = minOf(180.dp.roundToPx(), room).coerceAtLeast(0)
             it.measure(androidx.compose.ui.unit.Constraints(maxWidth = cap))
         }
