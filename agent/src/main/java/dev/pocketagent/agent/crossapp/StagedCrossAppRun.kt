@@ -189,8 +189,12 @@ class StagedCrossAppRun(
         }
     }
 
-    /** Activity launch can return one frame before the destination's accessibility window is published. */
-    private suspend fun awaitFront(pkg: String): Observation? = withTimeoutOrNull(3_000L) {
+    /**
+     * Activity launch can return before the destination's accessibility window is published. The bound is the
+     * observation backend's own (8 s): on 5560 a cold start after an update took 2.5 s to draw plus its splash, and
+     * a 3 s bound handed the task back while the app was still opening.
+     */
+    private suspend fun awaitFront(pkg: String): Observation? = withTimeoutOrNull(8_000L) {
         while (!cancelled) {
             val screen = observe()
             if (screen != null && screen.displayId == displayId &&
