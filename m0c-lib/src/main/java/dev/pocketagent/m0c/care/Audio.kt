@@ -235,6 +235,20 @@ class ShellAudio(
      * app stays silent forever.
      */
     fun readMode(packageName: String, user: Int? = null): AudioModeRead {
+        val first = readModeOnce(packageName, user)
+        // One question, one bounded second try. A reply without an exit marker or a channel that did not
+        // answer belongs to the moment (adbd can close the service while a display is starting), not to
+        // what the app's mode is. A non-zero exit and an invalid input are answers already: asking again
+        // would ask the same thing, and a failed read never becomes a write (AppMuter writes nothing on it).
+        if (!first.retryable()) return first
+        return readModeOnce(packageName, user)
+    }
+
+    /** True when asking the same question again can produce an answer rather than the same failure again. */
+    private fun AudioModeRead.retryable(): Boolean =
+        this is AudioModeRead.Failed && (kind == FailKind.Unparsable || kind == FailKind.NoTransport)
+
+    private fun readModeOnce(packageName: String, user: Int?): AudioModeRead {
         val command = command("get", packageName, user, null)
             ?: return AudioModeRead.Failed(FailKind.Invalid)
         val output = exec(command) ?: return AudioModeRead.Failed(FailKind.NoTransport)
@@ -337,8 +351,8 @@ class AppMuter(
     /** Keys the owner explicitly unmuted during this task: never re-muted by the automatic path. */
     private val userUnmuted = HashSet<String>()
 
-    /** One attempt's result, with the exit code the journal keeps. */
-    private data class Attempt(val outcome: MuteOutcome, val exitCode: Int? = null)
+    /** One attempt's result, with the exit code and the failure kind the journal keeps. */
+    private data class Attempt(val outcome: MuteOutcome, val exitCode: Int? = null, val failure: FailKind? = null)
 
     /** Called before the target is launched, so the app's first seconds are already silent. */
     @Synchronized
@@ -421,6 +435,7 @@ class AppMuter(
             AudioModeRead.Unset -> AudioMuteLedger.restoreMode(null)
             is AudioModeRead.Failed -> return Attempt(
                 if (read.kind == FailKind.NoTransport) MuteOutcome.NoTransport else MuteOutcome.OriginalUnknown,
+                failure = read.kind,
             )
         }
         // Record *before* writing: a kill between these two lines still leaves a restorable entry.
@@ -433,6 +448,7 @@ class AppMuter(
             return Attempt(
                 if (kind == FailKind.NoTransport) MuteOutcome.NoTransport else MuteOutcome.Refused,
                 write.exitCode,
+                failure = kind,
             )
         }
         // Exit 0 is not proof. The read-back is what decides between "the app is quiet" and "the app may play
@@ -482,7 +498,8 @@ class AppMuter(
     }
 
     private fun report(attempt: Attempt, key: String, packageName: String) {
-        log("mute outcome=${attempt.outcome.name} pkg=$key exit=${attempt.exitCode ?: "-"}")
+        // The kind, never the command's output: the line is for whoever reads the device log at 20:15.
+        log("mute outcome=${attempt.outcome.name} pkg=$key exit=${attempt.exitCode ?: "-"} why=${attempt.failure ?: "-"}")
         onOutcome(attempt.outcome, packageName)
     }
 
