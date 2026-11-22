@@ -1,0 +1,4 @@
+> Task :agent:testDebugUnitTest FAILED
+FrameBindingTest > captureFailureIsTypedAndNeverReusesThePreviousFrame FAILED
+3 tests completed, 1 failed
+BUILD FAILED in 29s

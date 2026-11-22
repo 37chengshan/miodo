@@ -67,6 +67,68 @@ class TextScreenFallback(
         }
 
     /**
+     * M06a: the frame bound to this observation, with proof of the screen it came from.
+     *
+     * Unlike [sample], a failed capture is a typed [dev.pocketagent.agent.vision.FrameOutcome.Refused] and never an
+     * older frame: the caller asked "what is on the screen now", and the previous screen's bytes are not an answer.
+     * The frame's shareability is still decided here, once; a sensitive page or a blocklisted app produces a
+     * [dev.pocketagent.agent.vision.BoundFrame] with `shareable == false` so local OCR may read it while no upload
+     * path will.
+     */
+    suspend fun bound(
+        observation: Observation,
+        displayId: Int,
+        leaseId: String,
+        capturedAtMs: Long,
+    ): dev.pocketagent.agent.vision.FrameOutcome {
+        val png = runCatching { capture() }.getOrNull()
+        if (png == null) {
+            lastOutcome = "no_capture"
+            log("ocr-fallback display=$displayId outcome=no_capture bound")
+            return dev.pocketagent.agent.vision.FrameOutcome.Refused(
+                dev.pocketagent.agent.vision.FrameRefusalKind.NO_CAPTURE,
+            )
+        }
+        val (width, height) = size()
+        val window = observation.windows.lastOrNull { it.type == WindowType.APPLICATION }
+        val kind = when {
+            observation.blockedApp -> dev.pocketagent.agent.vision.FrameRefusalKind.BLOCKED_APP
+            observation.elements.any { it.sensitiveField || it.sensitive } ->
+                dev.pocketagent.agent.vision.FrameRefusalKind.SENSITIVE_FIELD
+            isBlank(png) -> dev.pocketagent.agent.vision.FrameRefusalKind.SECURE_CAPTURE
+            window == null -> dev.pocketagent.agent.vision.FrameRefusalKind.NO_APPLICATION_WINDOW
+            dev.pocketagent.engine.AppBlocklist.blocked(window.pkg) ->
+                dev.pocketagent.agent.vision.FrameRefusalKind.BLOCKED_APP
+            else -> null
+        }
+        val reason = kind?.let { dev.pocketagent.contracts.FrameSample.FrameRefusal(it.name.lowercase()) }
+        val judged = dev.pocketagent.contracts.FrameSample(
+            png = png,
+            width = width,
+            height = height,
+            shareable = kind == null,
+            reason = reason,
+        )
+        lastFrame = judged
+        onSample?.invoke(judged)
+        if (kind != null) {
+            lastOutcome = "frame_refused:${reason?.wire}"
+            log("ocr-fallback display=$displayId outcome=frame_refused reason=${reason?.wire}")
+        }
+        return dev.pocketagent.agent.vision.FrameOutcome.Proven(
+            dev.pocketagent.agent.vision.BoundFrame(
+                sample = judged,
+                stamp = observation.stampForPlan(),
+                leaseId = leaseId,
+                windowId = window?.windowId?.toString(),
+                capturedAtMs = capturedAtMs,
+                geometry = dev.pocketagent.agent.vision.FrameGeometry(width, height),
+                refusal = kind,
+            ),
+        )
+    }
+
+    /**
      * The frame for this observation, judged once, ready for anything that may share it.
      *
      * This is the seam W1e (a vision model asked to locate a control) plugs into: it takes the frame and the
