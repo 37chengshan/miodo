@@ -216,12 +216,14 @@ class MainActivity : ComponentActivity() {
         val replayPlan = replay?.let { spec ->
             if (intent.getBooleanExtra("replayCrossApp", false)) return@let crossAppReplayPlan()
             val pkg = replayApp?.takeIf { it.isNotBlank() } ?: "com.android.settings"
+            // `--es replayTo <name>` makes it a single-app send of the draft's words, for the send-path checks.
+            val to = intent.getStringExtra("replayTo").orEmpty()
             dev.pocketagent.agent.AgentPlan(
                 title = "replay",
                 app = pkg,
                 pkg = pkg,
-                to = "",
-                body = "",
+                to = to,
+                body = if (to.isNotEmpty()) intent.getStringExtra("draft").orEmpty() else "",
                 steps = spec.split(";").map { it.trim() }.filter { it.isNotEmpty() },
             )
         }
