@@ -70,7 +70,7 @@ class ModelPromptsTest {
             .digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
-        assertEquals("planner-v5", ModelPrompts.PLANNER_PROMPT_VERSION)
+        assertEquals("planner-v6", ModelPrompts.PLANNER_PROMPT_VERSION)
         for (language in listOf("zh", "en")) {
             val first = LlmPlanner.plannerMessages(
                 language = language,
@@ -180,6 +180,33 @@ class ModelPromptsTest {
             }
             assertTrue("$language prompt names the JSON key", prompt.contains("\"settings\""))
         }
+    }
+
+    @Test
+    fun thePromptTeachesNegationNamesDefaultsAndReads() {
+        // M10c: the five sentence shapes v5 misclassified. Each one is a rule in the settings block, in both
+        // languages, so a model that reads the last block still knows what to do with them.
+        val zh = ModelPrompts.plannerSystem("zh")
+        assertTrue("zh: a negative sentence is the setting off", zh.contains("否定句就是关闭"))
+        assertTrue("zh: an imperative opens the switch", zh.contains("是打开对应开关（true）"))
+        assertTrue("zh: 'you are called' is the assistant's name", zh.contains("persona.agentName（你自己的名字）"))
+        assertTrue("zh: a name default is a clear, not a read", zh.contains("value 为空字符串，不是 get"))
+        assertTrue("zh: a question asks for the current value", zh.contains("问的是当前值：用 get"))
+        assertTrue(
+            "zh: only quoted/reported negation is not a request",
+            zh.contains("主人自己针对某个设置说的否定就是设置请求"),
+        )
+
+        val en = ModelPrompts.plannerSystem("en")
+        assertTrue("en: a negative sentence is the setting off", en.contains("A negative sentence about a setting is an off switch"))
+        assertTrue("en: an imperative opens the switch", en.contains("opens the switch (true)"))
+        assertTrue("en: 'go by' is the assistant's name", en.contains("persona.agentName (your own name)"))
+        assertTrue("en: a name default is a clear, not a read", en.contains("a set with an empty value, not a get"))
+        assertTrue("en: a question asks for the current value", en.contains("asks for the current value: use get"))
+        assertTrue(
+            "en: only quoted/reported negation is not a request",
+            en.contains("owner's own negation about a setting is"),
+        )
     }
 
     @Test
