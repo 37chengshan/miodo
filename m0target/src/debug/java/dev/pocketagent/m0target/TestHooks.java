@@ -27,6 +27,13 @@ public final class TestHooks extends BroadcastReceiver {
     public static final String ACTION_RELABEL_SAFE = "dev.pocketagent.m0target.RELABEL_SAFE";
     public static final String ACTION_MOVE_SEND = "dev.pocketagent.m0target.MOVE_SEND";
     public static final String ACTION_SET_SLOW_SET_TEXT = "dev.pocketagent.m0target.SET_SLOW_SET_TEXT";
+    public static final String ACTION_SET_ROUTE = "dev.pocketagent.m0target.SET_ROUTE";
+    public static final String ACTION_ADD_BUBBLE = "dev.pocketagent.m0target.ADD_BUBBLE";
+    public static final String ACTION_DUMP_A11Y = "dev.pocketagent.m0target.DUMP_A11Y";
+    public static final String EXTRA_ID = "id";
+    public static final String EXTRA_DIRECTION = "direction";
+    /** The file the DUMP_A11Y hook writes: one JSON line with the route and every bubble's id/direction. */
+    public static final String A11Y_FILE = "a11y.jsonl";
     public static final String EXTRA_TEXT = "text";
     public static final String CLEAR_RECEIPT = "clear_receipt";
 
@@ -66,8 +73,32 @@ public final class TestHooks extends BroadcastReceiver {
             case ACTION_SET_SLOW_SET_TEXT:
                 MainActivity.setSlowSetText(Boolean.parseBoolean(intent.getStringExtra(EXTRA_TEXT)));
                 break;
+            case ACTION_SET_ROUTE:
+                MainActivity.setConversationRouteForTest(intent.getStringExtra(EXTRA_TEXT));
+                break;
+            case ACTION_ADD_BUBBLE:
+                MainActivity.addBubbleForTest(
+                        intent.getStringExtra(EXTRA_TEXT),
+                        intent.getStringExtra(EXTRA_ID),
+                        intent.getStringExtra(EXTRA_DIRECTION));
+                break;
+            case ACTION_DUMP_A11Y:
+                writeA11ySnapshot(context);
+                break;
             default:
                 break;
+        }
+    }
+
+    /** M08c observation path: writes the three-key view to files/a11y.jsonl (rewritten per dump). */
+    private static void writeA11ySnapshot(Context context) {
+        File file = new File(context.getFilesDir(), A11Y_FILE);
+        try (FileOutputStream out = new FileOutputStream(file, false)) {
+            out.write((
+                MainActivity.a11ySnapshotForTest() + "\n"
+            ).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            throw new IllegalStateException("failed to write a11y snapshot", e);
         }
     }
 

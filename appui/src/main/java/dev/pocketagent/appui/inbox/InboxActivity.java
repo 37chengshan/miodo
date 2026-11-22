@@ -48,6 +48,8 @@ public final class InboxActivity extends Activity {
     private TextView send;
     private ImageButton sendIcon;
     private FrameLayout sendArea;
+    /** The stable id of the next outgoing bubble this screen publishes (M08c). */
+    private int messageSeq = 0;
     private Button safeSend;
     private Button decoy;
     private View.AccessibilityDelegate slowDelegate;
@@ -120,7 +122,36 @@ public final class InboxActivity extends Activity {
         bubble.setText(body);
         bubble.setTextSize(16f);
         bubble.setPadding(12, 8, 12, 8);
+        ChatA11y.applyMessage(bubble, "m" + (++messageSeq), true);
         messages.addView(bubble);
+    }
+
+    /** M08c test path: publish a stable conversation route on the title; its displayed name is not changed. */
+    static void setConversationRouteForTest(String route) {
+        InboxActivity activity = current == null ? null : current.get();
+        if (activity != null) {
+            ChatA11y.applyRoute(activity.title, route);
+        }
+    }
+
+    /** M08c test path: append a bubble with an explicit stable id and direction (`out` / `in`). */
+    static void addBubbleForTest(String text, String id, String direction) {
+        InboxActivity activity = current == null ? null : current.get();
+        if (activity == null || text == null) {
+            return;
+        }
+        TextView bubble = new TextView(activity);
+        bubble.setText(text);
+        bubble.setTextSize(16f);
+        bubble.setPadding(12, 8, 12, 8);
+        ChatA11y.applyMessage(bubble, id, !"in".equalsIgnoreCase(direction));
+        activity.messages.addView(bubble);
+    }
+
+    /** M08c observation path: what the three keys currently say, as one JSON line. */
+    static String a11ySnapshotForTest() {
+        InboxActivity activity = current == null ? null : current.get();
+        return activity == null ? "{}" : ChatA11y.snapshot(activity.title, activity.messages);
     }
 
     /** Test hook: restore the initial screen before each E2E scenario. */
@@ -128,6 +159,8 @@ public final class InboxActivity extends Activity {
         InboxActivity activity = current == null ? null : current.get();
         if (activity != null) {
             activity.title.setText(DEFAULT_RECIPIENT);
+            ChatA11y.clear(activity.title);
+            activity.messageSeq = 0;
             activity.input.setText("");
             activity.messages.removeAllViews();
             iconOnly = false;

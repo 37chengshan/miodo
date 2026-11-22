@@ -24,6 +24,9 @@
                 <action android:name="dev.pocketagent.m0target.CLEAR" />
                 <action android:name="dev.pocketagent.m0target.SET_TITLE" />
                 <action android:name="dev.pocketagent.m0target.SET_INPUT" />
+                <action android:name="dev.pocketagent.m0target.SET_ROUTE" />
+                <action android:name="dev.pocketagent.m0target.ADD_BUBBLE" />
+                <action android:name="dev.pocketagent.m0target.DUMP_A11Y" />
             </intent-filter>
         </receiver>
         <receiver
