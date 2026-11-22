@@ -42,12 +42,28 @@ class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner, Tex
          * point is taken from the line by the step, never from the recording.
          */
         data class TapTextLabel(val label: String) : Step
+
+        /**
+         * Think for [millis] before the next answer — a slow model, for the deadline and approval-window device
+         * checks. It is not a turn of its own: the step after it is the answer.
+         */
+        data class Pause(val millis: Long) : Step
     }
 
     private var turn = 0
 
+    /** The next answering step, after sitting out any pauses in front of it. */
+    private suspend fun nextStep(): Step? {
+        var step = script.getOrNull(turn++)
+        while (step is Step.Pause) {
+            kotlinx.coroutines.delay(step.millis)
+            step = script.getOrNull(turn++)
+        }
+        return step
+    }
+
     override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool {
-        val step = script.getOrNull(turn++) ?: return DisplayTool.Wait
+        val step = nextStep() ?: return DisplayTool.Wait
         return when (step) {
             is Step.TapLabel -> {
                 val node = nodes.firstOrNull { it.ref != null && it.label?.contains(step.label, ignoreCase = true) == true }
@@ -61,7 +77,7 @@ class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner, Tex
             is Step.Done -> DisplayTool.Done(step.answer)
             is Step.Ask -> DisplayTool.AskUser(step.question)
             // Only reachable through [nextFromText]; on a tree screen there is nothing to find.
-            is Step.TapTextLabel -> DisplayTool.Wait
+            is Step.TapTextLabel, is Step.Pause -> DisplayTool.Wait
         }
     }
 
@@ -78,7 +94,7 @@ class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner, Tex
         quality: dev.pocketagent.agent.display.ocr.TreeCheck?,
         done: List<String>,
     ): DisplayTool {
-        val step = script.getOrNull(turn++) ?: return DisplayTool.Wait
+        val step = nextStep() ?: return DisplayTool.Wait
         val wanted = when (step) {
             is Step.TapTextLabel -> step.label
             is Step.TapLabel -> step.label
@@ -99,7 +115,7 @@ class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner, Tex
     companion object {
         /**
          * Parses a harness script: `tap:<label>`, `tapText:<text>`, `type:<label>=<text>`, `back`,
-         * `done:<answer>`, `ask:<question>`.
+         * `done:<answer>`, `ask:<question>`, `pause:<ms>` (a slow model before the next answer).
          *
          * Semicolon-separated, so a debug build can be driven from `am start` extras without a config file.
          */
@@ -120,6 +136,7 @@ class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner, Tex
                     trimmed == "back" -> Step.Back
                     trimmed.startsWith("done:") -> Step.Done(trimmed.removePrefix("done:"))
                     trimmed.startsWith("ask:") -> Step.Ask(trimmed.removePrefix("ask:"))
+                    trimmed.startsWith("pause:") -> trimmed.removePrefix("pause:").toLongOrNull()?.let { Step.Pause(it) }
                     else -> null
                 }
             },

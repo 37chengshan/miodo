@@ -21,6 +21,15 @@ class ReplayDisplayPlannerTest {
     }
 
     @Test
+    fun `a pause is not a turn - it delays the answer after it`() {
+        val planner = ReplayDisplayPlanner.parse("pause:40;done:ok")
+        val started = System.nanoTime()
+        val tool = runBlocking { planner.next("x", emptyList(), emptyList()) }
+        assertEquals(DisplayTool.Done("ok"), tool)
+        assertTrue("it waited", System.nanoTime() - started >= 40_000_000L)
+    }
+
+    @Test
     fun `a tapText step presses the recognised line that contains it`() {
         val planner = ReplayDisplayPlanner.parse("tapText:AndroidWifi")
         val tool = runBlocking {
