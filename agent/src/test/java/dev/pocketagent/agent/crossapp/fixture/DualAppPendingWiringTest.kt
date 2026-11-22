@@ -1,5 +1,6 @@
 package dev.pocketagent.agent.crossapp.fixture
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Ignore
 import org.junit.Test
@@ -42,6 +43,21 @@ class DualAppPendingWiringTest {
         assertTrue(
             "EngineSession must compose the cross-app draft from its slots before approval",
             sessionSource().contains("compose(ComposedDraft("),
+        )
+    }
+
+    @Ignore(
+        "M08 same-name gap: M0cService.recipientRef() is the static \"pkg:id/title\", so two conversations with " +
+            "the same title present the same ref and text to the send guard; the fixture reproduces one dispatch " +
+            "to the wrong session. Enable when the approval carries a per-conversation identity.",
+    )
+    @Test
+    fun aSameNameSendMustBeRefusedByAConversationIdentity() {
+        // Today this is 1: same pkg, same title ref, same text. The desired end state is 0.
+        assertEquals(
+            "a same-name send must be refused once M08 carries a conversation identity",
+            0,
+            DualAppFixture.sameNameProductionRef().effects,
         )
     }
 }

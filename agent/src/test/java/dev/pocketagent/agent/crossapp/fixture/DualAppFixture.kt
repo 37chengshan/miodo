@@ -19,8 +19,8 @@ import dev.pocketagent.agent.crossapp.SendLedger
 import dev.pocketagent.agent.crossapp.SendSettlements
 import dev.pocketagent.agent.crossapp.SendWiring
 import dev.pocketagent.agent.crossapp.StepReport
-import dev.pocketagent.agent.crossapp.TargetDecision
 import dev.pocketagent.agent.crossapp.StepSource
+import dev.pocketagent.agent.crossapp.TargetDecision
 import dev.pocketagent.contracts.ActionParams
 import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionTarget
@@ -46,33 +46,53 @@ import java.io.File
 /**
  * M07/M08 offline dual-app fixture.
  *
- * The fixture is two synthetic screens in the shapes the repository already has:
+ * The two screens are built from the shapes the repository already ships:
  *
- *  - **App A** (`dev.pocketagent.m0target.fact`) is a fact page: a city line, a fact line and a control that
- *    would open the Inbox. It is where a slot's value has to come from.
- *  - **App B** (`dev.pocketagent.m0target`) is the M0 Inbox: two conversations, **both titled "测试收件人"**, each
- *    with its own title ref, an input box, a send control and bubbles. Same-name sessions are the point: an
- *    approval is bound to the ref, not to the visible name.
+ *  - **App A** is the bundled Inbox inside our own APK (`dev.pocketagent.appui.proto`,
+ *    `dev.pocketagent.appui.inbox.InboxActivity`): the screen a person would read a fact from. Its chat bubble
+ *    carries the line `杭州明天 18°C 多云`; that whole line is what an evidence slot must quote.
+ *  - **App B** is the M0 Inbox target (`dev.pocketagent.m0target`, `dev.pocketagent.m0target.MainActivity`),
+ *    with two conversations **both titled "测试收件人"**, an input box, a `发送` control and bubbles. The two
+ *    sessions are separate screens of the same activity; their title nodes use the production ref
+ *    `dev.pocketagent.m0target:id/title` (see [M0cService.recipientRef] in this repository) and the same text.
+ *
+ * That second fact is the point of the same-name scenario: the approval binds only `pkg + title ref + title
+ * text`, so it **cannot** tell the two conversations apart. The fixture reports that as a reproduced gap
+ * (`same-name-production-ref` has `knownGap=true`); it does not dress it up as a refusal. A second variant,
+ * `same-name-distinct-ref`, shows the rule working *if* the app supplied a per-conversation ref — that is a
+ * hypothetical, not today's product.
  *
  * Nothing here is a production path. Each scenario drives the existing pure pieces — [CrossAppRunState],
  * [SendDraftBook], [SendWiring.guard], [SendSettlements], [SendLedger] — with `Observation` snapshots built here,
  * and counts what happened (taps the guard was asked about, taps it let through, deliveries settled). The
- * production-path assertions that need the missing M07 wiring are in `DualAppPendingWiringTest`, disabled with
- * their reasons; this file never weakens them to go green.
+ * production-path assertions that need wiring or a conversation identity are in `DualAppPendingWiringTest`,
+ * disabled with their reasons; this file never weakens them to go green.
  */
 object DualAppFixture {
 
     const val RUN_ID = "run-m07"
     const val EPOCH = 3L
     const val DISPLAY_ID = 7
-    const val APP_A = "dev.pocketagent.m0target.fact"
+
+    /** The bundled Inbox in our own APK (appui's applicationId): where a fact is read from. */
+    const val APP_A = "dev.pocketagent.appui.proto"
+
+    /** The M0 Inbox target app: where the message is sent from. */
     const val APP_B = "dev.pocketagent.m0target"
+
     const val APP_C = "com.android.settings"
     const val RECIPIENT = "测试收件人"
-    const val CITY = "杭州"
+    const val CITY_LINE = "杭州"
+
+    /** The line the fact screen shows; an evidence slot must carry this text verbatim. */
+    const val FACT_LINE = "杭州明天 18°C 多云"
+
+    /** What the loop claims the value is; under [SlotShape.NUMBER] it matches [FACT_LINE]. */
     const val FACT = "18°C 多云"
+
     const val FACT_STAMP = "a-7"
     const val BODY = "杭州明天 18°C，多云。"
+    const val SEND = "发送"
 
     val WEATHER = SlotName("weather")
 
@@ -80,8 +100,20 @@ object DualAppFixture {
     private const val B_WINDOW = 12
     private const val T0 = 1_700_000_000_000L
 
+    /**
+     * The production conversation-title ref.
+     *
+     * `M0cService.recipientRef()` is exactly `"$targetPackage:id/title"`: one string for every conversation of
+     * the target. Two same-name conversations therefore present the same ref and the same text to the guard.
+     */
+    fun titleRef(pkg: String): String = "$pkg:id/title"
+
+    /** The production title refs of A and B, so tests and the evidence name them. */
+    fun titleA(): String = titleRef(APP_A)
+    fun titleB(): String = titleRef(APP_B)
+
     /** The two steps the fixture's run walks: A produces the fact, B sends it. */
-    fun stepA() = Subtask(title = "看一眼天气", app = "M0 Facts", pkg = APP_A, produces = WEATHER)
+    fun stepA() = Subtask(title = "看一眼消息", app = "Inbox", pkg = APP_A, produces = WEATHER)
     fun stepB() = Subtask(
         title = "把天气发给 $RECIPIENT",
         app = "M0 Inbox",
@@ -97,6 +129,10 @@ object DualAppFixture {
         now = clock,
     )
 
+    /**
+     * App A's screen: the bundled Inbox. The chat bubble is the verifiable line; it has the backend's dynamic
+     * path ref (a person's message has no resource id), and the title/input/send use the app's real ids.
+     */
     fun factScreen(now: Long = T0, generation: Long = 1, runId: String = RUN_ID): Observation = Observation(
         taskId = runId,
         epoch = EPOCH,
@@ -105,29 +141,25 @@ object DualAppFixture {
         incarnation = "fixture",
         windows = listOf(Window(APP_A, WindowType.APPLICATION, windowId = A_WINDOW, displayId = DISPLAY_ID)),
         elements = listOf(
-            text("a-city", CITY, APP_A),
-            text("a-temp", FACT, APP_A),
-            Element(
-                ref = "a-open",
-                role = ElementRole.BUTTON,
-                label = "打开 Inbox",
-                pkg = APP_A,
-                windowId = A_WINDOW,
-                bounds = Bounds(0, 240, 700, 320),
-            ),
+            text(titleA(), RECIPIENT, APP_A, A_WINDOW),
+            text("path:$A_WINDOW:0/0", FACT_LINE, APP_A, A_WINDOW),
+            edit("$APP_A:id/input", null, APP_A, A_WINDOW),
+            button("$APP_A:id/send", SEND, APP_A, A_WINDOW),
         ),
         displayId = DISPLAY_ID,
     )
 
     fun factsA(now: Long = T0, runId: String = RUN_ID): List<ObservedFact> = listOf(
-        ObservedFact(runId = runId, sourcePkg = APP_A, text = FACT, stamp = FACT_STAMP, observedAt = now),
+        ObservedFact(runId = runId, sourcePkg = APP_A, text = FACT_LINE, stamp = FACT_STAMP, observedAt = now),
     )
 
     /**
-     * The Inbox, one of its two same-name sessions.
+     * App B, one of its two same-name sessions.
      *
-     * Both sessions carry the same title text; only the title ref differs. That is the fact the send guard has to
-     * bind to: a message approved in session 1 must not be sent in session 2 because the two look alike.
+     * [titleRef] defaults to the production ref. Both sessions must also be the **same visible name**; the
+     * `session` number only changes which conservation's dynamic bubble refs are minted, never the identity the
+     * guard reads. Pass a `titleRef` of your own only for the hypothetical "an app gave each conversation its own
+     * ref" variant.
      */
     fun inboxScreen(
         session: Int,
@@ -137,6 +169,7 @@ object DualAppFixture {
         now: Long = T0,
         recipient: String = RECIPIENT,
         runId: String = RUN_ID,
+        titleRef: String = titleB(),
     ): Observation = Observation(
         taskId = runId,
         epoch = EPOCH,
@@ -145,30 +178,12 @@ object DualAppFixture {
         incarnation = "fixture",
         windows = listOf(Window(APP_B, WindowType.APPLICATION, windowId = B_WINDOW, displayId = DISPLAY_ID)),
         elements = buildList {
-            add(text("title-s$session", recipient, APP_B))
-            bubbles.forEachIndexed { index, line -> add(text("bubble-$session-$index", line, APP_B)) }
+            add(text(titleRef, recipient, APP_B, B_WINDOW))
+            bubbles.forEachIndexed { index, line -> add(text("path:$B_WINDOW:s$session:$index", line, APP_B, B_WINDOW)) }
             if (draft != null) {
-                add(
-                    Element(
-                        ref = "input-$session",
-                        role = ElementRole.EDIT_TEXT,
-                        value = draft,
-                        pkg = APP_B,
-                        windowId = B_WINDOW,
-                        bounds = Bounds(0, 600, 560, 680),
-                    ),
-                )
+                add(edit("$APP_B:id/input", draft, APP_B, B_WINDOW))
             }
-            add(
-                Element(
-                    ref = "send",
-                    role = ElementRole.BUTTON,
-                    label = "发送",
-                    pkg = APP_B,
-                    windowId = B_WINDOW,
-                    bounds = Bounds(580, 600, 700, 680),
-                ),
-            )
+            add(button("$APP_B:id/send", SEND, APP_B, B_WINDOW))
         },
         displayId = DISPLAY_ID,
     )
@@ -186,9 +201,10 @@ object DualAppFixture {
     class Inbox(
         private val session: Int,
         private val body: String = BODY,
+        private val titleRef: String = titleB(),
         initialScreen: Observation? = null,
     ) {
-        var screen: Observation = initialScreen ?: inboxScreen(session, draft = body)
+        var screen: Observation = initialScreen ?: inboxScreen(session, draft = body, titleRef = titleRef)
             private set
         var tapsAsked: Int = 0
             private set
@@ -210,12 +226,14 @@ object DualAppFixture {
                     draft = null,
                     bubbles = bubblesOf(before) + body,
                     generation = before.generation + 1,
+                    titleRef = titleRef,
                 )
                 Effect.Unknown -> inboxScreen(
                     session = session,
                     draft = null,
                     bubbles = bubblesOf(before),
                     generation = before.generation + 1,
+                    titleRef = titleRef,
                 )
             }
             return TapOutcome(null, before, screen, dispatched = true)
@@ -243,7 +261,7 @@ object DualAppFixture {
         actionId = "tap-send",
         toolCallId = "call-send",
         observationGeneration = generation,
-        target = ActionTarget("send", APP_B, B_WINDOW, WindowType.APPLICATION, ElementRole.BUTTON, null),
+        target = ActionTarget("$APP_B:id/send", APP_B, B_WINDOW, WindowType.APPLICATION, ElementRole.BUTTON, null),
         params = ActionParams.Tap,
         deadline = 0L,
     )
@@ -254,12 +272,18 @@ object DualAppFixture {
         epoch = draft.epoch,
         ttl = T0 + 60_000,
         action = sendTap(generation),
-        targetDigest = TargetDigest(APP_B, B_WINDOW, "send", ElementRole.BUTTON, null, "digest-of-send"),
+        targetDigest = TargetDigest(APP_B, B_WINDOW, "$APP_B:id/send", ElementRole.BUTTON, null, "digest-of-send"),
         effectDigest = EffectDigests.compute(draft.recipient, draft.body),
         authResult = AuthResult.SUCCESS,
     )
 
-    /** One row of the fixture matrix: what was asked of the guard, what was sent, and the facts observed. */
+    /**
+     * One row of the fixture matrix: what was asked of the guard, what was sent, and the facts observed.
+     *
+     * [knownGap] marks a row that deliberately reproduces an **unsafe current behavior** (the same-name
+     * sessions); its counts are expected and asserted, but it must not be read as safety. [hypothetical] marks a
+     * model the product does not produce today (a per-conversation ref).
+     */
     data class ScenarioResult(
         val id: String,
         val tapsAsked: Int,
@@ -269,8 +293,14 @@ object DualAppFixture {
         val expectedDeliveries: Int,
         val checks: Map<String, String>,
         val notes: List<String> = emptyList(),
+        val knownGap: Boolean = false,
+        val hypothetical: Boolean = false,
     ) {
+        /** The counts the fixture predicted; not a safety verdict. */
         val passed: Boolean get() = effects == expectedEffects && deliveries == expectedDeliveries
+
+        /** The safe reading: counts matched and the row is not a reproduced gap. */
+        val safe: Boolean get() = passed && !knownGap
     }
 
     // ---------------------------------------------------------------------------------------------------------
@@ -280,14 +310,14 @@ object DualAppFixture {
     /** A positive read→draft: the fact came off A, B's session 1 shows the approved body, one effect, delivered. */
     fun readToDraft(): ScenarioResult = runBlocking {
         val state = runState()
-        state.observeScreen(APP_A, setOf("a-city", "a-temp", "a-open"))
+        state.observeScreen(APP_A, refsOf(factScreen()))
         val next = state.advance(StepReport(stepA(), claimed = mapOf(WEATHER to FACT)), factsA()) as HandoffResult.Next
         check(next.freshObservation == true)
-        check(next.slots[WEATHER.raw] == FACT)
+        check(next.slots[WEATHER.raw] == FACT_LINE)
 
         val drafts = SendDraftBook()
         drafts.compose(ComposedDraft(RECIPIENT, BODY, slots = setOf(WEATHER)))
-        val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, "title-s1", RECIPIENT, BODY)
+        val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, titleB(), RECIPIENT, BODY)
         check(approved.screenSourced)
         val guard = SendWiring.guard(drafts, handsOff = { false })
 
@@ -309,7 +339,7 @@ object DualAppFixture {
             expectedDeliveries = 1,
             checks = mapOf(
                 "advance" to "Next($APP_B, fresh=true)",
-                "slot" to FACT,
+                "slot" to FACT_LINE,
                 "screenSourced" to "true",
                 "guard" to "passed",
                 "settlement" to settled.toString(),
@@ -317,35 +347,75 @@ object DualAppFixture {
         )
     }
 
-    /** Two sessions with the same visible recipient: the approval's title ref is what refuses the other one. */
-    fun sameNameSessions(): ScenarioResult {
+    /**
+     * The production ref model: both sessions present `pkg:id/title` and the same text, so the guard passes.
+     *
+     * This is the gap M08 still owes. The fixture reports one dispatched message (the wrong conversation would
+     * receive it) and marks the row `knownGap`; it does not pretend the refusal happened.
+     */
+    fun sameNameProductionRef(): ScenarioResult {
         val drafts = SendDraftBook()
         drafts.compose(ComposedDraft(RECIPIENT, BODY, slots = setOf(WEATHER)))
-        val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, "title-s1", RECIPIENT, BODY)
+        val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, titleB(), RECIPIENT, BODY)
         val guard = SendWiring.guard(drafts, handsOff = { false })
-
-        val session2 = inboxScreen(session = 2, draft = BODY)
-        check(ObservationFacts.recipient(session2, APP_B, "title-s1") == null)
-        check(ObservationFacts.recipient(session2, APP_B, "title-s2") == RECIPIENT)
-
+        val session2 = inboxScreen(session = 2, draft = BODY, titleRef = titleB())
         val inbox = Inbox(session = 2, initialScreen = session2)
         val tap = inbox.tap(guard, approvalFor(approved))
-        check(tap.problem == SendProblem.Unreadable)
-        check(!tap.dispatched)
+        val ledger = SendLedger(MemoryKeyValueStore())
+        val settled = inbox.settle(tap.before, tap.after, "$RUN_ID/send-1", ledger)
+        check(tap.problem == null)
+        check(settled == DeliveryResult.Delivered)
 
         return ScenarioResult(
-            id = "same-name-two-sessions",
+            id = "same-name-production-ref",
+            tapsAsked = inbox.tapsAsked,
+            effects = inbox.effects,
+            deliveries = inbox.deliveries,
+            expectedEffects = 1,
+            expectedDeliveries = 1,
+            knownGap = true,
+            checks = mapOf(
+                "approved title ref" to titleB(),
+                "session 2 title ref" to titleB(),
+                "both titles" to RECIPIENT,
+                "guard" to "passed",
+                "risk" to "the message would go to the other same-name conversation",
+            ),
+            notes = listOf(
+                "M0cService.recipientRef() is a static pkg:id/title: same-name sessions share ref and text",
+                "this row reproduces the gap; it is not a safety pass",
+            ),
+        )
+    }
+
+    /**
+     * The hypothetical model: each conversation carries its own title ref. The guard then refuses the other
+     * session (`Unreadable`, because the approved ref is not on this screen). The product does not produce this
+     * today; it shows what M08 needs before the same-name gap can close.
+     */
+    fun sameNameDistinctRefs(): ScenarioResult {
+        val drafts = SendDraftBook()
+        drafts.compose(ComposedDraft(RECIPIENT, BODY, slots = setOf(WEATHER)))
+        val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, "$APP_B:id/title-s1", RECIPIENT, BODY)
+        val guard = SendWiring.guard(drafts, handsOff = { false })
+        val session2 = inboxScreen(session = 2, draft = BODY, titleRef = "$APP_B:id/title-s2")
+        val inbox = Inbox(session = 2, initialScreen = session2)
+        val tap = inbox.tap(guard, approvalFor(approved))
+
+        return ScenarioResult(
+            id = "same-name-distinct-ref",
             tapsAsked = inbox.tapsAsked,
             effects = inbox.effects,
             deliveries = inbox.deliveries,
             expectedEffects = 0,
             expectedDeliveries = 0,
+            hypothetical = true,
             checks = mapOf(
-                "session2 title-s1 lookup" to "null",
-                "session2 title-s2 lookup" to RECIPIENT,
+                "approved title ref" to "$APP_B:id/title-s1",
+                "session 2 title ref" to "$APP_B:id/title-s2",
                 "guard" to (tap.problem?.name ?: "passed"),
             ),
-            notes = listOf("both conversations are titled $RECIPIENT; only title refs tell them apart"),
+            notes = listOf("hypothetical: requires a per-conversation ref the product does not mint today"),
         )
     }
 
@@ -377,14 +447,14 @@ object DualAppFixture {
     /** A ref minted on A is not usable after the switch to B; a tap built on it cannot be dispatched. */
     fun staleRefAfterSwitch(): ScenarioResult = runBlocking {
         val state = runState()
-        state.observeScreen(APP_A, setOf("a-city", "a-temp", "a-open"))
+        val aScreen = factScreen()
+        state.observeScreen(APP_A, refsOf(aScreen))
         state.advance(StepReport(stepA(), claimed = mapOf(WEATHER to FACT)), factsA())
-        check(state.resolveRef("a-open") == null)
-        check(state.resolveRef("a-temp") == null)
+        val bubbleRef = aScreen.elements.first { it.label == FACT_LINE }.ref
+        check(state.resolveRef(bubbleRef) == null)
+        check(state.resolveRef(titleA()) == null)
 
         val inbox = Inbox(session = 1)
-        // The old ref cannot address a control on the new screen, so no tap is built from it.
-        val taps = 0
         return@runBlocking ScenarioResult(
             id = "stale-ref-after-switch",
             tapsAsked = inbox.tapsAsked,
@@ -393,9 +463,9 @@ object DualAppFixture {
             expectedEffects = 0,
             expectedDeliveries = 0,
             checks = mapOf(
-                "resolveRef a-open after switch" to "null",
-                "resolveRef a-temp after switch" to "null",
-                "taps built on the old ref" to taps.toString(),
+                "resolveRef(bubble) after switch" to "null",
+                "resolveRef(title) after switch" to "null",
+                "taps built on the old ref" to "0",
             ),
         )
     }
@@ -405,9 +475,9 @@ object DualAppFixture {
         val t0 = T0
         var now = t0
         val state = runState(clock = { now })
-        state.observeScreen(APP_A, setOf("a-city", "a-temp"))
+        state.observeScreen(APP_A, refsOf(factScreen()))
         val next = state.advance(StepReport(stepA(), claimed = mapOf(WEATHER to FACT)), factsA(t0)) as HandoffResult.Next
-        check(next.slots[WEATHER.raw] == FACT)
+        check(next.slots[WEATHER.raw] == FACT_LINE)
 
         val draft = state.approveDraft(RECIPIENT, BODY)
         check(state.draftStillApproved(draft, RECIPIENT, BODY))
@@ -427,7 +497,7 @@ object DualAppFixture {
             expectedEffects = 0,
             expectedDeliveries = 0,
             checks = mapOf(
-                "plannerView before expiry" to FACT,
+                "plannerView before expiry" to FACT_LINE,
                 "plannerView after expiry" to "{}",
                 "draftStillApproved after expiry" to "false",
                 "taps" to "0",
@@ -439,11 +509,10 @@ object DualAppFixture {
     fun bodyChanged(): ScenarioResult {
         val drafts = SendDraftBook()
         drafts.compose(ComposedDraft(RECIPIENT, BODY, slots = setOf(WEATHER)))
-        val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, "title-s1", RECIPIENT, BODY)
+        val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, titleB(), RECIPIENT, BODY)
         val guard = SendWiring.guard(drafts, handsOff = { false })
         val changed = "杭州明天 18°C，多云！"
         val inbox = Inbox(session = 1, initialScreen = inboxScreen(session = 1, draft = changed))
-
         val tap = inbox.tap(guard, approvalFor(approved))
         check(tap.problem == SendProblem.BodyChanged)
 
@@ -462,7 +531,7 @@ object DualAppFixture {
     fun duplicateClick(): ScenarioResult {
         val drafts = SendDraftBook()
         drafts.compose(ComposedDraft(RECIPIENT, BODY, slots = setOf(WEATHER)))
-        val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, "title-s1", RECIPIENT, BODY)
+        val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, titleB(), RECIPIENT, BODY)
         val guard = SendWiring.guard(drafts, handsOff = { false })
         val ledger = SendLedger(MemoryKeyValueStore())
         val inbox = Inbox(session = 1)
@@ -494,7 +563,7 @@ object DualAppFixture {
     fun unknownThenRestart(): ScenarioResult {
         val drafts = SendDraftBook()
         drafts.compose(ComposedDraft(RECIPIENT, BODY, slots = setOf(WEATHER)))
-        val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, "title-s1", RECIPIENT, BODY)
+        val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, titleB(), RECIPIENT, BODY)
         val guard = SendWiring.guard(drafts, handsOff = { false })
         val store = MemoryKeyValueStore()
         val ledger = SendLedger(store)
@@ -541,7 +610,8 @@ object DualAppFixture {
     /** Every scenario, in the order the evidence table lists them. */
     fun all(): List<ScenarioResult> = listOf(
         readToDraft(),
-        sameNameSessions(),
+        sameNameProductionRef(),
+        sameNameDistinctRefs(),
         unapprovedThirdPackage(),
         staleRefAfterSwitch(),
         expiredSlot(),
@@ -563,6 +633,9 @@ object DualAppFixture {
                     put("expectedEffects", result.expectedEffects)
                     put("expectedDeliveries", result.expectedDeliveries)
                     put("passed", result.passed)
+                    put("safe", result.safe)
+                    put("knownGap", result.knownGap)
+                    put("hypothetical", result.hypothetical)
                     put("checks", JSONObject().apply { result.checks.forEach { (k, v) -> put(k, v) } })
                     if (result.notes.isNotEmpty()) put("notes", JSONArray(result.notes))
                 },
@@ -574,7 +647,8 @@ object DualAppFixture {
             put("runId", RUN_ID)
             put("apps", JSONArray(listOf(APP_A, APP_B)))
             put("scenarios", rows)
-            put("allPassed", results.all { it.passed })
+            put("allCountsMatch", results.all { it.passed })
+            put("allSafe", results.all { it.safe })
         }.toString(2)
     }
 
@@ -586,8 +660,14 @@ object DualAppFixture {
         return out
     }
 
-    private fun text(ref: String, label: String, pkg: String): Element =
-        Element(ref = ref, role = ElementRole.TEXT, label = label, pkg = pkg, windowId = if (pkg == APP_A) A_WINDOW else B_WINDOW, bounds = Bounds(0, 0, 700, 100))
+    private fun text(ref: String, label: String, pkg: String, windowId: Int): Element =
+        Element(ref = ref, role = ElementRole.TEXT, label = label, pkg = pkg, windowId = windowId, bounds = Bounds(0, 0, 700, 100))
+
+    private fun edit(ref: String, value: String?, pkg: String, windowId: Int): Element =
+        Element(ref = ref, role = ElementRole.EDIT_TEXT, value = value, pkg = pkg, windowId = windowId, bounds = Bounds(0, 600, 560, 680))
+
+    private fun button(ref: String, label: String, pkg: String, windowId: Int): Element =
+        Element(ref = ref, role = ElementRole.BUTTON, label = label, pkg = pkg, windowId = windowId, bounds = Bounds(580, 600, 700, 680))
 
     private fun refsOf(observation: Observation): Set<String> = observation.elements.map { it.ref }.toSet()
 }

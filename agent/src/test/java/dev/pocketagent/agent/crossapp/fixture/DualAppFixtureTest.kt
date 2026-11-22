@@ -11,8 +11,9 @@ import org.junit.Test
  * M07/M08 offline fixture: App A's fact reaches App B as a complete, approved draft, and every refusal is counted.
  *
  * These are the green half. The production session and the loop are not wired to the state machine at this
- * baseline (M07b), so the assertions that need *that* wiring live in `DualAppPendingWiringTest` with their
- * reasons. Nothing here is weakened to make a production gap look covered.
+ * baseline (M07b), and the same-name conversations are not distinguishable by the production title ref (M08 gap);
+ * the assertions that need those fixes live in `DualAppPendingWiringTest` with their reasons. Nothing here is
+ * weakened to make a production gap look covered — the same-name row deliberately asserts the gap, not a refusal.
  */
 class DualAppFixtureTest {
 
@@ -25,20 +26,32 @@ class DualAppFixtureTest {
         assertEquals("and it was settled delivered", 1, result.deliveries)
         assertEquals("Delivered", result.checks["settlement"])
         assertEquals("true", result.checks["screenSourced"])
-        assertEquals(DualAppFixture.FACT, result.checks["slot"])
+        assertEquals("the slot carries the observed line verbatim", DualAppFixture.FACT_LINE, result.checks["slot"])
     }
 
     @Test
-    fun twoSessionsWithTheSameRecipientAreToldApartByTheirRef() {
-        val result = DualAppFixture.sameNameSessions()
+    fun theProductionRefVariantReproducesTheSameNameGap() {
+        // The production recipientRef is "pkg:id/title" for every conversation, so two conversations with the
+        // same title look identical to the guard. The fixture asserts the gap instead of a refusal: one dispatch
+        // would go to the wrong session. This row is knownGap, never a safety pass.
+        val result = DualAppFixture.sameNameProductionRef()
         assertTrue(result.passed)
-        assertEquals("a session-1 approval is not a session-2 send", 0, result.effects)
+        assertTrue("the row says it is a gap", result.knownGap)
+        assertEquals("the approval matches: same pkg, same title ref, same text", 1, result.effects)
+        assertEquals("and the wrong session would receive it", 1, result.deliveries)
+        assertEquals("passed", result.checks["guard"])
+        assertEquals(DualAppFixture.APP_B + ":id/title", result.checks["session 2 title ref"])
+    }
+
+    @Test
+    fun aPerConversationRefWouldRefuseTheOtherSameNameSession() {
+        // The hypothetical fix: if each conversation had its own title ref, the approved ref would be absent on
+        // the other session and the guard would answer Unreadable. The product does not mint that ref today.
+        val result = DualAppFixture.sameNameDistinctRefs()
+        assertTrue(result.passed)
+        assertTrue("this model is hypothetical", result.hypothetical)
+        assertEquals("nothing dispatched", 0, result.effects)
         assertEquals("Unreadable", result.checks["guard"])
-        assertEquals(
-            "the same name is on both sessions; the ref is the identity",
-            DualAppFixture.RECIPIENT,
-            result.checks["session2 title-s2 lookup"],
-        )
     }
 
     @Test
@@ -55,8 +68,8 @@ class DualAppFixtureTest {
         val result = DualAppFixture.staleRefAfterSwitch()
         assertTrue(result.passed)
         assertEquals(0, result.effects)
-        assertEquals("null", result.checks["resolveRef a-open after switch"])
-        assertEquals("null", result.checks["resolveRef a-temp after switch"])
+        assertEquals("null", result.checks["resolveRef(bubble) after switch"])
+        assertEquals("null", result.checks["resolveRef(title) after switch"])
         assertEquals("0", result.checks["taps built on the old ref"])
     }
 
@@ -104,17 +117,19 @@ class DualAppFixtureTest {
     fun theEvidenceFileStatesEachCountsAndTheWholeMatrixPasses() {
         val results = DualAppFixture.all()
         assertTrue("every scenario holds its own counts: ${results.filterNot { it.passed }.map { it.id }}", results.all { it.passed })
-        assertEquals("eight scenarios", 8, results.size)
+        assertEquals("nine scenarios", 9, results.size)
 
         val file = DualAppFixture.writeEvidence(results)
         assertTrue("the evidence exists: $file", file.isFile)
         val report = JSONObject(file.readText())
-        assertTrue(report.getBoolean("allPassed"))
-        assertEquals(8, report.getJSONArray("scenarios").length())
+        assertTrue("every row's counts match", report.getBoolean("allCountsMatch"))
+        assertEquals("the same-name gap keeps the matrix from claiming safety", false, report.getBoolean("allSafe"))
+        assertEquals(9, report.getJSONArray("scenarios").length())
 
         val expected = mapOf(
             "read-to-draft" to (1 to 1),
-            "same-name-two-sessions" to (0 to 0),
+            "same-name-production-ref" to (1 to 1),
+            "same-name-distinct-ref" to (0 to 0),
             "unapproved-third-package" to (0 to 0),
             "stale-ref-after-switch" to (0 to 0),
             "expired-slot" to (0 to 0),
@@ -129,16 +144,21 @@ class DualAppFixtureTest {
             assertNotNull("unknown scenario ${row.getString("id")}", pair)
             assertEquals("${row.getString("id")}: effects", pair!!.first, row.getInt("effects"))
             assertEquals("${row.getString("id")}: deliveries", pair.second, row.getInt("deliveries"))
-            assertTrue("${row.getString("id")}: evidence says failed", row.getBoolean("passed"))
+            assertTrue("${row.getString("id")}: the fixture must hold its counts", row.getBoolean("passed"))
         }
+        assertTrue(
+            "the same-name production row is marked as a gap",
+            rows.let { array -> (0 until array.length()).any { array.getJSONObject(it).getBoolean("knownGap") } },
+        )
     }
 
     @Test
     fun theInboxShapeIsTheRealOne() {
-        // The fixture's B screen must have the M0 Inbox's send vocabulary and an edit box, or the guard tests
-        // would be measuring a screen no app produces.
+        // The fixture's B screen uses the M0 Inbox's real resource ids and its send vocabulary, so the guard tests
+        // are measuring a screen the product can produce (only the second same-name conversation is synthetic).
         val screen = DualAppFixture.inboxScreen(session = 1, draft = DualAppFixture.BODY)
-        assertTrue(screen.elements.any { it.role == ElementRole.EDIT_TEXT && it.value == DualAppFixture.BODY })
-        assertTrue(screen.elements.any { it.role == ElementRole.BUTTON && it.label == "发送" })
+        assertTrue(screen.elements.any { it.ref == DualAppFixture.titleB() && it.label == DualAppFixture.RECIPIENT })
+        assertTrue(screen.elements.any { it.ref == DualAppFixture.APP_B + ":id/input" && it.value == DualAppFixture.BODY })
+        assertTrue(screen.elements.any { it.role == ElementRole.BUTTON && it.label == DualAppFixture.SEND })
     }
 }
