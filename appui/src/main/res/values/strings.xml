@@ -50,6 +50,8 @@
     <string name="camera_close">关闭相机</string>
     <string name="names_title_first">先认识一下</string>
     <string name="names_title">名字</string>
+    <string name="look_delight">小彩蛋</string>
+    <string name="look_delight_footer">说「喵」、击掌、道晚安时，它偶尔会回你一个小动作。任务进行中不会打扰。</string>
     <string name="names_agent">它叫什么</string>
     <string name="names_user">它该怎么叫你</string>
     <string name="names_user_hint">比如：tt</string>

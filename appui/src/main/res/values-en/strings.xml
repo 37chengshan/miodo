@@ -50,6 +50,8 @@
     <string name="camera_close">Close camera</string>
     <string name="names_title_first">Nice to meet you</string>
     <string name="names_title">Names</string>
+    <string name="look_delight">Little surprises</string>
+    <string name="look_delight_footer">Now and then it answers a meow, a high five or a good night with a small move. Never during a task.</string>
     <string name="names_agent">What it\'s called</string>
     <string name="names_user">What it calls you</string>
     <string name="names_user_hint">e.g. tt</string>

@@ -110,6 +110,10 @@ internal fun AppearancePage(onBack: () -> Unit) {
     var mode by remember { mutableStateOf(prefs.mode) }
     var accent by remember { mutableStateOf(prefs.accent) }
     var avatar by remember { mutableStateOf(prefs.avatar) }
+    // The cat's little surprises (M13): the same switch the planner's delight.enabled writes.
+    val delight = remember { dev.pocketagent.appui.mascot.DelightPrefs(dev.pocketagent.secrets.PrefsKeyValueStore(
+        ctx.applicationContext.getSharedPreferences(dev.pocketagent.appui.mascot.DelightPrefs.PREFS, Context.MODE_PRIVATE))) }
+    var delightOn by remember { mutableStateOf(delight.enabled) }
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
     val dark = when (mode) { ThemeMode.System -> systemDark; ThemeMode.Light -> false; ThemeMode.Dark -> true }
 
@@ -155,6 +159,12 @@ internal fun AppearancePage(onBack: () -> Unit) {
                     onClick = { avatar = s; prefs.avatar = s },
                 )
             }
+        }
+
+        Section(footer = stringResource(R.string.look_delight_footer)) {
+            val toggle = { delightOn = !delightOn; delight.enabled = delightOn }
+            SettingRow(stringResource(R.string.look_delight), chevron = false, last = true, onClick = toggle,
+                trailing = { SwitchDot(delightOn, stringResource(R.string.look_delight), toggle) })
         }
     }
 }
