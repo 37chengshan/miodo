@@ -1,0 +1,18 @@
+M01c four-module suite (2026-11-21, after the frame tests were added and the release-test comment was shortened)
+
+Command (under the heavy lock):
+  bash /Users/cc/code/pocket-agent-int/loop/tools/heavy.sh m01c-frame \
+    ./gradlew :m0c-core:test :m0c-lib:testDebugUnitTest :agent:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks
+
+Result: BUILD SUCCESSFUL in 2m 26s, EXIT=0 (no failure lines).
+
+XML sums:
+  m0c-core: 620 tests, 0 failures, 0 errors, 0 skipped
+  m0c-lib:  197 tests, 0 failures, 0 errors, 0 skipped
+  agent:    909 tests, 0 failures, 0 errors, 0 skipped
+  appui:    398 tests, 0 failures, 0 errors, 0 skipped
+  TOTAL:    2124 tests, 0 failures
+
+Frame tests inside that run:
+  agent/dev.pocketagent.agent.display.LeaseVirtualDisplayDeviceTest > theLiveFirstFrameAcceptsASmallBlankPng
+  appui/dev.pocketagent.appui.live.EngineLiveFrameTest (8 tests)

@@ -340,4 +340,16 @@ class LeaseVirtualDisplayDeviceTest {
         assertTrue("the stop command is sent without waiting for an ack", device.sendStreamStop(lease))
         assertTrue(session.sent.contains("streamstop"))
     }
+
+    @Test
+    fun theLiveFirstFrameAcceptsASmallBlankPng() = runBlocking {
+        // M01c: the first still of a just-created display is often a small blank PNG. The OCR path's 8 KiB floor
+        // treats that as "not drawn yet"; the live capture accepts any whole PNG and shows the empty display.
+        val transport = FakeTransport().apply { fileBytes = pngOf(100) }
+        val device = device(transport)
+        val lease = (device.create(conn, spec) as DisplayCreation.Created).lease
+        val live = device.captureAnyPng(lease, timeoutMs = 2_000)
+        assertNotNull("a small whole PNG is a valid first picture", live)
+        assertEquals(100, live!!.size)
+    }
 }

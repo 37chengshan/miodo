@@ -56,6 +56,13 @@ internal class DisplayRun(
      * replay and every test that does not ask for waiting gets.
      */
     private val waitForOwner: dev.pocketagent.agent.display.WaitForOwner? = null,
+    /**
+     * M01c: called after the engine reports an action completed, so the next still can ring where the tap landed.
+     *
+     * Only a completed action is reported: a stale/refused one never touched the screen, and a ring on that frame
+     * would claim it did. Defaulted so every existing caller and test is unchanged.
+     */
+    private val onAction: (dev.pocketagent.contracts.ActionRequest) -> Unit = {},
 ) {
 
     /**
@@ -95,7 +102,10 @@ internal class DisplayRun(
                         ),
                     )
                 } else {
-                    engine.submit(request)
+                    val result = engine.submit(request)
+                    // M01c: only a completed action earns the tap ring on the next still.
+                    if (result.state == dev.pocketagent.engine.TaskState.COMPLETED) onAction(request)
+                    result
                 }
             },
             displayId = displayId,
