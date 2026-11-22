@@ -873,6 +873,9 @@ internal class DisplayAgentLoop(
                     if (dev.pocketagent.agent.crossapp.SendProblemCopy.refusalKey(refusal) != null) {
                         return LoopResult.HandedBack(LoopHandback.ENGINE, refusal)
                     }
+                    if (send && result.flow.action.status == ActionStatus.UNKNOWN && sendOutcome != null) {
+                        return sendOutcome.invoke(sendKey, observation, null)
+                    }
                     when (result.flow.state) {
                         TaskState.COMPLETED -> {
                             // Verified effect: it becomes a line of the task, in dispatch order. A line that
@@ -955,9 +958,6 @@ internal class DisplayAgentLoop(
                                 return LoopResult.HandedBack(LoopHandback.DECLINED, engineReason)
                             }
                             val status = result.flow.action.status
-                            if (send && status == ActionStatus.UNKNOWN && sendOutcome != null) {
-                                return sendOutcome.invoke(sendKey, observation, null)
-                            }
                             // M11: a refused system intent says *why* (no handler, a third-party clock, bad extras…):
                             // the wire name travels as the detail so the session can give its own sentence.
                             if (status == ActionStatus.NOT_DISPATCHED && dev.pocketagent.agent.IntentCopy.refusalOf(engineReason) != null) {

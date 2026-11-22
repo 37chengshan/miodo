@@ -154,9 +154,16 @@ class ActionEffectInLoopTest {
     }
 
     @Test
-    fun uncertainSendEndsBeforeThePlannerCanRetry() {
+    fun settledButUnconfirmedSendEndsBeforeThePlannerCanRetry() =
+        assertSendEndsAfterOneAttempt(TaskState.COMPLETED, ActionStatus.COMPLETED)
+
+    @Test
+    fun uncertainDispatchEndsBeforeItCanWaitForOwnerAndRetry() =
+        assertSendEndsAfterOneAttempt(TaskState.NEEDS_OWNER, ActionStatus.UNKNOWN)
+
+    private fun assertSendEndsAfterOneAttempt(state: TaskState, status: ActionStatus) {
         val before = screen(1, "Send")
-        val gate = Gate()
+        val gate = Gate(FlowResult(state, ActionResult(status, "fixture")))
         var plans = 0
         var settlements = 0
         val handback = LoopResult.HandedBack(LoopHandback.UNCERTAIN, "send_unknown")
@@ -177,7 +184,11 @@ class ActionEffectInLoopTest {
             displayId = display,
             packageName = pkg,
             emit = {},
-            sendOutcome = { _, _, _ -> settlements++; handback },
+            sendOutcome = { _, _, result ->
+                assertEquals(status == ActionStatus.COMPLETED, result != null)
+                settlements++
+                handback
+            },
         )
         assertEquals(handback, runBlocking { loop.run("send draft") })
         assertEquals(1, settlements)
@@ -207,11 +218,13 @@ class ActionEffectInLoopTest {
         generation = generation, contentVersion = contentVersion,
     )
 
-    private class Gate : DisplayActionSubmitter {
+    private class Gate(
+        private val result: FlowResult = FlowResult(TaskState.COMPLETED, ActionResult(ActionStatus.COMPLETED, "ok")),
+    ) : DisplayActionSubmitter {
         val submissions = mutableListOf<ActionRequest>()
         override fun submit(request: ActionRequest, plannedAt: ObservationStamp): FlowResult {
             submissions += request
-            return FlowResult(TaskState.COMPLETED, ActionResult(ActionStatus.COMPLETED, "ok"))
+            return result
         }
     }
 }
