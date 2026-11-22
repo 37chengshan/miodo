@@ -113,6 +113,9 @@ enum class WaitReason {
 
     /** No hidden screen could be made, so the task runs on the owner's own screen. */
     MainDisplayFallback,
+
+    /** M06b: the page has no tree and no readable text, and no usable vision provider exists to look at it. */
+    VisionUnavailable,
 }
 
 /** The resource key for a wait reason. The mapping is exhaustive, so a new reason cannot ship without copy. */
@@ -129,6 +132,8 @@ val WaitReason.textKey: TextKey
         WaitReason.NoEffect -> TextKey.WaitNoEffect
         WaitReason.ResultUnknown -> TextKey.WaitResultUnknown
         WaitReason.MainDisplayFallback -> TextKey.WaitMainDisplayFallback
+        WaitReason.VisionUnavailable -> TextKey.WaitVisionUnavailable
+        WaitReason.VisionUnavailable -> TextKey.WaitVisionUnavailable
     }
 
 /** The resource name each reason's sentence must have. Exported for the copy test rather than duplicated there. */
@@ -145,6 +150,7 @@ val WaitReason.resourceName: String
         WaitReason.NoEffect -> "agent_wait_no_effect"
         WaitReason.ResultUnknown -> "agent_wait_result_unknown"
         WaitReason.MainDisplayFallback -> "agent_wait_main_display_fallback"
+        WaitReason.VisionUnavailable -> "agent_wait_vision_unavailable"
     }
 
 /**

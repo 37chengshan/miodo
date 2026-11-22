@@ -33,6 +33,13 @@ class DisplayPlanningView private constructor(
     val displayId: Int = 0,
     /** How much of the screen the tree described, when a picture had to be read. */
     val treeQuality: dev.pocketagent.agent.display.ocr.TreeCheck? = null,
+    /**
+     * M06b: this view is a proven screenshot with neither a tree nor readable text.
+     *
+     * The only tools the planner may offer are locate / ask_user / done; the step enforces that list, so a model
+     * answering with a node tool cannot act on a ref this view never had.
+     */
+    val visionOnly: Boolean = false,
 ) {
     /**
      * A ref that two elements share cannot be resolved to one of them, and one whose element was relabelled is
@@ -110,6 +117,31 @@ class DisplayPlanningView private constructor(
             textLines = lines,
             treeQuality = quality,
             displayId = displayId,
+        )
+
+        /** The caller supplies the task's trusted route and an already masked S3 observation. */
+        /**
+         * M06b: a view for a screen whose tree and OCR are both empty but whose frame is proven to be this moment.
+         *
+         * No nodes and no text lines: the model's only screen-reading tool here is `locate`, which asks a vision
+         * model about the screenshot. [visionOnly] is the marker the planner and the step use to keep the tool list
+         * to locate / ask_user / done.
+         */
+        fun fromVision(
+            stamp: ObservationStamp,
+            packageName: String,
+            windowId: Int,
+            windowType: WindowType,
+            displayId: Int,
+        ): DisplayPlanningView = DisplayPlanningView(
+            stamp = stamp,
+            window = Window(pkg = packageName, type = windowType, windowId = windowId, displayId = displayId),
+            nodes = emptyList(),
+            targets = emptyMap(),
+            textLines = emptyList(),
+            treeQuality = null,
+            displayId = displayId,
+            visionOnly = true,
         )
 
         /** The caller supplies the task's trusted route and an already masked S3 observation. */
@@ -222,6 +254,7 @@ internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
         is DisplayTool.Scroll -> "scroll:" + tool.direction.name.lowercase()
         // The view that produced a TapText has no nodes; its lines are the labels.
         is DisplayTool.TapText -> "tapText:#${tool.index}"
+        is DisplayTool.Locate -> "locate:" + labelize(tool.wanted)
         DisplayTool.Wait -> "wait"
         is DisplayTool.Back -> "back"
         is DisplayTool.Done -> "done"
@@ -257,6 +290,14 @@ sealed interface DisplayTool {
      * not shown. The gate treats it as `TAP_XY` — a coordinate tap — which is exactly what it is.
      */
     data class TapText(val index: Int, val x: Int, val y: Int) : DisplayTool
+
+    /**
+     * M06b: ask a vision model to locate one described thing on the screenshot, then tap its centre.
+     *
+     * [label] is the text the element should show, when the planner knows it; it travels to the locator as the
+     * name check (`expectedLabel`). The outcome is only ever a coordinate tap (see `VisionConfirm`).
+     */
+    data class Locate(val wanted: String, val label: String? = null) : DisplayTool
 
     data object Wait : DisplayTool
 
@@ -315,6 +356,20 @@ fun interface TextScreenPlanner {
     ): DisplayTool
 }
 
+/**
+ * M06b: a planner that can plan a screen with no tree and no readable text, using `locate`.
+ *
+ * Separate from [TextScreenPlanner] for the same reason: a planner that cannot offer the vision tool stays valid
+ * for every other view, and a vision-only view with such a planner waits instead of acting.
+ */
+fun interface VisionPlanner {
+    suspend fun nextVision(
+        userText: String,
+        done: List<String>,
+        context: TurnContext,
+    ): DisplayTool
+}
+
 /** The production adapter checks the planning stamp at ApprovalEngine ingress and uses submit. */
 fun interface DisplayActionSubmitter {
     fun submit(request: ActionRequest, plannedAt: ObservationStamp): FlowResult
@@ -348,6 +403,12 @@ sealed interface DisplayStepResult {
     data class Submitted(val flow: FlowResult, val line: String) : DisplayStepResult
     data class Done(val answer: String) : DisplayStepResult
     data class AskUser(val question: String) : DisplayStepResult
+
+    /** M06b: the vision gate refused; [kind] is the rule. The loop maps it to NO_VIEW or a budget nudge. */
+    data class VisionRefused(val kind: dev.pocketagent.agent.vision.FrameRefusalKind) : DisplayStepResult
+
+    /** M06b: the look happened but produced no tap. The model gets one nudge and may ask instead. */
+    data class VisionMissed(val reason: String) : DisplayStepResult
 }
 
 /** S4 single-step skeleton. The caller serializes steps, budgets refreshes and settles after COMPLETED. */
@@ -386,6 +447,12 @@ class DisplayAgentStep(
      * unchanged; the model call itself is untouched.
      */
     private val aroundPlan: suspend (suspend () -> DisplayTool) -> DisplayTool = { block -> block() },
+    /**
+     * M06b: runs one `locate` on a vision-only view.
+     *
+     * Null keeps every existing caller and test unchanged: a locate on such a step is a miss, never an action.
+     */
+    private val visionLocate: (suspend (DisplayPlanningView, DisplayTool.Locate) -> dev.pocketagent.agent.vision.VisionFallback.Outcome)? = null,
 ) {
     /**
      * Read until [text] appears (or disappears), or until [timeoutMs] of budget time has passed.
@@ -433,7 +500,10 @@ class DisplayAgentStep(
         done: List<String>,
         context: TurnContext,
     ): DisplayTool = aroundPlan {
-        if (view.textLines.isNotEmpty()) {
+        if (view.visionOnly) {
+            // M06b: the only vocabulary this screen supports. No nodes, no text lines: locate or answer.
+            (planner as? VisionPlanner)?.nextVision(userText, done, context) ?: DisplayTool.Wait
+        } else if (view.textLines.isNotEmpty()) {
             // A view built from a picture has no nodes to name: the planner must be asked in the vocabulary that view
             // supports, or it would answer with refs that cannot resolve.
             val textPlanner = planner as? TextScreenPlanner ?: return@aroundPlan DisplayTool.Wait
@@ -470,6 +540,39 @@ class DisplayAgentStep(
         if (stale(latestStamp, view, "before submitting")) return DisplayStepResult.Refresh
         return when (tool) {
             DisplayTool.Wait -> DisplayStepResult.Wait
+            is DisplayTool.Locate -> {
+                // M06b: a located point becomes a coordinate tap through the same submitter as every action.
+                // There is no second path here: VisionConfirm refuses anything but TapAt, and the gate sees the
+                // request exactly as it sees a tree tap.
+                val locate = visionLocate ?: return DisplayStepResult.VisionMissed("no_vision")
+                when (val outcome = locate(view, tool)) {
+                    is dev.pocketagent.agent.vision.VisionFallback.Outcome.Found -> {
+                        val tap = dev.pocketagent.agent.vision.VisionConfirm.tapFor(outcome)
+                            ?: return DisplayStepResult.VisionMissed("unconfirmed")
+                        if (!dev.pocketagent.agent.vision.VisionConfirm.mayAuthorise(tap)) {
+                            return DisplayStepResult.VisionMissed("not_a_tap")
+                        }
+                        val request = ActionRequest(
+                            actionId = actionId,
+                            toolCallId = actionId,
+                            observationGeneration = view.stamp.generation,
+                            target = view.backTarget(),
+                            params = tap,
+                            deadline = deadline,
+                        )
+                        DisplayStepResult.Submitted(
+                            aroundSubmit { submitter.submit(request, view.stamp) },
+                            view.stepLine(tool),
+                        )
+                    }
+                    is dev.pocketagent.agent.vision.VisionFallback.Outcome.Refused ->
+                        DisplayStepResult.VisionRefused(outcome.kind)
+                    is dev.pocketagent.agent.vision.VisionFallback.Outcome.NotFound ->
+                        DisplayStepResult.VisionMissed(outcome.reason.name.lowercase())
+                    is dev.pocketagent.agent.vision.VisionFallback.Outcome.Unavailable ->
+                        DisplayStepResult.VisionMissed(outcome.reason.name.lowercase())
+                }
+            }
             // Back needs no ref and therefore needs no view lookup; it still goes through the gate.
             DisplayTool.Back -> {
                 val request = ActionRequest(

@@ -111,6 +111,61 @@ object VisionPng {
         }
     }
 
+    /** M06b: the whole screenshot for the first locate, downscaled to the 1024 long edge and under the byte cap. */
+    fun wholeForUpload(png: ByteArray): ByteArray? = runCatching {
+        val bitmap = decode(png)
+        try {
+            val fit = VisionCropPlan.fit(bitmap.width, bitmap.height, VisionCropPlan.MAX_EDGE)
+            val scaled = if (fit.first != bitmap.width || fit.second != bitmap.height) {
+                Bitmap.createScaledBitmap(bitmap, fit.first, fit.second, true)
+            } else {
+                bitmap
+            }
+            try {
+                underByteCap(scaled)
+            } finally {
+                if (scaled !== bitmap) scaled.recycle()
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }.getOrNull()
+
+    /** M06b: the confirmation look uploads only the framed crop, never the whole screen again. */
+    fun confirmCrop(png: ByteArray, box: VisionLocator.Box): ByteArray? = runCatching {
+        zoom(frame(png, box), box)
+    }.getOrNull()
+
+    /**
+     * Encodes [bitmap] as PNG under [VisionCropPlan.MAX_BYTES], shrinking the picture when it does not fit.
+     *
+     * PNG has no quality dial, so the ladder here is dimensions only; `VisionCropPlan.qualities` documents the
+     * JPEG order for the day this switches format. A picture that cannot fit after the last step is refused rather
+     * than sent oversized.
+     */
+    private fun underByteCap(bitmap: Bitmap): ByteArray? {
+        var current = bitmap
+        var ownsCurrent = false
+        try {
+            for (step in VisionCropPlan.ladder()) {
+                val bytes = compress(current)
+                if (bytes.size <= VisionCropPlan.MAX_BYTES) return bytes
+                val next = Bitmap.createScaledBitmap(
+                    current,
+                    (current.width * VisionCropPlan.SHRINK).toInt().coerceAtLeast(1),
+                    (current.height * VisionCropPlan.SHRINK).toInt().coerceAtLeast(1),
+                    true,
+                )
+                if (ownsCurrent) current.recycle()
+                current = next
+                ownsCurrent = true
+            }
+            return null
+        } finally {
+            if (ownsCurrent) current.recycle()
+        }
+    }
+
     /** The first eight bytes every PNG starts with: the capture path promises PNG, and a codec's leniency must not. */
     private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
 

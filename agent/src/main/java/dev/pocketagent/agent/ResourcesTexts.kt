@@ -263,5 +263,6 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.WaitNoEffect -> R.string.agent_wait_no_effect
         TextKey.WaitResultUnknown -> R.string.agent_wait_result_unknown
         TextKey.WaitMainDisplayFallback -> R.string.agent_wait_main_display_fallback
+        TextKey.WaitVisionUnavailable -> R.string.agent_wait_vision_unavailable
     }
 }

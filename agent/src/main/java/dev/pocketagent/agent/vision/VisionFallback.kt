@@ -87,6 +87,9 @@ class VisionFallback(
         data class Unavailable(val reason: VisionLocator.Reason) : Outcome
     }
 
+    /** True when a provider that may be shown a picture is configured right now. */
+    fun available(): Boolean = resolve() !is VisionAccess.Resolution.None
+
     /**
      * Looks for [wanted] on the screen [view] describes.
      *

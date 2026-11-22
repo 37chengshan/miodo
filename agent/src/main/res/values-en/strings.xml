@@ -193,6 +193,7 @@
     <string name="agent_wait_no_effect">The last step didn\'t change the screen; I\'m trying a different way.</string>
     <string name="agent_wait_result_unknown">I can\'t tell whether the last step happened, so I won\'t repeat it.</string>
     <string name="agent_wait_main_display_fallback">There was no hidden screen, so this runs on your screen.</string>
+    <string name="agent_wait_vision_unavailable">This page can\'t be read, and the visual fallback isn\'t available.</string>
     <!-- M04b: the second batch's replies and value words. -->
     <string name="agent_settings_get_line">Current %1$s: %2$s.</string>
     <string name="agent_settings_set_line">%1$s is now %2$s.</string>
