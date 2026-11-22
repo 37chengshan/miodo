@@ -2,29 +2,49 @@ package dev.pocketagent.agent.history
 
 import android.content.Context
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
- * The real history file: app-private, one JSON document. Writes go to a temp file that is renamed
- * over the old one, so a crash mid-write leaves the previous history intact instead of a half file.
+ * The real history file: app-private, one JSON document. Writes go to a temp file that is synced and then
+ * atomically moved over the old one, so a crash or a power cut mid-write leaves the previous history intact
+ * instead of a half (or renamed-but-empty) file. The last good file is kept as `.bak`, and a main file that is
+ * missing or unreadable is read back from it — an empty chat list must never replace the owner's history because
+ * one write went wrong (after PhoneGo 6b5b0e6, MIT).
  * No key is ever written here (the model key has its own encrypted store).
  */
 class FileChatStorage(private val file: File) : ChatStorage {
 
     constructor(context: Context) : this(File(context.filesDir, "chats.json"))
 
-    override fun load(): List<StoredChat> = ChatCodec.decode(runCatching { file.takeIf { it.isFile }?.readText() }.getOrNull())
+    private val backup = File(file.parentFile, file.name + ".bak")
+
+    override fun load(): List<StoredChat> = readGood(file) ?: readGood(backup).orEmpty()
 
     override fun save(chats: List<StoredChat>) {
         val text = ChatCodec.encode(chats)
         val temp = File(file.parentFile, file.name + ".tmp")
         runCatching {
             file.parentFile?.mkdirs()
-            temp.writeText(text)
-            if (!temp.renameTo(file)) {
-                temp.copyTo(file, overwrite = true)
-                temp.delete()
+            FileOutputStream(temp).use { out ->
+                out.write(text.toByteArray(Charsets.UTF_8))
+                out.fd.sync()
             }
+            // Only a file that reads back is worth keeping: copying a broken one would overwrite the good backup.
+            if (readGood(file) != null) Files.copy(file.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         }
+    }
+
+    /**
+     * The chats in [f], or null when it is missing or unreadable. A file holding an empty list is a real answer
+     * (the owner deleted everything), not a broken one.
+     */
+    private fun readGood(f: File): List<StoredChat>? {
+        val text = runCatching { f.takeIf { it.isFile }?.readText() }.getOrNull() ?: return null
+        val chats = ChatCodec.decode(text)
+        return if (chats.isNotEmpty() || text == ChatCodec.encode(emptyList())) chats else null
     }
 }
 

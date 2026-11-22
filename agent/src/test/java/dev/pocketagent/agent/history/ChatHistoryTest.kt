@@ -37,6 +37,42 @@ class ChatHistoryTest {
     )
 
     @Test
+    fun aBrokenMainFileIsReadBackFromTheLastGoodCopy() {
+        val f = File(temp.root, "chats.json")
+        val storage = FileChatStorage(f)
+        val first = listOf(StoredChat(1L, "一", 1L, rows))
+        val second = first + StoredChat(2L, "二", 2L, rows)
+        storage.save(first)
+        storage.save(second)
+        f.writeText("{\"version\":") // a write cut off half way
+        assertEquals("the backup is the previous good save", listOf(1L), storage.load().map { it.id })
+        f.delete()
+        assertEquals("a missing main file too", listOf(1L), storage.load().map { it.id })
+    }
+
+    @Test
+    fun anEmptiedHistoryIsNotMistakenForABrokenOne() {
+        val f = File(temp.root, "chats.json")
+        val storage = FileChatStorage(f)
+        storage.save(listOf(StoredChat(1L, "一", 1L, rows)))
+        storage.save(emptyList())
+        assertTrue("the owner deleted everything: no resurrection from .bak", storage.load().isEmpty())
+    }
+
+    @Test
+    fun aBrokenFileNeverOverwritesTheGoodBackup() {
+        val f = File(temp.root, "chats.json")
+        val storage = FileChatStorage(f)
+        storage.save(listOf(StoredChat(1L, "一", 1L, rows)))
+        storage.save(listOf(StoredChat(2L, "二", 2L, rows)))
+        f.writeText("garbage")
+        storage.save(listOf(StoredChat(3L, "三", 3L, rows)))
+        f.writeText("garbage")
+        // Save 2 was lost to the first break; what matters is that the backup still holds save 1, not garbage.
+        assertEquals(listOf(1L), storage.load().map { it.id })
+    }
+
+    @Test
     fun aFailedTasksReasonAndActionSurviveARestore() {
         // A reason is only useful if it is still there when the owner opens the conversation later; the
         // card also needs the suggestion, or the "check your key" line loses its one tap.
