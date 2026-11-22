@@ -125,6 +125,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.TriggerQueued -> R.string.agent_trigger_queued
         TextKey.TriggerAlarmTitle -> R.string.agent_trigger_alarm_title
         TextKey.TriggerAlarmBody -> R.string.agent_trigger_alarm_body
+        TextKey.TriggerNotificationsOff -> R.string.agent_trigger_notifications_off
         TextKey.TriggerReminderTitle -> R.string.agent_trigger_reminder_title
         TextKey.TriggerNotStarted -> R.string.agent_trigger_not_started
         TextKey.TriggerFinished -> R.string.agent_trigger_finished

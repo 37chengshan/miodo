@@ -64,7 +64,7 @@ class TtsFix1Test {
     }
 
     private fun tts(sinks: AudioSinkFactory, http: okhttp3.OkHttpClient = client()) =
-        DeepSeekTts(baseUrl = base(), key = { key }, http = http, sinks = sinks)
+        DeepSeekTts(baseUrl = base(), key = { dev.pocketagent.secrets.SpeechCredential(key) }, http = http, sinks = sinks)
 
     // ---- high 1: stop() must not wait for writeLock -----------------------------------------
 
@@ -176,7 +176,7 @@ class TtsFix1Test {
         }
         val playback = DeepSeekTts(
             baseUrl = base(),
-            key = { key },
+            key = { dev.pocketagent.secrets.SpeechCredential(key) },
             http = client(readMs = 30_000),
             sinks = RecordingSinks(),
             firstAudioMs = 400,
@@ -197,7 +197,7 @@ class TtsFix1Test {
         try {
             val playback = DeepSeekTts(
                 baseUrl = hold.base(),
-                key = { key },
+                key = { dev.pocketagent.secrets.SpeechCredential(key) },
                 http = client(readMs = 300),
                 sinks = RecordingSinks(),
                 firstAudioMs = 5_000,

@@ -28,7 +28,7 @@ class ReasoningRequestTest {
     private fun settings(provider: String, base: String) = ModelSettings(provider, base, "m")
 
     private fun postBody(provider: String, server: MockWebServer): JSONObject {
-        val chat = dev.pocketagent.llm.ProviderClients.create(settings(provider, server.url("/").toString()), "sk-test")
+        val chat = dev.pocketagent.llm.ProviderClients.create(settings(provider, server.url("/").toString()), dev.pocketagent.secrets.PlannerCredential("sk-test"))
         val request = dev.pocketagent.llm.ChatRequest(
             model = "m",
             messages = listOf(dev.pocketagent.llm.Message.User(listOf(dev.pocketagent.llm.Part.Text("hi")))),
@@ -63,14 +63,14 @@ class ReasoningRequestTest {
         )
         // The encoded plan body for the official endpoint carries the field...
         val official = JSONObject(
-            ProviderClients.requestSpec(Providers.deepSeek, "sk-test", stream = true).encode(request),
+            ProviderClients.requestSpec(Providers.deepSeek, dev.pocketagent.secrets.PlannerCredential("sk-test"), stream = true).encode(request),
         )
         assertEquals("high", official.getString("reasoning_effort"))
         // ...and the same request against a pasted generic URL does not.
         val elsewhere = JSONObject(
             ProviderClients.requestSpec(
                 Providers.deepSeek,
-                "sk-test",
+                dev.pocketagent.secrets.PlannerCredential("sk-test"),
                 stream = true,
                 baseUrl = "https://example.test",
             ).encode(request),

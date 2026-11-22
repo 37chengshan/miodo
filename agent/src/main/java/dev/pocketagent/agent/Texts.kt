@@ -278,6 +278,14 @@ enum class TextKey {
     /** "Allow exact alarms in system settings, or a scheduled task may start late." */
     TriggerAlarmBody,
 
+    /**
+     * "Notifications are off, so a reminder may not appear at the due time."
+     *
+     * The plan is still saved and still runs: what the owner loses is *seeing* it. Saying so where the save happens
+     * is the difference between "nothing happened" and "it will run, but you may not be told".
+     */
+    TriggerNotificationsOff,
+
     /** "Reminder" — the title of a reminder's notification. */
     TriggerReminderTitle,
 

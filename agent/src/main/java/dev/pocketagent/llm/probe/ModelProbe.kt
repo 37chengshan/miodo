@@ -61,6 +61,14 @@ sealed interface TestResult {
  * Compose dependency. Nothing here logs or returns the key; [LlmError.Http.body] is provider text
  * and may be shown trimmed, but never contains our key (it travels in a request header).
  */
+/**
+ * The checkpoint between the settings page's string and the wire: a probe may only carry a planning credential,
+ * and this is the one place a string becomes one. The settings page hands over the value it read from the chat
+ * slot (or what the owner just typed), which is exactly the slot a probe is allowed to use.
+ */
+private fun plannerCredential(key: String): dev.pocketagent.secrets.PlannerCredential =
+    dev.pocketagent.secrets.PlannerCredential(key)
+
 class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
 
     /**
@@ -81,7 +89,8 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
         if (!Providers.isUsable(baseUrl)) throw LlmError.Malformed("the base URL is not a usable http(s) address")
         val spec = Providers.spec(provider)
         val base = Providers.normalize(spec, baseUrl)
-        val protocol = ProviderClients.requestSpec(spec, key)
+        // A probe is a planning-shaped request: it takes the planning credential, never a speech one.
+        val protocol = ProviderClients.requestSpec(spec, plannerCredential(key))
         val ids = LinkedHashSet<String>()
         var token: String? = null
         var pages = 0
@@ -162,7 +171,7 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
         val streaming = ProviderClients.supportsStreaming(
             dev.pocketagent.model.ModelSettings(spec.id, normalizedBase, normalizedModel),
         )
-        val protocol = ProviderClients.requestSpec(spec, key, stream = streaming, baseUrl = normalizedBase)
+        val protocol = ProviderClients.requestSpec(spec, plannerCredential(key), stream = streaming, baseUrl = normalizedBase)
         val probe = ChatRequest(
             model = normalizedModel,
             messages = listOf(
@@ -191,7 +200,7 @@ class ModelProbe(http: OkHttpClient = DEFAULT_PROBE_CLIENT) {
                 // model, so send the same minimal conversation again with the field they accept.
                 val retry = ProviderClients.requestSpec(
                     spec,
-                    key,
+                    plannerCredential(key),
                     tokenLimitParam = ProviderClients.MAX_COMPLETION_TOKENS,
                     stream = streaming,
                     baseUrl = normalizedBase,

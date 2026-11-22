@@ -36,7 +36,8 @@ class LlmPlanner(
      * after it would silently capture those lambdas.
      */
     private val providers: dev.pocketagent.model.ProviderListStore? = null,
-    private val createClient: (ModelSettings, String) -> ChatClient = { settings, key -> ProviderClients.create(settings, key) },
+    private val createClient: (ModelSettings, dev.pocketagent.secrets.PlannerCredential) -> ChatClient =
+        { settings, key -> ProviderClients.create(settings, key) },
 ) : Planner {
 
     constructor(context: Context) : this(
@@ -209,7 +210,8 @@ class LlmPlanner(
 
     private fun clientFor(profile: dev.pocketagent.model.ProviderProfile): ChatClient? {
         val store = providers ?: return null
-        val key = runCatching { store.key(profile) }.getOrNull() ?: return null
+        val key = runCatching { store.key(profile) }.getOrNull()
+            ?.let { dev.pocketagent.secrets.PlannerCredential(it) } ?: return null
         return runCatching { createClient(activeFor(profile) ?: return null, key) }.getOrNull()
     }
 

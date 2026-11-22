@@ -46,7 +46,7 @@ class DeepSeekTtsTest {
 
     private fun tts(
         sinks: RecordingSinks = RecordingSinks(),
-        keyProvider: () -> String? = { key },
+        keyProvider: () -> dev.pocketagent.secrets.SpeechCredential? = { dev.pocketagent.secrets.SpeechCredential(key) },
         http: OkHttpClient = client(),
     ) = DeepSeekTts(baseUrl = base(), key = keyProvider, http = http, sinks = sinks)
 
@@ -339,7 +339,7 @@ class DeepSeekTtsTest {
     @Test
     fun aKeyWithControlBytesIsNoKeyAndNeverAppearsInAnException() {
         val broken = "sk-bad\nkey"
-        val end = awaitTerminal(tts(keyProvider = { broken }).speak("坏 key"))
+        val end = awaitTerminal(tts(keyProvider = { dev.pocketagent.secrets.SpeechCredential(broken) }).speak("坏 key"))
         assertEquals(PlaybackState.Failed(TtsErrorKind.NoKey), end)
         assertFalse(end.toString().contains(broken))
         assertEquals(0, server.requestCount)
@@ -350,7 +350,7 @@ class DeepSeekTtsTest {
         server.enqueue(reply(pcm(48)))
         val engine = DeepSeekTts(
             baseUrl = base() + "/v1/tools/tts",
-            key = { key },
+            key = { dev.pocketagent.secrets.SpeechCredential(key) },
             http = client(),
             sinks = RecordingSinks(),
         )

@@ -151,7 +151,11 @@ private const val REMINDER_CHANNEL = "agent_reminder"
         // Only a notice that went out counts as having asked; otherwise the next save asks again.
         val notified = ExactAlarmGuide.shouldPrompt(granted, prefs.getBoolean(PROMPTED, false)) && promptExactAlarm(context)
         if (notified) prefs.edit().putBoolean(PROMPTED, true).apply()
-        return Scheduled(granted, notified)
+        // The other permission: a plan whose reminder cannot be shown is still saved and still runs — the owner is
+        // told it may not *see* it, rather than being refused the plan.
+        val notificationsOff = context.getSystemService(NotificationManager::class.java)
+            ?.areNotificationsEnabled()?.not() ?: false
+        return Scheduled(granted, notified, notificationsOff)
     }
 
     /**

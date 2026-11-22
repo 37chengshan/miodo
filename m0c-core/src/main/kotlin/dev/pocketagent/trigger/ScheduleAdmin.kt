@@ -24,7 +24,16 @@ interface ScheduleAdmin {
 data class EditedSchedule(val plan: TriggerDefinition, val scheduled: Scheduled)
 
 /**
- * What happened when a plan was stored: [onTime] false means the system did not grant the exact alarm (it may be
- * late, or not start at all); in that case [userNotified] says whether this run actually told the owner so.
+ * What happened when a plan was stored.
+ *
+ * [onTime] false means the system did not grant the exact alarm: the plan still runs, possibly late.
+ * [userNotified] says whether this run actually told the owner about that (a notice that went out, not a promise
+ * to send one). [notificationsOff] is the other permission the owner has to know about: the plan is saved and will
+ * run, but a reminder nobody can see is not a reminder — the page shows [dev.pocketagent.agent.TextKey.TriggerNotificationsOff]
+ * for it.
  */
-data class Scheduled(val onTime: Boolean, val userNotified: Boolean = false)
+data class Scheduled(
+    val onTime: Boolean,
+    val userNotified: Boolean = false,
+    val notificationsOff: Boolean = false,
+)

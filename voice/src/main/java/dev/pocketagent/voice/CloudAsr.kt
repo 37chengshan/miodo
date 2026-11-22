@@ -32,7 +32,7 @@ class CloudAsr(
     provider: String,
     baseUrl: String,
     private val model: String? = null,
-    private val key: () -> String?,
+    private val key: () -> dev.pocketagent.secrets.SpeechCredential?,
     private val http: OkHttpClient = DEFAULT_CLOUD_HTTP,
     private val timeoutMs: Long = TIMEOUT_MS,
 ) : AsrEngine {
@@ -46,7 +46,7 @@ class CloudAsr(
         if (pcm.isEmpty()) return AsrResult("", AsrEngineKind.Cloud(spec.id), 0)
         val wav = Wav.encode(pcm)
         if (AsrLimits.tooLarge(wav.size)) throw AsrError.TooLong
-        val apiKey = key()?.takeIf { it.isNotBlank() } ?: throw AsrError.NotConfigured
+        val apiKey = key()?.value?.takeIf { it.isNotBlank() } ?: throw AsrError.NotConfigured
 
         val deadline = started + timeoutMs * 1_000_000L
         var attempt = 0

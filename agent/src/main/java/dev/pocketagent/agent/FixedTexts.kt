@@ -106,6 +106,8 @@ object FixedTexts : Texts {
         TextKey.TriggerQueued -> "Queued. I will start this when the current task finishes."
         TextKey.TriggerAlarmTitle -> "Scheduled tasks may be late"
         TextKey.TriggerAlarmBody -> "Allow this app to set exact alarms in system settings, or a scheduled task may start late."
+        TextKey.TriggerNotificationsOff ->
+            "Notifications are off, so the reminder may not appear at the due time — the task still runs."
         TextKey.TriggerReminderTitle -> "Reminder"
         TextKey.TriggerNotStarted -> "This scheduled task did not start: ${args.getOrNull(0)}"
         TextKey.TriggerFinished -> "Scheduled task finished."

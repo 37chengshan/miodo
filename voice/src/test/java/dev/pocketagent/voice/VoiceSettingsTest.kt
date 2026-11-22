@@ -73,15 +73,15 @@ class VoiceKeysTest {
     fun aDedicatedAsrKeyWinsEverywhere() {
         secrets.put(SecretStore.ASR, "sk-test-asr")
         secrets.put(SecretStore.LLM, "sk-test-chat")
-        assertEquals("sk-test-asr", keys.forProvider(AsrProviders.deepSeek))
-        assertEquals("sk-test-asr", keys.forProvider(AsrProviders.openAi))
+        assertEquals("sk-test-asr", keys.forProvider(AsrProviders.deepSeek)?.value)
+        assertEquals("sk-test-asr", keys.forProvider(AsrProviders.openAi)?.value)
         assertTrue(keys.hasDedicatedKey())
     }
 
     @Test
     fun deepSeekSpeechMayReuseTheDeepSeekChatKey() {
         secrets.put(SecretStore.LLM, "sk-test-chat")
-        assertEquals("sk-test-chat", keys.forProvider(AsrProviders.deepSeek))
+        assertEquals("sk-test-chat", keys.forProvider(AsrProviders.deepSeek)?.value)
         assertFalse(keys.hasDedicatedKey())
     }
 
