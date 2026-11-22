@@ -44,8 +44,22 @@ import kotlinx.coroutines.launch
 /** The real planner; settings and the key are read from their stores at the moment it plans. */
 class PrefsPlanner(context: Context) : dev.pocketagent.agent.Planner {
     private val app = context.applicationContext
+
+    /**
+     * M10b: the names the planner may answer identity questions with. Read on every plan from the same store the
+     * naming card writes, so "What is your name?" is answered rather than turned into a settings get. Only the
+     * two already-validated strings leave the store; nothing else is exposed to the prompt.
+     */
+    private val names = {
+        val prefs = app.getSharedPreferences(
+            dev.pocketagent.appui.settings.SettingsKeys.NAMES, Context.MODE_PRIVATE,
+        )
+        prefs.getString(dev.pocketagent.appui.settings.SettingsKeys.NAMES_AGENT, "").orEmpty().takeIf { it.isNotBlank() } to
+            prefs.getString(dev.pocketagent.appui.settings.SettingsKeys.NAMES_USER, "").orEmpty().takeIf { it.isNotBlank() }
+    }
+
     override fun plan(userText: String, context: dev.pocketagent.agent.PlanContext) =
-        dev.pocketagent.agent.LlmPlanner(app).plan(userText, context)
+        dev.pocketagent.agent.LlmPlanner(app, names = names).plan(userText, context)
 }
 
 private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Appearance, Approval, Setup, About, RunMode, Pairing, Live, Schedules, Care }

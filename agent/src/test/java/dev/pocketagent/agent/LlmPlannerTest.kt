@@ -96,6 +96,37 @@ class LlmPlannerTest {
         assertEquals(60_000, request.timeoutMs)
     }
 
+    /**
+     * M10b: the planner really sends the clock and the names — not just that the builder can.
+     *
+     * The online round's "in three hours" failure was the context lacking a time, so this goes through the same
+     * `plan()` the phone calls and reads the request it built.
+     */
+    @Test
+    fun contextCarriesLocalTimeAndNames() {
+        secrets.put(SecretStore.LLM, "sk-test-key")
+        config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        val planner = LlmPlanner(
+            config,
+            secrets,
+            now = { "2026-11-20T14:35:00+08:00" },
+            names = { "喵办" to "小橘" },
+        ) { _, _ -> fakeClient("""{"reply":"你好"}""", StopReason.EndTurn) }
+
+        planner.plan("你好", PlanContext(language = "zh", reasoning = {}))
+
+        val request = requests.single()
+        val system = (request.messages.first() as Message.System).text
+        assertTrue("the fixed prefix must not carry the clock", !system.contains("14:35"))
+        assertTrue("the fixed prefix must not carry the names", !system.contains("小橘"))
+        val context = (request.messages[1] as Message.User).parts.joinToString("\n") { (it as Part.Text).text }
+        assertTrue("the context carries the local time", context.contains("14:35"))
+        assertTrue("the context carries the weekday", context.contains("星期五"))
+        assertTrue("the context carries the assistant name", context.contains("喵办"))
+        assertTrue("the context carries the owner name", context.contains("小橘"))
+        assertEquals("the owner sentence is last", "你好", (request.messages.last() as Message.User).parts.single().let { (it as Part.Text).text })
+    }
+
     @Test
     fun parsesThePlan() {
         secrets.put(SecretStore.LLM, "sk-test-key")

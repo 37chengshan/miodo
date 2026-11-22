@@ -48,13 +48,19 @@ class LlmPlanner(
      */
     private val providers: dev.pocketagent.model.ProviderListStore? = null,
     /**
-     * M10a: the date the planner is told, as `YYYY-MM-DD`, or null when a caller cannot know one.
+     * M10a/M10b: the current local time the planner is told, as an ISO-8601 offset date-time, or null when a
+     * caller cannot know one.
      *
      * A separate message, not part of the system prefix: the prefix must stay byte-identical across requests or
-     * a provider's cache misses on every turn. Injectable so the eval can pin a date and so a test can prove the
-     * prefix does not move when the date does.
+     * a provider's cache misses on every turn. The clock itself is data — "in half an hour" cannot be converted
+     * without it — and is injectable so the eval can pin one and a test can prove the prefix does not move.
      */
-    private val today: () -> String? = { java.time.LocalDate.now().toString() },
+    private val now: () -> String? = { java.time.OffsetDateTime.now().toString() },
+    /**
+     * M10b: the names the planner may answer with (the assistant's and what it calls the owner), already
+     * validated by the naming store. Context, not prefix: they change when the owner says so.
+     */
+    private val names: () -> Pair<String?, String?> = { null to null },
     /**
      * The installed apps the model may choose a package from, as `label = package` lines. Dynamic context, for
      * the same reason as [today]. The phone-backed instance supplies them; a test supplies its own or none.
@@ -63,7 +69,16 @@ class LlmPlanner(
     private val createClient: (ModelSettings, String) -> ChatClient = { settings, key -> ProviderClients.create(settings, key) },
 ) : Planner {
 
-    constructor(context: Context) : this(
+    /**
+     * A planner with the app's own stores and, when the host has them, the names it may answer with.
+     *
+     * [names] is optional so previews and tests that build a planner without a naming store keep working; the
+     * app passes the store's two values (see `PrefsPlanner`).
+     */
+    constructor(
+        context: Context,
+        names: () -> Pair<String?, String?> = { null to null },
+    ) : this(
         ModelStorage.config(context),
         ModelStorage.secrets(context),
         dev.pocketagent.model.ProviderListStore(
@@ -73,6 +88,7 @@ class LlmPlanner(
             ModelStorage.secrets(context),
         ),
         installedCandidates = { installedAppsForPrompt(context) },
+        names = names,
     )
 
     companion object {
@@ -100,15 +116,16 @@ class LlmPlanner(
         fun plannerMessages(
             language: String,
             userText: String,
-            today: String? = null,
+            now: String? = null,
+            agentName: String? = null,
+            ownerName: String? = null,
             candidates: List<String> = emptyList(),
             knowledge: String? = null,
             memory: String? = null,
         ): List<Message> = buildList {
             add(Message.System(ModelPrompts.plannerSystem(language)))
-            ModelPrompts.plannerContext(language, today, candidates, knowledge, memory)?.let { context ->
-                add(Message.User(listOf(Part.Text(context))))
-            }
+            ModelPrompts.plannerContext(language, now, agentName, ownerName, candidates, knowledge, memory)
+                ?.let { context -> add(Message.User(listOf(Part.Text(context)))) }
             add(Message.User(listOf(Part.Text(userText))))
         }
     }
@@ -130,12 +147,15 @@ class LlmPlanner(
         // Only the OpenAI-compatible adapter streams. Anthropic and Gemini reject stream=true before
         // sending anything, so they plan without live reasoning; the Turn still fills the row at the end.
         val streaming = ProviderClients.supportsStreaming(settings)
+        val owner = names()
         val request = ChatRequest(
             model = settings.model,
             messages = plannerMessages(
                 language = context.language,
                 userText = userText,
-                today = today(),
+                now = now(),
+                agentName = owner.first,
+                ownerName = owner.second,
                 candidates = installedCandidates(),
                 knowledge = context.knowledge,
                 memory = context.memory,

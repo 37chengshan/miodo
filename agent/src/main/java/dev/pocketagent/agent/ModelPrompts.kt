@@ -20,7 +20,7 @@ object ModelPrompts {
      * Part of every evaluation record, so a measurement row says which bytes produced it. Bump it whenever
      * [plannerSystem] changes: a cached prefix and an older row would otherwise look like the same prompt.
      */
-    const val PLANNER_PROMPT_VERSION = "planner-v2"
+    const val PLANNER_PROMPT_VERSION = "planner-v3"
 
     /** Which reasoning language to ask for, from the device's first locale. */
     fun reasoningLanguage(locale: String): String = if (locale.startsWith("en")) "en" else "zh"
@@ -260,15 +260,21 @@ object ModelPrompts {
      */
     fun plannerContext(
         language: String,
-        today: String? = null,
+        now: String? = null,
+        agentName: String? = null,
+        ownerName: String? = null,
         candidates: List<String> = emptyList(),
         knowledge: String? = null,
         memory: String? = null,
     ): String? {
         val chinese = language.startsWith("zh")
-        val parts = ArrayList<String>(4)
-        today?.takeIf { it.isNotBlank() }?.let {
-            parts += if (chinese) "今天的日期是 $it。" else "Today's date is $it."
+        val parts = ArrayList<String>(6)
+        now?.takeIf { it.isNotBlank() }?.let { parts += localTimeLine(it, chinese) }
+        agentName?.takeIf { it.isNotBlank() }?.let {
+            parts += if (chinese) "你现在的名字是「$it」。" else "Your current name is \"$it\"."
+        }
+        ownerName?.takeIf { it.isNotBlank() }?.let {
+            parts += if (chinese) "你称呼主人「$it」。" else "You call the owner \"$it\"."
         }
         if (candidates.isNotEmpty()) {
             val header = if (chinese) {
@@ -281,6 +287,23 @@ object ModelPrompts {
         knowledge?.takeIf { it.isNotBlank() }?.let { parts += "参考：应用说明（屏幕上的实际情况优先）\n$it" }
         memory?.takeIf { it.isNotBlank() }?.let { parts += it }
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
+    }
+
+    /**
+     * M10b: the clock line. Date, weekday, local time and offset, because "in half an hour" is only answerable
+     * against a clock; it lives in the context message, never in the fixed prefix.
+     */
+    private fun localTimeLine(raw: String, chinese: Boolean): String {
+        val parsed = runCatching { java.time.OffsetDateTime.parse(raw) }.getOrNull()
+            ?: return if (chinese) "当前本地时间：$raw。" else "Current local time: $raw."
+        val date = parsed.toLocalDate()
+        val weekday = date.dayOfWeek.getDisplayName(
+            java.time.format.TextStyle.FULL,
+            if (chinese) java.util.Locale.SIMPLIFIED_CHINESE else java.util.Locale.ENGLISH,
+        )
+        val clock = parsed.toLocalTime().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        return if (chinese) "当前本地时间：$date（$weekday）$clock，时区偏移 ${parsed.offset.id}。"
+        else "Current local time: $date ($weekday) $clock, UTC offset ${parsed.offset.id}."
     }
 
     /** The one sentence that decides which language the reasoning is written in. */
@@ -361,9 +384,16 @@ object ModelPrompts {
     /** The two non-task shapes that carry no plan at all. */
     private fun answerBlock(chinese: Boolean): String = if (chinese) {
         "普通问答输出 {\"reply\":\"一句直接回答\"}，不生成计划、不打开 App。\n" +
+            "要实时外部信息（天气、新闻、股价、比分等）时用 reply：直说你看不到实时信息，" +
+            "并提议打开相应的 App，一句话，不要用 clarify。\n" +
+            "身份问题（「你叫什么名字」「你怎么称呼我」）用 reply，答案取自上下文里的名字，不要用 settings get。\n" +
             "缺关键信息输出 {\"clarify\":\"一个具体问题\"}，只问一个问题，不要猜。"
     } else {
         "For everyday conversation return {\"reply\":\"one direct answer\"} and no plan; do not open an app.\n" +
+            "For live outside information (weather, news, stock prices, scores), use reply: say you cannot see " +
+            "live information and offer to open the relevant app, in one sentence; do not clarify.\n" +
+            "For identity questions (\"What is your name?\", \"What do you call me?\"), use reply and answer from " +
+            "the names in the context, not a settings get.\n" +
             "For a missing essential detail return {\"clarify\":\"one specific question\"}; ask only one question " +
             "and do not guess."
     }
@@ -390,6 +420,9 @@ object ModelPrompts {
      */
     private fun settingsBlock(chinese: Boolean): String = if (chinese) {
         "关于喵办自己的设置：不要生成 App 任务，改用 settings 对象，也不要同时填 title/app/pkg/steps。" +
+            "只说「设置」「打开设置」而没有任何限定时，不要直接当成手机系统设置：用 clarify 问一句" +
+            "「喵办的设置还是手机系统设置？」。带「系统/手机/WLAN/蓝牙/网络/通知」等是手机系统设置，" +
+            "按 App 任务处理；带「模型/语音/外观/喵办/快捷句/定时/实时画面」等是喵办设置，用 settings open。" +
             "改设置：{\"settings\":{\"action\":\"set\",\"id\":\"persona.agentName\",\"value\":\"澄闪\"}}。" +
             "可以用的 id 只有 persona.agentName（你自己的名字）、persona.ownerName（你怎么称呼主人）、" +
             "appearance.theme（system、light、dark）、live.fps（30、60、90、120）。" +
@@ -402,6 +435,10 @@ object ModelPrompts {
             "要改的对象或值不明确时，只问一个具体问题。"
     } else {
         "Miodo's own settings use a settings object instead of a task — do not also fill title/app/pkg/steps, " +
+            "and do not assume Android Settings when the owner says just \"settings\" or \"open settings\" with no " +
+            "qualifier: clarify with one question — Miodo's settings or the phone's settings? Words like system, " +
+            "phone, WLAN, Bluetooth, network or notifications mean the phone's settings (an app task); words like " +
+            "model, voice, appearance, Miodo, shortcuts, schedules or live mean Miodo's own settings (settings open). " +
             "and do not treat it as opening an app. Change one setting with " +
             "{\"settings\":{\"action\":\"set\",\"id\":\"persona.agentName\",\"value\":\"Chengshan\"}}. " +
             "The only ids are persona.agentName (your own name), persona.ownerName (what you call the owner), " +
@@ -456,8 +493,10 @@ object ModelPrompts {
         }
         val rules = if (chinese) {
             "定时任务的规矩：到点那一刻还没到之前，绝不要说「已经安排好了」——只有保存成功才算。" +
-                "用户没说清什么时候（「提醒我买牛奶」），不要把时间猜成早上九点：schedule 里只写 goal，" +
+                "用户没说清什么时候（「提醒我买牛奶」，完全没给时间），不要把时间猜成早上九点：schedule 里只写 goal，" +
                 "让程序去问一次。" +
+                "相对时间（「半小时后」「20 分钟后」「三小时后」「明早」「下周一」）按上下文里的当前本地时间换算：" +
+                "一次性的写 at（带 offset），不要追问；只有既没有时间、也无法从当前时间推出日期时才问。" +
                 "「提醒我…」用 reminder（原样显示给用户的那句话），goal 写简述；" +
                 "「帮我看看…」「如果…告诉我」这种要用 App 去做的，不要填 reminder，写 goal。" +
                 "每天/每周固定时刻用 repeatAt 或 repeatTimes（本机时钟，跨夏令时不会漂移），不要换算成 at。" +
@@ -469,8 +508,11 @@ object ModelPrompts {
         } else {
             "Scheduling rules: never say a future task is arranged before it is saved — only a successful save " +
                 "means arranged. " +
-                "When the owner did not say when (\"remind me to buy milk\"), do NOT guess nine in the morning: " +
+                "When the owner gave no time at all (\"remind me to buy milk\"), do NOT guess nine in the morning: " +
                 "put only the goal in `schedule` and let the app ask once. " +
+                "Relative times (\"in half an hour\", \"in 20 minutes\", \"in three hours\", \"tomorrow morning\", " +
+                "\"next Monday\") are converted with the current local time in the context: a one-off becomes `at` " +
+                "with an offset, and you do not ask. Ask only when there is no time and no date can be derived. " +
                 "\"Remind me to …\" uses `reminder` (the exact sentence to show) with a short goal; \"check … for " +
                 "me\" or \"tell me if …\" needs an app, so leave `reminder` out and write the goal. " +
                 "A daily or weekly clock time uses `repeatAt`/`repeatTimes` (local clock, so a daylight-saving " +
