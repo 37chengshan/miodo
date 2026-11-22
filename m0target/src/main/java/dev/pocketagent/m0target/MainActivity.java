@@ -39,6 +39,8 @@ public final class MainActivity extends Activity {
     private static volatile boolean iconOnly = false;
     private static volatile boolean safeEnabled = false;
     private static volatile boolean slowSetTextEnabled = false;
+    /** M08d test path: the route set by the debug hook, kept so a screen created later (on a task display) has it. */
+    private static volatile String testRoute = null;
 
     private TextView title;
     private EditText input;
@@ -72,6 +74,9 @@ public final class MainActivity extends Activity {
         applyIconOnly();
         applySafe();
         applySlowSetText();
+        if (testRoute != null) {
+            ChatA11y.applyRoute(title, testRoute);
+        }
         input.setOnEditorActionListener((view, actionId, event) -> {
             boolean imeSend = actionId == EditorInfo.IME_ACTION_SEND;
             boolean enter = event != null
@@ -126,8 +131,9 @@ public final class MainActivity extends Activity {
 
     /** M08c test path: publish a stable conversation route on the title; its displayed name is not changed. */
     static void setConversationRouteForTest(String route) {
+        testRoute = route;
         MainActivity activity = current == null ? null : current.get();
-        if (activity != null) {
+        if (activity != null && route != null) {
             ChatA11y.applyRoute(activity.title, route);
         }
     }

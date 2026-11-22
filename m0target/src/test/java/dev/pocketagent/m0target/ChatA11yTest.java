@@ -106,4 +106,21 @@ public class ChatA11yTest {
         assertFalse(ChatA11y.isValid("a".repeat(97)));
         assertTrue(ChatA11y.isValid("a".repeat(96)));
     }
+
+    @Test
+    public void aScreenCreatedAfterTheRouteWasSetPublishesIt() {
+        // M08d: a staged run opens the inbox on its task display *after* the harness set the route; the new screen
+        // must carry it, or every device leg of the send stage is refused as unreadable before the card.
+        MainActivity.setConversationRouteForTest("chat.alpha");
+        try {
+            MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
+            TextView title = activity.findViewById(R.id.title);
+            assertEquals("chat.alpha", title.createAccessibilityNodeInfo().getExtras().getString(ChatA11y.KEY_ROUTE));
+        } finally {
+            MainActivity.setConversationRouteForTest(null);
+        }
+        MainActivity fresh = Robolectric.buildActivity(MainActivity.class).setup().get();
+        TextView freshTitle = fresh.findViewById(R.id.title);
+        assertNull("a cleared route is not published", freshTitle.createAccessibilityNodeInfo().getExtras().getString(ChatA11y.KEY_ROUTE));
+    }
 }
