@@ -81,6 +81,15 @@ class CrossAppDraftTest {
     }
 
     @Test
+    fun aDraftWithAChangedSlotOrAnObscuredFrontDoesNotPass() {
+        val p = plan()
+        val input = input(p.subtasks[1], mapOf("body" to "hello"))
+        assertNull(CrossAppDrafts.composed(p, input, filled("hell0")))
+        val obscured = filled("hello").copy(windows = listOf(Window("dev.pocket.other", WindowType.APPLICATION, windowId = 7)))
+        assertNull(CrossAppDrafts.composed(p, input, obscured))
+    }
+
+    @Test
     fun readStepProducesNoDraftAndAnUnmarkedBodyStaysUnmarked() {
         val read = plan().subtasks[0]
         assertNull("a read step's answer is evidence, not a draft", CrossAppDrafts.composed(plan(), input(read, emptyMap()), filled("hello")))

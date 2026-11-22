@@ -868,7 +868,7 @@ internal class DisplayAgentLoop(
                     val send = result.request?.let {
                         dev.pocketagent.agent.crossapp.SendEvidence.isSendClass(it, observation)
                     } == true
-                    val sendKey = "$runId:${result.request?.actionId}"
+                    val sendKey = "$runId:${result.flow.approval?.approvalId ?: result.request?.actionId}"
                     val refusal = result.flow.action.reason
                     if (dev.pocketagent.agent.crossapp.SendProblemCopy.refusalKey(refusal) != null) {
                         return LoopResult.HandedBack(LoopHandback.ENGINE, refusal)

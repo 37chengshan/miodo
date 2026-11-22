@@ -21,6 +21,10 @@ class AndroidAuthenticator(
     private val lock = Any()
     private var pending: Pending? = null
     private var activityStarted = false
+    @Volatile private var lastOwnerConfirmation: Approval? = null
+
+    fun confirmedByOwner(approval: Approval): Boolean =
+        lastOwnerConfirmation == approval.copy(authResult = null, consumed = false)
 
     private class Pending(val approval: Approval) {
         val latch = CountDownLatch(1)
@@ -42,7 +46,10 @@ class AndroidAuthenticator(
         // 完全放手 (tt 2026-11-19): read live, so switching it off takes effect for the very next request.
         // What is skipped is the *person* — capsule, ApprovalActivity, unlock. Every check downstream still
         // runs, which is why an auto-approval cannot send twice.
-        if (handsOffApproves(HandsOffPref.get(service))) return approveAutomatically(approval)
+        lastOwnerConfirmation = null
+        if (!approval.requiresHumanConfirmation && handsOffApproves(HandsOffPref.get(service))) {
+            return approveAutomatically(approval)
+        }
         val request = Pending(approval)
         synchronized(lock) {
             pending = request
@@ -68,6 +75,7 @@ class AndroidAuthenticator(
         )
         service.onMain { ui.showApproval(approval, this) }
         val result = request.await()
+        if (result == AuthResult.SUCCESS) lastOwnerConfirmation = approval
         service.noteAuthReturned()
         service.onMain { ui.hide() }
         synchronized(lock) {

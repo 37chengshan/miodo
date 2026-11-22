@@ -115,6 +115,27 @@ class MainActivity : ComponentActivity() {
      * an empty setup with it; a key the owner saved always wins. Not under Robolectric, where the gate tests decide
      * what is configured.
      */
+    /** Debug replay can exercise the real staged session against the two owned Inbox fixtures without a provider. */
+    private fun crossAppReplayPlan(): dev.pocketagent.agent.AgentPlan {
+        val fact = dev.pocketagent.agent.SlotName("weather")
+        val inbox = "dev.pocketagent.m0target"
+        val read = "Read the fixture weather"
+        val draft = "Fill the fixture draft"
+        return dev.pocketagent.agent.AgentPlan(
+            title = "Cross-app fixture",
+            app = "Bundled Inbox",
+            pkg = packageName,
+            to = "测试收件人",
+            body = "",
+            steps = listOf(read, draft),
+            subtasks = listOf(
+                dev.pocketagent.agent.Subtask(read, "Bundled Inbox", packageName, produces = fact),
+                dev.pocketagent.agent.Subtask(draft, "M0 Inbox", inbox,
+                    needs = listOf(dev.pocketagent.agent.SlotNeed(fact, dev.pocketagent.agent.SlotShape.TEXT))),
+            ),
+        )
+    }
+
     private fun seedModel() {
         if (BuildConfig.SEED_KEY.isEmpty() || android.os.Build.FINGERPRINT == "robolectric") return
         // tt 11-21: the test build's model is fixed, not a default. "Only when empty" let the vivo keep an old
@@ -193,6 +214,7 @@ class MainActivity : ComponentActivity() {
         // not allowed to have. `--es replayApp "com.android.settings"` names the app the route belongs to.
         val replayApp = intent.getStringExtra("replayApp")
         val replayPlan = replay?.let { spec ->
+            if (intent.getBooleanExtra("replayCrossApp", false)) return@let crossAppReplayPlan()
             val pkg = replayApp?.takeIf { it.isNotBlank() } ?: "com.android.settings"
             dev.pocketagent.agent.AgentPlan(
                 title = "replay",

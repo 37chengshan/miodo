@@ -327,6 +327,7 @@ enum class TextKey {
      */
     CrossAppInserted,
     CrossAppUnavailable,
+    CrossAppRequiresVirtual,
 
     /** "Reminder" — the title of a reminder's notification. */
     TriggerReminderTitle,

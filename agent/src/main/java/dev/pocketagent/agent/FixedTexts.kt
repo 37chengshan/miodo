@@ -118,6 +118,7 @@ object FixedTexts : Texts {
             "Notifications are off, so the reminder may not appear at the due time — the task still runs."
         TextKey.CrossAppInserted -> "Temporarily switching to ${args.getOrNull(0)}."
         TextKey.CrossAppUnavailable -> "This task needs more than one app. Try the steps as separate tasks."
+        TextKey.CrossAppRequiresVirtual -> "This task needs a virtual screen. Connect it before trying again."
         TextKey.SendDelivered -> "Sent to ${args.getOrNull(0)}."
         TextKey.SendUnknown -> "I tapped send but couldn't confirm it arrived — please check."
         TextKey.SendNotSent -> "Not sent — the draft is still there, and I didn't retry."

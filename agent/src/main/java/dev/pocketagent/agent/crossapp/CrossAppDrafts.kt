@@ -25,8 +25,9 @@ object CrossAppDrafts {
     ): ComposedDraft? {
         // A step that produces a slot is a *read* step; its answer is evidence, not a draft.
         if (input.subtask.produces != null) return null
-        if (screen == null) return null
+        if (screen == null || ObservationFacts.foregroundPackage(screen) != input.pkg) return null
         val body = ObservationFacts.body(screen, input.pkg)?.takeIf { it.isNotBlank() } ?: return null
+        if (input.slots.values.any { it.isBlank() || it !in body }) return null
         val recipient = plan.to.takeIf { it.isNotBlank() } ?: return null
         val used = input.slots.keys.mapNotNull(SlotName::of).toSet()
         return ComposedDraft(recipient = recipient, body = body, slots = used)

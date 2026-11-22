@@ -136,6 +136,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.TriggerNotificationsOff -> R.string.agent_trigger_notifications_off
         TextKey.CrossAppInserted -> R.string.agent_cross_app_inserted
         TextKey.CrossAppUnavailable -> R.string.agent_cross_app_unavailable
+        TextKey.CrossAppRequiresVirtual -> R.string.agent_cross_app_requires_virtual
         TextKey.SendDelivered -> R.string.agent_send_delivered
         TextKey.SendUnknown -> R.string.agent_send_unknown
         TextKey.SendNotSent -> R.string.agent_send_not_sent
