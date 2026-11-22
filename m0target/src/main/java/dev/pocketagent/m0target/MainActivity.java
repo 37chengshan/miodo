@@ -129,11 +129,19 @@ public final class MainActivity extends Activity {
         messages.addView(bubble);
     }
 
+    /** An older screen brought back publishes the current test route, not the one it was created with. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        ChatA11y.applyRoute(title, testRoute);
+    }
+
     /** M08c test path: publish a stable conversation route on the title; its displayed name is not changed. */
     static void setConversationRouteForTest(String route) {
         testRoute = route;
         MainActivity activity = current == null ? null : current.get();
-        if (activity != null && route != null) {
+        // 11-22 (OCR): null clears the live screen's route too, so the screen and the next one created agree.
+        if (activity != null) {
             ChatA11y.applyRoute(activity.title, route);
         }
     }
@@ -160,6 +168,8 @@ public final class MainActivity extends Activity {
 
     /** Test hook: restore the initial screen before each E2E scenario. */
     static void resetForTest() {
+        // 11-22 (OCR): the cached route outlives the screen; a scenario must not inherit the last one's evidence.
+        testRoute = null;
         MainActivity activity = current == null ? null : current.get();
         if (activity != null) {
             activity.title.setText(DEFAULT_RECIPIENT);
