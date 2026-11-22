@@ -142,6 +142,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.SendDelivered -> R.string.agent_send_delivered
         TextKey.SendUnknown -> R.string.agent_send_unknown
         TextKey.SendNotSent -> R.string.agent_send_not_sent
+        TextKey.SendUnconfirmed -> R.string.agent_send_unconfirmed
         TextKey.SendRefusedWrongApp -> R.string.agent_send_refused_wrong_app
         TextKey.SendRefusedWrongConversation -> R.string.agent_send_refused_wrong_conversation
         TextKey.SendRefusedBodyChanged -> R.string.agent_send_refused_body_changed

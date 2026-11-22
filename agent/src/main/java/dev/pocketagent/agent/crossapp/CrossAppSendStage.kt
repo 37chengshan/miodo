@@ -32,6 +32,13 @@ object CrossAppSendStage {
         if (ObservationFacts.body(screen, pkg) != composed.body) {
             return Decision.Refuse(CrossAppProblem.DraftChanged, "body")
         }
+        // 11-22 (OCR): the draft's recipient is the plan's own, so the check above never looks at the screen. Where
+        // the app names the open conversation (a title carrying its route, `conv:<route>`), it must be the planned
+        // person; where it does not, the approval card still shows whoever is on screen for the owner to confirm.
+        val open = screen.elements.firstOrNull { it.pkg == pkg && it.visible && it.ref?.startsWith("conv:") == true }?.label
+        if (!open.isNullOrBlank() && open.trim() != plan.to.trim()) {
+            return Decision.Refuse(CrossAppProblem.DraftChanged, "recipient_on_screen")
+        }
         return Decision.Go(pkg)
     }
 

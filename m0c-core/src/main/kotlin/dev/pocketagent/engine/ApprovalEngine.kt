@@ -194,7 +194,7 @@ class ApprovalEngine(
         val boundRequest = bindToObserved(request, observedTarget)
         // M08c: every send is the owner's own confirmation, whatever the approval mode would otherwise do. The
         // guard identifies the send class from the pre-card screen; the field is what the authenticator consumes.
-        val requiresHuman = config.sendGuard.isSend(boundRequest, observation)
+        val requiresHuman = config.sendGuard.requiresOwner(boundRequest, observation)
         val approval = Approval(
             approvalId = "ap-$taskId-${++approvalCounter}",
             taskId = taskId,

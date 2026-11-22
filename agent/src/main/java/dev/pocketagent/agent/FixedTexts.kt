@@ -124,6 +124,7 @@ object FixedTexts : Texts {
         TextKey.SendDelivered -> "Sent to ${args.getOrNull(0)}."
         TextKey.SendUnknown -> "I tapped send but couldn't confirm it arrived — please check."
         TextKey.SendNotSent -> "Not sent — the draft is still there, and I didn't retry."
+        TextKey.SendUnconfirmed -> "I didn't see the message go out, so I'm not calling it sent — please check the conversation."
         TextKey.SendRefusedWrongApp -> "I did not send: the screen is a different app now. Confirm again."
         TextKey.SendRefusedWrongConversation -> "I did not send: another conversation is open. Confirm again with the right one."
         TextKey.SendRefusedBodyChanged -> "I did not send: the text on screen is not the text you approved. Confirm the new text."

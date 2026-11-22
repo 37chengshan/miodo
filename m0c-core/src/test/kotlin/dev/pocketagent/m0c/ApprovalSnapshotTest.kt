@@ -81,6 +81,30 @@ class ApprovalSnapshotTest {
         assertEquals(before.incarnation, snapshots.single().incarnation)
     }
 
+    /** A guard that does not recognise the tap as a send, optionally widening who must answer. */
+    private class Unrecognised(private val ownerOnly: Boolean, val seen: MutableList<Approval> = mutableListOf()) : SendGuard {
+        override fun isSend(request: ActionRequest, observation: Observation): Boolean = false
+        override fun check(request: ActionRequest, fresh: Observation, approval: Approval?): SendProblem? = null
+        override fun onApprovalSnapshot(request: ActionRequest, observation: Observation, approval: Approval?): SendProblem? {
+            if (approval != null) seen += approval
+            return null
+        }
+        override fun requiresOwner(request: ActionRequest, observation: Observation): Boolean = ownerOnly
+    }
+
+    @Test
+    fun aGuardCanMakeASensitiveTapItDoesNotRecogniseTheOwnersOwn() {
+        // 11-22 (OCR): hands-off approves a sensitive action whose card does not demand a person. A send control the
+        // send rules miss is still sensitive; in a cross-app run the guard says every such card is the owner's.
+        for (ownerOnly in listOf(false, true)) {
+            val guard = Unrecognised(ownerOnly)
+            val world = ScenarioWorld("approval-owner-only").withSendGuard(guard)
+            world.onDispatch = { world.markSent(); dev.pocketagent.contracts.ActionResult(ActionStatus.COMPLETED, "fake_input") }
+            world.engine.submit(world.sendTap())
+            assertEquals(ownerOnly, guard.seen.single().requiresHumanConfirmation, "ownerOnly=$ownerOnly")
+        }
+    }
+
     @Test
     fun aForwardGenerationBetweenCardAndTapStillDispatches() {
         val world = ScenarioWorld("approval-snapshot").withSendGuard(Guard())

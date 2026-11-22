@@ -39,6 +39,7 @@ class ApprovalCardLifecycleTest {
         assertTrue(at > 0)
         val handler = session.substring(at, session.indexOf("\"agent-flow\" ->", at))
         assertTrue("the card is cleared", handler.contains("waiting = null"))
+        assertTrue("and the run is busy again until its end", handler.contains("task.copy(state = TaskState.Running)"))
         assertTrue(session.contains("TextKey.ApprovalTimedOut.takeIf"))
         assertTrue("both the chat line and the card use it", Regex("timedOutKey\\(result\\)").findAll(session).count() == 2)
     }

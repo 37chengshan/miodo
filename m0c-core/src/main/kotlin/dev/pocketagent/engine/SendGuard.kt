@@ -93,6 +93,15 @@ interface SendGuard {
      */
     fun onApprovalSnapshot(request: ActionRequest, observation: Observation, approval: Approval?): SendProblem? = null
 
+    /**
+     * Whether a person must answer this sensitive action's card, hands-off or not.
+     *
+     * Every send does. A guard may widen it: in a cross-app run any sensitive tap may be the one that sends words
+     * read from another app — a send control the send rules do not recognise is still flagged sensitive — and
+     * hands-off would otherwise approve that tap itself (11-22, OCR).
+     */
+    fun requiresOwner(request: ActionRequest, observation: Observation): Boolean = isSend(request, observation)
+
     companion object {
         /** A host with no send path: nothing is a send, so nothing is checked. */
         val NONE: SendGuard = object : SendGuard {

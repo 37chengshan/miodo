@@ -303,6 +303,7 @@ enum class TextKey {
 
     /** "Not sent — the draft is still there, and I did not retry." */
     SendNotSent,
+    SendUnconfirmed,
 
     /** M08b: why a send was refused before the tap, one sentence per code. */
     SendRefusedWrongApp,

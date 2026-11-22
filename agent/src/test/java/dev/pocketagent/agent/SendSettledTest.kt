@@ -1,0 +1,30 @@
+package dev.pocketagent.agent
+
+import dev.pocketagent.agent.display.LoopHandback
+import dev.pocketagent.agent.display.LoopResult
+import dev.pocketagent.contracts.Observation
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class SendSettledTest {
+    private val screen = Observation(taskId = "t", epoch = 1L, capturedAt = 0L, generation = 1L, windows = emptyList(), elements = emptyList())
+    private val unconfirmed = LoopResult.HandedBack(LoopHandback.UNCERTAIN, SendSettled.UNCONFIRMED)
+
+    @Test
+    fun aSendTaskThatSaysDoneWithoutASettledSendIsNotADelivery() {
+        assertEquals(unconfirmed, SendSettled().verdict(LoopResult.Done("sent!"), sendsMessage = true))
+    }
+
+    @Test
+    fun theSettlementsOwnAnswerStands() {
+        val s = SendSettled()
+        val delivered = LoopResult.Done("Sent to Alice")
+        val settle = s.wrap { _, _, _ -> delivered }
+        assertEquals(delivered, s.verdict(settle("k", screen, null), sendsMessage = true))
+    }
+
+    @Test
+    fun aTaskThatSendsNothingIsUntouched() {
+        assertEquals(LoopResult.Done("wifi is on"), SendSettled().verdict(LoopResult.Done("wifi is on"), sendsMessage = false))
+    }
+}

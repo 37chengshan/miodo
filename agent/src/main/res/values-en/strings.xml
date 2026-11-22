@@ -91,6 +91,7 @@
     <string name="agent_send_delivered">Sent to %1$s.</string>
     <string name="agent_send_unknown">I tapped send but couldn\'t confirm it arrived — please check.</string>
     <string name="agent_send_not_sent">Not sent — the draft is still there, and I didn\'t retry.</string>
+    <string name="agent_send_unconfirmed">I didn\'t see the message go out, so I\'m not calling it sent — please check the conversation.</string>
     <string name="agent_send_refused_wrong_app">I did not send: the screen is a different app now. Confirm again.</string>
     <string name="agent_send_refused_wrong_conversation">I did not send: another conversation is open. Confirm again with the right one.</string>
     <string name="agent_send_refused_body_changed">I did not send: the text on screen is not the text you approved. Confirm the new text.</string>

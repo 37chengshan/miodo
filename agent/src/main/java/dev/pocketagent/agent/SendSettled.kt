@@ -1,0 +1,29 @@
+package dev.pocketagent.agent
+
+import dev.pocketagent.agent.display.LoopHandback
+import dev.pocketagent.agent.display.LoopResult
+import dev.pocketagent.contracts.Observation
+
+/**
+ * Whether a send task's run ever settled a send.
+ *
+ * The only "sent" a send task may report is the ledger's, written by the settlement after the tap. A model that
+ * answers done without tapping send — or after a tap the guard did not see as a send — has proved nothing went
+ * out, so that Done is reported as unconfirmed rather than as a delivery (11-22, OCR on the cross-app send stage;
+ * the single-app send had the same hole).
+ */
+class SendSettled {
+    @Volatile
+    var settled: Boolean = false
+        private set
+
+    fun wrap(settle: (String, Observation, Observation?) -> LoopResult): (String, Observation, Observation?) -> LoopResult =
+        { key, before, after -> settle(key, before, after).also { settled = true } }
+
+    fun verdict(result: LoopResult, sendsMessage: Boolean): LoopResult =
+        if (sendsMessage && result is LoopResult.Done && !settled) LoopResult.HandedBack(LoopHandback.UNCERTAIN, UNCONFIRMED) else result
+
+    companion object {
+        const val UNCONFIRMED = "send_unconfirmed"
+    }
+}

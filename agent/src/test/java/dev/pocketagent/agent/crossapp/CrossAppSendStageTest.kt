@@ -91,6 +91,18 @@ class CrossAppSendStageTest {
         assertEquals("recipient", refusal(CrossAppSendStage.decide(plan(to = "Bob"), composed, screen())))
     }
 
+    private fun titled(title: String) = screen().let { s ->
+        s.copy(elements = s.elements + Element(ref = "conv:route-1", role = ElementRole.TEXT, label = title, pkg = pkgB, windowId = 7,
+            bounds = Bounds(0, 0, 500, 60), displayId = 4))
+    }
+
+    @Test
+    fun anotherConversationNamedOnScreenIsRefused() {
+        // 11-22 (OCR): the draft's recipient is the plan's own, so only the screen can say who is open.
+        assertEquals("recipient_on_screen", refusal(CrossAppSendStage.decide(plan(), composed, titled("Bob"))))
+        assertEquals(CrossAppSendStage.Decision.Go(pkgB), CrossAppSendStage.decide(plan(), composed, titled("Alice")))
+    }
+
     @Test
     fun onlyTheSendStageGetsTheRealGuardAndOnlyAfterItsCheck() {
         val session = File("src/main/java/dev/pocketagent/agent/EngineSession.kt").readText()
@@ -101,8 +113,15 @@ class CrossAppSendStageTest {
         val check = body.indexOf("CrossAppSendStage.decide(")
         val engine = body.indexOf("service.newEngine(")
         assertTrue("the fresh-screen check runs before the engine exists", check in 0 until engine)
-        assertTrue("the send stage uses the real guard", body.contains("sendGuard = sendGuard,"))
-        assertTrue("and settles delivery like a single-app send", body.contains("sendOutcome = ::finishSend"))
+        assertTrue("the send stage uses the real guard", body.contains("sendGuard = sendStageGuard,") &&
+            session.contains("object : SendGuard by sendGuard"))
+        // 11-22 (OCR): hands-off approves a sensitive tap the send rules did not recognise; in a cross-app run that
+        // tap may be the send. Both stages make every sensitive action the owner's.
+        assertEquals(2, Regex("override fun requiresOwner\\(request: ActionRequest, observation: Observation\\): Boolean = true").findAll(session).count())
+        assertTrue("and settles delivery like a single-app send", body.contains("sendOutcome = settlement.wrap(::finishSend)"))
+        assertTrue("a Done that settled nothing is not a delivery", body.contains("settlement.verdict(") && body.contains("sendsMessage = true"))
+        val fence = body.indexOf("currentCoroutineContext().isActive")
+        assertTrue("a Stop that raced the new engine stops it before the loop", fence in engine until body.indexOf("DisplayRun("))
         assertTrue("and its own package", body.contains("targetPackageOverride = pkg"))
         val subtaskAt = session.indexOf("private suspend fun runCrossAppSubtask(")
         val subtask = session.substring(subtaskAt, session.indexOf("/** appui is foreground", subtaskAt))

@@ -269,6 +269,16 @@ class EngineSession(
 
         override fun check(request: ActionRequest, fresh: Observation, approval: Approval?): SendProblem =
             SendProblem.NotApproved
+
+        // A fill stage types words read from another app: no sensitive tap in it is approved without a person.
+        override fun requiresOwner(request: ActionRequest, observation: Observation): Boolean = true
+    }
+
+    /** The send stage's guard: the real one, except that every sensitive action needs the owner (see [SendGuard.requiresOwner]). */
+    private val sendStageGuard: SendGuard by lazy {
+        object : SendGuard by sendGuard {
+            override fun requiresOwner(request: ActionRequest, observation: Observation): Boolean = true
+        }
     }
 
     private val mutable = MutableStateFlow(AgentUiState())
@@ -1944,9 +1954,10 @@ class EngineSession(
                     },
                 )
                 val runVision = visionFor(loopClock)
+                val settlement = SendSettled()
                 val run = DisplayRun(
                     engine = engineHandle,
-                    sendOutcome = ::finishSend,
+                    sendOutcome = settlement.wrap(::finishSend),
                     planner = plannerForLoop,
                     displayId = displayId,
                     packageName = p.pkg,
@@ -2004,7 +2015,7 @@ class EngineSession(
                         }
                     },
                 )
-                val result = runCatching { run.run(userText) }.getOrElse {
+                val result = runCatching { settlement.verdict(run.run(userText), p.sendsMessage) }.getOrElse {
                     Log.w("EngineSession", "loop failed", it)
                     dev.pocketagent.agent.display.LoopResult.HandedBack(
                         dev.pocketagent.agent.display.LoopHandback.ENGINE,
@@ -2601,6 +2612,7 @@ class EngineSession(
         "cross_app_stage_unverified" -> TextKey.CrossAppStageUnverified
         "send_unknown" -> TextKey.SendUnknown
         "send_not_sent" -> TextKey.SendNotSent
+        SendSettled.UNCONFIRMED -> TextKey.SendUnconfirmed
         else -> LoopOutcome.intentRefusalKey(detail) ?: dev.pocketagent.agent.crossapp.SendProblemCopy.refusalKey(detail)
     }
 
@@ -2898,16 +2910,23 @@ class EngineSession(
             service.newEngine(
                 taskId = runId,
                 displayId = displayId,
-                sendGuard = sendGuard,
+                sendGuard = sendStageGuard,
                 targetPackageOverride = pkg,
             )
         }.getOrNull() ?: return unverified
+        // 11-22 (OCR): a Stop between the check above and this engine went to the fill stage's engine. The run's job
+        // is cancelled by then; tell the new engine too and end here, before the loop reads or submits anything.
+        if (!kotlinx.coroutines.currentCoroutineContext().isActive) {
+            command(mapOf("cmd" to "stop"))
+            throw kotlinx.coroutines.CancellationException("stopped before the send stage began")
+        }
         Log.i("EngineSession", "cross-app send stage pkg=$pkg")
-        return DisplayRun(
+        val settlement = SendSettled()
+        return settlement.verdict(DisplayRun(
             engine = engineHandle,
             // The same settlement as a single-app send: delivery is classified from the screen and the ledger
             // entry the guard wrote ahead is settled, so an unconfirmed send says so and is never repeated.
-            sendOutcome = ::finishSend,
+            sendOutcome = settlement.wrap(::finishSend),
             planner = planner,
             displayId = displayId,
             packageName = pkg,
@@ -2918,7 +2937,7 @@ class EngineSession(
             emit = { event -> scope.launch { applyStep(event) } },
             waitForOwner = waitForOwner,
             actionIdPrefix = "vd-send",
-        ).run(dev.pocketagent.agent.crossapp.CrossAppSendStage.prompt(plan))
+        ).run(dev.pocketagent.agent.crossapp.CrossAppSendStage.prompt(plan)), sendsMessage = true)
     }
 
     /** Opens [pkg] on the display the run already holds; never on the owner's own screen. */
@@ -3148,7 +3167,17 @@ class EngineSession(
             "agent-approval-end" -> {
                 approvalTimedOut = payload.optString("outcome") == "timeout"
                 if (state.value.waiting is Waiting.Approve) {
-                    mutable.update { it.copy(waiting = null, mood = Mood.Working) }
+                    // 11-22 (OCR): the card went up with the row in NeedsYou, and `busy` counts a row only while it
+                    // is Running — so closing the card alone freed the field while an approved send was still being
+                    // revalidated and dispatched. Card and row change in one update; the terminal agent-flow ends it.
+                    mutable.update { ui ->
+                        val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
+                        ui.copy(
+                            waiting = null, mood = Mood.Working,
+                            rows = if (task?.state != TaskState.NeedsYou) ui.rows
+                            else ui.rows.map { if (it.id == task.id) task.copy(state = TaskState.Running) else it },
+                        )
+                    }
                 }
             }
             "agent-flow" -> {
