@@ -123,6 +123,11 @@ class CrossAppWiringContractTest {
             session.substring(startAt, runSubtaskAt).contains("Row.Task("),
         )
         assertTrue("M0cService accepts a stage target", "targetPackageOverride" in service)
+        val singleAt = session.indexOf("private fun startEngine(")
+        assertTrue(
+            "a single-app task's engine targets the planned package, not the bundled inbox",
+            session.substring(singleAt, startAt).contains("targetPackageOverride = p.pkg"),
+        )
         assertTrue("and uses it for the gate and recipient", "stageTarget:id/title" in service)
     }
 }

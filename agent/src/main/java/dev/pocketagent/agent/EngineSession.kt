@@ -1901,7 +1901,9 @@ class EngineSession(
                 runCare?.muted(p.pkg)
                 val displayId = service.currentTaskDisplay()
                 val engineHandle = runCatching {
-                    service.newEngine(runId, displayId = displayId, sendGuard = sendGuard)
+                    // The engine gates, names and observes the app this task opens. Without it a send to another
+                    // app fell back to the bundled inbox's recipientRef and was refused as effect_unobservable.
+                    service.newEngine(runId, displayId = displayId, sendGuard = sendGuard, targetPackageOverride = p.pkg)
                 }.getOrNull()
                 if (engineHandle == null) {
                     scope.launch { if (activeRunId == runId) failDispatch(texts.text(TextKey.EngineUnreachable)) }
@@ -2948,6 +2950,11 @@ class EngineSession(
                     dev.pocketagent.agent.crossapp.CrossAppProblem.SlotAltered, reconcile = false,
                 )
                 draft?.let(sendDrafts::compose)
+                Log.i(
+                    "EngineSession",
+                    "cross-app draft pkg=${input.pkg} composed=${draft != null} screenSourced=${draft?.screenSourced} " +
+                        "slots=${draft?.slots?.joinToString(",") { it.raw }} bodyLen=${draft?.body?.length ?: 0}",
+                )
                 dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Completed(
                     claimed = input.subtask.produces?.let { mapOf(it to result.answer) } ?: emptyMap(),
                 )
