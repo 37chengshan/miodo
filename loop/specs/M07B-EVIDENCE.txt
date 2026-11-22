@@ -1,0 +1,16 @@
+M07B four-module suite (2026-11-22, final: draft source closure + appui contract tests)
+
+Command (under the heavy lock):
+  bash loop/tools/heavy.sh M07B ./gradlew :m0c-core:test :m0c-lib:testDebugUnitTest :agent:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks
+
+Result: BUILD SUCCESSFUL in 2m 53s, EXIT=0 (no failure lines).
+
+XML sums:
+  m0c-core: 622 tests, 0 failures, 0 errors
+  m0c-lib:  201 tests, 0 failures, 0 errors
+  agent:    971 tests, 0 failures, 0 errors
+  appui:    424 tests, 0 failures, 0 errors
+  TOTAL:   2218 tests, 0 failures
+
+New M07B tests (9, agent JVM): CrossAppRunTest (7) + CrossAppDraftTest (2).
+Updated appui contract test: NoScriptForOtherAppsTest.crossAppPlanAsksBeforeStartingItsFirstTask.

@@ -43,6 +43,17 @@ interface AgentSession {
     fun stop()
     fun allow()
     fun deny()
+
+    /**
+     * M07b: the owner approved the exact app list on the cross-app card.
+     *
+     * [requestId] is the one the card was drawn with; any other id, an id already answered, or one from a finished
+     * run returns [CrossAppAnswer.Stale] and changes nothing. Defaults keep every old fake valid.
+     */
+    fun approveCrossApp(requestId: String): CrossAppAnswer = CrossAppAnswer.Stale
+
+    /** M07b: the owner refused the card. Same id rules as [approveCrossApp]. */
+    fun denyCrossApp(requestId: String): CrossAppAnswer = CrossAppAnswer.Stale
     /** The owner read the handoff card: drop the card, keep the task marked as needing them (the engine already ended). */
     fun dismissHandoff()
     fun reset()

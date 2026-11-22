@@ -101,7 +101,9 @@ class NoScriptForOtherAppsTest {
     }
 
     @Test
-    fun unimplementedCrossAppPlanStopsBeforeStartingItsFirstTask() {
+    fun crossAppPlanAsksBeforeStartingItsFirstTask() {
+        // M07b replaced the temporary "more than one app" refusal with the owner's own card: nothing launches
+        // until the exact request is approved, and a deny ends the task with the old sentence.
         val first = plan("com.android.settings", "Settings")
         val session = session(Planned(first.copy(subtasks = listOf(
             dev.pocketagent.agent.Subtask("Read connection", first.app, first.pkg),
@@ -110,7 +112,22 @@ class NoScriptForOtherAppsTest {
         try {
             session.send("Read the connection and write a draft")
             awaitPlanner(session)
-            assertTrue(session.state.value.rows.none { it is Row.Task })
+            assertTrue("nothing started before approval", session.state.value.rows.none { it is Row.Task })
+            val prompt = session.state.value.crossApp
+            assertTrue("the card lists the plan's apps", prompt != null)
+            assertEquals(
+                listOf("com.android.settings", "dev.pocketagent.m0target"),
+                prompt!!.apps.map { it.pkg },
+            )
+            assertEquals(
+                dev.pocketagent.agent.CrossAppPrompt.State.AwaitingOwner,
+                prompt.state,
+            )
+            assertEquals(
+                dev.pocketagent.agent.CrossAppAnswer.Denied,
+                session.denyCrossApp(prompt.requestId),
+            )
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             assertEquals("This task needs more than one app. Try the steps as separate tasks.", answers(session).last())
         } finally {
             session.close()
