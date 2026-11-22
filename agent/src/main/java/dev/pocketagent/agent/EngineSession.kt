@@ -298,6 +298,18 @@ class EngineSession(
         isLive = { runId -> activeRunId == runId },
     )
 
+    /** M07b: the single-use cross-app confirmation, answered from the UI card. */
+    private val crossAppGate = dev.pocketagent.agent.crossapp.CrossAppGate()
+
+    /** The request the session opened, kept so the answer is validated against the run/epoch it was shown for. */
+    @Volatile
+    private var crossAppRequest: dev.pocketagent.agent.CrossAppPrompt? = null
+
+    /** The staged run currently driving the phone, or null. */
+    @Volatile
+    private var crossAppState: dev.pocketagent.agent.crossapp.StagedCrossAppRun? = null
+
+
     /**
      * M01c: the live window's still picture, with the same run ownership rule as the video.
      *
@@ -1138,14 +1150,40 @@ class EngineSession(
                     pkg = (named as? dev.pocketagent.agent.knowledge.AppNameResolver.Result.Resolved)?.pkg
                         ?: AgentLogic.resolvePackage(planned.pkg, context.packageName, bundledInbox()),
                 )
-                if (p.subtasks.any { it.pkg != p.pkg || it.needs.isNotEmpty() || it.produces != null }) {
-                    mutable.update { ui ->
-                        ui.copy(thinking = false, mood = Mood.Tripped,
-                            rows = ui.rows + Row.Assistant(++seq, texts.text(TextKey.CrossAppUnavailable)))
+                // M07b: a cross-app or slot-carrying plan needs the owner's own card before any second app is
+                // opened. The card lists the plan's apps in order; approve/deny carry the one request id.
+                if (dev.pocketagent.agent.crossapp.CrossAppPolicy.requiresCard(p)) {
+                    val apps = dev.pocketagent.agent.crossapp.CrossAppPolicy.apps(p) { pkg, name ->
+                        appLabelFor(pkg, p.copy(pkg = pkg, app = name))
                     }
-                    finishCheckpoint("cross_app_unavailable")
-                    reportWindowInterrupted()
-                    drainQueue()
+                    val requestId = UUID.randomUUID().toString()
+                    val prompt = crossAppGate.open(requestId, "cross-$requestId", conversationEpoch, apps)
+                    crossAppRequest = prompt
+                    mutable.update { ui ->
+                        ui.copy(thinking = false, mood = Mood.Waiting, crossApp = prompt)
+                    }
+                    finishCheckpoint("cross_app_awaiting_owner")
+                    val tokenAtOpen = token
+                    scope.launch {
+                        val answer = crossAppGate.await()
+                        if (token != tokenAtOpen || tokenAtOpen != sendToken) return@launch
+                        crossAppRequest = null
+                        val approved = (crossAppGate.prompt?.state as? dev.pocketagent.agent.CrossAppPrompt.State.Approved)
+                            ?.approvedPkgs.orEmpty()
+                        if (answer == dev.pocketagent.agent.CrossAppAnswer.Approved && approved.isNotEmpty()) {
+                            mutable.update { it.copy(mood = Mood.Working) }
+                            startCrossApp(text, p, dev.pocketagent.agent.AllowedApps(approved))
+                        } else {
+                            mutable.update { ui ->
+                                ui.copy(thinking = false, mood = Mood.Tripped,
+                                    crossApp = crossAppGate.prompt,
+                                    rows = ui.rows + Row.Assistant(++seq, texts.text(TextKey.CrossAppUnavailable)))
+                            }
+                            finishCheckpoint("cross_app_denied")
+                            reportWindowInterrupted()
+                            drainQueue()
+                        }
+                    }
                     return@onSuccess
                 }
                 plan = p
@@ -2631,6 +2669,190 @@ class EngineSession(
      */
     private fun bundledInbox(): Boolean = engine()?.inboxActivityClass() != null
 
+    /**
+     * M07b: the staged run, after the owner approved the app list.
+     *
+     * One task display for the whole run; each subtask is one existing agent loop on that display, in the plan's
+     * order. The cross-app state machine owns the slots and the switches; this function owns the phone.
+     */
+    private fun startCrossApp(userText: String, p: AgentPlan, approved: dev.pocketagent.agent.AllowedApps) {
+        runCatching { routines.runStarted() }
+        val service = engine()
+        if (service == null) {
+            failDispatch(texts.text(TextKey.EngineUnreachable))
+            return
+        }
+        val runId = "m1-${UUID.randomUUID().toString().take(8)}"
+        activeRunId = runId
+        liveStreamGate.begin(runId)
+        beginProgress(runId)
+        publishProgress(RunProgress(runId, dev.pocketagent.agent.display.RunPhase.Connecting, app = appLabelOf(p), sinceMs = clock()))
+        runCatching {
+            checkpoints.write(
+                dev.pocketagent.resume.RunCheckpoint(
+                    runId = runId, goal = userText, app = p.app.ifBlank { p.pkg }, pkg = p.pkg,
+                    startedAtMs = clock(), updatedAtMs = clock(),
+                ),
+            )
+        }
+        accepted = true
+        receiptJob?.cancel()
+        AgentRunService.start(context)
+        val plannerForLoop = runCatching { modelDisplayPlanner(p.pkg) }.getOrElse {
+            activeRunId = null
+            endProgress()
+            AgentRunService.stop(context)
+            updateTask(TaskState.Failed, ended = true)
+            mutable.update {
+                it.copy(mood = Mood.Tripped, thinking = false,
+                    rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.PlannerUnconfigured)))
+            }
+            return
+        }
+        val mode = activeRunMode
+        loopJob = scope.launch(LoopDispatcher.single) {
+            var release: (suspend () -> Unit)? = null
+            try {
+                val screen = startTaskDisplay(mode, runId)
+                if (!screen.run) return@launch
+                release = screen.release
+                if (screen.ask != null && !confirmOpenOnOwnerScreen(runId, screen.ask)) return@launch
+                val displayId = service.currentTaskDisplay()
+                val engineHandle = runCatching { service.newEngine(runId, displayId = displayId, sendGuard = sendGuard) }.getOrNull()
+                    ?: return@launch
+                val observer = dev.pocketagent.agent.display.RunObserver(
+                    store = recordStore,
+                    runId = runId,
+                    onVerdict = { verified -> verdictForRun = verified },
+                    progressSink = { progress -> publishProgress(progress) },
+                )
+                runObserver = observer
+                val wallClock = object : dev.pocketagent.contracts.Clock {
+                    override fun now(): Long = System.currentTimeMillis()
+                }
+                val staged = dev.pocketagent.agent.crossapp.StagedCrossAppRun(
+                    runId = runId,
+                    plan = p,
+                    allowed = approved,
+                    displayId = displayId,
+                    now = wallClock::now,
+                    launch = { pkg -> launchPkgOnTaskDisplay(service, pkg) },
+                    observe = { runCatching { engineHandle.observeForLoop() }.getOrNull() },
+                    runStep = { input -> runCrossAppSubtask(engineHandle, plannerForLoop, displayId, p, input, runId, observer, wallClock) },
+                )
+                crossAppState = staged
+                when (val result = staged.run()) {
+                    is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Completed -> {
+                        updateTask(TaskState.Done, ended = true)
+                        mutable.update {
+                            it.copy(mood = Mood.Done,
+                                rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.LoopDone, p.title)))
+                        }
+                    }
+                    is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.NeedsOwner -> {
+                        updateTask(TaskState.NeedsYou, ended = true)
+                        mutable.update {
+                            it.copy(mood = Mood.Tripped,
+                                rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.CrossAppUnavailable)))
+                        }
+                    }
+                    is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Failed -> {
+                        updateTask(TaskState.Failed, ended = true)
+                        mutable.update {
+                            it.copy(mood = Mood.Tripped,
+                                rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.CrossAppUnavailable)))
+                        }
+                    }
+                    dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Cancelled, is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Refused -> {
+                        updateTask(TaskState.Stopped, ended = true)
+                    }
+                }
+            } finally {
+                crossAppState = null
+                release?.let { runCatching { it.invoke() } }
+                endProgress()
+                runObserver = null
+                if (activeRunId == runId) activeRunId = null
+                AgentRunService.stop(context)
+            }
+        }
+    }
+
+    /** Opens [pkg] on the display the run already holds; never on the owner's own screen. */
+    private fun launchPkgOnTaskDisplay(service: dev.pocketagent.m0c.M0cService, pkg: String): Boolean {
+        if (dev.pocketagent.engine.AppBlocklist.blocked(pkg)) return false
+        val resolved = when (val r = apps(pkg)) {
+            is InstalledApps.Result.Ready -> r.target
+            is InstalledApps.Result.Refused -> return false
+        }
+        val own = resolved.pkg == context.packageName
+        val activity = (if (own) service.inboxActivityClass() else resolved.activity) ?: return false
+        return runCatching { service.launchOnTaskDisplay(pkg, activity) }.getOrDefault(false)
+    }
+
+    /**
+     * One subtask on the already-open display: the same single-app loop, with the slot values it needs in the
+     * prompt. Its final answer is the claimed value for the slot it produces; the state machine verifies that
+     * against the screen, so an invented answer cannot become evidence.
+     */
+    private suspend fun runCrossAppSubtask(
+        engineHandle: dev.pocketagent.engine.ApprovalEngine,
+        planner: dev.pocketagent.agent.display.DisplayPlanner,
+        displayId: Int,
+        plan: AgentPlan,
+        input: dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepInput,
+        runId: String,
+        observer: dev.pocketagent.agent.display.RunObserver,
+        clock: dev.pocketagent.contracts.Clock,
+    ): dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome {
+        val label = appLabelFor(input.pkg, plan)
+        val prompt = buildString {
+            append(input.subtask.title)
+            if (input.slots.isNotEmpty()) {
+                append("\n\nUse these observed values exactly; do not retype them from memory:")
+                input.slots.forEach { (name, value) -> append("\n- ").append(name).append(": \"").append(value).append('"') }
+            }
+            if (input.missingSlots.isNotEmpty()) {
+                append("\n\nThese values are missing and cannot be invented: ")
+                append(input.missingSlots.joinToString(", "))
+                append(". Ask the owner instead.")
+            }
+            input.subtask.produces?.let {
+                append("\n\nWhen this step is done, answer with only the exact value you read for ")
+                append(it.raw).append(';')
+            }
+        }
+        val run = DisplayRun(
+            engine = engineHandle,
+            planner = planner,
+            displayId = displayId,
+            packageName = input.pkg,
+            appName = label,
+            runId = runId,
+            observer = observer,
+            clock = clock,
+            emit = { event -> scope.launch { applyStep(event) } },
+            waitForOwner = waitForOwner,
+        )
+        return when (val result = run.run(prompt)) {
+            is dev.pocketagent.agent.display.LoopResult.Done ->
+                dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Completed(
+                    claimed = input.subtask.produces?.let { mapOf(it to result.answer) } ?: emptyMap(),
+                )
+            is dev.pocketagent.agent.display.LoopResult.Ask ->
+                // An owner question mid-stage ends the stage; the answer is not a screen observation.
+                dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Failed(
+                    dev.pocketagent.agent.crossapp.CrossAppProblem.SlotMissing,
+                    reconcile = false,
+                )
+            is dev.pocketagent.agent.display.LoopResult.HandedBack ->
+                dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Failed(
+                    dev.pocketagent.agent.crossapp.CrossAppProblem.SlotMissing,
+                    reconcile = result.reason == dev.pocketagent.agent.display.LoopHandback.UNCERTAIN,
+                )
+        }
+    }
+
     /** appui is foreground when the owner sends, so opening the target is allowed here. */
     private fun launchTargetFromForeground(p: AgentPlan) {
         // Belt and braces: even a caller that forgot the check above cannot bring a blocked app forward.
@@ -2841,6 +3063,24 @@ class EngineSession(
         if (!command(mapOf("cmd" to "deny"))) say(texts.text(TextKey.CommandNotDelivered))
     }
 
+    override fun approveCrossApp(requestId: String): dev.pocketagent.agent.CrossAppAnswer {
+        val shown = crossAppRequest ?: return dev.pocketagent.agent.CrossAppAnswer.Stale
+        return answerCrossApp(crossAppGate.approve(requestId, shown.runId, shown.epoch))
+    }
+
+    override fun denyCrossApp(requestId: String): dev.pocketagent.agent.CrossAppAnswer {
+        val shown = crossAppRequest ?: return dev.pocketagent.agent.CrossAppAnswer.Stale
+        return answerCrossApp(crossAppGate.deny(requestId, shown.runId, shown.epoch))
+    }
+
+    /** Puts the gate's current card (or its settled state) into the UI state; a stale answer changes nothing. */
+    private fun answerCrossApp(answer: dev.pocketagent.agent.CrossAppAnswer): dev.pocketagent.agent.CrossAppAnswer {
+        if (answer != dev.pocketagent.agent.CrossAppAnswer.Stale) {
+            mutable.update { it.copy(crossApp = crossAppGate.prompt) }
+        }
+        return answer
+    }
+
     override fun dismissHandoff() {
         if (state.value.waiting != Waiting.Handoff) return
         mutable.update { it.copy(waiting = null, mood = Mood.Ready) }
@@ -2867,6 +3107,9 @@ class EngineSession(
             liveFrames.end(runId)
             streamWork.launch { closeLiveStreamResources(runId) }
         }
+        // M07b: a stop uses up the cross-app request; the card can never be approved afterwards.
+        crossAppGate.cancel()
+        mutable.update { it.copy(crossApp = crossAppGate.prompt) }
         val hadRun = activeRunId != null
         receiptJob?.cancel()
         // Keep activeRunId: the engine's terminal agent-flow for this run must
@@ -2951,6 +3194,9 @@ class EngineSession(
 
     override fun reset() {
         conversationEpoch++
+        // M07b: a new conversation cancels the old run's cross-app request.
+        crossAppGate.cancel()
+        mutable.update { it.copy(crossApp = crossAppGate.prompt) }
         pendingMemoryUndo = null
         // A new conversation starts empty: the old one's waiting lines belong to it, not to this blank page.
         followUps.dropConversation(conversationId)

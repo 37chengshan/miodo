@@ -1,0 +1,18 @@
+M07B four-module suite (2026-11-21, final code)
+
+Command (under the heavy lock):
+  bash loop/tools/heavy.sh M07B ./gradlew :m0c-core:test :m0c-lib:testDebugUnitTest :agent:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks
+
+Result: BUILD SUCCESSFUL in 2m 24s, EXIT=0 (no failure lines).
+
+XML sums:
+  m0c-core: 622 tests, 0 failures, 0 errors
+  m0c-lib:  201 tests, 0 failures, 0 errors
+  agent:    969 tests, 0 failures, 0 errors
+  appui:    424 tests, 0 failures, 0 errors
+  TOTAL:   2216 tests, 0 failures
+
+New M07B tests: CrossAppRunTest (7, agent JVM, crossapp/ClosedRunTest package dev.pocketagent.agent.crossapp).
+Updated appui contract test: NoScriptForOtherAppsTest.crossAppPlanAsksBeforeStartingItsFirstTask (was the temporary-refusal pin).
+Note: EngineLiveFrameTest.runEndAndStopClearFrame's 1,200-char source window was restored by moving the cross-app
+cancel lines after liveFrames.end; its assertions were not changed.

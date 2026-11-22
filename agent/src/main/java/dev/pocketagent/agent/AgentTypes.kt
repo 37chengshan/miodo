@@ -130,6 +130,35 @@ sealed interface Waiting {
 
 enum class Mood { Ready, Thinking, Working, Waiting, Done, Tripped }
 
+/** One app on the cross-app confirmation card, in the plan's own order. */
+data class CrossAppApp(val title: String, val pkg: String)
+
+/**
+ * M07b: the owner's confirmation to use more than one app in this run.
+ *
+ * A separate card from a send approval: approving it says "these apps may be opened", never "send this message".
+ * One [requestId] is valid for one answer; the UI passes the exact id it rendered.
+ */
+data class CrossAppPrompt(
+    val requestId: String,
+    val runId: String,
+    val epoch: Long,
+    /** Plan order: the plan's own app first, then each subtask's, deduplicated by pkg. */
+    val apps: List<CrossAppApp>,
+    val state: State = State.AwaitingOwner,
+) {
+    sealed interface State {
+        data object AwaitingOwner : State
+        data class Approved(val approvedPkgs: Set<String>) : State
+        data object Denied : State
+        /** The run ended before the owner answered; the id can never be used. */
+        data object Cancelled : State
+    }
+}
+
+/** The owner's answer to a cross-app card: a stale id changed nothing. */
+enum class CrossAppAnswer { Approved, Denied, Stale }
+
 data class AgentUiState(
     val rows: List<Row> = emptyList(),
     val mood: Mood = Mood.Ready,
@@ -144,6 +173,8 @@ data class AgentUiState(
      * stopped, so a stale phase never outlives its task.
      */
     val progress: dev.pocketagent.agent.display.RunProgress? = null,
+    /** M07b: the independent cross-app confirmation card, or null. */
+    val crossApp: CrossAppPrompt? = null,
     val ownerCompletedTaskId: Long? = null,
     val memoryUndoRowId: Long? = null,
 ) {
