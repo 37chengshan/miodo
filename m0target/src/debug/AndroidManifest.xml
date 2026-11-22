@@ -16,6 +16,9 @@
                 <action android:name="dev.pocketagent.m0target.RELABEL_SAFE" />
                 <action android:name="dev.pocketagent.m0target.MOVE_SEND" />
                 <action android:name="dev.pocketagent.m0target.SET_SLOW_SET_TEXT" />
+                <action android:name="dev.pocketagent.m0target.SET_ROUTE" />
+                <action android:name="dev.pocketagent.m0target.ADD_BUBBLE" />
+                <action android:name="dev.pocketagent.m0target.DUMP_A11Y" />
             </intent-filter>
         </receiver>
     </application>
