@@ -118,10 +118,17 @@ fun FloatingLive(
             val span = (bottomLimit - size.height - top).coerceAtLeast(0f)
             return Offset(x, top + span * yFraction)
         }
-        LaunchedEffect(size, area, top, bottomLimit, rightSide, yFraction, collapsed) { if (size.width > 0) pos.animateTo(rest(), spring(.8f, 380f)) }
+        // The first placement is a snap, and the window stays invisible until then: animating from Offset.Zero made it
+        // fly in from the top-left corner every time a task started (5560, 2026-11-21).
+        var placed by remember { mutableStateOf(false) }
+        LaunchedEffect(size, area, top, bottomLimit, rightSide, yFraction, collapsed) {
+            if (size.width <= 0) return@LaunchedEffect
+            if (placed) pos.animateTo(rest(), spring(.8f, 380f)) else { pos.snapTo(rest()); placed = true }
+        }
         Box(
             Modifier
                 .offset { IntOffset(pos.value.x.roundToInt(), pos.value.y.roundToInt()) }
+                .graphicsLayer { alpha = if (placed) 1f else 0f }
                 .onSizeChanged { size = it }
                 .pointerInput(Unit) {
                     detectDragGestures(
@@ -232,12 +239,14 @@ fun frameAspect(frame: LiveFrame?, stream: LiveStream? = null): Float =
 
 /** The video: a TextureView (it clips and scales with Compose, unlike a SurfaceView) whose Surface the stream draws on. */
 @Composable
-private fun StreamView(stream: LiveStream, modifier: Modifier) {
+private fun StreamView(stream: LiveStream, modifier: Modifier, painted: Boolean = true, onPainted: () -> Unit = {}) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val fps by dev.pocketagent.appui.ui.LiveFpsPref.current.collectAsState()
     LaunchedEffect(Unit) { dev.pocketagent.appui.ui.LiveFpsPref.load(ctx) }
     LaunchedEffect(stream, fps) { stream.setFps(fps) }
     var surface by remember { mutableStateOf<android.view.Surface?>(null) }
+    // The listener is made once with the view; a new stream (and its own "painted" flag) must still be reached.
+    val paintedNow by androidx.compose.runtime.rememberUpdatedState(onPainted)
     DisposableEffect(stream, surface) {
         val s = surface
         if (s != null) stream.attach(s)
@@ -245,14 +254,15 @@ private fun StreamView(stream: LiveStream, modifier: Modifier) {
     }
     androidx.compose.ui.viewinterop.AndroidView(factory = { c ->
         android.view.TextureView(c).apply {
+            isOpaque = false
             surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) { surface = android.view.Surface(st) }
                 override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
                 override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean { surface?.let { stream.detach(it); it.release() }; surface = null; return true }
-                override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+                override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) { paintedNow() }
             }
         }
-    }, modifier)
+    }, modifier, update = { it.alpha = if (painted) 1f else 0f })
 }
 
 /**
@@ -264,17 +274,19 @@ fun FramePicture(frame: LiveFrame?, modifier: Modifier = Modifier, showTap: Bool
     val t = tint
     val reduce = rememberReducedMotion()
     Box(modifier.background(Color(0xFF111214)), contentAlignment = Alignment.Center) {
-        if (stream != null) {
-            StreamView(stream, Modifier.fillMaxSize())
-        } else if (frame == null) {
-            BasicText(stringResource(R.string.live_waiting_frame), Modifier.padding(8.dp),
-                style = TextStyle(color = Color.White.copy(alpha = .6f), fontSize = IosType.caption2))
-            return@Box
+        // Until the video's first picture lands, the newest still (or the waiting line) shows through instead of a
+        // black block; the video then covers it.
+        var painted by remember(stream) { mutableStateOf(false) }
+        if (stream == null || !painted) {
+            if (frame == null) {
+                BasicText(stringResource(R.string.live_waiting_frame), Modifier.padding(8.dp),
+                    style = TextStyle(color = Color.White.copy(alpha = .6f), fontSize = IosType.caption2))
+            } else {
+                val image = remember(frame.seq) { frame.image.asImageBitmap() }
+                Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
         }
-        if (stream == null && frame != null) {
-            val image = remember(frame.seq) { frame.image.asImageBitmap() }
-            Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        }
+        if (stream != null) StreamView(stream, Modifier.fillMaxSize(), painted = painted, onPainted = { if (!painted) painted = true })
         val tap = frame?.tap
         if (showTap && tap != null) {
             val k = remember(frame.seq) { Animatable(if (reduce) 1f else 0f) }
