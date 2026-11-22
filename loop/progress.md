@@ -63,3 +63,12 @@
   - 修掉的崩溃：直播解码器 attach/offer 竞态（3064aa6）；helper pa-frames 在拆 display 时 "Image is already closed"（b81bec1）。
   - 未验 / 遗留：vivo L4；真微信；重启/UNKNOWN 一腿上真机；未做 OCR 复核（发送路径属大迭代）；A 阶段 front-unverified 偶发 3/~12（宿主 load 18–25 时，已加 last= 日志待下次定位）。
   - 验收阻塞（叫 tt 上 vivo 前必须处理）：auth_cancel 后卡片「Allow and unlock」还亮约 20s，晚点会显示「你没允许」（不实）；owner 授权窗口 30s 对真人偏紧；卡片 App 行显示原始包名（replay 计划）。
+
+- 2026-11-22 09:12 PST 主控 5560（ui/walk-1120），接上条：
+  - 验收阻塞三项已修（f24866e）：卡片随 agent-approval-end 关闭、超时文案不再说「你没允许」、授权窗口 90s（< 审批 TTL 120s）、App 行显示阶段名。5560 实测：不理 90s 关卡+超时文案；49s 允许→发出；拒绝 ~1s 关卡；App 行「M0 Inbox」。
+  - 参考 app 近期更新移植：PhoneGo c7c121c need_verification + 连续 6 次滚动上限（d4bac6b）、PhoneGo 聊天存储原子写 + .bak（FileChatStorage）、Mika 3f83a39b RICH_NAMED（633b82c）；吉祥物帧缓存大 clip 不常驻（MascotFrameCache）。不搬：Mika 中文两端对齐（气泡 UI 不合适）、Poki 衣橱 UI。
+  - UI 打磨（c651dcc、a048ea4）：卡片折入时最新一行被压在卡下、设置行「Model & key」被长值挤断、提示条圆点对齐、启动被拒文案里的枚举名「not_installed」。截图：zh 浅 411dp、EN 深 360dp+1.3x、zh 深。
+  - OCR 复核（openai/gpt-6.2-sol，7fa3907..a5cad44 范围；30 分钟预算中止：12 文件完成，DisplayRun.kt/SendDrafts.kt 未审完；中高 32 条）。已修：#17 规划器清掉分阶段发送的收件人（真模型跨应用发送永远不发、却报完成）33d7d54；#31 授权晚到被 deadline_exceeded（f24866e 引入）b9b7f2c；#14 关卡后 busy=false（f24866e 引入）、#11 无结算也报「已发送」（单应用同样）、#28 免打扰下未识别为发送的敏感点按被自动批准、#26 收件人核对是自比、#13 停止与发送阶段引擎竞态 c6ec765；#5 解码器 IOException 6839a27。
+  - 5560 实测 #31：发送阶段规划停 40s，卡后 64s 授权（距 deadline 设定 ~105s）→ 恰好发出 1 次，「完成了：已发送给 测试收件人」，ledger delivered（449757e 加 replay pause:）。临时 PIN 已清。
+  - 延后/已知：#12/#19 Dispatching 写在 prepare 前（偏安全，只会挡重放）；#23 只有自带/调试 app 有可信会话路由 → 真微信目前到不了确认；#0/#15/#22 超时文案依赖广播先到（只影响措辞）；未被识别为敏感的发送控件仍可能直接发出（填写阶段同）；#3/#4 helper reader close 竞态；#6–#9 直播解码锁；#16 #24 #25 #29 #30 #1 #2。
+  - heavy 2558/0（--rerun-tasks）。
