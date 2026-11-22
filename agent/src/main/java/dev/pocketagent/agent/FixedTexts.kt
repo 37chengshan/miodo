@@ -164,6 +164,8 @@ object FixedTexts : Texts {
         TextKey.SettingsOwnerNameCleared -> "Got it — no special name for you."
         TextKey.SettingsThemeSet -> "${args.getOrNull(0)} mode is on."
         TextKey.SettingsFpsSet -> "Target set to ${args.getOrNull(0)} fps for the next preview."
+        TextKey.SettingsDelightOn -> "Easter eggs are on — I may pop up now and then."
+        TextKey.SettingsDelightOff -> "Easter eggs are off — I'll keep it quiet, and Settings can turn them back on."
         TextKey.SettingsFailed -> "That didn't save; nothing changed."
         TextKey.SettingsOpen -> "Opening settings."
         TextKey.SettingsUnclear -> "I didn't catch which setting that was — say it again?"

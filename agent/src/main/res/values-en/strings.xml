@@ -156,6 +156,8 @@
     <string name="agent_settings_owner_name_cleared">Got it — no special name for you.</string>
     <string name="agent_settings_theme_set">%1$s mode is on.</string>
     <string name="agent_settings_fps_set">Target set to %1$s fps for the next preview.</string>
+    <string name="agent_settings_delight_on">Easter eggs are on — I may pop up now and then.</string>
+    <string name="agent_settings_delight_off">Easter eggs are off — I\'ll keep it quiet, and Settings can turn them back on.</string>
     <string name="agent_settings_failed">That didn\'t save; nothing changed.</string>
     <string name="agent_settings_open">Opening settings.</string>
     <string name="agent_settings_unclear">I didn\'t catch which setting that was — say it again?</string>

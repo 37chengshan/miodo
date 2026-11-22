@@ -13,6 +13,7 @@ import dev.pocketagent.appui.ui.MAX_NAME
 import dev.pocketagent.appui.ui.Names
 import dev.pocketagent.appui.ui.ThemeMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -113,5 +114,28 @@ class AppSettingsPortTest {
         // One constant, read by the card and by the settings parser; a divergence would make a name acceptable in
         // one entry point and refused in the other.
         assertEquals(dev.pocketagent.agent.settings.SettingId.NAME_MAX, MAX_NAME)
+    }
+
+    @Test
+    fun theDelightSwitchIsTheSameStoreThePolicyReads() {
+        // M13a: `delight.enabled` is a setting the owner can say, and the mascot policy reads the same file. Writing
+        // it here must be what the policy sees on its next decision — a second copy of the switch would let the
+        // sentence say "off" while the cat kept waving.
+        val port = AppSettingsPort(context)
+        val prefs = dev.pocketagent.appui.mascot.DelightPrefs(
+            dev.pocketagent.secrets.PrefsKeyValueStore(
+                context.getSharedPreferences(dev.pocketagent.appui.mascot.DelightPrefs.PREFS, Context.MODE_PRIVATE),
+            ),
+        )
+        assertTrue("on by default", prefs.enabled)
+
+        val off = port.write(SettingChange(SettingId.DelightEnabled, "off"))
+        assertTrue("the write was read back: $off", off is SettingWriteResult.Written)
+        assertFalse("the policy's switch is off too", prefs.enabled)
+        assertEquals("and a query answers off", "off", port.read(setOf(SettingId.DelightEnabled))[SettingId.DelightEnabled])
+
+        assertTrue(port.write(SettingChange(SettingId.DelightEnabled, "on")) is SettingWriteResult.Written)
+        assertTrue("and back on", prefs.enabled)
+        assertEquals("on", port.read(setOf(SettingId.DelightEnabled))[SettingId.DelightEnabled])
     }
 }

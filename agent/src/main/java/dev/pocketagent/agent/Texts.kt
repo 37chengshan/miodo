@@ -422,6 +422,12 @@ enum class TextKey {
     SettingsThemeSet,
     /** "Target set to %1$s fps for the next preview." — live.fps was set. */
     SettingsFpsSet,
+
+    /** M13a: "Easter eggs are on" — the cat may pop up now and then. */
+    SettingsDelightOn,
+
+    /** M13a: "Easter eggs are off" — quiet from now on, and the settings page can still turn them back on. */
+    SettingsDelightOff,
     /** "That didn't save; nothing changed." — the write or its read-back did not hold. */
     SettingsFailed,
     /** "Opening settings." — a settings page was requested; navigation is the host's job. */

@@ -9,7 +9,9 @@ import dev.pocketagent.agent.settings.SettingsPage
 import dev.pocketagent.agent.settings.SettingsPort
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.ui.AppearancePrefs
+import dev.pocketagent.appui.mascot.DelightPrefs
 import dev.pocketagent.appui.ui.LiveFpsPref
+import dev.pocketagent.secrets.PrefsKeyValueStore
 
 /**
  * M04: the first batch of Miodo's own settings, read and written through the stores the pages already use.
@@ -38,6 +40,11 @@ class AppSettingsPort(
     private val look = app.getSharedPreferences(AppearancePrefs.PREFS, Context.MODE_PRIVATE)
     private val main = app.getSharedPreferences(SettingsKeys.APP, Context.MODE_PRIVATE)
 
+    /** The same file the mascot's policy reads: one store, so the sentence and the page cannot disagree. */
+    private val delight = DelightPrefs(
+        PrefsKeyValueStore(app.getSharedPreferences(DelightPrefs.PREFS, Context.MODE_PRIVATE)),
+    )
+
     override fun read(ids: Set<SettingId>): Map<SettingId, String?> = ids.associateWith { id ->
         when (id) {
             // Effective values, not raw ones: an unset agent name is the app's own name on screen, and a query
@@ -51,6 +58,7 @@ class AppSettingsPort(
                 val fps = main.getInt(LiveFpsPref.KEY, DEFAULT_FPS)
                 if (fps.toString() in SettingId.FPS) fps.toString() else DEFAULT_FPS.toString()
             }
+            SettingId.DelightEnabled -> if (delight.enabled) "on" else "off"
         }
     }
 
@@ -64,6 +72,7 @@ class AppSettingsPort(
                     ?: return SettingWriteResult.Failed(SettingProblem.InvalidValue)
                 main.edit().putInt(LiveFpsPref.KEY, fps).apply()
             }
+            SettingId.DelightEnabled -> delight.enabled = change.value == "on"
         }
         // Read back what the store *holds*, not the effective value: clearing a name stores "" and a getter that
         // falls back to the app name would then look like the write was ignored.
@@ -82,6 +91,7 @@ class AppSettingsPort(
         SettingId.OwnerName -> names.getString(SettingsKeys.NAMES_USER, "").orEmpty()
         SettingId.Theme -> look.getString(AppearancePrefs.K_MODE, null)
         SettingId.LiveFps -> main.getInt(LiveFpsPref.KEY, -1).toString()
+        SettingId.DelightEnabled -> if (delight.enabled) "on" else "off"
     }
 
     private companion object {

@@ -182,6 +182,8 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.SettingsOwnerNameCleared -> R.string.agent_settings_owner_name_cleared
         TextKey.SettingsThemeSet -> R.string.agent_settings_theme_set
         TextKey.SettingsFpsSet -> R.string.agent_settings_fps_set
+        TextKey.SettingsDelightOn -> R.string.agent_settings_delight_on
+        TextKey.SettingsDelightOff -> R.string.agent_settings_delight_off
         TextKey.SettingsFailed -> R.string.agent_settings_failed
         TextKey.SettingsOpen -> R.string.agent_settings_open
         TextKey.SettingsUnclear -> R.string.agent_settings_unclear

@@ -3,6 +3,18 @@
     <string name="app_name">喵办</string>
     <string name="service_description">喵办用无障碍服务执行你交代的任务</string>
     <string name="agent_name">喵办</string>
+    <!-- M13a: the cat's little answers. Their ids are also the DelightText enum's resources. -->
+    <string name="delight_meow">喵～</string>
+    <string name="delight_purr">你听见我呼噜了吗？</string>
+    <string name="delight_high_five">击掌！</string>
+    <string name="delight_nap">眯一小会儿</string>
+    <string name="delight_goodnight">晚安～我在纸箱里守着你的手机 🌙</string>
+    <string name="delight_setup_done">都设好啦，开工！</string>
+    <string name="delight_name_saved">这个名字，我记住啦</string>
+    <string name="delight_first_live">我在看着呢</string>
+    <string name="delight_outfit">先这样看看</string>
+    <string name="delight_memory_back">找回来了</string>
+    <string name="delight_owner_done">你收尾的样子很帅</string>
     <string name="hello_morning">早上好</string>
     <string name="hello_afternoon">下午好</string>
     <string name="hello_evening">晚上好</string>
