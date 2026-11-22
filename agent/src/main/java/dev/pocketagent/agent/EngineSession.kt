@@ -1577,7 +1577,7 @@ class EngineSession(
             val end = runCatching { reader.run() }.getOrElse {
                 dev.pocketagent.m0c.display.LiveStreamReader.End.Error(it.javaClass.simpleName)
             }
-            Log.i("EngineSession", "live-stream end run=$runId end=$end")
+            Log.i("EngineSession", "live-stream end run=$runId end=$end stats=${channel.stats()}")
             stopLiveStream(runId)
         }, "pa-live-$runId").apply { isDaemon = true }
 

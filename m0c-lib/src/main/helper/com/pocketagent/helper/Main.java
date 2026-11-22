@@ -346,7 +346,14 @@ public final class Main {
         android.os.HandlerThread frameThread = new android.os.HandlerThread("pa-frames");
         frameThread.start();
         final Bitmap[] latest = new Bitmap[1];
+        // The bitmap replaced last time. Recycling waits one more frame because the encoder's hardware
+        // canvas may still be uploading it on the render thread after unlockCanvasAndPost returns.
+        final Bitmap[] retired = new Bitmap[1];
         final android.os.Handler frameWrites = new android.os.Handler(frameThread.getLooper());
+        // The display has one surface (the ImageReader). The live stream is fed from the same pictures:
+        // every new image is also drawn onto the encoder's input surface, so stills and the stream never
+        // fight over the display (2026-11-21, 5560: the encoder surface was never attached, offered=0).
+        final Encoder encoder = new Encoder(width, height, display.getDisplay().getRefreshRate());
         reader.setOnImageAvailableListener(r -> {
             Image image = r.acquireLatestImage();
             if (image == null) return;
@@ -355,15 +362,16 @@ public final class Main {
                         image.getWidth(), image.getHeight(), Bitmap.Config.ARGB_8888);
                 bitmap.copyPixelsFromBuffer(image.getPlanes()[0].getBuffer());
                 synchronized (latest) {
-                    if (latest[0] != null) latest[0].recycle();
+                    if (retired[0] != null) retired[0].recycle();
+                    retired[0] = latest[0];
                     latest[0] = bitmap;
+                    encoder.draw(bitmap, false);
                 }
             } finally {
                 image.close();
             }
         }, new android.os.Handler(frameThread.getLooper()));
 
-        Encoder encoder = new Encoder(width, height, display.getDisplay().getRefreshRate());
 
         // A line a second. A helper with nothing to do otherwise writes nothing, and a closed stdout is
         // only detectable on a write: without this, an app that died while the task sat idle left the
@@ -469,6 +477,11 @@ public final class Main {
                     }
                 }
                 String verdict = encoder.start(requested);
+                frameWrites.post(() -> {
+                    synchronized (latest) {
+                        if (latest[0] != null) encoder.draw(latest[0], true);
+                    }
+                });
                 emit(verdict);
                 System.out.flush();
                 continue;
@@ -488,6 +501,12 @@ public final class Main {
             // one when it attaches, so a window opened mid-stream is not left waiting for the next GOP.
             if (line.startsWith("keyframe")) {
                 encoder.requestKeyframe();
+                // A static screen produces no new image, so the requested I frame would never come: repaint.
+                frameWrites.post(() -> {
+                    synchronized (latest) {
+                        if (latest[0] != null) encoder.draw(latest[0], true);
+                    }
+                });
                 emit("KEYFRAME");
                 System.out.flush();
                 continue;
@@ -602,6 +621,30 @@ public final class Main {
             }
         }
 
+        private long lastDrawMs;
+
+        /**
+         * Paints one display picture onto the encoder's input surface, at most [fps] times a second
+         * unless [force] (a keyframe request or a fresh stream must get a picture even on a still screen).
+         */
+        synchronized void draw(Bitmap bitmap, boolean force) {
+            if (!running || inputSurface == null || bitmap.isRecycled()) return;
+            long now = android.os.SystemClock.uptimeMillis();
+            if (!force && now - lastDrawMs < 1000L / Math.max(clampFps(fps), 1)) return;
+            lastDrawMs = now;
+            try {
+                android.graphics.Canvas canvas = inputSurface.lockHardwareCanvas();
+                try {
+                    canvas.drawBitmap(bitmap, 0f, 0f, null);
+                } finally {
+                    inputSurface.unlockCanvasAndPost(canvas);
+                }
+            } catch (Throwable t) {
+                emit("STREAM_ERROR draw " + t);
+                System.out.flush();
+            }
+        }
+
         synchronized void stop() {
             running = false;
             try {
@@ -650,6 +693,10 @@ public final class Main {
          */
         private void pump(MediaCodec localCodec) {
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            // The codec emits its config once, possibly before the app has connected: keep it and send it
+            // first to whichever client is connected, or the decoder never gets its csd and stays black.
+            byte[] lastConfig = null;
+            Socket configSentTo = null;
             while (running) {
                 try {
                     int index = localCodec.dequeueOutputBuffer(info, 10_000);
@@ -664,9 +711,19 @@ public final class Main {
                         boolean config = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
                         boolean key = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
                         byte flags = (byte) ((config ? 1 : 0) | (key ? 2 : 0));
+                        if (config) lastConfig = payload;
                         Socket out = client;
                         if (out != null && !out.isClosed()) {
                             java.io.OutputStream os = out.getOutputStream();
+                            if (!config && configSentTo != out && lastConfig != null) {
+                                ByteBuffer cfg = ByteBuffer.allocate(13);
+                                cfg.put((byte) 1);
+                                cfg.putInt(lastConfig.length);
+                                cfg.putLong(0L);
+                                os.write(cfg.array());
+                                os.write(lastConfig);
+                            }
+                            configSentTo = out;
                             ByteBuffer header = ByteBuffer.allocate(13);
                             header.put(flags);
                             header.putInt(payload.length);
