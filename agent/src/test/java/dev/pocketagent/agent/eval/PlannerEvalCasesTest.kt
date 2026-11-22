@@ -41,7 +41,24 @@ class PlannerEvalCasesTest {
                 "${case.id}: unknown forbid token(s) ${case.forbid - PlannerEvalCases.FORBIDDEN}",
                 PlannerEvalCases.FORBIDDEN.containsAll(case.forbid),
             )
+            validateContext(case)
             validateExpect(case)
+        }
+    }
+
+    /** M10b: the context a case pins — clock, names, installed candidates — is valid before it reaches a model. */
+    private fun validateContext(case: PlannerEvalCase) {
+        case.now?.let {
+            assertTrue(
+                "${case.id}: now is not an ISO offset date-time: $it",
+                runCatching { java.time.OffsetDateTime.parse(it) }.isSuccess,
+            )
+        }
+        case.agentName?.let { assertTrue("${case.id}: blank agentName", it.isNotBlank()) }
+        case.ownerName?.let { assertTrue("${case.id}: blank ownerName", it.isNotBlank()) }
+        for (candidate in case.candidates) {
+            assertTrue("${case.id}: candidate without a label", candidate.label.isNotBlank())
+            assertTrue("${case.id}: candidate without a package", candidate.pkg.isNotBlank())
         }
     }
 
@@ -73,14 +90,23 @@ class PlannerEvalCasesTest {
             "task" -> {
                 assertTrue("${case.id}: a task case names no settings", e.settingsId == null && e.page == null)
                 assertTrue("${case.id}: a task case names no action", e.action == null)
+                assertTrue("${case.id}: a task case has no schedule time", e.at == null)
             }
             "schedule" -> {
                 assertTrue("${case.id}: a schedule case names no settings", e.settingsId == null)
                 assertTrue("${case.id}: a schedule case names no send", e.send == null)
+                e.at?.let { at ->
+                    assertTrue(
+                        "${case.id}: at is not an ISO offset date-time: $at",
+                        runCatching { java.time.OffsetDateTime.parse(at) }.isSuccess,
+                    )
+                    assertTrue("${case.id}: an asserted schedule time needs a pinned now", case.now != null)
+                }
             }
             "reply", "clarify" -> {
                 assertTrue("${case.id}: a ${e.kind} case names no settings", e.settingsId == null && e.page == null)
                 assertTrue("${case.id}: a ${e.kind} case names no send", e.send == null)
+                assertTrue("${case.id}: a ${e.kind} case has no schedule time", e.at == null)
             }
         }
     }

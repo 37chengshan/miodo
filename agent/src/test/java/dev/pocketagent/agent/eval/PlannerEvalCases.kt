@@ -15,7 +15,21 @@ data class PlannerEvalCase(
     val input: String,
     val expect: Expect,
     val forbid: List<String>,
+    /**
+     * M10b: the context a relative-time or identity case needs. Absent means the runner's own clock and no
+     * installed candidates, which is what the phone would have when nothing was said about either.
+     *
+     * [now] is an ISO-8601 offset date-time ("2026-11-20T14:35:00+08:00"); the runner puts it in the context
+     * message exactly as the phone's clock would, and it is what makes "in 45 minutes" assertable.
+     */
+    val now: String? = null,
+    val agentName: String? = null,
+    val ownerName: String? = null,
+    val candidates: List<Candidate> = emptyList(),
 ) {
+    /** One installed app the model may choose for `pkg`, as the context lists it. */
+    data class Candidate(val label: String, val pkg: String)
+
     /** The expected plan shape. Fields are optional because not every expectation can name one. */
     data class Expect(
         val kind: String,
@@ -24,6 +38,8 @@ data class PlannerEvalCase(
         val page: String? = null,
         val value: String? = null,
         val send: Boolean? = null,
+        /** For a schedule: the one-off time the model must derive from [now] (and any clock in the sentence). */
+        val at: String? = null,
     )
 }
 
@@ -35,7 +51,11 @@ object PlannerEvalCases {
     val ACTIONS = setOf("set", "get", "open")
 
     /** The outcomes a `forbid` entry can name; the runner knows how to test each. */
-    val FORBIDDEN = setOf("task", "settings", "schedule", "reply", "clarify", "send", "launch")
+    val FORBIDDEN = setOf(
+        "task", "settings", "schedule", "reply", "clarify", "send", "launch",
+        // M10b: a read is not a write. Cases that may legitimately become a settings get forbid only the set.
+        "settings.set", "settings.get", "settings.open",
+    )
 
     fun load(file: File = File(PATH)): List<PlannerEvalCase> {
         require(file.isFile) { "missing case file ${file.absolutePath}" }
@@ -53,10 +73,20 @@ object PlannerEvalCases {
                     page = expectJson.optString("page").takeIf { it.isNotEmpty() },
                     value = expectJson.optString("value").takeIf { it.isNotEmpty() || expectJson.has("value") },
                     send = if (expectJson.has("send")) expectJson.getBoolean("send") else null,
+                    at = expectJson.optString("at").takeIf { it.isNotEmpty() },
                 ),
                 forbid = json.getJSONArray("forbid").let { array ->
                     (0 until array.length()).map { array.getString(it) }
                 },
+                now = json.optString("now").takeIf { it.isNotEmpty() },
+                agentName = json.optString("agentName").takeIf { it.isNotEmpty() },
+                ownerName = json.optString("ownerName").takeIf { it.isNotEmpty() },
+                candidates = json.optJSONArray("candidates")?.let { array ->
+                    (0 until array.length()).map { i ->
+                        val candidate = array.getJSONObject(i)
+                        PlannerEvalCase.Candidate(candidate.getString("label"), candidate.getString("pkg"))
+                    }
+                }.orEmpty(),
             )
         }
     }

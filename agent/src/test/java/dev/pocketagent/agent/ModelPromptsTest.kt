@@ -70,12 +70,12 @@ class ModelPromptsTest {
             .digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
-        assertEquals("planner-v2", ModelPrompts.PLANNER_PROMPT_VERSION)
+        assertEquals("planner-v3", ModelPrompts.PLANNER_PROMPT_VERSION)
         for (language in listOf("zh", "en")) {
             val first = LlmPlanner.plannerMessages(
                 language = language,
                 userText = "first",
-                today = "2027-03-05",
+                now = "2026-11-20T14:35:00+08:00",
                 candidates = listOf("微信 = com.tencent.mm"),
                 knowledge = "GUIDE-A",
                 memory = "MEM-A",
@@ -83,7 +83,7 @@ class ModelPromptsTest {
             val second = LlmPlanner.plannerMessages(
                 language = language,
                 userText = "second",
-                today = "2031-02-03",
+                now = "2031-06-09T09:10:00+08:00",
                 candidates = listOf("支付宝 = com.eg.android.AlipayGphone"),
                 knowledge = "GUIDE-B",
                 memory = "MEM-B",
@@ -91,18 +91,66 @@ class ModelPromptsTest {
             val systemFirst = (first.first() as Message.System).text
             val systemSecond = (second.first() as Message.System).text
             assertEquals("$language system prefix differs between contexts", sha256(systemFirst), sha256(systemSecond))
-            assertTrue("$language prefix must not carry a date", !systemFirst.contains("2027-03-05"))
+            assertTrue("$language prefix must not carry a date", !systemFirst.contains("2026-11-20T14:35"))
             assertTrue("$language prefix must not carry a guide", !systemFirst.contains("GUIDE-A"))
             assertTrue("$language prefix must not carry a memory", !systemFirst.contains("MEM-A"))
             assertTrue("$language prefix must not carry an app list", !systemFirst.contains("com.tencent.mm"))
 
             // The context is its own message, before the owner's sentence; it carries exactly those values.
             val contextMessage = (first[1] as Message.User).parts.joinToString("\n") { (it as Part.Text).text }
-            assertTrue("$language context is missing the date", contextMessage.contains("2027-03-05"))
+            assertTrue("$language context is missing the date", contextMessage.contains("2026-11-20"))
             assertTrue("$language context is missing the guide", contextMessage.contains("GUIDE-A"))
             assertTrue("$language context is missing the memory", contextMessage.contains("MEM-A"))
             assertTrue("$language context is missing the app list", contextMessage.contains("com.tencent.mm"))
             assertEquals("$language owner sentence comes last", "first", (first.last() as Message.User).parts.single().let { (it as Part.Text).text })
+        }
+    }
+
+    /**
+     * M10b: time, names and installed candidates are context, so they cannot move the prefix either.
+     *
+     * This is the same claim as [plannerPrefixIsByteIdenticalAcrossContexts] for the values the second online
+     * round added; a model that could see "14:35" in the system prompt would also see it in every cached prefix.
+     */
+    @Test
+    fun prefixStaysByteIdenticalWithTimeAndNames() {
+        fun sha256(text: String): String = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+        for (language in listOf("zh", "en")) {
+            val chinese = language == "zh"
+            val first = LlmPlanner.plannerMessages(
+                language = language,
+                userText = "first",
+                now = "2026-11-20T14:35:00+08:00",
+                agentName = if (chinese) "喵办" else "Miodo",
+                ownerName = if (chinese) "小橘" else "Xiaoyu",
+                candidates = listOf("微信 = com.tencent.mm"),
+            )
+            val second = LlmPlanner.plannerMessages(
+                language = language,
+                userText = "second",
+                now = "2026-11-21T09:05:00+00:00",
+                agentName = "Helper",
+                ownerName = "Boss",
+                candidates = listOf("支付宝 = com.eg.android.AlipayGphone"),
+            )
+            val systemFirst = (first.first() as Message.System).text
+            val systemSecond = (second.first() as Message.System).text
+            assertEquals("$language prefix differs when the clock/names/candidates differ", sha256(systemFirst), sha256(systemSecond))
+            assertTrue("$language prefix carries the clock", !systemFirst.contains("14:35"))
+            assertTrue("$language prefix carries a name", !systemFirst.contains(if (chinese) "小橘" else "Xiaoyu"))
+            assertTrue("$language prefix carries a package", !systemFirst.contains("com.tencent.mm"))
+
+            val context = (first[1] as Message.User).parts.joinToString("\n") { (it as Part.Text).text }
+            assertTrue("$language context is missing the clock", context.contains("14:35"))
+            assertTrue(
+                "$language context is missing the weekday",
+                context.contains(if (chinese) "星期五" else "Friday"),
+            )
+            assertTrue("$language context is missing the owner name", context.contains(if (chinese) "小橘" else "Xiaoyu"))
+            assertTrue("$language context is missing a candidate", context.contains("com.tencent.mm"))
         }
     }
 

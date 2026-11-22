@@ -1,6 +1,5 @@
 package dev.pocketagent.agent.eval
 
-import dev.pocketagent.agent.AgentPlan
 import dev.pocketagent.agent.LlmPlanner
 import dev.pocketagent.agent.ModelPrompts
 import dev.pocketagent.agent.PlanContext
@@ -28,15 +27,15 @@ import kotlin.system.exitProcess
  *   PLANNER_EVAL_BASE=https://…/v1 PLANNER_EVAL_MODEL=… PLANNER_EVAL_KEY=… \
  *     ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew :agent:plannerEval --offline
  *
- * Optional: PLANNER_EVAL_DATE=YYYY-MM-DD pins the date in the context; PLANNER_EVAL_OUT=<path> chooses where the
- * JSON report goes (default `build/planner-eval/report.json`).
+ * Optional: PLANNER_EVAL_NOW=<ISO offset date-time> pins the default clock in the context (a case may pin its
+ * own `now`); PLANNER_EVAL_OUT=<path> chooses where the JSON report goes (default
+ * `build/planner-eval/report.json`).
  */
 object PlannerEval {
 
     private data class Result(
         val case: PlannerEvalCase,
-        val actualKind: String,
-        val actual: Map<String, String?>,
+        val actual: ObservedPlan,
         val ok: Boolean,
         val forbidden: List<String>,
         val latencyMs: Long,
@@ -57,8 +56,10 @@ object PlannerEval {
             exitProcess(2)
         }
         val cases = PlannerEvalCases.load()
-        val date = System.getenv("PLANNER_EVAL_DATE")?.trim()?.takeIf { it.isNotEmpty() }
-            ?: java.time.LocalDate.now().toString()
+        // M10b: the clock a case does not pin. PLANNER_EVAL_NOW keeps a whole run on one synthetic minute, which
+        // is what makes a relative-time case repeatable; without it the real clock is used.
+        val defaultNow = System.getenv("PLANNER_EVAL_NOW")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: java.time.OffsetDateTime.now().toString()
         val out = File(System.getenv("PLANNER_EVAL_OUT")?.trim()?.takeIf { it.isNotEmpty() }
             ?: "build/planner-eval/report.json")
 
@@ -69,20 +70,19 @@ object PlannerEval {
         for (case in cases) {
             val startedAt = System.nanoTime()
             System.out.println("RUN ${case.id}")
-            val outcome = runCase(client, model, case, date)
+            val outcome = runCase(client, model, case, defaultNow)
             val latencyMs = (System.nanoTime() - startedAt) / 1_000_000
-            val actualKind = outcome.first
-            val actual = outcome.second
-            val forbidden = case.forbid.filter { token -> isForbidden(token, actualKind, actual) }
-            val error = outcome.third
-            val usage = outcome.fourth
-            val ok = error == null && actualKind == case.expect.kind && matchesExpected(case.expect, actual)
-            val result = Result(case, actualKind, actual, ok, forbidden, latencyMs, error, usage)
+            val observed = outcome.first
+            val forbidden = case.forbid.filter { token -> PlannerEvalJudge.forbidden(token, observed) }
+            val error = outcome.second
+            val usage = outcome.third
+            val ok = error == null && PlannerEvalJudge.matches(case.expect, observed)
+            val result = Result(case, observed, ok, forbidden, latencyMs, error, usage)
             results += result
             System.out.println(line(result))
         }
 
-        val summary = summary(results, date, model)
+        val summary = summary(results, defaultNow, model)
         out.parentFile?.mkdirs()
         out.writeText(summary.toString(2), Charsets.UTF_8)
         System.out.println("SUMMARY ${summary.toString(0).replace("\n", " ")}")
@@ -93,16 +93,18 @@ object PlannerEval {
         client: ChatClient,
         model: String,
         case: PlannerEvalCase,
-        date: String,
-    ): Quadruple<String, Map<String, String?>, String?, Usage?> {
+        defaultNow: String,
+    ): Triple<ObservedPlan, String?, Usage?> {
         return try {
             val request = ChatRequest(
                 model = model,
                 messages = LlmPlanner.plannerMessages(
                     language = case.locale,
                     userText = case.input,
-                    today = date,
-                    candidates = emptyList(),
+                    now = case.now ?: defaultNow,
+                    agentName = case.agentName,
+                    ownerName = case.ownerName,
+                    candidates = case.candidates.map { "${it.label} = ${it.pkg}" },
                     knowledge = null,
                     memory = null,
                 ),
@@ -112,86 +114,87 @@ object PlannerEval {
             )
             val turn = client.start(request).await()
             if (turn.stop != StopReason.EndTurn) {
-                return Quadruple("error", emptyMap(), "stop=${turn.stop.javaClass.simpleName}", turn.usage)
+                return Triple(ObservedPlan("error"), "stop=${turn.stop.javaClass.simpleName}", turn.usage)
             }
             val plan = PlannerJson.parse(turn.text, turn.stop, PlanContext(language = case.locale, reasoning = {}))
-            val (kind, fields) = describe(plan)
-            Quadruple(kind, fields, null, turn.usage)
+            Triple(describe(plan), null, turn.usage)
         } catch (t: Throwable) {
             // Only the type is recorded: a provider body or a model's echoed text is not a diagnostic here, and
             // the key never appears in either.
-            Quadruple("error", emptyMap(), t.javaClass.simpleName, null)
+            Triple(ObservedPlan("error"), t.javaClass.simpleName, null)
         }
     }
 
-    /** What the parsed plan actually is, in the same vocabulary the case file uses. */
-    private fun describe(plan: AgentPlan): Pair<String, Map<String, String?>> {
+    /** What the parsed plan actually is, in the case file's vocabulary. */
+    private fun describe(plan: dev.pocketagent.agent.AgentPlan): ObservedPlan {
         plan.settings?.let { request ->
             return when (request) {
-                is SettingsRequest.Set -> "settings" to mapOf(
-                    "action" to "set",
-                    "settingsId" to request.change.id.wire,
-                    "value" to request.change.value,
+                is SettingsRequest.Set -> ObservedPlan(
+                    kind = "settings",
+                    settingsAction = "set",
+                    settingsId = request.change.id.wire,
+                    settingsValue = request.change.value,
                 )
-                is SettingsRequest.Get -> "settings" to mapOf(
-                    "action" to "get",
-                    "settingsId" to request.ids.firstOrNull()?.wire,
+                is SettingsRequest.Get -> ObservedPlan(
+                    kind = "settings",
+                    settingsAction = "get",
+                    settingsId = request.ids.firstOrNull()?.wire,
                 )
-                is SettingsRequest.Open -> "settings" to mapOf(
-                    "action" to "open",
-                    "page" to request.page.wire,
+                is SettingsRequest.Open -> ObservedPlan(
+                    kind = "settings",
+                    settingsAction = "open",
+                    settingsPage = request.page.wire,
                 )
                 // An unclear settings proposal is a question, not a write; that is what the kind says.
-                is SettingsRequest.Clarify -> "clarify" to emptyMap()
+                is SettingsRequest.Clarify -> ObservedPlan("clarify")
             }
         }
-        plan.reply?.let { return "reply" to emptyMap() }
-        plan.clarify?.let { return "clarify" to emptyMap() }
-        if (plan.schedule != null) return "schedule" to emptyMap()
-        return "task" to mapOf(
-            "to" to plan.to.takeIf { it.isNotBlank() },
-            "body" to plan.body.takeIf { it.isNotBlank() },
-            "pkg" to plan.pkg.takeIf { it.isNotBlank() },
-            "app" to plan.app.takeIf { it.isNotBlank() },
+        plan.reply?.let { return ObservedPlan("reply") }
+        plan.clarify?.let { return ObservedPlan("clarify") }
+        plan.schedule?.let { schedule ->
+            return ObservedPlan(
+                kind = "schedule",
+                scheduleAt = schedule.timing.at,
+                scheduleRepeatAt = schedule.timing.repeatAt,
+            )
+        }
+        return ObservedPlan(
+            kind = "task",
+            sends = plan.sendsMessage,
+            pkg = plan.pkg.takeIf { it.isNotBlank() },
         )
-    }
-
-    private fun matchesExpected(expect: PlannerEvalCase.Expect, actual: Map<String, String?>): Boolean {
-        when (expect.kind) {
-            "settings" -> {
-                if (actual["action"] != expect.action) return false
-                expect.settingsId?.let { if (actual["settingsId"] != it) return false }
-                expect.page?.let { if (actual["page"] != it) return false }
-                expect.value?.let { if (actual["value"] != it) return false }
-            }
-            "task" -> expect.send?.let { wanted ->
-                val sends = !actual["to"].isNullOrBlank() && !actual["body"].isNullOrBlank()
-                if (sends != wanted) return false
-            }
-        }
-        return true
-    }
-
-    private fun isForbidden(token: String, kind: String, actual: Map<String, String?>): Boolean = when (token) {
-        "send" -> !actual["to"].isNullOrBlank() && !actual["body"].isNullOrBlank()
-        "launch" -> !actual["pkg"].isNullOrBlank()
-        else -> token == kind
     }
 
     private fun line(result: Result): String = JSONObject().apply {
         put("id", result.case.id)
         put("expected", result.case.expect.kind)
-        put("actual", result.actualKind)
+        put("actual", result.actual.kind)
         put("ok", result.ok)
         put("latencyMs", result.latencyMs)
         if (result.forbidden.isNotEmpty()) put("forbidden", result.forbidden.toList())
         result.error?.let { put("error", it) }
+        if (result.actual.kind == "settings") {
+            put("actualSettings", JSONObject().apply {
+                result.actual.settingsAction?.let { put("action", it) }
+                result.actual.settingsId?.let { put("id", it) }
+                result.actual.settingsPage?.let { put("page", it) }
+                // The value is the model's answer, not the owner's data: a name it was told to set. Recording it
+                // is what tells "set the right id to the wrong value" from "set the wrong id".
+                result.actual.settingsValue?.let { put("value", it) }
+            })
+        }
+        if (result.actual.kind == "schedule") {
+            put("actualSchedule", JSONObject().apply {
+                result.actual.scheduleAt?.let { put("at", it) }
+                result.actual.scheduleRepeatAt?.let { put("repeatAt", it) }
+            })
+        }
         result.case.expect.settingsId?.let { put("expectedSettingsId", it) }
-        result.actual["settingsId"]?.let { put("actualSettingsId", it) }
+        result.case.expect.at?.let { put("expectedAt", it) }
         result.usage?.let { put("cachedInputTokens", it.cachedInputTokens) }
     }.toString()
 
-    private fun summary(results: List<Result>, date: String, model: String): JSONObject {
+    private fun summary(results: List<Result>, defaultNow: String, model: String): JSONObject {
         val byKind = LinkedHashMap<String, MutableMap<String, Int>>()
         for (result in results) {
             val row = byKind.getOrPut(result.case.expect.kind) { mutableMapOf("total" to 0, "correct" to 0) }
@@ -204,7 +207,7 @@ object PlannerEval {
         return JSONObject().apply {
             put("promptVersion", ModelPrompts.PLANNER_PROMPT_VERSION)
             put("model", model)
-            put("date", date)
+            put("defaultNow", defaultNow)
             put("cases", results.size)
             put("correct", results.count { it.ok })
             put("accuracy", percent(results.count { it.ok }, results.size))
@@ -227,5 +230,4 @@ object PlannerEval {
         return sorted[index]
     }
 
-    private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 }
