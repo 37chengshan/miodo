@@ -79,6 +79,7 @@
     <string name="agent_trigger_alarm_title">定时任务可能不准时</string>
     <string name="agent_trigger_alarm_body">在系统设置里允许精确闹钟，否则定时任务可能晚一点开始。</string>
     <string name="agent_trigger_notifications_off">通知权限关着，到点可能看不到提醒（任务仍会按时执行）</string>
+    <string name="agent_cross_app_inserted">临时切到 %1$s</string>
     <string name="agent_trigger_reminder_title">提醒</string>
     <string name="agent_trigger_not_started">这条定时任务没能开始：%1$s</string>
     <string name="agent_trigger_finished">定时任务已完成。</string>
