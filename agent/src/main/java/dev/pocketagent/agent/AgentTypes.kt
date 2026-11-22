@@ -181,6 +181,9 @@ data class AgentUiState(
     val started: Boolean get() = rows.isNotEmpty()
     val busy: Boolean
         get() = thinking || waiting != null ||
+            // M07b: the cross-app confirmation is a wait on the owner; the task is not complete without an answer,
+            // so a new send must not clear the field under the card.
+            crossApp?.state == CrossAppPrompt.State.AwaitingOwner ||
             // NeedsYou without a waiting card is a handoff the owner has dismissed: the engine is done, the field is free.
             (rows.lastOrNull { it is Row.Task } as? Row.Task)?.state == TaskState.Running
 }
