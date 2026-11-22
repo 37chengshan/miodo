@@ -72,3 +72,4 @@
   - 5560 实测 #31：发送阶段规划停 40s，卡后 64s 授权（距 deadline 设定 ~105s）→ 恰好发出 1 次，「完成了：已发送给 测试收件人」，ledger delivered（449757e 加 replay pause:）。临时 PIN 已清。
   - 延后/已知：#12/#19 Dispatching 写在 prepare 前（偏安全，只会挡重放）；#23 只有自带/调试 app 有可信会话路由 → 真微信目前到不了确认；#0/#15/#22 超时文案依赖广播先到（只影响措辞）；未被识别为敏感的发送控件仍可能直接发出（填写阶段同）；#3/#4 helper reader close 竞态；#6–#9 直播解码锁；#16 #24 #25 #29 #30 #1 #2。
   - heavy 2558/0（--rerun-tasks）。
+- 2026-11-22 09:53 PST 补充：顾问复核后再修 m0target 测试路由泄漏（2efd696，OCR 首轮迟到的 3 条）；单应用发送真机腿（3fc788f 加 replayTo）：卡→PIN→恰好 1 次，结尾是结算给出的「暂未确认是否送达」（自带 Inbox 无 out: 气泡证据），不是新加的「没看到发出去」；requiresOwner 放宽不影响 SendEvidence（两处读取都先过 isSend）。第二轮 OCR（修复提交）未能执行：Codex 主账号 429 用量上限，已停。heavy 2559/0。设备已复原：density reset、夜间关、字体 1.0、app 语言跟随系统、PIN 已清。
