@@ -400,7 +400,17 @@ sealed interface DisplayStepResult {
      * The gate ran. [line] is what the owner reads for this step, derived from the *request* that was actually
      * dispatched (never from what the model asked for), so a model cannot relabel a step in the UI.
      */
-    data class Submitted(val flow: FlowResult, val line: String) : DisplayStepResult
+    data class Submitted(
+        val flow: FlowResult,
+        val line: String,
+        /**
+         * M08b: the action that was actually dispatched.
+         *
+         * The loop needs it to tell a send from any other completed action; the line is copy, and the request is the
+         * fact (its target ref and params are what the gate saw).
+         */
+        val request: ActionRequest? = null,
+    ) : DisplayStepResult
     data class Done(val answer: String) : DisplayStepResult
     data class AskUser(val question: String) : DisplayStepResult
 
@@ -583,7 +593,7 @@ class DisplayAgentStep(
                     params = ActionParams.Back,
                     deadline = deadline,
                 )
-                DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, "back")
+                DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, "back", request)
             }
             is DisplayTool.TapText -> {
                 // The model tapped words it read off the picture. The point comes from the line it named, never
@@ -597,7 +607,11 @@ class DisplayAgentStep(
                     params = ActionParams.TapAt(line.x, line.y),
                     deadline = deadline,
                 )
-                DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, "tapText:" + line.text)
+                DisplayStepResult.Submitted(
+                    aroundSubmit { submitter.submit(request, view.stamp) },
+                    "tapText:" + line.text,
+                    request,
+                )
             }
             is DisplayTool.Done -> DisplayStepResult.Done(tool.answer)
             is DisplayTool.AskUser -> DisplayStepResult.AskUser(tool.question)
@@ -629,7 +643,7 @@ class DisplayAgentStep(
                             params = ActionParams.Scroll(ScrollDirection.FORWARD.wire),
                             deadline = deadline,
                         )
-                        DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, view.stepLine(tool))
+                        DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, view.stepLine(tool), request)
                     }
                 }
             }
@@ -670,10 +684,10 @@ class DisplayAgentStep(
                         // where the app's language lives. This module holds no user-facing copy.
                         dev.pocketagent.engine.TaskState.COMPLETED -> DisplayStepResult.Done(CALENDAR_HANDED_OVER)
                         // Not approved, or it failed to launch: report that instead of pretending the event exists.
-                        else -> DisplayStepResult.Submitted(flow, view.stepLine(tool))
+                        else -> DisplayStepResult.Submitted(flow, view.stepLine(tool), request)
                     }
                 } else {
-                    DisplayStepResult.Submitted(flow, view.stepLine(tool))
+                    DisplayStepResult.Submitted(flow, view.stepLine(tool), request)
                 }
             }
             is DisplayTool.NodeAction -> {
@@ -686,7 +700,7 @@ class DisplayAgentStep(
                     params = tool.params,
                     deadline = deadline,
                 )
-                DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, view.stepLine(tool))
+                DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, view.stepLine(tool), request)
             }
         }
     }

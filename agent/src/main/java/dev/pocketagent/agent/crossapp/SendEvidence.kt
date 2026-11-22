@@ -194,7 +194,10 @@ class DraftSendGuard(
         if (approval != null && draft.approvalId != null && approval.approvalId != draft.approvalId) {
             return SendProblem.StaleApproval
         }
-        // A body that came off a screen is never sent by an automatic approval: the owner has to see it once.
+        // A body that came off a screen must be seen by the owner once. In hands-off mode the approval at this
+        // point *is* the automatic one (the mode skips the card before the gate ever sees it), so a SUCCESS there
+        // is the machine's and not the owner's: refused rather than sent.
+        if (draft.screenSourced && handsOff()) return SendProblem.NotApproved
         if (SendEvidence.requiresOwnerCard(draft, handsOff()) &&
             approval?.authResult != dev.pocketagent.contracts.AuthResult.SUCCESS
         ) {

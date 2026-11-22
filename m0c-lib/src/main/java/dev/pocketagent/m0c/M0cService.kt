@@ -1712,10 +1712,25 @@ class M0cService : AccessibilityService() {
             ?.let { displayLeases[it]?.backend }
             ?: DeviceObservationBackend(this, targetPackage, waitForTarget = true)
 
+    /**
+     * The conversation-title ref this app's engine asks for (M08b).
+     *
+     * The approval event carries it so the send guard can re-read "the same conversation" from a fresh screen;
+     * one accessor, so the engine's config and the event cannot drift.
+     */
+    fun recipientRef(): String? = "$targetPackage:id/title"
+
     fun newEngine(
         taskId: String,
         waitForTarget: Boolean = true,
         displayId: Int = dev.pocketagent.contracts.MAIN_DISPLAY_ID,
+        /**
+         * M08b: the send guard the gate asks before a send is prepared.
+         *
+         * The app layer supplies it (the approved-draft book lives with the session); [SendGuard.NONE] keeps every
+         * host that has no send path exactly as it was — the self-check, the debug send, the m0-target script.
+         */
+        sendGuard: dev.pocketagent.engine.SendGuard = dev.pocketagent.engine.SendGuard.NONE,
     ): ApprovalEngine {
         val config = EngineConfig(
             taskId = taskId,
@@ -1730,6 +1745,7 @@ class M0cService : AccessibilityService() {
             // M11: who would receive a system intent, asked before the owner is. A phone with no clock app then
             // refuses an alarm instead of putting a card up for one it cannot set.
             intentHandlers = PackageManagerIntentHandlers(this),
+            sendGuard = sendGuard,
         )
         val store: JournalStore = HookedJournalStore(JsonlJournalStore(paths.journal))
         journalStore = store

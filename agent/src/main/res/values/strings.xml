@@ -91,6 +91,12 @@
     <string name="agent_send_delivered">已发送给 %1$s</string>
     <string name="agent_send_unknown">我点了发送，暂未确认是否送达，请查看</string>
     <string name="agent_send_not_sent">没有发出去：草稿还在，我没有重试</string>
+    <string name="agent_send_refused_wrong_app">我没有点发送：现在屏幕上不是那个 App，请重新确认</string>
+    <string name="agent_send_refused_wrong_conversation">我没有点发送：打开的是另一个会话，请对着正确的会话重新确认</string>
+    <string name="agent_send_refused_body_changed">我没有点发送：屏幕上的正文不是你确认的那段，请确认新的正文</string>
+    <string name="agent_send_refused_stale">我没有点发送：那次确认已经失效，请重新确认</string>
+    <string name="agent_send_refused_unreadable">我没有点发送：我看不清屏幕上的草稿，请打开那个会话重新确认</string>
+    <string name="agent_send_refused_not_approved">我没有点发送：这段正文来自屏幕，需要你先确认</string>
     <string name="agent_trigger_reminder_title">提醒</string>
     <string name="agent_trigger_not_started">这条定时任务没能开始：%1$s</string>
     <string name="agent_trigger_finished">定时任务已完成。</string>

@@ -57,6 +57,13 @@ class AndroidAuthenticator(
                 "app" to approval.action.target.pkg,
                 "to" to approval.effectDigest.recipient,
                 "body" to approval.effectDigest.body,
+                // M08b: the ticket the session records the draft under, so the send guard can compare it with the
+                // approval the gate holds. `recipientRef` is the app's conversation-title element, the one ref the
+                // draft's conversation can be re-read through.
+                "approvalId" to approval.approvalId,
+                "runId" to approval.taskId,
+                "epoch" to approval.epoch.toString(),
+                "recipientRef" to (service.recipientRef() ?: ""),
             ),
         )
         service.onMain { ui.showApproval(approval, this) }

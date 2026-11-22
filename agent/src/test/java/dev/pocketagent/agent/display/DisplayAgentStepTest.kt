@@ -40,9 +40,13 @@ class DisplayAgentStepTest {
 
         val result = step.run("Check Wi-Fi", view, "step-1", 2_000, latestStamp = { view.stamp })
 
-        // The step line comes from the dispatched request, not from the model's wording.
-        assertEquals(DisplayStepResult.Submitted(gate.result, "tap:Internet"), result)
+        // The step line comes from the dispatched request, not from the model's wording. M08b: the request travels
+        // with the result too, so the loop can tell a send from any other completed action.
+        val submitted = result as DisplayStepResult.Submitted
+        assertEquals(gate.result, submitted.flow)
+        assertEquals("tap:Internet", submitted.line)
         val (request, stamp) = gate.submissions.single()
+        assertEquals("the dispatched request is carried back", request, submitted.request)
         assertEquals(view.stamp, stamp)
         assertEquals(observation.generation, request.observationGeneration)
         assertEquals(target.displayId, request.target.displayId)

@@ -304,6 +304,14 @@ enum class TextKey {
     /** "Not sent — the draft is still there, and I did not retry." */
     SendNotSent,
 
+    /** M08b: why a send was refused before the tap, one sentence per code. */
+    SendRefusedWrongApp,
+    SendRefusedWrongConversation,
+    SendRefusedBodyChanged,
+    SendRefusedStale,
+    SendRefusedUnreadable,
+    SendRefusedNotApproved,
+
     /**
      * M07a: "Temporarily switching to %1$s" — the card line for an app the model added mid-run that the owner's
      * confirmation already covers. The state machine hands over the app's name; the sentence is copy.
