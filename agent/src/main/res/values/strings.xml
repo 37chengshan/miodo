@@ -156,6 +156,8 @@
     <string name="agent_settings_owner_name_cleared">好，不再给你起称呼了。</string>
     <string name="agent_settings_theme_set">已改成%1$s模式。</string>
     <string name="agent_settings_fps_set">小窗目标改成 %1$s 帧每秒，下次小窗开启时生效。</string>
+    <string name="agent_settings_delight_on">彩蛋开着，我会偶尔冒个泡</string>
+    <string name="agent_settings_delight_off">彩蛋关掉了，我安静干活；设置里还能再打开</string>
     <string name="agent_settings_failed">没改成功，设置还是原来的。</string>
     <string name="agent_settings_open">正在打开设置。</string>
     <string name="agent_settings_unclear">没听清要改哪个设置，再说一次？</string>

@@ -1215,6 +1215,8 @@ class EngineSession(
             else texts.text(TextKey.SettingsOwnerNameSet, value)
         SettingId.Theme -> texts.text(TextKey.SettingsThemeSet, settingsThemeWord(value))
         SettingId.LiveFps -> texts.text(TextKey.SettingsFpsSet, value)
+        SettingId.DelightEnabled ->
+            texts.text(if (value == "on") TextKey.SettingsDelightOn else TextKey.SettingsDelightOff)
     }
 
     /** The read-back answer, one short sentence per requested id, in the enum's order so it is stable. */
@@ -1230,6 +1232,8 @@ class EngineSession(
                     else texts.text(TextKey.SettingsGetOwnerName, value)
                 SettingId.Theme -> texts.text(TextKey.SettingsGetTheme, settingsThemeWord(value ?: "system"))
                 SettingId.LiveFps -> texts.text(TextKey.SettingsGetFps, value ?: "60")
+                SettingId.DelightEnabled ->
+                    texts.text(if (value == "on") TextKey.SettingsDelightOn else TextKey.SettingsDelightOff)
             }
         }.joinToString(" ")
 

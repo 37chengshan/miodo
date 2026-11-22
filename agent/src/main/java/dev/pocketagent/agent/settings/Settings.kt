@@ -20,7 +20,16 @@ enum class SettingId(val wire: String) {
     Theme("appearance.theme"),
 
     /** The live preview's target rate, in frames per second. */
-    LiveFps("live.fps");
+    LiveFps("live.fps"),
+
+    /**
+     * M13a: the cat's little answers, on or off.
+     *
+     * A switch the owner can say (turn the cat's little answers off): the policy reads the same store the setting writes, so the
+     * sentence and the page cannot disagree. The values are `on` / `off`, and nothing else — a delight is either
+     * allowed or it is not.
+     */
+    DelightEnabled("delight.enabled");
 
     /**
      * The value this id stores, after the normalisation every writer shares, or null when the value is not one
@@ -33,6 +42,11 @@ enum class SettingId(val wire: String) {
         AgentName, OwnerName -> normalizeName(raw)
         Theme -> raw.trim().lowercase().takeIf { it in THEMES }
         LiveFps -> raw.trim().takeIf { it in FPS }
+        DelightEnabled -> when (raw.trim().lowercase()) {
+            "on", "true" -> "on"
+            "off", "false" -> "off"
+            else -> null
+        }
     }
 
     companion object {

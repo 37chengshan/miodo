@@ -134,16 +134,27 @@ private val heart = Path().apply {
     cubicTo(13.4f, 3.1f, 15.4f, 2f, 17.5f, 2f); cubicTo(20.6f, 2f, 23f, 4.4f, 23f, 7.5f); cubicTo(23f, 12f, 19f, 15.5f, 12f, 21f); close()
 }
 
-/** Little surprises in what you type: a meow gets a meow back. Null when it is an ordinary message. */
-fun easterEgg(text: String, zh: Boolean): String? {
-    val s = text.trim().lowercase().filter { it.isLetter() || it.isIdeographic() }
-    val meow = s.isNotEmpty() && (s.all { it == '喵' } || Regex("(meow|nya)+").matches(s))
-    return when {
-        meow -> listOf("喵～", "喵喵！", "喵？（歪头）", "呼噜呼噜…喵").let { if (zh) it.random() else listOf("Meow~", "Mrrp!", "Meow? (head tilt)", "Purr… meow").random() }
-        s == "摸摸头" || s == "摸摸" || s == "pat" || s == "headpat" -> if (zh) "（眯眼）再摸一下嘛…" else "(eyes close) …one more?"
-        s == "晚安" || s == "goodnight" || s == "gn" -> if (zh) "晚安～我在纸箱里守着你的手机 🌙" else "Night~ I'll guard your phone from my box 🌙"
-        else -> null
+/**
+ * Little surprises in what you type: a meow gets a meow back. Null when it is an ordinary message.
+ *
+ * M13a moved the *classification* (whole sentence only) to `mascot/DelightMatcher.kt`, which the delight policy
+ * uses too — one copy, so 喵 cannot mean one thing here and another in the policy. The line tables stay here:
+ * this is the chat joke's own wording with its variants, and it is a UI concern.
+ */
+fun easterEgg(text: String, zh: Boolean): String? =
+    when (dev.pocketagent.appui.mascot.DelightMatcher.match(text)) {
+        dev.pocketagent.appui.mascot.DelightMatch.Meow ->
+            listOf("喵～", "喵喵！", "喵？（歪头）", "呼噜呼噜…喵").let {
+                if (zh) it.random() else listOf("Meow~", "Mrrp!", "Meow? (head tilt)", "Purr… meow").random()
+            }
+        dev.pocketagent.appui.mascot.DelightMatch.HeadPat ->
+            if (zh) "（眯眼）再摸一下嘛…" else "(eyes close) …one more?"
+        dev.pocketagent.appui.mascot.DelightMatch.Goodnight ->
+            if (zh) "晚安～我在纸箱里守着你的手机 🌙" else "Night~ I'll guard your phone from my box 🌙"
+        // Phrases the policy knows and the chat joke has no line for yet (the coordinator's UI work).
+        dev.pocketagent.appui.mascot.DelightMatch.CatQuestion,
+        dev.pocketagent.appui.mascot.DelightMatch.HighFive,
+        null,
+        -> null
     }
-}
 
-private fun Char.isIdeographic() = Character.isIdeographic(code)

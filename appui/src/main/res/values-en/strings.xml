@@ -3,6 +3,18 @@
     <string name="app_name">Miodo</string>
     <string name="service_description">Miodo uses accessibility to run tasks you ask for</string>
     <string name="agent_name">Miodo</string>
+    <!-- M13a: the cat's little answers. Their ids are also the DelightText enum's resources. -->
+    <string name="delight_meow">Meow~</string>
+    <string name="delight_purr">Did you hear me purr?</string>
+    <string name="delight_high_five">High five!</string>
+    <string name="delight_nap">A little catnap.</string>
+    <string name="delight_goodnight">Night~ I\'ll guard your phone from my box 🌙</string>
+    <string name="delight_setup_done">All set — let\'s go.</string>
+    <string name="delight_name_saved">I\'ll remember that name.</string>
+    <string name="delight_first_live">I\'ve got eyes on it.</string>
+    <string name="delight_outfit">Just a look.</string>
+    <string name="delight_memory_back">Found it.</string>
+    <string name="delight_owner_done">Nice save.</string>
     <string name="hello_morning">Good morning.</string>
     <string name="hello_afternoon">Good afternoon.</string>
     <string name="hello_evening">Good evening.</string>
