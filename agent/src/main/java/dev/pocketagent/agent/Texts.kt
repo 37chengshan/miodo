@@ -318,6 +318,9 @@ enum class TextKey {
     /** M08c: these words to this conversation may already have gone; the ledger will not repeat them unconfirmed. */
     SendRefusedAlreadyPending,
 
+    /** M08c: the send record could not be made durable, so the send was refused rather than left unrecorded. */
+    SendRefusedLedgerUnavailable,
+
     /**
      * M07a: "Temporarily switching to %1$s" — the card line for an app the model added mid-run that the owner's
      * confirmation already covers. The state machine hands over the app's name; the sentence is copy.

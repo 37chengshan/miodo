@@ -5,7 +5,10 @@ import dev.pocketagent.agent.SlotName
 import dev.pocketagent.agent.SlotNeed
 import dev.pocketagent.agent.SlotShape
 import dev.pocketagent.agent.Subtask
+import dev.pocketagent.agent.crossapp.ApprovalOrigin
 import dev.pocketagent.agent.crossapp.ApprovedSend
+import dev.pocketagent.agent.crossapp.BubbleDirection
+import dev.pocketagent.agent.crossapp.BubbleReader
 import dev.pocketagent.agent.crossapp.ComposedDraft
 import dev.pocketagent.agent.crossapp.CrossAppProblem
 import dev.pocketagent.agent.crossapp.CrossAppRunState
@@ -14,6 +17,7 @@ import dev.pocketagent.agent.crossapp.DeliveryResult
 import dev.pocketagent.agent.crossapp.EvidenceSlots
 import dev.pocketagent.agent.crossapp.HandoffResult
 import dev.pocketagent.agent.crossapp.ObservedFact
+import dev.pocketagent.agent.crossapp.OwnerAuth
 import dev.pocketagent.agent.crossapp.SendDraftBook
 import dev.pocketagent.agent.crossapp.SendLedger
 import dev.pocketagent.agent.crossapp.SendSettlements
@@ -240,7 +244,7 @@ object DualAppFixture {
         }
 
         fun settle(before: Observation, after: Observation, key: String, ledger: SendLedger): DeliveryResult {
-            val settlement = SendSettlements.settle(key, before, after, ledger)
+            val settlement = SendSettlements.settle(key, before, after, ledger, bubbles = FixtureBubbles)
             if (settlement.result == DeliveryResult.Delivered) deliveries++
             return settlement.result
         }
@@ -248,6 +252,29 @@ object DualAppFixture {
         private fun bubblesOf(observation: Observation): List<String> =
             observation.elements.filter { it.role == ElementRole.TEXT && it.label != RECIPIENT }.mapNotNull { it.label }
     }
+
+    /**
+     * The fixture's bubbles are all the owner's: this model has no other person on the line.
+     *
+     * M08c's default reader treats an unmarked bubble as unknown direction, which is right for production and
+     * would make every row here undelivered; the fixture declares its own convention instead.
+     */
+    private val FixtureBubbles = BubbleReader { element ->
+        if (element.ref.startsWith("path:")) BubbleDirection.Outgoing else BubbleDirection.Unknown
+    }
+
+    /** The guard the fixture builds: the owner answered the card; its screens are the pre-M08c title-only model. */
+    private fun fixtureGuard(drafts: SendDraftBook, ledger: SendLedger? = null): SendGuard =
+        SendWiring.guard(
+            drafts,
+            SendWiring.SendGuardOptions(
+                handsOff = { false },
+                ledger = ledger,
+                ownerAuth = OwnerAuth { ApprovalOrigin.Owner },
+                bubbles = FixtureBubbles,
+                requireProvenConversation = false,
+            ),
+        )
 
     data class TapOutcome(
         val problem: SendProblem?,
@@ -319,7 +346,7 @@ object DualAppFixture {
         drafts.compose(ComposedDraft(RECIPIENT, BODY, slots = setOf(WEATHER)))
         val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, titleB(), RECIPIENT, BODY)
         check(approved.screenSourced)
-        val guard = SendWiring.guard(drafts, handsOff = { false })
+        val guard = fixtureGuard(drafts)
 
         state.observeScreen(APP_B, refsOf(inboxScreen(session = 1, draft = BODY)))
         val inbox = Inbox(session = 1)
@@ -357,7 +384,7 @@ object DualAppFixture {
         val drafts = SendDraftBook()
         drafts.compose(ComposedDraft(RECIPIENT, BODY, slots = setOf(WEATHER)))
         val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, titleB(), RECIPIENT, BODY)
-        val guard = SendWiring.guard(drafts, handsOff = { false })
+        val guard = fixtureGuard(drafts)
         val session2 = inboxScreen(session = 2, draft = BODY, titleRef = titleB())
         val inbox = Inbox(session = 2, initialScreen = session2)
         val tap = inbox.tap(guard, approvalFor(approved))
@@ -397,7 +424,7 @@ object DualAppFixture {
         val drafts = SendDraftBook()
         drafts.compose(ComposedDraft(RECIPIENT, BODY, slots = setOf(WEATHER)))
         val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, "$APP_B:id/title-s1", RECIPIENT, BODY)
-        val guard = SendWiring.guard(drafts, handsOff = { false })
+        val guard = fixtureGuard(drafts)
         val session2 = inboxScreen(session = 2, draft = BODY, titleRef = "$APP_B:id/title-s2")
         val inbox = Inbox(session = 2, initialScreen = session2)
         val tap = inbox.tap(guard, approvalFor(approved))
@@ -510,7 +537,7 @@ object DualAppFixture {
         val drafts = SendDraftBook()
         drafts.compose(ComposedDraft(RECIPIENT, BODY, slots = setOf(WEATHER)))
         val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, titleB(), RECIPIENT, BODY)
-        val guard = SendWiring.guard(drafts, handsOff = { false })
+        val guard = fixtureGuard(drafts)
         val changed = "杭州明天 18°C，多云！"
         val inbox = Inbox(session = 1, initialScreen = inboxScreen(session = 1, draft = changed))
         val tap = inbox.tap(guard, approvalFor(approved))
@@ -532,7 +559,7 @@ object DualAppFixture {
         val drafts = SendDraftBook()
         drafts.compose(ComposedDraft(RECIPIENT, BODY, slots = setOf(WEATHER)))
         val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, titleB(), RECIPIENT, BODY)
-        val guard = SendWiring.guard(drafts, handsOff = { false })
+        val guard = fixtureGuard(drafts)
         val ledger = SendLedger(MemoryKeyValueStore())
         val inbox = Inbox(session = 1)
 
@@ -564,7 +591,7 @@ object DualAppFixture {
         val drafts = SendDraftBook()
         drafts.compose(ComposedDraft(RECIPIENT, BODY, slots = setOf(WEATHER)))
         val approved = drafts.approve(RUN_ID, "ap-1", EPOCH, APP_B, titleB(), RECIPIENT, BODY)
-        val guard = SendWiring.guard(drafts, handsOff = { false })
+        val guard = fixtureGuard(drafts)
         val store = MemoryKeyValueStore()
         val ledger = SendLedger(store)
         val key = "$RUN_ID/send-1"
@@ -584,7 +611,7 @@ object DualAppFixture {
         check(restart.unconfirmed() == listOf(key))
         check(restart.outcome(key) == DeliveryResult.Unknown)
 
-        val restartGuard = SendWiring.guard(SendDraftBook(), handsOff = { false })
+        val restartGuard = fixtureGuard(SendDraftBook())
         val restarted = Inbox(session = 1)
         val restartTap = restarted.tap(restartGuard, approvalFor(approved))
         check(restartTap.problem != null)

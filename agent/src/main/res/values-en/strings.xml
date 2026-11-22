@@ -99,6 +99,7 @@
     <string name="agent_send_refused_not_approved">I did not send: this text came from a screen, so it needs your confirmation first.</string>
     <string name="agent_send_refused_ambiguous_conversation">I did not send: more than one same-named conversation is open, and I cannot tell which one — open the right one and confirm again.</string>
     <string name="agent_send_refused_already_pending">I did not send: these words to this conversation may already have gone, and I will not repeat them unconfirmed. Check the conversation first.</string>
+    <string name="agent_send_refused_ledger_unavailable">I did not send: I could not save the send record, and an unrecorded send could go twice. Please confirm again.</string>
     <string name="agent_trigger_reminder_title">Reminder</string>
     <string name="agent_trigger_not_started">This scheduled task did not start: %1$s</string>
     <string name="agent_trigger_finished">Scheduled task finished.</string>

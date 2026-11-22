@@ -228,8 +228,15 @@ internal class DispatchGate(
 
             // M08c: the send is authorised and about to become physical. The guard writes its "may have executed"
             // record here — after every check, before anything could reach the screen — so a crash from this point
-            // on leaves evidence that the send might have gone, never a silent gap.
-            if (sendIsAuthorised) config.sendGuard.onDispatchAuthorized(request, approval)
+            // on leaves evidence that the send might have gone, never a silent gap. The answer is executed, not
+            // swallowed: a record that could not be made durable, or a duplicate the guard saw here, refuses the
+            // barrier instead of dispatching without a record.
+            if (sendIsAuthorised) {
+                config.sendGuard.onDispatchAuthorized(request, approval)?.let { problem ->
+                    val refusal = GateRefusal(refuse(problem.wire), Stage.REJECTED)
+                    return GateOutcome(refusal.result, dispatched = false, refusal = refusal)
+                }
+            }
             val prepared = inputBackend.prepare(
                 request = request,
                 sensitive = sensitive,

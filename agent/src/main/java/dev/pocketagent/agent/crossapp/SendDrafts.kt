@@ -32,6 +32,41 @@ class SendDraftBook {
     private var composed: ComposedDraft? = null
     private var approved: ApprovedSend? = null
 
+    /**
+     * The conversation the pending card was built against (M08c).
+     *
+     * Bound at card time, before the approval exists: the session records its draft when the card is answered, and
+     * this is the identity that draft must carry. An epoch change clears it with the rest.
+     */
+    private var pendingConversation: ConversationRef? = null
+
+    /**
+     * Writes the card's own snapshot as the run's draft (M08c).
+     *
+     * The guard calls this synchronously at approval time, with the approval and the screen it was read from, so
+     * the ticket exists *before* any asynchronous card event can race it: the route, the run, the epoch and the
+     * body are the guard's, and the only thing the composition may decide is whether the words came off a screen.
+     * A later [approve] for the same ticket changes nothing — the card already made this draft, and the event is
+     * a rendering of it.
+     */
+    fun recordTicket(draft: ApprovedSend): ApprovedSend = synchronized(lock) {
+        val screen = composed?.takeIf { it.body == draft.body }?.screenSourced == true
+        val ticket = draft.copy(screenSourced = screen)
+        approved = ticket
+        if (draft.conversation != null) pendingConversation = draft.conversation
+        ticket
+    }
+
+    /**
+     * Binds the conversation read from the card's own screen (M08c).
+     *
+     * Used by callers that only have the route (an earlier wiring); [recordTicket] also binds it.
+     */
+    fun bindConversation(conversation: ConversationRef) = synchronized(lock) {
+        pendingConversation = conversation
+        Unit
+    }
+
     /** The loop reports the body it has assembled and the slots it used. */
     fun compose(draft: ComposedDraft) = synchronized(lock) {
         composed = draft
@@ -60,9 +95,13 @@ class SendDraftBook {
         if (approved != null && approved?.epoch != epoch) {
             composed = null
             approved = null
+            pendingConversation = null
         }
+        // The card's snapshot is the ticket (M08c): an event that arrives later must not overwrite the route or
+        // the provenance the guard wrote from the screen the owner saw.
+        approved?.takeIf { it.approvalId == approvalId && it.approvalId != null && it.epoch == epoch }?.let { return it }
         val screen = composed?.takeIf { it.body == body }?.screenSourced == true
-        ApprovedSend(runId, approvalId, epoch, pkg, recipientRef, recipient, body, screen, conversation)
+        ApprovedSend(runId, approvalId, epoch, pkg, recipientRef, recipient, body, screen, conversation ?: pendingConversation)
             .also { approved = it }
     }
 
@@ -73,6 +112,7 @@ class SendDraftBook {
     fun clear() = synchronized(lock) {
         composed = null
         approved = null
+        pendingConversation = null
     }
 }
 
@@ -85,8 +125,36 @@ object SendWiring {
      * [handsOff] is a lambda on purpose: the owner can switch the mode mid-run, and a cached answer would send a
      * screen-sourced body that became "hands-off" a second ago.
      */
+    /**
+     * Everything the production guard reads, as one value.
+     *
+     * The session supplies [handsOff], [ledger] and [ownerAuth] (the authenticator's ticket-level answer); the app
+     * adapter supplies [conversations] and [bubbles] (`ConversationReader.byEvidence { it.chatEvidence }` and the
+     * same for bubbles). [requireProvenConversation] is the fail-closed default.
+     */
+    data class SendGuardOptions(
+        val handsOff: () -> Boolean,
+        val ledger: SendLedger? = null,
+        val conversations: ConversationReader = ConversationReader.ByRef,
+        val bubbles: BubbleReader = BubbleReader.ByRef,
+        val ownerAuth: OwnerAuth = OwnerAuth.Unknown,
+        val requireProvenConversation: Boolean = true,
+    )
+
+    fun guard(drafts: SendDraftBook, options: SendGuardOptions): SendGuard =
+        DraftSendGuard(
+            approved = { drafts.current() },
+            handsOff = options.handsOff,
+            ledger = options.ledger,
+            conversations = options.conversations,
+            bubbles = options.bubbles,
+            ownerAuth = options.ownerAuth,
+            requireProvenConversation = options.requireProvenConversation,
+            record = drafts::recordTicket,
+        )
+
     fun guard(drafts: SendDraftBook, ledger: SendLedger? = null, handsOff: () -> Boolean): SendGuard =
-        DraftSendGuard(approved = { drafts.current() }, handsOff = handsOff, ledger = ledger)
+        guard(drafts, SendGuardOptions(handsOff = handsOff, ledger = ledger))
 
     /**
      * Whether this approval needs the owner's own card, even under hands-off (M08c).
@@ -120,8 +188,13 @@ object SendSettlements {
         after: Observation,
         ledger: SendLedger,
         approved: ApprovedSend? = null,
+        bubbles: BubbleReader = BubbleReader.ByRef,
+        conversations: ConversationReader = ConversationReader.ByRef,
     ): SendSettlement {
-        val result = SendEvidence.classifyPostSend(before, after, approved)
+        // M08c: the explicit settle path is the draft's — key and classification both come from it, so a caller
+        // cannot settle an action id that a retry minted afresh.
+        if (approved != null) return ledger.settle(approved, before, after, bubbles, conversations)
+        val result = SendEvidence.classifyPostSend(before, after, approved, bubbles, conversations)
         ledger.record(key, result, approved)
         return SendSettlement(result, SendEvidence.outcomeKey(result), ledger.mayRetry(key))
     }
@@ -141,5 +214,6 @@ object SendProblemCopy {
         SendProblem.NotApproved -> TextKey.SendRefusedNotApproved
         SendProblem.AmbiguousConversation -> TextKey.SendRefusedAmbiguousConversation
         SendProblem.AlreadyPending -> TextKey.SendRefusedAlreadyPending
+        SendProblem.LedgerUnavailable -> TextKey.SendRefusedLedgerUnavailable
     }
 }
