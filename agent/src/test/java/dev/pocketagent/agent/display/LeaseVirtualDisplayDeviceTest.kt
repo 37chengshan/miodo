@@ -37,6 +37,7 @@ class LeaseVirtualDisplayDeviceTest {
                 line.startsWith("frame") -> reply.addLast("FRAME /data/local/tmp/x.png 4x4")
                 line == "stop" -> { reply.addLast("RELEASED"); alive = false }
                 line == "streamstop" -> reply.addLast("STREAMSTOPPED")
+                line == "keyframe" -> reply.addLast("KEYFRAME")
                 line.startsWith("fps") -> reply.addLast("FPS " + line.removePrefix("fps ").trim())
                 line == "stream" -> reply.addLast("STREAMING 41234 fps=60")
             }
@@ -324,5 +325,19 @@ class LeaseVirtualDisplayDeviceTest {
         assertEquals(41234, device.startStream(lease, 60))
         assertEquals(30, device.setStreamFps(lease, 30))
         assertFalse(transport.sessions.isEmpty())
+    }
+
+    @Test
+    fun keyFrameRequestSkipsAStaleCaptureReply() = runBlocking {
+        val transport = FakeTransport()
+        val device = device(transport)
+        val lease = (device.create(conn, spec) as DisplayCreation.Created).lease
+        val session = transport.sessions.single()
+        // A still capture answers on the shared stdout with a FRAME line; it must not be read as the keyframe ack.
+        session.reply.addLast("FRAME /data/local/tmp/x.png 4x4")
+        assertTrue(device.requestKeyFrame(lease))
+        assertTrue(session.sent.contains("keyframe"))
+        assertTrue("the stop command is sent without waiting for an ack", device.sendStreamStop(lease))
+        assertTrue(session.sent.contains("streamstop"))
     }
 }

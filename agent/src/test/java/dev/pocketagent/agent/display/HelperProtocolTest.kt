@@ -56,8 +56,23 @@ class HelperProtocolTest {
         assertEquals(HelperProtocol.Reply.FpsChanged(30), HelperProtocol.parse("FPS 30"))
         assertTrue(HelperProtocol.parse("FPS fast") is HelperProtocol.Reply.Failed)
         assertEquals(HelperProtocol.Reply.NoFrame, HelperProtocol.parse("NOFRAME"))
+        assertEquals(HelperProtocol.Reply.KeyFrame, HelperProtocol.parse("KEYFRAME"))
         assertEquals(HelperProtocol.Reply.Stopped("RELEASED"), HelperProtocol.parse("RELEASED"))
         assertEquals(HelperProtocol.Reply.Stopped("STREAMSTOPPED"), HelperProtocol.parse("STREAMSTOPPED"))
+    }
+
+    @Test
+    fun streamstopIsNotParsedAsStream() {
+        // M01b: the helper is a Java process, so this is the equivalent of driving its dispatch. `stream` is
+        // matched before `streamstop` in a buggy build, and `startsWith("stream")` turns "streamstop" into a start
+        // attempt with port "stop" — the video then never stops. The stop branch must be checked first, and the
+        // start branch must match the command exactly (or with a port), never any word starting with "stream".
+        val helper = java.io.File("../m0c-lib/src/main/helper/com/pocketagent/helper/Main.java").readText()
+        val stopBranch = helper.indexOf("line.startsWith(\"streamstop\")")
+        val startBranch = helper.indexOf("line.equals(\"stream\") || line.startsWith(\"stream \")")
+        assertTrue("the helper must have a streamstop branch", stopBranch > 0)
+        assertTrue("and a stream branch that matches only the command/port", startBranch > 0)
+        assertTrue("streamstop must be dispatched before stream", stopBranch < startBranch)
     }
 
     @Test
@@ -127,6 +142,7 @@ class HelperProtocolTest {
         assertEquals("stream", HelperProtocol.streamCommand())
         assertEquals("stream 41234", HelperProtocol.streamCommand(41234))
         assertEquals("fps 30", HelperProtocol.fpsCommand(30))
+        assertEquals("keyframe", HelperProtocol.keyframeCommand())
         assertEquals("stop", HelperProtocol.STOP_COMMAND)
         assertEquals("streamstop", HelperProtocol.STREAM_STOP_COMMAND)
     }

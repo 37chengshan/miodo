@@ -448,7 +448,16 @@ public final class Main {
                 });
                 continue;
             }
-            if (line.startsWith("stream")) {
+            // M01b: `streamstop` must be checked before `stream`. It used to sit after the `stream` branch,
+            // whose `startsWith("stream")` matched it, tried to parse "stop" as a port and started the encoder
+            // again — so the video never stopped.
+            if (line.startsWith("streamstop")) {
+                encoder.stop();
+                emit("STREAMSTOPPED");
+                System.out.flush();
+                continue;
+            }
+            if (line.equals("stream") || line.startsWith("stream ")) {
                 // `stream [port]` starts H.264 encoding and returns the port it listens on. The app
                 // connects; every encoded frame then goes out on that socket.
                 int requested = 0;
@@ -475,10 +484,13 @@ public final class Main {
                 System.out.flush();
                 continue;
             }
-            if (line.startsWith("streamstop")) {
-                encoder.stop();
-                emit("STREAMSTOPPED");
+            // M01b: a new app-side surface needs a key frame before it can start decoding; the app asks for
+            // one when it attaches, so a window opened mid-stream is not left waiting for the next GOP.
+            if (line.startsWith("keyframe")) {
+                encoder.requestKeyframe();
+                emit("KEYFRAME");
                 System.out.flush();
+                continue;
             }
         }
         encoder.stop();
@@ -569,6 +581,24 @@ public final class Main {
                 codec.setParameters(params);
             } catch (Throwable ignored) {
                 // Older encoders refuse parameter changes; the next start() picks the new rate up.
+            }
+        }
+
+        /**
+         * Asks the encoder for an immediate I frame.
+         *
+         * M01b: the app's decoder has no reference frames for a freshly attached surface, so it cannot render
+         * anything until a key frame arrives. Waiting for the normal GOP would leave a window opened mid-stream
+         * black for up to a second.
+         */
+        void requestKeyframe() {
+            if (!running || codec == null) return;
+            try {
+                Bundle params = new Bundle();
+                params.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+                codec.setParameters(params);
+            } catch (Throwable ignored) {
+                // A codec that refuses the request is not a failure: the next GOP still arrives.
             }
         }
 

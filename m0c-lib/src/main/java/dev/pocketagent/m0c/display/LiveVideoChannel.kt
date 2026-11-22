@@ -32,12 +32,29 @@ class LiveVideoChannel(
      * clock is not available; nanoTime is monotonic on both.
      */
     private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000 },
+    /**
+     * M01b: asks the helper for an immediate I frame.
+     *
+     * A fresh surface has no reference frames, so the decoder cannot draw until a key frame. The channel calls this
+     * on every attach; the production wiring sends the helper's `keyframe` command. Defaulted so every existing
+     * caller (and the fake channels in tests) is unchanged.
+     */
+    private val requestKeyFrame: () -> Unit = {},
 ) : LiveStreamContract {
 
     /** The platform decoder, kept behind an interface so the channel can be tested. */
     interface VideoDecoder {
         /** Prepares decoding into [surface]. Called once per attached surface. */
         fun configure(surface: Surface, width: Int, height: Int)
+
+        /**
+         * M01b: hands over the stream's SPS/PPS.
+         *
+         * Defaulted so decoders that need no parameter set (the fake ones, and any future non-H.264 codec) do not
+         * have to implement it. Called before [configure] when a new surface attaches (so the decoder can use it as
+         * `csd-0`), and after configure when the stream sends a config frame mid-run.
+         */
+        fun config(bytes: ByteArray) {}
 
         /** Feeds one access unit. Returns false when the decoder rejected it. */
         fun feed(bytes: ByteArray, presentationTimeUs: Long, keyFrame: Boolean): Boolean
@@ -56,6 +73,19 @@ class LiveVideoChannel(
     private var fps: Int = 60
 
     private var configuredFor: Surface? = null
+
+    /** M01b: the latest SPS/PPS handed over by the stream, kept for the next surface. */
+    @Volatile
+    private var latestConfig: ByteArray? = null
+
+    /**
+     * M01b: true from a new surface attach until a key frame has actually been accepted.
+     *
+     * A decoder without a reference frame cannot render a non-key picture; feeding one only wastes a buffer and
+     * can produce a grey block. The channel drops those instead, and the requested key frame ends the wait.
+     */
+    @Volatile
+    private var awaitingKeyFrame = false
 
     /**
      * M12a: the newest frame the decoder refused because it was not ready (all input buffers in use).
@@ -101,9 +131,29 @@ class LiveVideoChannel(
         currentSurface = surface
         // A new surface needs a fresh decoder configuration; the previous output is gone with it.
         if (configuredFor !== surface) {
+            // M01b: the parameter set goes in before configure, so the decoder can use it as `csd-0` instead of
+            // needing a separately queued codec-config buffer.
+            latestConfig?.let { decoder.config(it) }
             decoder.configure(surface, width, height)
             configuredFor = surface
         }
+        // The decoder has no reference frames for this window: ask for an I frame and drop pictures until it arrives.
+        awaitingKeyFrame = true
+        requestKeyFrame()
+    }
+
+    /**
+     * M01b: the stream's SPS/PPS. Kept for the next surface and handed to the running decoder when one is attached.
+     *
+     * A new parameter set also means the decoder needs a key frame before the next picture; the helper sends one
+     * right after a config unit, so no extra command is needed here.
+     */
+    fun config(bytes: ByteArray) {
+        if (bytes.isEmpty() || stopped) return
+        latestConfig = bytes
+        val surface = currentSurface
+        if (surface != null && configuredFor === surface) decoder.config(bytes)
+        awaitingKeyFrame = true
     }
 
     override fun detach(surface: Surface) {
@@ -115,6 +165,7 @@ class LiveVideoChannel(
         // M12a: no old frame survives a detach. A window that is gone is not handed a stale picture, and the
         // slot itself must not outlive the surface it was meant for.
         forgetPending()
+        awaitingKeyFrame = false
         releaseNow()
     }
 
@@ -143,6 +194,12 @@ class LiveVideoChannel(
             dropped.incrementAndGet()
             return false
         }
+        // M01b: a picture before the first key frame cannot be decoded (no reference frames). Drop it instead of
+        // spending an input buffer on something the decoder will only reject or render grey.
+        if (awaitingKeyFrame && !keyFrame) {
+            dropped.incrementAndGet()
+            return false
+        }
         val surface = currentSurface
         if (surface == null) {
             // An unattached stream has nowhere to draw. Buffering would be a leak and a stale picture on the next
@@ -154,9 +211,12 @@ class LiveVideoChannel(
         if (configuredFor !== surface) {
             decoder.configure(surface, width, height)
             configuredFor = surface
+            awaitingKeyFrame = true
+            requestKeyFrame()
         }
         if (decoder.feed(bytes, presentationTimeUs, keyFrame)) {
             pending = null
+            if (keyFrame) awaitingKeyFrame = false
             decoded.incrementAndGet()
             return true
         }
@@ -194,6 +254,7 @@ class LiveVideoChannel(
         // A concurrent offer may have replaced the slot while the decoder read this one; clearing only this frame
         // keeps the newer frame where it belongs.
         if (pending === frame) pending = null
+        if (frame.keyFrame) awaitingKeyFrame = false
         decoded.incrementAndGet()
         return true
     }
@@ -209,6 +270,7 @@ class LiveVideoChannel(
         stopped = true
         currentSurface = null
         configuredFor = null
+        awaitingKeyFrame = false
         forgetPending()
         releaseNow()
     }

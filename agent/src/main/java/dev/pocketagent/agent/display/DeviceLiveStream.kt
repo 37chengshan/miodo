@@ -12,7 +12,16 @@ import dev.pocketagent.m0c.display.LiveVideoChannel
  * adapter is the only place that knows both, so it also owns the rule that a stream which ended must
  * look ended to the UI even if a frame is still in flight.
  */
-class DeviceLiveStream(private val channel: LiveVideoChannel) : LiveStream {
+class DeviceLiveStream(
+    private val channel: LiveVideoChannel,
+    /**
+     * M01b: the owner's frame rate, forwarded to the helper so the encoder actually changes.
+     *
+     * The UI already calls [setFps] whenever the preference changes; the channel clamps it for its own bookkeeping,
+     * and this callback puts the same value on the command channel. Defaulted so test/preview hops need no helper.
+     */
+    private val onFps: (Int) -> Unit = {},
+) : LiveStream {
 
     override val width: Int get() = channel.width
     override val height: Int get() = channel.height
@@ -21,7 +30,10 @@ class DeviceLiveStream(private val channel: LiveVideoChannel) : LiveStream {
 
     override fun detach(surface: Surface) = channel.detach(surface)
 
-    override fun setFps(fps: Int) = channel.setFps(fps)
+    override fun setFps(fps: Int) {
+        channel.setFps(fps)
+        onFps(fps)
+    }
 
     /** True while a picture can be drawn; the session clears the flow when this turns false. */
     val drawing: Boolean get() = channel.drawing

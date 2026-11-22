@@ -256,10 +256,27 @@ class EngineSession(
         frameFlow.value = frame
     }
 
-    /** Publishes the video stream for this run, or null to stop showing one. */
-    fun publishStream(stream: LiveStream?) {
-        streamFlow.value = stream
-    }
+    /**
+     * M01b: the live stream's owner. The UI reads [liveStream]; a run that is no longer live may never publish over a
+     * newer one, and a new run begins by clearing the previous picture.
+     */
+    private val liveStreamGate = dev.pocketagent.agent.display.LiveStreamWiring(
+        publish = { stream -> streamFlow.value = stream },
+        isLive = { runId -> activeRunId == runId },
+    )
+
+    /**
+     * M01b: the helper command lane for the stream.
+     *
+     * `keyframe`, `fps` and `streamstop` are line commands on the one helper session; they are serialized here and
+     * kept off the UI thread. The video itself never uses this lane: its bytes arrive on the loopback socket.
+     */
+    private val streamWork = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+
+    /** The live socket/reader/channel of the current run, or null. Guarded by `closed` for idempotent shutdown. */
+    @Volatile
+    private var liveStreamHandle: LiveStreamHandle? = null
+
     override val state: StateFlow<AgentUiState> = mutable.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -1334,6 +1351,127 @@ class EngineSession(
         mutable.update { ui -> ui.copy(rows = ThoughtRows.end(ui.rows, id, endedAt, finalText)) }
     }
 
+    /**
+     * M01b: whether the owner wants the floating live window. On by default, same key and file as the UI's own
+     * `LiveOverlay.enabled` (the agent module cannot depend on appui, so the contract is the prefs pair).
+     */
+    private fun livePreviewEnabled(): Boolean = runCatching {
+        context.getSharedPreferences(LIVE_PREFS, Context.MODE_PRIVATE).getBoolean(LIVE_OVERLAY_KEY, true)
+    }.getOrDefault(true)
+
+    /** M01b: the owner's frame rate, same key the UI's `LiveFpsPref` writes; 60 default. */
+    private fun liveFps(): Int = runCatching {
+        context.getSharedPreferences(LIVE_PREFS, Context.MODE_PRIVATE).getInt(LIVE_FPS_KEY, DEFAULT_LIVE_FPS)
+    }.getOrDefault(DEFAULT_LIVE_FPS)
+
+    /**
+     * M01b: starts the real H.264 stream for a virtual run.
+     *
+     * Order matters: the helper's encoder is started first (it answers with the loopback port), then the socket is
+     * connected, then the reader/channel are built and only then published. Anything that fails publishes **nothing**
+     * — the UI keeps its still-frame path instead of being handed a blank "live" picture — and the failure is recorded
+     * in the journal. The stream is only published through [liveStreamGate], so a run that stopped while the socket was
+     * opening cannot leave its picture behind.
+     */
+    private suspend fun startLiveStream(
+        runId: String,
+        lease: dev.pocketagent.m0c.display.VirtualDisplayLease?,
+        service: dev.pocketagent.m0c.M0cService,
+    ) {
+        if (lease == null || !livePreviewEnabled()) return
+        val fps = liveFps()
+        val port = runCatching { service.startTaskStream(lease, fps) }.getOrNull()
+        if (port == null) {
+            Log.w("EngineSession", "live-stream start failed run=$runId lease=${lease.leaseId} port=null")
+            runCatching { service.recordLiveStream("start-failed run=$runId port=null") }
+            return
+        }
+        val socket = runCatching {
+            java.net.Socket().apply {
+                connect(java.net.InetSocketAddress("127.0.0.1", port), LIVE_CONNECT_TIMEOUT_MS)
+                tcpNoDelay = true
+            }
+        }.getOrNull()
+        if (socket == null) {
+            Log.w("EngineSession", "live-stream connect failed run=$runId port=$port")
+            runCatching { service.recordLiveStream("connect-failed run=$runId port=$port") }
+            runCatching { service.sendTaskStreamStop(lease) }
+            return
+        }
+
+        val width = service.displayWidth()
+        val height = service.displayHeight()
+        val channel = dev.pocketagent.m0c.display.LiveVideoChannel(
+            width = width,
+            height = height,
+            decoder = dev.pocketagent.m0c.display.MediaCodecVideoDecoder(),
+            requestKeyFrame = {
+                // Called from the UI thread's attach; the helper command blocks, so it goes on the stream lane.
+                streamWork.launch { runCatching { engine()?.requestTaskKeyFrame(lease) } }
+            },
+        )
+        val stream = dev.pocketagent.agent.display.DeviceLiveStream(
+            channel = channel,
+            onFps = { requested ->
+                // The UI calls this whenever the preference changes; the helper does the real cap.
+                streamWork.launch { runCatching { engine()?.setTaskStreamFps(lease, requested) } }
+            },
+        )
+        val reader = dev.pocketagent.m0c.display.LiveStreamReader(
+            input = socket.getInputStream(),
+            onConfig = { bytes -> channel.config(bytes) },
+            onFrame = { frame ->
+                channel.offer(frame.bytes, frame.ptsUs, frame.keyFrame)
+                // The decoder may have freed an input buffer while this frame was read; retrying the newest one now
+                // avoids waiting for the next frame on a static screen.
+                channel.pump()
+            },
+        )
+        val thread = Thread({
+            val end = runCatching { reader.run() }.getOrElse {
+                dev.pocketagent.m0c.display.LiveStreamReader.End.Error(it.javaClass.simpleName)
+            }
+            Log.i("EngineSession", "live-stream end run=$runId end=$end")
+            stopLiveStream(runId)
+        }, "pa-live-$runId").apply { isDaemon = true }
+
+        val handle = LiveStreamHandle(runId, lease, socket, reader, channel, thread)
+        liveStreamHandle = handle
+        if (liveStreamGate.startFor(runId, { stream }) == null) {
+            // The run stopped or was replaced while the socket was being opened: never show it.
+            stopLiveStream(runId)
+            return
+        }
+        thread.start()
+    }
+
+    /** M01b: clears the UI line for [runId], when that run still owns it. */
+    private fun clearLiveStream(runId: String) = liveStreamGate.end(runId)
+
+    /**
+     * M01b: closes a live stream's socket, reader and decoder once, and tells the helper to stop encoding.
+     *
+     * The UI clear is separate ([clearLiveStream]) because this can block on a shell write and must not run on Main
+     * when the owner presses Stop. Safe to call from the loop thread, the reader thread or the stream lane; the
+     * `closed` flag makes every second call a no-op.
+     */
+    private fun closeLiveStreamResources(runId: String) {
+        val handle = liveStreamHandle ?: return
+        if (handle.runId != runId || !handle.closed.compareAndSet(false, true)) return
+        if (liveStreamHandle === handle) liveStreamHandle = null
+        runCatching { handle.socket.close() }
+        runCatching { handle.reader.stop() }
+        runCatching { handle.channel.stop() }
+        // Fire-and-forget; the helper's own display close sends it too.
+        runCatching { engine()?.sendTaskStreamStop(handle.lease) }
+    }
+
+    /** M01b: the run is over — clear its line now and release its resources. */
+    private fun stopLiveStream(runId: String) {
+        clearLiveStream(runId)
+        closeLiveStreamResources(runId)
+    }
+
     private fun startEngine(userText: String, p: AgentPlan) {
         // W4b: a new run's log starts empty, so a route is never built from two runs' steps.
         runCatching { routines.runStarted() }
@@ -1344,6 +1482,8 @@ class EngineSession(
         }
         val runId = "m1-${UUID.randomUUID().toString().take(8)}"
         activeRunId = runId
+        // M01b: this run now owns the live-stream slot; a picture from an older run is cleared and can never publish.
+        liveStreamGate.begin(runId)
         // M02: from this moment the card has a line. The first phase is the helper/display setup, which can take
         // seconds on a lease shell; saying nothing there was the same silence the owner reported for a stuck page.
         beginProgress(runId)
@@ -1476,6 +1616,9 @@ class EngineSession(
                     scope.launch { if (activeRunId == runId) failDispatch(texts.text(TextKey.EngineUnreachable)) }
                     return@launch
                 }
+                // M01b: the display is up and the target has launched; start the real H.264 stream for the live window.
+                // A failure here publishes nothing (the still-frame path is unchanged) and is journaled by the service.
+                startLiveStream(runId, screen.lease, service)
                 // W3a/W3b: this run's screens and record. Built here, once per run, because the record belongs to the
                 // run — a shared one would interleave two tasks' steps into one timeline.
                 val observer = dev.pocketagent.agent.display.RunObserver(
@@ -1566,8 +1709,8 @@ class EngineSession(
                 // Back on Main: the row, the mood and the task state are all UI.
                 scope.launch { finishRun(runId, result, p, helperLine) }
             } finally {
-                // M02: the live progress ends with the run, on every way out. It is cleared before the display
-                // release because the card must stop claiming to work even if the release blocks on a shell.
+                // M01b/M02: the video and the card's live line end with the run, before the display is released.
+                stopLiveStream(runId)
                 endProgress()
                 // Every way out of a task passes here: done, ask, handback, stop, an exception. The release is
                 // idempotent, so a path that already ended the display costs nothing.
@@ -1607,7 +1750,31 @@ class EngineSession(
          * fallback is worth a line, and only the fallback is a reason to tell the card about.
          */
         val fellBackToMain: Boolean = false,
+        /**
+         * M01b: the virtual display lease when this run has one; null for a run on the owner's own screen.
+         *
+         * The live stream is bound to this lease, so a fallback or Foreground run can never start one (mirroring the
+         * owner's screen is the thing the whole design forbids).
+         */
+        val lease: dev.pocketagent.m0c.display.VirtualDisplayLease? = null,
     )
+
+    /**
+     * M01b: everything one live stream owns outside the engine, in one handle.
+     *
+     * [closed] is the idempotence: the owner's Stop, the reader's EOF, the loop's finally and the protected-screen
+     * hook can all arrive; exactly one of them closes the socket and decoder and sends `streamstop`.
+     */
+    private class LiveStreamHandle(
+        val runId: String,
+        val lease: dev.pocketagent.m0c.display.VirtualDisplayLease,
+        val socket: java.net.Socket,
+        val reader: dev.pocketagent.m0c.display.LiveStreamReader,
+        val channel: dev.pocketagent.m0c.display.LiveVideoChannel,
+        val thread: Thread,
+    ) {
+        val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+    }
 
     /**
      * Makes the task's screen and says so when it could not.
@@ -1632,7 +1799,8 @@ class EngineSession(
                 dev.pocketagent.m0c.display.TaskDisplayRefusal.NO_TRANSPORT,
             )
         return when (started) {
-            is dev.pocketagent.m0c.display.TaskDisplayStart.OnVirtual -> TaskScreen(run = true, release = started.release)
+            is dev.pocketagent.m0c.display.TaskDisplayStart.OnVirtual ->
+                TaskScreen(run = true, release = started.release, lease = started.lease)
             // Foreground by request: the owner's own screen, and nothing to release.
             dev.pocketagent.m0c.display.TaskDisplayStart.OnMain -> TaskScreen(run = true)
             is dev.pocketagent.m0c.display.TaskDisplayStart.FellBackToMain -> fellBackToOwnerScreen(mode, runId)
@@ -1997,6 +2165,12 @@ class EngineSession(
      * close that window to be worth having.
      */
     private fun publishProgress(progress: RunProgress) {
+        // M01b: a protected screen must not stay in the live window. The OCR fallback names it the moment it sees a
+        // FLAG_SECURE/blank capture; the stream is cleared now and its resources are closed off Main.
+        if (progress.reason == WaitReason.ProtectedWindow) {
+            clearLiveStream(progress.runId)
+            streamWork.launch { closeLiveStreamResources(progress.runId) }
+        }
         scope.launch {
             if (!AgentLogic.acceptsProgress(progressRunId, progress)) return@launch
             mutable.update { it.copy(progress = progress) }
@@ -2321,6 +2495,12 @@ class EngineSession(
         // stop — and an approval already waiting must return stopped rather than proceed.
         loopJob?.cancel()
         loopJob = null
+        // M01b: the owner's Stop ends the live picture now. The UI clear is immediate; the socket/decoder close and
+        // the helper's streamstop go on the stream lane, so Stop does not wait on a codec release.
+        activeRunId?.let { runId ->
+            clearLiveStream(runId)
+            streamWork.launch { closeLiveStreamResources(runId) }
+        }
         val hadRun = activeRunId != null
         receiptJob?.cancel()
         // Keep activeRunId: the engine's terminal agent-flow for this run must
@@ -2414,7 +2594,12 @@ class EngineSession(
         plannerJob?.cancel()
         receiptJob?.cancel()
         val runId = activeRunId
-        if (runId != null) command(mapOf("cmd" to "stop"))
+        if (runId != null) {
+            // M01b: a new conversation ends the live picture immediately; the socket/decoder close off Main.
+            clearLiveStream(runId)
+            streamWork.launch { closeLiveStreamResources(runId) }
+            command(mapOf("cmd" to "stop"))
+        }
         activeRunId = null
         progressRunId = null
         AgentRunService.stop(context)
@@ -2429,14 +2614,35 @@ class EngineSession(
 
     override fun close() {
         closed = true
+        // M01b: a session that is going away must not leave a socket/decoder/encoder behind.
+        activeRunId?.let { runId ->
+            clearLiveStream(runId)
+            closeLiveStreamResources(runId)
+        }
         keepAwake.close()
         if (TriggerRuntime.host === triggerHost) TriggerRuntime.host = null
         AgentRunService.stop(context)
         runCatching { context.unregisterReceiver(receiver) }
+        streamWork.cancel()
         scope.cancel()
     }
 
     companion object {
         const val ACTION_AGENT_EVENT = "dev.pocketagent.m0c.AGENT_EVENT"
+
+        /**
+         * M01b: where the floating live window's switches live.
+         *
+         * The keys are the UI's own (`appui/LiveOverlay.kt` and `appui/ui/VdPages.kt`'s LiveFpsPref write them in the
+         * `app` prefs file); the agent module cannot depend on appui, so the shared contract is this pair. Both
+         * default to the product defaults (preview on, 60 fps).
+         */
+        const val LIVE_PREFS = "app"
+        const val LIVE_OVERLAY_KEY = "live_overlay"
+        const val LIVE_FPS_KEY = "live_fps"
+        const val DEFAULT_LIVE_FPS = 60
+
+        /** How long the loopback socket may take to accept; the helper is local and already listening. */
+        const val LIVE_CONNECT_TIMEOUT_MS = 2_000
     }
 }
