@@ -452,6 +452,10 @@ internal class DisplayAgentLoop(
         val stallPolicy = StallPolicy()
         /** The one change-of-approach line, shown to the planner on the turn after a stall was reported. */
         var nudge: String? = null
+        // PhoneGo c7c121c: scrolls in a row. At [TurnContext.SCROLL_RUN] `scroll` is withheld until anything else
+        // completes; a long page still reads, a page scrolled twenty times does not.
+        var scrollRun = 0
+        fun withheld(): Set<String> = if (scrollRun >= TurnContext.SCROLL_RUN) setOf("scroll") else emptySet()
         /** The settled screen the previous turn ended on, if this turn may start from it. */
         var pendingObservation: Observation? = null
         /** Popups closed in this step and in this run: Poki's per-step and per-run bounds. */
@@ -747,7 +751,7 @@ internal class DisplayAgentLoop(
             visionBudget.beginStep()
             val result = try {
                 step.run(
-                    userText = buildTurnText(userText, answered, nudge, TurnContext(turns, budget.maxTurns)).also {
+                    userText = buildTurnText(userText, answered, nudge, TurnContext(turns, budget.maxTurns, withheld())).also {
                         // The nudge is for one turn: it has been said, and repeating it every turn would be the
                         // noise it was meant to break through.
                         nudge = null
@@ -760,7 +764,7 @@ internal class DisplayAgentLoop(
                     deadline = clock.now() + budget.maxDurationMs,
                     latestStamp = stamp,
                     done = done.toList(),
-                    context = TurnContext(turn = turns, maxTurns = budget.maxTurns),
+                    context = TurnContext(turn = turns, maxTurns = budget.maxTurns, withheld = withheld()),
                 )
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -844,7 +848,8 @@ internal class DisplayAgentLoop(
                     // its screen, its budget and its verified steps, which is the whole point of waiting here.
                     // M02: from here until the answer, the run is the owner's to move.
                     progress.post(RunPhase.AwaitingOwner)
-                    val answer = awaitOwner(null, result.question)
+                    // need_verification carries a reason: the card offers the hand-over, not a reply box.
+                    val answer = awaitOwner(result.reason, result.question)
                         ?: return LoopResult.Ask(result.question)
                     if (answer is OwnerAnswer.FinishedMyself) return LoopResult.Done(OWNER_FINISHED, ownerFinished = true)
                     // The question and its answer are not a step of the task (nothing happened on screen), so they
@@ -890,6 +895,7 @@ internal class DisplayAgentLoop(
                                 emit(StepEvent.Appended(runId, result.line))
                                 done += result.line
                             }
+                            scrollRun = if (result.line.startsWith("scroll:")) scrollRun + 1 else 0
                             // Did that actually do anything?
                             //
                             // The verdict is taken **after** settling, on the screen the loop will plan against

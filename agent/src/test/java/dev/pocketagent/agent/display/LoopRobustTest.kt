@@ -111,6 +111,51 @@ class LoopRobustTest {
         )
     }
 
+    // ---- a scroll run is capped (PhoneGo c7c121c) -----------------------------------------------------------
+
+    /** Scrolls the first node while scroll is offered and [scrollsWanted] remain, then taps it; refs are the screen's own. */
+    private class ScrollingPlanner(private var scrollsWanted: Int, private val tapAfter: Boolean) : DisplayPlanner, TurnAwarePlanner {
+        val seen = mutableListOf<TurnContext>()
+        override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool = DisplayTool.Wait
+        override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>, context: TurnContext): DisplayTool {
+            seen += context
+            val ref = nodes.first().ref!!
+            return when {
+                scrollsWanted > 0 -> { scrollsWanted--; DisplayTool.Scroll(ref, ScrollDirection.FORWARD) }
+                tapAfter -> { scrollsWanted = -1; DisplayTool.Tap(ref) }
+                else -> DisplayTool.Wait
+            }
+        }
+    }
+
+    @Test
+    fun `scroll is withheld after six in a row and offered again once something else is done`() {
+        // Each screen is new, so nothing else in the loop would notice the scrolling.
+        val planner = ScrollingPlanner(TurnContext.SCROLL_RUN, tapAfter = true)
+        val screens = (1..40).map { screen(it.toLong(), "row $it") }
+        runBlocking { loop(screens, planner, budget = LoopBudget(maxTurns = 9, maxDurationMs = 600_000L)).run("x") }
+        val withheld = planner.seen.map { "scroll" in it.withheld }
+        assertEquals("offered for the first six", List(TurnContext.SCROLL_RUN) { false }, withheld.take(TurnContext.SCROLL_RUN))
+        assertTrue("withheld on the seventh", withheld[TurnContext.SCROLL_RUN])
+        assertEquals("offered again after a tap", false, withheld[TurnContext.SCROLL_RUN + 1])
+    }
+
+    @Test
+    fun `a withheld scroll named anyway acts on nothing`() {
+        val gate = Gate()
+        // A replay that ignores the offered tools and keeps scrolling.
+        val stubborn = object : DisplayPlanner, TurnAwarePlanner {
+            override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool = DisplayTool.Wait
+            override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>, context: TurnContext): DisplayTool =
+                DisplayTool.Scroll(nodes.first().ref!!, ScrollDirection.FORWARD)
+        }
+        val screens = (1..40).map { screen(it.toLong(), "row $it") }
+        runBlocking {
+            loop(screens, stubborn, gate, LoopBudget(maxTurns = 8, maxDurationMs = 600_000L)).run("x")
+        }
+        assertEquals(TurnContext.SCROLL_RUN, gate.submissions.size)
+    }
+
     // ---- the budget is adjustable --------------------------------------------------------------------------
 
     @Test

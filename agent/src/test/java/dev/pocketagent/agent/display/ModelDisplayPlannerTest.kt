@@ -58,7 +58,8 @@ class ModelDisplayPlannerTest {
             listOf(
                 "tap_text", "tap", "type", "scroll", "back", "wait", "scroll_to", "wait_until",
                 "set_alarm", "set_timer", "add_calendar_event", "open_settings",
-                "done", "ask_user",
+                // 11-22 (PhoneGo c7c121c): a drawn captcha has no tree text, so the model needs a way to say so.
+                "done", "ask_user", "need_verification",
             ),
             names,
         )

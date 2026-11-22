@@ -79,7 +79,7 @@ internal class ModelDisplayPlanner(
                     ),
                 ),
             ),
-            tools = TOOLS,
+            tools = TOOLS.filter { it.name !in context.withheld },
             stream = false,
             timeoutMs = timeoutMs,
         )
@@ -305,6 +305,10 @@ internal class ModelDisplayPlanner(
             } ?: DisplayTool.Wait
             "done" -> DisplayTool.Done(args.optString("answer"))
             "ask_user" -> DisplayTool.AskUser(args.optString("question"))
+            "need_verification" -> DisplayTool.AskUser(
+                args.optString("reason"),
+                dev.pocketagent.obstacle.HumanReason.CAPTCHA,
+            )
             "locate" -> args.optString("wanted").takeIf { it.isNotBlank() }?.let {
                 DisplayTool.Locate(it, args.optString("label").takeIf { label -> label.isNotBlank() })
             } ?: DisplayTool.Wait
@@ -438,6 +442,11 @@ internal class ModelDisplayPlanner(
             ),
             ToolSpec("done", "Answer the owner's question from what is on screen.", """{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}"""),
             ToolSpec("ask_user", "Ask the owner something only they know.", """{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}"""),
+            ToolSpec(
+                "need_verification",
+                "Hand a human check (slider, puzzle, picture grid) to the owner; the task continues after they solve it.",
+                """{"type":"object","properties":{"reason":{"type":"string"}},"required":["reason"]}""",
+            ),
         )
     }
 }

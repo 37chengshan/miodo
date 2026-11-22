@@ -141,6 +141,22 @@ class LoopWaitsForOwnerTest {
     }
 
     @Test
+    fun aDrawnCaptchaIsHandedOverAsACaptchaAndTheTaskContinues() = kotlinx.coroutines.runBlocking {
+        // PhoneGo c7c121c: a slider in a WebView has no tree text, so only the model can see it. need_verification
+        // reaches the owner as a captcha hand-over (the card offers "I'll take it"), and once they have solved it
+        // the same run reads the screen again and goes on.
+        val gate = Gate()
+        val wait = ScriptedWait(listOf(OwnerAnswer.Handled))
+        var asked = false
+        val planner = DisplayPlanner { _, _, _ ->
+            if (!asked) { asked = true; DisplayTool.AskUser("drag the slider", HumanReason.CAPTCHA) } else DisplayTool.Done("found it")
+        }
+        val result = loop(planner, gate, wait, AdvancingClock()).run("find the price")
+        assertEquals(LoopResult.Done("found it"), result)
+        assertEquals(listOf(HumanReason.CAPTCHA to "drag the slider"), wait.asked)
+    }
+
+    @Test
     fun waitingCostsTheRunNoBudget() = kotlinx.coroutines.runBlocking {
         // The budget is wall time, so a person taking half a minute must not count against it — otherwise a 60 s
         // budget ends a task the owner was actively helping with.

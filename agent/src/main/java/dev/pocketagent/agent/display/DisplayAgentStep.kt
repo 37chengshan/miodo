@@ -328,7 +328,8 @@ sealed interface DisplayTool {
     /** The system back key: the one action that names no node, so it can never reach an unshown element. */
     data object Back : DisplayTool
     data class Done(val answer: String) : DisplayTool
-    data class AskUser(val question: String) : DisplayTool
+    /** [reason] set: a hand-over (a drawn captcha the owner solves on the phone), not a question. */
+    data class AskUser(val question: String, val reason: dev.pocketagent.obstacle.HumanReason? = null) : DisplayTool
 }
 
 enum class ScrollDirection(val wire: String) { FORWARD("forward"), BACKWARD("backward") }
@@ -412,7 +413,7 @@ sealed interface DisplayStepResult {
         val request: ActionRequest? = null,
     ) : DisplayStepResult
     data class Done(val answer: String) : DisplayStepResult
-    data class AskUser(val question: String) : DisplayStepResult
+    data class AskUser(val question: String, val reason: dev.pocketagent.obstacle.HumanReason? = null) : DisplayStepResult
 
     /** M06b: the vision gate refused; [kind] is the rule. The loop maps it to NO_VIEW or a budget nudge. */
     data class VisionRefused(val kind: dev.pocketagent.agent.vision.FrameRefusalKind) : DisplayStepResult
@@ -547,6 +548,8 @@ class DisplayAgentStep(
         // The last turn is for answering: an action started there would have its outcome arrive after the run
         // has already ended, so the owner would never learn what it did.
         if (!context.allows(tool)) return DisplayStepResult.FinalTurnRefused
+        // A withheld tool is not offered to a model; a replay or a stale call that names it anyway acts on nothing.
+        if (tool is DisplayTool.Scroll && "scroll" in context.withheld) return DisplayStepResult.Wait
         if (stale(latestStamp, view, "before submitting")) return DisplayStepResult.Refresh
         return when (tool) {
             DisplayTool.Wait -> DisplayStepResult.Wait
@@ -614,7 +617,7 @@ class DisplayAgentStep(
                 )
             }
             is DisplayTool.Done -> DisplayStepResult.Done(tool.answer)
-            is DisplayTool.AskUser -> DisplayStepResult.AskUser(tool.question)
+            is DisplayTool.AskUser -> DisplayStepResult.AskUser(tool.question, tool.reason)
             // A search for something already on screen needs no gesture: the loop reads again and the model sees
             // it, which is the "read before deciding" half of the rule.
             is DisplayTool.ScrollTo -> {
@@ -742,6 +745,12 @@ class DisplayAgentStep(
 data class TurnContext(
     val turn: Int,
     val maxTurns: Int,
+    /**
+     * Tool names not offered this turn. Scrolling is withheld after [SCROLL_RUN] scrolls in a row (PhoneGo c7c121c,
+     * MIT): every scroll changes the picture, so nothing else notices a model scrolling one page twenty times, and a
+     * notice alone was measured to be ignored.
+     */
+    val withheld: Set<String> = emptySet(),
 ) {
     /** Turns still available *after* this one. */
     val turnsLeft: Int get() = (maxTurns - turn - 1).coerceAtLeast(0)
@@ -776,6 +785,9 @@ data class TurnContext(
     companion object {
         /** Below this many turns a "halfway there" notice says nothing useful. PhoneGo: 10. */
         const val NOTICE_MIN_TURNS = 10
+
+        /** Scrolls in a row before `scroll` is withheld until something else is done. PhoneGo: 6. */
+        const val SCROLL_RUN = 6
     }
 }
 
