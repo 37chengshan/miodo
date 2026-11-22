@@ -73,6 +73,8 @@ class StagedCrossAppRun(
         val pkg: String,
         val slots: Map<String, String>,
         val missingSlots: Set<String>,
+        /** The fresh observation that proved [pkg] is in front; the stage's engine binds against this screen. */
+        val screen: Observation,
     )
 
     sealed interface StepOutcome {
@@ -134,22 +136,23 @@ class StagedCrossAppRun(
                 return Result.NeedsOwner(step.pkg, CrossAppProblem.OutsideConfirmedSet)
             }
             // The same display, a new front app. Verification is the launch's own postcondition: a task never
-            // plans against a screen that is not the app it is about to touch.
+            // plans against a screen that is not the app it is about to touch. Every step observes again — a page
+            // that scrolled or a stage whose app was replaced must not reuse the previous screen's refs.
             if (currentFront != step.pkg) {
                 if (!launch(step.pkg)) return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false)
-                val screen = observe() ?: return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false)
-                val front = ObservationFacts.foregroundPackage(screen)
-                if (front != step.pkg) {
-                    log("cross-app front-mismatch wanted=${step.pkg} got=$front")
-                    currentFront = ""
-                    return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false)
-                }
                 currentFront = step.pkg
-                state.observeScreen(step.pkg, screen.elements.map { it.ref }.toSet())
             }
+            val screen = observe() ?: return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false)
+            val front = ObservationFacts.foregroundPackage(screen)
+            if (front != step.pkg) {
+                log("cross-app front-mismatch wanted=${step.pkg} got=$front")
+                currentFront = ""
+                return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false)
+            }
+            state.observeScreen(step.pkg, screen.elements.map { it.ref }.toSet())
             val slots = state.plannerView(now())
             val missing = step.needs.mapNotNull { need -> need.slot.raw.takeIf { state.slot(need.slot, now()) == null } }.toSet()
-            val outcome = runStep(StepInput(step, step.pkg, slots, missing))
+            val outcome = runStep(StepInput(step, step.pkg, slots, missing, screen))
             when (outcome) {
                 StepOutcome.Cancelled -> {
                     cancelled = true

@@ -1,0 +1,23 @@
+M07b entry fixes (2026-11-22)
+
+Merge: git merge --ff-only 71b7e79 -> success (37chengshan/miodo-m07b).
+
+Baseline check (no local changes): git worktree add /tmp/m07-base 71b7e79
+  :agent:testDebugUnitTest --offline --tests "dev.pocketagent.agent.crossapp.fixture.*" --rerun-tasks
+  = 14 tests, 4 failed, 3 skipped, EXIT=1
+  All four are DualAppFixtureTest (aFactFromAppAComesBackAsACompleteDraftInAppB,
+  theEvidenceFileStatesEachCountsAndTheWholeMatrixPasses,
+  theProductionRefVariantReproducesTheSameNameGap, aSecondClickOnTheSameApprovalDoesNotSendAgain).
+  => pre-existing after the three-zone merge; not introduced by this work.
+
+Targeted new tests (agent JVM):
+  :agent:testDebugUnitTest --offline --tests "dev.pocketagent.agent.crossapp.CrossAppWiringContractTest"
+    --tests "dev.pocketagent.agent.crossapp.CrossAppRunTest"
+    --tests "dev.pocketagent.agent.crossapp.CrossAppDraftTest"
+    --tests "dev.pocketagent.agent.AgentUiStateBusyTest"
+  = EXIT=0.
+
+Four-module suite (heavy lock):
+  bash loop/tools/heavy.sh M07B ./gradlew :m0c-core:test :m0c-lib:testDebugUnitTest :agent:testDebugUnitTest :appui:testDebugUnitTest --offline --rerun-tasks
+  = BUILD FAILED in 1m 59s, EXIT=1 (only the four baseline DualAppFixtureTest failures).
+  Sums: m0c-core 623/0, m0c-lib 201/0, agent 998/4 (3 skipped), appui 424/0, total 2246, failures only the 4 baseline.

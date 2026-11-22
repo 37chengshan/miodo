@@ -2698,16 +2698,21 @@ class EngineSession(
         accepted = true
         receiptJob?.cancel()
         AgentRunService.start(context)
-        val plannerForLoop = runCatching { modelDisplayPlanner(p.pkg) }.getOrElse {
-            activeRunId = null
-            endProgress()
-            AgentRunService.stop(context)
-            updateTask(TaskState.Failed, ended = true)
-            mutable.update {
-                it.copy(mood = Mood.Tripped, thinking = false,
-                    rows = it.rows + Row.Assistant(++seq, texts.text(TextKey.PlannerUnconfigured)))
-            }
-            return
+        // M07b: the task row exists before any stage starts, so every stage's progress has a card to land on.
+        mutable.update { ui ->
+            ui.copy(
+                thinking = false,
+                mood = Mood.Working,
+                rows = ui.rows + Row.Assistant(
+                    ++seq,
+                    if (!p.sendsMessage) texts.text(TextKey.PlanReadyApp, p.app)
+                    else texts.text(TextKey.PlanReady, p.app, p.to),
+                ) + Row.Task(
+                    ++seq, p.title, p.app, p.pkg,
+                    AgentLogic.steps(p.steps, TaskState.Running, current = 0, waiting = false, doneCount = 0),
+                    p.steps.drop(1), TaskState.Running, clock(),
+                ),
+            )
         }
         val mode = activeRunMode
         loopJob = scope.launch(LoopDispatcher.single) {
@@ -2718,8 +2723,6 @@ class EngineSession(
                 release = screen.release
                 if (screen.ask != null && !confirmOpenOnOwnerScreen(runId, screen.ask)) return@launch
                 val displayId = service.currentTaskDisplay()
-                val engineHandle = runCatching { service.newEngine(runId, displayId = displayId, sendGuard = sendGuard) }.getOrNull()
-                    ?: return@launch
                 val observer = dev.pocketagent.agent.display.RunObserver(
                     store = recordStore,
                     runId = runId,
@@ -2737,8 +2740,9 @@ class EngineSession(
                     displayId = displayId,
                     now = wallClock::now,
                     launch = { pkg -> launchPkgOnTaskDisplay(service, pkg) },
-                    observe = { runCatching { engineHandle.observeForLoop() }.getOrNull() },
-                    runStep = { input -> runCrossAppSubtask(engineHandle, plannerForLoop, displayId, p, input, runId, observer, wallClock) },
+                    // M07b: the verification read is the *display's* front, not one engine's fixed target.
+                    observe = { runCatching { service.observeStageDisplay(displayId, runId, 1L) }.getOrNull() },
+                    runStep = { input -> runCrossAppSubtask(service, displayId, p, input, runId, observer, wallClock) },
                 )
                 crossAppState = staged
                 when (val result = staged.run()) {
@@ -2796,8 +2800,7 @@ class EngineSession(
      * against the screen, so an invented answer cannot become evidence.
      */
     private suspend fun runCrossAppSubtask(
-        engineHandle: dev.pocketagent.engine.ApprovalEngine,
-        planner: dev.pocketagent.agent.display.DisplayPlanner,
+        service: dev.pocketagent.m0c.M0cService,
         displayId: Int,
         plan: AgentPlan,
         input: dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepInput,
@@ -2805,6 +2808,26 @@ class EngineSession(
         observer: dev.pocketagent.agent.display.RunObserver,
         clock: dev.pocketagent.contracts.Clock,
     ): dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome {
+        // M07b: every stage gets its own engine, bound to its own package and created *after* the orchestrator
+        // proved that package is in front. One engine for the whole walk kept targetPackage/recipientRef from the
+        // first app, which is how a cross-app send could name the wrong conversation.
+        val planner = runCatching { modelDisplayPlanner(input.pkg) }.getOrElse {
+            return dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Failed(
+                dev.pocketagent.agent.crossapp.CrossAppProblem.SlotMissing,
+                reconcile = false,
+            )
+        }
+        val engineHandle = runCatching {
+            service.newEngine(
+                taskId = runId,
+                displayId = displayId,
+                sendGuard = sendGuard,
+                targetPackageOverride = input.pkg,
+            )
+        }.getOrNull() ?: return dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Failed(
+            dev.pocketagent.agent.crossapp.CrossAppProblem.SlotMissing,
+            reconcile = false,
+        )
         val label = appLabelFor(input.pkg, plan)
         val prompt = buildString {
             append(input.subtask.title)

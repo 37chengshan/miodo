@@ -1701,6 +1701,17 @@ class M0cService : AccessibilityService() {
         return dev.pocketagent.m0c.display.TaskMove.rootTasks(listing)
     }
 
+    /**
+     * M07b: a read of whatever is in front of [displayId], for the staged runner's per-stage verification.
+     *
+     * The engine's own observation backend is bound to one target; a cross-app switch needs an observation that
+     * reports the *new* front window before the next stage's engine is created. This does not replace the engine's
+     * backend: the stage's engine still gets its own bound one after the front package is proven.
+     */
+    fun observeStageDisplay(displayId: Int, taskId: String, epoch: Long): dev.pocketagent.contracts.Observation =
+        DisplayObservationBackend(this, displayId, displayLeases[displayId]?.leaseId.orEmpty(), targetPackage)
+            .observe(taskId, epoch)
+
     /** The live binding source the engine reads at precheck, after auth and before the commit. */
     private val displayBindings = dev.pocketagent.contracts.DisplayBindings { displayId ->
         displayLeases[displayId]?.binding
@@ -1731,15 +1742,23 @@ class M0cService : AccessibilityService() {
          * host that has no send path exactly as it was — the self-check, the debug send, the m0-target script.
          */
         sendGuard: dev.pocketagent.engine.SendGuard = dev.pocketagent.engine.SendGuard.NONE,
+        /**
+         * M07b: the app this stage drives, when it differs from the service's own target.
+         *
+         * A staged run opens several apps on one display; each stage's engine must gate, name and observe that
+         * stage's package, never the session's first one. Null keeps every existing caller unchanged.
+         */
+        targetPackageOverride: String? = null,
     ): ApprovalEngine {
+        val stageTarget = targetPackageOverride?.takeIf { it.isNotBlank() } ?: targetPackage
         val config = EngineConfig(
             taskId = taskId,
             ownPackage = packageName,
-            targetPackage = targetPackage,
+            targetPackage = stageTarget,
             epoch = 1L,
             approvalTtlMillis = 120_000L,
-            recipientRef = "$targetPackage:id/title",
-            targetActivity = if (targetPackage == packageName) inboxComponent() else null,
+            recipientRef = "$stageTarget:id/title",
+            targetActivity = if (stageTarget == packageName) inboxComponent() else null,
             serviceSessionId = serviceSessionId,
             displayBindings = displayBindings,
             // M11: who would receive a system intent, asked before the owner is. A phone with no clock app then

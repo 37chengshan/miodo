@@ -32,12 +32,14 @@ class CrossAppDraftTest {
         ),
     )
 
-    private fun input(subtask: Subtask, slots: Map<String, String>) = StagedCrossAppRun.StepInput(
-        subtask = subtask,
-        pkg = pkgB,
-        slots = slots,
-        missingSlots = emptySet(),
-    )
+    private fun input(subtask: Subtask, slots: Map<String, String>, screen: Observation = filled("hello")) =
+        StagedCrossAppRun.StepInput(
+            subtask = subtask,
+            pkg = pkgB,
+            slots = slots,
+            missingSlots = emptySet(),
+            screen = screen,
+        )
 
     /** The filled screen: an input box holding [body]. */
     private fun filled(body: String) = Observation(
