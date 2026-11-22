@@ -24,7 +24,7 @@ object FixedTexts : Texts {
         TextKey.CalendarHandedOver -> "The calendar is open on your screen — confirm the save there."
         TextKey.LoopAsk -> "I need you: ${args.getOrNull(0)}"
         TextKey.LoopHandedBack -> "I stopped: ${args.getOrNull(0)}"
-        TextKey.LoopLaunchRefused -> "I did not open ${args.getOrNull(0)}: ${args.getOrNull(1)}"
+        TextKey.LoopLaunchRefused -> "I did not open ${args.getOrNull(0)}: ${args.getOrNull(1)}."
         TextKey.VirtualFellBack -> "I could not open a hidden screen, so this task runs on yours."
         TextKey.VirtualFallbackAsk -> "I could not open a hidden screen. May I run this on your screen?"
         TextKey.VirtualFallbackDeclined -> "All right: I did not open it."

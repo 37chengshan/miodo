@@ -1168,19 +1168,11 @@ class EngineSession(
                 // run that will not happen.
                 when (val resolved = apps(planned.pkg)) {
                     is InstalledApps.Result.Refused -> {
-                        val (key, args) = LoopOutcome.launchRefusedLine(
-                            appLabelOf(planned),
-                            resolved.reason,
-                        )
+                        // 11-22: one sentence, "I did not open WeChat: it is not installed on this phone." The enum's
+                        // name used to sit between the two halves ("…: not_installed it is not…").
+                        val line = texts.text(TextKey.LoopLaunchRefused, appLabelOf(planned), texts.text(LoopOutcome.refusalKey(resolved.reason)))
                         mutable.update {
-                            it.copy(
-                                thinking = false, mood = Mood.Tripped,
-                                rows = it.rows + Row.Assistant(
-                                    ++seq,
-                                    texts.text(key, *args.toTypedArray()) + " " +
-                                        texts.text(LoopOutcome.refusalKey(resolved.reason)),
-                                ),
-                            )
+                            it.copy(thinking = false, mood = Mood.Tripped, rows = it.rows + Row.Assistant(++seq, line))
                         }
                         return@onSuccess
                     }

@@ -154,10 +154,6 @@ object LoopOutcome {
 
     private const val STEP_LABEL_MAX = 18
 
-    /** The line for a launch that was refused before anything opened. */
-    fun launchRefusedLine(pkg: String, reason: LaunchTarget.Refusal): Pair<TextKey, List<String>> =
-        TextKey.LoopLaunchRefused to listOf(pkg, reason.name.lowercase())
-
     /** The refusal in the owner's terms; see [LaunchTarget.Refusal]. */
     /** M11: the sentence for a handback whose detail is a refused system intent, or null for any other detail. */
     fun intentRefusalKey(detail: String?): TextKey? = IntentCopy.refusalOf(detail)?.let(IntentCopy::key)
