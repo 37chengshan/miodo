@@ -286,6 +286,12 @@ enum class TextKey {
      */
     TriggerNotificationsOff,
 
+    /**
+     * M07a: "Temporarily switching to %1$s" — the card line for an app the model added mid-run that the owner's
+     * confirmation already covers. The state machine hands over the app's name; the sentence is copy.
+     */
+    CrossAppInserted,
+
     /** "Reminder" — the title of a reminder's notification. */
     TriggerReminderTitle,
 
