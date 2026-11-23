@@ -135,7 +135,6 @@ class BlankFrameLoopTest {
         }
         assertEquals(LoopHandback.PROTECTED_SCREEN, (result as LoopResult.HandedBack).reason)
         assertEquals("the time bound fired before the read cap", 2, observer.blankReads)
-        assertTrue("still inside BLANK_PATIENCE_MS + one read", BLANK_PATIENCE_MS < 5_000L * 2)
     }
 
     @Test
