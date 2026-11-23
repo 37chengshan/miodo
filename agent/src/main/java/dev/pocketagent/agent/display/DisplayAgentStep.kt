@@ -88,6 +88,22 @@ class DisplayPlanningView private constructor(
          */
         enum class Refusal { NO_SCREEN, NOTHING_ACTIONABLE }
 
+        /**
+         * Why the window's own nodes were all unusable, when that is *all* it had.
+         *
+         * [Refusal.NOTHING_ACTIONABLE] covers two very different pages: a list that is still filling in (the Wi-Fi
+         * page: three rows and then many) and a window the accessibility service cannot describe at all (WeChat on
+         * a virtual display: `elements=0`). The first is worth waiting on; the second is not, and on vivo it was
+         * waited on until the run's time budget while the picture fallback had no picture either. This names the
+         * second case so the loop can hand back instead of awaiting a list that will never fill.
+         */
+        enum class EmptyWindow { NO_NODES, ALL_INVISIBLE, ALL_SENSITIVE }
+
+        /** What the last [from] call found when it refused with NOTHING_ACTIONABLE; null otherwise. */
+        private val lastEmptyWindow = ThreadLocal<EmptyWindow?>()
+
+        fun emptyWindow(): EmptyWindow? = lastEmptyWindow.get()
+
         /** What the last [from] call refused, on this thread. Read immediately after a null answer. */
         private val lastRefusal = ThreadLocal<Refusal?>()
 
@@ -156,6 +172,7 @@ class DisplayPlanningView private constructor(
 
         fun from(observation: Observation, displayId: Int, packageName: String): DisplayPlanningView? {
             lastRefusal.remove()
+            lastEmptyWindow.set(null)
             if (observation.generation < 0 || observation.contentVersion < 0) {
                 lastRefusal.set(Refusal.NO_SCREEN)
                 return null
@@ -216,6 +233,14 @@ class DisplayPlanningView private constructor(
                 // filled in — overwhelmingly the NOTHING_ACTIONABLE case, not a missing screen.)
                 val kind = Refusal.NOTHING_ACTIONABLE
                 lastRefusal.set(kind)
+                lastEmptyWindow.set(
+                    when (refused) {
+                        "no_elements_for_window" -> EmptyWindow.NO_NODES
+                        "all_invisible" -> EmptyWindow.ALL_INVISIBLE
+                        "all_sensitive" -> EmptyWindow.ALL_SENSITIVE
+                        else -> null
+                    },
+                )
                 logger(
                     "planning-view refused=$refused kind=$kind window=${window.pkg}/${window.windowId} " +
                         "elements=${safe.elements.size} inWindow=${elements.size} " +
@@ -224,6 +249,7 @@ class DisplayPlanningView private constructor(
                 )
                 return null
             }
+            lastEmptyWindow.set(null)
             return DisplayPlanningView(safe.stamp(), window, nodes, targets, displayId = displayId)
         }
     }
