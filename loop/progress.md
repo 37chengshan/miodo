@@ -87,3 +87,15 @@
   - #15 延后理由：提交前的最终核对不含会话路由；要补得拆出只核路由的检查（再跑 send check 会被自己刚写的 pending 记录拒绝）。窗口极窄（同名会话+准备期内切换+同样正文），无复审时不动发送主路径。
   - 未验证：非发送敏感点击的卡片从未在设备上端到端跑过（authenticator "send":"false" → Waiting.Approve(send=false) → 卡片），payload 这段没有单测；isSend 默认 true，坏了会退回旧的发送卡（偏安全，但修复等于没生效）。语音 terminalLine 在非发送任务结束时仍说"已经发给…了"。
   - 本轮收尾：剩下的非设备项都是支线，按"真机优先"写 vivo 验收清单 loop/specs/VIVO-CHECKLIST-1123.md。
+
+- 2026-11-23 01:20 PST 夜间 loop（tt 睡前要：细节/bug、UI 动画、性能帧率、功能完善、参考 app 优点；角色素材包；未经独立复核）：
+  - 基线：tag vivo-1124-base（2bc1e9a 的包，sha256 前缀 e9da44a545222ee3，副本 /tmp/miodo-predevice/base/）。
+  - 角色：kit v3（~/Downloads/mascot-video-kit-v3.zip，16 个动作，4 个角色）。tt 定名：喵办/Miodo 是 App 名；角色 桃桃 Momo（猫）、莓莓 Berry（兔）、阿枫 Maple（狐）、可可 Cocoa（熊）。f8a6142 + c00e9b2：8 个新动作状态（waiting/success/fail/tap/listening/talking/confused/phone_show）按"当时显示什么"回退，素材到了不改代码；每个 clip 读自己的 fps；外观页 ≥2 个角色才出选择（5560 用临时第二角色验证过切换，临时帧未提交）。
+  - 015a5f5 通话页保留"你说的话"（Mika 8bd0d661 的思路）；f4aa560 通话结束语不再在非发送任务后说"已经发给…了"/"没发出去"。
+  - c00e9b2 从别的 App 分享文字到喵办输入框（冷/热启动 5560 都验过；只收文字，图片引擎还不能用，所以不注册）。
+  - 9bcaaa3 首页快捷条滚动改为图层平移（亚像素、无逐帧重排）。模拟器帧数据（宿主 GL 翻译）不代表 vivo，不报数字；vivo 上用 gfxinfo 量。
+  - Mika 移植（worker）：fc35598 空白读屏先重读一次（系统报不可读不重读）；b6ed55d 语音回复串行化。跳过：麦克风预热零块（我们没有静音判断）、do_each（没有）。
+  - 6d06d84 跨应用任务行显示目的 App（不再一直是设置图标）。
+  - 回归（新包）：跨应用 replay Delivered×1；单应用自带 Inbox Delivered×1。第一次跨应用 replay 失败：StagedCrossAppRun.awaitFront 8s 内只 poll 到 1 次（observe 卡住 >8s，紧跟无障碍服务重连之后），未发送、失败即关闭；第二次通过。vivo 冷启动可能遇到，记下。
+  - 侧分支（不进明早包）：worker 在做 PhoneGo 6be6d1f/5af9477/5283a24（App 跳到主屏时拉回、空白帧检测）→ port-1123-phonego；MASCOT-SIZE 包体积实验（4×16 动作按现做法 ~85MB+）。
+  - 待办：角色不是猫时，文案里的"猫/meow"要跟着换（素材到了再做）；首页"还差 1 项"和设置"还差 3 项"口径不同（首页只数虚拟屏三项），未改。
