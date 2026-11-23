@@ -116,6 +116,7 @@ object VdPairing {
             },
             startPairingService = { PairingForegroundService.start(app) },
             stopPairingService = { PairingForegroundService.cancel(app) },
+            cancelPrompt = { PairingForegroundService.cancelPrompt(app) },
             notice = { PairingForegroundService.post(app, it) },
             // Auto-rearm: the pairing page promises that switching wireless debugging on reconnects, so the
             // signals that make that true are watched for as long as the link exists.

@@ -38,6 +38,8 @@ class PairingWirelessDebugging(
     private val startPairingService: () -> Unit,
     /** Stops that service, e.g. on cancel or after the notice was read. */
     private val stopPairingService: () -> Unit,
+    /** Cancels the code-entry prompt by notification id (the service may not be alive to do it). */
+    private val cancelPrompt: () -> Unit = {},
     /** Publishes owner-visible progress; the service turns these into notifications. */
     private val notice: (PairingNotice) -> Unit = {},
     /** Off-main-thread runner. Injected so a test is deterministic. */
@@ -141,6 +143,9 @@ class PairingWirelessDebugging(
         pairing = false
         pairingPort = -1
         stopPairingService()
+        // The service may not be running (a wait that expired after the process was recreated, a pairing completed
+        // elsewhere): the prompt is cancelled by id as well, so no path can leave the code box in the shade.
+        cancelPrompt()
         mutableState.value = if (hasPairingKey()) lastLinkedState() else DebugConnectionState.Unpaired
         announce(PairingNotice.WaitExpired)
     }
@@ -150,6 +155,7 @@ class PairingWirelessDebugging(
         pairing = false
         pairingPort = -1
         stopPairingService()
+        cancelPrompt()
         mutableState.value = if (hasPairingKey()) {
             // A cancel says nothing about the link; keep the last known truth instead of inventing a failure.
             lastLinkedState()
@@ -216,6 +222,7 @@ class PairingWirelessDebugging(
         pairingPort = -1
         if (!result.ok) {
             stopPairingService()
+            cancelPrompt()
             val failure = classify(result)
             mutableState.value = if (hasPairingKey()) {
                 // A failed attempt does not disconnect an existing pairing.
@@ -226,7 +233,10 @@ class PairingWirelessDebugging(
             announce(PairingNotice.Failed(failure))
             return
         }
-        // Paired: the key is on disk. Bring the shell up now so the next task finds it armed.
+        // Paired: the key is on disk. The prompt asked for a code that has now been accepted, so it goes; the
+        // result notice takes its place. (On vivo stopForeground alone left it spinning next to 4712.)
+        stopPairingService()
+        cancelPrompt()
         announce(PairingNotice.Paired)
         armAndPublish()
     }
