@@ -40,6 +40,17 @@ class SendDraftBook {
      */
     private var pendingConversation: ConversationRef? = null
 
+    /** The run this book belongs to; a composition from any other run (or after a stop) is dropped. */
+    private var run: String? = null
+
+    /** A new run owns the book: everything the last one left is gone (11-22, OCR). */
+    fun begin(runId: String) = synchronized(lock) {
+        run = runId
+        composed = null
+        approved = null
+        pendingConversation = null
+    }
+
     /**
      * Writes the card's own snapshot as the run's draft (M08c).
      *
@@ -67,9 +78,15 @@ class SendDraftBook {
         Unit
     }
 
-    /** The loop reports the body it has assembled and the slots it used. */
-    fun compose(draft: ComposedDraft) = synchronized(lock) {
-        composed = draft
+    /**
+     * The loop reports the body it has assembled and the slots it used.
+     *
+     * With [runId], the write counts only while that run owns the book: a fill stage that finishes its blocking
+     * read after a Stop cleared the book, or after the next run began, must not leave its words for a later send
+     * stage to check against. Without it (a single-run caller) the write is unconditional.
+     */
+    fun compose(draft: ComposedDraft, runId: String? = null) = synchronized(lock) {
+        if (runId == null || runId == run) composed = draft
         Unit
     }
 
@@ -113,6 +130,7 @@ class SendDraftBook {
 
     /** New epoch, a cancelled approval, a finished run: nothing is approved any more. */
     fun clear() = synchronized(lock) {
+        run = null
         composed = null
         approved = null
         pendingConversation = null

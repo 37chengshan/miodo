@@ -156,6 +156,23 @@ class CrossAppRunTest {
     }
 
     @Test
+    fun twoEqualStagesGetDifferentOrdinals() = runBlocking {
+        // 11-22 (OCR): the action-id prefix came from plan.subtasks.indexOf(subtask), the first of two equal ones.
+        val write = subtask("B", pkgB, needs = listOf(SlotNeed(SlotName("body"), SlotShape.TEXT)))
+        val fake = Fake(
+            allowed = AllowedApps(setOf(pkgA, pkgB)),
+            plan = plan(subtask("A", pkgA, produces = SlotName("body")), write, write.copy()),
+            screens = mapOf(pkgA to screen(pkgA, "hello" to "a1"), pkgB to screen(pkgB, "hello" to "b1")),
+            step = { _, input ->
+                if (input.pkg == pkgA) StagedCrossAppRun.StepOutcome.Completed(claimed = mapOf(SlotName("body") to "hello"))
+                else StagedCrossAppRun.StepOutcome.Completed()
+            },
+        )
+        fake.run()
+        assertEquals(listOf(0, 1, 2), fake.inputs.map { it.ordinal })
+    }
+
+    @Test
     fun plannedSwitchKeepsLeaseAndDoesNotCarryOldRef() = runBlocking {
         val steps = plan(
             subtask("A", pkgA, produces = SlotName("body")),

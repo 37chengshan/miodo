@@ -278,6 +278,13 @@ class EngineSession(
     private val sendStageGuard: SendGuard by lazy {
         object : SendGuard by sendGuard {
             override fun requiresOwner(request: ActionRequest, observation: Observation): Boolean = true
+
+            // 11-22 (OCR): the card shows only the words the fill stage composed and the stage's check saw.
+            override fun onApprovalSnapshot(request: ActionRequest, observation: Observation, approval: Approval?) =
+                sendGuard.onApprovalSnapshot(request, observation, approval)
+                    ?: dev.pocketagent.agent.crossapp.CrossAppSendStage.cardProblem(
+                        sendDrafts.composition(), request.target.pkg, observation,
+                    )
         }
     }
 
@@ -2777,6 +2784,8 @@ class EngineSession(
         }
         val runId = "m1-${UUID.randomUUID().toString().take(8)}"
         activeRunId = runId
+        // 11-22 (OCR): the draft book is this run's; a stopped run's late composition is dropped, not kept.
+        sendDrafts.begin(runId)
         plan = p
         liveStreamGate.begin(runId)
         beginProgress(runId)
@@ -3019,7 +3028,7 @@ class EngineSession(
             clock = clock,
             emit = { event -> scope.launch { applyStep(event) } },
             waitForOwner = waitForOwner,
-            actionIdPrefix = "vd-s${plan.subtasks.indexOf(input.subtask)}",
+            actionIdPrefix = "vd-s${input.ordinal}",
         )
         return when (val result = run.run(prompt)) {
             is dev.pocketagent.agent.display.LoopResult.Done -> {
@@ -3033,7 +3042,7 @@ class EngineSession(
                 ) return dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Failed(
                     dev.pocketagent.agent.crossapp.CrossAppProblem.SlotAltered, reconcile = false,
                 )
-                draft?.let(sendDrafts::compose)
+                draft?.let { sendDrafts.compose(it, runId) }
                 Log.i(
                     "EngineSession",
                     "cross-app draft pkg=${input.pkg} composed=${draft != null} screenSourced=${draft?.screenSourced} " +

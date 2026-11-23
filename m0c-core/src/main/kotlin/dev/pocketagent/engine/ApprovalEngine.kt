@@ -74,6 +74,17 @@ class ApprovalEngine(
     private var epoch: Long = config.epoch
     private var approvalCounter: Long = 0
 
+    /**
+     * Unique across every engine a task uses, not just this one (11-22, OCR).
+     *
+     * A staged cross-app task builds one engine per stage under one task id, and each counter starts at zero, so
+     * the first card of two stages was `ap-<task>-1` twice. The authenticator's bridge routes a result by that id
+     * alone: a fill stage's prompt still open after its timeout could have answered the send stage's card. The
+     * action id differs between stages (each loop has its own prefix), and the counter keeps two cards for one
+     * action apart.
+     */
+    private fun approvalIdFor(actionId: String): String = "ap-$taskId-$actionId-${++approvalCounter}"
+
     var state: TaskState = TaskState.IDLE
         private set
 
@@ -196,7 +207,7 @@ class ApprovalEngine(
         // guard identifies the send class from the pre-card screen; the field is what the authenticator consumes.
         val requiresHuman = config.sendGuard.requiresOwner(boundRequest, observation)
         val approval = Approval(
-            approvalId = "ap-$taskId-${++approvalCounter}",
+            approvalId = approvalIdFor(request.actionId),
             taskId = taskId,
             epoch = epoch,
             serviceSessionId = config.serviceSessionId,
@@ -266,7 +277,7 @@ class ApprovalEngine(
             ?: return reject(request.actionId, "intent_card_facts_missing", approval = null)
         val effectDigest = EffectDigests.compute(recipient = what, body = whenWhere)
         val approval = Approval(
-            approvalId = "ap-$taskId-${++approvalCounter}",
+            approvalId = approvalIdFor(request.actionId),
             taskId = taskId,
             epoch = epoch,
             serviceSessionId = config.serviceSessionId,

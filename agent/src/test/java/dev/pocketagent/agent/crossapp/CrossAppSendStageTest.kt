@@ -104,6 +104,24 @@ class CrossAppSendStageTest {
     }
 
     @Test
+    fun aRouteCarriedAsChatEvidenceNamesTheOpenConversationToo() {
+        // On a device the route is chat evidence, not the ref; the fixture convention puts it in the ref.
+        val s = screen().let { it.copy(elements = it.elements + Element(ref = "title", role = ElementRole.TEXT, label = "Bob", pkg = pkgB,
+            windowId = 7, bounds = Bounds(0, 0, 500, 60), displayId = 4, chatEvidence = "conv:route-1")) }
+        assertEquals("recipient_on_screen", refusal(CrossAppSendStage.decide(plan(), composed, s)))
+    }
+
+    @Test
+    fun theSendCardShowsOnlyTheComposedWords() {
+        // 11-22 (OCR): the loop can still edit the box after the stage's check; the card must not carry new words.
+        assertEquals(null, CrossAppSendStage.cardProblem(composed, pkgB, screen()))
+        assertEquals(dev.pocketagent.engine.SendProblem.BodyChanged, CrossAppSendStage.cardProblem(composed, pkgB, screen(body = "hello!")))
+        assertEquals(dev.pocketagent.engine.SendProblem.NotApproved, CrossAppSendStage.cardProblem(null, pkgB, screen()))
+        val dialog = screen().copy(elements = emptyList())
+        assertEquals("no box on screen, nothing to compare", null, CrossAppSendStage.cardProblem(composed, pkgB, dialog))
+    }
+
+    @Test
     fun onlyTheSendStageGetsTheRealGuardAndOnlyAfterItsCheck() {
         val session = File("src/main/java/dev/pocketagent/agent/EngineSession.kt").readText()
         val at = session.indexOf("private suspend fun runCrossAppSend(")
@@ -127,7 +145,9 @@ class CrossAppSendStageTest {
         val subtask = session.substring(subtaskAt, session.indexOf("/** appui is foreground", subtaskAt))
         assertTrue("fill stages keep the refusing guard", subtask.contains("sendGuard = draftStageGuard"))
         // One task id, several loops: each loop's action ids must differ or the journal merges their records.
-        assertTrue("each fill stage has its own action ids", subtask.contains("actionIdPrefix = \"vd-s"))
+        assertTrue("each fill stage has its own action ids", subtask.contains("actionIdPrefix = \"vd-s\${input.ordinal}\""))
+        assertTrue("a fill stage's late draft is bound to its run", subtask.contains("sendDrafts.compose(it, runId)"))
+        assertTrue("the send card is checked against the composition", session.contains("CrossAppSendStage.cardProblem("))
         assertTrue("and so does the send stage", body.contains("actionIdPrefix = \"vd-send\""))
         val startAt = session.indexOf("private fun startCrossApp(")
         assertTrue(

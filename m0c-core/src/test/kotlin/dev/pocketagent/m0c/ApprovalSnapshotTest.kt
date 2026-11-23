@@ -106,6 +106,19 @@ class ApprovalSnapshotTest {
     }
 
     @Test
+    fun twoStageEnginesOfOneTaskNeverMintTheSameApprovalId() {
+        // 11-22 (OCR): one engine per stage, one task id, a counter each. The bridge routes a result by id alone.
+        val ids = listOf("vd-s0-1", "vd-send-1").map { actionId ->
+            val seen = mutableListOf<Approval>()
+            val world = ScenarioWorld("approval-ids").withSendGuard(Guard(seen = seen))
+            world.onDispatch = { world.markSent(); dev.pocketagent.contracts.ActionResult(ActionStatus.COMPLETED, "fake_input") }
+            world.engine.submit(world.sendTap(actionId = actionId))
+            seen.single().approvalId
+        }
+        assertEquals(2, ids.toSet().size, "ids=$ids")
+    }
+
+    @Test
     fun aForwardGenerationBetweenCardAndTapStillDispatches() {
         val world = ScenarioWorld("approval-snapshot").withSendGuard(Guard())
         world.onDispatch = { world.markSent(); dev.pocketagent.contracts.ActionResult(ActionStatus.COMPLETED, "fake_input") }

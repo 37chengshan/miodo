@@ -63,6 +63,24 @@ class CrossAppDraftTest {
     )
 
     @Test
+    fun aCompositionFromAStoppedOrEarlierRunIsDropped() {
+        // 11-22 (OCR): a fill stage can finish its blocking read after Stop cleared the book.
+        val draft = ComposedDraft("Alice", "hello", setOf(dev.pocketagent.agent.SlotName("body")))
+        val book = SendDraftBook()
+        book.begin("run-1")
+        book.compose(draft, "run-1")
+        assertEquals(draft, book.composition())
+        book.clear()
+        book.compose(draft, "run-1")
+        assertEquals("after a stop the late write is dropped", null, book.composition())
+        book.begin("run-2")
+        book.compose(draft, "run-1")
+        assertEquals("and the next run never sees it", null, book.composition())
+        book.compose(draft.copy(body = "hi"), "run-2")
+        assertEquals("hi", book.composition()?.body)
+    }
+
+    @Test
     fun fillStepDraftIsMarkedScreenSourced() {
         val write = plan().subtasks[1]
         val draft = CrossAppDrafts.composed(plan(), input(write, mapOf("body" to "hello")), filled("hello"))

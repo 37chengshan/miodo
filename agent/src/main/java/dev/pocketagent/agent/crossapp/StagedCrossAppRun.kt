@@ -77,6 +77,11 @@ class StagedCrossAppRun(
         val missingSlots: Set<String>,
         /** The fresh observation that proved [pkg] is in front; the stage's engine binds against this screen. */
         val screen: Observation,
+        /**
+         * This stage run's place in the task, counting every stage run once, retries included. Two equal subtasks
+         * share an index in the plan; their action ids must not (11-22, OCR).
+         */
+        val ordinal: Int = 0,
     )
 
     sealed interface StepOutcome {
@@ -110,6 +115,9 @@ class StagedCrossAppRun(
 
     @Volatile
     private var cancelled = false
+
+    /** How many stage runs this task has started; see [StepInput.ordinal]. */
+    private var stageRuns = 0
 
     /** The app this run believes is in front; empty before the first verified launch. */
     @Volatile
@@ -154,7 +162,7 @@ class StagedCrossAppRun(
             state.observeScreen(step.pkg, screen.elements.map { it.ref }.toSet())
             val slots = state.plannerView(now())
             val missing = step.needs.mapNotNull { need -> need.slot.raw.takeIf { state.slot(need.slot, now()) == null } }.toSet()
-            val outcome = runStep(StepInput(step, step.pkg, slots, missing, screen))
+            val outcome = runStep(StepInput(step, step.pkg, slots, missing, screen, ordinal = stageRuns++))
             when (outcome) {
                 StepOutcome.Cancelled -> {
                     cancelled = true

@@ -3,6 +3,7 @@ package dev.pocketagent.agent.crossapp
 import dev.pocketagent.agent.AgentPlan
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.engine.ObservationFacts
+import dev.pocketagent.engine.SendProblem
 
 /**
  * M08d: the last stage of a cross-app task that sends a message.
@@ -35,11 +36,29 @@ object CrossAppSendStage {
         // 11-22 (OCR): the draft's recipient is the plan's own, so the check above never looks at the screen. Where
         // the app names the open conversation (a title carrying its route, `conv:<route>`), it must be the planned
         // person; where it does not, the approval card still shows whoever is on screen for the owner to confirm.
-        val open = screen.elements.firstOrNull { it.pkg == pkg && it.visible && it.ref?.startsWith("conv:") == true }?.label
+        // The route is published as chat evidence on a device (the synthetic fixtures carry it in the ref).
+        val open = screen.elements.firstOrNull { it.pkg == pkg && it.visible && isRoute(it) }?.label
         if (!open.isNullOrBlank() && open.trim() != plan.to.trim()) {
             return Decision.Refuse(CrossAppProblem.DraftChanged, "recipient_on_screen")
         }
         return Decision.Go(pkg)
+    }
+
+    private fun isRoute(element: dev.pocketagent.contracts.Element): Boolean =
+        element.chatEvidence?.startsWith(ConversationReader.TITLE_ROUTE_PREFIX) == true ||
+            element.ref?.startsWith(ConversationReader.TITLE_ROUTE_PREFIX) == true
+
+    /**
+     * What the send stage's card may show (11-22, OCR): the words the fill stage composed and [decide] checked.
+     *
+     * [decide] runs once, before the stage's loop. The loop can still edit the box, and the card would then be built
+     * from the new words, which no stage verified came off the other app. Refused before the card exists. A screen
+     * with no input box (a dialog over the chat) has no words to compare, and the card for it shows no message.
+     */
+    fun cardProblem(composed: ComposedDraft?, pkg: String, screen: Observation): SendProblem? {
+        val draft = composed ?: return SendProblem.NotApproved
+        val body = ObservationFacts.body(screen, pkg) ?: return null
+        return if (body == draft.body) null else SendProblem.BodyChanged
     }
 
     /** What the send stage's loop is asked to do: one tap on send, no edits. */
