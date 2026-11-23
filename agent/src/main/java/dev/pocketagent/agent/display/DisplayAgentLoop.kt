@@ -643,20 +643,25 @@ internal class DisplayAgentLoop(
                 // moment after a task is moved between displays gives exactly that frame, and answering it with a
                 // model turn is how a run spends its budget on "wait". Wait briefly, capture again, and keep the
                 // read out of both the stall history and the blind allowance.
+                //
+                // Bounded, because FLAG_SECURE's capture is black too: a page that stays black with no window would
+                // otherwise wait forever, or never report the owner's protected screen. Three blank reads or three
+                // seconds of run time, whichever comes first, and then the pre-port verdict for a flat capture is
+                // given back — the owner is told to take the screen. (A blank display that is genuinely transient
+                // ends this stretch long before that.)
                 if (blankFrame(observation)) {
                     val now = elapsed.budgetNow()
                     val since = blankSince ?: now.also { blankSince = it }
                     blankReads++
                     observer.onBlank(turns)
                     progress.post(RunPhase.WaitingForContent)
-                    if (now - since < BLANK_PATIENCE_MS && blankReads <= MAX_BLANK_READS) {
+                    if (blankReads < MAX_BLANK_READS && now - since < BLANK_PATIENCE_MS) {
                         // The screen could not be drawn at all, so nothing the model did is evidence of a stall.
                         stall.reset()
                         settle()
                         continue
                     }
-                    // Patience spent: fall through to the blind allowance, so a display that never draws still
-                    // ends as NO_VIEW instead of looping forever.
+                    return LoopResult.HandedBack(fallbackRefusal() ?: LoopHandback.PROTECTED_SCREEN)
                 }
                 blankSince = null
                 blankReads = 0
@@ -1296,16 +1301,22 @@ internal const val EMPTY_PAGE_MS = 12_000L
 internal const val MAX_BLIND_READS_CEILING = 120
 
 /**
- * How long a display that is drawing nothing is given before the ordinary blind allowance applies.
+ * How long one blank stretch may last before the run gives the screen back.
  *
  * The moment after a task is moved between displays is black while the platform lays the app out again; that
- * resolves in a fraction of a second. Four seconds is enough for a slow relayout and short enough that a display
- * which never draws still ends as NO_VIEW promptly (PhoneGo 5283a24, MIT).
+ * resolves in a fraction of a second. Three seconds is enough for a slow relayout. The bound exists because
+ * FLAG_SECURE's own capture is black too: a page that stays black must not be waited on forever, and the owner
+ * must still be told to take the screen (PhoneGo 5283a24, MIT; the bound is ours).
  */
-internal const val BLANK_PATIENCE_MS = 4_000L
+internal const val BLANK_PATIENCE_MS = 3_000L
 
-/** Reads spent on one blank stretch, the clock-independent backstop (an injected clock may never move). */
-internal const val MAX_BLANK_READS = 6
+/**
+ * Blank reads in one stretch, including the first, before the pre-port verdict is given back.
+ *
+ * The clock-independent half of the bound: a test double whose clock never advances must not turn "the display is
+ * black" into an unbounded wait. Three reads is one detection and two re-captures.
+ */
+internal const val MAX_BLANK_READS = 3
 
 /**
  * What the run says when the owner reports they finished the task themselves.
