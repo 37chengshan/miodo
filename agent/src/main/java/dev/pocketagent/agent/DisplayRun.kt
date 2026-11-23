@@ -11,6 +11,7 @@ import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationStamp
 import dev.pocketagent.engine.ApprovalEngine
 import dev.pocketagent.engine.FlowResult
+import kotlinx.coroutines.delay
 
 /**
  * One run of the general loop, wired to the device.
@@ -104,6 +105,9 @@ internal class DisplayRun(
             clock = clock,
             route = null,
             observe = { current = engine.observeForRun(); current },
+            // A blank tree gets one 300 ms re-read before the picture pass or an "unreadable" wait; the wait is
+            // real wall time on a device, so it lives in the wiring rather than in the loop's own default.
+            blankRetryPause = { delay(it) },
             // FIX1 P1-6: this is a peek at what the backend currently holds *without* capturing, which is what the
             // step's before/after comparison needs. It used to be `current.stamp()` — the cached observation — so
             // the submitter's check below compared a value with itself and could never fail. Asking the backend
