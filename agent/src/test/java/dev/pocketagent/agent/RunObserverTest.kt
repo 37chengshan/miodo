@@ -192,6 +192,18 @@ class RunObserverTest {
     }
 
     @Test
+    fun aBlankFrameIsRecordedButNeverOfferedAsEvidence() {
+        // PhoneGo 5283a24 (MIT): a display drawing nothing produced no screen. The timeline says so — a slow run
+        // should not look like it did nothing — and the ledger stays empty, because "verified against a blank
+        // frame" would be a claim about a screen nobody could read.
+        val o = observer()
+        o.onBlank(step = 1)
+        assertEquals("blank", o.timeline().last().action)
+        o.onDone("到了 Wi-Fi 页面")
+        assertEquals(Grounding.Verdict.NothingToCheck, o.verdict?.verdict)
+    }
+
+    @Test
     fun anEmptyRunRecordsOnlyWhatHappened() {
         val o = observer()
         o.onStopped("no_screen")

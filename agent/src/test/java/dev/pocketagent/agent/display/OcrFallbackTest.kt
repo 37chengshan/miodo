@@ -127,6 +127,20 @@ class OcrFallbackTest {
         assertTrue(fallback.protected)
     }
 
+    @Test
+    fun `a black frame with no window is a blank display, not a protected page`() {
+        // PhoneGo 5283a24 (MIT): the moment after a task is moved between displays captures black, and the display
+        // has no window at all. There is nothing for the owner to solve — reporting "protected screen" sends them
+        // to look at a page that is not there, and the loop should wait and capture again instead.
+        val fallback = fallback(png = byteArrayOf(9, 9), blank = true)
+        val empty = observation(windows = emptyList(), generation = 7)
+        assertNull(kotlinx.coroutines.runBlocking { fallback.viewFor(empty, display, pkg) })
+        assertEquals("blank", fallback.lastOutcome)
+        assertFalse("not the owner's to solve", fallback.protected)
+        assertTrue("the loop can ask about this read", fallback.blankFor(empty))
+        assertFalse("an older verdict does not describe a newer screen", fallback.blankFor(empty.copy(generation = 8)))
+    }
+
     // ---- the loop's seam ----------------------------------------------------------------------------------
 
     @Test
@@ -186,7 +200,10 @@ class OcrFallbackTest {
     fun `a screen that cannot be captured ends as the owner's, not as a retry`() {
         // The blind allowance running out on a screen nothing can read is not "try again": the frame is a flat
         // colour (FLAG_SECURE) and the tree gave nothing, so the run is handed back with a reason saying so.
-        val fallback = fallback(blank = true)
+        // A flat capture that is not black: the black-and-no-window case is a blank display after a move now, and
+        // that one is tested below (`a black frame with no window is a blank display`). FLAG_SECURE is the flat
+        // colour, and the owner is the one who can do anything about it.
+        val fallback = fallback(blank = true, grey = true)
         // No window at all: the page hands out nothing, which is NO_SCREEN and spends the blind allowance. A page
         // that merely has nothing *actionable* is the loading case, tested elsewhere, and waits instead.
         val hidden = {
@@ -346,9 +363,15 @@ class OcrFallbackTest {
         height,
     )
 
-    private fun fallback(png: ByteArray = byteArrayOf(1, 2, 3), blank: Boolean = false) = TextScreenFallback(
+    private fun fallback(
+        png: ByteArray = byteArrayOf(1, 2, 3),
+        blank: Boolean = false,
+        grey: Boolean = false,
+    ) = TextScreenFallback(
         capture = { png },
-        blankPicture = { blank },
+        frameFacts = {
+            FrameFacts(singleColour = blank || grey, nonBlackPermille = if (grey) 300 else if (blank) 0 else 300)
+        },
         ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
             override suspend fun read(png: ByteArray): List<OcrLine> =
                 listOf(OcrLine("Internet", listOf(0, 100, 400, 160), 0.9f))
