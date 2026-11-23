@@ -108,3 +108,4 @@
   - 戳头像的反应改成播完再回（以前固定 2.2s，会把新 tap 动作切在一半）。文案：喵/呼噜只属于桃桃，其他角色各有口吻；外观预览「这是阿枫的回答」。
   - 5560：选择器四个角色都在；切 7 次 PSS 112→111 MB；阿枫对「meow」回「(tail swish) yip!」。appui 单测全绿。已切回桃桃。
   - 素材问题（给 tt，不阻塞）：阿枫 fail 片段头发变红、可可 peek 片段头发偏浅；桃桃新旧片段眼睛颜色不完全一致（旧 teal / 新偏蓝）。
+- 2026-11-23 04:05 PST 复核后修（318d16f）：打开解码器时被取消会漏一个解码器 + 一个名额（4 次后角色不动、硬件解码器被占），改为 finally 释放、open 不可取消；5560 抽屉快速开关 20 次只占 1 个 codec。静帧按路径加锁；取不到 YUV 图像时记日志并停；任务卡头像除运行中的都改静帧。release 加 ML Kit keep 规则（R8 删了 registrar 构造函数，release 包 OCR 起不来；vivo 基线是 debug 包不受影响）。release 66.2 MB（原 70），debug 104 MB（基线 109）。候选包 /tmp/miodo-predevice/mascot/miodo-mascot-318d16f.apk。MASCOT-SIZE 报告（7bd0206，docs/mascot-size-1123）：Media3 +1 MB，我们自写 MediaCodec ≈0，方案不变；worker 已 retain。

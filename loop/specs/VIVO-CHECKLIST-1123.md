@@ -18,8 +18,10 @@
 不测：真微信（还没有可信会话路由，会在出卡前被拒，这是预期）。
 
 ## 角色视频（1f272f4 之后的包才有）
+装哪个包：上面 1–10 条用基线 `/tmp/miodo-predevice/base/miodo-vivo-1124-base.apk`（debug，109 MB）。这一节要换装 `/tmp/miodo-predevice/mascot/miodo-mascot-318d16f.apk`（debug，104 MB，sha256 前缀 0e3056966c1e4fef，同一个包名，覆盖安装，装完无障碍关一下再开）。两个包都只装喵办一个 APK。
 - [ ] 外观页「角色」四个都在：桃桃 / 莓莓 / 阿枫 / 可可，点一下首页和对话页头像立刻换。
 - [ ] 看透明边：深色模式下角色背后没有淡灰方块（硬件解码器的色彩范围不对时会出现约 6% 的灰底）；发梢没有蓝紫描边。
 - [ ] 动作：对话页戳头像 → 「被戳」播完自己回到待机（不是 2 秒就切回）；任务完成 → success 播一次停在最后一帧；语音通话里听/说两个循环不闪。
 - [ ] 性能：首页待机时 `adb shell top -p $(pidof dev.pocketagent.appui.proto)` 记 CPU%（模拟器软件解码 22–27%），`dumpsys gfxinfo` 看掉帧。
+- [ ] 解码器：快速开关抽屉 10 次后 `adb shell dumpsys media.resource_manager` 里喵办的 Client 数 ≤ 屏上在动的角色数（模拟器上是 1）。
 - [ ] 内存：来回切 5 次角色后 `dumpsys meminfo` TOTAL PSS 不涨。
