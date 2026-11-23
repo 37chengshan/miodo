@@ -285,6 +285,16 @@ data class PlanContext(
      * Empty (the default) produces no block at all rather than a blank line — see `ModelPrompts.memoryBlock`.
      */
     val memory: String? = null,
+    /**
+     * G3a: earlier turns of this conversation, already rendered by `ConversationHistory.block`, or null when this
+     * is the first sentence.
+     *
+     * A string for the same reason as [knowledge] and [memory]: the planner must not know what a row is, and the
+     * session decides what may be replayed (owner sentences and final replies only — never steps, screen text or
+     * an approval payload). It travels in the context message, not the system prefix, so the cacheable prefix
+     * stays byte-identical.
+     */
+    val history: String? = null,
     val reasoning: (String) -> Unit = {},
 )
 

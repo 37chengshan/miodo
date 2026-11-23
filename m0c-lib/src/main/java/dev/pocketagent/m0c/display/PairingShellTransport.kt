@@ -42,12 +42,21 @@ class PairingShellTransport(
         proof = proof,
     )
 
-    override fun exec(command: String, timeoutMs: Int): String {
+    override fun exec(command: String, timeoutMs: Int): String = execResult(command, timeoutMs).text
+
+    /**
+     * The reply text **and** the status.
+     *
+     * The status used to exist only inside the text (`--\nexit=N`), which this transport then stripped; an empty
+     * reply was mapped to a fake `"exit=1"` with no `__pa_exit=` marker, so the caller could not tell "the command
+     * failed" from "the channel said nothing" (vivo 11-23, G4). Both are now reported for what they are: the
+     * protocol's exit code when it arrived, and -1 when it did not.
+     */
+    override fun execResult(command: String, timeoutMs: Int): ShellResult {
         // Only this phone's own adbd: a paired endpoint that resolved elsewhere is refused before a byte is sent.
         LocalAdbEndpoints.requireVerifiedEndpoint(host)
-        return AdbShell.shell(certPem, keyPem, host, port, command, timeoutMs, proof)
-            .substringBefore("\n--\nexit=")
-            .ifEmpty { "exit=1" }
+        val result = AdbShell.shellResult(certPem, keyPem, host, port, command, timeoutMs, proof)
+        return ShellResult(result.text.substringBefore("\n--\nexit="), result.exitCode)
     }
 
     /**

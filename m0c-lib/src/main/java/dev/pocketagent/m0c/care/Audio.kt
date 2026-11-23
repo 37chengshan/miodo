@@ -251,10 +251,17 @@ class ShellAudio(
     private fun readModeOnce(packageName: String, user: Int?): AudioModeRead {
         val command = command("get", packageName, user, null)
             ?: return AudioModeRead.Failed(FailKind.Invalid)
-        val output = exec(command) ?: return AudioModeRead.Failed(FailKind.NoTransport)
-        val code = ShellCommands.exitCode(output) ?: return AudioModeRead.Failed(FailKind.Unparsable)
+        val result = execResult(command) ?: return AudioModeRead.Failed(FailKind.NoTransport)
+        // The status comes from the shell protocol, not from a `; echo __pa_exit=$?` trailer. The trailer was the
+        // vivo bug (G4): `appops get` printed its answer and exited 0, and the read still failed because the
+        // marker did not survive the trip. Null here means the transport has no status channel at all, which is
+        // the only case that is genuinely unparsable.
+        val code = result.exitCode ?: return AudioModeRead.Failed(FailKind.Unparsable)
         if (code != 0) return AudioModeRead.Failed(FailKind.ExitCode)
-        val mode = AudioMuteLedger.parseSetMode(output) ?: return AudioModeRead.Unset
+        // `appops get` has three answers after a successful exit: an explicit mode, "No operations." (never set),
+        // and the same plus "Default mode: …". The last two are *not* a mode we may write back over; they are the
+        // platform saying nothing is set, which the ledger restores as `allow`.
+        val mode = AudioMuteLedger.parseSetMode(result.text) ?: return AudioModeRead.Unset
         return AudioModeRead.Explicit(mode)
     }
 
@@ -262,8 +269,8 @@ class ShellAudio(
     fun writeMode(packageName: String, user: Int?, mode: String): AudioWrite {
         val command = command("set", packageName, user, mode)
             ?: return AudioWrite(exitCode = null, failure = FailKind.Invalid)
-        val output = exec(command) ?: return AudioWrite(exitCode = null, failure = FailKind.NoTransport)
-        val code = ShellCommands.exitCode(output) ?: return AudioWrite(exitCode = null, failure = FailKind.Unparsable)
+        val result = execResult(command) ?: return AudioWrite(exitCode = null, failure = FailKind.NoTransport)
+        val code = result.exitCode ?: return AudioWrite(exitCode = null, failure = FailKind.Unparsable)
         return if (code == 0) AudioWrite(code) else AudioWrite(code, FailKind.ExitCode)
     }
 
@@ -288,9 +295,10 @@ class ShellAudio(
         }
     }
 
-    private fun exec(command: String): String? {
+    /** The command's text and status, or null when there is no channel to run it on. */
+    private fun execResult(command: String): ShellOutput? {
         val shell = runner() ?: return null
-        return runCatching { shell.exec(ShellCommands.checked(command)) }.getOrNull()
+        return runCatching { shell.run(command) }.getOrNull()
     }
 
     companion object {

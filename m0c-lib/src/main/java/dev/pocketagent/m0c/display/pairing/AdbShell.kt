@@ -335,7 +335,25 @@ object AdbShell {
         command: String,
         timeoutMs: Int = 15000,
         proof: dev.pocketagent.m0c.display.ShellProofGate,
-    ): String {
+    ): String = shellResult(certPem, keyPem, host, port, command, timeoutMs, proof).text
+
+    /**
+     * The same call, keeping the status the protocol carried.
+     *
+     * `shell,v2` sends the child's exit code in its own packet (id 3), and [runService] has always decoded it —
+     * then [finish] printed it into the reply text and every caller had to scrape it back out. On vivo the scrape
+     * was what failed: an empty reply became a substitute string with no status in it, and the mute read called a
+     * working `appops` unparsable (G4). This overload is the status without the scraping.
+     */
+    fun shellResult(
+        certPem: ByteArray,
+        keyPem: ByteArray,
+        host: String,
+        port: Int,
+        command: String,
+        timeoutMs: Int = 15000,
+        proof: dev.pocketagent.m0c.display.ShellProofGate,
+    ): dev.pocketagent.m0c.display.ShellResult {
         val (cert, key) = identity(certPem, keyPem)
         // build the context up front: adbd appears to time out quickly if the
         // ClientHello is late after STLS
@@ -423,7 +441,7 @@ object AdbShell {
         port: Int,
         command: String,
         timeoutMs: Int,
-    ): String {
+    ): dev.pocketagent.m0c.display.ShellResult {
         val (cert, key) = identity(certPem, keyPem)
         val tlsContext = context(cert, key)
         val raw = Socket()
@@ -474,7 +492,7 @@ object AdbShell {
         command: String,
         banner: String,
         localId: Int = 1,
-    ): String {
+    ): dev.pocketagent.m0c.display.ShellResult {
         var remoteId = 0
         output.write(frame(OPEN, localId, 0, "shell,v2,raw:$command\u0000".toByteArray()))
         output.flush()
@@ -533,12 +551,18 @@ object AdbShell {
         port: Int,
         command: String,
         timeoutMs: Int,
-    ): String = rawShell(certPem, keyPem, host, port, command, timeoutMs)
+    ): String = rawShell(certPem, keyPem, host, port, command, timeoutMs).text
 
-    private fun finish(stdout: StringBuilder, stderr: StringBuilder, exitCode: Int, banner: String): String {
+    /**
+     * The reply text and the status, as one value.
+     *
+     * The text keeps the historical `--\nexit=N\nbanner` trailer: [dev.pocketagent.m0c.display.AdbShellTransport]
+     * and [dev.pocketagent.m0c.display.PairingShellTransport] strip it, and one existing caller looks at it to
+     * refuse a failed command. [dev.pocketagent.m0c.display.ShellResult.exitCode] is the same number without the
+     * parsing, and it is what a care command that needs a status must use.
+     */
+    private fun finish(stdout: StringBuilder, stderr: StringBuilder, exitCode: Int, banner: String): dev.pocketagent.m0c.display.ShellResult {
         val text = stdout.toString().trimEnd()
-        if (stderr.isNotBlank()) {
-        }
-        return text + "\n--\nexit=" + exitCode + "\n" + banner
+        return dev.pocketagent.m0c.display.ShellResult(text + "\n--\nexit=" + exitCode + "\n" + banner, exitCode)
     }
 }

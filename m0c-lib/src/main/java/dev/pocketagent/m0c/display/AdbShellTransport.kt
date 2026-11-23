@@ -33,14 +33,31 @@ class AdbShellTransport(
     private val lock = ReentrantLock()
 
     override fun exec(command: String, timeoutMs: Int): String = lock.withLock {
+        val result = AdbShell.shellResult(certPem, keyPem, host, port, command, timeoutMs, proof)
+        checkStatus(result)
+        result.text.substringBefore("\n--\nexit=").ifEmpty { result.text }
+    }
+
+    /**
+     * The same command with the status kept.
+     *
+     * Still throws on a non-zero status, exactly like [exec]: that is this transport's contract (the virtual
+     * display's commands treat a failure as a failure), and the care commands that need to see a non-zero status
+     * as a *result* run through [PairingShellTransport].
+     */
+    override fun execResult(command: String, timeoutMs: Int): ShellResult = lock.withLock {
+        val result = AdbShell.shellResult(certPem, keyPem, host, port, command, timeoutMs, proof)
+        checkStatus(result)
+        ShellResult(result.text.substringBefore("\n--\nexit=").ifEmpty { result.text }, result.exitCode)
+    }
+
+    private fun checkStatus(result: ShellResult) {
         // Refuse a remote endpoint before anything is sent: only this phone's own adbd may be used.
         LocalAdbEndpoints.requireVerifiedEndpoint(host)
-        val output = AdbShell.shell(certPem, keyPem, host, port, command, timeoutMs, proof)
-        val exit = Regex("""exit=(-?\d+)""").find(output)?.groupValues?.get(1)?.toIntOrNull()
-        if (exit != null && exit != 0) {
-            throw IllegalStateException("shell command failed (exit=$exit): $output")
+        val exit = result.exitCode
+        if (exit >= 0 && exit != 0) {
+            throw IllegalStateException("shell command failed (exit=$exit): ${result.text}")
         }
-        output.substringBefore("\n--\nexit=").ifEmpty { output }
     }
 
     override fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int) {
