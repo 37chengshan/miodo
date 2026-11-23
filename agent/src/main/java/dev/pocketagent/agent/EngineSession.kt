@@ -1608,7 +1608,10 @@ class EngineSession(
         null -> texts.text(TextKey.ScheduleNotSaved)
     }
 
-    private fun plannerMessage(t: Throwable): String = when (AgentLogic.plannerFailureKind(t)) {
+    private fun plannerMessage(t: Throwable): String = when (AgentLogic.plannerFailureKind(t).also {
+        // The reason only (a missing field, a slot name, the reply's structure); the parser never puts the reply in it.
+        Log.w("EngineSession", "plan-failed kind=$it cause=${t.javaClass.simpleName} why=${t.message?.take(160)}")
+    }) {
         PlannerFailureKind.AUTH -> texts.text(TextKey.PlannerAuth)
         PlannerFailureKind.NETWORK -> texts.text(TextKey.PlannerNetwork)
         PlannerFailureKind.UNCONFIGURED -> texts.text(TextKey.PlannerUnconfigured)

@@ -28,8 +28,23 @@ value class SlotName(val raw: String) {
     companion object {
         private val PATTERN = Regex("[a-z][a-z0-9_]{0,31}")
         fun isValid(raw: String): Boolean = PATTERN.matches(raw)
-        /** Parse a model-written name, or null when it is not one. */
-        fun of(raw: String?): SlotName? = raw?.trim()?.takeIf { isValid(it) }?.let { SlotName(it) }
+        /**
+         * Parse a model-written name, or null when it is not one.
+         *
+         * A camelCase identifier is the same name in another spelling and is folded to snake_case (11-22 device: the
+         * eco model wrote `wifiName` and the whole plan was refused as unreadable). Both ends of a slot fold alike,
+         * and anything that is not an ASCII identifier still fails, so free text cannot get through.
+         */
+        fun of(raw: String?): SlotName? = raw?.trim()?.let { fold(it) }?.takeIf { isValid(it) }?.let { SlotName(it) }
+
+        private val CAMEL_HUMP = Regex("(?<=[a-z0-9])([A-Z])")
+
+        private fun fold(name: String): String =
+            if (name.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' }) {
+                name.replace(CAMEL_HUMP, "_$1").lowercase()
+            } else {
+                name
+            }
     }
 }
 
