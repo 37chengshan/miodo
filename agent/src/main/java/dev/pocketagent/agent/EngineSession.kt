@@ -2817,6 +2817,11 @@ class EngineSession(
         accepted = true
         receiptJob?.cancel()
         // M07b: the task row exists before any stage starts, so every stage's progress has a card to land on.
+        // The row wears the app the task ends in (where the message lands, the app its "open" button should open),
+        // not the first stage's: a Wi-Fi-name-to-Inbox task used to show the Settings icon throughout (5560, 11-22).
+        val dest = p.subtasks.lastOrNull { it.pkg.isNotBlank() }
+        val rowApp = dest?.app?.ifBlank { null } ?: p.app
+        val rowPkg = dest?.pkg ?: p.pkg
         mutable.update { ui ->
             ui.copy(
                 thinking = false,
@@ -2825,7 +2830,7 @@ class EngineSession(
                     ++seq,
                     texts.text(TextKey.PlanReadyApp, p.app),
                 ) + Row.Task(
-                    ++seq, p.title, p.app, p.pkg,
+                    ++seq, p.title, rowApp, rowPkg,
                     AgentLogic.steps(p.steps, TaskState.Running, current = 0, waiting = false, doneCount = 0),
                     p.steps.drop(1), TaskState.Running, clock(),
                 ),
