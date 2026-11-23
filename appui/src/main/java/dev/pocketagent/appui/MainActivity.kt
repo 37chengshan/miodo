@@ -417,8 +417,8 @@ class MainActivity : ComponentActivity() {
                     }
                     // tt 11-23: its own page from the drawer, pushed in from the right while the drawer closes (Poki's show()).
                     AnimatedVisibility(schedules,
-                        enter = androidx.compose.animation.slideInHorizontally(tween(dev.pocketagent.appui.ui.PUSH_MS, easing = dev.pocketagent.appui.ui.PushEase)) { it },
-                        exit = androidx.compose.animation.slideOutHorizontally(tween(dev.pocketagent.appui.ui.PUSH_MS, easing = dev.pocketagent.appui.ui.PushEase)) { it }) {
+                        enter = androidx.compose.animation.slideInHorizontally(dev.pocketagent.appui.ui.pushSpring(androidx.compose.ui.unit.IntOffset(1, 1))) { it },
+                        exit = androidx.compose.animation.slideOutHorizontally(dev.pocketagent.appui.ui.pushSpring(androidx.compose.ui.unit.IntOffset(1, 1))) { it }) {
                         Box(Modifier.fillMaxSize().background(t.page)) { dev.pocketagent.appui.ui.SchedulesPage(dev.pocketagent.appui.SessionHolder.session?.scheduled) { schedules = false } }
                     }
                     RisingSheet(settings, onDismiss = { settings = false }, onSettled = { settingsCover = it }) {

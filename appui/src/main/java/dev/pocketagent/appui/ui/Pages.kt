@@ -59,9 +59,12 @@ fun GroupedPage(title: String, onBack: (() -> Unit)?, content: @Composable Colum
     }
 }
 
-/** iOS's push curve (UINavigationController): quick to leave, long settle, no overshoot. */
-internal val PushEase = androidx.compose.animation.core.CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
-internal const val PUSH_MS = 380
+/**
+ * The page is a body on a spring (feel skill, "smooth, quick" blend: m 1 · 2.4 Hz · ζ 1 → stiffness 227).
+ * 2.4 Hz: a page is big; it should read as sliding, not snapping, and settles in about 390 ms like iOS's push.
+ * ζ 1: a page edge that overshoots and comes back would show the page under it, so it arrives without overshoot.
+ */
+internal fun <T> pushSpring(threshold: T? = null) = androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 227f, visibilityThreshold = threshold)
 
 /**
  * iOS push navigation between full pages (tt 11-23: the settings sub-pages crossfaded and the drawer showed through).
@@ -77,7 +80,7 @@ fun <T> PushContent(target: T, forward: Boolean, modifier: Modifier = Modifier, 
     val fwd by androidx.compose.runtime.rememberUpdatedState(forward)
     androidx.compose.animation.AnimatedContent(target, modifier, transitionSpec = {
         if (reduce) return@AnimatedContent (androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None)
-        val move = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(PUSH_MS, easing = PushEase)
+        val move = pushSpring(androidx.compose.ui.unit.IntOffset(1, 1))
         val t = if (fwd) androidx.compose.animation.slideInHorizontally(move) { it } togetherWith androidx.compose.animation.slideOutHorizontally(move) { -it / 3 }
             else androidx.compose.animation.slideInHorizontally(move) { -it / 3 } togetherWith androidx.compose.animation.slideOutHorizontally(move) { it }
         // The page that moves the full width is always the one on top.
@@ -85,7 +88,7 @@ fun <T> PushContent(target: T, forward: Boolean, modifier: Modifier = Modifier, 
         t using null
     }, label = label) { page ->
         // The page underneath (leaving on a push, arriving on a pop) is the one that dims.
-        val dim = transition.animateFloat(label = "pushDim", transitionSpec = { androidx.compose.animation.core.tween(PUSH_MS, easing = PushEase) }) { s ->
+        val dim = transition.animateFloat(label = "pushDim", transitionSpec = { pushSpring(0.001f) }) { s ->
             when (s) {
                 androidx.compose.animation.EnterExitState.Visible -> 0f
                 androidx.compose.animation.EnterExitState.PreEnter -> if (fwd) 0f else 0.10f
@@ -136,8 +139,9 @@ fun SettingRow(
     val pressed by src.collectIsPressedAsState()
     val view = androidx.compose.ui.platform.LocalView.current
     // tt 11-23: no grey row any more. While held only the row's own words and marks fade (as an iOS text button
-    // does); the card behind them never changes colour. Back in 220 ms.
-    val ink by androidx.compose.animation.core.animateFloatAsState(if (pressed) .45f else 1f, androidx.compose.animation.core.tween(if (pressed) 60 else 220), label = "row")
+    // does); the card behind them never changes colour.
+    // The same crisp spring as every press (PressFX): words fade under the finger and come back without a timer.
+    val ink by androidx.compose.animation.core.animateFloatAsState(if (pressed) .45f else 1f, androidx.compose.animation.core.spring(0.92f, 570f), label = "row")
     Column(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(src, null, role = Role.Button) { dev.pocketagent.appui.glass.tick(view); onClick() } else Modifier)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).graphicsLayer { alpha = ink }.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {

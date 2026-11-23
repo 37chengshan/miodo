@@ -2,19 +2,13 @@
 // Change the package, then map GlassPalette to your theme once (see README.md §映射). Needs io.github.kyant0:backdrop:2.0.0.
 package dev.pocketagent.appui.glass
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -35,18 +29,25 @@ import androidx.compose.ui.unit.dp
 /** Press-down depth for every tappable surface. */
 private const val DefaultPressScale = 0.96f
 
-/** Strong ease-out, the same curve as --ease-out on the web. */
-private val PressEase = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+/**
+ * The press is a body on a "crisp" spring (feel skill: m 1 · 3.8 Hz · ζ 0.92 → Compose stiffness 570, ratio 0.92).
+ * 3.8 Hz: the dip lands within a frame or two of the finger, so it reads as the thing giving way, not as an animation.
+ * ζ 0.92: about 0.1 % overshoot, so it comes back up without a wobble (a tap carries no bounce).
+ */
+private val PressSpring = spring<Float>(dampingRatio = 0.92f, stiffness = 570f, visibilityThreshold = 0.001f)
 
-/** Shortest time a press stays visible, so a quick tap still reads as pressed. */
-private const val MinPressMs = 110L
+/**
+ * A tap the finger never held long enough to show (a quick tap in a scrolling page arrives as press and release
+ * together) is an impulse instead of a timed hold: 40/s into the same spring peaks at about 60 % of the full press
+ * (ω 23.9 rad/s, peak ≈ v / (ω·e)) and returns on its own.
+ */
+private const val TapImpulse = 40f
 
 /**
  * Presses down to [scaleDown] (0.96) while [interactionSource] is pressed, and ticks once when the tap lands.
  * tt 11-23: no press may ever show a grey block, so there is no veil any more — only the surface's own shrink.
- * The ramp is a 100ms tween so the first frame after `DOWN` already shows movement; releasing springs back
- * without overshoot (a tap carries no momentum). The value is only read in the layer/draw phase, so a press never
- * recomposes the content.
+ * Both ways it is the same spring (see [PressSpring]); a release keeps the velocity it has. The value is only read in
+ * the layer/draw phase, so a press never recomposes the content.
  */
 fun Modifier.pressableScale(
     interactionSource: MutableInteractionSource,
@@ -57,30 +58,21 @@ fun Modifier.pressableScale(
     haptic: Boolean = true,
 ): Modifier = composed {
     val view = androidx.compose.ui.platform.LocalView.current
-    // A press is held on screen for at least [MinPressMs]. Inside a scrolling page Compose delays the press until
-    // it knows the finger is not scrolling, so on a quick tap press and release arrive together and the feedback
-    // lasted less than a frame.
-    var pressed by remember { mutableStateOf(false) }
+    val press = remember { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(interactionSource) {
-        var downAt = 0L
         interactionSource.interactions.collectLatest { interaction ->
             when (interaction) {
-                is PressInteraction.Press -> { downAt = System.nanoTime(); pressed = true }
+                is PressInteraction.Press -> press.animateTo(1f, PressSpring)
                 is PressInteraction.Release, is PressInteraction.Cancel -> {
                     if (haptic && interaction is PressInteraction.Release) tick(view)
-                    val heldMs = (System.nanoTime() - downAt) / 1_000_000
-                    if (heldMs < MinPressMs) delay(MinPressMs - heldMs)
-                    pressed = false
+                    // Never shown (released before the spring moved): give it the tap's impulse from where it is.
+                    val v = if (interaction is PressInteraction.Release && press.value < 0.05f) TapImpulse else press.velocity
+                    press.animateTo(0f, PressSpring, v)
                 }
             }
         }
     }
     val reduced = rememberReducedMotion()
-    val press = animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
-        animationSpec = if (pressed) tween(100, easing = PressEase) else spring(dampingRatio = 1f, stiffness = 620f, visibilityThreshold = 0.001f),
-        label = "press",
-    )
     this.graphicsLayer {
         // Reduced motion: the shrink is the feedback, so it stays, only shallower.
         val depth = if (reduced) (1f - scaleDown) / 2f else 1f - scaleDown
@@ -109,17 +101,13 @@ object PressIndication : IndicationNodeFactory {
         private val k = androidx.compose.animation.core.Animatable(0f)
         override fun onAttach() {
             coroutineScope.launch {
-                var downAt = 0L
                 source.interactions.collect { i ->
                     when (i) {
-                        is PressInteraction.Press -> { downAt = System.nanoTime(); launch { k.animateTo(1f, tween(100, easing = PressEase)) } }
+                        is PressInteraction.Press -> launch { k.animateTo(1f, PressSpring) }
                         is PressInteraction.Release, is PressInteraction.Cancel -> {
                             if (i is PressInteraction.Release) tick(currentValueOf(androidx.compose.ui.platform.LocalView))
-                            launch {
-                                val heldMs = (System.nanoTime() - downAt) / 1_000_000
-                                if (heldMs < MinPressMs) delay(MinPressMs - heldMs)
-                                k.animateTo(0f, spring(dampingRatio = 1f, stiffness = 620f))
-                            }
+                            val v = if (i is PressInteraction.Release && k.value < 0.05f) TapImpulse else k.velocity
+                            launch { k.animateTo(0f, PressSpring, v) }
                         }
                     }
                 }
