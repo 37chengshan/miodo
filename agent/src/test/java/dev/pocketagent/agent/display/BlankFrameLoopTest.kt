@@ -98,7 +98,9 @@ class BlankFrameLoopTest {
     }
 
     @Test
-    fun `a blank frame is never handed to the planner`() {
+    fun `a persistent blank display ends as the protected verdict after the cap`() {
+        // The FLAG_SECURE problem: its own capture is black, so a page that stays black must not be waited on
+        // forever, and it must not lose the "protected screen" verdict either. Three blank reads is the hard bound.
         val observer = Blanks()
         var planned = 0
         val result = runBlocking {
@@ -109,20 +111,48 @@ class BlankFrameLoopTest {
                 observer = observer,
             ).run("open the shop")
         }
-        assertEquals(LoopHandback.NO_VIEW, (result as LoopResult.HandedBack).reason)
+        assertEquals(
+            "the pre-port verdict for a flat capture is given back",
+            LoopHandback.PROTECTED_SCREEN,
+            (result as LoopResult.HandedBack).reason,
+        )
         assertEquals("the model never saw a frame nobody could read", 0, planned)
-        assertTrue("the discarded reads were reported: ${observer.blankReads}", observer.blankReads > 0)
+        assertEquals("one detection and two re-captures, then the verdict", MAX_BLANK_READS, observer.blankReads)
     }
 
     @Test
-    fun `a blank stretch does not spend the blind allowance`() {
-        // Six blank reads at 750 ms is 4.5 s of blank — more than the 3 s mid-run allowance. Without the blank
-        // state, the seventh read (a working screen) would never happen: the run would already be NO_VIEW.
-        val screens = listOf(readable(1)) + List(6) { blankDisplay(it + 2L) } + readable(9)
+    fun `the blank stretch is bounded by time even when reads are rare`() {
+        // A capture can take a while, so the read cap alone does not bound wall time. Five seconds a read: the
+        // second blank read is already past the three-second allowance, and the run is handed back there.
+        val observer = Blanks()
         val result = runBlocking {
-            loop(screens, DisplayPlanner { _, _, _ -> DisplayTool.Done("opened") }, perReadMs = 750).run("open the shop")
+            loop(
+                screens = List(40) { blankDisplay(it + 1L) },
+                planner = { _, _, _ -> DisplayTool.Wait },
+                perReadMs = 5_000,
+                observer = observer,
+            ).run("open the shop")
         }
-        assertTrue("the run survived a blank stretch and answered: $result", result is LoopResult.Done)
+        assertEquals(LoopHandback.PROTECTED_SCREEN, (result as LoopResult.HandedBack).reason)
+        assertEquals("the time bound fired before the read cap", 2, observer.blankReads)
+        assertTrue("still inside BLANK_PATIENCE_MS + one read", BLANK_PATIENCE_MS < 5_000L * 2)
+    }
+
+    @Test
+    fun `a short blank stretch recovers and the run continues`() {
+        // Two blank reads (1.5 s) is well inside the bound: the display starts drawing again and the model is asked
+        // on the recovered screen, not on the black one.
+        val screens = listOf(readable(1), blankDisplay(2), blankDisplay(3), readable(9))
+        var plans = 0
+        val loop = loop(
+            screens = screens,
+            // The first readable screen is not the answer: the run keeps going and meets the blank stretch.
+            planner = { _, _, _ -> if (++plans == 1) DisplayTool.Wait else DisplayTool.Done("opened") },
+            perReadMs = 750,
+        )
+        val result = runBlocking { loop.run("open the shop") }
+        assertTrue("the run survived a transient blank: $result", result is LoopResult.Done)
+        assertEquals("the model was asked twice, once per readable screen", 2, plans)
     }
 
     @Test

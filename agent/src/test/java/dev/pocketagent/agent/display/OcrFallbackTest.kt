@@ -4,6 +4,7 @@ import dev.pocketagent.agent.display.ocr.TreeQuality
 import dev.pocketagent.agent.display.ocr.VisibleText
 import dev.pocketagent.agent.display.ocr.VisibleTextLine
 import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.Clock
 import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.Observation
@@ -139,6 +140,54 @@ class OcrFallbackTest {
         assertFalse("not the owner's to solve", fallback.protected)
         assertTrue("the loop can ask about this read", fallback.blankFor(empty))
         assertFalse("an older verdict does not describe a newer screen", fallback.blankFor(empty.copy(generation = 8)))
+    }
+
+    @Test
+    fun `a display that stays black with no window gives the protected verdict back inside the cap`() {
+        // FLAG_SECURE's capture is black too. A page that stays black with no window must not be waited on forever,
+        // and must not lose the "protected screen" verdict: three blank reads (or three seconds), then the owner is
+        // told to take the screen — the pre-port verdict for a flat capture.
+        val fallback = fallback(blank = true)
+        val hidden = Observation(
+            taskId = "t", epoch = 1, capturedAt = 700, displayId = display, incarnation = "lease",
+            generation = 7, contentVersion = 7, windows = emptyList(), elements = emptyList(),
+        )
+        var now = 0L
+        var reads = 0
+        val loop = DisplayAgentLoop(
+            budget = LoopBudget(maxTurns = 8, maxDurationMs = 600_000L),
+            clock = object : Clock { override fun now(): Long = now },
+            route = null,
+            observe = { reads++; hidden },
+            stamp = { hidden.stampForPlan() },
+            settle = { now += 750; hidden },
+            planner = object : DisplayPlanner, TextScreenPlanner {
+                override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>) = DisplayTool.Wait
+                override suspend fun nextFromText(
+                    userText: String,
+                    lines: List<OcrLineView>,
+                    quality: dev.pocketagent.agent.display.ocr.TreeCheck?,
+                    done: List<String>,
+                ) = DisplayTool.Wait
+            },
+            submitter = RecordingGate(),
+            displayId = display,
+            packageName = pkg,
+            ocrFallback = { fallback.viewFor(hidden, display, pkg) },
+            blankFrame = { fallback.blankFor(it) },
+            fallbackRefusal = {
+                if (fallback.protected) dev.pocketagent.agent.display.LoopHandback.PROTECTED_SCREEN else null
+            },
+            emit = { },
+        )
+        val result = kotlinx.coroutines.runBlocking { loop.run("看看余额") }
+        assertEquals(
+            dev.pocketagent.agent.display.LoopHandback.PROTECTED_SCREEN,
+            (result as dev.pocketagent.agent.display.LoopResult.HandedBack).reason,
+        )
+        assertEquals("one detection and two re-captures, then the verdict", 3, reads)
+        assertTrue("the wait stayed inside the three-second bound: now=$now", now < 3_000)
+        assertFalse("the verdict is given back, not made sticky on the fallback", fallback.protected)
     }
 
     // ---- the loop's seam ----------------------------------------------------------------------------------
