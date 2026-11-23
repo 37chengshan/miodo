@@ -2,7 +2,6 @@ package dev.pocketagent.appui.mascot
 
 import kotlinx.coroutines.launch
 import android.content.Context
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,17 +21,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import androidx.compose.ui.unit.dp
 
 /**
  * Mascot states; names match the asset folders under [MascotCharacter.root]/<state>/. A state a character does not
  * ship yet plays [fallback] instead (walked until something exists), so a new action can be wired in now and starts
  * showing the day its frames are packed. Every fallback is what that moment showed before it had its own art.
  */
-enum class MascotState(val asset: String, val fallback: MascotState? = null) {
-    Idle("idle"), Peek("peek", Idle), Wave("wave", Idle), Thinking("thinking", Idle),
-    PhonePickup("phone_pickup", Idle), PhoneUse("phone_use", Idle), Working("working", Idle), Sleep("sleep", Idle),
-    PhoneShow("phone_show", PhoneUse), Waiting("waiting", Idle), Success("success", Wave), Fail("fail", Idle),
-    Tap("tap", Wave), Listening("listening", Peek), Talking("talking", PhoneUse), Confused("confused", Thinking),
+enum class MascotState(val asset: String, val fallback: MascotState? = null, val once: Boolean = false) {
+    Idle("idle"), Peek("peek", Idle, once = true), Wave("wave", Idle, once = true), Thinking("thinking", Idle),
+    PhonePickup("phone_pickup", Idle, once = true), PhoneUse("phone_use", Idle), Working("working", Idle), Sleep("sleep", Idle),
+    PhoneShow("phone_show", PhoneUse, once = true), Waiting("waiting", Idle), Success("success", Wave, once = true), Fail("fail", Idle, once = true),
+    Tap("tap", Wave, once = true), Listening("listening", Peek), Talking("talking", PhoneUse), Confused("confused", Thinking, once = true),
 }
 
 /** The looks the owner can pick. Momo (the cat) always ships; the others appear once their idle frames are packed. */
@@ -40,8 +40,8 @@ enum class MascotCharacter(val id: String) {
     // Names are the characters' own (喵办 / Miodo is the app); ids are the asset folder names in tt's video kit.
     Momo("miodo"), Berry("usagi"), Maple("kitsu"), Cocoa("kuma");
 
-    /** Momo's frames stay where every checkout already has them (assets/mascot/<state>, git-ignored); others get a folder. */
-    val root: String get() = if (this == Momo) "mascot" else "mascot/${id}"
+    /** Each look's clips: assets/mascot/<id>/<state>.mp4 plus manifest.json (git-ignored; packed by art/tools/pack_mascot.py). */
+    val root: String get() = "mascot/${id}"
 
     companion object {
         fun of(id: String?): MascotCharacter = entries.firstOrNull { it.id == id } ?: Momo
@@ -49,13 +49,13 @@ enum class MascotCharacter(val id: String) {
 }
 
 /**
- * Where [state] of [character] plays from: its own folder, else its fallback chain within the same character, and
- * only a character with nothing packed at all borrows Momo (a half-made look never mixes two characters).
+ * Which clip [state] of [character] plays: its own, else its fallback chain within the same character, and only a
+ * character with nothing packed at all borrows Momo (a half-made look never mixes two characters).
  */
 internal fun mascotDir(character: MascotCharacter, state: MascotState, has: (String) -> Boolean): String? {
     fun walk(c: MascotCharacter): String? {
         var s: MascotState? = state
-        while (s != null) { "${c.root}/${s.asset}".let { if (has(it)) return it }; s = s.fallback }
+        while (s != null) { "${c.root}/${s.asset}.mp4".let { if (has(it)) return it }; s = s.fallback }
         return null
     }
     return walk(character) ?: if (character != MascotCharacter.Momo) walk(MascotCharacter.Momo) else null
@@ -79,42 +79,76 @@ object MascotLook {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("character", c.id).apply()
     }
 
-    /** Characters whose idle frames are in this build: the picker only offers these. */
+    /** Characters whose idle clip is in this build: the picker only offers these. */
     fun available(ctx: Context): List<MascotCharacter> = MascotCharacter.entries.filter {
-        runCatching { ctx.assets.list("${it.root}/idle")?.isNotEmpty() == true }.getOrDefault(false)
+        runCatching { ctx.assets.list(it.root)?.contains("idle.mp4") == true }.getOrDefault(false)
     }
 }
 
-private class Clip(val dir: String, val names: List<String>, val fps: Int, val loop: Boolean)
+internal class Clip(val path: String, val fps: Int, val loop: Boolean)
 
-/** Only frame NAMES are cached; each frame is decoded off the main thread when due and only the shown bitmap is held (≈0.4 MB). */
-private object ClipCache {
+/**
+ * Where clips are and how they play, the first frames of the clips (what a still mascot shows), and how many clips may
+ * decode at once. Only a clip's manifest entry and its first frame are kept; a playing clip holds three bitmaps.
+ */
+internal object MascotClips {
     private val clips = mutableMapOf<Pair<MascotCharacter, MascotState>, Clip>()
     private val manifests = mutableMapOf<String, JSONObject?>()
+    private val listings = mutableMapOf<String, List<String>>()
 
-    suspend fun get(ctx: Context, c: MascotCharacter, s: MascotState): Clip? = clips[c to s] ?: withContext(Dispatchers.IO) {
-        val am = ctx.assets
-        fun list(dir: String) = runCatching { am.list(dir)?.sorted() }.getOrNull().orEmpty()
-        val dir = mascotDir(c, s) { list(it).isNotEmpty() } ?: return@withContext null
-        val root = dir.substringBeforeLast('/')
-        val man = manifests.getOrPut(root) { runCatching { JSONObject(am.open("${root}/manifest.json").reader().readText()) }.getOrNull() }
-        val st = man?.optJSONObject("states")?.optJSONObject(dir.substringAfterLast('/'))
-        // Frame rate per clip: tt's newer videos are 30 fps, the first ones 24; a clip without its own uses the file's.
-        val fps = st?.optInt("fps", 0)?.takeIf { it > 0 } ?: man?.optInt("fps", 24) ?: 24
-        Clip(dir, list(dir), fps, st?.optBoolean("loop", true) ?: true).also { clips[c to s] = it }
+    /**
+     * Decoders open at once. Each playing mascot holds a hardware decoder; the live window's stream needs one too, and
+     * a phone has a handful. A mascot past this many shows its first frame instead of failing to open.
+     */
+    val slots = java.util.concurrent.Semaphore(4)
+
+    /** First frames by clip path, ~0.4 MB each. Shared by every still mascot (a list of 18 dp avatars is one entry). */
+    private val stills = object : LinkedHashMap<String, ImageBitmap>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > 12
     }
 
-    fun decode(ctx: Context, c: Clip, i: Int): ImageBitmap =
-        ctx.assets.open("${c.dir}/${c.names[i]}").use { BitmapFactory.decodeStream(it).asImageBitmap() }
+    suspend fun get(ctx: Context, c: MascotCharacter, s: MascotState): Clip? = synchronized(clips) { clips[c to s] } ?: withContext(Dispatchers.IO) {
+        val am = ctx.assets
+        fun has(path: String): Boolean {
+            val dir = path.substringBeforeLast('/')
+            val names = synchronized(listings) { listings.getOrPut(dir) { runCatching { am.list(dir)?.toList() }.getOrNull().orEmpty() } }
+            return path.substringAfterLast('/') in names
+        }
+        val path = mascotDir(c, s, ::has) ?: return@withContext null
+        val root = path.substringBeforeLast('/')
+        val man = synchronized(manifests) { manifests.getOrPut(root) { runCatching { JSONObject(am.open("${root}/manifest.json").reader().readText()) }.getOrNull() } }
+        val asset = path.substringAfterLast('/').removeSuffix(".mp4")
+        val st = man?.optJSONObject("states")?.optJSONObject(asset)
+        val fps = st?.optInt("fps", 0)?.takeIf { it > 0 } ?: man?.optInt("fps", 24) ?: 24
+        // Whether it loops is the played clip's nature (a fallback clip plays as what it is), not the manifest's.
+        val once = MascotState.entries.firstOrNull { it.asset == asset }?.once ?: false
+        Clip(path, fps, !once).also { synchronized(clips) { clips[c to s] = it } }
+    }
+
+    /** The clip's first frame, decoded once. Null when the clip cannot be decoded at all. */
+    fun still(ctx: Context, path: String): ImageBitmap? {
+        synchronized(stills) { stills[path] }?.let { return it }
+        val pixels = IntArray(StackedAlpha.SIDE * StackedAlpha.SIDE)
+        val ok = runCatching { MascotClip.open(ctx.assets, path).use { it.next(pixels) } }.getOrDefault(false)
+        if (!ok) return null
+        val image = MascotClip.bitmap().apply { copyPixelsFromBuffer(java.nio.IntBuffer.wrap(pixels)) }.asImageBitmap()
+        synchronized(stills) { stills[path] = image }
+        return image
+    }
+
+    /** `onTrimMemory`: the stills are re-decodable, so a hidden app keeps none of them. */
+    fun trim(level: Int) {
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) synchronized(stills) { stills.clear() }
+    }
 }
 
 /**
- * Plays a frame sequence at its native fps (no frames dropped). One-shot states hold their last
- * frame and call [onFinished]. Changing [state] switches clip on the next frame; reduce-motion
- * users get the first frame only (animator duration scale 0). A mascot that cannot be seen — another
- * page over it, its drawer closed, or it pushed off the screen (the drawer moves the chat away) —
- * holds its first frame and decodes nothing. [still] draws the first frame only, for a picture that
- * is never expected to move (the drawer's small avatar).
+ * Plays a clip at its own fps (frames that fall behind are decoded but not drawn, so it never drifts). One-shot
+ * states hold their last frame and call [onFinished]. Changing [state] switches clip on the next frame.
+ * Reduce-motion users, a mascot that cannot be seen — another page over it, its drawer closed, or it pushed off the
+ * screen (the drawer moves the chat away) — and [still] pictures (the drawer's small avatar) show the first frame and
+ * hold no decoder. So does a picture drawn smaller than [ANIMATE_MIN] (a row of 18 dp avatars would otherwise be a
+ * row of decoders for motion nobody can see).
  */
 @Composable
 fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: String, still: Boolean = false, character: MascotCharacter? = null, onFinished: () -> Unit = {}) {
@@ -127,33 +161,49 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
     // slides the chat off screen moves this node's root bounds with it), and the flag only changes at a crossing.
     val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     var onScreen by remember { mutableStateOf(true) }
-    // M12a: frames are decoded at the size they are drawn (a size tier) through one byte-bounded cache, not at
-    // 512 px each time — the drawer's avatar no longer decodes full-size frames, and a loop re-uses its frames.
-    var tier by remember { mutableStateOf(MascotFrames.tierFor(512)) }
-    val frames = remember(ctx) { MascotFrames.of(ctx) }
+    val minPx = with(androidx.compose.ui.platform.LocalDensity.current) { ANIMATE_MIN.roundToPx() }
+    var big by remember { mutableStateOf(false) }
     MascotLook.load(ctx)
     val character = character ?: MascotLook.character
-    LaunchedEffect(state, character, reduceMotion, covered, still, onScreen, tier) {
-        val c = ClipCache.get(ctx, character, state) ?: return@LaunchedEffect
-        frame = withContext(Dispatchers.Default) { frames.frame(c.dir, 0, tier) ?: ClipCache.decode(ctx, c, 0) }
-        if (reduceMotion || covered || still || !onScreen) return@LaunchedEffect
-        val frameNanos = 1_000_000_000L / c.fps
-        val n = c.names.size
-        var shown = 0
-        var start = -1L
-        while (isActive) {
-            val now = withFrameNanos { it }
-            if (start < 0) start = now
-            val due = ((now - start) / frameNanos).toInt()
-            val target = if (c.loop) due % n else minOf(due, n - 1)
-            if (target != shown) {
-                // Decode off the main thread; if decoding falls behind we skip to the due frame rather than drift.
-                frame = withContext(Dispatchers.Default) { frames.frame(c.dir, target, tier) ?: ClipCache.decode(ctx, c, target) }
-                shown = target
-                val next = if (c.loop) (target + 1) % n else minOf(target + 1, n - 1)
-                if (next != target) launch(Dispatchers.Default) { frames.prefetch(c.dir, next, tier) }
+    LaunchedEffect(state, character, reduceMotion, covered, still, onScreen, big) {
+        val c = MascotClips.get(ctx, character, state) ?: return@LaunchedEffect
+        withContext(Dispatchers.Default) { MascotClips.still(ctx, c.path) }?.let { frame = it }
+        if (reduceMotion || covered || still || !onScreen || !big) return@LaunchedEffect
+        if (!MascotClips.slots.tryAcquire()) return@LaunchedEffect
+        val clip = withContext(Dispatchers.IO) { runCatching { MascotClip.open(ctx.assets, c.path) }.getOrNull() }
+        if (clip == null) { MascotClips.slots.release(); return@LaunchedEffect }
+        try {
+            // Three bitmaps in turn: the one on screen, the one the render thread may still be uploading, the one written.
+            val bitmaps = Array(3) { MascotClip.bitmap() }
+            val pixels = IntArray(StackedAlpha.SIDE * StackedAlpha.SIDE)
+            val frameNanos = 1_000_000_000L / c.fps
+            var decoded = 0 // the first frame is the still already on screen; the clip is positioned after it
+            withContext(Dispatchers.Default) { clip.next(null) }
+            var start = -1L
+            var ended = false
+            while (isActive && !ended) {
+                val now = withFrameNanos { it }
+                if (start < 0) start = now
+                val due = ((now - start) / frameNanos).toInt()
+                if (due <= decoded) continue
+                val drawn = withContext(Dispatchers.Default) {
+                    var got = false
+                    var rewound = false
+                    while (decoded < due) {
+                        val last = decoded + 1 == due
+                        if (clip.next(if (last) pixels else null)) { decoded++; got = last; rewound = false; continue }
+                        // The end of a one-shot, or a loop whose decoder gives nothing even from the start.
+                        if (!c.loop || rewound) { ended = true; break }
+                        clip.rewind(); rewound = true
+                    }
+                    if (got) bitmaps[decoded % 3].also { it.copyPixelsFromBuffer(java.nio.IntBuffer.wrap(pixels)) } else null
+                }
+                drawn?.let { frame = it.asImageBitmap() }
             }
-            if (!c.loop && shown == n - 1) { finished(); break }
+            if (ended && !c.loop) finished()
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { clip.close() }
+            MascotClips.slots.release()
         }
     }
     Box(modifier
@@ -161,10 +211,13 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
             val b = c.boundsInRoot()
             val visible = b.right > 0f && b.left < window.width && b.bottom > 0f && b.top < window.height
             if (visible != onScreen) onScreen = visible
-            val wanted = MascotFrames.tierFor(maxOf(c.size.width, c.size.height))
-            if (c.size.width > 0 && wanted != tier) tier = wanted
+            val wanted = maxOf(c.size.width, c.size.height) >= minPx
+            if (wanted != big) big = wanted
         }
         .semantics { contentDescription = description }) {
         frame?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
     }
 }
+
+/** Below this drawn size a mascot shows its first frame only. */
+private val ANIMATE_MIN = 48.dp

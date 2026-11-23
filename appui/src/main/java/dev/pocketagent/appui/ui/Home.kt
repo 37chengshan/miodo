@@ -92,7 +92,7 @@ object HomeMotion {
 
 /** The round picture: our character on the pale portrait ground, cut at the chest like the bear. [still] = first frame only. */
 @Composable
-fun PocketPicture(state: MascotState, side: Dp, modifier: Modifier = Modifier, still: Boolean = false) {
+fun PocketPicture(state: MascotState, side: Dp, modifier: Modifier = Modifier, still: Boolean = false, onFinished: () -> Unit = {}) {
     val t = tint
     Box(
         modifier.size(side)
@@ -100,14 +100,14 @@ fun PocketPicture(state: MascotState, side: Dp, modifier: Modifier = Modifier, s
             .clip(CircleShape).background(t.portrait),
         contentAlignment = Alignment.TopCenter,
     ) {
-        MascotBust(state, side, still)
+        MascotBust(state, side, still, onFinished)
     }
 }
 
 /** The character drawn at 1.7x the frame and pushed down so a round frame cuts it at the chest (as the bear is cut). */
 @Composable
-fun MascotBust(state: MascotState, side: Dp, still: Boolean = false) {
-    Mascot(state, Modifier.requiredSize(side * 1.7f).offset(y = side * 0.41f), description = "", still = still)
+fun MascotBust(state: MascotState, side: Dp, still: Boolean = false, onFinished: () -> Unit = {}) {
+    Mascot(state, Modifier.requiredSize(side * 1.7f).offset(y = side * 0.41f), description = "", still = still, onFinished = onFinished)
 }
 
 /** The greeting for the time of day (iOS HomeGreeting: morning from 5, afternoon from 11, evening from 18, late from 23). */

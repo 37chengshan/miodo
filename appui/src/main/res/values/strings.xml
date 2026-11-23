@@ -6,6 +6,13 @@
     <!-- M13a: the cat's little answers. Their ids are also the DelightText enum's resources. -->
     <string name="delight_meow">喵～</string>
     <string name="delight_purr">你听见我呼噜了吗？</string>
+    <!-- The same two moments for the other characters: each answers as what it is (only Momo is a cat). -->
+    <string name="delight_meow_usagi">噗噗～</string>
+    <string name="delight_meow_kitsu">嗷呜～</string>
+    <string name="delight_meow_kuma">呼～</string>
+    <string name="delight_purr_usagi">不是哦，我是兔子，耳朵比猫长～</string>
+    <string name="delight_purr_kitsu">我是狐狸！尾巴比猫蓬松。</string>
+    <string name="delight_purr_kuma">我是熊……不过我也会打呼噜。</string>
     <string name="delight_high_five">击掌！</string>
     <string name="delight_nap">眯一小会儿</string>
     <string name="delight_goodnight">晚安～我在纸箱里守着你的手机 🌙</string>
@@ -306,7 +313,7 @@
     <string name="look_avatar_large">大</string>
     <string name="look_preview_name">预览</string>
     <string name="look_preview_out">这是一条你说的话</string>
-    <string name="look_preview_in">这是猫的回答</string>
+    <string name="look_preview_in">这是%1$s的回答</string>
     <string name="agent_open_model_and_key_ui">打开「模型与密钥」</string>
     <string name="memory_undo_action">撤销忘记</string>
     <string name="cross_app_scope_title">允许使用这些应用？</string>

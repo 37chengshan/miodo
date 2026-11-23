@@ -50,7 +50,8 @@ android {
 
     buildFeatures { compose = true; buildConfig = true }
 
-    androidResources { noCompress += "webp" }
+    // Packed mascot clips are opened with openFd, which needs them stored, not deflated.
+    androidResources { noCompress += listOf("webp", "mp4") }
 
     testOptions { unitTests { isIncludeAndroidResources = true } }
 

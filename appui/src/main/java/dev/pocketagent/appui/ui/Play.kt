@@ -135,18 +135,20 @@ private val heart = Path().apply {
 }
 
 /**
- * Little surprises in what you type: a meow gets a meow back. Null when it is an ordinary message.
+ * Little surprises in what you type: a meow gets an answer in the chosen character's own voice (only Momo is a cat).
+ * Null when it is an ordinary message.
  *
  * M13a moved the *classification* (whole sentence only) to `mascot/DelightMatcher.kt`, which the delight policy
  * uses too — one copy, so 喵 cannot mean one thing here and another in the policy. The line tables stay here:
  * this is the chat joke's own wording with its variants, and it is a UI concern.
  */
-fun easterEgg(text: String, zh: Boolean): String? =
+fun easterEgg(
+    text: String,
+    zh: Boolean,
+    character: dev.pocketagent.appui.mascot.MascotCharacter = dev.pocketagent.appui.mascot.MascotCharacter.Momo,
+): String? =
     when (dev.pocketagent.appui.mascot.DelightMatcher.match(text)) {
-        dev.pocketagent.appui.mascot.DelightMatch.Meow ->
-            listOf("喵～", "喵喵！", "喵？（歪头）", "呼噜呼噜…喵").let {
-                if (zh) it.random() else listOf("Meow~", "Mrrp!", "Meow? (head tilt)", "Purr… meow").random()
-            }
+        dev.pocketagent.appui.mascot.DelightMatch.Meow -> meowBack(character, zh).random()
         dev.pocketagent.appui.mascot.DelightMatch.HeadPat ->
             if (zh) "（眯眼）再摸一下嘛…" else "(eyes close) …one more?"
         dev.pocketagent.appui.mascot.DelightMatch.Goodnight ->
@@ -158,3 +160,14 @@ fun easterEgg(text: String, zh: Boolean): String? =
         -> null
     }
 
+/** What each character says when the owner meows at it. */
+private fun meowBack(c: dev.pocketagent.appui.mascot.MascotCharacter, zh: Boolean): List<String> = when (c) {
+    dev.pocketagent.appui.mascot.MascotCharacter.Momo ->
+        if (zh) listOf("喵～", "喵喵！", "喵？（歪头）", "呼噜呼噜…喵") else listOf("Meow~", "Mrrp!", "Meow? (head tilt)", "Purr… meow")
+    dev.pocketagent.appui.mascot.MascotCharacter.Berry ->
+        if (zh) listOf("喵？我是兔子啦～", "噗噗！", "（耳朵竖起来）喵…是这样叫吗？", "噗噗…喵～") else listOf("Meow? I'm a bunny~", "Pip pip!", "(ears perk up) meow… like that?", "Pip… meow~")
+    dev.pocketagent.appui.mascot.MascotCharacter.Maple ->
+        if (zh) listOf("嗷呜～", "喵？狐狸可不这么叫。", "（尾巴甩了甩）嗷～", "嗷呜…喵？") else listOf("Yip~", "Meow? Foxes don't say that.", "(tail swish) yip!", "Awoo… meow?")
+    dev.pocketagent.appui.mascot.MascotCharacter.Cocoa ->
+        if (zh) listOf("呼～（推推眼镜）", "喵？……熊也可以喵一下。", "嗷～（小小声）", "（伸懒腰）呼～喵") else listOf("Hm~ (pushes up glasses)", "Meow? …a bear can meow too.", "Grr~ (very quietly)", "(stretches) hmm~ meow")
+}

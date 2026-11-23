@@ -217,7 +217,7 @@ private fun AppearancePreview(dark: Boolean, accent: Accent, avatar: AvatarSize)
                 style = TextStyle(color = Color.White, fontSize = IosType.footnote))
         }
         Row(Modifier.fillMaxWidth()) {
-            BasicText(stringResource(R.string.look_preview_in), Modifier.clip(RoundedCornerShape(14.dp, 14.dp, 14.dp, 5.dp))
+            BasicText(stringResource(R.string.look_preview_in, stringResource(characterName(dev.pocketagent.appui.mascot.MascotLook.character))), Modifier.clip(RoundedCornerShape(14.dp, 14.dp, 14.dp, 5.dp))
                 .background(t.card).padding(horizontal = 12.dp, vertical = 8.dp),
                 style = TextStyle(color = t.label, fontSize = IosType.footnote))
         }

@@ -6,6 +6,12 @@
     <!-- M13a: the cat's little answers. Their ids are also the DelightText enum's resources. -->
     <string name="delight_meow">Meow~</string>
     <string name="delight_purr">Did you hear me purr?</string>
+    <string name="delight_meow_usagi">Pip~</string>
+    <string name="delight_meow_kitsu">Yip~</string>
+    <string name="delight_meow_kuma">Hmm~</string>
+    <string name="delight_purr_usagi">Nope, I\'m a bunny — longer ears than a cat~</string>
+    <string name="delight_purr_kitsu">I\'m a fox! Fluffier tail than any cat.</string>
+    <string name="delight_purr_kuma">I\'m a bear… though I do snore.</string>
     <string name="delight_high_five">High five!</string>
     <string name="delight_nap">A little catnap.</string>
     <string name="delight_goodnight">Night~ I\'ll guard your phone from my box 🌙</string>
@@ -300,13 +306,13 @@
     <string name="character_usagi">Berry</string>
     <string name="character_kitsu">Maple</string>
     <string name="character_kuma">Cocoa</string>
-    <string name="look_avatar_footer">How big the cat is at the top of the home and chat pages.</string>
+    <string name="look_avatar_footer">How big your character is at the top of the home and chat pages.</string>
     <string name="look_avatar_small">Small</string>
     <string name="look_avatar_regular">Regular</string>
     <string name="look_avatar_large">Large</string>
     <string name="look_preview_name">Preview</string>
     <string name="look_preview_out">Something you said</string>
-    <string name="look_preview_in">The cat\'s answer</string>
+    <string name="look_preview_in">%1$s\'s answer</string>
     <string name="agent_open_model_and_key_ui">Open Model &amp; key</string>
     <string name="memory_undo_action">Undo forgetting</string>
     <string name="cross_app_scope_title">Allow these apps?</string>

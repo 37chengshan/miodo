@@ -90,6 +90,18 @@ enum class DelightText(@StringRes val resource: Int) {
     Outfit(R.string.delight_outfit),
     MemoryBack(R.string.delight_memory_back),
     OwnerDone(R.string.delight_owner_done),
+    ;
+
+    /** The line as [character] says it: only Momo is a cat, so the meow and the purr follow the chosen look. */
+    @StringRes fun resourceFor(character: MascotCharacter): Int = when (this to character) {
+        Meow to MascotCharacter.Berry -> R.string.delight_meow_usagi
+        Meow to MascotCharacter.Maple -> R.string.delight_meow_kitsu
+        Meow to MascotCharacter.Cocoa -> R.string.delight_meow_kuma
+        Purr to MascotCharacter.Berry -> R.string.delight_purr_usagi
+        Purr to MascotCharacter.Maple -> R.string.delight_purr_kitsu
+        Purr to MascotCharacter.Cocoa -> R.string.delight_purr_kuma
+        else -> resource
+    }
 }
 
 /** Where an event came from. Only [Foreground] may ever produce a delight — see [DelightSource]. */

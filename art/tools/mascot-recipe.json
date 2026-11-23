@@ -1,0 +1,454 @@
+{
+ "note": "Mascot pack recipe (tt's v3 videos, 960x960 24fps, Muse on #0047FF). Loop windows: best seam search over 64px gray (art/tools in this file's history); crossfade>0 = blend last N frames into the window start. One-shot ends picked by eye from 0.5 s filmstrips (action finished, pose settled). _b picks: kuma idle=original (better loop), kitsu listening=_b (better loop), kitsu peek=_b, usagi tap=_b (taste).",
+ "fps": 24,
+ "characters": {
+  "miodo": {
+   "waiting": {
+    "src": "miodo_09_waiting.mp4",
+    "start": 38,
+    "end": 119,
+    "loop": true,
+    "seam": 2.37,
+    "step": 1.13,
+    "crossfade": 0
+   },
+   "listening": {
+    "src": "miodo_14_listening.mp4",
+    "start": 58,
+    "end": 130,
+    "loop": true,
+    "seam": 7.05,
+    "step": 2.26,
+    "crossfade": 8
+   },
+   "talking": {
+    "src": "miodo_15_talking.mp4",
+    "start": 151,
+    "end": 230,
+    "loop": true,
+    "seam": 9.79,
+    "step": 4.84,
+    "crossfade": 0
+   },
+   "phone_show": {
+    "src": "miodo_08_phone_show.mp4",
+    "start": 0,
+    "end": 168,
+    "loop": false
+   },
+   "success": {
+    "src": "miodo_10_success.mp4",
+    "start": 0,
+    "end": 180,
+    "loop": false
+   },
+   "fail": {
+    "src": "miodo_11_fail.mp4",
+    "start": 0,
+    "end": 120,
+    "loop": false
+   },
+   "tap": {
+    "src": "miodo_12_tap.mp4",
+    "start": 0,
+    "end": 192,
+    "loop": false
+   },
+   "confused": {
+    "src": "miodo_16_confused.mp4",
+    "start": 0,
+    "end": 239,
+    "loop": false
+   }
+  },
+  "usagi": {
+   "idle": {
+    "src": "usagi_01_idle.mp4",
+    "start": 20,
+    "end": 119,
+    "loop": true,
+    "seam": 13.91,
+    "step": 2.24,
+    "crossfade": 8
+   },
+   "thinking": {
+    "src": "usagi_04_thinking.mp4",
+    "start": 38,
+    "end": 175,
+    "loop": true,
+    "seam": 11.87,
+    "step": 3.19,
+    "crossfade": 8
+   },
+   "working": {
+    "src": "usagi_05_working.mp4",
+    "start": 58,
+    "end": 141,
+    "loop": true,
+    "seam": 2.74,
+    "step": 5.68,
+    "crossfade": 0
+   },
+   "phone_use": {
+    "src": "usagi_07_phone_use.mp4",
+    "start": 89,
+    "end": 185,
+    "loop": true,
+    "seam": 2.11,
+    "step": 3.38,
+    "crossfade": 0
+   },
+   "waiting": {
+    "src": "usagi_09_waiting.mp4",
+    "start": 70,
+    "end": 145,
+    "loop": true,
+    "seam": 0.98,
+    "step": 1.14,
+    "crossfade": 0
+   },
+   "sleep": {
+    "src": "usagi_13_sleep.mp4",
+    "start": 126,
+    "end": 225,
+    "loop": true,
+    "seam": 0.81,
+    "step": 1.83,
+    "crossfade": 0
+   },
+   "listening": {
+    "src": "usagi_14_listening.mp4",
+    "start": 39,
+    "end": 115,
+    "loop": true,
+    "seam": 7.67,
+    "step": 2.26,
+    "crossfade": 8
+   },
+   "talking": {
+    "src": "usagi_15_talking.mp4",
+    "start": 81,
+    "end": 157,
+    "loop": true,
+    "seam": 5.89,
+    "step": 2.21,
+    "crossfade": 8
+   },
+   "peek": {
+    "src": "usagi_02_peek.mp4",
+    "start": 0,
+    "end": 132,
+    "loop": false
+   },
+   "wave": {
+    "src": "usagi_03_wave.mp4",
+    "start": 0,
+    "end": 192,
+    "loop": false
+   },
+   "phone_pickup": {
+    "src": "usagi_06_phone_pickup.mp4",
+    "start": 0,
+    "end": 108,
+    "loop": false
+   },
+   "phone_show": {
+    "src": "usagi_08_phone_show.mp4",
+    "start": 0,
+    "end": 156,
+    "loop": false
+   },
+   "success": {
+    "src": "usagi_10_success.mp4",
+    "start": 0,
+    "end": 168,
+    "loop": false
+   },
+   "fail": {
+    "src": "usagi_11_fail.mp4",
+    "start": 0,
+    "end": 96,
+    "loop": false
+   },
+   "tap": {
+    "src": "usagi_12_tap_b.mp4",
+    "start": 0,
+    "end": 168,
+    "loop": false
+   },
+   "confused": {
+    "src": "usagi_16_confused.mp4",
+    "start": 0,
+    "end": 204,
+    "loop": false
+   }
+  },
+  "kitsu": {
+   "idle": {
+    "src": "kitsu_01_idle.mp4",
+    "start": 15,
+    "end": 147,
+    "loop": true,
+    "seam": 7.88,
+    "step": 4.03,
+    "crossfade": 0
+   },
+   "thinking": {
+    "src": "kitsu_04_thinking.mp4",
+    "start": 29,
+    "end": 130,
+    "loop": true,
+    "seam": 9.08,
+    "step": 3.97,
+    "crossfade": 0
+   },
+   "working": {
+    "src": "kitsu_05_working.mp4",
+    "start": 63,
+    "end": 180,
+    "loop": true,
+    "seam": 2.66,
+    "step": 0.94,
+    "crossfade": 8
+   },
+   "phone_use": {
+    "src": "kitsu_07_phone_use.mp4",
+    "start": 54,
+    "end": 143,
+    "loop": true,
+    "seam": 13.15,
+    "step": 4.23,
+    "crossfade": 8
+   },
+   "waiting": {
+    "src": "kitsu_09_waiting.mp4",
+    "start": 72,
+    "end": 167,
+    "loop": true,
+    "seam": 10.45,
+    "step": 1.45,
+    "crossfade": 8
+   },
+   "sleep": {
+    "src": "kitsu_13_sleep.mp4",
+    "start": 132,
+    "end": 226,
+    "loop": true,
+    "seam": 0.89,
+    "step": 3.24,
+    "crossfade": 0
+   },
+   "listening": {
+    "src": "kitsu_14_listening_b.mp4",
+    "start": 44,
+    "end": 128,
+    "loop": true,
+    "seam": 13.41,
+    "step": 3.39,
+    "crossfade": 8
+   },
+   "talking": {
+    "src": "kitsu_15_talking.mp4",
+    "start": 167,
+    "end": 239,
+    "loop": true,
+    "seam": 10.94,
+    "step": 3.41,
+    "crossfade": 8
+   },
+   "peek": {
+    "src": "kitsu_02_peek_b.mp4",
+    "start": 0,
+    "end": 144,
+    "loop": false
+   },
+   "wave": {
+    "src": "kitsu_03_wave.mp4",
+    "start": 0,
+    "end": 192,
+    "loop": false
+   },
+   "phone_pickup": {
+    "src": "kitsu_06_phone_pickup.mp4",
+    "start": 0,
+    "end": 132,
+    "loop": false
+   },
+   "phone_show": {
+    "src": "kitsu_08_phone_show.mp4",
+    "start": 0,
+    "end": 180,
+    "loop": false
+   },
+   "success": {
+    "src": "kitsu_10_success.mp4",
+    "start": 0,
+    "end": 156,
+    "loop": false
+   },
+   "fail": {
+    "src": "kitsu_11_fail.mp4",
+    "start": 0,
+    "end": 84,
+    "loop": false
+   },
+   "tap": {
+    "src": "kitsu_12_tap.mp4",
+    "start": 0,
+    "end": 156,
+    "loop": false
+   },
+   "confused": {
+    "src": "kitsu_16_confused.mp4",
+    "start": 0,
+    "end": 239,
+    "loop": false
+   }
+  },
+  "kuma": {
+   "idle": {
+    "src": "kuma_01_idle.mp4",
+    "start": 65,
+    "end": 177,
+    "loop": true,
+    "seam": 3.74,
+    "step": 2.74,
+    "crossfade": 0
+   },
+   "thinking": {
+    "src": "kuma_04_thinking.mp4",
+    "start": 37,
+    "end": 131,
+    "loop": true,
+    "seam": 6.66,
+    "step": 0.79,
+    "crossfade": 8
+   },
+   "working": {
+    "src": "kuma_05_working.mp4",
+    "start": 21,
+    "end": 95,
+    "loop": true,
+    "seam": 3.09,
+    "step": 0.74,
+    "crossfade": 8
+   },
+   "phone_use": {
+    "src": "kuma_07_phone_use.mp4",
+    "start": 86,
+    "end": 158,
+    "loop": true,
+    "seam": 7.15,
+    "step": 2.53,
+    "crossfade": 8
+   },
+   "waiting": {
+    "src": "kuma_09_waiting.mp4",
+    "start": 107,
+    "end": 217,
+    "loop": true,
+    "seam": 10,
+    "step": 1,
+    "crossfade": 8
+   },
+   "sleep": {
+    "src": "kuma_13_sleep.mp4",
+    "start": 103,
+    "end": 198,
+    "loop": true,
+    "seam": 1.38,
+    "step": 1.24,
+    "crossfade": 0
+   },
+   "listening": {
+    "src": "kuma_14_listening.mp4",
+    "start": 78,
+    "end": 151,
+    "loop": true,
+    "seam": 13.48,
+    "step": 0.76,
+    "crossfade": 8
+   },
+   "talking": {
+    "src": "kuma_15_talking.mp4",
+    "start": 21,
+    "end": 131,
+    "loop": true,
+    "seam": 11.01,
+    "step": 1.72,
+    "crossfade": 8
+   },
+   "peek": {
+    "src": "kuma_02_peek.mp4",
+    "start": 0,
+    "end": 108,
+    "loop": false
+   },
+   "wave": {
+    "src": "kuma_03_wave.mp4",
+    "start": 0,
+    "end": 180,
+    "loop": false
+   },
+   "phone_pickup": {
+    "src": "kuma_06_phone_pickup.mp4",
+    "start": 0,
+    "end": 132,
+    "loop": false
+   },
+   "phone_show": {
+    "src": "kuma_08_phone_show.mp4",
+    "start": 0,
+    "end": 168,
+    "loop": false
+   },
+   "success": {
+    "src": "kuma_10_success.mp4",
+    "start": 0,
+    "end": 144,
+    "loop": false
+   },
+   "fail": {
+    "src": "kuma_11_fail.mp4",
+    "start": 0,
+    "end": 84,
+    "loop": false
+   },
+   "tap": {
+    "src": "kuma_12_tap.mp4",
+    "start": 0,
+    "end": 144,
+    "loop": false
+   },
+   "confused": {
+    "src": "kuma_16_confused.mp4",
+    "start": 0,
+    "end": 239,
+    "loop": false
+   }
+  }
+ },
+ "register": {
+  "miodo": {
+   "bottom": 508,
+   "boxL": 110,
+   "boxR": 399
+  },
+  "usagi": {
+   "bottom": 501,
+   "boxL": 114,
+   "boxR": 388
+  },
+  "kitsu": {
+   "bottom": 487,
+   "boxL": 113,
+   "boxR": 367
+  },
+  "kuma": {
+   "bottom": 488,
+   "boxL": 113,
+   "boxR": 366
+  }
+ },
+ "crf": 24
+}

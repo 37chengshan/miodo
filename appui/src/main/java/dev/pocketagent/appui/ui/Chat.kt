@@ -182,7 +182,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     var pokeFace by remember { mutableStateOf<MascotState?>(null) }
     var hearts by remember { mutableIntStateOf(0) }
     var pokes by remember { mutableIntStateOf(0) }
-    LaunchedEffect(pokes) { if (pokes > 0) { kotlinx.coroutines.delay(2200); pokeFace = null } }
+    // A one-shot face ends when its clip does (onFinished below); a looping face (the nap) and a still picture under
+    // reduced motion never finish, so they end after a while. The long wait is only a safety net.
+    LaunchedEffect(pokes) { if (pokes > 0) { kotlinx.coroutines.delay(if (reduce || pokeFace?.once != true) 2200 else 12_000); pokeFace = null } }
     LaunchedEffect(ui.busy) { if (ui.busy) pokeFace = null }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val store = remember { ShortcutStore(ctx.applicationContext) }
@@ -259,7 +261,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     fun eggFor(said: String): Boolean {
         val match = dev.pocketagent.appui.mascot.DelightMatcher.match(said) ?: return false
         if (match == dev.pocketagent.appui.mascot.DelightMatch.HeadPat) {
-            session.answer(said, easterEgg(said, zh) ?: return false); pokeFace = MascotState.Wave; pokes++; return true
+            session.answer(said, easterEgg(said, zh, dev.pocketagent.appui.mascot.MascotLook.character) ?: return false); pokeFace = MascotState.Wave; pokes++; return true
         }
         val trigger = when (match) {
             dev.pocketagent.appui.mascot.DelightMatch.Meow -> dev.pocketagent.appui.mascot.DelightTrigger.Meow
@@ -269,7 +271,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         }
         val d = delightFor(trigger) ?: return false
         // The chat joke's own variants where it has them (four meows), the policy's line otherwise.
-        val line = easterEgg(said, zh) ?: d.text?.let { ctx.getString(it.resource) } ?: return false
+        val look = dev.pocketagent.appui.mascot.MascotLook.character
+        val line = easterEgg(said, zh, look) ?: d.text?.let { ctx.getString(it.resourceFor(look)) } ?: return false
         session.answer(said, line); pokeFace = d.mascotState; pokes++
         return true
     }
@@ -280,7 +283,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     fun playDelight(trigger: dev.pocketagent.appui.mascot.DelightTrigger) {
         val d = delightFor(trigger) ?: return
         pokeFace = d.mascotState; pokes++
-        d.text?.let { delightView.announceForAccessibility(ctx.getString(it.resource)) }
+        d.text?.let { delightView.announceForAccessibility(ctx.getString(it.resourceFor(dev.pocketagent.appui.mascot.MascotLook.character))) }
         // The first live view picks the phone up, then uses it.
         if (trigger == dev.pocketagent.appui.mascot.DelightTrigger.FirstLiveFrame && !d.still) {
             val occurrence = pokes
@@ -500,8 +503,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             val half = with(density) { big.toPx() / 2f }
             val from = homePlace
             val to = topPlace
-            PocketPicture(pokeFace ?: mood.mascot(), big,
-                Modifier
+            PocketPicture(pokeFace ?: mood.mascot(), big, onFinished = { pokeFace = null },
+                modifier = Modifier
                     .offset {
                         val k = flight.value
                         IntOffset((lerp(from.x, to.x, k) - half).roundToInt(), (lerp(from.y, to.y, k) - half).roundToInt())

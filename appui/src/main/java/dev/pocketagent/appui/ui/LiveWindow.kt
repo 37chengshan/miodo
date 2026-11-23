@@ -237,7 +237,8 @@ internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Bool
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(Modifier.size(36.dp).clip(CircleShape).background(if (status.needsYou) t.amberSoft else t.blueSoft), contentAlignment = Alignment.TopCenter) {
-            MascotBust(if (status.needsYou) MascotState.Waiting else MascotState.PhoneUse, 36.dp)
+            // Still: this overlay already runs a hardware decoder for the live stream; the mascot must not compete with it.
+            MascotBust(if (status.needsYou) MascotState.Waiting else MascotState.PhoneUse, 36.dp, still = true)
         }
         val label = when {
             status.needsYou -> needs
