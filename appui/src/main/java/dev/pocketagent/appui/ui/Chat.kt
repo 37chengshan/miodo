@@ -90,11 +90,12 @@ internal fun pageLocal(anchor: Offset, origin: Offset): Offset =
     if (anchor.isSpecified && origin.isSpecified) anchor - origin else Offset.Unspecified
 
 private fun Mood.mascot() = when (this) {
-    Mood.Ready, Mood.Tripped -> MascotState.Idle
+    Mood.Ready -> MascotState.Idle
+    Mood.Tripped -> MascotState.Fail
     Mood.Thinking -> MascotState.Thinking
     Mood.Working -> MascotState.PhoneUse
-    Mood.Waiting -> MascotState.Idle
-    Mood.Done -> MascotState.Wave
+    Mood.Waiting -> MascotState.Waiting
+    Mood.Done -> MascotState.Success
 }
 
 @Composable
@@ -505,7 +506,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     .pokeable(feel, reduce) { p ->
                         pokes++
                         when (p) {
-                            Poke.Tap -> if (!working) pokeFace = MascotState.Wave
+                            Poke.Tap -> if (!working) pokeFace = MascotState.Tap
                             // Hearts and the nap are the cat's moments: the policy decides; otherwise it is an ordinary wave.
                             Poke.Burst -> delightFor(dev.pocketagent.appui.mascot.DelightTrigger.AvatarDoubleTap)
                                 ?.let { hearts++; pokeFace = it.mascotState } ?: run { if (!working) pokeFace = MascotState.Wave }
@@ -1287,6 +1288,7 @@ private fun lookName(s: MascotState): String = when (s) {
     MascotState.PhonePickup, MascotState.PhoneUse -> "Phone"
     MascotState.Working -> "Working"
     MascotState.Sleep -> "Sleep"
+    else -> s.name
 }
 
 /** The activity behind a Compose context, through any wrappers (a themed context is not the activity itself). */

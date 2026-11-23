@@ -121,6 +121,27 @@ internal fun AppearancePage(onBack: () -> Unit) {
         // The preview: a real (tiny) conversation in the chosen theme, not a mock image.
         AppearancePreview(dark = dark, accent = accent, avatar = avatar)
 
+        // Which character lives in the box. Offered only once a second one is packed, so the page never shows a
+        // choice of one. Each tile is the character itself (still frame); the ring says which one is chosen.
+        val looks = remember { dev.pocketagent.appui.mascot.MascotLook.available(ctx) }
+        if (looks.size >= 2) Section(header = stringResource(R.string.look_character)) {
+            val chosen = dev.pocketagent.appui.mascot.MascotLook.character
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                looks.forEach { c ->
+                    val on = c == chosen
+                    Box(
+                        Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(16.dp)).background(tint.portrait)
+                            .then(if (on) Modifier.border(2.5.dp, tint.blue, RoundedCornerShape(16.dp)) else Modifier)
+                            .clickable(role = Role.Button) { dev.pocketagent.appui.mascot.MascotLook.set(ctx, c) }
+                            .semantics { selected = on },
+                    ) {
+                        dev.pocketagent.appui.mascot.Mascot(MascotState.Idle, Modifier.fillMaxSize().padding(4.dp),
+                            description = stringResource(characterName(c)), still = true, character = c)
+                    }
+                }
+            }
+        }
+
         Section(header = stringResource(R.string.look_mode), footer = stringResource(R.string.look_mode_footer)) {
             ThemeMode.entries.forEachIndexed { i, m ->
                 val label = stringResource(
@@ -198,6 +219,13 @@ private fun AppearancePreview(dark: Boolean, accent: Accent, avatar: AvatarSize)
                 style = TextStyle(color = t.label, fontSize = IosType.footnote))
         }
     }
+}
+
+internal fun characterName(c: dev.pocketagent.appui.mascot.MascotCharacter): Int = when (c) {
+    dev.pocketagent.appui.mascot.MascotCharacter.Miodo -> R.string.character_miodo
+    dev.pocketagent.appui.mascot.MascotCharacter.Usagi -> R.string.character_usagi
+    dev.pocketagent.appui.mascot.MascotCharacter.Kitsu -> R.string.character_kitsu
+    dev.pocketagent.appui.mascot.MascotCharacter.Kuma -> R.string.character_kuma
 }
 
 /** AUDIT-H #4 (B5): which of the shipped looks the cat wears at rest. Idle when unset. */

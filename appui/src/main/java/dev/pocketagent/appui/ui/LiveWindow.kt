@@ -237,7 +237,7 @@ internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Bool
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(Modifier.size(36.dp).clip(CircleShape).background(if (status.needsYou) t.amberSoft else t.blueSoft), contentAlignment = Alignment.TopCenter) {
-            MascotBust(if (status.needsYou) MascotState.Idle else MascotState.PhoneUse, 36.dp)
+            MascotBust(if (status.needsYou) MascotState.Waiting else MascotState.PhoneUse, 36.dp)
         }
         val label = when {
             status.needsYou -> needs

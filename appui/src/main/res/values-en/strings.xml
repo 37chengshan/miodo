@@ -294,6 +294,11 @@
     <string name="look_dark">Dark</string>
     <string name="look_accent">Accent</string>
     <string name="look_avatar">Picture size</string>
+    <string name="look_character">Character</string>
+    <string name="character_miodo">Miodo</string>
+    <string name="character_usagi">Usagi</string>
+    <string name="character_kitsu">Kitsu</string>
+    <string name="character_kuma">Kuma</string>
     <string name="look_avatar_footer">How big the cat is at the top of the home and chat pages.</string>
     <string name="look_avatar_small">Small</string>
     <string name="look_avatar_regular">Regular</string>

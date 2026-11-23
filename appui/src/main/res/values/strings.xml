@@ -294,6 +294,11 @@
     <string name="look_dark">深色</string>
     <string name="look_accent">主题色</string>
     <string name="look_avatar">头像大小</string>
+    <string name="look_character">形象</string>
+    <string name="character_miodo">喵办</string>
+    <string name="character_usagi">兔兔</string>
+    <string name="character_kitsu">小狐</string>
+    <string name="character_kuma">阿熊</string>
     <string name="look_avatar_footer">首页和对话页顶部的头像大小。</string>
     <string name="look_avatar_small">小</string>
     <string name="look_avatar_regular">标准</string>

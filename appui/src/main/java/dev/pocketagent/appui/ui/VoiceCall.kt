@@ -182,12 +182,12 @@ fun VoiceCallPanel(
 }
 
 internal fun mascotFor(s: CallUi) = when (s) {
-    is CallUi.Listening -> MascotState.Peek
+    is CallUi.Listening -> MascotState.Listening
     CallUi.Thinking -> MascotState.Thinking
-    is CallUi.Speaking -> MascotState.PhoneUse
+    is CallUi.Speaking -> MascotState.Talking
     is CallUi.Confirm, CallUi.Verifying -> MascotState.Idle
     is CallUi.Finished -> MascotState.Wave
-    is CallUi.Problem -> MascotState.Idle
+    is CallUi.Problem -> MascotState.Fail
 }
 
 internal fun statusOf(s: CallUi, muted: Boolean) = when (s) {
