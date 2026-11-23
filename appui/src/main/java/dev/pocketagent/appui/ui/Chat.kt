@@ -150,6 +150,13 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     /** A run mode for the next send only (long press on Send); null uses the stored setting. */
     var runOverride by remember { mutableStateOf<dev.pocketagent.agent.RunMode?>(null) }
     val attachments = remember { mutableStateListOf<Attachment>() }
+    // Words shared from another app land in the field, after anything already typed, and the field takes focus.
+    val shared by dev.pocketagent.appui.SharedIn.pending.collectAsState()
+    LaunchedEffect(shared) {
+        val s = shared ?: return@LaunchedEffect
+        draft = dev.pocketagent.appui.SharedIn.merge(draft, s)
+        dev.pocketagent.appui.SharedIn.pending.value = null
+    }
     val names = LocalNames.current
     var renameAsk by remember { mutableIntStateOf(0) }
     // How many times the first-launch name question was repeated after a non-name reply (AUDIT C8).

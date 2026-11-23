@@ -110,6 +110,9 @@ class MainActivity : ComponentActivity() {
     // changed without an event we can hear. One source reads it; nothing polls.
     override fun onResume() { super.onResume(); dev.pocketagent.appui.ui.Readiness.refresh() }
 
+    // singleTask: a share while Miodo is open arrives here, not in onCreate.
+    override fun onNewIntent(intent: android.content.Intent) { super.onNewIntent(intent); SharedIn.offer(intent) }
+
     /**
      * tt 11-21: a test build carries its model (BuildConfig, from the git-ignored appui/seed-model.properties) and fills
      * an empty setup with it; a key the owner saved always wins. Not under Robolectric, where the gate tests decide
@@ -162,6 +165,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (savedInstanceState == null) SharedIn.offer(intent)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         seedModel()

@@ -35,21 +35,22 @@ enum class MascotState(val asset: String, val fallback: MascotState? = null) {
     Tap("tap", Wave), Listening("listening", Peek), Talking("talking", PhoneUse), Confused("confused", Thinking),
 }
 
-/** The looks the owner can pick. Miodo always ships; the others appear once their idle frames are packed. */
+/** The looks the owner can pick. Momo (the cat) always ships; the others appear once their idle frames are packed. */
 enum class MascotCharacter(val id: String) {
-    Miodo("miodo"), Usagi("usagi"), Kitsu("kitsu"), Kuma("kuma");
+    // Names are the characters' own (喵办 / Miodo is the app); ids are the asset folder names in tt's video kit.
+    Momo("miodo"), Berry("usagi"), Maple("kitsu"), Cocoa("kuma");
 
-    /** Miodo's frames stay where every checkout already has them (assets/mascot/<state>, git-ignored); others get a folder. */
-    val root: String get() = if (this == Miodo) "mascot" else "mascot/${id}"
+    /** Momo's frames stay where every checkout already has them (assets/mascot/<state>, git-ignored); others get a folder. */
+    val root: String get() = if (this == Momo) "mascot" else "mascot/${id}"
 
     companion object {
-        fun of(id: String?): MascotCharacter = entries.firstOrNull { it.id == id } ?: Miodo
+        fun of(id: String?): MascotCharacter = entries.firstOrNull { it.id == id } ?: Momo
     }
 }
 
 /**
  * Where [state] of [character] plays from: its own folder, else its fallback chain within the same character, and
- * only a character with nothing packed at all borrows Miodo (a half-made look never mixes two characters).
+ * only a character with nothing packed at all borrows Momo (a half-made look never mixes two characters).
  */
 internal fun mascotDir(character: MascotCharacter, state: MascotState, has: (String) -> Boolean): String? {
     fun walk(c: MascotCharacter): String? {
@@ -57,14 +58,14 @@ internal fun mascotDir(character: MascotCharacter, state: MascotState, has: (Str
         while (s != null) { "${c.root}/${s.asset}".let { if (has(it)) return it }; s = s.fallback }
         return null
     }
-    return walk(character) ?: if (character != MascotCharacter.Miodo) walk(MascotCharacter.Miodo) else null
+    return walk(character) ?: if (character != MascotCharacter.Momo) walk(MascotCharacter.Momo) else null
 }
 
 /** The chosen look, read by every picture; changing it swaps all of them on their next frame. */
 object MascotLook {
     private const val PREFS = "pocket_agent_look"
     private var loaded = false
-    var character by mutableStateOf(MascotCharacter.Miodo)
+    var character by mutableStateOf(MascotCharacter.Momo)
         private set
 
     fun load(ctx: Context) {

@@ -129,14 +129,17 @@ internal fun AppearancePage(onBack: () -> Unit) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 looks.forEach { c ->
                     val on = c == chosen
-                    Box(
-                        Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(16.dp)).background(tint.portrait)
-                            .then(if (on) Modifier.border(2.5.dp, tint.blue, RoundedCornerShape(16.dp)) else Modifier)
-                            .clickable(role = Role.Button) { dev.pocketagent.appui.mascot.MascotLook.set(ctx, c) }
-                            .semantics { selected = on },
-                    ) {
-                        dev.pocketagent.appui.mascot.Mascot(MascotState.Idle, Modifier.fillMaxSize().padding(4.dp),
-                            description = stringResource(characterName(c)), still = true, character = c)
+                    val name = stringResource(characterName(c))
+                    Column(Modifier.width(68.dp).clickable(role = Role.Button) { dev.pocketagent.appui.mascot.MascotLook.set(ctx, c) }
+                        .semantics(mergeDescendants = true) { selected = on }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(68.dp).clip(RoundedCornerShape(16.dp)).background(tint.portrait)
+                            .then(if (on) Modifier.border(2.5.dp, tint.blue, RoundedCornerShape(16.dp)) else Modifier)) {
+                            dev.pocketagent.appui.mascot.Mascot(MascotState.Idle, Modifier.fillMaxSize().padding(4.dp),
+                                description = name, still = true, character = c)
+                        }
+                        BasicText(name, Modifier.padding(top = 6.dp), maxLines = 1,
+                            style = TextStyle(color = if (on) tint.label else tint.secondaryLabel, fontSize = IosType.footnote,
+                                fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal))
                     }
                 }
             }
@@ -222,10 +225,10 @@ private fun AppearancePreview(dark: Boolean, accent: Accent, avatar: AvatarSize)
 }
 
 internal fun characterName(c: dev.pocketagent.appui.mascot.MascotCharacter): Int = when (c) {
-    dev.pocketagent.appui.mascot.MascotCharacter.Miodo -> R.string.character_miodo
-    dev.pocketagent.appui.mascot.MascotCharacter.Usagi -> R.string.character_usagi
-    dev.pocketagent.appui.mascot.MascotCharacter.Kitsu -> R.string.character_kitsu
-    dev.pocketagent.appui.mascot.MascotCharacter.Kuma -> R.string.character_kuma
+    dev.pocketagent.appui.mascot.MascotCharacter.Momo -> R.string.character_miodo
+    dev.pocketagent.appui.mascot.MascotCharacter.Berry -> R.string.character_usagi
+    dev.pocketagent.appui.mascot.MascotCharacter.Maple -> R.string.character_kitsu
+    dev.pocketagent.appui.mascot.MascotCharacter.Cocoa -> R.string.character_kuma
 }
 
 /** AUDIT-H #4 (B5): which of the shipped looks the cat wears at rest. Idle when unset. */
