@@ -22,8 +22,8 @@ import java.util.regex.Pattern;
  *
  * The title's view id is **not** changed: the name shown on it is still the recipient's display name, and the
  * route is metadata beside it. Values are restricted to {@link #VALUE}; an invalid value publishes no key rather
- * than an ambiguous one. This is a test/demo app, so the receiver that sets these is debug-only; the extras path
- * itself is the contract the observation projection reads.
+ * than an ambiguous one. Every build publishes the default route ({@link InboxActivity#DEFAULT_ROUTE}) and the
+ * outgoing ids; only the receiver that replaces them for a scenario is debug-only.
  */
 public final class ChatA11y {
 

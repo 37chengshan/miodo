@@ -8,6 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -28,6 +29,36 @@ class ChatA11yTest {
 
     private fun keysOf(node: AccessibilityNodeInfo): Set<String> =
         ourKeys.filter { node.extras.containsKey(it) }.toSet()
+
+    /** The route is a static of the `:inbox` process; a test must not inherit the last one's. */
+    @Before
+    fun freshProcessState() = InboxActivity.resetForTest()
+
+    @Test
+    fun aScreenNoHookTouchedPublishesTheDefaultRoute() {
+        // 11-22: the release contract. A phone has no test hooks, and without a route every send is refused.
+        val activity = Robolectric.buildActivity(InboxActivity::class.java).setup().get()
+        val title = activity.findViewById<TextView>(R.id.title)
+        assertEquals(InboxActivity.DEFAULT_ROUTE, title.createAccessibilityNodeInfo().extras.getString(ChatA11y.KEY_ROUTE))
+        assertTrue(ChatA11y.isValid(InboxActivity.DEFAULT_ROUTE))
+    }
+
+    @Test
+    fun aRecreatedScreenKeepsTheCurrentRouteAndResetRestoresTheDefault() {
+        InboxActivity.setConversationRouteForTest("chat.beta")
+        val again = Robolectric.buildActivity(InboxActivity::class.java).setup().get()
+        val title = again.findViewById<TextView>(R.id.title)
+        assertEquals("chat.beta", title.createAccessibilityNodeInfo().extras.getString(ChatA11y.KEY_ROUTE))
+
+        InboxActivity.setConversationRouteForTest(null)
+        val cleared = Robolectric.buildActivity(InboxActivity::class.java).setup().get()
+        assertNull("a cleared route stays cleared", cleared.findViewById<TextView>(R.id.title)
+            .createAccessibilityNodeInfo().extras.getString(ChatA11y.KEY_ROUTE))
+
+        InboxActivity.resetForTest()
+        assertEquals(InboxActivity.DEFAULT_ROUTE, cleared.findViewById<TextView>(R.id.title)
+            .createAccessibilityNodeInfo().extras.getString(ChatA11y.KEY_ROUTE))
+    }
 
     @Test
     fun theTitlePublishesOneStableRouteAndKeepsItsNameAndViewId() {

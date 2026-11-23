@@ -2585,6 +2585,11 @@ class EngineSession(
             SendEvidence.classifyPostSend(before, after, approved, sendBubbles, sendConversations)
         } else DeliveryResult.Unknown
         val delivery = if (pending && !sendLedger.record(key, observed, approved)) DeliveryResult.Unknown else observed
+        // Ids and booleans only: why a send settled as it did, without its words or its recipient.
+        Log.i("EngineSession", "send-settle pending=$pending after=${after != null} approvedConv=${approved?.conversation} " +
+            "afterConv=${afterConversation?.ref} same=${afterConversation?.ref == approved?.conversation} " +
+            "newOut=${approved != null && after != null && hasNewOutgoingMessage(before, after, approved.pkg, approved.body)} " +
+            "inputBlank=${after?.let { dev.pocketagent.engine.ObservationFacts.body(it, approved?.pkg ?: "") }.isNullOrBlank()} result=$delivery")
         return when (delivery) {
             DeliveryResult.Delivered -> dev.pocketagent.agent.display.LoopResult.Done(
                 texts.text(TextKey.SendDelivered, approved?.recipient.orEmpty()),

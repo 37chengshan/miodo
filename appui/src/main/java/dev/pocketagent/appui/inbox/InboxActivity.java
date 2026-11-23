@@ -34,6 +34,12 @@ import java.nio.charset.StandardCharsets;
 public final class InboxActivity extends Activity {
     static final String SENT_FILE = "sent.jsonl";
     static final String DEFAULT_RECIPIENT = "测试收件人";
+    /**
+     * The one conversation's stable route, published in every build (11-22): without it the send guard cannot prove
+     * which conversation is open, and a send to this Inbox is refused before its card. A constant, never derived
+     * from the title — the reader's contract is that a route is not a display name.
+     */
+    static final String DEFAULT_ROUTE = "inbox.default";
 
     private static WeakReference<InboxActivity> current;
 
@@ -41,6 +47,8 @@ public final class InboxActivity extends Activity {
     private static volatile boolean iconOnly = false;
     private static volatile boolean safeEnabled = false;
     private static volatile boolean slowSetTextEnabled = false;
+    /** The route every screen publishes; a test can replace or clear it, and the next screen created agrees. */
+    private static volatile String route = DEFAULT_ROUTE;
 
     private TextView title;
     private EditText input;
@@ -74,6 +82,7 @@ public final class InboxActivity extends Activity {
         applyIconOnly();
         applySafe();
         applySlowSetText();
+        ChatA11y.applyRoute(title, route);
         input.setOnEditorActionListener((view, actionId, event) -> {
             boolean imeSend = actionId == EditorInfo.IME_ACTION_SEND;
             boolean enter = event != null
@@ -89,6 +98,13 @@ public final class InboxActivity extends Activity {
         synchronized (InboxActivity.class) {
             current = new WeakReference<>(this);
         }
+    }
+
+    /** A screen brought back publishes the current route, not the one it was created with. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        ChatA11y.applyRoute(title, route);
     }
 
     @Override
@@ -127,10 +143,12 @@ public final class InboxActivity extends Activity {
     }
 
     /** M08c test path: publish a stable conversation route on the title; its displayed name is not changed. */
-    static void setConversationRouteForTest(String route) {
+    static void setConversationRouteForTest(String value) {
+        // Null or invalid clears it, and it stays cleared on the next screen: a test of the unreadable case.
+        route = value;
         InboxActivity activity = current == null ? null : current.get();
         if (activity != null) {
-            ChatA11y.applyRoute(activity.title, route);
+            ChatA11y.applyRoute(activity.title, value);
         }
     }
 
@@ -156,10 +174,12 @@ public final class InboxActivity extends Activity {
 
     /** Test hook: restore the initial screen before each E2E scenario. */
     static void resetForTest() {
+        // The initial screen publishes the default route, as a release build does.
+        route = DEFAULT_ROUTE;
         InboxActivity activity = current == null ? null : current.get();
         if (activity != null) {
             activity.title.setText(DEFAULT_RECIPIENT);
-            ChatA11y.clear(activity.title);
+            ChatA11y.applyRoute(activity.title, DEFAULT_ROUTE);
             activity.messageSeq = 0;
             activity.input.setText("");
             activity.messages.removeAllViews();
