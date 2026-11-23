@@ -1,5 +1,6 @@
 package dev.pocketagent.voice
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -184,6 +185,22 @@ class VoiceConversation(
     private var muted = false
     private var speaking: Playback? = null
     private var listeningLevel = 0f
+
+    /** One reply in flight: [done] completes once that reply's player and session state are released. */
+    private class ReplyAttempt(val done: CompletableDeferred<Unit>)
+
+    /**
+     * Replies that have not finished cleaning up yet — the one speaking, plus any newer reply still waiting.
+     *
+     * Mika 291cdda9: a reply that has been interrupted is still cleaning up (silencing its player and handing
+     * the session's echo tail back) when the next line is already ready. Without this barrier the two play over
+     * each other, and the older reply's tail detaches the playback the newer one has just attached. So a reply
+     * first stops the one on the speaker, then waits for every earlier attempt's cleanup, and only then speaks.
+     * A waiter that dies while waiting keeps its marker until its own `finally`, so the attempt behind it still
+     * waits for the attempt in front.
+     */
+    private val replyLock = Any()
+    private val replies = LinkedHashSet<ReplyAttempt>()
 
     /** Samples collected in the sentence being listened to, for a live "we hear you" bar. */
     fun heardSampleCount(): Int = session.liveSamples()
@@ -388,7 +405,38 @@ class VoiceConversation(
 
     // ---- speaking -----------------------------------------------------------------------------
 
+    /**
+     * Speaks [line] once every earlier reply has finished cleaning up, interrupting the one still playing.
+     *
+     * The ordering is the port of Mika 291cdda9: the registration and the snapshot of earlier attempts happen
+     * under one lock (so two starters can never wait on each other), the playing sentence is stopped so the
+     * reply it replaces can unwind, and this attempt speaks only after all of those markers complete.
+     */
     private suspend fun speak(line: String): Turn {
+        val (me, earlier) = synchronized(replyLock) {
+            val before = replies.toList()
+            val attempt = ReplyAttempt(CompletableDeferred())
+            replies += attempt
+            attempt to before
+        }
+        interruptSpeaking()
+        try {
+            earlier.forEach { it.done.await() }
+            if (_ended.value != null) return Turn.Ended
+            return speakNow(line)
+        } finally {
+            synchronized(replyLock) { replies -= me }
+            me.done.complete(Unit)
+        }
+    }
+
+    /** Stops the sentence playing now: the reply replacing it must not be heard under the new one. */
+    private fun interruptSpeaking() {
+        val current = synchronized(lock) { speaking }
+        current?.let { runCatching { it.stop() } }
+    }
+
+    private suspend fun speakNow(line: String): Turn {
         _state.value = ConvState.Speaking(line)
         val playback = try {
             tts.speak(line, null)
