@@ -65,8 +65,10 @@ object CallMapping {
 
     /** The line spoken when a task reaches a terminal state, or null while it is still running. */
     fun terminalLine(task: Row.Task): String? = when (task.state) {
-        TaskState.Done -> "已经发给${task.app.ifBlank { "对方" }}了。"
-        TaskState.Failed -> "这次没发出去。"
+        // Not every task is a send (reading the Wi-Fi name, a tap that is not Send): the line says the task is done
+        // and where, and the cat's own reply carries what came of it. "已经发给…了" was said after any task.
+        TaskState.Done -> task.app.ifBlank { null }?.let { "${it}里的事做完了。" } ?: "做完了。"
+        TaskState.Failed -> task.reason?.takeIf { it.isNotBlank() } ?: "这次没做成。"
         TaskState.Stopped -> "已经停下了。"
         // NeedsYou is the handoff card: the engine ended and a person has to finish it.
         TaskState.NeedsYou -> "这一步需要你来完成。"

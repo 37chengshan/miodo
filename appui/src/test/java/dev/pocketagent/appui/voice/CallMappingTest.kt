@@ -141,6 +141,15 @@ class CallMappingTest {
         assertTrue(line, line!!.contains("微信"))
     }
 
+    @Test
+    fun theEndLinesDoNotClaimASendTheTaskNeverMade() {
+        val done = CallMapping.terminalLine(task(state = TaskState.Done, app = "设置"))!!
+        assertFalse(done, done.contains("发"))
+        val failed = CallMapping.terminalLine(task(state = TaskState.Failed))!!
+        assertFalse(failed, failed.contains("发"))
+        assertEquals("模型服务拒绝了密钥", CallMapping.terminalLine(task(state = TaskState.Failed).copy(reason = "模型服务拒绝了密钥")))
+    }
+
     // ---- the panel ----------------------------------------------------------------------------
 
     @Test
