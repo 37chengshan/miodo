@@ -79,8 +79,13 @@ object HomeMotion {
      */
     const val pillsBackAt = 0.25f
     const val capsuleAt = 0.8f
-    /** Home with the keyboard up keeps its pills over the field (AUDIT C9); otherwise they wait for the picture. */
-    fun pillsWanted(home: Boolean, imeUp: Boolean, flight: Float): Boolean = home && (imeUp || flight <= pillsBackAt)
+    /**
+     * Home with the keyboard up keeps its pills over the field (AUDIT C9); coming back from a chat they wait for the
+     * picture. Once out on home they stay out ([showing]), so dropping the keyboard does not make them blink while
+     * the picture settles back down.
+     */
+    fun pillsWanted(home: Boolean, imeUp: Boolean, flight: Float, showing: Boolean = false): Boolean =
+        home && (imeUp || showing || flight <= pillsBackAt)
     fun capsuleWanted(home: Boolean, flight: Float): Boolean = !home && flight >= capsuleAt
     /** Both move on the pop spring (small things arriving and leaving). */
     fun pills(): AnimationSpec<Float> = Physics.pop()

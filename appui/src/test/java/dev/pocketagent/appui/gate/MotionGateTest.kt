@@ -38,6 +38,14 @@ class MotionGateTest {
         assertFalse("home takes it away at once", HomeMotion.capsuleWanted(home = true, flight = 1f))
     }
 
+    /** Dropping the keyboard on home: the pills were out and stay out while the picture settles back (no blink). */
+    @Test fun keyboardDownOnHomeKeepsThePills() {
+        val up = HomeMotion.pillsWanted(home = true, imeUp = true, flight = 1f)
+        assertTrue(up)
+        assertTrue("still out right after the keyboard drops", HomeMotion.pillsWanted(home = true, imeUp = false, flight = 1f, showing = up))
+        assertFalse("but a trip from a chat still waits", HomeMotion.pillsWanted(home = true, imeUp = false, flight = 1f, showing = false))
+    }
+
     /**
      * D9: closing the drawer left the home picture off to the right. The drawer translates the whole page, and an
      * anchor read in root coordinates carried that translation; re-expressing it against the page's own origin

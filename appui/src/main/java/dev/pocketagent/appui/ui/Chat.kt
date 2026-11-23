@@ -429,7 +429,10 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val flight = animateFloatAsState(if (home && !imeUp) 0f else 1f, if (reduce) snap() else HomeMotion.flight(), label = "flight")
     // feel: the pills come back once the picture is nearly home, and leave the moment a chat starts. Gated on the
     // flight's position (D6: nothing is queued, so toggling home and chat never stacks a wait), moved by a spring.
-    val pillsWanted by remember(home, imeUp) { derivedStateOf { HomeMotion.pillsWanted(home, imeUp, flight.value) } }
+    var pillsWanted by remember { mutableStateOf(home) }
+    LaunchedEffect(home, imeUp) {
+        androidx.compose.runtime.snapshotFlow { HomeMotion.pillsWanted(home, imeUp, flight.value, pillsWanted) }.collect { pillsWanted = it }
+    }
     val pills = animateFloatAsState(if (pillsWanted) 1f else 0f, if (reduce) snap() else HomeMotion.pills(), label = "pills")
     val capsuleWanted by remember(home) { derivedStateOf { HomeMotion.capsuleWanted(home, flight.value) } }
     val pillsShown by remember { derivedStateOf { pills.value > 0.01f } }
