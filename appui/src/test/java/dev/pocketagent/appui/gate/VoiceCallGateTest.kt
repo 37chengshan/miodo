@@ -12,6 +12,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
 import dev.pocketagent.agent.Waiting
 import dev.pocketagent.appui.glass.Shaders
 import dev.pocketagent.appui.ui.CallUi
@@ -84,6 +87,22 @@ class VoiceCallGateTest {
         compose.onNodeWithText("Waiting for you").assertExists()
         compose.onNode(hasText("Don’t allow") and hasClickAction()).performClick()
         assertEquals(1, denied)
+    }
+
+    @Test fun whatYouSaidStaysAboveTheAnswer() {
+        var s by mutableStateOf<CallUi>(CallUi.Listening("Text Mom I'm late"))
+        compose.setContent { CompositionLocalProvider(LocalTint provides Tint(false)) { VoiceCallPanel(s, { 0f }, false, {}, {}, {}, {}, {}) } }
+        compose.onNodeWithText("Text Mom I'm late").assertExists()
+        s = CallUi.Thinking; compose.waitForIdle()
+        compose.onNodeWithText("“Text Mom I'm late”").assertExists()
+        s = CallUi.Speaking("Sure, sending it now"); compose.waitForIdle()
+        compose.onNodeWithText("“Text Mom I'm late”").assertExists()
+        compose.onRoot().captureToImage().asAndroidBitmap().let { b ->
+            java.io.File("build/gate-shots").mkdirs()
+            java.io.FileOutputStream("build/gate-shots/call-echo-en.png").use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        s = CallUi.Listening(); compose.waitForIdle()
+        compose.onNodeWithText("“Text Mom I'm late”").assertDoesNotExist()
     }
 
     @Test fun noApprovalCardOutsideConfirm() {

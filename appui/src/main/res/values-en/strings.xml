@@ -295,6 +295,7 @@
     <string name="look_accent">Accent</string>
     <string name="look_avatar">Picture size</string>
     <string name="look_character">Character</string>
+    <string name="call_you_said">“%1$s”</string>
     <string name="character_miodo">Miodo</string>
     <string name="character_usagi">Usagi</string>
     <string name="character_kitsu">Kitsu</string>

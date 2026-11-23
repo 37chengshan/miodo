@@ -295,6 +295,7 @@
     <string name="look_accent">主题色</string>
     <string name="look_avatar">头像大小</string>
     <string name="look_character">形象</string>
+    <string name="call_you_said">“%1$s”</string>
     <string name="character_miodo">喵办</string>
     <string name="character_usagi">兔兔</string>
     <string name="character_kitsu">小狐</string>

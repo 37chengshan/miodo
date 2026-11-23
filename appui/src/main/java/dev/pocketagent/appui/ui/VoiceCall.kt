@@ -127,6 +127,18 @@ fun VoiceCallPanel(
             val label = stringResource(statusOf(state, muted))
             BasicText(label, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = TextStyle(color = if (state is CallUi.Problem) t.red else t.secondaryLabel, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
+            // What you said, kept above the answer (after Mika 8bd0d661's live captions): once the cat is thinking or
+            // replying, your own words would otherwise vanish, and a misheard request is only caught by hearing the
+            // wrong answer. Remembered here from the last recognised sentence; a new sentence replaces it.
+            var said by remember { mutableStateOf("") }
+            if (state is CallUi.Listening && state.heard.isNotBlank() && state.heard != said) said = state.heard
+            val echo = said.takeIf { it.isNotBlank() && (state is CallUi.Thinking || state is CallUi.Speaking || state is CallUi.Confirm || state is CallUi.Finished) }
+            AnimatedVisibility(echo != null, enter = fadeIn(tween(160)), exit = fadeOut(tween(120))) {
+                BasicText(stringResource(R.string.call_you_said, echo ?: said), Modifier.padding(top = 12.dp).widthIn(max = 300.dp)
+                    .clip(RoundedCornerShape(14.dp)).background(t.tertiaryFill).padding(horizontal = 12.dp, vertical = 6.dp),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, textAlign = TextAlign.Center))
+            }
             Spacer(Modifier.height(14.dp))
             // The sentence: what you are saying (grey, as it is recognised) or what the cat says (ink).
             val line = when (state) {
