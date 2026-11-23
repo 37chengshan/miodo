@@ -30,6 +30,13 @@ class ReplayDisplayPlannerTest {
     }
 
     @Test
+    fun `a verify step hands a human check over, as need_verification does`() {
+        val planner = ReplayDisplayPlanner.parse("verify:drag the slider")
+        val tool = runBlocking { planner.next("x", emptyList(), emptyList()) }
+        assertEquals(DisplayTool.AskUser("drag the slider", dev.pocketagent.obstacle.HumanReason.CAPTCHA), tool)
+    }
+
+    @Test
     fun `a tapText step presses the recognised line that contains it`() {
         val planner = ReplayDisplayPlanner.parse("tapText:AndroidWifi")
         val tool = runBlocking {

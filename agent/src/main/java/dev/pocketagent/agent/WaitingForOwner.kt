@@ -81,7 +81,22 @@ data class WaitingForOwner(
         NoTaskDisplay,
     }
 
+    /** Where a take-over starts: see [takeOverFrom]. */
+    enum class TakeOverFrom { OwnerScreen, TaskDisplay, LostDisplay }
+
     companion object {
+        /**
+         * Where a take-over starts. The service's live leases name the task's screen, but a service the system
+         * rebound mid-run holds none, and reading that as a Foreground run told the owner the app was on their
+         * screen while it was still on the hidden one (11-22, device). The run's own record of its display breaks
+         * the tie: the app is out of reach of a move, and the card says so.
+         */
+        fun takeOverFrom(serviceDisplay: Int, runDisplay: Int): TakeOverFrom = when {
+            serviceDisplay != dev.pocketagent.contracts.MAIN_DISPLAY_ID -> TakeOverFrom.TaskDisplay
+            runDisplay != dev.pocketagent.contracts.MAIN_DISPLAY_ID -> TakeOverFrom.LostDisplay
+            else -> TakeOverFrom.OwnerScreen
+        }
+
         /**
          * What a card may offer for [kind].
          *

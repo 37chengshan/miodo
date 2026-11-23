@@ -704,10 +704,16 @@ class EngineSession(
         val current = waitingFlow.value ?: return false
         val service = engine() ?: return false
         val display = runCatching { service.currentTaskDisplay() }.getOrDefault(0)
-        if (display == 0) {
+        Log.i("EngineSession", "take-over display=$display run=$runDisplay")
+        when (WaitingForOwner.takeOverFrom(display, runDisplay)) {
             // The app is already where the owner can touch it — their own screen (a Foreground run). There is
             // nothing to move, and the card can say "just do it here".
-            return true
+            WaitingForOwner.TakeOverFrom.OwnerScreen -> return true
+            WaitingForOwner.TakeOverFrom.LostDisplay -> {
+                waitingFlow.value = current.copy(problem = WaitingForOwner.Problem.MoveToMainFailed)
+                return false
+            }
+            WaitingForOwner.TakeOverFrom.TaskDisplay -> Unit
         }
         // The topmost root task on the task's screen: the app may have opened its sign-in page as a task of its own
         // (Mika notes the same), and that is the one the owner needs to see.
@@ -718,7 +724,9 @@ class EngineSession(
             waitingFlow.value = current.copy(problem = WaitingForOwner.Problem.MoveToMainFailed)
             return false
         }
-        val moved = runCatching { service.moveTask(rootTask, 0) }.getOrNull()?.ok == true
+        val outcome = runCatching { service.moveTask(rootTask, 0) }.getOrNull()
+        Log.i("EngineSession", "take-over root=$rootTask outcome=$outcome")
+        val moved = outcome?.ok == true
         if (moved) {
             handedOverTask = rootTask
             // M01c: the app now lives on the owner's own screen; a still of the hidden display is stale and the
@@ -729,8 +737,11 @@ class EngineSession(
         return moved
     }
 
+    /** The display this run was given at its start; the main display for a run on the owner's screen. */
+    @Volatile private var runDisplay: Int = dev.pocketagent.contracts.MAIN_DISPLAY_ID
+
     /** The root task the owner currently has on their own screen, so it can be moved back when they answer. */
-    private var handedOverTask: Int? = null
+    @Volatile private var handedOverTask: Int? = null
 
     /**
      * Puts the task back on its own screen after the owner is done.
@@ -747,6 +758,8 @@ class EngineSession(
         val outcome = runCatching { service.moveTask(task, display) }.getOrNull()
         if (outcome?.ok == true) {
             handedOverTask = null
+            // Frames were dropped while it was away: the next one may not decode without a fresh key frame.
+            liveStreamHandle?.let { h -> streamWork.launch { runCatching { engine()?.requestTaskKeyFrame(h.lease) } } }
             return true
         }
         waitingFlow.value = waitingFlow.value?.copy(problem = WaitingForOwner.Problem.MoveBackFailed)
@@ -1699,10 +1712,15 @@ class EngineSession(
             input = socket.getInputStream(),
             onConfig = { bytes -> channel.config(bytes) },
             onFrame = { frame ->
-                channel.offer(frame.bytes, frame.ptsUs, frame.keyFrame)
-                // The decoder may have freed an input buffer while this frame was read; retrying the newest one now
-                // avoids waiting for the next frame on a static screen.
-                channel.pump()
+                // While the app is handed over, the hidden display is empty, and an empty display in the default
+                // group shows the owner's own screen (11-22, device: the live window mirrored the chat). Those
+                // frames are dropped; the window keeps the app's last picture until the move back.
+                if (handedOverTask == null) {
+                    channel.offer(frame.bytes, frame.ptsUs, frame.keyFrame)
+                    // The decoder may have freed an input buffer while this frame was read; retrying the newest one
+                    // now avoids waiting for the next frame on a static screen.
+                    channel.pump()
+                }
             },
         )
         val thread = Thread({
@@ -2143,6 +2161,8 @@ class EngineSession(
                 displayMode,
                 dev.pocketagent.m0c.display.TaskDisplayRefusal.NO_TRANSPORT,
             )
+        runDisplay = (started as? dev.pocketagent.m0c.display.TaskDisplayStart.OnVirtual)?.lease?.displayId
+            ?: dev.pocketagent.contracts.MAIN_DISPLAY_ID
         return when (started) {
             is dev.pocketagent.m0c.display.TaskDisplayStart.OnVirtual ->
                 TaskScreen(run = true, release = started.release, lease = started.lease)

@@ -35,6 +35,9 @@ class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner, Tex
         /** Ask the owner. */
         data class Ask(val question: String) : Step
 
+        /** Hand a human check (a drawn captcha) to the owner, as `need_verification` does. */
+        data class Verify(val description: String) : Step
+
         /**
          * Tap the recognised line whose text contains [label] — the step a page with no accessibility tree allows.
          *
@@ -76,6 +79,7 @@ class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner, Tex
             Step.Back -> DisplayTool.Back
             is Step.Done -> DisplayTool.Done(step.answer)
             is Step.Ask -> DisplayTool.AskUser(step.question)
+            is Step.Verify -> DisplayTool.AskUser(step.description, dev.pocketagent.obstacle.HumanReason.CAPTCHA)
             // Only reachable through [nextFromText]; on a tree screen there is nothing to find.
             is Step.TapTextLabel, is Step.Pause -> DisplayTool.Wait
         }
@@ -102,6 +106,7 @@ class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner, Tex
                 Step.Back -> DisplayTool.Back
                 is Step.Done -> DisplayTool.Done(step.answer)
                 is Step.Ask -> DisplayTool.AskUser(step.question)
+                is Step.Verify -> DisplayTool.AskUser(step.description, dev.pocketagent.obstacle.HumanReason.CAPTCHA)
                 else -> DisplayTool.Wait
             }
         }
@@ -115,7 +120,7 @@ class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner, Tex
     companion object {
         /**
          * Parses a harness script: `tap:<label>`, `tapText:<text>`, `type:<label>=<text>`, `back`,
-         * `done:<answer>`, `ask:<question>`, `pause:<ms>` (a slow model before the next answer).
+         * `done:<answer>`, `ask:<question>`, `verify:<what>` (a human check), `pause:<ms>` (a slow model before the next answer).
          *
          * Semicolon-separated, so a debug build can be driven from `am start` extras without a config file.
          */
@@ -136,6 +141,7 @@ class ReplayDisplayPlanner(private val script: List<Step>) : DisplayPlanner, Tex
                     trimmed == "back" -> Step.Back
                     trimmed.startsWith("done:") -> Step.Done(trimmed.removePrefix("done:"))
                     trimmed.startsWith("ask:") -> Step.Ask(trimmed.removePrefix("ask:"))
+                    trimmed.startsWith("verify:") -> Step.Verify(trimmed.removePrefix("verify:"))
                     trimmed.startsWith("pause:") -> trimmed.removePrefix("pause:").toLongOrNull()?.let { Step.Pause(it) }
                     else -> null
                 }
