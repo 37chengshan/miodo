@@ -89,6 +89,20 @@ data class WaitingForOwner(
          * which account to use. A captcha is taken over *and* skipped, because a person may decide it is not worth
          * it; a payment is never skipped for them (only cancelled), because "skip" there would read as "pay".
          */
+        /**
+         * Which card a wait opens. A structured reason is a hand-over and wins: need_verification also carries the
+         * model's description, and checking the question first turned its Take over card into a reply box (11-22,
+         * OCR). A question with no reason is the model asking the owner something.
+         */
+        fun kindFor(reason: dev.pocketagent.obstacle.HumanReason?, question: String?): Kind = when {
+            reason == dev.pocketagent.obstacle.HumanReason.CAPTCHA -> Kind.Captcha
+            reason == dev.pocketagent.obstacle.HumanReason.PAYMENT -> Kind.Payment
+            reason == dev.pocketagent.obstacle.HumanReason.LOGIN ||
+                reason == dev.pocketagent.obstacle.HumanReason.VERIFICATION_CODE -> Kind.Login
+            question != null -> Kind.Question
+            else -> Kind.Blocked
+        }
+
         fun actionsFor(kind: Kind): List<Action> = when (kind) {
             Kind.Question -> listOf(Action.Answer, Action.Skip, Action.Cancel)
             Kind.Captcha, Kind.Login -> listOf(Action.TakeOver, Action.Handled, Action.FinishedMyself, Action.Skip, Action.Cancel)

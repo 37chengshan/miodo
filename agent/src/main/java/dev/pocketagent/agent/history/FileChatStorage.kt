@@ -9,9 +9,10 @@ import java.nio.file.StandardCopyOption
 /**
  * The real history file: app-private, one JSON document. Writes go to a temp file that is synced and then
  * atomically moved over the old one, so a crash or a power cut mid-write leaves the previous history intact
- * instead of a half (or renamed-but-empty) file. The last good file is kept as `.bak`, and a main file that is
- * missing or unreadable is read back from it — an empty chat list must never replace the owner's history because
- * one write went wrong (after PhoneGo 6b5b0e6, MIT).
+ * instead of a half (or renamed-but-empty) file. A copy of what was just saved is kept as `.bak`, written the same
+ * atomic way, and a main file that is missing or unreadable is read back from it — an empty chat list must never
+ * replace the owner's history because one write went wrong (after PhoneGo 6b5b0e6, MIT). The copy is of the *new*
+ * list, not the previous one (11-22, OCR): a previous-version backup brought deleted chats back on recovery.
  * No key is ever written here (the model key has its own encrypted store).
  */
 class FileChatStorage(private val file: File) : ChatStorage {
@@ -23,18 +24,23 @@ class FileChatStorage(private val file: File) : ChatStorage {
     override fun load(): List<StoredChat> = readGood(file) ?: readGood(backup).orEmpty()
 
     override fun save(chats: List<StoredChat>) {
-        val text = ChatCodec.encode(chats)
-        val temp = File(file.parentFile, file.name + ".tmp")
+        val bytes = ChatCodec.encode(chats).toByteArray(Charsets.UTF_8)
         runCatching {
             file.parentFile?.mkdirs()
-            FileOutputStream(temp).use { out ->
-                out.write(text.toByteArray(Charsets.UTF_8))
-                out.fd.sync()
-            }
-            // Only a file that reads back is worth keeping: copying a broken one would overwrite the good backup.
-            if (readGood(file) != null) Files.copy(file.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            replace(file, bytes)
+            // After the main file is in place, so a failed backup never holds back the save itself.
+            runCatching { replace(backup, bytes) }
         }
+    }
+
+    /** Writes [bytes] to a synced temp file beside [target], then moves it over [target] in one step. */
+    private fun replace(target: File, bytes: ByteArray) {
+        val temp = File(target.parentFile, target.name + ".tmp")
+        FileOutputStream(temp).use { out ->
+            out.write(bytes)
+            out.fd.sync()
+        }
+        Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
     /**

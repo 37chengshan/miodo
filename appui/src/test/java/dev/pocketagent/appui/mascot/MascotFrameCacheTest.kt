@@ -35,11 +35,14 @@ class MascotFrameCacheTest {
         private val frames: Map<String, Int> = emptyMap(),
     ) : MascotFrameSource {
         val opens = AtomicInteger()
+        /** Runs as a decode opens its stream: a clear or a trim that lands mid-decode. */
+        var onOpen: () -> Unit = {}
 
         override fun frameCount(assetPath: String): Int = frames[assetPath] ?: -1
 
         override fun open(assetPath: String, frameIndex: Int): InputStream? {
             opens.incrementAndGet()
+            onOpen()
             return ByteArrayInputStream(png(width, height, seed = assetPath.hashCode() + frameIndex))
         }
 
@@ -59,6 +62,17 @@ class MascotFrameCacheTest {
             bitmap.recycle()
             return out.toByteArray()
         }
+    }
+
+    @Test
+    fun aClearDuringADecodeHandsTheFrameOverButKeepsNothing() {
+        // 11-22 (OCR): a decode in flight used to refill the cache after clear()/trim(UI_HIDDEN) returned.
+        val source = FakeSource(512, 512)
+        val cache = MascotFrameCache(source)
+        source.onOpen = { cache.clear() }
+        assertNotNull("the caller still gets its frame", cache.get("mascot/idle", 1, 128))
+        assertEquals(0, cache.stats().entries)
+        assertEquals(0, cache.stats().currentBytes)
     }
 
     @Test

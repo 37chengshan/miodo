@@ -2,6 +2,7 @@ package dev.pocketagent.m0target;
 
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 
@@ -53,6 +54,9 @@ public final class ChatA11y {
 
     /** Publishes the title's stable route; an invalid/blank route removes the key instead of guessing one. */
     public static void applyRoute(TextView title, String route) {
+        // 11-22 (OCR): a service may hold the title's node from before; tell it the node changed, even though the
+        // visible text did not, or the send guard keeps reading the old route.
+        title.post(() -> title.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED));
         if (!isValid(route)) {
             title.setAccessibilityDelegate(null);
             title.setTag(null);

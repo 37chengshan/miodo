@@ -44,6 +44,18 @@ class ChatA11yTest {
     }
 
     @Test
+    fun aScreenBroughtBackAfterANewerOneIsTheOneTheHooksReach() {
+        // 11-22 (OCR): B's onDestroy left current null, so a clear after returning to A never reached A.
+        val a = Robolectric.buildActivity(InboxActivity::class.java).setup()
+        val b = Robolectric.buildActivity(InboxActivity::class.java).setup()
+        a.pause()
+        b.pause().stop().destroy()
+        a.resume()
+        InboxActivity.setConversationRouteForTest(null)
+        assertNull(a.get().findViewById<TextView>(R.id.title).createAccessibilityNodeInfo().extras.getString(ChatA11y.KEY_ROUTE))
+    }
+
+    @Test
     fun aRecreatedScreenKeepsTheCurrentRouteAndResetRestoresTheDefault() {
         InboxActivity.setConversationRouteForTest("chat.beta")
         val again = Robolectric.buildActivity(InboxActivity::class.java).setup().get()

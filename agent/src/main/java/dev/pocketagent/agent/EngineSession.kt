@@ -610,18 +610,11 @@ class EngineSession(
             pending = kotlinx.coroutines.CompletableDeferred()
             waiter = pending
         }
-        val kind = when {
-            question != null -> WaitingForOwner.Kind.Question
-            reason == dev.pocketagent.obstacle.HumanReason.CAPTCHA -> WaitingForOwner.Kind.Captcha
-            reason == dev.pocketagent.obstacle.HumanReason.PAYMENT -> WaitingForOwner.Kind.Payment
-            reason == dev.pocketagent.obstacle.HumanReason.LOGIN ||
-                reason == dev.pocketagent.obstacle.HumanReason.VERIFICATION_CODE -> WaitingForOwner.Kind.Login
-            else -> WaitingForOwner.Kind.Blocked
-        }
+        val kind = WaitingForOwner.kindFor(reason, question)
         waitingFlow.value = WaitingForOwner(
             waitKey = key,
             kind = kind,
-            detail = question ?: reason?.let { reasonText(it) },
+            detail = question?.takeIf { it.isNotBlank() } ?: reason?.let { reasonText(it) },
             actions = WaitingForOwner.actionsFor(kind),
             startedAtMs = clock(),
         )
@@ -2022,7 +2015,7 @@ class EngineSession(
                         }
                     },
                 )
-                val result = runCatching { settlement.verdict(run.run(userText), p.sendsMessage) }.getOrElse {
+                val result = runCatching { settlement.verdict(run.run(userText), p.sendsMessage, observer::onStopped) }.getOrElse {
                     Log.w("EngineSession", "loop failed", it)
                     dev.pocketagent.agent.display.LoopResult.HandedBack(
                         dev.pocketagent.agent.display.LoopHandback.ENGINE,
@@ -2931,7 +2924,10 @@ class EngineSession(
         // 11-22 (OCR): a Stop between the check above and this engine went to the fill stage's engine. The run's job
         // is cancelled by then; tell the new engine too and end here, before the loop reads or submits anything.
         if (!kotlinx.coroutines.currentCoroutineContext().isActive) {
-            command(mapOf("cmd" to "stop"))
+            // 11-22 (OCR): end this run's engine itself (stop, approvals aborted, capsule hidden), as the single-app
+            // cancellation path does; the throw below skips finishRun, which would otherwise have done it.
+            runCatching { engineHandle.stop() }
+            service.endEngineFor(runId)
             throw kotlinx.coroutines.CancellationException("stopped before the send stage began")
         }
         Log.i("EngineSession", "cross-app send stage pkg=$pkg")
@@ -2951,7 +2947,7 @@ class EngineSession(
             emit = { event -> scope.launch { applyStep(event) } },
             waitForOwner = waitForOwner,
             actionIdPrefix = "vd-send",
-        ).run(dev.pocketagent.agent.crossapp.CrossAppSendStage.prompt(plan)), sendsMessage = true)
+        ).run(dev.pocketagent.agent.crossapp.CrossAppSendStage.prompt(plan)), sendsMessage = true, onDowngrade = observer::onStopped)
     }
 
     /** Opens [pkg] on the display the run already holds; never on the owner's own screen. */
@@ -3015,6 +3011,12 @@ class EngineSession(
             input.subtask.produces?.let {
                 append("\n\nWhen this step is done, answer with only the exact value you read for ")
                 append(it.raw).append(';')
+            }
+            // 11-22 (OCR): a fill stage's title can read "send it to Mom", and this stage's guard refuses the send
+            // tap, which ends the run before the send stage. Say plainly that sending is not this stage's job.
+            if (plan.to.isNotBlank() && input.subtask.produces == null && input.subtask.needs.isNotEmpty()) {
+                append("\n\nType the message into the message box and stop there: do not tap Send. ")
+                append("Finish with done once the words are in the box; sending is a separate step the owner confirms.")
             }
         }
         val run = DisplayRun(

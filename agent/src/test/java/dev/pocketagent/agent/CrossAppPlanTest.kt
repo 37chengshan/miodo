@@ -90,6 +90,22 @@ class CrossAppPlanTest {
         assertEquals("", parse(json).to)
     }
 
+    @Test
+    fun `a last stage that consumes and also produces is a lookup and keeps no recipient`() {
+        // 11-22 (OCR): a stray "to" on a search-then-read plan must not turn it into a send.
+        val json = """
+            {"title":"查词","app":"笔记","pkg":"com.example.notes","to":"妈妈","body":"",
+             "steps":["读词","查词"],
+             "subtasks":[
+               {"title":"读一个词","app":"笔记","pkg":"com.example.notes","produces":"term"},
+               {"title":"查这个词","app":"词典","pkg":"com.example.dict","needs":[{"slot":"term","shape":"TEXT"}],"produces":"meaning"}
+             ]}
+        """.trimIndent()
+        val plan = parse(json)
+        assertEquals("", plan.to)
+        assertTrue("not a send", !plan.sendsMessage)
+    }
+
     // ---- the checks: refused at parse time --------------------------------------------------------
 
     @Test

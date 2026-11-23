@@ -126,7 +126,7 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
                 value = missing.count { it in checklist && it !in optionalNeeds }.let { n -> if (n == 0) stringResource(R.string.settings_all_set) else stringResource(R.string.settings_missing, n) },
                 valueColor = if (missing.none { it in checklist && it !in optionalNeeds }) t.green else t.amberInk, onClick = { go(SettingsPage.Setup) })
             SettingRow(stringResource(R.string.settings_model), value = if (llm.hasKey) llm.model else stringResource(R.string.settings_no_key),
-                valueColor = if (llm.hasKey) null else t.amberInk, onClick = { go(SettingsPage.Model) })
+                valueColor = if (llm.hasKey) null else t.amberInk, valueYields = llm.hasKey, onClick = { go(SettingsPage.Model) })
             SettingRow(stringResource(R.string.settings_voice), value = voiceModeName(voiceMode), onClick = { go(SettingsPage.Voice) })
             // The spoken conversation's own page, right under the voice *input* page: two features, two entries
             // (tt 2026-11-18). Same section, same row kit, deliberately separate screens.

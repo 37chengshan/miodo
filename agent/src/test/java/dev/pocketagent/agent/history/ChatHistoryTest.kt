@@ -45,9 +45,10 @@ class ChatHistoryTest {
         storage.save(first)
         storage.save(second)
         f.writeText("{\"version\":") // a write cut off half way
-        assertEquals("the backup is the previous good save", listOf(1L), storage.load().map { it.id })
+        // 11-22 (OCR): the backup is the last save itself, written atomically after the main file.
+        assertEquals("the backup is the last save", listOf(1L, 2L), storage.load().map { it.id })
         f.delete()
-        assertEquals("a missing main file too", listOf(1L), storage.load().map { it.id })
+        assertEquals("a missing main file too", listOf(1L, 2L), storage.load().map { it.id })
     }
 
     @Test
@@ -68,8 +69,19 @@ class ChatHistoryTest {
         f.writeText("garbage")
         storage.save(listOf(StoredChat(3L, "三", 3L, rows)))
         f.writeText("garbage")
-        // Save 2 was lost to the first break; what matters is that the backup still holds save 1, not garbage.
-        assertEquals(listOf(1L), storage.load().map { it.id })
+        // A damaged main file never reaches the backup: the backup is written from the save's own bytes.
+        assertEquals(listOf(3L), storage.load().map { it.id })
+    }
+
+    @Test
+    fun aDeletedChatDoesNotComeBackWhenTheMainFileBreaks() {
+        // 11-22 (OCR): a previous-version backup held the chat the owner had just deleted.
+        val f = File(temp.root, "chats.json")
+        val storage = FileChatStorage(f)
+        storage.save(listOf(StoredChat(1L, "一", 1L, rows), StoredChat(2L, "二", 2L, rows)))
+        storage.save(listOf(StoredChat(2L, "二", 2L, rows)))
+        f.writeText("{\"version\":")
+        assertEquals(listOf(2L), storage.load().map { it.id })
     }
 
     @Test

@@ -550,6 +550,7 @@ class DisplayAgentStep(
         if (!context.allows(tool)) return DisplayStepResult.FinalTurnRefused
         // A withheld tool is not offered to a model; a replay or a stale call that names it anyway acts on nothing.
         if (tool is DisplayTool.Scroll && "scroll" in context.withheld) return DisplayStepResult.Wait
+        if (tool is DisplayTool.ScrollTo && "scroll_to" in context.withheld) return DisplayStepResult.Wait
         if (stale(latestStamp, view, "before submitting")) return DisplayStepResult.Refresh
         return when (tool) {
             DisplayTool.Wait -> DisplayStepResult.Wait

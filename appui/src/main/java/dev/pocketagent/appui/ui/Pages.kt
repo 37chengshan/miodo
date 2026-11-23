@@ -82,6 +82,8 @@ fun SettingRow(
     chevron: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    /** The value may give way to a one-line title (a long model name); otherwise a value that fits stays whole. */
+    valueYields: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val t = tint
@@ -95,6 +97,7 @@ fun SettingRow(
             if (leading != null) { leading(); Spacer(Modifier.width(12.dp)) }
             TitleValue(
                 Modifier.weight(1f),
+                valueYields = valueYields,
                 title = {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         BasicText(title, style = TextStyle(color = titleColor ?: t.label, fontSize = IosType.body))
@@ -122,7 +125,7 @@ fun SettingRow(
  * ellipsizes. A plain Row with a capped value broke "Appearance" into "Appearanc / e" at 2x font.
  */
 @Composable
-private fun TitleValue(modifier: Modifier, title: @Composable () -> Unit, value: (@Composable () -> Unit)?) {
+private fun TitleValue(modifier: Modifier, title: @Composable () -> Unit, value: (@Composable () -> Unit)?, valueYields: Boolean = false) {
     androidx.compose.ui.layout.Layout(
         contents = listOf(title, value ?: {}),
         modifier = modifier,
@@ -136,14 +139,19 @@ private fun TitleValue(modifier: Modifier, title: @Composable () -> Unit, value:
             // one-line title of up to 60 % of the row. The title always keeps its longest word.
             val titleLine = tm.maxIntrinsicWidth(c.maxHeight)
             val titleMin = tm.minIntrinsicWidth(c.maxHeight)
-            val valueFull = minOf(it.maxIntrinsicWidth(c.maxHeight), 180.dp.roundToPx())
+            val valueNat = it.maxIntrinsicWidth(c.maxHeight)
+            // Only a value that yields is held to 180dp; another may use the room the title's wrapping leaves.
+            val valueFull = if (valueYields) minOf(valueNat, 180.dp.roundToPx()) else valueNat
+            // 11-22 (OCR): only a value that is allowed to yield (the model name) gives way to the title; any other
+            // value that fits beside the title's longest word stays whole ("Fingerprint or screen lock").
             val titleW = when {
                 titleLine + gap + valueFull <= c.maxWidth -> titleLine
-                valueFull <= c.maxWidth / 2 -> titleMin
-                else -> maxOf(minOf(titleLine, c.maxWidth * 3 / 5), titleMin)
+                valueYields -> maxOf(minOf(titleLine, c.maxWidth * 3 / 5), titleMin)
+                titleMin + gap + valueFull <= c.maxWidth -> c.maxWidth - gap - valueFull
+                else -> titleMin
             }
             val room = c.maxWidth - titleW - gap
-            val cap = minOf(180.dp.roundToPx(), room).coerceAtLeast(0)
+            val cap = (if (valueYields) minOf(180.dp.roundToPx(), room) else room).coerceAtLeast(0)
             it.measure(androidx.compose.ui.unit.Constraints(maxWidth = cap))
         }
         val valueW = vp?.let { it.width + gap } ?: 0

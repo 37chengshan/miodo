@@ -455,7 +455,8 @@ internal class DisplayAgentLoop(
         // PhoneGo c7c121c: scrolls in a row. At [TurnContext.SCROLL_RUN] `scroll` is withheld until anything else
         // completes; a long page still reads, a page scrolled twenty times does not.
         var scrollRun = 0
-        fun withheld(): Set<String> = if (scrollRun >= TurnContext.SCROLL_RUN) setOf("scroll") else emptySet()
+        // 11-22 (OCR): scroll_to swipes the same way, so it is withheld with scroll and counts toward the run.
+        fun withheld(): Set<String> = if (scrollRun >= TurnContext.SCROLL_RUN) setOf("scroll", "scroll_to") else emptySet()
         /** The settled screen the previous turn ended on, if this turn may start from it. */
         var pendingObservation: Observation? = null
         /** Popups closed in this step and in this run: Poki's per-step and per-run bounds. */
@@ -854,10 +855,10 @@ internal class DisplayAgentLoop(
                     if (answer is OwnerAnswer.FinishedMyself) return LoopResult.Done(OWNER_FINISHED, ownerFinished = true)
                     // The question and its answer are not a step of the task (nothing happened on screen), so they
                     // are not appended; the next model turn is given the answer instead.
-                    answered += if (answer is OwnerAnswer.Said) {
-                        result.question to answer.text
-                    } else {
-                        result.question to OWNER_HANDLED
+                    answered += when {
+                        answer is OwnerAnswer.Said -> result.question to answer.text
+                        answer is OwnerAnswer.Skipped && result.reason != null -> result.question to OWNER_SKIPPED_CHECK
+                        else -> result.question to OWNER_HANDLED
                     }
                     // W1d+W2a: answering may have involved unlocking the phone, so the next read is taken after
                     // the gate says it is usable — never planned against the screen that went dark while the owner
@@ -895,7 +896,7 @@ internal class DisplayAgentLoop(
                                 emit(StepEvent.Appended(runId, result.line))
                                 done += result.line
                             }
-                            scrollRun = if (result.line.startsWith("scroll:")) scrollRun + 1 else 0
+                            scrollRun = if (result.request?.params is dev.pocketagent.contracts.ActionParams.Scroll) scrollRun + 1 else 0
                             // Did that actually do anything?
                             //
                             // The verdict is taken **after** settling, on the screen the loop will plan against
@@ -1230,6 +1231,11 @@ private const val OWNER_FINISHED = "the owner finished it"
 
 /** What the model is told when the owner handled an obstacle: the screen changed, read it again. */
 private const val OWNER_HANDLED = "I handled it on the phone. Read the screen again and carry on."
+
+/** 11-22 (OCR): Skip on a hand-over is not "solved": the check may still be there, and asking again loops. */
+private const val OWNER_SKIPPED_CHECK =
+    "I skipped this check without solving it; it may still be on screen. Do not ask me for it again: " +
+        "find another way or finish with done and say what blocked you."
 
 /** How long one wait for the owner may last before the run is handed back. One hour. */
 private const val DEFAULT_WAIT_MS = 60L * 60 * 1000

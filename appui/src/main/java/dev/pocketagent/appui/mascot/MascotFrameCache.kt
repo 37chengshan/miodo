@@ -73,6 +73,8 @@ class MascotFrameCache(
     private val decoding = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
     private var bytes = 0
+    /** Advanced by [clear] and a full [trim]: a decode that started before must not refill the cache after it. */
+    private var generation = 0L
     private var gets = 0L
     private var hits = 0L
     private var decodes = 0L
@@ -97,16 +99,20 @@ class MascotFrameCache(
             synchronized(keyLock) {
                 // Another caller may have decoded it while this one waited for the key.
                 cached(key)?.let { return it }
+                val started = synchronized(lock) { generation }
                 val decoded = decode(assetPath, frameIndex, targetPx) ?: return null
                 synchronized(lock) {
                     decodes++
                     bytesDecoded += decoded.second
+                    // 11-22 (OCR): cleared or trimmed to nothing while decoding — hand the frame over, keep nothing.
+                    if (generation != started) return decoded.first
                     val entry = Entry(decoded.first, decoded.second)
                     val frames = source.frameCount(assetPath)
                     if (frames > 0 && frames.toLong() * decoded.second > maxBytes) {
                         passing[key] = entry
                     } else {
-                        entries[key] = entry
+                        // A second decode of the same key (its lock was released and re-made) replaces, not adds.
+                        entries.put(key, entry)?.let { bytes -= it.bytes }
                         bytes += decoded.second
                         evictDownTo(maxBytes)
                     }
@@ -150,7 +156,10 @@ class MascotFrameCache(
         }
         synchronized(lock) {
             evictDownTo(budget)
-            if (budget == 0) passing.clear()
+            if (budget == 0) {
+                passing.clear()
+                generation++
+            }
         }
     }
 
@@ -160,6 +169,7 @@ class MascotFrameCache(
             entries.clear()
             passing.clear()
             bytes = 0
+            generation++
         }
     }
 

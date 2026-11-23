@@ -156,6 +156,26 @@ class LoopRobustTest {
         assertEquals(TurnContext.SCROLL_RUN, gate.submissions.size)
     }
 
+    @Test
+    fun `scroll_to counts toward the run and is withheld with scroll`() {
+        // 11-22 (OCR): both tools swipe; alternating them used to reset the count and dodge the cap.
+        val gate = Gate()
+        val seen = mutableListOf<TurnContext>()
+        var turn = 0
+        val alternating = object : DisplayPlanner, TurnAwarePlanner {
+            override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool = DisplayTool.Wait
+            override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>, context: TurnContext): DisplayTool {
+                seen += context
+                return if (turn++ % 2 == 0) DisplayTool.Scroll(nodes.first().ref!!, ScrollDirection.FORWARD)
+                else DisplayTool.ScrollTo("not on any screen")
+            }
+        }
+        val screens = (1..40).map { screen(it.toLong(), "row $it") }
+        runBlocking { loop(screens, alternating, gate, LoopBudget(maxTurns = 10, maxDurationMs = 600_000L)).run("x") }
+        assertEquals(TurnContext.SCROLL_RUN, gate.submissions.size)
+        assertTrue("both withheld at the cap", seen.any { "scroll" in it.withheld && "scroll_to" in it.withheld })
+    }
+
     // ---- the budget is adjustable --------------------------------------------------------------------------
 
     @Test

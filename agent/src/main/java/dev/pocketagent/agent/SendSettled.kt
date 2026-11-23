@@ -20,8 +20,18 @@ class SendSettled {
     fun wrap(settle: (String, Observation, Observation?) -> LoopResult): (String, Observation, Observation?) -> LoopResult =
         { key, before, after -> settle(key, before, after).also { settled = true } }
 
-    fun verdict(result: LoopResult, sendsMessage: Boolean): LoopResult =
-        if (sendsMessage && result is LoopResult.Done && !settled) LoopResult.HandedBack(LoopHandback.UNCERTAIN, UNCONFIRMED) else result
+    /**
+     * The run's result, with a model's unsettled "done" downgraded.
+     *
+     * The owner's own "I finished it myself" is not the model's claim and is kept (11-22, OCR): the session already
+     * words it without claiming a verified delivery. [onDowngrade] lets the run's record follow the downgrade, since
+     * the loop recorded the model's done before this verdict existed.
+     */
+    fun verdict(result: LoopResult, sendsMessage: Boolean, onDowngrade: (String) -> Unit = {}): LoopResult =
+        if (sendsMessage && result is LoopResult.Done && !result.ownerFinished && !settled) {
+            onDowngrade(UNCONFIRMED)
+            LoopResult.HandedBack(LoopHandback.UNCERTAIN, UNCONFIRMED)
+        } else result
 
     companion object {
         const val UNCONFIRMED = "send_unconfirmed"

@@ -55,6 +55,9 @@ object TreeAdequacy {
     /** This many named elements is plainly enough text: a few unnamed controls do not make it "missing a piece". */
     private const val RICH_NAMED = 20
 
+    /** ...as long as the unnamed controls stay this few: 30 nameless buttons beside the text still say nothing. */
+    private const val RICH_UNNAMED_CONTROLS = 3
+
     /** A subtree with no text at all covering this much of the screen (0–1) is a blind area. */
     private const val BLIND_AREA = 0.2
 
@@ -63,6 +66,9 @@ object TreeAdequacy {
 
     /** This many lines OCR finds that the tree does not have means the tree is missing a piece. */
     private const val MISSING_LINES = 3
+
+    /** The reason on an adequate verdict the rich-text exemption granted. */
+    private const val RICH_EXEMPT = "rich_named"
 
     fun ofTree(s: OcrScreen): TreeCheck {
         if (s.protectedScreen) return TreeCheck(TreeQuality.Protected)
@@ -74,13 +80,15 @@ object TreeAdequacy {
         val namedControls = controls.count { it.name.isNotBlank() || !it.placeholder.isNullOrBlank() }
         // A page rich in named text (a product list: titles, prices) is readable by ref even when a few of its
         // controls have no name; downgrading it only paid for an OCR pass the model did not need.
-        val richNamed = named.size >= RICH_NAMED
-        if (!richNamed && controls.isNotEmpty() && (namedControls == 0 || (controls.size >= 4 && namedControls * 3 <= controls.size))) {
+        val unlabeled = controls.isNotEmpty() && (namedControls == 0 || (controls.size >= 4 && namedControls * 3 <= controls.size))
+        val richNamed = named.size >= RICH_NAMED && controls.size - namedControls <= RICH_UNNAMED_CONTROLS
+        if (unlabeled && !richNamed) {
             return TreeCheck(if (named.isEmpty()) TreeQuality.Unusable else TreeQuality.Partial, "unlabeled_controls")
         }
         if (named.isEmpty()) return TreeCheck(TreeQuality.Unusable, "no_text")
         if (named.size < ENOUGH_NAMED || blindArea(s, named)) return TreeCheck(null)
-        return TreeCheck(TreeQuality.Adequate)
+        // Adequate *because* of the exemption: text OCR finds outside the tree can still overturn it (11-22, OCR).
+        return TreeCheck(TreeQuality.Adequate, if (unlabeled) RICH_EXEMPT else null)
     }
 
     /**
@@ -89,6 +97,9 @@ object TreeAdequacy {
      * A null [missing] (the text could not be read) leaves the verdict undecided rather than guessing adequate.
      */
     fun withText(tree: TreeCheck, missing: List<VisibleTextLine>?): TreeCheck {
+        if (tree.reason == RICH_EXEMPT && missing != null && missing.size >= MISSING_LINES) {
+            return TreeCheck(TreeQuality.Partial, "text_outside_tree")
+        }
         if (tree.quality != null || missing == null) return tree
         return if (missing.size >= MISSING_LINES) {
             TreeCheck(TreeQuality.Partial, "text_outside_tree")

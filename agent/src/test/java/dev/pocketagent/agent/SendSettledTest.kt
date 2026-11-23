@@ -24,6 +24,16 @@ class SendSettledTest {
     }
 
     @Test
+    fun theOwnersOwnFinishIsKeptAndADowngradeIsRecorded() {
+        // 11-22 (OCR): "I finished it myself" is not the model's claim; the record follows a downgrade.
+        val mine = LoopResult.Done("you finished it", ownerFinished = true)
+        assertEquals(mine, SendSettled().verdict(mine, sendsMessage = true))
+        val recorded = mutableListOf<String>()
+        SendSettled().verdict(LoopResult.Done("sent!"), sendsMessage = true, onDowngrade = { recorded += it })
+        assertEquals(listOf(SendSettled.UNCONFIRMED), recorded)
+    }
+
+    @Test
     fun aTaskThatSendsNothingIsUntouched() {
         assertEquals(LoopResult.Done("wifi is on"), SendSettled().verdict(LoopResult.Done("wifi is on"), sendsMessage = false))
     }

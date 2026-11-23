@@ -432,7 +432,8 @@ object PlannerJson {
             // app's screen — so the rule above would clear the recipient and the run would finish without sending.
             // The exception is narrow: the last stage consumes a slot an earlier one produced. A recipient on any
             // other body-less plan is still the Wi-Fi case above.
-            to = if (sendsMessage || (to.isNotEmpty() && subtasks.lastOrNull()?.needs?.isNotEmpty() == true)) to else "",
+            // A last stage that also produces a slot is a lookup, not a fill: it sends nothing (11-22, OCR).
+            to = if (sendsMessage || (to.isNotEmpty() && subtasks.lastOrNull()?.let { it.needs.isNotEmpty() && it.produces == null } == true)) to else "",
             body = if (sendsMessage) body else "",
             steps = steps,
             schedule = schedule,

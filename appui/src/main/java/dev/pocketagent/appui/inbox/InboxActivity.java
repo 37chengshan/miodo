@@ -104,6 +104,10 @@ public final class InboxActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 11-22 (OCR): the screen in front is the one the hooks reach, even after a newer one was destroyed.
+        synchronized (InboxActivity.class) {
+            current = new WeakReference<>(this);
+        }
         ChatA11y.applyRoute(title, route);
     }
 

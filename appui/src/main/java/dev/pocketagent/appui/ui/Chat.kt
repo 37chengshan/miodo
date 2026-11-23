@@ -817,7 +817,8 @@ private fun Conversation(
     var wasAtBottom by remember { mutableStateOf(true) }
     fun jumpToQuote(id: Long) {
         val i = rows.indexOfFirst { it.id == id }
-        if (i >= 0) { wasAtBottom = false; scope.launch { list.animateScrollToItem(i) }; litRow = id }
+        // 11-22 (OCR): a jump that cannot leave the bottom (a short thread) must not stop following new rows.
+        if (i >= 0) { wasAtBottom = false; scope.launch { list.animateScrollToItem(i); wasAtBottom = !list.canScrollForward }; litRow = id }
     }
     // Follow new rows only while you are at the bottom or just sent something; reading back keeps its place
     // and a "new message" button appears instead.
