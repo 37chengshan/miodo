@@ -197,7 +197,9 @@ internal fun mascotFor(s: CallUi) = when (s) {
     is CallUi.Listening -> MascotState.Listening
     CallUi.Thinking -> MascotState.Thinking
     is CallUi.Speaking -> MascotState.Talking
-    is CallUi.Confirm, CallUi.Verifying -> MascotState.Idle
+    // Holding the phone up to the owner: "this is what I will send" (it plays once and stays there).
+    is CallUi.Confirm -> MascotState.PhoneShow
+    CallUi.Verifying -> MascotState.Idle
     is CallUi.Finished -> MascotState.Wave
     is CallUi.Problem -> MascotState.Fail
 }

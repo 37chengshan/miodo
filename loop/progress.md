@@ -109,3 +109,7 @@
   - 5560：选择器四个角色都在；切 7 次 PSS 112→111 MB；阿枫对「meow」回「(tail swish) yip!」。appui 单测全绿。已切回桃桃。
   - 素材问题（给 tt，不阻塞）：阿枫 fail 片段头发变红、可可 peek 片段头发偏浅；桃桃新旧片段眼睛颜色不完全一致（旧 teal / 新偏蓝）。
 - 2026-11-23 04:05 PST 复核后修（318d16f）：打开解码器时被取消会漏一个解码器 + 一个名额（4 次后角色不动、硬件解码器被占），改为 finally 释放、open 不可取消；5560 抽屉快速开关 20 次只占 1 个 codec。静帧按路径加锁；取不到 YUV 图像时记日志并停；任务卡头像除运行中的都改静帧。release 加 ML Kit keep 规则（R8 删了 registrar 构造函数，release 包 OCR 起不来；vivo 基线是 debug 包不受影响）。release 66.2 MB（原 70），debug 104 MB（基线 109）。候选包 /tmp/miodo-predevice/mascot/miodo-mascot-318d16f.apk。MASCOT-SIZE 报告（7bd0206，docs/mascot-size-1123）：Media3 +1 MB，我们自写 MediaCodec ≈0，方案不变；worker 已 retain。
+- 2026-11-23 04:21 PST 角色收尾（loop 续）：
+  - 66b96d2 头像框按角色单独缩放/下移：统一纸箱后桃桃在圆框里小了 ~10%（下巴贴边），阿枫/可可头大、耳朵被切。离线 mock 选参数（桃桃 1.9/0.30 = 旧观感，莓莓 1.75/0.32，阿枫 1.55/0.28，可可 1.55/0.26），5560 四个都看过（loop/specs/mascot-bust-1123.png）。
+  - 通话「确认发送」改用 phone_show（举起手机给你看，播一次停住）；VoiceCallPreview 上 talking / phone_show 都看过（loop/specs/mascot-call-1123.jpg）。confused 暂无自然场景，不硬加。
+  - 结案：首页「还差 N 项」和设置「还差 M 项」各自对应自己列出的项目（3 项 / 6 项），不是 bug。
