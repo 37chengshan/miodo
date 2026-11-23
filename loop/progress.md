@@ -99,3 +99,4 @@
   - 回归（新包）：跨应用 replay Delivered×1；单应用自带 Inbox Delivered×1。第一次跨应用 replay 失败：StagedCrossAppRun.awaitFront 8s 内只 poll 到 1 次（observe 卡住 >8s，紧跟无障碍服务重连之后），未发送、失败即关闭；第二次通过。vivo 冷启动可能遇到，记下。
   - 侧分支（不进明早包）：worker 在做 PhoneGo 6be6d1f/5af9477/5283a24（App 跳到主屏时拉回、空白帧检测）→ port-1123-phonego；MASCOT-SIZE 包体积实验（4×16 动作按现做法 ~85MB+）。
   - 待办：角色不是猫时，文案里的"猫/meow"要跟着换（素材到了再做）；首页"还差 1 项"和设置"还差 3 项"口径不同（首页只数虚拟屏三项），未改。
+  - 01:25 PhoneGo 侧分支完成 9eb6cb0（worktree port-1123-phonego，未合入）：VdEscapeGuard 拉回（2 次上限）+ BlankFrame。合入前要审：它把"黑帧+无窗口"从受保护页改成空白屏等待——FLAG_SECURE 页也是黑帧，需确认等待有上限、不会把受保护页当空白一直等；先上 vivo 看 App 跳屏是否真发生再决定。
