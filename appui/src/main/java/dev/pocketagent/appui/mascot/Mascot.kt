@@ -36,9 +36,11 @@ enum class MascotState(val asset: String, val fallback: MascotState? = null, val
 }
 
 /** The looks the owner can pick. Momo (the cat) always ships; the others appear once their idle frames are packed. */
-enum class MascotCharacter(val id: String) {
+enum class MascotCharacter(val id: String, val bustScale: Float, val bustDrop: Float) {
     // Names are the characters' own (喵办 / Miodo is the app); ids are the asset folder names in tt's video kit.
-    Momo("miodo"), Berry("usagi"), Maple("kitsu"), Cocoa("kuma");
+    // Bust framing: every box is registered to one size, but heads are not one size (the fox and the bear have big
+    // heads and tall ears), so each look has its own zoom and drop: eyes about two thirds down the circle, ears inside.
+    Momo("miodo", 1.9f, 0.30f), Berry("usagi", 1.75f, 0.32f), Maple("kitsu", 1.55f, 0.28f), Cocoa("kuma", 1.55f, 0.26f);
 
     /** Each look's clips: assets/mascot/<id>/<state>.mp4 plus manifest.json (git-ignored; packed by art/tools/pack_mascot.py). */
     val root: String get() = "mascot/${id}"

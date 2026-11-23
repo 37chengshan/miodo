@@ -104,10 +104,11 @@ fun PocketPicture(state: MascotState, side: Dp, modifier: Modifier = Modifier, s
     }
 }
 
-/** The character drawn at 1.7x the frame and pushed down so a round frame cuts it at the chest (as the bear is cut). */
+/** The character zoomed and pushed down (per look, see [MascotCharacter.bustScale]) so a round frame cuts it at the chest. */
 @Composable
 fun MascotBust(state: MascotState, side: Dp, still: Boolean = false, onFinished: () -> Unit = {}) {
-    Mascot(state, Modifier.requiredSize(side * 1.7f).offset(y = side * 0.41f), description = "", still = still, onFinished = onFinished)
+    val c = dev.pocketagent.appui.mascot.MascotLook.character
+    Mascot(state, Modifier.requiredSize(side * c.bustScale).offset(y = side * c.bustDrop), description = "", still = still, onFinished = onFinished)
 }
 
 /** The greeting for the time of day (iOS HomeGreeting: morning from 5, afternoon from 11, evening from 18, late from 23). */
