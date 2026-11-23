@@ -143,7 +143,8 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (over) 12.dp else 10.dp)) {
             when {
                 blue || waits -> Box(Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(if (blue) t.blueSoft else t.amberSoft), contentAlignment = Alignment.TopCenter) {
-                    MascotBust(if (blue) MascotState.PhoneUse else MascotState.Idle, 30.dp)
+                    // Only a running card moves (one decoder each); a list of finished cards stays still.
+                    MascotBust(if (blue) MascotState.PhoneUse else MascotState.Idle, 30.dp, still = !blue)
                 }
                 else -> AppIcon(task.pkg, task.app, 0xFF07C160, 28.dp)
             }
@@ -332,7 +333,7 @@ fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit, enable
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 30.dp) }
+            Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 30.dp, still = true) }
             Column(Modifier.weight(1f)) {
                 BasicText(stringResource(if (a.send) R.string.approve_title else R.string.approve_title_action), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
             }
@@ -371,7 +372,7 @@ fun HandoffCard(done: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 30.dp) }
+            Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 30.dp, still = true) }
             Column(Modifier.weight(1f)) {
                 BasicText(stringResource(R.string.handoff_title), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 BasicText(stringResource(R.string.handoff_reason), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))

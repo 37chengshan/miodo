@@ -125,15 +125,21 @@ internal object MascotClips {
         Clip(path, fps, !once).also { synchronized(clips) { clips[c to s] = it } }
     }
 
+    /** One lock per clip while its first frame decodes: ten pictures of the same still open one decoder, not ten. */
+    private val stillLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
     /** The clip's first frame, decoded once. Null when the clip cannot be decoded at all. */
     fun still(ctx: Context, path: String): ImageBitmap? {
         synchronized(stills) { stills[path] }?.let { return it }
-        val pixels = IntArray(StackedAlpha.SIDE * StackedAlpha.SIDE)
-        val ok = runCatching { MascotClip.open(ctx.assets, path).use { it.next(pixels) } }.getOrDefault(false)
-        if (!ok) return null
-        val image = MascotClip.bitmap().apply { copyPixelsFromBuffer(java.nio.IntBuffer.wrap(pixels)) }.asImageBitmap()
-        synchronized(stills) { stills[path] = image }
-        return image
+        synchronized(stillLocks.computeIfAbsent(path) { Any() }) {
+            synchronized(stills) { stills[path] }?.let { return it }
+            val pixels = IntArray(StackedAlpha.SIDE * StackedAlpha.SIDE)
+            val ok = runCatching { MascotClip.open(ctx.assets, path).use { it.next(pixels) } }.getOrDefault(false)
+            if (!ok) return null
+            val image = MascotClip.bitmap().apply { copyPixelsFromBuffer(java.nio.IntBuffer.wrap(pixels)) }.asImageBitmap()
+            synchronized(stills) { stills[path] = image }
+            return image
+        }
     }
 
     /** `onTrimMemory`: the stills are re-decodable, so a hidden app keeps none of them. */
@@ -169,16 +175,24 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
         val c = MascotClips.get(ctx, character, state) ?: return@LaunchedEffect
         withContext(Dispatchers.Default) { MascotClips.still(ctx, c.path) }?.let { frame = it }
         if (reduceMotion || covered || still || !onScreen || !big) return@LaunchedEffect
-        if (!MascotClips.slots.tryAcquire()) return@LaunchedEffect
-        val clip = withContext(Dispatchers.IO) { runCatching { MascotClip.open(ctx.assets, c.path) }.getOrNull() }
-        if (clip == null) { MascotClips.slots.release(); return@LaunchedEffect }
+        // The permit and the decoder are released in finally whatever happens. The open itself is not cancellable: a
+        // cancelled withContext throws on return and drops its result, which leaked a decoder and a permit every time
+        // the effect restarted mid-open (the drawer opening, the size settling).
+        var acquired = false
+        var clip: MascotClip? = null
         try {
+            if (!MascotClips.slots.tryAcquire()) return@LaunchedEffect
+            acquired = true
+            clip = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { MascotClip.open(ctx.assets, c.path) }.getOrNull() }
+                ?: return@LaunchedEffect
+            if (!isActive) return@LaunchedEffect
+            val playing = clip
             // Three bitmaps in turn: the one on screen, the one the render thread may still be uploading, the one written.
             val bitmaps = Array(3) { MascotClip.bitmap() }
             val pixels = IntArray(StackedAlpha.SIDE * StackedAlpha.SIDE)
             val frameNanos = 1_000_000_000L / c.fps
             var decoded = 0 // the first frame is the still already on screen; the clip is positioned after it
-            withContext(Dispatchers.Default) { clip.next(null) }
+            withContext(Dispatchers.Default) { playing.next(null) }
             var start = -1L
             var ended = false
             while (isActive && !ended) {
@@ -191,10 +205,10 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
                     var rewound = false
                     while (decoded < due) {
                         val last = decoded + 1 == due
-                        if (clip.next(if (last) pixels else null)) { decoded++; got = last; rewound = false; continue }
+                        if (playing.next(if (last) pixels else null)) { decoded++; got = last; rewound = false; continue }
                         // The end of a one-shot, or a loop whose decoder gives nothing even from the start.
                         if (!c.loop || rewound) { ended = true; break }
-                        clip.rewind(); rewound = true
+                        playing.rewind(); rewound = true
                     }
                     if (got) bitmaps[decoded % 3].also { it.copyPixelsFromBuffer(java.nio.IntBuffer.wrap(pixels)) } else null
                 }
@@ -202,8 +216,8 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
             }
             if (ended && !c.loop) finished()
         } finally {
-            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { clip.close() }
-            MascotClips.slots.release()
+            clip?.let { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { it.close() } }
+            if (acquired) MascotClips.slots.release()
         }
     }
     Box(modifier

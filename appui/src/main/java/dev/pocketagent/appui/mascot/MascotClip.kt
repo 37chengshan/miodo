@@ -96,7 +96,15 @@ internal class MascotClip private constructor(
             if (index >= 0) {
                 val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                 if (info.size > 0) {
-                    if (out != null) codec.getOutputImage(index)?.use { convert(it, out) }
+                    if (out != null) {
+                        val image = codec.getOutputImage(index)
+                        if (image == null) {
+                            // No flexible-YUV view of this decoder's output: stale pixels would freeze silently.
+                            codec.releaseOutputBuffer(index, false)
+                            throw IllegalStateException("decoder gives no YUV image (format ${codec.outputFormat})")
+                        }
+                        image.use { convert(it, out) }
+                    }
                     codec.releaseOutputBuffer(index, false)
                     return true
                 }
