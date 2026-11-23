@@ -118,7 +118,7 @@ class LiveOverlay(context: Context) {
         v.setViewTreeLifecycleOwner(o); v.setViewTreeSavedStateRegistryOwner(o)
         v.addView(ComposeView(ctx).apply {
             setContent {
-                CompositionLocalProvider(LocalTint provides Tint(isSystemInDarkTheme())) {
+                CompositionLocalProvider(LocalTint provides Tint(isSystemInDarkTheme()), androidx.compose.foundation.LocalIndication provides dev.pocketagent.appui.glass.PressIndication) {
                     val f by frame.collectAsState()
                     val s by status.collectAsState()
                     val st by stream.collectAsState()

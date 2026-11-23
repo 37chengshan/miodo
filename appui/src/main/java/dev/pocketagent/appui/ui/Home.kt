@@ -182,6 +182,7 @@ private fun ShortcutPill(s: Shortcut, backdrop: Backdrop?, pick: (String) -> Uni
     val t = tint
     val source = remember { MutableInteractionSource() }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val view = androidx.compose.ui.platform.LocalView.current
     var menu by remember { mutableStateOf(false) }
     Box {
     Row(
@@ -190,7 +191,7 @@ private fun ShortcutPill(s: Shortcut, backdrop: Backdrop?, pick: (String) -> Uni
                 // Light mode sits on plain white (tt 2026-11-18): each shortcut is its own card, tinted with its app's colour.
                 else Modifier.brandCard(Color(s.brand), RoundedCornerShape(50)))
             .combinedClickable(source, indication = null, role = Role.Button,
-                onLongClick = if (act != null) ({ haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true; onMenu(true) }) else null) { pick(s.prompt) }
+                onLongClick = if (act != null) ({ haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true; onMenu(true) }) else null) { dev.pocketagent.appui.glass.tick(view); pick(s.prompt) }
             .padding(start = 9.dp, end = 14.dp)
             .semantics { contentDescription = s.app + ", " + s.action },
         verticalAlignment = Alignment.CenterVertically,

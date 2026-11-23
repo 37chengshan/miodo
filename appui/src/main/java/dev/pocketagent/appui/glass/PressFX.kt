@@ -6,8 +6,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
@@ -21,29 +19,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import kotlinx.coroutines.launch
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.unit.dp
 
-/** Press-down depth for every tappable surface: 0.96 + darken. */
+/** Press-down depth for every tappable surface. */
 private const val DefaultPressScale = 0.96f
-
-/** How much ink is laid over a pressed surface. Small enough to read as "pushed", not as a state. */
-private const val PressDimAlpha = 0.07f
 
 /** Strong ease-out, the same curve as --ease-out on the web. */
 private val PressEase = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
@@ -52,21 +42,21 @@ private val PressEase = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
 private const val MinPressMs = 110L
 
 /**
- * Presses down to [scaleDown] (0.96) and lays a 7% ink veil over itself while [interactionSource] is pressed.
+ * Presses down to [scaleDown] (0.96) while [interactionSource] is pressed, and ticks once when the tap lands.
+ * tt 11-23: no press may ever show a grey block, so there is no veil any more — only the surface's own shrink.
  * The ramp is a 100ms tween so the first frame after `DOWN` already shows movement; releasing springs back
  * without overshoot (a tap carries no momentum). The value is only read in the layer/draw phase, so a press never
- * recomposes the content. Under reduced motion the scale is
- * skipped and only the veil remains, because the veil is feedback rather than decoration.
+ * recomposes the content.
  */
 fun Modifier.pressableScale(
     interactionSource: MutableInteractionSource,
     scaleDown: Float = DefaultPressScale,
-    /**
-     * Outline of the veil. Pass the surface's own shape whenever this node is not already clipped to it: a hit box
-     * larger than a rounded pill used to show the veil as a hard dark rectangle.
-     */
-    shape: Shape = RectangleShape,
+    /** Kept for callers; nothing is drawn in it any more. */
+    @Suppress("UNUSED_PARAMETER") shape: Shape = RectangleShape,
+    /** tt 11-23: every button and switch answers with a light tick when the tap lands (not on a cancelled press). */
+    haptic: Boolean = true,
 ): Modifier = composed {
+    val view = androidx.compose.ui.platform.LocalView.current
     // A press is held on screen for at least [MinPressMs]. Inside a scrolling page Compose delays the press until
     // it knows the finger is not scrolling, so on a quick tap press and release arrive together and the feedback
     // lasted less than a frame.
@@ -77,6 +67,7 @@ fun Modifier.pressableScale(
             when (interaction) {
                 is PressInteraction.Press -> { downAt = System.nanoTime(); pressed = true }
                 is PressInteraction.Release, is PressInteraction.Cancel -> {
+                    if (haptic && interaction is PressInteraction.Release) tick(view)
                     val heldMs = (System.nanoTime() - downAt) / 1_000_000
                     if (heldMs < MinPressMs) delay(MinPressMs - heldMs)
                     pressed = false
@@ -85,87 +76,77 @@ fun Modifier.pressableScale(
         }
     }
     val reduced = rememberReducedMotion()
-    val ink = glassPalette.ink
     val press = animateFloatAsState(
         targetValue = if (pressed) 1f else 0f,
         animationSpec = if (pressed) tween(100, easing = PressEase) else spring(dampingRatio = 1f, stiffness = 620f, visibilityThreshold = 0.001f),
         label = "press",
     )
-    this
-        .graphicsLayer {
-            val scale = if (reduced) 1f else 1f - (1f - scaleDown) * press.value
-            scaleX = scale; scaleY = scale
-        }
-        .drawWithContent {
-            val p = press.value
-            if (p <= 0f || shape !== RectangleShape) drawContent()
-            if (p > 0f) {
-                val veil = ink.copy(alpha = PressDimAlpha * p)
-                if (shape === RectangleShape) veilOverContent(veil)
-                else drawOutline(shape.createOutline(size, layoutDirection, this), veil)
-            }
-        }
+    this.graphicsLayer {
+        // Reduced motion: the shrink is the feedback, so it stays, only shallower.
+        val depth = if (reduced) (1f - scaleDown) / 2f else 1f - scaleDown
+        val scale = 1f - depth * press.value
+        scaleX = scale; scaleY = scale
+    }
+}
+
+/** The one tap tick (light, the keyboard's). Silent when the owner turned touch feedback off system-wide. */
+internal fun tick(view: android.view.View) {
+    view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
 }
 
 /**
- * Darkens only the pixels this node has already drawn (SrcAtop in a layer), so a press on a rounded card, a pill
- * or a glyph darkens that shape — never the node's square bounds.
+ * The app-wide indication for plain `clickable`s (replaces the platform's grey square): the pressed thing shrinks a
+ * little inside its own bounds and the phone ticks when the tap lands. Nothing is ever painted over it (tt 11-23:
+ * 严禁方块阴影). Installed once at each Compose root: `CompositionLocalProvider(LocalIndication provides PressIndication)`.
  */
-internal fun ContentDrawScope.veilOverContent(veil: Color) {
-    drawIntoCanvas { it.saveLayer(Rect(Offset.Zero, size), Paint()) }
-    drawContent()
-    drawRect(veil, blendMode = BlendMode.SrcAtop)
-    drawIntoCanvas { it.restore() }
-}
+object PressIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = ShrinkNode(interactionSource)
+    override fun equals(other: Any?) = other === this
+    override fun hashCode() = 1
 
-/**
- * The app-wide indication for plain `clickable`s (replaces Material's square ripple): the same veil as
- * [pressableScale], laid over the content's own shape.
- */
-/** Install once: `CompositionLocalProvider(LocalIndication provides PressIndication(palette.ink))`. */
-class PressIndication(private val ink: Color) : IndicationNodeFactory {
-    override fun create(interactionSource: InteractionSource): DelegatableNode = VeilNode(interactionSource, ink)
-    override fun equals(other: Any?) = other is PressIndication && other.ink == ink
-    override fun hashCode() = ink.hashCode()
-
-    private class VeilNode(private val source: InteractionSource, private val ink: Color) : Modifier.Node(), DrawModifierNode {
-        private val dim = androidx.compose.animation.core.Animatable(0f)
+    private class ShrinkNode(private val source: InteractionSource) : Modifier.Node(), DrawModifierNode,
+        androidx.compose.ui.node.CompositionLocalConsumerModifierNode {
+        private val k = androidx.compose.animation.core.Animatable(0f)
         override fun onAttach() {
             coroutineScope.launch {
+                var downAt = 0L
                 source.interactions.collect { i ->
                     when (i) {
-                        is PressInteraction.Press -> launch { dim.animateTo(1f, tween(100)) }
-                        is PressInteraction.Release, is PressInteraction.Cancel -> launch { dim.animateTo(0f, tween(220)) }
+                        is PressInteraction.Press -> { downAt = System.nanoTime(); launch { k.animateTo(1f, tween(100, easing = PressEase)) } }
+                        is PressInteraction.Release, is PressInteraction.Cancel -> {
+                            if (i is PressInteraction.Release) tick(currentValueOf(androidx.compose.ui.platform.LocalView))
+                            launch {
+                                val heldMs = (System.nanoTime() - downAt) / 1_000_000
+                                if (heldMs < MinPressMs) delay(MinPressMs - heldMs)
+                                k.animateTo(0f, spring(dampingRatio = 1f, stiffness = 620f))
+                            }
+                        }
                     }
                 }
             }
         }
         override fun ContentDrawScope.draw() {
-            val k = dim.value
-            if (k <= 0f) drawContent() else veilOverContent(ink.copy(alpha = PressDimAlpha * k))
+            val p = k.value
+            if (p <= 0f) { drawContent(); return }
+            // Wide things (a list row) shrink by a few pixels, not 4 % of their width.
+            val dx = minOf(size.width * (1f - DefaultPressScale), 8.dp.toPx()) * p
+            val s = 1f - dx / size.width.coerceAtLeast(1f)
+            scale(s, s, center) { this@draw.drawContent() }
         }
     }
 }
 
-/**
- * Indication-free click with the press feedback above. Haptics are **off by default** (a buzz only for a
- * meaningful confirmation such as sending, answering or saving); pass
- * `haptic = true` on those, and leave the rest silent so the phone does not rattle while you browse.
- */
+/** Indication-free click with the press feedback above (shrink, and a tick when the tap lands — tt 11-23). */
 fun Modifier.pressableClick(
     enabled: Boolean = true,
     scaleDown: Float = DefaultPressScale,
-    haptic: Boolean = false,
+    haptic: Boolean = true,
     /** See [pressableScale]. */
     shape: Shape = RectangleShape,
     onClick: () -> Unit,
 ): Modifier = composed {
     val source = remember { MutableInteractionSource() }
-    val haptics = LocalHapticFeedback.current
     this
-        .pressableScale(source, scaleDown, shape)
-        .clickable(interactionSource = source, indication = null, enabled = enabled) {
-            if (haptic) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
-        }
+        .pressableScale(source, scaleDown, shape, haptic)
+        .clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
 }

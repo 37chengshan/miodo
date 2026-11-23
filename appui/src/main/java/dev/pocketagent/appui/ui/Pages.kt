@@ -14,8 +14,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
@@ -55,6 +59,47 @@ fun GroupedPage(title: String, onBack: (() -> Unit)?, content: @Composable Colum
     }
 }
 
+/** iOS's push curve (UINavigationController): quick to leave, long settle, no overshoot. */
+internal val PushEase = androidx.compose.animation.core.CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+internal const val PUSH_MS = 380
+
+/**
+ * iOS push navigation between full pages (tt 11-23: the settings sub-pages crossfaded and the drawer showed through).
+ *
+ * Forward: the new page slides in over the whole width from the right edge, on top; the page under it drifts a
+ * third to the left and dims a little. Back is the exact mirror, the leaving page staying on top. Every page is
+ * opaque ([background]), so nothing underneath ever shows through, and nothing fades. [forward] tells a push from
+ * a pop. Reduced motion: a straight cut.
+ */
+@Composable
+fun <T> PushContent(target: T, forward: Boolean, modifier: Modifier = Modifier, background: Color = tint.page, label: String = "push", content: @Composable (T) -> Unit) {
+    val reduce = dev.pocketagent.appui.glass.rememberReducedMotion()
+    val fwd by androidx.compose.runtime.rememberUpdatedState(forward)
+    androidx.compose.animation.AnimatedContent(target, modifier, transitionSpec = {
+        if (reduce) return@AnimatedContent (androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None)
+        val move = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(PUSH_MS, easing = PushEase)
+        val t = if (fwd) androidx.compose.animation.slideInHorizontally(move) { it } togetherWith androidx.compose.animation.slideOutHorizontally(move) { -it / 3 }
+            else androidx.compose.animation.slideInHorizontally(move) { -it / 3 } togetherWith androidx.compose.animation.slideOutHorizontally(move) { it }
+        // The page that moves the full width is always the one on top.
+        t.targetContentZIndex = if (fwd) 1f else -1f
+        t using null
+    }, label = label) { page ->
+        // The page underneath (leaving on a push, arriving on a pop) is the one that dims.
+        val dim = transition.animateFloat(label = "pushDim", transitionSpec = { androidx.compose.animation.core.tween(PUSH_MS, easing = PushEase) }) { s ->
+            when (s) {
+                androidx.compose.animation.EnterExitState.Visible -> 0f
+                androidx.compose.animation.EnterExitState.PreEnter -> if (fwd) 0f else 0.10f
+                androidx.compose.animation.EnterExitState.PostExit -> if (fwd) 0.10f else 0f
+            }
+        }
+        Box(Modifier.fillMaxSize().background(background).drawWithContent {
+            drawContent()
+            val k = dim.value
+            if (k > 0f) drawRect(Color.Black.copy(alpha = k))
+        }) { content(page) }
+    }
+}
+
 /** A titled card of rows; the footer is the one place for a sentence of explanation. */
 @Composable
 fun Section(header: String? = null, footer: String? = null, rows: @Composable ColumnScope.() -> Unit) {
@@ -89,10 +134,12 @@ fun SettingRow(
     val t = tint
     val src = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    // The row darkens while held (a list row has no room to shrink); fades back on release.
-    val veil by androidx.compose.animation.animateColorAsState(if (pressed) t.tertiaryFill else Color.Transparent, androidx.compose.animation.core.tween(if (pressed) 60 else 220), label = "row")
-    Column(Modifier.fillMaxWidth().background(veil).then(if (onClick != null) Modifier.clickable(src, null, role = Role.Button, onClick = onClick) else Modifier)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+    val view = androidx.compose.ui.platform.LocalView.current
+    // tt 11-23: no grey row any more. While held only the row's own words and marks fade (as an iOS text button
+    // does); the card behind them never changes colour. Back in 220 ms.
+    val ink by androidx.compose.animation.core.animateFloatAsState(if (pressed) .45f else 1f, androidx.compose.animation.core.tween(if (pressed) 60 else 220), label = "row")
+    Column(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(src, null, role = Role.Button) { dev.pocketagent.appui.glass.tick(view); onClick() } else Modifier)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).graphicsLayer { alpha = ink }.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (leading != null) { leading(); Spacer(Modifier.width(12.dp)) }
             TitleValue(
@@ -171,7 +218,7 @@ fun MainButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = 
     val src = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Box(
-        modifier.fillMaxWidth().heightIn(min = 50.dp).pressableScale(src, shape = CircleShape).clip(CircleShape)
+        modifier.fillMaxWidth().heightIn(min = 50.dp).pressableScale(src, shape = CircleShape, haptic = false).clip(CircleShape)
             .background(if (enabled) t.solid else t.tertiaryFill)
             .clickable(src, null, enabled = enabled, role = Role.Button) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); onClick() },
         contentAlignment = Alignment.Center,

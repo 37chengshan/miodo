@@ -125,6 +125,17 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // keeps the old "stop while busy" button.
     val canQueue = session !is dev.pocketagent.appui.proto.FakeSession
     val home = !ui.started
+    // A3 (vivo 11-23): a conversation reopened from the drawer arrives whole, and the home greeting used to cross-fade
+    // over its bubbles. A batch from empty is a reopen: the greeting is simply gone. Plain holders, read while drawing.
+    val reopened = remember { booleanArrayOf(false) }
+    val lastRows = remember { intArrayOf(ui.rows.size) }
+    run {
+        val n = ui.rows.size
+        // A send arrives as the owner's line plus a live thought; anything else arriving into an empty page is a reopen.
+        val live = (ui.rows.lastOrNull() as? Row.Thought)?.endedAt == null && ui.rows.lastOrNull() is Row.Thought
+        if (n == 0) reopened[0] = false else if (lastRows[0] == 0 && !live) reopened[0] = true
+        lastRows[0] = n
+    }
     // Photo thumbnails are display-only (the M1 planner never sees them), kept by the id of the row they went with.
     val pics = remember { mutableStateMapOf<Long, List<androidx.compose.ui.graphics.ImageBitmap>>() }
     // A new conversation starts its row ids again, so old thumbnails must not carry over.
@@ -457,7 +468,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     // same read decides (rise -> translationY) settles into a two-value flip that recomposed this
                     // whole page on every frame, for as long as the chat was open.
                     Box(Modifier.padding(bottom = 4.dp).size(HomeMotion.homeAvatar).onGloballyPositioned { homeRaw = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f) })
-                    Box(Modifier.graphicsLayer { val k = flight.value; alpha = 1f - k; translationY = if (reduce) 0f else -rise * k }) { HomeGreeting() }
+                    Box(Modifier.graphicsLayer { val k = flight.value; alpha = if (reopened[0]) 0f else 1f - k; translationY = if (reduce) 0f else -rise * k }) { HomeGreeting() }
                 }
 
                 // Anchored to the bottom, not pushed down by the greeting: with the keyboard up there is no room for both.
@@ -767,7 +778,7 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
             Box(Modifier.heightIn(min = 24.dp).graphicsLayer { val k = landing.value; alpha = k; scaleX = 0.9f + 0.1f * k; scaleY = scaleX }) {
                 NameMenu(status, onDismiss = { menu = false }, rename = { menu = false; onRename() }, visible = menu, onLook = onLook, ctxApp = androidx.compose.ui.platform.LocalContext.current.applicationContext)
                 if (landed) BasicText(agentName(),
-                    Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); menu = !menu }.liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
+                    Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names)) { menu = !menu }.liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     style = TextStyle(color = t.label, fontSize = IosType.caption, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
@@ -860,11 +871,17 @@ private fun Conversation(
     var seenUserId by remember { mutableStateOf(lastUserId) }
     /** A send, until something else moves the view: the one event that scrolls even from further up. */
     var justSent by remember { mutableStateOf(false) }
+    // A7 (vivo 11-23): a reopened chat (a batch of rows at once) lands at its end in one step; animating there scrolled
+    // the whole conversation past the eye, the "jolt" on opening.
+    var seenSize by remember { mutableIntStateOf(shown.size) }
     LaunchedEffect(shown.size, ui.thinking, lastUserId) {
         val sent = lastUserId != null && lastUserId != seenUserId
+        val batch = shown.size - seenSize > 2
         seenUserId = lastUserId
+        seenSize = shown.size
         justSent = sent
         if (shown.isEmpty()) return@LaunchedEffect
+        if (batch && !sent) { list.scrollToItem(shown.size); wasAtBottom = true; return@LaunchedEffect }
         // sent: always. A new row: only if you were already at the bottom.
         if (sent || wasAtBottom) list.animateScrollToItem(shown.size) else unseen = true
     }
@@ -884,18 +901,19 @@ private fun Conversation(
     // arrives, leaves or grows, so nothing jumps.
     val reduce = rememberReducedMotion()
     val sides = remember(shown) { shown.map { bubbleSide(it) } }
-    // Walkthrough 11-20: rows scrolled up under the bar and the notice were cut hard (at 2x the name sat on a
-    // bubble's text). The list fades out over the bar's band instead — a mask, so any backdrop shows through.
+    // tt 11-23: the picture and the glass buttons float over the thread, which scrolls on underneath them (it used to
+    // be faded out before it reached the bar, so the bar read as a wall). Only a soft top edge stays (iOS's scroll
+    // edge): gone under the status bar, half there behind the buttons, whole from the bar's lower edge. A mask, so
+    // the light behind shows through, and the glass refracts what passes under it.
+    val statusTop = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
     LazyColumn(Modifier.fillMaxSize()
         .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
-            // Scrolled: the fade reaches past the notice's lower edge too. At rest the first row starts at topPad and
-            // must not be dimmed.
-            val pad = topPad.toPx()
-            val (from, to) = if (list.canScrollBackward) (pad - 8.dp.toPx()) to (pad + 40.dp.toPx()) else (pad * 0.55f) to pad
-            drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black, startY = from, endY = to),
-                blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+            val bar = (topPad.toPx() - 8.dp.toPx()).coerceAtLeast(statusTop + 1f)
+            drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(
+                0f to Color.Transparent, (statusTop / bar) to Color.Transparent, ((statusTop + bar) / 2f / bar) to Color.Black.copy(alpha = .3f), 1f to Color.Black,
+                startY = 0f, endY = bar), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
         },
         state = list, contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 16.dp, end = 16.dp)) {
         itemsIndexed(shown, key = { _, it -> it.id }) { i, row ->

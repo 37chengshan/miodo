@@ -2,7 +2,6 @@ package dev.pocketagent.appui
 
 import android.content.Intent
 import androidx.compose.foundation.background
-import androidx.compose.animation.togetherWith
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import android.os.Bundle
 import kotlinx.coroutines.delay
@@ -21,7 +20,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -313,6 +311,8 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(
                 LocalTint provides t,
                 LocalNames provides names,
+                // tt 11-23: no press anywhere may show a grey square; every plain clickable shrinks and ticks instead.
+                androidx.compose.foundation.LocalIndication provides dev.pocketagent.appui.glass.PressIndication,
                 LocalGlassPalette provides GlassPalette(isDark = dark, card = t.card, ink = t.label, canvasGrouped = t.page, accent = t.blue, highlight = t.amber, tint = t.blueSoft),
             ) {
                 val prefs = remember { getSharedPreferences("app", MODE_PRIVATE) }
@@ -363,6 +363,7 @@ class MainActivity : ComponentActivity() {
                 val fix = rememberFixer(openModel = { settingsAtModel = true; settingsAtPairing = false; settings = true }, openPairing = { settingsAtPairing = true; settingsAtModel = false; settings = true })
                 // The chat stays composed under settings / welcome; once they have fully slid in, its motion stops.
                 var settingsCover by remember { mutableStateOf(false) }
+                var schedules by remember { mutableStateOf(false) }
                 var welcomeCover by remember { mutableStateOf(false) }
                 LaunchedEffect(welcomed) { if (!welcomed) kotlinx.coroutines.delay(400); welcomeCover = !welcomed }
                 val covered = settingsCover || welcomeCover
@@ -378,7 +379,8 @@ class MainActivity : ComponentActivity() {
                             onDelete = { chat -> if (chats.delete(session, chat) == ChatAction.RunningNeedsStop) {
                                 pending = PendingConfirm(ConfirmKind.DeleteChat) { chats.delete(session, chat, confirmed = true) }
                             } },
-                            onSettings = { settingsAtModel = false; settingsAtPairing = false; settings = true }) },
+                            onSettings = { settingsAtModel = false; settingsAtPairing = false; settings = true },
+                            onSchedules = { drawer = false; schedules = true }) },
                     ) {
                         CompositionLocalProvider(LocalCovered provides covered) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ (session as FakeSession).next() }) else null, initialDraft = draft,
                             onMenu = { chats.keep(session); drawer = true }, onNew = { if (session.started) requestNew() else hint = needsInput },
@@ -413,6 +415,12 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     }
+                    // tt 11-23: its own page from the drawer, pushed in from the right while the drawer closes (Poki's show()).
+                    AnimatedVisibility(schedules,
+                        enter = androidx.compose.animation.slideInHorizontally(tween(dev.pocketagent.appui.ui.PUSH_MS, easing = dev.pocketagent.appui.ui.PushEase)) { it },
+                        exit = androidx.compose.animation.slideOutHorizontally(tween(dev.pocketagent.appui.ui.PUSH_MS, easing = dev.pocketagent.appui.ui.PushEase)) { it }) {
+                        Box(Modifier.fillMaxSize().background(t.page)) { dev.pocketagent.appui.ui.SchedulesPage(dev.pocketagent.appui.SessionHolder.session?.scheduled) { schedules = false } }
+                    }
                     RisingSheet(settings, onDismiss = { settings = false }, onSettled = { settingsCover = it }) {
                         androidx.compose.runtime.key(settingsAtModel, settingsAtPairing, settingsStart) { SettingsScreen(onClose = { settings = false; settingsStart = null }, onWelcome = { settings = false; settingsStart = null; drawer = false; welcomed = false }, startAtModel = settingsAtModel, startAtPairing = settingsAtPairing, startAt = settingsStart) }
                     }
@@ -420,11 +428,7 @@ class MainActivity : ComponentActivity() {
                     AnimatedVisibility(!welcomed, enter = fadeIn(tween(Motion.fadeMs, easing = Motion.easeOut))) {
                         val welcomeStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                         // AUDIT B7: the model page pushes in from the side like a settings sub-page, not a hard cut.
-                        androidx.compose.animation.AnimatedContent(modelFromWelcome, transitionSpec = {
-                            val forward = targetState
-                            (androidx.compose.animation.slideInHorizontally(tween(320)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(220))) togetherWith
-                                (androidx.compose.animation.slideOutHorizontally(tween(320)) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(160)))
-                        }, label = "welcomeModel", modifier = Modifier.fillMaxSize().background(t.page)) { atModel ->
+                        dev.pocketagent.appui.ui.PushContent(modelFromWelcome, forward = modelFromWelcome, Modifier.fillMaxSize(), label = "welcomeModel") { atModel ->
                             if (atModel) SettingsScreen(onClose = { modelFromWelcome = false }, onWelcome = { modelFromWelcome = false }, startAtModel = true)
                             // Coming back lands on the page it left (the checklist), not page 1.
                             else welcomeStates.SaveableStateProvider("welcome") { Welcome(onDone = { prefs.edit().putBoolean("welcomed", true).apply(); welcomed = true }, openModel = { modelFromWelcome = true }) }

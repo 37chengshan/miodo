@@ -184,7 +184,7 @@ fun Composer(
                 val plusSource = remember { MutableInteractionSource() }
                 val turn by animateFloatAsState(if (menu) 45f else 0f, spring(.6f, 500f), label = "plusTurn")
                 Box(Modifier.size(40.dp).pressableScale(plusSource, shape = CircleShape).clip(CircleShape)
-                    .clickable(plusSource, null, enabled = attachments.size < MOST, role = Role.Button) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); menu = !menu }
+                    .clickable(plusSource, null, enabled = attachments.size < MOST, role = Role.Button) { menu = !menu }
                     .semantics { contentDescription = ctx.getString(R.string.cd_add) }, contentAlignment = Alignment.Center) {
                     GlyphIcon(Glyph.Plus, t.label, Modifier.graphicsLayer { rotationZ = turn }, size = 21.dp)
                 }
@@ -227,7 +227,7 @@ fun Composer(
                 .combinedClickable(source, null, enabled = !callBlocked, role = Role.Button,
                     onLongClickLabel = if (mode == 1 && sendWith != null) ctx.getString(R.string.run_once) else null,
                     onLongClick = if (mode == 1 && sendWith != null) ({ haptics.performHapticFeedback(HapticFeedbackType.LongPress); modeMenu = true }) else null,
-                ) { when (mode) { 1 -> { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); send() }; 2 -> stop(); else -> (onVoiceCall ?: talk)() } }
+                ) { when (mode) { 1 -> send(); 2 -> stop(); else -> (onVoiceCall ?: talk)() } }
                 .semantics {
                     contentDescription = ctx.getString(when { mode == 2 -> R.string.cd_stop; mode == 1 -> R.string.cd_send; onVoiceCall != null -> R.string.cd_voice_call; else -> R.string.cd_talk })
                     if (callBlocked) stateDescription = voiceCallBusy.orEmpty()
