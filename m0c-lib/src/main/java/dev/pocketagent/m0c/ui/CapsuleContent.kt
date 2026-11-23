@@ -84,7 +84,8 @@ sealed interface CapsuleState {
     data class Working(val step: String, val index: Int = 0, val total: Int = 0) : CapsuleState
     /** The task ended: ok = done, otherwise failed or stopped. Shown briefly, then the capsule goes. */
     data class Finished(val ok: Boolean, val text: String) : CapsuleState
-    data class Review(val facts: List<Fact>) : CapsuleState {
+    /** [send] false: a sensitive tap that sends nothing; the title says "check before tapping". */
+    data class Review(val facts: List<Fact>, val send: Boolean = true) : CapsuleState {
         val allVerified: Boolean get() = facts.all { it.value != null }
     }
 }
@@ -240,7 +241,7 @@ private fun ReviewCard(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             BasicText(
-                stringResource(R.string.capsule_review_title),
+                stringResource(if (review.send) R.string.capsule_review_title else R.string.capsule_review_title_action),
                 style = TextStyle(color = c.ink, fontSize = Type.title, fontWeight = FontWeight.SemiBold),
                 modifier = Modifier.weight(1f),
             )

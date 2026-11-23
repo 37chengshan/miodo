@@ -56,13 +56,23 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
                 "recipient" to d.recipient,
                 "body" to d.body,
             )
-            val card = CapsuleState.Review(
-                listOf(
-                    Fact(service.getString(R.string.capsule_fact_app), appLabel(approval.targetDigest.pkg)),
-                    Fact(service.getString(R.string.capsule_fact_recipient), d.recipient.ifBlank { null }),
-                    Fact(service.getString(R.string.capsule_fact_body), d.body.ifEmpty { null }),
-                ),
-            )
+            val app = Fact(service.getString(R.string.capsule_fact_app), appLabel(approval.targetDigest.pkg))
+            // 11-22: a tap that is not a send has no recipient or message; it names the control it will press, and
+            // a blank recipient no longer reads as "cannot verify" with no Allow button.
+            val card = if (approval.isSend) {
+                CapsuleState.Review(
+                    listOf(
+                        app,
+                        Fact(service.getString(R.string.capsule_fact_recipient), d.recipient.ifBlank { null }),
+                        Fact(service.getString(R.string.capsule_fact_body), d.body.ifEmpty { null }),
+                    ),
+                )
+            } else {
+                CapsuleState.Review(
+                    listOf(app, Fact(service.getString(R.string.capsule_fact_action), approval.action.target.label?.ifBlank { null })),
+                    send = false,
+                )
+            }
             review = card
             // The chat shows its own card; the capsule's is for when the owner is elsewhere.
             if (!OwnChatVisibility.visible) host.show(card)

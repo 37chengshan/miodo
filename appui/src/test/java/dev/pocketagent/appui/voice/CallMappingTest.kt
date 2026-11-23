@@ -48,6 +48,14 @@ class CallMappingTest {
     // ---- new lines are spoken, history is not ------------------------------------------------
 
     @Test
+    fun aTapThatSendsNothingIsReadAsTheControlNotAsAMessage() {
+        // 11-22: a cross-app run's non-send sensitive tap has no recipient or body to read out.
+        val tap = Waiting.Approve(app = "M0 Inbox", to = "", body = "", requestId = 2, send = false, action = "删除")
+        assertEquals("我要在M0 Inbox里点「删除」，这一步不发消息。说「确认」或者点按钮。", CallMapping.approvePrompt(tap))
+        assertEquals(ConfirmAnswer.CONFIRMED, dev.pocketagent.voice.ConfirmPhrases().classify("确认"))
+    }
+
+    @Test
     fun onlyTheNewestUnspokenAssistantLineIsRead() {
         val rows = listOf(Row.User(1, "发消息"), assistant(2, "好的"), assistant(3, "正在发送"))
         val fresh = CallMapping.newAssistantLine(rows, byId = 2)

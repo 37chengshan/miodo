@@ -236,5 +236,6 @@ object SendProblemCopy {
         SendProblem.AmbiguousConversation -> TextKey.SendRefusedAmbiguousConversation
         SendProblem.AlreadyPending -> TextKey.SendRefusedAlreadyPending
         SendProblem.LedgerUnavailable -> TextKey.SendRefusedLedgerUnavailable
+        SendProblem.UnrecognisedControl -> TextKey.SendRefusedUnrecognisedControl
     }
 }

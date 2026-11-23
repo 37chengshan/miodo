@@ -101,6 +101,7 @@
     <string name="agent_send_refused_ambiguous_conversation">我没有点发送：打开了好几个同名会话，我分不清是哪一个，请对着正确的会话重新确认</string>
     <string name="agent_send_refused_already_pending">我没有点发送：这段话可能已经发出去了，未确认前我不会重发，请先去那个会话看一眼</string>
     <string name="agent_send_refused_ledger_unavailable">我没有点发送：发件记录没能保存下来，没记录就发出去可能会重复，请重新确认一次</string>
+    <string name="agent_send_refused_unrecognised_control">我没有点：认不出这个按钮是不是「发送」，所以什么都没发。你可以自己点发送</string>
     <string name="agent_trigger_reminder_title">提醒</string>
     <string name="agent_trigger_not_started">这条定时任务没能开始：%1$s</string>
     <string name="agent_trigger_finished">定时任务已完成。</string>

@@ -206,6 +206,7 @@ class ApprovalEngine(
         // M08c: every send is the owner's own confirmation, whatever the approval mode would otherwise do. The
         // guard identifies the send class from the pre-card screen; the field is what the authenticator consumes.
         val requiresHuman = config.sendGuard.requiresOwner(boundRequest, observation)
+        val isSend = config.sendGuard === SendGuard.NONE || config.sendGuard.isSend(boundRequest, observation)
         val approval = Approval(
             approvalId = approvalIdFor(request.actionId),
             taskId = taskId,
@@ -223,6 +224,7 @@ class ApprovalEngine(
             // replaced or rebound mid-approval cannot inherit the permission.
             displayBinding = gate.bindingFor(boundRequest.target.displayId),
             requiresHumanConfirmation = requiresHuman,
+            isSend = isSend,
         )
         // M08c: the conversation is bound against this exact observation, before the card exists: an approval
         // process that lands on a same-named conversation afterwards cannot rebind what the owner saw.

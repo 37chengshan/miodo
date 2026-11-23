@@ -114,11 +114,23 @@ class CrossAppSendStageTest {
     @Test
     fun theSendCardShowsOnlyTheComposedWords() {
         // 11-22 (OCR): the loop can still edit the box after the stage's check; the card must not carry new words.
-        assertEquals(null, CrossAppSendStage.cardProblem(composed, pkgB, screen()))
-        assertEquals(dev.pocketagent.engine.SendProblem.BodyChanged, CrossAppSendStage.cardProblem(composed, pkgB, screen(body = "hello!")))
-        assertEquals(dev.pocketagent.engine.SendProblem.NotApproved, CrossAppSendStage.cardProblem(null, pkgB, screen()))
+        assertEquals(null, CrossAppSendStage.cardProblem(composed, pkgB, screen(), isSend = true))
+        assertEquals(dev.pocketagent.engine.SendProblem.BodyChanged, CrossAppSendStage.cardProblem(composed, pkgB, screen(body = "hello!"), isSend = true))
+        assertEquals(dev.pocketagent.engine.SendProblem.NotApproved, CrossAppSendStage.cardProblem(null, pkgB, screen(), isSend = true))
         val dialog = screen().copy(elements = emptyList())
-        assertEquals("no box on screen, nothing to compare", null, CrossAppSendStage.cardProblem(composed, pkgB, dialog))
+        assertEquals("no box on screen, nothing to compare", null, CrossAppSendStage.cardProblem(composed, pkgB, dialog, isSend = true))
+    }
+
+    @Test
+    fun aSensitiveTapTheSendRulesDoNotRecogniseNeverGetsTheSendStagesCard() {
+        // 11-22: it would be approved by the owner but leave no ledger record, so a retry could send twice.
+        assertEquals(dev.pocketagent.engine.SendProblem.UnrecognisedControl,
+            CrossAppSendStage.cardProblem(composed, pkgB, screen(), isSend = false))
+        assertEquals("even with no box to compare", dev.pocketagent.engine.SendProblem.UnrecognisedControl,
+            CrossAppSendStage.cardProblem(composed, pkgB, screen().copy(elements = emptyList()), isSend = false))
+        assertTrue("the stage's guard asks the real send rules",
+            java.io.File("src/main/java/dev/pocketagent/agent/EngineSession.kt").readText()
+                .contains("observation, isSend(request, observation),"))
     }
 
     @Test

@@ -7,6 +7,8 @@
     <string name="capsule_fact_app">App</string>
     <string name="capsule_fact_recipient">To</string>
     <string name="capsule_fact_body">Message</string>
+    <string name="capsule_review_title_action">Check before tapping</string>
+    <string name="capsule_fact_action">Taps</string>
     <string name="capsule_unverified">Couldn\'t verify on screen</string>
     <string name="capsule_cannot_verify">Something couldn\'t be verified, so I won\'t send it for you.</string>
     <string name="capsule_auth_hint">Allow asks for your fingerprint or PIN</string>

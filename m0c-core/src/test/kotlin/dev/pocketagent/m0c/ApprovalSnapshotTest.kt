@@ -106,6 +106,23 @@ class ApprovalSnapshotTest {
     }
 
     @Test
+    fun theApprovalSaysWhetherTheSendRulesSawASend() {
+        // 11-22: a non-send sensitive tap's card names the control, not a recipient and a message it does not have.
+        val unrecognised = Unrecognised(ownerOnly = true)
+        ScenarioWorld("approval-kind-other").withSendGuard(unrecognised).also { w ->
+            w.onDispatch = { w.markSent(); dev.pocketagent.contracts.ActionResult(ActionStatus.COMPLETED, "fake_input") }
+            w.engine.submit(w.sendTap())
+        }
+        assertEquals(false, unrecognised.seen.single().isSend)
+        val seen = mutableListOf<Approval>()
+        ScenarioWorld("approval-kind-send").withSendGuard(Guard(seen = seen)).also { w ->
+            w.onDispatch = { w.markSent(); dev.pocketagent.contracts.ActionResult(ActionStatus.COMPLETED, "fake_input") }
+            w.engine.submit(w.sendTap())
+        }
+        assertEquals(true, seen.single().isSend)
+    }
+
+    @Test
     fun twoStageEnginesOfOneTaskNeverMintTheSameApprovalId() {
         // 11-22 (OCR): one engine per stage, one task id, a counter each. The bridge routes a result by id alone.
         val ids = listOf("vd-s0-1", "vd-send-1").map { actionId ->

@@ -55,7 +55,9 @@ object CrossAppSendStage {
      * from the new words, which no stage verified came off the other app. Refused before the card exists. A screen
      * with no input box (a dialog over the chat) has no words to compare, and the card for it shows no message.
      */
-    fun cardProblem(composed: ComposedDraft?, pkg: String, screen: Observation): SendProblem? {
+    fun cardProblem(composed: ComposedDraft?, pkg: String, screen: Observation, isSend: Boolean): SendProblem? {
+        // The stage's one job is the send itself; any other sensitive tap would be approved without a ledger record.
+        if (!isSend) return SendProblem.UnrecognisedControl
         val draft = composed ?: return SendProblem.NotApproved
         val body = ObservationFacts.body(screen, pkg) ?: return null
         return if (body == draft.body) null else SendProblem.BodyChanged

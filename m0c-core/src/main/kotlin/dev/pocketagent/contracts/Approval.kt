@@ -62,6 +62,14 @@ data class Approval(
      * send guard refuses a send whose answer is not provably the owner's.
      */
     val requiresHumanConfirmation: Boolean = false,
+    /**
+     * Whether the send rules class this action as the press that sends a message; what the card is about.
+     *
+     * A cross-app run puts every sensitive tap in front of the owner, and a tap that is not a send (a delete, a
+     * follow) has no recipient or message: its card says what will be pressed instead (11-22). A host with no send
+     * path keeps the send card it always showed.
+     */
+    val isSend: Boolean = true,
 ) {
     /** True when the monotonic TTL has elapsed at [nowElapsed]. */
     fun isExpired(nowElapsed: Long): Boolean = nowElapsed >= ttlElapsed

@@ -32,6 +32,8 @@
     <string name="fact_app">App</string>
     <string name="fact_to">发给</string>
     <string name="fact_body">内容</string>
+    <string name="approve_title_action">点之前确认</string>
+    <string name="fact_action">要点</string>
     <string name="deny">不允许</string>
     <string name="allow">允许并解锁</string>
     <string name="gallery_next">下一状态</string>
@@ -162,6 +164,7 @@
     <string name="notif_step">第 %1$d/%2$d 步 · %3$s</string>
     <string name="notif_approve">等你确认</string>
     <string name="notif_approve_text">发给「%1$s」之前需要你允许</string>
+    <string name="notif_approve_action_text">点「%1$s」之前需要你允许</string>
     <string name="notif_handoff">轮到你了</string>
     <string name="notif_handoff_text">打开看看需要你做什么</string>
     <string name="notif_public_needs">%1$s 里有一步需要你</string>

@@ -59,7 +59,9 @@ object CallMapping {
      * because truncating the sentence someone is agreeing to is worse than a long sentence.
      */
     fun approvePrompt(approve: Waiting.Approve): String =
-        "我要给${approve.to}发：${approve.body}。说「确认发送」或者点按钮。"
+        if (approve.send) "我要给${approve.to}发：${approve.body}。说「确认发送」或者点按钮。"
+        // 11-22: a sensitive tap that sends nothing; "确认" is one of the accepted phrases.
+        else "我要在${approve.app}里点「${approve.action.ifBlank { "这个按钮" }}」，这一步不发消息。说「确认」或者点按钮。"
 
     /** The line spoken when a task reaches a terminal state, or null while it is still running. */
     fun terminalLine(task: Row.Task): String? = when (task.state) {

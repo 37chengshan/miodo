@@ -334,7 +334,7 @@ fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit, enable
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 30.dp) }
             Column(Modifier.weight(1f)) {
-                BasicText(stringResource(R.string.approve_title), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+                BasicText(stringResource(if (a.send) R.string.approve_title else R.string.approve_title_action), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
             }
         }
         // VD (tt 2026-11-18): the screen the send will happen on, beside what will be sent. The engine leaves the
@@ -347,7 +347,10 @@ fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit, enable
                     .semantics { contentDescription = shot })
             }
             Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(t.fill).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Fact(stringResource(R.string.fact_app), a.app); Fact(stringResource(R.string.fact_to), a.to); Fact(stringResource(R.string.fact_body), a.body)
+                Fact(stringResource(R.string.fact_app), a.app)
+                // 11-22: a sensitive tap that sends nothing names the control; there is no recipient or message.
+                if (a.send) { Fact(stringResource(R.string.fact_to), a.to); Fact(stringResource(R.string.fact_body), a.body) }
+                else Fact(stringResource(R.string.fact_action), a.action.ifBlank { "—" })
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

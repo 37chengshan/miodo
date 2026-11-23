@@ -32,6 +32,8 @@
     <string name="fact_app">App</string>
     <string name="fact_to">To</string>
     <string name="fact_body">Says</string>
+    <string name="approve_title_action">Check before tapping</string>
+    <string name="fact_action">Taps</string>
     <string name="deny">Don’t allow</string>
     <string name="allow">Allow and unlock</string>
     <string name="gallery_next">Next state</string>
@@ -162,6 +164,7 @@
     <string name="notif_step">Step %1$d of %2$d · %3$s</string>
     <string name="notif_approve">Waiting for you</string>
     <string name="notif_approve_text">Needs your OK before sending to “%1$s”</string>
+    <string name="notif_approve_action_text">Needs your OK before tapping “%1$s”</string>
     <string name="notif_handoff">Your turn</string>
     <string name="notif_handoff_text">Open to see what it needs from you</string>
     <string name="notif_public_needs">A step in %1$s needs you</string>

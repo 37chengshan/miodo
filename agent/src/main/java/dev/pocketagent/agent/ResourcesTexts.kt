@@ -152,6 +152,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.SendRefusedAmbiguousConversation -> R.string.agent_send_refused_ambiguous_conversation
         TextKey.SendRefusedAlreadyPending -> R.string.agent_send_refused_already_pending
         TextKey.SendRefusedLedgerUnavailable -> R.string.agent_send_refused_ledger_unavailable
+        TextKey.SendRefusedUnrecognisedControl -> R.string.agent_send_refused_unrecognised_control
         TextKey.TriggerReminderTitle -> R.string.agent_trigger_reminder_title
         TextKey.TriggerNotStarted -> R.string.agent_trigger_not_started
         TextKey.TriggerFinished -> R.string.agent_trigger_finished

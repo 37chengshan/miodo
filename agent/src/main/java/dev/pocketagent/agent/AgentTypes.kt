@@ -119,6 +119,9 @@ sealed interface Waiting {
         val requestId: Long = IDS.incrementAndGet(),
         /** The screen at the moment the approval was asked for: what exactly is being approved. */
         val frame: LiveFrame? = null,
+        /** False for a sensitive tap that sends nothing: the card names [action], the control, instead of a message. */
+        val send: Boolean = true,
+        val action: String = "",
     ) : Waiting
 
     /** Process-local ids for pending approvals; unique per request for the life of the process. */

@@ -85,7 +85,9 @@ class TaskNotifier(context: Context) {
         lastKey = key
         shownTask = task.id
         val (title, text) = if (owner != null) ownerLines(owner) else when (val w = ui.waiting) {
-            is Waiting.Approve -> ctx.getString(R.string.notif_approve) to ctx.getString(R.string.notif_approve_text, w.to)
+            is Waiting.Approve -> ctx.getString(R.string.notif_approve) to
+                if (w.send) ctx.getString(R.string.notif_approve_text, w.to)
+                else ctx.getString(R.string.notif_approve_action_text, w.action.ifBlank { w.app })
             Waiting.Handoff -> ctx.getString(R.string.notif_handoff) to ctx.getString(R.string.notif_handoff_text)
             null -> ctx.getString(R.string.notif_working, task.app) to
                 ctx.getString(R.string.notif_step, step + 1, total, task.steps.getOrNull(step)?.text.orEmpty())

@@ -321,6 +321,7 @@ enum class TextKey {
 
     /** M08c: the send record could not be made durable, so the send was refused rather than left unrecorded. */
     SendRefusedLedgerUnavailable,
+    SendRefusedUnrecognisedControl,
 
     /**
      * M07a: "Temporarily switching to %1$s" — the card line for an app the model added mid-run that the owner's

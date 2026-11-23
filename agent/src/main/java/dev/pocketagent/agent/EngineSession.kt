@@ -283,7 +283,7 @@ class EngineSession(
             override fun onApprovalSnapshot(request: ActionRequest, observation: Observation, approval: Approval?) =
                 sendGuard.onApprovalSnapshot(request, observation, approval)
                     ?: dev.pocketagent.agent.crossapp.CrossAppSendStage.cardProblem(
-                        sendDrafts.composition(), request.target.pkg, observation,
+                        sendDrafts.composition(), request.target.pkg, observation, isSend(request, observation),
                     )
         }
     }
@@ -3198,7 +3198,10 @@ class EngineSession(
                 approvalTimedOut = false
                 val to = payload.optString("to", plan?.to ?: "")
                 val body = payload.optString("body", plan?.body ?: "")
-                mutable.update { it.copy(waiting = Waiting.Approve(app, to, body), mood = Mood.Waiting) }
+                val send = payload.optString("send") != "false"
+                mutable.update {
+                    it.copy(waiting = Waiting.Approve(app, to, body, send = send, action = payload.optString("action")), mood = Mood.Waiting)
+                }
                 // The loop's steps stay: rebuilding them from the plan here wiped every verified action off the card.
                 setTaskState(TaskState.NeedsYou)
             }

@@ -134,6 +134,7 @@ object FixedTexts : Texts {
         TextKey.SendRefusedAmbiguousConversation -> "I did not send: more than one same-named conversation is open, and I cannot tell which one — open the right one and confirm again."
         TextKey.SendRefusedAlreadyPending -> "I did not send: these words to this conversation may already have gone, and I will not repeat them unconfirmed. Check the conversation first."
         TextKey.SendRefusedLedgerUnavailable -> "I did not send: I could not save the send record, and an unrecorded send could go twice. Please confirm again."
+        TextKey.SendRefusedUnrecognisedControl -> "I did not tap it: I could not tell that this button is Send, so nothing was sent. You can tap Send yourself."
         TextKey.TriggerReminderTitle -> "Reminder"
         TextKey.TriggerNotStarted -> "This scheduled task did not start: ${args.getOrNull(0)}"
         TextKey.TriggerFinished -> "Scheduled task finished."

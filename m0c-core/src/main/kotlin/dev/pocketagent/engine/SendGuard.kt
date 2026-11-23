@@ -56,6 +56,15 @@ enum class SendProblem(val wire: String) {
      * only answer that keeps "never send twice" true.
      */
     LedgerUnavailable("send_ledger_unavailable"),
+
+    /**
+     * A sensitive tap where only a send belongs, on a control the send rules do not recognise as one.
+     *
+     * The cross-app send stage exists to press Send once. A press the rules cannot class as a send would get the
+     * owner's card but no write-ahead record, so a retry after an unclear outcome could send twice; it is refused
+     * before the card (11-22).
+     */
+    UnrecognisedControl("send_unrecognised_control"),
 }
 
 interface SendGuard {
