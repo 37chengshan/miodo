@@ -197,6 +197,14 @@ internal class DisplayAgentLoop(
     private val observer: LoopObserver = LoopObserver.NONE,
     private val observe: () -> Observation,
     /**
+     * The pause before one blank read is re-read.
+     *
+     * Defaulted to no wait so every replay and test keeps its exact read sequence; the device wiring
+     * ([dev.pocketagent.agent.DisplayRun]) passes `delay`, which is what makes the re-read mean "give the
+     * screen a moment to draw".
+     */
+    private val blankRetryPause: suspend (Long) -> Unit = {},
+    /**
      * The backend's current stamp — a *peek*, not a new capture. This is what the step compares before and
      * after the model call, so a screen that moved while the model was thinking is detected without paying for
      * a second observation.
@@ -489,8 +497,13 @@ internal class DisplayAgentLoop(
             // M02: the loop is looking at the screen now. A reused observation still means "this is what the run
             // is working on", which is what the card says.
             progress.post(RunPhase.ReadingScreen)
-            val observation = pendingObservation ?: observe()
+            var observation = pendingObservation ?: observe()
             pendingObservation = null
+            // A blank tree is given one short re-read before it is judged: a window that has just switched, is
+            // repainting, or has not been handed to the accessibility service yet reads empty for a moment, and
+            // the picture pass or the "unreadable" wait it would otherwise trigger costs far more (Mika 2fa4e1a3,
+            // narrowed by 82b08529: a window the system reports unreadable is not retried).
+            observation = BlankReadRetry.read(observation, packageName, displayId, blankRetryPause) { observe() }
             // M06b: the locate re-validates against this very observation; a frame from another turn is refused.
             visionObservation = observation
             visionFrame = null
