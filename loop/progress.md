@@ -100,3 +100,11 @@
   - 侧分支（不进明早包）：worker 在做 PhoneGo 6be6d1f/5af9477/5283a24（App 跳到主屏时拉回、空白帧检测）→ port-1123-phonego；MASCOT-SIZE 包体积实验（4×16 动作按现做法 ~85MB+）。
   - 待办：角色不是猫时，文案里的"猫/meow"要跟着换（素材到了再做）；首页"还差 1 项"和设置"还差 3 项"口径不同（首页只数虚拟屏三项），未改。
   - 01:25 PhoneGo 侧分支完成 9eb6cb0（worktree port-1123-phonego，未合入）：VdEscapeGuard 拉回（2 次上限）+ BlankFrame。合入前要审：它把"黑帧+无窗口"从受保护页改成空白屏等待——FLAG_SECURE 页也是黑帧，需确认等待有上限、不会把受保护页当空白一直等；先上 vivo 看 App 跳屏是否真发生再决定。
+  - 01:52 PhoneGo 侧分支补上限 f37a25b/b4c505b：空白帧最多 3 次读或 3 s，到上限直接 HandedBack(PROTECTED_SCREEN)，不再进 blind 等待；FLAG_SECURE 页不会被无限等。主控在 port-1123-phonego 复跑 BlankFrameLoopTest/OcrFallbackTest/VdEscapeGuard exit=0。仍不合入，等 vivo 看跳屏是否真发生。
+  - 01:52 MASCOT-SIZE worker 中途 commandcode 401 停下；探测 cmd 已恢复，已发消息让它从断点继续。
+- 2026-11-23 03:55 PST 角色视频接入（tt 01:54 把 4 个角色视频放进 Downloads）：
+  - **1f272f4**：逐帧 webp → H.264「上 RGB(预乘) / 16px 间隔 / 下 alpha」视频。实测同一段 119 帧：webp 2.7 MB vs mp4 183 KB。4 角色 × 16 动作 = 64 段 **14 MB**（原来 Momo 8 个动作就 21 MB）。MediaCodec buffer 模式解码进 Bitmap，Mascot 组件其他行为不变；<48dp / 静止 / 减弱动效 / 被遮挡只显示首帧；最多 4 个解码器；悬浮窗头像改静图；解码失败只停帧不崩（第一次装包时 5560 出过 CodecException 崩溃，已修）。
+  - 素材：colorkey + 颜色反混合（边缘蓝残留 85→9），每个角色按纸箱宽 168 / 底线 316 统一注册（含 Momo 原有 8 个动作，以前 idle/wave/peek 箱子位置不一致）。循环段找最优首尾窗口，接缝大的加 8 帧淡化（在抠像前做，抠像后做会出蓝边）；一次性动作的结束帧按 0.5s 胶片条人工挑。recipe 和脚本在 art/tools（mascot-recipe.json / pack_mascot.py / pack_mascot_v4.py）。_b 选择：kuma idle 用原版、kitsu listening 用 _b（循环更好），kitsu peek / usagi tap 用 _b。
+  - 戳头像的反应改成播完再回（以前固定 2.2s，会把新 tap 动作切在一半）。文案：喵/呼噜只属于桃桃，其他角色各有口吻；外观预览「这是阿枫的回答」。
+  - 5560：选择器四个角色都在；切 7 次 PSS 112→111 MB；阿枫对「meow」回「(tail swish) yip!」。appui 单测全绿。已切回桃桃。
+  - 素材问题（给 tt，不阻塞）：阿枫 fail 片段头发变红、可可 peek 片段头发偏浅；桃桃新旧片段眼睛颜色不完全一致（旧 teal / 新偏蓝）。
