@@ -5,7 +5,6 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -89,11 +88,9 @@ fun Modifier.pokeable(feel: Feel, reduce: Boolean, onPoke: (Poke) -> Unit): Modi
                     val now = System.currentTimeMillis()
                     taps += now; taps.removeAll { now - it > 2000 }
                     if (taps.size >= 5) { taps.clear(); feel.hearts(); onPoke(Poke.Burst) } else onPoke(Poke.Tap)
-                    if (!reduce) scope.launch {
-                        s.animateTo(.93f, tween(80, easing = FastOutSlowInEasing))
-                        s.animateTo(1.06f, tween(120, easing = FastOutSlowInEasing))
-                        s.animateTo(1f, spring(.45f, 380f))
-                    }
+                    // feel: a poke is an impulse into a bouncy spring (3.1 Hz, ζ 0.45 → 20 % overshoot): the finger
+                    // pushes it down at 2.6/s, it squashes, springs back past its shape and settles. No keyframes.
+                    if (!reduce) scope.launch { s.animateTo(1f, spring(.45f, 380f), initialVelocity = -2.6f) }
                 },
                 onLongPress = { feel.purr(); onPoke(Poke.Hold) },
             )
@@ -110,7 +107,7 @@ fun HeartBurst(trigger: Int, side: Dp, modifier: Modifier = Modifier) {
     LaunchedEffect(trigger) {
         if (trigger == 0) return@LaunchedEffect
         parts = List(9) { P(-90f + Random.nextFloat() * 110f - 55f, .6f + Random.nextFloat() * .5f, 9f + Random.nextFloat() * 8f, palette[it % palette.size], it * 30) }
-        k.snapTo(0f); k.animateTo(1f, tween(1300, easing = LinearEasing))
+        k.snapTo(0f); k.animateTo(1f, tween(1300, easing = LinearEasing)) // ambient: the hearts' lifetime clock
     }
     if (trigger == 0 || k.value >= 1f) return
     Canvas(modifier.size(side * 2.4f)) {

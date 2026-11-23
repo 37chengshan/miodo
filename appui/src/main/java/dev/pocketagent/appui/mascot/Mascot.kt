@@ -198,7 +198,7 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
             var start = -1L
             var ended = false
             while (isActive && !ended) {
-                val now = withFrameNanos { it }
+                val now = withFrameNanos { it } // ambient: clip playback clock
                 if (start < 0) start = now
                 val due = ((now - start) / frameNanos).toInt()
                 if (due <= decoded) continue

@@ -422,7 +422,7 @@ class RealCallController(
         while (!ended) {
             val ui = _state.value
             if (!CallMapping.listens(ui, mutedNow)) {
-                kotlinx.coroutines.delay(FILTER_POLL_MS)
+                kotlinx.coroutines.delay(FILTER_POLL_MS) // clock: filter poll
                 continue
             }
             // AudioRecord.read blocks until a frame is filled. On the main dispatcher (CallHolder's scope) a microphone
@@ -431,7 +431,7 @@ class RealCallController(
             val read = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { frames.read(buffer) }
             if (read <= 0) {
                 if (frames.exhausted) break
-                kotlinx.coroutines.delay(FILTER_POLL_MS)
+                kotlinx.coroutines.delay(FILTER_POLL_MS) // clock: filter poll
                 continue
             }
             val step = conversation.onFrame(buffer, read)

@@ -1,14 +1,7 @@
 package dev.pocketagent.appui.ui
 
 import android.content.Context
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -133,11 +126,7 @@ internal fun VoicePage(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val changed = { saved = false }
 
-    AnimatedContent(sub, transitionSpec = {
-        val forward = targetState != VoiceSub.Form
-        (slideInHorizontally(tween(320)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(220))) togetherWith
-            (slideOutHorizontally(tween(320)) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(160)))
-    }, label = "voice") { page ->
+    PushContent(sub, forward = sub != VoiceSub.Form, label = "voice") { page ->
         when (page) {
             VoiceSub.Provider -> VoiceProviderPicker(provider, { sub = VoiceSub.Form }) { spec ->
                 val old = AsrProviders.spec(provider)
@@ -265,7 +254,7 @@ private fun LocalModelRow(state: DownloadState, installed: Boolean, start: () ->
                 SmallTinted(stringResource(R.string.cancel), cancel)
             }
             // A real progress line, not a spinner: only the download phase has a fraction worth showing.
-            val shown by animateFloatAsState(if (state.phase == DownloadPhase.Downloading) state.fraction.coerceIn(0f, 1f) else 1f, tween(250), label = "dl")
+            val shown by animateFloatAsState(if (state.phase == DownloadPhase.Downloading) state.fraction.coerceIn(0f, 1f) else 1f, Physics.quick(), label = "dl")
             Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(t.tertiaryFill)) {
                 Box(Modifier.fillMaxWidth(shown).fillMaxHeight().clip(CircleShape).background(t.blue))
             }

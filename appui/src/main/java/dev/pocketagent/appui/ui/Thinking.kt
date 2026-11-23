@@ -85,7 +85,7 @@ fun ThoughtRow(text: String, startedAt: Long, endedAt: Long?, modifier: Modifier
     var secs by remember(startedAt) { mutableIntStateOf(ThinkText.seconds(startedAt, endedAt ?: now())) }
     LaunchedEffect(startedAt, endedAt) {
         if (endedAt != null) { secs = ThinkText.seconds(startedAt, endedAt); return@LaunchedEffect }
-        while (true) { secs = ThinkText.seconds(startedAt, now()); delay(1000 - (now() - startedAt) % 1000) }
+        while (true) { secs = ThinkText.seconds(startedAt, now()); delay(1000 - (now() - startedAt) % 1000) } // clock: the seconds counter
     }
     // The ticker follows the growing text, a sentence when there is one, at most one swap per 0.8 s: the first
     // words show as soon as they arrive (a real plan can think for under two seconds, measured 11-18), later
@@ -98,7 +98,7 @@ fun ThoughtRow(text: String, startedAt: Long, endedAt: Long?, modifier: Modifier
         snapshotFlow { ThinkText.latest(latestText) }.distinctUntilChanged().collectLatest { l ->
             // Nothing shown yet: no slot to wait for.
             val wait = if (line == null) 0 else 800 - (now() - swappedAt)
-            if (wait > 0) delay(wait)
+            if (wait > 0) delay(wait) // clock: reading pace of the live line
             line = l; if (l != null) swappedAt = now()
         }
     }
@@ -115,7 +115,7 @@ fun ThoughtRow(text: String, startedAt: Long, endedAt: Long?, modifier: Modifier
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, fontFeatureSettings = "tnum")
-            AnimatedContent(live, transitionSpec = { fadeIn(tween(220, 80)) togetherWith fadeOut(tween(120)) }, label = "think-head") { l ->
+            AnimatedContent(live, transitionSpec = { fadeIn(Physics.quick()) togetherWith fadeOut(Physics.quick()) }, label = "think-head") { l ->
                 if (l) Row(verticalAlignment = Alignment.CenterVertically) {
                     BasicText(stringResource(R.string.think_live), Modifier.shimmer(t.label), style = style.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
                     BasicText(" · " + stringResource(R.string.think_secs, secs), style = style.copy(color = t.tertiaryLabel))
@@ -127,10 +127,10 @@ fun ThoughtRow(text: String, startedAt: Long, endedAt: Long?, modifier: Modifier
             }
         }
         // Live: the newest sentence, one line, each new one rising in as the old one leaves.
-        AnimatedVisibility(live && line != null, enter = fadeIn(tween(200)), exit = fadeOut(tween(120)) + shrinkVertically(tween(220))) {
+        AnimatedVisibility(live && line != null, enter = fadeIn(Physics.quick()), exit = fadeOut(Physics.quick()) + shrinkVertically(Physics.fold())) {
             Quote {
                 AnimatedContent(line, transitionSpec = {
-                    (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 3 }) togetherWith (fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 3 })
+                    (fadeIn(Physics.quick()) + slideInVertically(Physics.quick()) { it / 3 }) togetherWith (fadeOut(Physics.quick()) + slideOutVertically(Physics.quick()) { -it / 3 })
                 }, label = "think-line") { l ->
                     BasicText(l.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 17.sp))
@@ -138,8 +138,8 @@ fun ThoughtRow(text: String, startedAt: Long, endedAt: Long?, modifier: Modifier
             }
         }
         // Done and opened: the whole reasoning.
-        AnimatedVisibility(canOpen && open, enter = expandVertically(spring(0.9f, 380f), expandFrom = Alignment.Top) + fadeIn(tween(220, 60)),
-            exit = shrinkVertically(tween(220), shrinkTowards = Alignment.Top) + fadeOut(tween(120))) {
+        AnimatedVisibility(canOpen && open, enter = expandVertically(Physics.fold(), expandFrom = Alignment.Top) + fadeIn(Physics.quick()),
+            exit = shrinkVertically(Physics.fold(), shrinkTowards = Alignment.Top) + fadeOut(Physics.quick())) {
             Quote(Modifier.padding(bottom = 6.dp)) {
                 BasicText(text.trim(), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 18.sp))
             }
@@ -165,7 +165,7 @@ private fun Quote(modifier: Modifier = Modifier, content: @Composable () -> Unit
 private fun Modifier.shimmer(glint: Color): Modifier {
     if (rememberReducedMotion()) return this
     val sweep = rememberInfiniteTransition(label = "shimmer").animateFloat(-0.4f, 1.4f,
-        infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart), label = "x")
+        infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart), label = "x") // ambient: a clock, not a response
     return this.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithCache {
         val band = size.width * 0.35f
         onDrawWithContent {

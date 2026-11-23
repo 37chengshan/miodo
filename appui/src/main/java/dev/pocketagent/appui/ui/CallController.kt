@@ -89,9 +89,9 @@ class FakeCallController(
                     3 -> _state.value = CallUi.Confirm(approve, windowOpen = false)
                     4 -> _state.value = CallUi.Confirm(approve, windowOpen = true)
                 }
-                delay(phaseMs)
+                delay(phaseMs) // clock: call phase timing
                 // Muting stops the clock rather than the sound: resume where this step left off.
-                while (_muted.value) { resumeAt = step; delay(50) }
+                while (_muted.value) { resumeAt = step; delay(50) } // clock: mute poll
                 resumeAt = step + 1
                 step++
             }
@@ -127,7 +127,7 @@ class FakeCallController(
         job?.cancel()
         _state.value = CallUi.Verifying
         job = scope.launch {
-            delay(phaseMs)
+            delay(phaseMs) // clock: call phase timing
             _state.value = CallUi.Finished("已经发给妈妈了。")
         }
     }

@@ -18,7 +18,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Box
@@ -97,7 +96,6 @@ object SessionHolder {
  * `--es step N` advances the script N times and the "next state" link does the same by hand.
  */
 /** How long the welcome page takes to leave over the page colour before the chat comes up (BCD-D D1). */
-private const val WELCOME_OUT_MS = 260
 /** How long a page takes to slide away before what is behind it moves (BCD-D D5). */
 private const val SETTINGS_OUT_MS = 320
 
@@ -256,7 +254,7 @@ class MainActivity : ComponentActivity() {
         if (autoSend) {
             val probe = java.io.File(filesDir, "probe.txt")
             lifecycleScope.launch {
-                kotlinx.coroutines.delay(800)
+                kotlinx.coroutines.delay(800) // clock: test harness send
                 session.send(draft.ifBlank { "给测试收件人发消息" })
                 var bSent = false
                 while (true) {
@@ -288,7 +286,7 @@ class MainActivity : ComponentActivity() {
                             })
                         }
                     }
-                    kotlinx.coroutines.delay(200)
+                    kotlinx.coroutines.delay(200) // clock: test harness poll
                 }
             }
         }
@@ -333,10 +331,9 @@ class MainActivity : ComponentActivity() {
                 // white field sat in the same place for 300 ms, which read as "the button turned into a black input
                 // box". The welcome page now leaves over the page colour with nothing behind it, and the chat fades
                 // up only once that is done (at once when the app opens straight into the chat).
-                var chatReady by remember { mutableStateOf(welcomed) }
-                LaunchedEffect(welcomed) {
-                    if (welcomed) { if (!chatReady) delay(WELCOME_OUT_MS.toLong()); chatReady = true } else chatReady = false
-                }
+                // The welcome's own visibility, so the chat waits for it to have left (its spring settled), not a timer.
+                val welcomeShown = remember { androidx.compose.animation.core.MutableTransitionState(!welcomed) }
+                welcomeShown.targetState = !welcomed
                 val chats = remember { Chats(AppStorage.chats ?: dev.pocketagent.agent.history.MemoryChatStorage()) }
                 // B9: any action that would replace a running task asks first, and "new chat" on an
                 // empty home says what to do instead of doing nothing.
@@ -357,15 +354,15 @@ class MainActivity : ComponentActivity() {
                         ChatAction.RunningNeedsStop -> pending = PendingConfirm(ConfirmKind.NewChat) { chats.startNew(session, confirmed = true) }
                     }
                 }
-                LaunchedEffect(hint) { if (hint != null) { kotlinx.coroutines.delay(2200); hint = null } }
+                LaunchedEffect(hint) { if (hint != null) { kotlinx.coroutines.delay(2200); hint = null } } // clock: how long the hint is said
                 val missing = rememberMissing()
                 var settingsAtPairing by remember { mutableStateOf(intent.getStringExtra("page") == "pairing") }
                 val fix = rememberFixer(openModel = { settingsAtModel = true; settingsAtPairing = false; settings = true }, openPairing = { settingsAtPairing = true; settingsAtModel = false; settings = true })
                 // The chat stays composed under settings / welcome; once they have fully slid in, its motion stops.
                 var settingsCover by remember { mutableStateOf(false) }
                 var schedules by remember { mutableStateOf(false) }
-                var welcomeCover by remember { mutableStateOf(false) }
-                LaunchedEffect(welcomed) { if (!welcomed) kotlinx.coroutines.delay(400); welcomeCover = !welcomed }
+                // Covered once the welcome has fully arrived (its own transition settled), not after a guessed 400 ms.
+                val welcomeCover = !welcomed && welcomeShown.isIdle && welcomeShown.currentState
                 val covered = settingsCover || welcomeCover
                 Box(Modifier.fillMaxSize()) {
                     // The chat under settings / welcome is still composed; once covered, TalkBack must not reach it.
@@ -425,7 +422,7 @@ class MainActivity : ComponentActivity() {
                         androidx.compose.runtime.key(settingsAtModel, settingsAtPairing, settingsStart) { SettingsScreen(onClose = { settings = false; settingsStart = null }, onWelcome = { settings = false; settingsStart = null; drawer = false; welcomed = false }, startAtModel = settingsAtModel, startAtPairing = settingsAtPairing, startAt = settingsStart) }
                     }
                     // BCD-D D1: it leaves on its own over the page colour (a fade, no scale-out over the field).
-                    AnimatedVisibility(!welcomed, enter = fadeIn(tween(Motion.fadeMs, easing = Motion.easeOut))) {
+                    AnimatedVisibility(welcomeShown, enter = fadeIn(dev.pocketagent.appui.ui.Physics.quick()), exit = androidx.compose.animation.fadeOut(dev.pocketagent.appui.ui.Physics.quick())) {
                         val welcomeStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                         // AUDIT B7: the model page pushes in from the side like a settings sub-page, not a hard cut.
                         dev.pocketagent.appui.ui.PushContent(modelFromWelcome, forward = modelFromWelcome, Modifier.fillMaxSize(), label = "welcomeModel") { atModel ->

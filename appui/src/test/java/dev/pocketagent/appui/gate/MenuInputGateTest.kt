@@ -68,7 +68,7 @@ class MenuInputGateTest {
         assertEquals("an open menu takes its taps", 1, taps)
 
         visible = false
-        // Mid-exit: Motion.popOutMs is 140 ms, so the popup is still drawn here — that is the trap.
+        // Mid-exit: the quick spring takes ~230 ms to leave, so the popup is still drawn here — that is the trap.
         compose.mainClock.advanceTimeBy(60)
         assertEquals("the item is still composed while it fades", 1, compose.onAllNodes(hasText("删除")).fetchSemanticsNodes().size)
         compose.onAllNodes(hasText("删除")).onFirst().performClick()

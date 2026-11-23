@@ -4,7 +4,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.focusRequester
 import android.content.Context
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -168,8 +167,8 @@ internal fun FieldRow(label: String, value: String, onChange: (String) -> Unit, 
     // A gesture, not a clickable, so TalkBack still sees one node; the trailing control takes its own taps.
     // Focus answers the tap (tt 2026-11-18): the label turns blue and a blue line draws itself under the row.
     var focused by remember { mutableStateOf(false) }
-    val labelInk by androidx.compose.animation.animateColorAsState(if (focused) t.blue else t.secondaryLabel, tween(Motion.focusMs, easing = Motion.easeOut), label = "label")
-    val under by androidx.compose.animation.core.animateFloatAsState(if (focused) 1f else 0f, tween(if (focused) 220 else Motion.focusMs, easing = Motion.easeOut), label = "under")
+    val labelInk by androidx.compose.animation.animateColorAsState(if (focused) t.blue else t.secondaryLabel, Physics.quick(), label = "label")
+    val under by androidx.compose.animation.core.animateFloatAsState(if (focused) 1f else 0f, Physics.press(), label = "under")
     Column(Modifier.fillMaxWidth()
         .pointerInput(Unit) { detectTapGestures { runCatching { field.requestFocus() }; ime?.show() } }
         .padding(start = 16.dp, end = 16.dp, top = 10.dp)) {

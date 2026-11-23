@@ -64,7 +64,7 @@ fun GroupedPage(title: String, onBack: (() -> Unit)?, content: @Composable Colum
  * 2.4 Hz: a page is big; it should read as sliding, not snapping, and settles in about 390 ms like iOS's push.
  * ζ 1: a page edge that overshoots and comes back would show the page under it, so it arrives without overshoot.
  */
-internal fun <T> pushSpring(threshold: T? = null) = androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 227f, visibilityThreshold = threshold)
+internal fun <T> pushSpring(threshold: T? = null) = Physics.page(threshold)
 
 /**
  * iOS push navigation between full pages (tt 11-23: the settings sub-pages crossfaded and the drawer showed through).

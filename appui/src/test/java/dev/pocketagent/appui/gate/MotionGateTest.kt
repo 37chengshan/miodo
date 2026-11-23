@@ -5,6 +5,7 @@ import dev.pocketagent.appui.ui.HomeMotion
 import dev.pocketagent.appui.ui.pageLocal
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -20,17 +21,21 @@ class MotionGateTest {
 
     /**
      * D6: toggling home → chat → home queued a fresh 300 ms wait on every retarget, so two quick taps showed
-     * nothing for 300 ms twice. The wait now belongs to the first move; an interrupting move starts at once.
+     * nothing for 300 ms twice. There is no wait to queue any more: the pills and the name capsule are gated on
+     * where the picture is (feel: position, not time), so the answer depends only on the present, never on history.
      */
-    @Test fun onlyTheFirstMoveWaits() {
-        assertEquals("the first move keeps its 300 ms wait",
-            HomeMotion.returnDelay, HomeMotion.delayOf(HomeMotion.pills(home = true, settled = true)))
-        assertEquals("a move that interrupts another starts at once",
-            0, HomeMotion.delayOf(HomeMotion.pills(home = true, settled = false)))
-        assertEquals("the name capsule keeps its 300 ms on the first move",
-            HomeMotion.returnDelay, HomeMotion.delayOf(HomeMotion.landing(home = false, settled = true)))
-        assertEquals("and starts at once when interrupted",
-            0, HomeMotion.delayOf(HomeMotion.landing(home = false, settled = false)))
+    @Test fun pillsAndCapsuleFollowThePictureNotAClock() {
+        // Going home: the pills wait for the picture to be nearly home, then come back.
+        assertFalse("not while the picture is still up", HomeMotion.pillsWanted(home = true, imeUp = false, flight = 0.9f))
+        assertTrue("once it is nearly home", HomeMotion.pillsWanted(home = true, imeUp = false, flight = HomeMotion.pillsBackAt))
+        // An interrupted trip (home → chat → home before the picture moved far) brings them back at once.
+        assertTrue("a quick toggle back finds the picture still home", HomeMotion.pillsWanted(home = true, imeUp = false, flight = 0.1f))
+        assertTrue("the keyboard on home keeps them over the field", HomeMotion.pillsWanted(home = true, imeUp = true, flight = 1f))
+        assertFalse("a chat never shows them", HomeMotion.pillsWanted(home = false, imeUp = false, flight = 0f))
+        // Going to a chat: the capsule lands as the picture arrives in the bar, and leaves the moment home is asked for.
+        assertFalse("not while the picture is on its way", HomeMotion.capsuleWanted(home = false, flight = 0.5f))
+        assertTrue("once it has arrived", HomeMotion.capsuleWanted(home = false, flight = HomeMotion.capsuleAt))
+        assertFalse("home takes it away at once", HomeMotion.capsuleWanted(home = true, flight = 1f))
     }
 
     /**
@@ -54,13 +59,16 @@ class MotionGateTest {
         assertEquals(Offset.Unspecified, pageLocal(Offset.Unspecified, Offset(0f, 0f)))
     }
 
-    /** The wait is all that may change: an interrupted move must take exactly as long as the first one. */
-    @Test fun interrupptionKeepsTheDuration() {
-        val first = HomeMotion.pills(home = true, settled = true) as androidx.compose.animation.core.TweenSpec<Float>
-        val next = HomeMotion.pills(home = true, settled = false) as androidx.compose.animation.core.TweenSpec<Float>
-        assertEquals("the tween duration must not shrink just because the wait did", first.durationMillis, next.durationMillis)
-        val firstLanding = HomeMotion.landing(home = false, settled = true) as androidx.compose.animation.core.TweenSpec<Float>
-        val nextLanding = HomeMotion.landing(home = false, settled = false) as androidx.compose.animation.core.TweenSpec<Float>
-        assertEquals(firstLanding.durationMillis, nextLanding.durationMillis)
+    /** Both are springs (feel: no hand-picked durations), so an interrupted move carries its velocity instead of restarting a clock. */
+    @Test fun pillsAndCapsuleAreSprings() {
+        assertTrue(HomeMotion.pills() is androidx.compose.animation.core.SpringSpec<Float>)
+        assertTrue(HomeMotion.landing() is androidx.compose.animation.core.SpringSpec<Float>)
+    }
+
+    /** feel's release rule: a flick is decided by where it would coast, a still release at halfway by position. */
+    @Test fun releaseIsDecidedByProjection() {
+        assertEquals("a still release stays where it is", 0.5f, dev.pocketagent.appui.ui.Physics.project(0.5f, 0f), 1e-6f)
+        assertTrue("a short flick open from near shut still opens", dev.pocketagent.appui.ui.Physics.project(0.2f, 1.5f) > 0.5f)
+        assertTrue("a flick back from nearly open closes", dev.pocketagent.appui.ui.Physics.project(0.8f, -1.5f) < 0.5f)
     }
 }

@@ -6,7 +6,6 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
@@ -75,8 +74,8 @@ val vdNeeds = listOf(Need.Accessibility, Need.Pairing, Need.Battery)
 fun ReadyCard(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Modifier) {
     val t = tint
     val left = vdNeeds.count { it in missing }
-    AnimatedVisibility(left > 0, modifier, enter = androidx.compose.animation.fadeIn(tween(200)),
-        exit = shrinkVertically(tween(260), shrinkTowards = Alignment.Top) + fadeOut(tween(180))) {
+    AnimatedVisibility(left > 0, modifier, enter = androidx.compose.animation.fadeIn(Physics.quick()),
+        exit = shrinkVertically(Physics.fold(), shrinkTowards = Alignment.Top) + fadeOut(Physics.quick())) {
         val shape = RoundedCornerShape(20.dp)
         Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().solidCard(shape).padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -233,7 +232,7 @@ fun PairingPage(onBack: () -> Unit) {
         }
         Section(stringResource(R.string.pair_diag)) {
             val none = stringResource(R.string.diag_none)
-            val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } }
+            val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } } // clock: a 1 s ticker
             SettingRow(stringResource(R.string.diag_display), value = diag.displayId?.toString() ?: none, chevron = false)
             SettingRow(stringResource(R.string.diag_beat), value = diag.lastBeatAt?.let { stringResource(R.string.diag_ago, ((now - it) / 1000).toInt().coerceAtLeast(0)) } ?: none, chevron = false)
             SettingRow(stringResource(R.string.diag_reconnects), value = diag.reconnects.toString(), chevron = false, last = true)

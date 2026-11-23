@@ -4,7 +4,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -55,7 +54,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun Modifier.focusRing(focused: Boolean, shape: androidx.compose.ui.graphics.Shape): Modifier {
     val t = tint
-    val k by animateFloatAsState(if (focused) 1f else 0f, tween(Motion.focusMs, easing = Motion.easeOut), label = "ring")
+    val k by animateFloatAsState(if (focused) 1f else 0f, Physics.quick(), label = "ring")
     val ground = androidx.compose.ui.graphics.lerp(t.fill, t.card, k)
     return this.clip(shape).background(ground, shape).border(1.5.dp, t.blue.copy(alpha = .55f * k), shape)
 }
@@ -102,7 +101,7 @@ private fun SoftFieldCore(
 
     // The placeholder: gone the moment the field is tapped (tt), back when it is left empty.
     val hintK by animateFloatAsState(if (empty && !focused) 1f else 0f,
-        tween(if (empty && !focused) Motion.fadeMs else Motion.focusMs - 40, easing = Motion.easeOut), label = "hint")
+        Physics.quick(), label = "hint")
 
     // The caret: grows in on focus, glides only for taps, breathes when idle.
     val grow = remember { Animatable(0f) }
@@ -117,7 +116,7 @@ private fun SoftFieldCore(
     }
     val blink = remember { Animatable(1f) }
     LaunchedEffect(focused) {
-        if (focused) { if (reduce) grow.snapTo(1f) else { grow.snapTo(0f); grow.animateTo(1f, tween(Motion.focusMs, easing = Motion.easeOut)) } }
+        if (focused) { if (reduce) grow.snapTo(1f) else { grow.snapTo(0f); grow.animateTo(1f, Physics.press()) } }
         else { grow.snapTo(0f); placed = false }
     }
     // Restart the breathing after every edit or caret move: solid while keys come, then a soft fade loop.
@@ -125,12 +124,12 @@ private fun SoftFieldCore(
         if (!focused) return@LaunchedEffect
         snapshotFlow { state.text.toString() to state.selection }.collectLatest {
             blink.snapTo(1f)
-            delay(500)
+            delay(500) // ambient: the caret's breathing is a clock
             while (true) {
                 // Reduced motion (or animations off): the plain on/off blink, timed by the clock, not an animator
                 // (with the animator scale at 0 an animation ends at once and the caret vanished).
-                if (reduce) { blink.snapTo(0f); delay(500); blink.snapTo(1f); delay(500) }
-                else blink.animateTo(1f, keyframes { durationMillis = 1000; 1f at 380; 0f at 540 using LinearEasing; 0f at 840 })
+                if (reduce) { blink.snapTo(0f); delay(500); blink.snapTo(1f); delay(500) } // clock: reduced-motion caret blink
+                else blink.animateTo(1f, keyframes { durationMillis = 1000; 1f at 380; 0f at 540 using LinearEasing; 0f at 840 }) // ambient: caret breathing
             }
         }
     }
@@ -145,8 +144,8 @@ private fun SoftFieldCore(
         if (!placed || typed || reduce || (tx == x.value && ty == y.value)) { gliding = false; x.snapTo(tx); y.snapTo(ty); placed = true }
         else {
             gliding = true
-            val a = scope.launch { x.animateTo(tx, tween(Motion.caretGlideMs, easing = Motion.easeOut)) }
-            val b = scope.launch { y.animateTo(ty, tween(Motion.caretGlideMs, easing = Motion.easeOut)) }
+            val a = scope.launch { x.animateTo(tx, Physics.instant()) }
+            val b = scope.launch { y.animateTo(ty, Physics.instant()) }
             a.join(); b.join(); gliding = false
         }
     }
