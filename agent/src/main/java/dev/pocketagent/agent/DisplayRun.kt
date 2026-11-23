@@ -97,6 +97,14 @@ internal class DisplayRun(
      * "vd-0" made a send's DISPATCHED look COMPLETED by the earlier stage's entry. Defaulted for single loops.
      */
     private val actionIdPrefix: String = "vd",
+    /**
+     * Pulls the task back onto this run's display when it jumped to the owner's screen (PhoneGo 6be6d1f, MIT).
+     *
+     * Called before every read the model is asked about. The attempt budget belongs to the caller: one guard per
+     * run, so "two attempts for this run" is the caller's object, not this loop's state. Null keeps the old
+     * behaviour for every host and test without a device layer.
+     */
+    private val guardDisplay: (() -> Boolean)? = null,
 ) {
 
     /**
@@ -217,6 +225,12 @@ internal class DisplayRun(
             runId = runId,
             deviceGate = deviceGate,
             waitForOwner = waitForOwner,
+            // PhoneGo 6be6d1f (MIT): a page that jumped to the owner's screen is pulled back before it is read.
+            recoverDisplay = guardDisplay,
+            // PhoneGo 5283a24 (MIT): a frame of a display drawing nothing is waited out, not planned against.
+            // The fallback's verdict belongs to the observation generation it captured, so a readable screen is
+            // never mistaken for the blank one that came before it.
+            blankFrame = { observation -> textFallback?.blankFor(observation) == true },
         )
         return loop.run(userText, afterTurn)
     }

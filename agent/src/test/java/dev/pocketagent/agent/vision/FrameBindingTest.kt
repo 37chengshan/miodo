@@ -1,6 +1,7 @@
 package dev.pocketagent.agent.vision
 
 import dev.pocketagent.agent.display.TextScreenFallback
+import dev.pocketagent.agent.display.FrameFacts
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
@@ -41,7 +42,7 @@ class FrameBindingTest {
             capture = { capture },
             ocr = EmptyOcr,
             size = { 1080 to 2400 },
-            blankPicture = { false },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 300) },
         )
         val obs = observation()
         val first = fallback.bound(obs, 0, "lease-1", 1_000L)
@@ -60,7 +61,7 @@ class FrameBindingTest {
             capture = { byteArrayOf(0x41) },
             ocr = EmptyOcr,
             size = { 1080 to 2400 },
-            blankPicture = { false },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 300) },
         )
         val obs = observation().copy(elements = listOf(sensitiveElement()))
         val outcome = fallback.bound(obs, 0, "lease-1", 1_000L)
@@ -75,7 +76,7 @@ class FrameBindingTest {
             capture = { byteArrayOf(0x41) },
             ocr = EmptyOcr,
             size = { 1080 to 2400 },
-            blankPicture = { false },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 300) },
         )
         val outcome = fallback.bound(observation(windows = emptyList()), 0, "lease-1", 1_000L)
         val frame = (outcome as FrameOutcome.Proven).frame
