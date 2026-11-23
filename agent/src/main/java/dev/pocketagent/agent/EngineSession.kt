@@ -291,6 +291,53 @@ class EngineSession(
     private val mutable = MutableStateFlow(AgentUiState())
 
     /**
+     * G3a: rows the app posted about itself rather than in answer to the owner (today: the mute notice).
+     *
+     * The conversation history replays only what the owner and the assistant said *to each other*; a line such as
+     * "couldn't mute WeChat" is the app reporting its own plumbing, and a model that sees it in the history may
+     * answer it or treat it as the last thing that happened in the task. Recorded by id at the moment of posting;
+     * bounded, because the oldest ones can no longer appear in the last [ConversationHistory.MAX_TURNS] turns.
+     */
+    private val noticeRowIds = java.util.Collections.synchronizedSet(LinkedHashSet<Long>())
+
+    /**
+     * True the first time an app's mute failure is about to be reported, false afterwards.
+     *
+     * Persisted under the app's own prefs (the same file the owner's switches live in, with its own key), because
+     * "tell them once" must mean once per app rather than once per process: a phone restart would otherwise replay
+     * the same sentence for WeChat on the next task. A store that cannot be written is treated as "already told":
+     * the log still has the attempt, and saying it every time is the behaviour this exists to stop.
+     */
+    private fun muteNoticeOnce(pkg: String): Boolean = runCatching {
+        muteNotices.firstTime(pkg)
+    }.getOrDefault(false)
+
+    /** The persisted "already told" set; see [MuteNoticeBook] and [muteNoticeOnce]. */
+    private val muteNotices: MuteNoticeBook by lazy {
+        MuteNoticeBook(
+            dev.pocketagent.secrets.PrefsKeyValueStore(
+                context.applicationContext.getSharedPreferences("app", Context.MODE_PRIVATE),
+            ),
+        )
+    }
+
+    /** Posts a line the app is saying about itself, and remembers it so history never replays it. */
+    private fun sayNotice(text: String) {
+        val id = ++seq
+        noticeRowIds += id
+        synchronized(noticeRowIds) {
+            var excess = noticeRowIds.size - NOTICE_IDS_KEPT
+            val oldest = noticeRowIds.iterator()
+            while (excess > 0 && oldest.hasNext()) {
+                oldest.next()
+                oldest.remove()
+                excess--
+            }
+        }
+        mutable.update { it.copy(rows = it.rows + Row.Assistant(id, text)) }
+    }
+
+    /**
      * The installed-app list, used to turn a name the owner said into a package.
      *
      * A property rather than a re-constructed [InstalledApps] at the call site: the intervention sits in the
@@ -1110,6 +1157,12 @@ class EngineSession(
                 // a memory stored a second ago must be usable by this plan, and the block is recomputed from a few
                 // dozen items — cheaper than keeping an index in sync with the file.
                 memory = memoryBlockText,
+                // G3a: the turns before this sentence, filtered to what may be replayed. Read off the rows at this
+                // moment (the owner's line is already there and the thought row is a Thought, so it is skipped).
+                history = ConversationHistory.block(
+                    ConversationHistory.recent(mutable.value.rows, noticeRowIds),
+                    planLanguage,
+                ),
                 reasoning = { piece ->
                 // Called on the client's worker thread. The callback may arrive after Stop (it was
                 // already in flight); the token check drops it, and nothing is ever published for an
@@ -1857,8 +1910,14 @@ class EngineSession(
                         //    that it "may still make sounds" describes something they can hear for themselves,
                         //    and the whole point of muting is a task that runs out of sight.
                         val onOwnerScreen = service?.currentTaskDisplay() == dev.pocketagent.contracts.MAIN_DISPLAY_ID
-                        if (activeRunId == runId && !onOwnerScreen) {
-                            say(texts.text(key, appLabelFor(pkg, p)))
+                        // G4, tt 11-23: this is the app's own plumbing, so the owner hears it **once per app,
+                        // ever** — not on every task. The set is on disk because "once" that resets at the next
+                        // launch is not once. A later success for the same app clears nothing: the sentence was
+                        // about that app's first failure, and repeating it later would be the noise it replaces.
+                        if (activeRunId == runId && !onOwnerScreen && muteNoticeOnce(pkg)) {
+                            // A notice about the app, not an answer to the owner: kept out of the replayed
+                            // conversation history (G3a) so it cannot become "the last thing that happened".
+                            sayNotice(texts.text(key, appLabelFor(pkg, p)))
                         }
                     }
                 },
@@ -3508,6 +3567,9 @@ class EngineSession(
 
         /** M08b: where the send outcomes live, next to the rest of the app's own prefs files. */
         const val SEND_LEDGER_PREFS = "send_ledger"
+
+        /** G3a: how many self-posted notice ids are remembered; older ones cannot be in the replayed turns. */
+        private const val NOTICE_IDS_KEPT = 64
 
         /**
          * M01b: where the floating live window's switches live.

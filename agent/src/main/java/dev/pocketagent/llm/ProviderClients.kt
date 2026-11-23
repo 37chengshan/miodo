@@ -20,8 +20,16 @@ import okhttp3.Request
  */
 object ProviderClients {
 
-    /** Enough for the planner's one JSON object; the reply is tiny. */
-    const val PLANNER_MAX_TOKENS = 1024
+    /**
+     * The completion budget for one plan.
+     *
+     * It used to be 1024, sized for "a tiny JSON object". The vivo run (11-23 05:32) showed the other use of the
+     * same request: the owner asks what apps are on the phone, the model answers in prose with the list, the reply
+     * runs into the cap and is cut mid-sentence — and a truncated reply cannot be a plan, so the owner read "the
+     * model's reply was unreadable". 4096 leaves room for a long list plus the reasoning tokens a thinking model
+     * spends before the answer, and is still small enough to bound one call's cost.
+     */
+    const val PLANNER_MAX_TOKENS = 4096
 
     /** A connectivity check asks for a few tokens, never a real answer. */
     const val PROBE_MAX_TOKENS = 16

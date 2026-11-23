@@ -145,14 +145,31 @@ class DeviceCare private constructor(
     /** What the accessibility repair does when the owner has allowed it. */
     private val repair: AccessibilityRepair by lazy {
         AccessibilityRepair(
-            runner = { shell()?.let { transport -> ShellRunner { command -> transport.exec(command, 12_000) } } },
+            runner = { shell()?.let { transport -> shellRunner(transport, 12_000) } },
             component = AccessibilityCommands.component(packageName, serviceClass),
         )
     }
 
     private val audio: ShellAudio by lazy {
-        ShellAudio(runner = { shell()?.let { transport -> ShellRunner { command -> transport.exec(command, 10_000) } } })
+        ShellAudio(runner = { shell()?.let { transport -> shellRunner(transport, 10_000) } })
     }
+
+    /**
+     * The care classes' view of one transport.
+     *
+     * [ShellRunner.run] keeps the protocol's exit status; the `exec` half is the same command without it, kept for
+     * the one-method fakes. Before this, every care command had to append `; echo __pa_exit=$?` and parse the
+     * marker back out, and a reply the channel cut short looked exactly like an unrecognised command (G4).
+     */
+    private fun shellRunner(transport: ShellTransport, timeoutMs: Int): ShellRunner =
+        object : ShellRunner {
+            override fun exec(command: String): String = transport.exec(command, timeoutMs)
+            override fun run(command: String): dev.pocketagent.m0c.care.ShellOutput {
+                val result = transport.execResult(command, timeoutMs)
+                val status = result.exitCode
+                return dev.pocketagent.m0c.care.ShellOutput(result.text, status.takeIf { it >= 0 })
+            }
+        }
 
     /** Mutes and unmutes through a ledger on disk; one ledger per run (see [forRun]). */
     private val newLedger: AudioMuteLedger get() = AudioMuteLedger(ledgerFile)

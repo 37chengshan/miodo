@@ -144,15 +144,21 @@ class LlmPlannerTest {
     fun unfinishedOrBrokenRepliesAreUnavailable() {
         secrets.put(SecretStore.LLM, "sk-test-key")
         config.save("deepseek", "https://api.deepseek.com", "deepseek-chat")
+        // G3c: a reply that ran into the token cap is shown as the chat answer it is when it reads as prose — the
+        // owner asked a question and the model was answering it. A *plan-shaped* fragment is still a failure: half
+        // a plan does not say what to do, and showing it would be showing a broken task as if it were an answer.
         assertThrows(PlannerUnavailable::class.java) {
-            planner(stop = StopReason.MaxTokens).plan("x", PlanContext())
+            planner(text = "{\"title\":\"x\"", stop = StopReason.MaxTokens).plan("x", PlanContext())
         }.also { assertTrue(it.message!!.contains("finish")) }
         assertThrows(PlannerUnavailable::class.java) {
-            planner(text = "not json at all").plan("x", PlanContext())
+            planner(text = "{\"title\":\"x\"", stop = StopReason.EndTurn).plan("x", PlanContext())
         }
+        // No text at all is not an answer in any reading.
         assertThrows(PlannerUnavailable::class.java) {
             planner(text = null).plan("x", PlanContext())
         }
+        // A short sentence that could not be a plan is now the answer the model wrote, not a failure.
+        assertEquals("not json at all", planner(text = "not json at all").plan("x", PlanContext()).reply)
     }
 
     @Test

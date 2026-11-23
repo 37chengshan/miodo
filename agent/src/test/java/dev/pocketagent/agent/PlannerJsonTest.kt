@@ -49,6 +49,42 @@ class PlannerJsonTest {
     }
 
     @Test
+    fun aProseAnswerIsAnAnswerNotAParseFailure() {
+        // G3c, vivo 11-23 05:32: asked what apps are on the phone, the model answered with a list and the owner
+        // read "the model's reply was unreadable". Anything that is not a plan-shaped reply is shown as the answer.
+        val prose = "你的手机上有：微信、淘宝、Notion、设置、相机。"
+        val plan = parse(prose)
+        assertEquals(prose, plan.reply)
+        assertTrue("an answer carries no task", plan.steps.isEmpty())
+        assertEquals("", plan.pkg)
+
+        // A markdown list is prose too: it is the shape a model reaches for when listing apps.
+        val bulleted = "- 微信 = com.tencent.mm\n- 淘宝 = com.taobao.taobao"
+        assertEquals(bulleted, parse(bulleted).reply)
+    }
+
+    @Test
+    fun aTruncatedAnswerIsStillShownButATruncatedPlanIsNot() {
+        // Ran into the token cap while writing prose: the owner gets what the model managed to say.
+        val cut = "你的手机上有：微信、淘宝、Notion、设置、相机、相册、日历、时钟"
+        val plan = PlannerJson.parse(cut, StopReason.MaxTokens, context)
+        assertEquals(cut, plan.reply)
+
+        // Ran into the cap inside a JSON object: half a plan is not an answer, and the missing half is the part
+        // that says what to do. It stays a failure.
+        assertThrows(PlannerUnavailable::class.java) {
+            PlannerJson.parse("""{"title":"整理笔记","app":"Notion","steps":["打开""", StopReason.MaxTokens, context)
+        }
+    }
+
+    @Test
+    fun aPlanShapedFragmentIsNeverShownAsAChatAnswer() {
+        for (fragment in listOf("{", "[\"微信\"]", """{"steps":["打开设置"]}""")) {
+            assertThrows("$fragment must stay a parse failure", PlannerUnavailable::class.java) { parse(fragment) }
+        }
+    }
+
+    @Test
     fun plainReminderNeedsNoApp() {
         // "提醒我买牛奶" with a time: a reminder is delivered as text, so there is no app to open. The parser must
         // accept exactly what the prompt tells the model to emit for this shape.

@@ -218,10 +218,17 @@ class ShellProofTest {
                 Regex("proof:\\s*[^,\\n]*ShellProofGate\\?").containsMatchIn(src),
             )
         }
-        // And the shell entry points really take it, rather than looking it up somewhere else.
+        // And every public shell entry point really takes it, rather than looking it up somewhere else. There
+        // are three: `shell` (text only), `shellResult` (text and the protocol's exit code), and the private
+        // `rawShell` used by the proof itself — which takes the gate's nonce, not the gate.
+        // Three: `shell` (text only), `shellResult` (text and the protocol's exit code) and `openShell` (the
+        // long-lived stream the helper speaks over). All three take the gate; the private `rawShell` is the proof
+        // itself and takes the nonce instead.
+        val publicEntries = Regex("fun (shell|shellResult|openShell)\\(").findAll(shell).count()
+        assertEquals("three public entry points", 3, publicEntries)
         assertEquals(
-            "both AdbShell entry points must take the gate",
-            2,
+            "every public entry point takes the gate",
+            publicEntries,
             Regex("proof: dev\\.pocketagent\\.m0c\\.display\\.ShellProofGate,").findAll(shell).count(),
         )
     }
