@@ -275,11 +275,19 @@ class PairingForegroundService : Service() {
             .setCategory(Notification.CATEGORY_PROGRESS)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
 
+    /**
+     * Ends this attempt: foreground slot, search, and both notices.
+     *
+     * `stopForeground` removes the foreground *status*, and on vivo it did not remove the prompt: the 4711 notice
+     * (the one with the code box) stayed in the shade, spinning, next to the 4712 result. The prompt is not a
+     * foreground service artifact there, so cancelling it is an explicit step on every terminal path.
+     */
     private fun stopSelfCleanly() {
         expiry?.let { handler.removeCallbacks(it) }
         expiry = null
         cancelSearch?.run()
         cancelSearch = null
+        manager.cancel(ID)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -289,6 +297,9 @@ class PairingForegroundService : Service() {
         expiry = null
         cancelSearch?.run()
         cancelSearch = null
+        // A service killed by the system (or by a process death) still must not leave the code box behind: whatever
+        // ended this instance, its prompt describes a search that no longer exists.
+        manager.cancel(ID)
         super.onDestroy()
     }
 
@@ -342,6 +353,21 @@ class PairingForegroundService : Service() {
         fun bind(subject: PairingWirelessDebugging) { PairingHolder.bind(subject) }
 
         /**
+         * Takes the code-entry prompt down.
+         *
+         * Every way an attempt can end has to call this: the state machine reports outcomes (paired, forgotten,
+         * cancelled, expired, three kinds of failure) from paths that may not have a service instance at all (a
+         * pairing completed by another route, a reconnect, a forget), and the prompt is the service's own notice.
+         * `stopForeground` is not enough on every OEM — on vivo the 4711 notice outlived it and spun next to the
+         * 4712 "pairing succeeded".
+         */
+        fun cancelPrompt(context: Context) {
+            runCatching {
+                context.getSystemService(NotificationManager::class.java)?.cancel(ID)
+            }
+        }
+
+        /**
          * Posts the notice for one state-machine step.
          *
          * The state machine reports outcomes (paired, forgotten, three kinds of failure) that this service did
@@ -350,6 +376,13 @@ class PairingForegroundService : Service() {
          */
         fun post(context: Context, notice: PairingNotice) {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            // Every ending clears the prompt; so does a fresh prompt (it replaces it) and progress. One rule for the
+            // whole set, in the single entry point the state machine reports through.
+            when (notice) {
+                is PairingNotice.Paired, PairingNotice.Forgotten, PairingNotice.Cancelled,
+                PairingNotice.WaitExpired, is PairingNotice.Failed -> nm.cancel(ID)
+                PairingNotice.Working, is PairingNotice.PortFound -> Unit
+            }
             nm.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL,

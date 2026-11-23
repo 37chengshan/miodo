@@ -346,6 +346,15 @@ public final class Main {
         android.os.HandlerThread frameThread = new android.os.HandlerThread("pa-frames");
         frameThread.start();
         final Bitmap[] latest = new Bitmap[1];
+        // One packed frame buffer for the life of the helper. The ImageReader's plane can carry padding at the end
+        // of every row (rowStride > width * 4), which copyPixelsFromBuffer does not know about: on vivo that made
+        // every frame arrive as diagonal stripes in the live window and the H.264 stream. Each frame is packed row
+        // by row into this buffer first; it is sized for the largest display the app can ask for (the phone's own
+        // resolution) and reused, so the fix costs no allocation per frame.
+        final byte[] packedFrame =
+                new byte[com.pocketagent.helper.FrameCopy.packedSize(width, height)];
+        final java.util.concurrent.atomic.AtomicInteger lastRowStride =
+                new java.util.concurrent.atomic.AtomicInteger(-1);
         // The bitmap replaced last time. Recycling waits one more frame because the encoder's hardware
         // canvas may still be uploading it on the render thread after unlockCanvasAndPost returns.
         final Bitmap[] retired = new Bitmap[1];
@@ -366,7 +375,25 @@ public final class Main {
                 Bitmap bitmap = Bitmap.createBitmap(
                         image.getWidth(), image.getHeight(), Bitmap.Config.ARGB_8888);
                 try {
-                    bitmap.copyPixelsFromBuffer(image.getPlanes()[0].getBuffer());
+                    Image.Plane plane = image.getPlanes()[0];
+                    int w = image.getWidth();
+                    int h = image.getHeight();
+                    int rowStride = plane.getRowStride();
+                    int pixelStride = plane.getPixelStride();
+                    if (com.pocketagent.helper.FrameCopy.isTight(w, rowStride, pixelStride)) {
+                        bitmap.copyPixelsFromBuffer(plane.getBuffer());
+                    } else {
+                        // Padding (or a 3-byte plane): pack it, and say once which shape this device uses. The
+                        // log line is the evidence for "was the stride fix what changed the picture".
+                        int seen = lastRowStride.getAndSet(rowStride);
+                        if (seen != rowStride) {
+                            emit("NOTE frame-plane w=" + w + " h=" + h
+                                    + " rowStride=" + rowStride + " pixelStride=" + pixelStride);
+                        }
+                        com.pocketagent.helper.FrameCopy.pack(
+                                plane.getBuffer(), w, h, rowStride, pixelStride, packedFrame);
+                        bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(packedFrame));
+                    }
                 } catch (IllegalStateException closed) {
                     // 5560: teardown closed the reader (and this image) between acquire and copy. The frame is
                     // gone; the helper must not be — this used to kill pa-frames at the end of every staged run.

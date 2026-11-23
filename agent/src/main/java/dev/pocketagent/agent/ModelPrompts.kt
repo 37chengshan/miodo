@@ -318,6 +318,7 @@ object ModelPrompts {
         knowledge: String? = null,
         memory: String? = null,
         history: String? = null,
+        openOnAgentScreen: String? = null,
     ): String? {
         val chinese = language.startsWith("zh")
         val parts = ArrayList<String>(7)
@@ -335,6 +336,14 @@ object ModelPrompts {
                 "Apps installed on this phone (label = package); choose a package only from this list:"
             }
             parts += header + "\n" + candidates.joinToString("\n") { "- $it" }
+        }
+        openOnAgentScreen?.takeIf { it.isNotBlank() }?.let {
+            parts += if (chinese) {
+                "主人的隐藏屏幕上现在就开着：「$it」。这是上一条任务留下的，可以直接接着用它（不用先打开）。"
+            } else {
+                "The agent's hidden screen currently has this app open: \"$it\". A previous task left it there, so " +
+                    "carry on in it instead of opening it again."
+            }
         }
         knowledge?.takeIf { it.isNotBlank() }?.let { parts += "参考：应用说明（屏幕上的实际情况优先）\n$it" }
         memory?.takeIf { it.isNotBlank() }?.let { parts += it }

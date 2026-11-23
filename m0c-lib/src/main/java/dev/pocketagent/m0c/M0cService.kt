@@ -1175,18 +1175,70 @@ class M0cService : AccessibilityService() {
     @Volatile
     private var taskDevice: dev.pocketagent.m0c.display.LeaseVirtualDisplayDevice? = null
 
+    /**
+     * Why the last [captureTaskFrame] returned nothing, or `none`.
+     *
+     * Read by the fallback's log line so `outcome=no_capture` names a cause instead of only a failure.
+     */
+    @Volatile
+    private var lastTaskFrameRefusal: String = "none"
+
     /** The latest frame of [displayId] as PNG, for the text fallback. Null when no task display owns it. */
     suspend fun captureTaskFrame(displayId: Int): ByteArray? {
-        val device = taskDevice ?: return null
-        val lease = displayLeases[displayId] ?: return null
-        if (lease.binding.displayId != displayId) return null
+        val device = taskDevice
+        if (device == null) {
+            lastTaskFrameRefusal = "no_task_device"
+            return null
+        }
+        val lease = displayLeases[displayId]
+        if (lease == null) {
+            lastTaskFrameRefusal = "no_lease_for_display"
+            return null
+        }
+        if (lease.binding.displayId != displayId) {
+            lastTaskFrameRefusal = "stale_lease_binding"
+            return null
+        }
         return device.capturePreviewPng(
             dev.pocketagent.m0c.display.VirtualDisplayLease(
                 displayId = displayId,
                 leaseId = lease.leaseId,
                 connection = dev.pocketagent.m0c.display.DebugConnectionId(lease.leaseId),
             ),
-        )
+        ).also { frame ->
+            lastTaskFrameRefusal = if (frame == null) device.lastCaptureRefusal else "none"
+        }
+    }
+
+    /**
+     * The reason the last fallback capture had no picture, for the OCR fallback's log line.
+     *
+     * `none` when a picture was produced (or when no attempt has been made yet).
+     */
+    fun taskFrameRefusal(): String = lastTaskFrameRefusal
+
+    /**
+     * Whether a lease is still a live display that can be observed.
+     *
+     * G6's health check, asked at the two moments a kept screen matters: when it is kept (a helper that died during
+     * the last step) and when it is handed to the next task (a helper that died while the phone sat idle). It is
+     * answered from a fresh observation of the display, not from a remembered flag, because a remembered flag is
+     * exactly what is stale in both cases.
+     */
+    fun virtualDisplayHealthy(lease: dev.pocketagent.m0c.display.VirtualDisplayLease): Boolean {
+        if (taskDevice == null) return false
+        val current = displayLeases[lease.displayId] ?: return false
+        if (current.leaseId != lease.leaseId) return false
+        val observation = runCatching { observeStageDisplay(lease.displayId, "health", 0L) }.getOrNull() ?: return false
+        // Negative generations are the backend's own "I could not read this display" (see DisplayObservationBackend).
+        return observation.generation >= 0
+    }
+
+    /** The package in front of [displayId] right now, or null when nothing of ours can say. */
+    fun frontPackageOnDisplay(displayId: Int): String? {
+        val observation = runCatching { observeStageDisplay(displayId, "front-check", 0L) }.getOrNull()
+            ?: return null
+        return dev.pocketagent.engine.ObservationFacts.foregroundWindow(observation)?.pkg
     }
 
     /** True when any virtual display is currently registered, whatever display the caller resolved. */

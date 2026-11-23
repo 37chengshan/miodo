@@ -28,6 +28,14 @@ import dev.pocketagent.m0c.display.OcrLine
 class TextScreenFallback(
     /** The display's latest frame as PNG, or null when the capture path cannot provide one. */
     private val capture: suspend () -> ByteArray?,
+    /**
+     * Why [capture] returned nothing, when the caller can say.
+     *
+     * `no_capture` alone was the whole diagnosis on vivo: the capture had six ways to end empty (no lease, no
+     * session, a file that never appeared, a frame under the size floor, a short read) and the log could not tell
+     * which one cost the run. Null keeps a caller without a reason exactly as it was.
+     */
+    private val captureRefusal: () -> String = { "none" },
     private val ocr: dev.pocketagent.m0c.display.ScreenOcr,
     /** The display's size, for the ported area rules. */
     private val size: () -> Pair<Int, Int> = { 1080 to 2400 },
@@ -83,8 +91,8 @@ class TextScreenFallback(
     ): dev.pocketagent.agent.vision.FrameOutcome {
         val png = runCatching { capture() }.getOrNull()
         if (png == null) {
-            lastOutcome = "no_capture"
-            log("ocr-fallback display=$displayId outcome=no_capture bound")
+            lastOutcome = "no_capture:${captureRefusal()}"
+            log("ocr-fallback display=$displayId outcome=no_capture why=${captureRefusal()} bound")
             return dev.pocketagent.agent.vision.FrameOutcome.Refused(
                 dev.pocketagent.agent.vision.FrameRefusalKind.NO_CAPTURE,
             )
@@ -139,8 +147,8 @@ class TextScreenFallback(
     suspend fun sample(observation: Observation, displayId: Int): dev.pocketagent.contracts.FrameSample? {
         val png = runCatching { capture() }.getOrNull()
         if (png == null) {
-            lastOutcome = "no_capture"
-            log("ocr-fallback display=$displayId outcome=no_capture")
+            lastOutcome = "no_capture:${captureRefusal()}"
+            log("ocr-fallback display=$displayId outcome=no_capture why=${captureRefusal()}")
             return null
         }
         val (width, height) = size()

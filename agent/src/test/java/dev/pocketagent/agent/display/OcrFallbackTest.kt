@@ -375,4 +375,45 @@ class OcrFallbackTest {
             )
         }
     }
+
+    @Test
+    fun aFailedCaptureNamesWhy() {
+        // vivo: two `outcome=no_capture` lines were the entire evidence for a run that spun to its time budget.
+        // The fallback now relays the capture path's own reason, so the line answers "why" by itself.
+        val logs = mutableListOf<String>()
+        val fallback = TextScreenFallback(
+            capture = { null },
+            captureRefusal = { "file_never_appeared path=/data/local/tmp/pa-frame-1.png polls=320" },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
+            },
+            blankPicture = { false },
+            log = { logs += it },
+        )
+        kotlinx.coroutines.runBlocking {
+            assertNull(fallback.sample(observation(), display))
+        }
+        assertEquals("no_capture:file_never_appeared path=/data/local/tmp/pa-frame-1.png polls=320", fallback.lastOutcome)
+        assertTrue("the reason is in the log line: $logs", logs.single().contains("why=file_never_appeared"))
+        assertTrue("and it is still a no_capture outcome", logs.single().contains("outcome=no_capture"))
+    }
+
+    @Test
+    fun aFrameThatWasCapturedRecordsNoRefusal() {
+        // A reason from a previous failed attempt must not describe a frame that arrived.
+        var reason = "file_never_appeared"
+        val fallback = TextScreenFallback(
+            capture = { byteArrayOf(1, 2, 3) },
+            captureRefusal = { reason },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
+            },
+            blankPicture = { false },
+        )
+        kotlinx.coroutines.runBlocking {
+            assertNotNull(fallback.sample(observation(), display))
+        }
+        assertFalse("a captured frame is not a refusal", fallback.lastOutcome.startsWith("no_capture"))
+        reason = "none"
+    }
 }

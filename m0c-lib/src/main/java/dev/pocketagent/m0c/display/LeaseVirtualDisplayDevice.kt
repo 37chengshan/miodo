@@ -33,6 +33,9 @@ class LeaseVirtualDisplayDevice(
     private val log: (String) -> Unit = {},
 ) : VirtualDisplayDevice {
 
+    /** Whether this device has ever made a display; the second one is a reconnect for the diagnostics page. */
+    private val createdAnyDisplay = java.util.concurrent.atomic.AtomicBoolean(false)
+
     /** The lease this device is currently serving; a second [create] is refused while it is live. */
     @Volatile
     private var lease: LeaseLifecycle? = null
@@ -67,6 +70,23 @@ class LeaseVirtualDisplayDevice(
     /** Total stat polls since this device was created. */
     val totalFramePolls: Long get() = framePollTotal.get()
 
+    /**
+     * Why the last capture produced nothing, in the same words the `frame-refused` lines use.
+     *
+     * The OCR/vision fallback logs `outcome=no_capture` and, before this, could not say *which* of the six ways a
+     * capture ends empty did it: a display whose lease is gone, a helper that is not answering, a file that never
+     * appeared, or a frame below the size floor. On vivo two of those lines were the whole evidence for a run that
+     * spun to its time budget, so the reason now rides on the same field the caller reads.
+     */
+    @Volatile
+    var lastCaptureRefusal: String = "none"
+        private set
+
+    private fun refuseCapture(reason: String, tag: String): ByteArray? {
+        lastCaptureRefusal = reason
+        return null
+    }
+
     override suspend fun create(connection: DebugConnectionId, spec: DisplaySpec): DisplayCreation {
         val live = lease
         if (live != null && !live.terminal) {
@@ -94,6 +114,9 @@ class LeaseVirtualDisplayDevice(
                 return DisplayCreation.Unavailable(failureOf(reply))
             }
 
+        // D3: a display created after another one is a reconnection the page can count. The first display of a
+        // process is not a reconnect; every later one is.
+        if (createdAnyDisplay.compareAndSet(false, true)) Unit else VdDiagnostics.reconnect()
         val created = LeaseLifecycle(leaseId, ready.displayId)
         created.markReady()
         lease = created
@@ -231,7 +254,20 @@ class LeaseVirtualDisplayDevice(
      * file in place, so a half-written image would otherwise be decoded as a broken screen.
      */
     override suspend fun capturePreviewPng(lease: VirtualDisplayLease): ByteArray? =
-        captureThrough(lease, timeoutMs = 45_000, minBytes = MIN_FRAME_BYTES, tag = "ocr")
+        capturePreviewPng(lease, timeoutMs = OCR_CAPTURE_TIMEOUT_MS)
+
+    /**
+     * The same capture with the caller's deadline.
+     *
+     * A step screenshot can afford the 45 s default; the OCR/vision fallback cannot. Its whole premise is that the
+     * picture must never become the thing the next model call waits on (Mika's `OCR_WAIT_MS`), yet two failed
+     * captures at 45 s each were the entire 90-second run budget on vivo: the log said `outcome=no_capture` twice
+     * and the owner read "this task ran out of time". A fallback capture is now bounded by [OcrBudget.waitMs].
+     */
+    suspend fun capturePreviewPng(
+        lease: VirtualDisplayLease,
+        timeoutMs: Long,
+    ): ByteArray? = captureThrough(lease, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES, tag = "ocr")
 
     /**
      * M01c: a still with a short deadline and no minimum size.
@@ -254,17 +290,17 @@ class LeaseVirtualDisplayDevice(
         val current = liveLease(lease)
         if (current == null) {
             log("frame-refused why=no_live_lease asked=${lease.leaseId} tag=$tag")
-            return null
+            return refuseCapture("no_live_lease", tag)
         }
         if (!current.usable) {
             log("frame-refused why=not_usable lease=${current.leaseId} tag=$tag")
-            return null
+            return refuseCapture("not_usable", tag)
         }
         val path = "/data/local/tmp/pa-frame-${current.leaseId}.png"
         val active = session
         if (active == null) {
             log("frame-refused why=no_session lease=${current.leaseId} tag=$tag")
-            return null
+            return refuseCapture("no_session", tag)
         }
         // Remove the previous image first: a stale file of the right shape would answer for the new request.
         runCatching { transport.exec("rm -f $path", 3_000) }
@@ -315,6 +351,10 @@ class LeaseVirtualDisplayDevice(
             // to show while the target starts.
             if (size < minBytes) {
                 lastSize = size
+                // The floor is a size probe, not a verdict: a display that has not drawn yet writes a *whole* PNG
+                // and the loop would wait for one that never grows. Record the shape so the refusal that follows
+                // (or replaces it, if the file stops appearing entirely) names the case.
+                lastCaptureRefusal = "below_floor size=$size min=$minBytes"
                 kotlinx.coroutines.delay(150)
                 continue
             }
@@ -323,13 +363,16 @@ class LeaseVirtualDisplayDevice(
                 val bytes = transport.readFile(path)
                 if (bytes != null && bytes.size >= 8 && isPng(bytes)) {
                     lastFramePollCount = polls
+                    lastCaptureRefusal = "none"
                     log("frame-ok lease-path=$path bytes=${bytes.size} polls=$polls")
                     return bytes
                 }
+                lastCaptureRefusal = "not_a_whole_png"
             }
             kotlinx.coroutines.delay(150)
         }
         lastFramePollCount = polls
+        lastCaptureRefusal = "file_never_appeared"
         log("frame-refused why=file_never_appeared path=$path polls=$polls")
         return null
     }
@@ -353,6 +396,15 @@ class LeaseVirtualDisplayDevice(
 
         /** 45 s of real waiting, at ~150 ms a poll. The backstop for a clock that does not advance. */
         const val MAX_FRAME_POLLS = 320
+
+        /**
+         * How long the OCR fallback waits for a frame.
+         *
+         * The same five seconds the recogniser itself is given: a page that has not produced a picture in five
+         * seconds is not going to be read by the fallback this turn, and waiting longer only spends the run's budget
+         * on a screen nobody can see (measured on vivo: two 45 s waits were the whole run).
+         */
+        const val OCR_CAPTURE_TIMEOUT_MS = 5_000L
     }
 
     private fun isPng(bytes: ByteArray): Boolean {
@@ -440,6 +492,8 @@ class LeaseVirtualDisplayDevice(
             return
         }
         teardownSession()
+        // D3: no display, no heartbeat worth showing. The page says "—" rather than an age that keeps growing.
+        VdDiagnostics.released()
     }
 
     /**
@@ -518,9 +572,13 @@ class LeaseVirtualDisplayDevice(
         while (clock() < deadline) {
             val line = runCatching { session.readLine(250) }.getOrNull() ?: continue
             val reply = HelperProtocol.parse(line)
-            // Heartbeats and startup notes are not answers: returning either would answer a command
-            // with something the helper did not say about it.
-            if (reply is HelperProtocol.Reply.Heartbeat) continue
+            // D3: the heartbeat is the only evidence the helper is alive, and it carries the display id it
+            // believes it owns. That is exactly what the diagnostics page shows; record it at the one place every
+            // reply passes through, so no caller has to remember to.
+            if (reply is HelperProtocol.Reply.Heartbeat) {
+                VdDiagnostics.beat(reply.displayId, clock())
+                continue
+            }
             if (reply is HelperProtocol.Reply.Note) continue
             // M01b: a still capture answers on stdout with `FRAME ...`, and the capture itself waits on the
             // file rather than this line. If a capture happened while a stream command was waiting, that

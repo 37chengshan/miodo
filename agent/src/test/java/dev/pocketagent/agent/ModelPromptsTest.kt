@@ -263,4 +263,37 @@ class ModelPromptsTest {
         assertEquals("en", ModelPrompts.reasoningLanguage("en-GB"))
         assertEquals(ModelPrompts.plannerSystem("zh"), ModelPrompts.plannerSystem(ModelPrompts.reasoningLanguage("fr")))
     }
+
+    /**
+     * G6: a follow-up sentence is told what the last task left open on the agent's screen.
+     *
+     * "打开 Notion" then "整理笔记" asked where, because the plan had no idea Notion was still open. The fact goes
+     * in the context message — never the prefix — so the cacheable part is unchanged.
+     */
+    @Test
+    fun theOpenAppOnTheAgentsScreenIsContextNotPrefix() {
+        for (language in listOf("zh", "en")) {
+            val messages = LlmPlanner.plannerMessages(
+                language = language,
+                userText = "整理笔记",
+                now = "2026-11-23T09:00:00+08:00",
+                openOnAgentScreen = "Notion = notion.id",
+            )
+            val system = (messages.first() as Message.System).text
+            val context = (messages[1] as Message.User).parts.joinToString("\n") { (it as Part.Text).text }
+            assertTrue("$language prefix carries the screen's app", !system.contains("notion.id"))
+            assertTrue("$language context is missing the app", context.contains("notion.id"))
+            assertTrue("$language context is missing the label", context.contains("Notion"))
+            assertTrue("$language carries the app in both scripts", context.isNotBlank())
+        }
+    }
+
+    @Test
+    fun withNothingOpenNoSentenceIsInvented() {
+        // A fresh conversation must not be told there is an app open; the line is only there when something is.
+        for (language in listOf("zh", "en")) {
+            val messages = LlmPlanner.plannerMessages(language = language, userText = "打开淘宝")
+            assertEquals("system + owner sentence, no empty context message", 2, messages.size)
+        }
+    }
 }
