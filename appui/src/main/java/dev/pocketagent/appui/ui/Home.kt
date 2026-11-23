@@ -286,8 +286,10 @@ private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composa
             if (need != copies) copies = need
         }
         layout(constraints.maxWidth, ps.first().height) {
-            val x0 = -offset
-            ps.forEachIndexed { i, p -> p.place((x0 + i * width).toInt(), 0) }
+            // Copies sit still at whole-copy steps; the scroll is a layer translation read in the draw phase. No
+            // relayout per frame, and the position is sub-pixel: rounding it to whole pixels made a slow row step
+            // 0-1-0-1 px a frame on a 120 Hz screen, which reads as judder.
+            ps.forEachIndexed { i, p -> p.placeWithLayer(i * w, 0) { translationX = -offset } }
         }
     }
 }
