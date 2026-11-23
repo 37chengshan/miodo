@@ -71,11 +71,23 @@ class LiveOverlay(context: Context) {
     private val stream = MutableStateFlow<dev.pocketagent.agent.LiveStream?>(null)
     private val status = MutableStateFlow(LiveStatus(null, 0, 0, false))
 
+    private data class Overlaid(val ui: dev.pocketagent.agent.AgentUiState, val f: LiveFrame?, val inApp: Boolean, val held: dev.pocketagent.agent.AgentScreen?)
+    private var closeScreen: () -> Unit = {}
+
     fun bind(session: AgentSession, shown: StateFlow<Boolean>) {
+        closeScreen = { session.closeScreen() }
         MainScope().launch {
-            combine(session.state, session.liveFrame, session.liveStream, shown) { ui, f, s, inApp -> stream.value = s; Triple(ui, f, inApp) }.collect { (ui, f, inApp) ->
+            combine(session.state, session.liveFrame, session.liveStream, shown, session.agentScreen) { ui, f, s, inApp, held ->
+                stream.value = s; Overlaid(ui, f, inApp, held)
+            }.collect { (ui, f, inApp, held) ->
                 val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
                 val live = (f != null || stream.value != null) && task != null && (task.state == TaskState.Running || task.state == TaskState.NeedsYou)
+                // G6: a finished task that left its app open keeps a capsule up ("Notion 还开着"), closable from there.
+                if (!live && held != null && !inApp && allowed()) {
+                    frame.value = null
+                    status.value = LiveStatus(null, 0, 0, needsYou = false, holding = held.label)
+                    show(); return@collect
+                }
                 if (!live || inApp || !allowed()) { hide(); return@collect }
                 frame.value = f
                 status.value = LiveStatus(
@@ -123,7 +135,7 @@ class LiveOverlay(context: Context) {
                     val f by frame.collectAsState()
                     val s by status.collectAsState()
                     val st by stream.collectAsState()
-                    OverlayBody(f, s, st, rightSide = rightSide, onOpen = ::openApp)
+                    OverlayBody(f, s, st, rightSide = rightSide, onOpen = ::openApp, onClose = { closeScreen() })
                 }
             }
         })
@@ -244,12 +256,14 @@ private class DragFrame(ctx: Context) : android.widget.FrameLayout(ctx) {
 }
 
 @Composable
-private fun OverlayBody(frame: LiveFrame?, status: LiveStatus, stream: dev.pocketagent.agent.LiveStream?, rightSide: Boolean, onOpen: () -> Unit) {
+private fun OverlayBody(frame: LiveFrame?, status: LiveStatus, stream: dev.pocketagent.agent.LiveStream?, rightSide: Boolean, onOpen: () -> Unit, onClose: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     val reduce = rememberReducedMotion()
     var collapsed by remember { mutableStateOf(false) }
     LaunchedEffect(status.needsYou) { if (status.needsYou) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
     // Room for the shadow inside the window, which clips to its own bounds.
+    // G6: nothing is running, the screen just holds an app: no picture to show, only the capsule that says so.
+    if (status.holding != null) { Box(Modifier.padding(10.dp)) { LiveCapsule(status, onExpand = onOpen, onClose = onClose) }; return }
     Box(Modifier.padding(10.dp)) {
         val anchor = if (rightSide) androidx.compose.ui.Alignment.CenterEnd else androidx.compose.ui.Alignment.CenterStart
         AnimatedContent(collapsed, contentAlignment = anchor,

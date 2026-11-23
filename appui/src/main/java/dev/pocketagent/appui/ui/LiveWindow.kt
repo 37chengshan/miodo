@@ -80,7 +80,8 @@ import kotlin.math.roundToInt
  */
 
 /** What the floating window shows besides the picture. */
-data class LiveStatus(val step: String?, val done: Int, val total: Int, val needsYou: Boolean)
+/** [holding]: the app a finished task left open on the agent's screen (G6); the capsule then says so and can close it. */
+data class LiveStatus(val step: String?, val done: Int, val total: Int, val needsYou: Boolean, val holding: String? = null)
 
 /** The window's own width when open; the height follows the picture (a phone is about 9:20). */
 private val WINDOW_WIDTH = 112.dp
@@ -233,7 +234,7 @@ internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () ->
 
 /** The collapsed form: the cat and how far it is, amber when it needs the owner. */
 @Composable
-internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Boolean = true) {
+internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Boolean = true, onClose: (() -> Unit)? = null) {
     val t = tint
     val expand = stringResource(R.string.live_expand)
     val needs = stringResource(R.string.live_needs_you)
@@ -244,7 +245,7 @@ internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Bool
             .border(if (status.needsYou) 1.5.dp else 0.5.dp, if (status.needsYou) t.amber else if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .06f), CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = expand, onClick = onExpand)
             .semantics { contentDescription = expand; if (status.needsYou) stateDescription = needs }
-            .padding(start = 6.dp, end = 14.dp),
+            .padding(start = 6.dp, end = if (onClose != null) 6.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(Modifier.size(36.dp).clip(CircleShape).background(if (status.needsYou) t.amberSoft else t.blueSoft), contentAlignment = Alignment.TopCenter) {
@@ -253,10 +254,18 @@ internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Bool
         }
         val label = when {
             status.needsYou -> needs
+            status.holding != null -> stringResource(R.string.live_holding, status.holding)
             status.total > 0 -> "${minOf(status.done + 1, status.total)}/${status.total}"
             else -> "${status.done + 1}"
         }
         BasicText(label, style = TextStyle(color = if (status.needsYou) t.amberInk else t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"))
+        if (onClose != null) {
+            val close = stringResource(R.string.live_close_screen)
+            Box(Modifier.size(36.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClickLabel = close, onClick = onClose)
+                .semantics { contentDescription = close }, contentAlignment = Alignment.Center) {
+                GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 12.dp, weight = 1.6.dp)
+            }
+        }
     }
 }
 
