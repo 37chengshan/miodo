@@ -44,6 +44,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -740,6 +742,48 @@ class EngineSession(
     /** The display this run was given at its start; the main display for a run on the owner's screen. */
     @Volatile private var runDisplay: Int = dev.pocketagent.contracts.MAIN_DISPLAY_ID
 
+    /**
+     * G6: the screen a finished task may leave open for the next sentence (tt 11-23).
+     *
+     * Exposed through [lingeringScreenState] so the floating window can stay up while nothing is running; the lease
+     * itself is owned here and released from exactly one place.
+     */
+    private val lingering = dev.pocketagent.agent.display.LingeringScreen(
+        healthy = { lease, _ -> engine()?.virtualDisplayHealthy(lease) == true },
+        launch = { block -> frameWork.launch { block() } },
+        log = { line -> Log.i("EngineSession", line) },
+    )
+
+    /**
+     * The lingering screen as the UI needs it, or null.
+     *
+     * `LiveOverlay` should stay visible when this is non-null (the agent's screen still holds an app), not only
+     * while a task is Running/NeedsYou.
+     */
+    val lingeringScreenState: StateFlow<dev.pocketagent.agent.display.LingeringScreen.Held?> get() = lingering.state
+
+    /** G6: the session contract's view of the same thing, without the lease the UI has no business holding. */
+    override val agentScreen: StateFlow<AgentScreen?> = lingering.state
+        .map { held -> held?.let { AgentScreen(it.lease.displayId, it.pkg, it.label) } }
+        .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+
+    /** The idle timer: a kept screen nobody used for ten minutes is given back. */
+    private val lingerTimer = scope.launch {
+        while (true) {
+            kotlinx.coroutines.delay(30_000)
+            lingering.tick()
+        }
+    }
+
+    /**
+     * The owner closed the agent's screen from the live window.
+     *
+     * Also the public "let go of the phone" call: a screen a task left open is released now rather than at the idle
+     * timeout. False when nothing is lingering (a run may be driving it).
+     */
+    override fun closeScreen(): Boolean =
+        lingering.releaseNow(dev.pocketagent.agent.display.LingeringScreen.ReleaseReason.OWNER)
+
     /** The root task the owner currently has on their own screen, so it can be moved back when they answer. */
     @Volatile private var handedOverTask: Int? = null
 
@@ -1110,6 +1154,10 @@ class EngineSession(
                 // a memory stored a second ago must be usable by this plan, and the block is recomputed from a few
                 // dozen items — cheaper than keeping an index in sync with the file.
                 memory = memoryBlockText,
+                // G6: what the last task left open on the agent's own screen, so "整理笔记" after "打开 Notion"
+                // acts in Notion instead of asking which app. A screen a run is driving is not "open for carry on":
+                // the loop reads that one step by step.
+                openOnAgentScreen = lingering.state.value?.let { held -> "${held.label} = ${held.pkg}" },
                 reasoning = { piece ->
                 // Called on the client's worker thread. The callback may arrive after Stop (it was
                 // already in flight); the token check drops it, and nothing is ever published for an
@@ -1838,6 +1886,9 @@ class EngineSession(
             // observation then reports a screen the task is not on), and a display outliving the task keeps a
             // shell process and a hidden window alive with nobody driving them.
             var release: (suspend () -> Unit)? = null
+            // G6: true when this run ended with its screen kept for the next sentence. The finally reads it to skip
+            // the picture teardown; a kept display with a cleared window would be a screen nobody can see.
+            var screenKept = false
             // W1d: everything this run holds outside the engine — the CPU lock and the muted apps — is in one
             // handle, and every way out of the task goes through its close() in the finally below. The screen
             // lock is not here: `keepAwake` above already follows the task's state for every task.
@@ -2071,12 +2122,26 @@ class EngineSession(
                 } else {
                     null
                 }
+                // G6: a task that ended done with its app still in front leaves the screen for the next sentence
+                // (tt 11-23: after "打开 Notion" the display was released, and "整理笔记" ran on a blank new one).
+                // The keep is decided on the device (a healthy lease, the app still on it); every other ending keeps
+                // the old rule and releases below.
+                val keptAnyway = keepScreenForNextSentence(screen, result, p, runId)
                 // Back on Main: the row, the mood and the task state are all UI.
                 scope.launch { finishRun(runId, result, p, helperLine) }
+                if (!keptAnyway) return@launch
+                // The display outlives the run: the finally below must not release it, and the live still must stay
+                // up — that picture is the keep's own explanation, and the window that shows the app a task left
+                // open is fed by it.
+                screenKept = true
+                release = null
+                return@launch
             } finally {
                 // M01b/M02: the video and the card's live line end with the run, before the display is released.
-                stopLiveStream(runId)
-                liveFrames.end(runId)
+                if (!screenKept) {
+                    stopLiveStream(runId)
+                    liveFrames.end(runId)
+                }
                 endProgress()
                 // Every way out of a task passes here: done, ask, handback, stop, an exception. The release is
                 // idempotent, so a path that already ended the display costs nothing.
@@ -2123,6 +2188,11 @@ class EngineSession(
          * owner's screen is the thing the whole design forbids).
          */
         val lease: dev.pocketagent.m0c.display.VirtualDisplayLease? = null,
+        /**
+         * G6: set when this run is reusing a screen the previous run kept. Its presence is what tells the run's
+         * end to keep the screen again instead of releasing it.
+         */
+        val lingering: dev.pocketagent.agent.display.LingeringScreen.Held? = null,
     )
 
     /**
@@ -2155,6 +2225,26 @@ class EngineSession(
      * window in front of whatever they are reading, so the run asks first and opens on a yes — [TaskScreen.ask].
      */
     private suspend fun startTaskDisplay(mode: RunMode, runId: String): TaskScreen {
+        // G6: a screen the last run left open with an app in front is reused before anything is created. A new
+        // display is not just slower — it is why the follow-up sentence could not see what the first task opened.
+        if (mode != RunMode.Foreground) {
+            val taken = lingering.take()
+            if (taken != null) {
+                runDisplay = taken.lease.displayId
+                Log.i("EngineSession", "vd-linger reuse run=$runId display=${taken.lease.displayId} pkg=${taken.pkg}")
+                return TaskScreen(
+                    run = true,
+                    lease = taken.lease,
+                    // The release is registered here so a run that fails still ends the screen exactly once.
+                    release = {
+                        // A reused screen whose run failed is released here; a run that ends done hands it back
+                        // through the holder's giveBack instead, and this closure is never called.
+                        lingering.discard(taken, dev.pocketagent.agent.display.LingeringScreen.ReleaseReason.PROCESS_GONE)
+                    },
+                    lingering = taken,
+                )
+            }
+        }
         val source = taskDisplays ?: { m: dev.pocketagent.m0c.display.DisplayMode -> engine()?.taskDisplay(m) }
         val displayMode = mode.toDisplayMode()
         // No device layer at all (a preview, or a build without the service) is the same decision as a
@@ -2194,6 +2284,53 @@ class EngineSession(
             }
             ForegroundFallback.AskFirst -> TaskScreen(run = true, ask = texts.text(TextKey.VirtualFallbackAsk), fellBackToMain = true)
         }
+
+    /**
+     * G6: does this ending leave the screen open for the next sentence?
+     *
+     * Five conditions, and all of them have to hold, because a wrong "yes" here is a helper process and a hidden
+     * window alive with no timeout (the idle timer is a backstop, not the rule):
+     *  - the run ended done — a failure, a question, a hand-back or a stop all give the screen back as they always did;
+     *  - the screen is virtual — there is nothing to keep on the owner's own display;
+     *  - packaging loss and session close are separate triggers, handled where they happen;
+     *  - a display's own app is still in front on it (a run that finished after leaving the app goes back to being
+     *    released: keeping an empty display is the thing the old `finally` was right about);
+     *  - the lease is still healthy (the helper did not die while the last step ran).
+     *
+     * On success the release closure is handed to the holder, so the run's `finally` must not call it.
+     */
+    private fun keepScreenForNextSentence(
+        screen: TaskScreen,
+        result: dev.pocketagent.agent.display.LoopResult,
+        p: AgentPlan,
+        runId: String,
+    ): Boolean {
+        if (result !is dev.pocketagent.agent.display.LoopResult.Done) return false
+        val lease = screen.lease ?: return false
+        if (screen.release == null) return false
+        val pkg = p.pkg
+        val label = appLabelOf(p)
+        val front = runCatching { engine()?.frontPackageOnDisplay(lease.displayId) }.getOrNull()
+        if (front != pkg) {
+            Log.i("EngineSession", "vd-linger skip run=$runId display=${lease.displayId} why=front=$front pkg=$pkg")
+            return false
+        }
+        val kept = dev.pocketagent.agent.display.LingeringScreen.Held(
+            lease = lease,
+            pkg = pkg,
+            label = label,
+            keptAtMs = clock(),
+            close = screen.release,
+        )
+        val didKeep = if (screen.lingering != null) {
+            // The screen was reused from a previous task: it lingers again with the same lease.
+            lingering.giveBack(kept, label)
+        } else {
+            lingering.keep(kept)
+        }
+        Log.i("EngineSession", "vd-linger run=$runId kept=$didKeep display=${lease.displayId} pkg=$pkg")
+        return didKeep
+    }
 
     /** One line published on Main, or nothing when this run is no longer the live one. */
     private suspend fun sayNow(runId: String, line: String) {
@@ -2293,6 +2430,8 @@ class EngineSession(
         return runCatching {
             dev.pocketagent.agent.display.TextScreenFallback(
                 capture = { service.captureTaskFrame(displayId) },
+                // M02: "no picture" has a cause, and the log line that used to say only `no_capture` now names it.
+                captureRefusal = { service.taskFrameRefusal() },
                 ocr = dev.pocketagent.m0c.display.MlKitOcr(),
                 size = { service.displayWidth() to service.displayHeight() },
                 log = { line -> Log.i("M0C", line) },
@@ -2839,6 +2978,9 @@ class EngineSession(
         AgentRunService.start(context)
         loopJob = scope.launch(LoopDispatcher.single) {
             var release: (suspend () -> Unit)? = null
+            // G6: true when this run ended with its screen kept for the next sentence. The finally reads it to skip
+            // the picture teardown; a kept display with a cleared window would be a screen nobody can see.
+            var screenKept = false
             val outcome = try {
                 val screen = startTaskDisplay(RunMode.VirtualOnly, runId)
                 if (!screen.run) return@launch
@@ -3452,6 +3594,9 @@ class EngineSession(
     }
 
     override fun reset() {
+        // G6: a new conversation lets the agent's screen go; keeping it would leave a window the owner has moved
+        // past. The release runs on the frame lane, the same place every other display close does.
+        lingering.releaseNow(dev.pocketagent.agent.display.LingeringScreen.ReleaseReason.SESSION_CLOSED)
         conversationEpoch++
         // M07b: a new conversation cancels the old run's cross-app request.
         crossAppGate.cancel()
@@ -3488,6 +3633,9 @@ class EngineSession(
 
     override fun close() {
         closed = true
+        lingerTimer.cancel()
+        // G6: a session that goes away never leaves a helper holding a display.
+        lingering.releaseNow(dev.pocketagent.agent.display.LingeringScreen.ReleaseReason.SESSION_CLOSED)
         // M01b: a session that is going away must not leave a socket/decoder/encoder behind.
         activeRunId?.let { runId ->
             clearLiveStream(runId)

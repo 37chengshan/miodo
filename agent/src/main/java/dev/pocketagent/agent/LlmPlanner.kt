@@ -123,10 +123,12 @@ class LlmPlanner(
             candidates: List<String> = emptyList(),
             knowledge: String? = null,
             memory: String? = null,
+            openOnAgentScreen: String? = null,
         ): List<Message> = buildList {
             add(Message.System(ModelPrompts.plannerSystem(language)))
-            ModelPrompts.plannerContext(language, now, agentName, ownerName, candidates, knowledge, memory)
-                ?.let { context -> add(Message.User(listOf(Part.Text(context)))) }
+            ModelPrompts.plannerContext(
+                language, now, agentName, ownerName, candidates, knowledge, memory, openOnAgentScreen,
+            )?.let { context -> add(Message.User(listOf(Part.Text(context)))) }
             add(Message.User(listOf(Part.Text(userText))))
         }
     }
@@ -160,6 +162,7 @@ class LlmPlanner(
                 candidates = installedCandidates(),
                 knowledge = context.knowledge,
                 memory = context.memory,
+                openOnAgentScreen = context.openOnAgentScreen,
             ),
             tools = emptyList(),
             // Streaming: the reasoning arrives while the answer is being written, so the thought row
