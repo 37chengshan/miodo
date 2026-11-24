@@ -50,6 +50,11 @@ class RoutineRecorderTest {
     }
 
     @Test
+    fun `a run that opened another app is not a route`() {
+        assertNull(record(listOf("tap:关于手机", "open_app:时钟", "tap:闹钟", "done")))
+    }
+
+    @Test
     fun `no recorded value is anywhere in the stored route`() {
         val route = record(
             lines = listOf("tap:收件人", "type:收件人", "type:正文", "tap:发送"),

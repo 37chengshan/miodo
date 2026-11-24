@@ -92,6 +92,8 @@ object RoutineRecorder {
         nowMs: Long,
         id: String,
     ): Routine? {
+        // A route is one app's: with the opening dropped, the taps after it would be replayed in the app before it.
+        if (stepLines.any { it.startsWith("open_app:") }) return null
         val available = params.values().toMutableMap()
         val steps = stepLines.mapNotNull { line -> stepOf(line, available) }
         if (steps.isEmpty()) return null
