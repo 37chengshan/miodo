@@ -82,7 +82,7 @@ sealed interface CapsuleState {
     data object Hidden : CapsuleState
     /** A step under way; index/total (1-based) show as "2/4" when total > 0. */
     /** [needsYou]: the task waits for the owner, so the bubble leads to the app instead of stopping it. */
-    data class Working(val step: String, val index: Int = 0, val total: Int = 0, val needsYou: Boolean = false) : CapsuleState
+    data class Working(val step: String, val needsYou: Boolean = false) : CapsuleState
     /** The task ended: ok = done, otherwise failed or stopped. Shown briefly, then the capsule goes. */
     data class Finished(val ok: Boolean, val text: String) : CapsuleState
     /** [send] false: a sensitive tap that sends nothing; the title says "check before tapping". */
@@ -175,10 +175,6 @@ private fun StepBubble(state: CapsuleState.Working, onStop: () -> Unit, onOpen: 
                 style = TextStyle(color = c.ink, fontSize = Type.label, fontWeight = FontWeight.Medium),
                 modifier = Modifier.widthIn(max = 190.dp),
             )
-        }
-        if (state.total > 0) {
-            Spacer(Modifier.width(Space.s))
-            BasicText("${state.index}/${state.total}", style = TextStyle(color = c.sub, fontSize = Type.caption, fontFeatureSettings = "tnum"))
         }
         if (state.needsYou) PlainButton(stringResource(R.string.capsule_open), c.ink, onOpen, Modifier)
         else PlainButton(stringResource(R.string.capsule_stop), c.danger, onStop,

@@ -81,7 +81,7 @@ import kotlin.math.roundToInt
 
 /** What the floating window shows besides the picture. */
 /** [holding]: the app a finished task left open on the agent's screen (G6); the capsule then says so and can close it. */
-data class LiveStatus(val step: String?, val done: Int, val total: Int, val needsYou: Boolean, val holding: String? = null)
+data class LiveStatus(val step: String?, val needsYou: Boolean, val holding: String? = null)
 
 /** The window's own width when open; the height follows the picture (a phone is about 9:20). */
 private val WINDOW_WIDTH = 112.dp
@@ -257,10 +257,10 @@ internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Bool
         val label = when {
             status.needsYou -> needs
             status.holding != null -> stringResource(R.string.live_holding, status.holding)
-            status.total > 0 -> "${minOf(status.done + 1, status.total)}/${status.total}"
-            else -> "${status.done + 1}"
+            else -> status.step
         }
-        BasicText(label, style = TextStyle(color = if (status.needsYou) t.amberInk else t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"))
+        // What it is doing, not "2/3": the plan is a guess that its own actions replace, so the count ran 1/3, 2/2, 3/3.
+        if (label != null) BasicText(label, Modifier.widthIn(max = 168.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = if (status.needsYou) t.amberInk else t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"))
         if (onClose != null) {
             val close = stringResource(R.string.live_close_screen)
             Box(Modifier.size(36.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClickLabel = close, onClick = onClose)

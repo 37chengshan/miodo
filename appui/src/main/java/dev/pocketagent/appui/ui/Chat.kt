@@ -658,8 +658,6 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         val liveStatus = liveTask?.let { tk ->
             LiveStatus(
                 step = (tk.steps.lastOrNull { it.state != dev.pocketagent.agent.StepState.Done } ?: tk.steps.lastOrNull())?.text,
-                done = tk.steps.count { it.state == dev.pocketagent.agent.StepState.Done },
-                total = tk.steps.size + tk.upcoming.size,
                 needsYou = tk.state == dev.pocketagent.agent.TaskState.NeedsYou || ui.waiting != null,
             )
         }

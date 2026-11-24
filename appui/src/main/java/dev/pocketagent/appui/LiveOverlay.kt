@@ -69,7 +69,7 @@ class LiveOverlay(context: Context) {
     ).apply { gravity = Gravity.TOP or Gravity.START; title = "Miodo live" }
     private val frame = MutableStateFlow<LiveFrame?>(null)
     private val stream = MutableStateFlow<dev.pocketagent.agent.LiveStream?>(null)
-    private val status = MutableStateFlow(LiveStatus(null, 0, 0, false))
+    private val status = MutableStateFlow(LiveStatus(null, false))
 
     private data class Overlaid(val ui: dev.pocketagent.agent.AgentUiState, val f: LiveFrame?, val inApp: Boolean, val held: dev.pocketagent.agent.AgentScreen?)
     private var closeScreen: () -> Unit = {}
@@ -87,14 +87,13 @@ class LiveOverlay(context: Context) {
                 // G6: a finished task that left its app open keeps a capsule up ("Notion 还开着"), closable from there.
                 if (!live && held != null && !inApp && allowed()) {
                     frame.value = null
-                    status.value = LiveStatus(null, 0, 0, needsYou = false, holding = held.label)
+                    status.value = LiveStatus(null, needsYou = false, holding = held.label)
                     show(); return@collect
                 }
                 if (!live || inApp || !allowed()) { hide(); return@collect }
                 frame.value = f
                 status.value = LiveStatus(
                     step = (task!!.steps.lastOrNull { it.state != StepState.Done } ?: task.steps.lastOrNull())?.text,
-                    done = task.steps.count { it.state == StepState.Done }, total = task.steps.size + task.upcoming.size,
                     needsYou = task.state == TaskState.NeedsYou || ui.waiting != null)
                 show()
             }

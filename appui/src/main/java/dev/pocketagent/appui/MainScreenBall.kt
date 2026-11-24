@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 /** What the floating ball does for one moment of a task. */
 internal sealed interface BallMove {
     /** [step] null: the task waits for the owner and has no step worth naming. */
-    data class Show(val step: String?, val index: Int, val total: Int, val needsYou: Boolean) : BallMove
+    data class Show(val step: String?, val needsYou: Boolean) : BallMove
     data class Finish(val ok: Boolean, @StringRes val text: Int) : BallMove
     data object Hide : BallMove
     data object Keep : BallMove
@@ -29,11 +29,8 @@ internal fun ballMove(task: Row.Task?, actual: ScreenActual, inApp: Boolean, up:
     return when {
         active && actual == ScreenActual.Main && !inApp -> {
             val needsYou = waiting || task!!.state != TaskState.Running
-            val all = task!!.steps.size + task.upcoming.size
-            // By place, not by content: the same line twice ("scrolled") would count back to its first time.
-            val at = task!!.steps.indexOfLast { it.state != StepState.Done }.let { if (it < 0) task.steps.lastIndex else it }
-            val now = task.steps.getOrNull(at)
-            BallMove.Show(if (needsYou) null else now?.text ?: task!!.title, at + 1, if (needsYou || now == null) 0 else all, needsYou)
+            val now = task!!.steps.lastOrNull { it.state != StepState.Done } ?: task.steps.lastOrNull()
+            BallMove.Show(if (needsYou) null else now?.text ?: task.title, needsYou)
         }
         !up -> BallMove.Keep
         inApp || actual == ScreenActual.Virtual || task == null -> BallMove.Hide
@@ -63,7 +60,7 @@ class MainScreenBall(private val app: Context) {
                 val ball = M0cService.instance?.capsuleUi ?: return@collect
                 val ctx = AppLocale.context(app)
                 when (move) {
-                    is BallMove.Show -> { up = true; ball.showStep(move.step ?: ctx.getString(R.string.ball_needs_you), move.index, move.total, move.needsYou) { session.stop() } }
+                    is BallMove.Show -> { up = true; ball.showStep(move.step ?: ctx.getString(R.string.ball_needs_you), move.needsYou) { session.stop() } }
                     is BallMove.Finish -> { up = false; ball.finishStep(move.ok, ctx.getString(move.text)) }
                     BallMove.Hide -> { up = false; ball.hideStep() }
                     BallMove.Keep -> Unit

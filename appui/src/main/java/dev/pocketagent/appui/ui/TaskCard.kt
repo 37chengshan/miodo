@@ -122,8 +122,6 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
     val soft = t.secondaryLabel
     val shape = RoundedCornerShape(if (over) 18.dp else 22.dp)
     val needsYouCd = stringResource(R.string.needs_you)
-    val total = task.steps.size + task.upcoming.size
-    val finished = task.steps.count { it.state == StepState.Done }
     val now by produceState(System.currentTimeMillis(), task.state) { while (blue || waits) { value = System.currentTimeMillis(); delay(1000) } } // clock: a 1 s ticker
 
     Column(
@@ -218,14 +216,6 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 task.steps.forEachIndexed { i, s -> key(i) { Entering { StepRow(s.text, s.state, tone, inserted = s.kind == dev.pocketagent.agent.StepKind.Inserted, over = over) } } }
                 task.upcoming.forEach { StepRow(it, null, tone) }
-            }
-            if (!over && total > 1) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val p by animateFloatAsState(finished / total.toFloat(), if (reduce) snap() else Physics.quick(), label = "bar")
-                    Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(t.tertiaryFill)) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(p).clip(CircleShape).background(if (blue) t.blue else t.amber))
-                    }
-                }
             }
         }
     }

@@ -94,10 +94,10 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
     private var stepStop: (() -> Unit)? = null
 
     /** A task is on the owner's own screen and they are looking at it: the step, and the way to stop. Main thread. */
-    fun showStep(step: String, index: Int, total: Int, needsYou: Boolean, onStop: () -> Unit) {
+    fun showStep(step: String, needsYou: Boolean, onStop: () -> Unit) {
         stepStop = onStop
         if (review != null) return
-        val next = CapsuleState.Working(step, index, total, needsYou)
+        val next = CapsuleState.Working(step, needsYou)
         if (host.state.value != next) host.show(next)
     }
 

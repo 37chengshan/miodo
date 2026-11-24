@@ -117,7 +117,6 @@ class TaskNotifier(context: Context) {
             return
         }
         val step = task.steps.indexOfLast { it.state != dev.pocketagent.agent.StepState.Done }.let { if (it < 0) task.steps.size - 1 else it }
-        val total = task.steps.size + task.upcoming.size
         val needsYou = ui.waiting != null || owner != null || task.state == TaskState.NeedsYou || task.state == TaskState.YourTurn
         // Approval is already being asked by M0-C's ball and approval page (S36: alert only when nothing else asks),
         // so it only changes the text; a handoff is the one state nothing else announces.
@@ -133,7 +132,7 @@ class TaskNotifier(context: Context) {
                 else ctx.getString(R.string.notif_approve_action_text, w.action.ifBlank { w.app })
             Waiting.Handoff -> ctx.getString(R.string.notif_handoff) to ctx.getString(R.string.notif_handoff_text)
             null -> ctx.getString(R.string.notif_working, task.app) to
-                ctx.getString(R.string.notif_step, step + 1, total, task.steps.getOrNull(step)?.text.orEmpty())
+                task.steps.getOrNull(step)?.text.orEmpty()
         }
         val publicText = if (needsYou) ctx.getString(R.string.notif_public_needs, task.app) else ctx.getString(R.string.notif_working, task.app)
         val public = base(PROGRESS).setContentTitle(ctx.getString(R.string.app_name)).setContentText(publicText).build()

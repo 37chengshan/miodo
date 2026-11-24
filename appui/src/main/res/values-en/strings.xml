@@ -164,7 +164,6 @@
     <string name="notif_channel_progress">Task progress</string>
     <string name="notif_channel_attention">Needs you</string>
     <string name="notif_working">Using %1$s</string>
-    <string name="notif_step">Step %1$d of %2$d · %3$s</string>
     <string name="notif_approve">Waiting for you</string>
     <string name="notif_approve_text">Needs your OK before sending to “%1$s”</string>
     <string name="notif_approve_action_text">Needs your OK before tapping “%1$s”</string>
