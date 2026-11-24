@@ -605,6 +605,16 @@ class EngineSession(
     /** The window key of the run in flight when it came from a scheduled task, so its outcome can be recorded. */
     private var activeWindowKey: String? = null
 
+    /**
+     * The app a scheduled plan belongs to, carried from the plan itself (TOOLS-1124 §3 / b5).
+     *
+     * A plan runs at a time nobody is watching, so "which app" has to come from the plan the owner saved — not from
+     * a sentence the model reads days later and may resolve to a different app (the system Settings and the search
+     * app that also answers to that name are two different packages).
+     * Null for anything the owner typed just now, which keeps the model's own choice.
+     */
+    private var activePlanPkg: String? = null
+
     /** The condition check the run in flight is performing, if any: its answer is an outcome, not a reply. */
     private var activeCheckGoal: String? = null
 
@@ -738,19 +748,20 @@ class EngineSession(
     private val triggerHost = object : TriggerHost {
         override fun isIdle(): Boolean = !closed && !state.value.busy
 
-        override fun startScheduled(goal: String, windowKey: String, checkGoal: String?): Boolean {
+        override fun startScheduled(goal: String, windowKey: String, checkGoal: String?, targetPkg: String?): Boolean {
             if (closed) return false
             if (AgentLogic.rejectsSend(state.value)) {
-                // The check goal travels *with* the window: a queued check that lost it would later run as its own
-                // action, and the plan would be retired as delivered without ever having done anything.
+                // The check goal and the plan's app travel *with* the window: a queued run that lost them would act
+                // as its own check, or open an app the plan never named.
                 return followUps.add(
                     QueuedFollowUp(
                         FollowUpQueue.newId(), conversationId, goal, clock(),
                         QueuedSource.Scheduled, windowKey = windowKey, checkGoal = checkGoal,
+                        targetPkg = targetPkg,
                     ),
                 )
             }
-            beginScheduled(goal, windowKey, checkGoal)
+            beginScheduled(goal, windowKey, checkGoal, targetPkg)
             return true
         }
 
@@ -1069,6 +1080,7 @@ class EngineSession(
             FollowUpQueue.newId(), conversationId, text, clock(), source,
             windowKey = activeWindowKey.takeIf { source == QueuedSource.Scheduled },
             checkGoal = activeCheckGoal.takeIf { source == QueuedSource.Scheduled },
+            targetPkg = activePlanPkg.takeIf { source == QueuedSource.Scheduled },
         )
         if (followUps.add(item)) {
             mutable.update { it.copy(rows = it.rows + Row.User(++seq, text)) }
@@ -1108,7 +1120,7 @@ class EngineSession(
         // window key (for a scheduled line) travels with the run instead of the queue entry.
         followUps.remove(next.id)
         if (next.windowKey != null) {
-            beginScheduled(next.text, next.windowKey, next.checkGoal)
+            beginScheduled(next.text, next.windowKey, next.checkGoal, next.targetPkg)
         } else {
             sendInternal(next.text, RunOptions(), addUserRow = false, origin = OwnerInputOrigin.Queue)
         }
@@ -1121,11 +1133,17 @@ class EngineSession(
      * mode, the loop, the display), and a second path is how one of those checks ends up skipped. The window and the
      * check ride on fields, because the run's outcome has to be reported to the plan it belongs to.
      */
-    private fun beginScheduled(goal: String, windowKey: String, checkGoal: String? = null) {
-        // A scheduled run that ends up in the queue keeps these (see [enqueue]): the plan's window must not be
-        // lost to the race between "is the session busy" and "send".
+    private fun beginScheduled(
+        goal: String,
+        windowKey: String,
+        checkGoal: String? = null,
+        targetPkg: String? = null,
+    ) {
+        // A scheduled run that ends up in the queue keeps these (see [enqueue]): the plan's window, check and app
+        // must not be lost to the race between "is the session busy" and "send".
         activeWindowKey = windowKey
         activeCheckGoal = checkGoal
+        activePlanPkg = targetPkg
         // A scheduled run shows the plan's goal, and a check run plans the check's own instruction. Two strings on
         // purpose: the owner scheduled "check the price", and the thing the loop does at 9:00 is a read-only check —
         // showing the check's instruction in the conversation would read as the task the owner asked for.
@@ -1588,7 +1606,11 @@ class EngineSession(
                 }
             }
             if (token != sendToken) return@launch
-            result.onSuccess { planned ->
+            result.onSuccess { raw ->
+                // b5: a scheduled plan's app is the one it was saved with (TOOLS-1124 §3). Pinned before every
+                // check below, because the blocklist, "installed?" and the launch all have to judge the app the
+                // plan names — not the model's guess. Null (anything typed just now) leaves the plan untouched.
+                val planned = activePlanPkg?.let { raw.copy(pkg = it) } ?: raw
                 // M10a: an everyday answer and a clarifying question are the other two shapes that are not a
                 // task: they end the send with one assistant line, before any package, display or card exists.
                 planned.reply?.let { answerOnly(it); return@onSuccess }
@@ -1646,8 +1668,12 @@ class EngineSession(
                 // task about an app the model has never heard of produces a guessed id whose only symptom is
                 // "not installed" at launch. When the owner named an app that is actually installed, that name
                 // wins over the guess. No name, or an unresolvable one, leaves the plan exactly as it was.
-                val named = runCatching { appsForNaming?.resolveNamed(planned.app) }.getOrNull()
-                    ?: runCatching { appsForNaming?.resolveNamed(text) }.getOrNull()
+                // A name the owner actually used still wins over a guessed id — but never over a plan's own app:
+                // the name resolution reads the goal text, and the saved app is the only authority for a plan.
+                val named = if (activePlanPkg != null) null else {
+                    runCatching { appsForNaming?.resolveNamed(planned.app) }.getOrNull()
+                        ?: runCatching { appsForNaming?.resolveNamed(text) }.getOrNull()
+                }
                 val p = planned.copy(
                     pkg = (named as? dev.pocketagent.agent.knowledge.AppNameResolver.Result.Resolved)?.pkg
                         ?: AgentLogic.resolvePackage(planned.pkg, context.packageName, bundledInbox()),
@@ -3051,6 +3077,7 @@ class EngineSession(
         val check = activeCheckGoal
         activeWindowKey = null
         activeCheckGoal = null
+        activePlanPkg = null
         runCatching {
             when {
                 check != null -> TriggerRuntime.checked(
@@ -3082,6 +3109,7 @@ class EngineSession(
     private fun reportWindowInterrupted() {
         val window = activeWindowKey ?: return
         activeWindowKey = null
+        activePlanPkg = null
         activeCheckGoal = null
         runCatching { TriggerRuntime.interrupted(context, window, "run did not finish") }
             .onFailure { Log.w("EngineSession", "could not record an interrupted window", it) }

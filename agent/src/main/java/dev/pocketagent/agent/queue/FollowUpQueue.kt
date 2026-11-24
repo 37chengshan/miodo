@@ -63,6 +63,13 @@ data class QueuedFollowUp(
      * look like it worked while never having done anything.
      */
     val checkGoal: String? = null,
+    /**
+     * For a scheduled line: the app its plan belongs to, carried the same way as [windowKey] (TOOLS-1124 §3).
+     *
+     * A queued plan runs later than it was due; the app must still be the one it was saved with, not whatever the
+     * model resolves from the goal when the queue finally drains.
+     */
+    val targetPkg: String? = null,
     val claimed: Boolean = false,
 )
 
@@ -112,6 +119,7 @@ class FileFollowUpQueueStore(private val file: File) : FollowUpQueueStore {
                         ?: QueuedSource.Explicit,
                     windowKey = (o["windowKey"] as? JsonValue.JsonString)?.value,
                     checkGoal = (o["checkGoal"] as? JsonValue.JsonString)?.value,
+                    targetPkg = (o["targetPkg"] as? JsonValue.JsonString)?.value,
                 )
             }.distinctBy { it.id }
         }.getOrElse {
@@ -138,6 +146,7 @@ class FileFollowUpQueueStore(private val file: File) : FollowUpQueueStore {
                         "source" to JsonValue.JsonString(q.source.name),
                         "windowKey" to (q.windowKey?.let { JsonValue.JsonString(it) } ?: JsonValue.JsonNull),
                         "checkGoal" to (q.checkGoal?.let { JsonValue.JsonString(it) } ?: JsonValue.JsonNull),
+                        "targetPkg" to (q.targetPkg?.let { JsonValue.JsonString(it) } ?: JsonValue.JsonNull),
                     )
                 },
             ),

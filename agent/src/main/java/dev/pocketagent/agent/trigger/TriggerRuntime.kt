@@ -70,17 +70,16 @@ interface TriggerHost {
      * [TriggerRuntime.actionFailed]. Returns false when the run cannot be taken at all (nothing is installed to
      * run it); a busy session queues it and returns true, because a queued run is a run that will happen.
      */
-    fun startScheduled(goal: String, windowKey: String, checkGoal: String?): Boolean
+    fun startScheduled(goal: String, windowKey: String, checkGoal: String?, targetPkg: String? = null): Boolean
 
     /**
      * The same run, with the app the plan belongs to (TOOLS-1124 §3).
      *
-     * Defaulted to the three-argument call on purpose: a host that cannot yet open an app on its own display keeps
-     * working unchanged, and the difference is visible here rather than being a silently dropped argument. The app
-     * the plan names is shown on the plans page and saved either way; see [startPlanned].
+     * Not defaulted away: the app the owner saved with the plan is the app the run opens. Dropping it here made the
+     * plan's app decorative — the run went wherever the model's sentence resolved to when the queue drained.
      */
     fun startScheduledFor(goal: String, windowKey: String, checkGoal: String?, targetPkg: String?): Boolean =
-        startScheduled(goal, windowKey, checkGoal)
+        startScheduled(goal, windowKey, checkGoal, targetPkg)
 
     /** A fixed reminder: show [text] to the owner. No model call, no task. */
     fun deliverReminder(text: String, windowKey: String)
