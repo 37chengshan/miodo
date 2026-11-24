@@ -94,6 +94,9 @@ class OkHttpChatClient(
     private val firstByteTimeoutMs: Long = FIRST_BYTE_TIMEOUT_MS,
 ) : ChatClient {
 
+    /** The configured base URL, kept for the refusal memory's key (a20). */
+    private val baseUrlKey: String = baseUrl
+
     private val endpoint: HttpUrl = run {
         val base = if (baseUrl.endsWith('/')) baseUrl else "$baseUrl/"
         base.toHttpUrl().resolve("chat/completions")
@@ -226,8 +229,22 @@ class OkHttpChatClient(
         private fun redactSecret(text: String): String =
             if (apiKey.isEmpty()) text else redactSecretValue(text, apiKey)
 
+        /** `(baseUrl, model)` for the refusal memory: the same endpoint and model is the same provider decision. */
+        private val key: String get() = baseUrlKey + "\u0000" + request.model
+
         private fun execute(): Turn {
-            val payload = RequestJson.encode(request, reasoningEffort)
+            // a20: what this call will ask for. "required" is the request's own answer unless this (baseUrl, model)
+            // has already refused it once, in which case the same call goes out as "auto" from the start.
+            val wantsRequired = request.requireToolUse && request.tools.isNotEmpty()
+            // A key this process saw refused goes out as "auto" explicitly: leaving it null would let `encode` read
+            // `requireToolUse` again and ask for the very thing that was refused.
+            var toolChoice: String? = when {
+                !wantsRequired -> null
+                RefusesRequiredToolChoice.mayUseRequired(key) -> "required"
+                else -> "auto"
+            }
+            var payload = RequestJson.encode(request, reasoningEffort, toolChoice)
+            var droppedRequired = false
             val client = http.newBuilder()
                 // A streaming call fails when the provider goes silent, not only at the overall deadline.
                 .apply { if (request.stream && idleTimeoutMs > 0) readTimeout(idleTimeoutMs, TimeUnit.MILLISECONDS) }
@@ -296,7 +313,21 @@ class OkHttpChatClient(
                         return@use
                     }
                     if (code !in 200..299) {
-                        throw LlmError.Http(code, readErrorBody(received), attempt)
+                        val errorBody = readErrorBody(received)
+                        // a20: exactly one fallback, and only for the case it exists for — a provider that will not
+                        // take "required". Anything else (auth, quota, a bad field of ours, 5xx, a timeout) keeps its
+                        // path and its attempt count: this must not become a second retry loop.
+                        if (code in 400..499 && !droppedRequired && toolChoice == "required" &&
+                            RequestJson.refusesRequiredToolChoice(errorBody)
+                        ) {
+                            droppedRequired = true
+                            RefusesRequiredToolChoice.remember(key)
+                            toolChoice = "auto"
+                            payload = RequestJson.encode(request, reasoningEffort, toolChoice)
+                            // The refused request counted: `attempts` is "HTTP requests made", and two were made.
+                            continue
+                        }
+                        throw LlmError.Http(code, errorBody, attempt)
                     }
                     val turn = if (request.stream) parseStream(received, attempt)
                     else parseNonStream(received, attempt)
@@ -1044,10 +1075,38 @@ private fun stopReason(raw: String): StopReason = when (raw) {
 private fun abbreviate(text: String, max: Int = 200): String =
     if (text.length <= max) text else text.take(max) + "\u2026"
 
+/**
+ * Providers this process has seen refuse `tool_choice: "required"` (VD-1124 a20).
+ *
+ * Keyed by base URL and model: the decision belongs to that endpoint's model, not to the caller, and a different
+ * model on the same endpoint may accept it. Process-wide on purpose — it is a fact about a provider learned once,
+ * and re-learning it on every call would mean a refused request (and its charge) per step.
+ *
+ * The first refusal is still paid for: one request goes out with "required", is refused, and is retried as "auto".
+ * After that, calls to the same endpoint and model go out as "auto" directly.
+ */
+internal object RefusesRequiredToolChoice {
+    private val refused = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** False once this endpoint and model have refused "required"; true until then. */
+    fun mayUseRequired(key: String): Boolean = key !in refused
+
+    fun remember(key: String) {
+        refused += key
+    }
+
+    /** Tests only: the memory is process-wide, and one case must not decide another's fallback. */
+    fun forgetAll() = refused.clear()
+}
+
 /** Serializes [ChatRequest] into the OpenAI Chat Completions request body. */
 internal object RequestJson {
 
-    fun encode(request: ChatRequest, reasoningEffort: String? = null): String {
+    /**
+     * [toolChoice] overrides what the request asks for, and exists only for the one retry that drops `required`
+     * (a provider that refuses it). Null means "follow the request", which is every other call.
+     */
+    fun encode(request: ChatRequest, reasoningEffort: String? = null, toolChoice: String? = null): String {
         val body = JSONObject()
         body.put("model", request.model)
         // Only a provider that asked for it (DeepSeek) sees this key; everyone else omits it.
@@ -1059,13 +1118,33 @@ internal object RequestJson {
             body.put("tools", JSONArray().apply {
                 request.tools.forEach { tool -> put(encodeTool(tool)) }
             })
-            body.put("tool_choice", "auto")
+            // a20: three shapes, and only the third differs from what this client has always sent.
+            //  - requireToolUse = false (every other caller): "auto", byte for byte as before;
+            //  - requireToolUse = true: "required", so the model must call something this turn;
+            //  - the retry after a provider refused "required" passes "auto" here for the same payload.
+            val choice = toolChoice ?: if (request.requireToolUse) "required" else "auto"
+            body.put("tool_choice", choice)
         }
         body.put("stream", request.stream)
         if (request.stream) {
             body.put("stream_options", JSONObject().put("include_usage", true))
         }
         return body.toString()
+    }
+
+    /**
+     * Whether a 4xx body is a provider saying it will not take `tool_choice: "required"`.
+     *
+     * Deliberately narrow: the body has to be an error that *names* tool_choice (or its value). A generic
+     * "bad request" is our bug or another field's, and falling back there would hide it and double the requests.
+     */
+    fun refusesRequiredToolChoice(body: String): Boolean {
+        val text = runCatching { JSONObject(body).toString() }.getOrNull() ?: body
+        val lower = text.lowercase()
+        if (!lower.contains("tool_choice") && !lower.contains("tool choice")) return false
+        // The value is what the provider objected to; a complaint about the *parameter name* alone is still the
+        // same refusal, which is why the name check above is enough.
+        return true
     }
 
     private fun encodeTool(tool: ToolSpec): JSONObject = JSONObject().apply {
