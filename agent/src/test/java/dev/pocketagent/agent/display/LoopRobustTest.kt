@@ -280,4 +280,41 @@ class LoopRobustTest {
         // Null detail is "nothing was achieved": the caller shows the plain sentence rather than an empty list.
         assertEquals(null, handed.detail)
     }
+
+    // ---- a ref the screen does not have --------------------------------------------------------------------
+
+    @Test
+    fun `a ref that is not on the screen is told to the model and the run goes on`() {
+        val told = mutableListOf<String>()
+        val refs = mutableListOf<String>()
+        var turn = 0
+        val planner = object : DisplayPlanner {
+            override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool {
+                told += userText
+                return when (turn++) {
+                    0 -> DisplayTool.Tap("n99-99")
+                    1 -> DisplayTool.Tap(nodes.first().ref!!.also { refs += it })
+                    else -> DisplayTool.Done("ok")
+                }
+            }
+        }
+        val gate = Gate()
+        val screens = (1..20).map { screen(it.toLong(), "row $it") }
+        val result = runBlocking { loop(screens, planner, gate).run("x") }
+        assertTrue("got $result", result is LoopResult.Done)
+        assertEquals("only the real element was tapped", 1, gate.submissions.size)
+        assertTrue("the model is told: ${told[1]}", told[1].contains("not on the current screen"))
+        assertTrue("once only: ${told[2]}", !told[2].contains("not on the current screen"))
+    }
+
+    @Test
+    fun `a model that keeps naming refs the screen does not have is stopped and nothing is tapped`() {
+        val planner = RecordingPlanner(List(40) { DisplayTool.Tap("n99-99") })
+        val gate = Gate()
+        val screens = (1..40).map { screen(it.toLong(), "row $it") }
+        val result = runBlocking { loop(screens, planner, gate, LoopBudget(maxTurns = 30, maxDurationMs = 600_000L)).run("x") }
+        assertEquals(LoopHandback.STUCK_MECHANICAL, (result as LoopResult.HandedBack).reason)
+        assertEquals(0, gate.submissions.size)
+        assertEquals("bounded for the run, however the screens move", MechanicalBudget.PER_RUN, planner.seen.size)
+    }
 }

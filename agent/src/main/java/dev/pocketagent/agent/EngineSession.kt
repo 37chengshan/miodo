@@ -3474,6 +3474,11 @@ class EngineSession(
         helperLine: String? = null,
     ) {
         if (activeRunId != runId) return
+        // Why it ended, by rule name only: a handback's detail can also be a line of steps, which is the owner's.
+        (result as? dev.pocketagent.agent.display.LoopResult.HandedBack)?.let { ended ->
+            val rule = ended.detail?.takeIf { Regex("[A-Za-z_]{1,48}").matches(it) } ?: "-"
+            Log.i("EngineSession", "run-ended run=$runId reason=${ended.reason} rule=$rule")
+        }
         // c13b R5: the run's meter is no longer anyone's to pause.
         activeMeter = null
         // M08b: the approval that ends with this run ends with its draft; the guard must never compare a finished

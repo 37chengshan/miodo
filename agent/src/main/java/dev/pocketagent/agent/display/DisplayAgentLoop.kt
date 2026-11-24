@@ -1260,6 +1260,7 @@ internal class DisplayAgentLoop(
                 // c14: it looked and it is not there. The model is told which way it ended, so the next turn is a
                 // different move rather than the same search again. No step is appended: nothing was achieved.
                 is DisplayStepResult.ScrollToNotFound -> {
+                    DisplayPlanningView.logger("scroll-to found=false swipes=${result.swipes} end=${result.reachedEnd}")
                     scrollRun += 1
                     nudge = if (result.reachedEnd) {
                         "scroll_to: \"${result.text}\" is not on this screen and the list has ended (${result.swipes} " +
@@ -1305,8 +1306,24 @@ internal class DisplayAgentLoop(
                     }
                     afterTurn()
                 }
-                // The model named something it was not offered. Nothing was tapped, and the owner is told.
-                DisplayStepResult.InvalidRef -> return LoopResult.HandedBack(LoopHandback.ENGINE, "invalid_ref")
+                // The model named something it was not offered. Nothing was tapped, so it is the same situation as
+                // an element that has gone ("node_missing"): the model is told once and reads again, under the bound.
+                // One wrong number used to end the whole task (5560, 11-23, right after an app switch).
+                DisplayStepResult.InvalidRef -> {
+                    when (val verdict = mechanicalRefusals.record("invalid_ref", signatureOf(observation), runId, turns)) {
+                        is MechanicalBudget.Verdict.Stuck -> return LoopResult.HandedBack(
+                            LoopHandback.STUCK_MECHANICAL,
+                            verdict.reason,
+                        )
+                        MechanicalBudget.Verdict.Continue -> {
+                            nudge = "the element you named is not on the current screen: use only the refs listed below"
+                            turns++
+                            chargeTurn()
+                            settle()
+                            afterTurn()
+                        }
+                    }
+                }
                 // c12 5a: a submit key with no field. Not a mechanical retry and not a wait: the model is told, in the
                 // next request, to tap the field it means — the one thing that makes the next attempt different.
                 is DisplayStepResult.KeyNeedsField -> {
