@@ -170,4 +170,15 @@ class PairingEndingTest {
         failed.submitCode(41234, "000000".toCharArray())
         assertTrue("a failed attempt must not leave the prompt spinning", promptCancels.get() > beforeFailure)
     }
+
+    /** The retry on the result notice starts a real attempt: the page says so, and its wait can run out. */
+    @Test
+    fun aRetryFromTheNoticeIsAnAttempt() {
+        val subject = link()
+        subject.onRetry()
+        assertEquals(DebugConnectionState.Pairing, subject.state.value)
+        assertNull(subject.lastEnding.value)
+        subject.onWaitExpired()
+        assertEquals(PairingNotice.WaitExpired, subject.lastEnding.value)
+    }
 }

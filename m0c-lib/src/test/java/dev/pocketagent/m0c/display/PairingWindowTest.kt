@@ -184,4 +184,12 @@ class PairingWindowTest {
         // One deadline, computed once: two clocks is how the notice and the state disagree.
         assertEquals(PairingWindow.deadlineFrom(start, 5_000), PairingWindow.deadlineFrom(start, 5_000))
     }
+
+    /** 5560, 11-24: a prompt removed 80 ms after its reply was kept by the system, code and all. */
+    @Test
+    fun aPromptIsNotRemovedWhileTheSystemStillKeepsItsReply() {
+        assertEquals("nothing was sent from it", 0L, PairingWindow.promptRemovalDelay(0, 10_000))
+        assertTrue(PairingWindow.promptRemovalDelay(10_000, 10_080) > 500)
+        assertEquals(0L, PairingWindow.promptRemovalDelay(10_000, 11_000))
+    }
 }

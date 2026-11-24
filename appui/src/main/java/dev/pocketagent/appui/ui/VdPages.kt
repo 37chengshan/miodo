@@ -171,8 +171,10 @@ fun PairingPage(onBack: () -> Unit) {
     GroupedPage(stringResource(R.string.pair_title), onBack) {
         Section {
             val ok = state is DebugConnectionState.Ready
+            // Only the accessibility service can build the connection: with it off, "reconnect" did nothing (11-24).
+            val noService = Need.Accessibility in Readiness.missing.collectAsState().value
             val why = when (state) {
-                is DebugConnectionState.Disconnected -> stringResource(when (state.reason) {
+                is DebugConnectionState.Disconnected -> stringResource(if (noService) R.string.pair_why_service else when (state.reason) {
                     DebugDisconnectReason.NETWORK_LOST -> R.string.pair_why_network
                     DebugDisconnectReason.DEBUGGING_DISABLED -> R.string.pair_why_disabled
                     DebugDisconnectReason.CONNECTION_TIMEOUT -> R.string.pair_why_timeout
@@ -184,7 +186,12 @@ fun PairingPage(onBack: () -> Unit) {
                 DebugConnectionState.Pairing -> stringResource(R.string.pair_why_waiting)
                 DebugConnectionState.Unpaired -> when (ending) {
                     dev.pocketagent.m0c.display.PairingNotice.WaitExpired -> stringResource(R.string.pair_why_expired)
-                    is dev.pocketagent.m0c.display.PairingNotice.Failed -> stringResource(R.string.pair_why_failed)
+                    is dev.pocketagent.m0c.display.PairingNotice.Failed -> stringResource(when (ending.reason) {
+                        dev.pocketagent.m0c.display.PairingFailure.WRONG_CODE -> R.string.pair_why_code
+                        dev.pocketagent.m0c.display.PairingFailure.NO_PORT -> R.string.pair_why_no_port
+                        dev.pocketagent.m0c.display.PairingFailure.DEBUGGING_OFF -> R.string.pair_why_disabled
+                        dev.pocketagent.m0c.display.PairingFailure.OTHER -> R.string.pair_why_failed
+                    })
                     else -> null
                 }
                 null -> stringResource(R.string.pair_not_wired)
@@ -201,9 +208,10 @@ fun PairingPage(onBack: () -> Unit) {
                     android.provider.Settings.Global.getInt(ctx.contentResolver, "adb_wifi_enabled", 0) == 1
                 }
                 SettingRow(
-                    stringResource(when { reconnecting -> R.string.pair_state_connecting; wirelessOn -> R.string.pair_reconnect; else -> R.string.pair_turn_on_wireless }),
+                    stringResource(when { noService -> R.string.pair_turn_on_service; reconnecting -> R.string.pair_state_connecting; wirelessOn -> R.string.pair_reconnect; else -> R.string.pair_turn_on_wireless }),
                     titleColor = if (reconnecting) t.secondaryLabel else t.blue, chevron = false, last = !VdLink.paired(),
                     onClick = {
+                        if (noService) { fix(Need.Accessibility); return@SettingRow }
                         if (reconnecting) return@SettingRow
                         if (!wirelessOn) openWirelessDebugging(ctx)
                         scope.launch { reconnecting = true; try { runCatching { port.reconnect() } } finally { reconnecting = false } }

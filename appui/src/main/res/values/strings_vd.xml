@@ -68,8 +68,12 @@
     <string name="live_fps_value">%1$d 帧</string>
     <string name="live_fps_footer">越高越流畅，也越耗电、越容易发热；超过屏幕刷新率不会更流畅。</string>
     <string name="run_once">这一次用</string>
+    <string name="pair_why_service">已配对。打开无障碍服务后会自动连上</string>
+    <string name="pair_turn_on_service">打开无障碍服务</string>
     <string name="pair_why_link">已配对。打开无线调试后会自动连上</string>
     <string name="pair_why_expired">等了 5 分钟没收到配对码，先停下了。准备好再点「开始配对」</string>
+    <string name="pair_why_code">配对码不对。再点「开始配对」，照弹窗里的 6 位码输</string>
+    <string name="pair_why_no_port">配对弹窗已经关了。再点「开始配对」，弹窗要一直开着</string>
     <string name="pair_why_failed">上次配对没成功，再点「开始配对」试一次</string>
     <string name="vision_fallback_toggle">截图识别兜底</string>
     <string name="vision_fallback_sub">本机读不到任务画面时，可将任务截图交给已配置的识图模型。敏感画面不会发送。</string>

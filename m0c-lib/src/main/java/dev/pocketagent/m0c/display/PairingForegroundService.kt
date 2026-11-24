@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import dev.pocketagent.m0c.AppLocale
 import dev.pocketagent.m0c.R
 
 /**
@@ -44,8 +45,13 @@ class PairingForegroundService : Service() {
     private var expiry: Runnable? = null
     private val finder by lazy { PairingPortFinder(this) }
     private var cancelSearch: Runnable? = null
-    private var port: Int = -1
+    @Volatile private var port: Int = -1
+    /** A code is being tried. */
+    @Volatile private var working = false
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** The notices speak the app's language, like everything else it shows. */
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLocale.context(newBase))
 
     override fun onCreate() {
         super.onCreate()
@@ -82,12 +88,14 @@ class PairingForegroundService : Service() {
                     ?.getCharSequence(EXTRA_CODE)
                     ?.toString()
                     .orEmpty()
-                if (replyPort <= 0 || code.isEmpty()) {
+                // The dialog may have been opened again since: a live search knows the port it listens on now.
+                val target = if (port > 0) port else replyPort
+                if (target <= 0 || code.isEmpty()) {
                     // Nothing usable; keep prompting rather than silently doing nothing.
                     promptAgain()
                     return START_NOT_STICKY
                 }
-                onCode(replyPort, code)
+                onCode(target, code)
                 return START_NOT_STICKY
             }
             ACTION_CANCEL -> {
@@ -96,6 +104,7 @@ class PairingForegroundService : Service() {
             }
             ACTION_RETRY -> {
                 // Fall through to a fresh search (a new port may exist).
+                PairingHolder.current()?.onRetry()
             }
         }
         if (startedAtMs == 0L) startedAtMs = System.currentTimeMillis()
@@ -120,7 +129,10 @@ class PairingForegroundService : Service() {
     }
 
     private fun startSearch() {
-        if (port > 0) return
+        // The notice about to be shown is a new one: a removal still owed to the last attempt must not take it.
+        promptRemoval.removeCallbacksAndMessages(null)
+        cancelSearch?.run()
+        port = -1
         // The same deadline the wait uses: "waiting for a port" and "waiting for the owner" must end at one
         // moment, or one outlives the other and the owner sees a search give up while the prompt stays.
         cancelSearch = finder.find(PairingWindow.WAIT_MS) { found ->
@@ -130,7 +142,8 @@ class PairingForegroundService : Service() {
             // dialog open and can retry.
             runCatching {
                 // The port goes into the reply intent, so a process death before the code arrives is survivable.
-                manager.notify(ID, found(found))
+                // A code being tried has its own line; the search goes on only for the next one.
+                if (!working) promptAgain()
             }.onFailure { Log.w(TAG, "pair notice failed: ${it.javaClass.simpleName}: ${it.message}") }
         }
         // Keep the service (and its foreground slot) alive until a port is found or the timeout fires.
@@ -184,6 +197,8 @@ class PairingForegroundService : Service() {
     }
 
     private fun onCode(replyPort: Int, code: String) {
+        working = true
+        repliedAtMs = android.os.SystemClock.elapsedRealtime()
         manager.notify(ID, working())
         // Stay in the foreground for the whole attempt: a service that stops here leaves the process cached,
         // and a cached process is one the system may kill mid-handshake — which looks exactly like a wrong code.
@@ -287,8 +302,11 @@ class PairingForegroundService : Service() {
         expiry = null
         cancelSearch?.run()
         cancelSearch = null
-        manager.cancel(ID)
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        port = -1
+        working = false
+        // Detached rather than removed: the removal has to wait out a reply (see promptRemovalDelay).
+        stopForeground(STOP_FOREGROUND_DETACH)
+        removePrompt(this)
         stopSelf()
     }
 
@@ -299,7 +317,7 @@ class PairingForegroundService : Service() {
         cancelSearch = null
         // A service killed by the system (or by a process death) still must not leave the code box behind: whatever
         // ended this instance, its prompt describes a search that no longer exists.
-        manager.cancel(ID)
+        removePrompt(this)
         super.onDestroy()
     }
 
@@ -361,10 +379,17 @@ class PairingForegroundService : Service() {
          * `stopForeground` is not enough on every OEM — on vivo the 4711 notice outlived it and spun next to the
          * 4712 "pairing succeeded".
          */
-        fun cancelPrompt(context: Context) {
-            runCatching {
-                context.getSystemService(NotificationManager::class.java)?.cancel(ID)
-            }
+        fun cancelPrompt(context: Context) = removePrompt(context)
+
+        /** When a code was last sent from the prompt (elapsed realtime). */
+        @Volatile private var repliedAtMs = 0L
+        private val promptRemoval by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+        private fun removePrompt(context: Context) {
+            val nm = context.applicationContext.getSystemService(NotificationManager::class.java) ?: return
+            val wait = PairingWindow.promptRemovalDelay(repliedAtMs, android.os.SystemClock.elapsedRealtime())
+            if (wait == 0L) { runCatching { nm.cancel(ID) }; return }
+            promptRemoval.postDelayed({ runCatching { nm.cancel(ID) } }, wait)
         }
 
         /**
@@ -374,13 +399,14 @@ class PairingForegroundService : Service() {
          * not itself produce — a reconnect or a forget happens with no service running — so the wording lives
          * here, next to the other notices, and this is the one entry point for it.
          */
-        fun post(context: Context, notice: PairingNotice) {
+        fun post(app: Context, notice: PairingNotice) {
+            val context = AppLocale.context(app)
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             // Every ending clears the prompt; so does a fresh prompt (it replaces it) and progress. One rule for the
             // whole set, in the single entry point the state machine reports through.
             when (notice) {
                 is PairingNotice.Paired, PairingNotice.NotConnected, PairingNotice.Connected, PairingNotice.Forgotten, PairingNotice.Cancelled,
-                PairingNotice.WaitExpired, is PairingNotice.Failed -> nm.cancel(ID)
+                PairingNotice.WaitExpired, is PairingNotice.Failed -> removePrompt(app)
                 PairingNotice.Working, is PairingNotice.PortFound -> Unit
             }
             nm.createNotificationChannel(

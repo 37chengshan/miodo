@@ -74,4 +74,15 @@ object PairingWindow {
      * independent deadlines are how the notification and the state end up disagreeing.
      */
     fun deadlineFrom(startedAtMs: Long, waitMs: Long = WAIT_MS): Long = startedAtMs + waitMs
+
+    /**
+     * How long the prompt must still stay after a code was sent from it.
+     *
+     * The system keeps a notice that is removed within half a second of its reply, so the reply can be seen: the code
+     * box then stands in the shade beside "that code is not right" (5560, 11-24; the same thing spun on vivo).
+     */
+    fun promptRemovalDelay(repliedAtMs: Long, nowMs: Long): Long =
+        if (repliedAtMs <= 0) 0 else (repliedAtMs + REPLY_KEPT_MS - nowMs).coerceIn(0, REPLY_KEPT_MS)
+
+    private const val REPLY_KEPT_MS = 900L
 }

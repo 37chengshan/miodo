@@ -176,6 +176,14 @@ class PairingWirelessDebugging(
         }
     }
 
+    /** The result notice's "retry": the service is already searching, and the page must say so. */
+    fun onRetry() {
+        if (pairing) return
+        pairing = true
+        mutableState.value = DebugConnectionState.Pairing
+        mutableEnding.value = null
+    }
+
     override fun beginPairing() {
         if (pairing) return
         pairing = true

@@ -24,47 +24,72 @@ import java.net.ServerSocket
  */
 class PairingPortFinder(private val context: Context) {
 
-    /** Called once with the port when a usable record appears; never called twice. */
+    /**
+     * Reports the port each time it changes, until the returned handle is run or [timeoutMs] is up; -1 when it closed.
+     *
+     * The search goes on after the first port: closing the system's dialog and opening it again starts a new pairing
+     * service on a new port, and a code sent to the old one could never work (5560, 11-24).
+     */
     fun find(timeoutMs: Long, onPort: (Int) -> Unit): Runnable? {
         val nsd = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return null
         var discovery: NsdManager.DiscoveryListener? = null
-        val resolving = java.util.concurrent.atomic.AtomicBoolean(false)
         val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        val lock = Any()
+        var resolving = false
+        var next: NsdServiceInfo? = null
+        var current = -1
 
-        fun finish(port: Int) {
-            if (!done.compareAndSet(false, true)) return
-            runCatching { discovery?.let { nsd.stopServiceDiscovery(it) } }
-            if (port > 0) onPort(port)
+        fun report(port: Int) {
+            synchronized(lock) {
+                if (done.get() || port == current) return
+                current = port
+            }
+            onPort(port)
         }
 
-        val resolve = object : NsdManager.ResolveListener {
-            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
-                resolving.set(false)
+        // Resolving is single-flight: the same record arrives once per interface. The latest one waits its turn.
+        fun resolve(info: NsdServiceInfo) {
+            synchronized(lock) {
+                if (resolving) { next = info; return }
+                resolving = true
             }
+            fun ended() {
+                val waiting = synchronized(lock) { resolving = false; next.also { next = null } }
+                if (waiting != null && !done.get()) resolve(waiting)
+            }
+            runCatching {
+                nsd.resolveService(info, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = ended()
 
-            override fun onServiceResolved(info: NsdServiceInfo) {
-                val host = info.host?.hostAddress
-                if (host != null && isLocalAddress(host) && isListening(info.port)) {
-                    finish(info.port)
-                } else {
-                    resolving.set(false)
-                }
-            }
+                    override fun onServiceResolved(info: NsdServiceInfo) {
+                        val host = info.host?.hostAddress
+                        if (host != null && isLocalAddress(host) && isListening(info.port)) report(info.port)
+                        ended()
+                    }
+                })
+            }.onFailure { ended() }
+        }
+
+        fun finish() {
+            if (!done.compareAndSet(false, true)) return
+            runCatching { discovery?.let { nsd.stopServiceDiscovery(it) } }
         }
 
         discovery = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(serviceType: String) {}
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) = finish(-1)
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) = finish()
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
             override fun onDiscoveryStopped(serviceType: String) {}
-            override fun onServiceLost(info: NsdServiceInfo) {}
+            override fun onServiceLost(info: NsdServiceInfo) {
+                // A record can drop out of mDNS while its dialog is still open: only a closed port is a closed dialog,
+                // and an owner half way through the code must not lose the field.
+                val port = synchronized(lock) { current }
+                if (port > 0 && !isListening(port)) report(-1)
+            }
 
             override fun onServiceFound(info: NsdServiceInfo) {
                 if (!info.serviceType.startsWith(SERVICE)) return
-                // Resolving is single-flight: the same record arrives once per interface.
-                if (!resolving.compareAndSet(false, true)) return
-                runCatching { nsd.resolveService(info, resolve) }
-                    .onFailure { resolving.set(false) }
+                resolve(info)
             }
         }
 
@@ -75,15 +100,14 @@ class PairingPortFinder(private val context: Context) {
         val timer = java.util.Timer("vd-pair-mdns", true)
         timer.schedule(object : java.util.TimerTask() {
             override fun run() {
-                if (!done.compareAndSet(false, true)) return
-                runCatching { discovery?.let { nsd.stopServiceDiscovery(it) } }
+                finish()
                 timer.cancel()
             }
         }, timeoutMs)
 
         return Runnable {
             timer.cancel()
-            finish(-1)
+            finish()
         }
     }
 

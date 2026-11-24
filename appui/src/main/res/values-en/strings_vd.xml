@@ -68,8 +68,12 @@
     <string name="live_fps_value">%1$d fps</string>
     <string name="live_fps_footer">Higher is smoother but uses more battery and runs warmer; above the screen’s refresh rate it gets no smoother.</string>
     <string name="run_once">Just this once</string>
+    <string name="pair_why_service">Paired. Turn on the accessibility service and it connects by itself</string>
+    <string name="pair_turn_on_service">Turn on accessibility</string>
     <string name="pair_why_link">Paired. Turn on Wireless debugging and it connects by itself</string>
     <string name="pair_why_expired">No code came in 5 minutes, so pairing stopped. Tap “Start pairing” when you are ready.</string>
+    <string name="pair_why_code">That code was wrong. Tap “Start pairing” and type the 6 digits in the dialog.</string>
+    <string name="pair_why_no_port">The pairing dialog was closed. Tap “Start pairing” and keep it open.</string>
     <string name="pair_why_failed">The last pairing did not work. Tap “Start pairing” to try again.</string>
     <string name="vision_fallback_toggle">Screenshot fallback</string>
     <string name="vision_fallback_sub">When the task screen cannot be read on this device, the configured vision model can read a screenshot. Sensitive screens stay on this device.</string>
