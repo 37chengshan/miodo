@@ -67,4 +67,19 @@ class EscapePolicyTest {
             }
         }
     }
+
+    @Test
+    fun theCapHandsTheSameGaveUpToEveryModeAndTheModeDecides() {
+        // One number, one destination. After EscapedApp's budget is spent the caller passes its GaveUp to this rule;
+        // nothing else has a budget of its own, so the three modes cannot be reached by two different counters.
+        val spent = EscapedApp(pkg = "com.taobao.taobao", ownDisplay = 5)
+        val listing = "RootTask id=41 bounds=[0,0][1080,2400] displayId=0 userId=0\n" +
+            "  taskId=41: com.taobao.taobao/com.taobao.taobao.Main bounds=[0,0][1080,2400]"
+        repeat(EscapedApp.MAX_ATTEMPTS) { spent.judge(listing) }
+        assertEquals("the second mechanism's extra budget is gone", EscapedApp.Verdict.GaveUp, spent.judge(listing))
+
+        assertEquals("Auto asks through the existing card", EscapePolicy.Action.Ask, EscapePolicy.actionFor(RunMode.Auto, false))
+        assertEquals("VirtualOnly stops with the cause", EscapePolicy.Action.Stop, EscapePolicy.actionFor(RunMode.VirtualOnly, false))
+        assertEquals("Foreground keeps running on the screen it owns", EscapePolicy.Action.Stay, EscapePolicy.actionFor(RunMode.Foreground, true))
+    }
 }

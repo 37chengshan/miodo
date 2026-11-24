@@ -33,6 +33,18 @@ dependencies {
 }
 
 /**
+ * The device-backed tests opt in through `-Dpa.real.adb=<serial>`; a Gradle test JVM does not inherit `-D` by itself.
+ *
+ * Without the property the test's `assumeTrue` skips it, so the normal suite stays hermetic. With it, a test that
+ * says so talks to the serial named and is skipped on every other machine.
+ */
+tasks.withType<Test>().configureEach {
+    listOf("pa.real.adb", "pa.real.display").forEach { name ->
+        System.getProperty(name)?.let { systemProperty(name, it) }
+    }
+}
+
+/**
  * M10a: the online planner evaluation, run by whoever owns the provider quota.
  *
  * Deliberately not part of `check` or `test`: it calls a real endpoint and spends tokens. Endpoint, model and key

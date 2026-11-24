@@ -35,8 +35,17 @@ class StallWatch(
      *
      * [call] is the tool call with its arguments (so `tap n0-1` and `tap n0-2` are different calls), and [screen]
      * is a signature of what was on screen — never the refs, which change every observation.
+     *
+     * [blank] marks a screen that was a display drawing nothing (PhoneGo 5283a24, MIT). That is not a screen the
+     * model failed to change, so it neither extends nor completes a stall: the history is cleared and the next
+     * real call starts fresh.
      */
-    fun record(call: String, screen: String): StallVerdict {
+    fun record(call: String, screen: String, blank: Boolean = false): StallVerdict {
+        // A blank frame is a display that is not drawing, not a page that would not move.
+        if (blank) {
+            reset()
+            return StallVerdict.Continue
+        }
         // Patience is not a stall, and neither is having nothing to do: a page that is loading while the loop
         // waits, or a question the owner is answering, is not a loop that cannot get anywhere.
         if (call in PATIENT_CALLS) {

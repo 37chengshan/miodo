@@ -100,6 +100,28 @@ class WaitUntilTest {
         assertTrue("gone is satisfied when it stops being there: $result", result is WaitUntilResult.Found)
     }
 
+    @Test
+    fun `wait_until does not treat a blank display as the text being gone`() {
+        // PhoneGo 5283a24 (MIT): after a task is moved between displays, the display is black for a moment. A `gone`
+        // wait that answered "gone" there would report a screenshotable success on a screen nobody can read — and
+        // the loop would act on it. It keeps looking instead.
+        var now = 1_000L
+        var reads = 0
+        val step = DisplayAgentStep(
+            planner = { _, _, _ -> DisplayTool.Wait },
+            submitter = NoGate(),
+            readScreen = { reads++; screen(1, "Connecting…", "Cancel") },
+            clock = object : Clock { override fun now(): Long = now },
+            tick = { now += 250 },
+            blankRead = { true },
+        )
+        val result = runBlocking {
+            step.waitUntil(text = "Connecting…", gone = true, timeoutMs = 2_000, view = viewOf(screen(1, "Connecting…")))
+        }
+        assertTrue("a blank frame is not evidence: $result", result is WaitUntilResult.TimedOut)
+        assertTrue("it kept looking: $reads", reads >= 8)
+    }
+
     // ---- fixtures ------------------------------------------------------------------------------------------
 
     private fun screen(generation: Long, vararg labels: String): Observation {

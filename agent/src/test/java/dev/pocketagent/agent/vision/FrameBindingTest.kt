@@ -1,6 +1,7 @@
 package dev.pocketagent.agent.vision
 
 import dev.pocketagent.agent.display.TextScreenFallback
+import dev.pocketagent.agent.display.FrameFacts
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
@@ -38,10 +39,10 @@ class FrameBindingTest {
     fun captureFailureIsTypedAndNeverReusesThePreviousFrame() = runBlocking {
         var capture: ByteArray? = byteArrayOf(0x41)
         val fallback = TextScreenFallback(
-            capture = { capture },
+            captureFrame = { capture?.let { dev.pocketagent.m0c.display.CapturedFrame(it, 0, 0, 0) } },
             ocr = EmptyOcr,
             size = { 1080 to 2400 },
-            blankPicture = { false },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 300) },
         )
         val obs = observation()
         val first = fallback.bound(obs, 0, "lease-1", 1_000L)
@@ -57,10 +58,10 @@ class FrameBindingTest {
     @Test
     fun sensitivePageIsBoundLocallyButNotShareable() = runBlocking {
         val fallback = TextScreenFallback(
-            capture = { byteArrayOf(0x41) },
+            captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(0x41), 0, 0, 0) },
             ocr = EmptyOcr,
             size = { 1080 to 2400 },
-            blankPicture = { false },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 300) },
         )
         val obs = observation().copy(elements = listOf(sensitiveElement()))
         val outcome = fallback.bound(obs, 0, "lease-1", 1_000L)
@@ -72,10 +73,10 @@ class FrameBindingTest {
     @Test
     fun noApplicationWindowIsUnattributableAndNotShareable() = runBlocking {
         val fallback = TextScreenFallback(
-            capture = { byteArrayOf(0x41) },
+            captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(0x41), 0, 0, 0) },
             ocr = EmptyOcr,
             size = { 1080 to 2400 },
-            blankPicture = { false },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 300) },
         )
         val outcome = fallback.bound(observation(windows = emptyList()), 0, "lease-1", 1_000L)
         val frame = (outcome as FrameOutcome.Proven).frame

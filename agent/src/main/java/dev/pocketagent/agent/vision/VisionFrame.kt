@@ -40,6 +40,14 @@ enum class FrameRefusalKind {
     /** The application window changed between the picture and the view. */
     UNKNOWN_WINDOW,
 
+    /**
+     * The picture is of one window, and it is not the window this observation names.
+     *
+     * A window screenshot is cropped to its window; read against another window's tree, its points describe a control
+     * that was never photographed (VD-1124 J6).
+     */
+    WINDOW_MISMATCH,
+
     /** The picture is older than the upload age limit. */
     STALE,
 
@@ -71,8 +79,104 @@ enum class FrameRefusalKind {
     CANCELLED,
 }
 
-/** The display's pixel size, as the capture saw it. */
-data class FrameGeometry(val width: Int, val height: Int)
+/**
+ * Where a picture's pixels sit, and what area of the screen its pixels cover.
+ *
+ * [width]/[height] are the *picture's* pixels; [sourceWidth]/[sourceHeight] are the size of the thing it is a picture
+ * of — the window for a window screenshot, the display for a whole-display still. A picture can be scaled relative to
+ * that (a platform density, a provider's re-encode), so a point is scaled by `source/picture` and then moved by
+ * [originX]/[originY] (VD-1124 J1). Scaling by the *display* would be wrong for a cropped window: a 960x700 dialog
+ * on a 1080x2400 screen scales x by 1.125 but y by 3.43, and the tap lands outside the dialog.
+ */
+data class FrameGeometry(
+    val width: Int,
+    val height: Int,
+    val sourceWidth: Int = width,
+    val sourceHeight: Int = height,
+    val originX: Int = 0,
+    val originY: Int = 0,
+    /** The display's size, when known: part of a window can lie off the screen, and no tap may go there. */
+    val displayWidth: Int = Int.MAX_VALUE,
+    val displayHeight: Int = Int.MAX_VALUE,
+) {
+    /** True when a picture point can be turned into a screen point at all. */
+    val canMapToScreen: Boolean
+        get() = width > 0 && height > 0 && sourceWidth > 0 && sourceHeight > 0
+
+    /** Whether [x],[y] lies inside the picture's own pixels. */
+    fun isInsidePicture(x: Int, y: Int): Boolean = x in 0 until width && y in 0 until height
+
+    /** Whether [x],[y] lies inside the window/display the picture covers. */
+    fun isInsideSource(x: Int, y: Int): Boolean =
+        x >= originX && x < originX + sourceWidth && y >= originY && y < originY + sourceHeight
+
+    /**
+     * A point inside the picture, in screen pixels.
+     *
+     * Null when the picture cannot be mapped, when the point is not inside the picture, or when the result would not
+     * be inside the window it came from — each is a fact the caller must refuse rather than a value to clamp.
+     */
+    fun toScreen(x: Int, y: Int): Pair<Int, Int>? {
+        if (!canMapToScreen) return null
+        if (!isInsidePicture(x, y)) return null
+        val sx = originX + x * sourceWidth / width
+        val sy = originY + y * sourceHeight / height
+        if (!isInsideSource(sx, sy)) return null
+        if (sx !in 0 until displayWidth || sy !in 0 until displayHeight) return null
+        return sx to sy
+    }
+
+    /** A box inside the picture, in screen pixels; null when its centre cannot be placed ([toScreen]). */
+    fun boundsOnScreen(box: List<Int>): List<Int>? {
+        toScreen((box[0] + box[2]) / 2, (box[1] + box[3]) / 2) ?: return null
+        return listOf(
+            originX + box[0] * sourceWidth / width, originY + box[1] * sourceHeight / height,
+            originX + box[2] * sourceWidth / width, originY + box[3] * sourceHeight / height,
+        )
+    }
+}
+
+/**
+ * The one rule that turns a point inside a picture into a point on the screen.
+ *
+ * VD-1124 J2: the OCR path and the vision path used to do this differently — OCR added the origin only, vision scaled
+ * by the display — so the same dialog gave two different taps depending on which route read it. Both now go through
+ * [FrameGeometry.toScreen]: scale by `source/picture`, then move by the origin, and refuse anything that does not land
+ * inside the picture and inside the window.
+ */
+object FrameMapping {
+
+    /**
+     * The geometry of [frame] as seen on a [displayWidth] x [displayHeight] display.
+     *
+     * A whole-display still (`windowId == 0`, or a window the platform described without bounds) has the display as
+     * its source and origin (0,0). A window picture carries its window's bounds, and its source is that window — the
+     * picture may be scaled relative to it, which is exactly what the old display-scaling formula got wrong.
+     */
+    fun geometryOf(
+        pictureWidth: Int,
+        pictureHeight: Int,
+        displayWidth: Int,
+        displayHeight: Int,
+        originX: Int = 0,
+        originY: Int = 0,
+        windowWidth: Int = 0,
+        windowHeight: Int = 0,
+    ): FrameGeometry {
+        val sourceW = windowWidth.takeIf { it > 0 } ?: displayWidth
+        val sourceH = windowHeight.takeIf { it > 0 } ?: displayHeight
+        return FrameGeometry(
+            width = pictureWidth,
+            height = pictureHeight,
+            sourceWidth = sourceW,
+            sourceHeight = sourceH,
+            originX = originX,
+            originY = originY,
+            displayWidth = displayWidth,
+            displayHeight = displayHeight,
+        )
+    }
+}
 
 /**
  * A captured picture with the proof that it belongs to [stamp] and [windowId].

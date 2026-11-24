@@ -4,6 +4,7 @@ import dev.pocketagent.agent.display.ocr.TreeQuality
 import dev.pocketagent.agent.display.ocr.VisibleText
 import dev.pocketagent.agent.display.ocr.VisibleTextLine
 import dev.pocketagent.contracts.Bounds
+import dev.pocketagent.contracts.Clock
 import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.Observation
@@ -127,6 +128,68 @@ class OcrFallbackTest {
         assertTrue(fallback.protected)
     }
 
+    @Test
+    fun `a black frame with no window is a blank display, not a protected page`() {
+        // PhoneGo 5283a24 (MIT): the moment after a task is moved between displays captures black, and the display
+        // has no window at all. There is nothing for the owner to solve — reporting "protected screen" sends them
+        // to look at a page that is not there, and the loop should wait and capture again instead.
+        val fallback = fallback(png = byteArrayOf(9, 9), blank = true)
+        val empty = observation(windows = emptyList(), generation = 7)
+        assertNull(kotlinx.coroutines.runBlocking { fallback.viewFor(empty, display, pkg) })
+        assertEquals("blank", fallback.lastOutcome)
+        assertFalse("not the owner's to solve", fallback.protected)
+        assertTrue("the loop can ask about this read", fallback.blankFor(empty))
+        assertFalse("an older verdict does not describe a newer screen", fallback.blankFor(empty.copy(generation = 8)))
+    }
+
+    @Test
+    fun `a display that stays black with no window gives the protected verdict back inside the cap`() {
+        // FLAG_SECURE's capture is black too. A page that stays black with no window must not be waited on forever,
+        // and must not lose the "protected screen" verdict: three blank reads (or three seconds), then the owner is
+        // told to take the screen — the pre-port verdict for a flat capture.
+        val fallback = fallback(blank = true)
+        val hidden = Observation(
+            taskId = "t", epoch = 1, capturedAt = 700, displayId = display, incarnation = "lease",
+            generation = 7, contentVersion = 7, windows = emptyList(), elements = emptyList(),
+        )
+        var now = 0L
+        var reads = 0
+        val loop = DisplayAgentLoop(
+            budget = LoopBudget(maxTurns = 8, maxDurationMs = 600_000L),
+            clock = object : Clock { override fun now(): Long = now },
+            route = null,
+            observe = { reads++; hidden },
+            stamp = { hidden.stampForPlan() },
+            settle = { now += 750; hidden },
+            planner = object : DisplayPlanner, TextScreenPlanner {
+                override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>) = DisplayTool.Wait
+                override suspend fun nextFromText(
+                    userText: String,
+                    lines: List<OcrLineView>,
+                    quality: dev.pocketagent.agent.display.ocr.TreeCheck?,
+                    done: List<String>,
+                ) = DisplayTool.Wait
+            },
+            submitter = RecordingGate(),
+            displayId = display,
+            packageName = pkg,
+            ocrFallback = { fallback.viewFor(hidden, display, pkg) },
+            blankFrame = { fallback.blankFor(it) },
+            fallbackRefusal = {
+                if (fallback.protected) dev.pocketagent.agent.display.LoopHandback.PROTECTED_SCREEN else null
+            },
+            emit = { },
+        )
+        val result = kotlinx.coroutines.runBlocking { loop.run("看看余额") }
+        assertEquals(
+            dev.pocketagent.agent.display.LoopHandback.PROTECTED_SCREEN,
+            (result as dev.pocketagent.agent.display.LoopResult.HandedBack).reason,
+        )
+        assertEquals("one detection and two re-captures, then the verdict", 3, reads)
+        assertTrue("the wait stayed inside the three-second bound: now=$now", now < 3_000)
+        assertFalse("the verdict is given back, not made sticky on the fallback", fallback.protected)
+    }
+
     // ---- the loop's seam ----------------------------------------------------------------------------------
 
     @Test
@@ -186,7 +249,10 @@ class OcrFallbackTest {
     fun `a screen that cannot be captured ends as the owner's, not as a retry`() {
         // The blind allowance running out on a screen nothing can read is not "try again": the frame is a flat
         // colour (FLAG_SECURE) and the tree gave nothing, so the run is handed back with a reason saying so.
-        val fallback = fallback(blank = true)
+        // A flat capture that is not black: the black-and-no-window case is a blank display after a move now, and
+        // that one is tested below (`a black frame with no window is a blank display`). FLAG_SECURE is the flat
+        // colour, and the owner is the one who can do anything about it.
+        val fallback = fallback(blank = true, grey = true)
         // No window at all: the page hands out nothing, which is NO_SCREEN and spends the blind allowance. A page
         // that merely has nothing *actionable* is the loading case, tested elsewhere, and waits instead.
         val hidden = {
@@ -346,9 +412,17 @@ class OcrFallbackTest {
         height,
     )
 
-    private fun fallback(png: ByteArray = byteArrayOf(1, 2, 3), blank: Boolean = false) = TextScreenFallback(
-        capture = { png },
-        blankPicture = { blank },
+    private fun fallback(
+        png: ByteArray = byteArrayOf(1, 2, 3),
+        blank: Boolean = false,
+        grey: Boolean = false,
+    ) = TextScreenFallback(
+        // E1: the capture is a frame, because a recognised point has to be moved by the window's origin.
+        captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(png, 0, 0, 0) },
+        // The blank verdict is measured from the frame (PhoneGo's <1%), and a test says what the frame shows.
+        frameFacts = {
+            FrameFacts(singleColour = blank || grey, nonBlackPermille = if (grey) 300 else if (blank) 0 else 300)
+        },
         ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
             override suspend fun read(png: ByteArray): List<OcrLine> =
                 listOf(OcrLine("Internet", listOf(0, 100, 400, 160), 0.9f))
@@ -382,12 +456,11 @@ class OcrFallbackTest {
         // The fallback now relays the capture path's own reason, so the line answers "why" by itself.
         val logs = mutableListOf<String>()
         val fallback = TextScreenFallback(
-            capture = { null },
+            captureFrame = { null },
             captureRefusal = { "file_never_appeared path=/data/local/tmp/pa-frame-1.png polls=320" },
             ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
                 override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
             },
-            blankPicture = { false },
             log = { logs += it },
         )
         kotlinx.coroutines.runBlocking {
@@ -403,17 +476,444 @@ class OcrFallbackTest {
         // A reason from a previous failed attempt must not describe a frame that arrived.
         var reason = "file_never_appeared"
         val fallback = TextScreenFallback(
-            capture = { byteArrayOf(1, 2, 3) },
+            captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1, 2, 3), 0, 0, 0) },
             captureRefusal = { reason },
             ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
                 override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
             },
-            blankPicture = { false },
         )
         kotlinx.coroutines.runBlocking {
             assertNotNull(fallback.sample(observation(), display))
         }
         assertFalse("a captured frame is not a refusal", fallback.lastOutcome.startsWith("no_capture"))
         reason = "none"
+    }
+
+    @Test
+    fun aWindowPicturesLinesMoveBackToScreenCoordinates() {
+        // E1: the picture is cropped to one window (a dialog in the middle of the screen), so a recognised point is a
+        // pixel in the picture. Tapping it without the window's origin would land above-left of the text.
+        val lines = listOf(OcrLine("确定", listOf(100, 60, 300, 100), 0.9f))
+        val result = OcrView.build(
+            stamp = observation().stampForPlan(),
+            window = null,
+            screen = screen(),
+            recognized = lines,
+            capturedBlack = false,
+            originX = 240,
+            originY = 900,
+        )
+        val readable = result as OcrView.OcrResult.Readable
+        // Centre of [100,60,300,100] inside the picture is (200, 80); on the screen it is (440, 980).
+        assertEquals(440, readable.lines[0].x)
+        assertEquals(980, readable.lines[0].y)
+    }
+
+    @Test
+    fun aFullScreenPictureNeedsNoShift() {
+        val lines = listOf(OcrLine("Settings", listOf(0, 100, 400, 160), 0.9f))
+        val result = OcrView.build(
+            stamp = observation().stampForPlan(),
+            window = null,
+            screen = screen(),
+            recognized = lines,
+        ) as OcrView.OcrResult.Readable
+        assertEquals("no origin means the pixels already are screen pixels", 200, result.lines[0].x)
+        assertEquals(130, result.lines[0].y)
+    }
+
+    // ---- VD-1124 G2/G5/G6 ------------------------------------------------------------------------------------
+
+    /** A fallback whose capture can be refused the way the service refuses it. */
+    private fun refusingFallback(
+        protectedRefusal: Boolean,
+        png: ByteArray? = null,
+    ): Pair<TextScreenFallback, MutableList<dev.pocketagent.contracts.FrameSample>> {
+        val samples = mutableListOf<dev.pocketagent.contracts.FrameSample>()
+        val fallback = TextScreenFallback(
+            captureFrame = { if (png == null) null else dev.pocketagent.m0c.display.CapturedFrame(png, 0, 0, 0) },
+            captureWasProtected = { protectedRefusal },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
+            },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000) },
+            size = { width to height },
+            onSample = { samples += it },
+        )
+        return fallback to samples
+    }
+
+    @Test
+    fun aSecureWindowIsProtectedNotNoCapture() {
+        // G5: `screenshot_secure` used to become no_capture, and the run told the owner "I could not look" about a
+        // page it was never allowed to look at. It is a protected screen, which is the loop's existing handback.
+        val (fallback, _) = refusingFallback(protectedRefusal = true)
+        val result = runBlockingSample(fallback, observation())
+        assertNull("no observation is invented for a protected page", result)
+        assertEquals(TextScreenFallback.PROTECTED_OUTCOME, fallback.lastOutcome)
+        assertTrue("and the loop's handback sees it", fallback.protectedFor(observation().generation))
+    }
+
+    @Test
+    fun anOrdinaryCaptureFailureIsStillNoCapture() {
+        val (fallback, _) = refusingFallback(protectedRefusal = false)
+        runBlockingSample(fallback, observation())
+        assertTrue(fallback.lastOutcome.startsWith("no_capture"))
+        assertFalse(fallback.protectedFor(observation().generation))
+    }
+
+    @Test
+    fun aProtectedReadDoesNotPoisonTheNextObservations() {
+        // G6: `protected` must follow the observation, not latch for the run. A secure page one turn ago says nothing
+        // about the page in front of the run now.
+        val (fallback, _) = refusingFallback(protectedRefusal = true)
+        val first = observation()
+        runBlockingSample(fallback, first)
+        assertTrue(fallback.protectedFor(first.generation))
+        assertFalse("a different observation is not protected", fallback.protectedFor(first.generation + 1))
+    }
+
+    @Test
+    fun aWindowPictureIsNotTheLiveStill() {
+        // G2: a one-window picture is cropped. Feeding it to the live window would show a dialog stretched over the
+        // display, and every point the owner taps would be off.
+        val samples = mutableListOf<dev.pocketagent.contracts.FrameSample>()
+        val windowFrame = TextScreenFallback(
+            captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1, 2, 3), 60, 400, 7) },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
+            },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000) },
+            size = { width to height },
+            onSample = { samples += it },
+        )
+        runBlockingSample(windowFrame, observation())
+        assertEquals("a cropped window never becomes the live still", 0, samples.size)
+
+        val wholeDisplay = TextScreenFallback(
+            captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1, 2, 3), 0, 0, 0) },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
+            },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000) },
+            size = { width to height },
+            onSample = { samples += it },
+        )
+        runBlockingSample(wholeDisplay, observation())
+        assertEquals("a whole-display picture still does", 1, samples.size)
+    }
+
+    @Test
+    fun thePackagesToPhotographAreTheCallersLiveSet() {
+        // G3: the capture is told which packages may be photographed, and it is the set the loop holds *now*.
+        var seen: Set<String> = emptySet()
+        val fallback = TextScreenFallback(
+            captureFrame = { packages -> seen = packages; dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1), 0, 0, 0) },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
+            },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000) },
+            size = { width to height },
+        )
+        kotlinx.coroutines.runBlocking {
+            fallback.viewFor(observation(), display, setOf("com.android.settings", "com.google.android.settings.intelligence"))
+        }
+        assertEquals(setOf("com.android.settings", "com.google.android.settings.intelligence"), seen)
+    }
+
+    // ---- VD-1124 a12: H1 / H2 / H3 ---------------------------------------------------------------------------
+
+    @Test
+    fun aWindowFallbackCarriesItsOriginAndNeverFeedsTheLiveStill() {
+        // H1: the still failed, so the capture fell back to a window screenshot at (60,800). That picture must come
+        // back as a CapturedFrame with *its* origin — the old code returned bare bytes from the still path and the
+        // caller stamped (0,0), which moved every recognised point by (-60,-800).
+        val samples = mutableListOf<dev.pocketagent.contracts.FrameSample>()
+        val fallback = TextScreenFallback(
+            // The picture is of window 770 — the same window `observation()` names. J6 refuses a mismatch.
+            captureFrame = {
+                dev.pocketagent.m0c.display.CapturedFrame(
+                    png = byteArrayOf(1, 2, 3),
+                    originX = 60,
+                    originY = 800,
+                    windowId = 770,
+                    windowWidth = 960,
+                    windowHeight = 700,
+                )
+            },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> =
+                    listOf(OcrLine("Allow", listOf(400, 300, 560, 360), 0.9f))
+            },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000, width = 960, height = 700) },
+            size = { width to height },
+            onSample = { samples += it },
+        )
+        val pair: Pair<dev.pocketagent.contracts.FrameSample, dev.pocketagent.m0c.display.CapturedFrame?>? =
+            kotlinx.coroutines.runBlocking { fallback.sampleFrame(observation(), display) }
+        val frame = pair?.second
+        assertEquals("the origin is the window's", 60, frame?.originX)
+        assertEquals(800, frame?.originY)
+        assertEquals("a cropped window picture is never the live still", 0, samples.size)
+        // And the OCR point, moved back, is inside the dialog.
+        val view: DisplayPlanningView? = kotlinx.coroutines.runBlocking {
+            fallback.viewFor(observation(), display, setOf(pkg))
+        }
+        val point = view!!.textLines.single()
+        assertEquals("picture x 480 + origin 60", 540, point.x)
+        assertEquals("picture y 330 + origin 800", 1130, point.y)
+    }
+
+    @Test
+    fun aScaledWindowPictureMapsByTheWindowsSizeNotTheDisplays() {
+        // J1: the picture is the window (960x700) at (60,800) on a 1080x2400 display. x scales by 960/960 = 1 and
+        // y by 700/700 = 1 — the window is not rescaled, so a point in the picture is simply moved by the origin:
+        // (480,330) -> (540,1130). Scaling by the DISPLAY (the old formula) gave (600,1931), which is below the
+        // dialog's bottom edge (800+700 = 1500): the tap would have landed outside the window entirely.
+        val notScaled = dev.pocketagent.agent.vision.FrameGeometry(
+            width = 960, height = 700,
+            sourceWidth = 960, sourceHeight = 700,
+            originX = 60, originY = 800,
+        )
+        assertEquals(540 to 1130, notScaled.toScreen(480, 330))
+        assertTrue("and the result is inside the dialog", notScaled.isInsideSource(540, 1130))
+
+        // A picture captured at half the window's size (a density mismatch): x scales by 960/480 = 2 and y by
+        // 700/350 = 2, so (240,165) in the picture is (60+480, 800+330) = (540,1130) on screen.
+        val halfSize = dev.pocketagent.agent.vision.FrameGeometry(
+            width = 480, height = 350,
+            sourceWidth = 960, sourceHeight = 700,
+            originX = 60, originY = 800,
+        )
+        assertEquals(540 to 1130, halfSize.toScreen(240, 165))
+
+        // A whole-display picture maps to itself.
+        val whole = dev.pocketagent.agent.vision.FrameGeometry(1080, 2400)
+        assertEquals(540 to 1200, whole.toScreen(540, 1200))
+
+        // J1: the point must be inside the picture, and the result inside the window — not merely "on the display".
+        assertNull("outside the picture", notScaled.toScreen(-1, 10))
+        assertNull("outside the picture", notScaled.toScreen(960, 10))
+        assertNull("no pixels", dev.pocketagent.agent.vision.FrameGeometry(0, 0).toScreen(1, 1))
+    }
+
+    @Test
+    fun aPictureOfAnotherAppsWindowIsNotReadAsTheRunsPage() {
+        // H3: the allowed set names no window on screen. The old code fell back to "the last application window
+        // anyway", which hung a foreign app's text on the run's page.
+        val fallback = TextScreenFallback(
+            captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1, 2, 3), 0, 0, 0) },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> =
+                    listOf(OcrLine("Something", listOf(0, 100, 400, 160), 0.9f))
+            },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000) },
+            size = { width to height },
+        )
+        // The window on screen belongs to `pkg`; the run's allowed set names a different app.
+        val view: DisplayPlanningView? = kotlinx.coroutines.runBlocking {
+            fallback.viewFor(observation(), display, setOf("com.example.not.on.screen"))
+        }
+        assertNull("no matching window means no view, not somebody else's", view)
+        assertEquals("and the log says why", "no_window_for_packages", fallback.lastOutcome)
+    }
+
+    // ---- VD-1124 a13: J2 / J3 / J4 ---------------------------------------------------------------------------
+
+    /** One fallback over one picture, used by both routes. */
+    private fun oneFrame(
+        originX: Int,
+        originY: Int,
+        windowWidth: Int,
+        windowHeight: Int,
+        pictureWidth: Int,
+        pictureHeight: Int,
+    ): TextScreenFallback = TextScreenFallback(
+        captureFrame = {
+            dev.pocketagent.m0c.display.CapturedFrame(
+                png = byteArrayOf(1, 2, 3),
+                originX = originX,
+                originY = originY,
+                windowId = 770,
+                windowWidth = windowWidth,
+                windowHeight = windowHeight,
+            )
+        },
+        ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+            override suspend fun read(png: ByteArray): List<OcrLine> =
+                listOf(OcrLine("Allow", listOf(400, 300, 560, 360), 0.9f))
+        },
+        frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000, width = pictureWidth, height = pictureHeight) },
+        size = { width to height },
+    )
+
+    @Test
+    fun ocrAndVisionAgreeOnTheSameWindowPicture() {
+        // J2: both routes must give one answer for one picture. Here the window is 960x700 and the picture is the same
+        // size, at (60,800): the OCR line's centre (480,330) and a located point (480,330) are both (540,1130).
+        val fallback = oneFrame(60, 800, 960, 700, 960, 700)
+        val view: DisplayPlanningView? = kotlinx.coroutines.runBlocking {
+            fallback.viewFor(observation(), display, setOf(pkg))
+        }
+        val ocrPoint = view!!.textLines.single()
+        val vision = dev.pocketagent.agent.vision.VisionConfirm.tapFor(
+            dev.pocketagent.agent.vision.VisionFallback.Outcome.Found(
+                point = dev.pocketagent.agent.vision.VisionFallback.Point(480, 330),
+                box = dev.pocketagent.agent.vision.VisionLocator.Box(400, 300, 560, 360),
+                confirmed = true,
+                unverified = false,
+                geometry = dev.pocketagent.agent.vision.FrameMapping.geometryOf(
+                    pictureWidth = 960, pictureHeight = 700,
+                    displayWidth = width, displayHeight = height,
+                    originX = 60, originY = 800,
+                    windowWidth = 960, windowHeight = 700,
+                ),
+            ),
+            dev.pocketagent.agent.vision.FrameMapping.geometryOf(
+                pictureWidth = 960, pictureHeight = 700,
+                displayWidth = width, displayHeight = height,
+                originX = 60, originY = 800,
+                windowWidth = 960, windowHeight = 700,
+            ),
+        )
+        assertEquals("one answer on both routes", dev.pocketagent.contracts.ActionParams.TapAt(ocrPoint.x, ocrPoint.y), vision)
+        assertEquals("and it is the hand-computed point", dev.pocketagent.contracts.ActionParams.TapAt(540, 1130), vision)
+    }
+
+    @Test
+    fun ocrAndVisionAgreeOnAHalfSizePicture() {
+        // The same agreement when the picture is half the window's size: (240,165) maps to (540,1130) on both routes.
+        // The OCR line is inside that smaller picture (its centre is (240,165)); a line outside it is dropped.
+        val fallback = TextScreenFallback(
+            captureFrame = {
+                dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1, 2, 3), 60, 800, 770, 960, 700)
+            },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> =
+                    listOf(OcrLine("Allow", listOf(200, 150, 280, 180), 0.9f))
+            },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000, width = 480, height = 350) },
+            size = { width to height },
+        )
+        val view: DisplayPlanningView? = kotlinx.coroutines.runBlocking {
+            fallback.viewFor(observation(), display, setOf(pkg))
+        }
+        // The OCR line's centre in a 480x350 picture is (240,165); the fallback maps it with the same geometry.
+        val ocrPoint = view!!.textLines.single()
+        val geometry = dev.pocketagent.agent.vision.FrameMapping.geometryOf(
+            pictureWidth = 480, pictureHeight = 350,
+            displayWidth = width, displayHeight = height,
+            originX = 60, originY = 800,
+            windowWidth = 960, windowHeight = 700,
+        )
+        val vision = dev.pocketagent.agent.vision.VisionConfirm.tapFor(
+            dev.pocketagent.agent.vision.VisionFallback.Outcome.Found(
+                point = dev.pocketagent.agent.vision.VisionFallback.Point(240, 165),
+                box = dev.pocketagent.agent.vision.VisionLocator.Box(200, 150, 280, 180),
+                confirmed = true,
+                unverified = false,
+                geometry = geometry,
+            ),
+            geometry,
+        )
+        assertEquals("one answer on both routes", dev.pocketagent.contracts.ActionParams.TapAt(ocrPoint.x, ocrPoint.y), vision)
+        assertEquals("and it is the hand-computed point", dev.pocketagent.contracts.ActionParams.TapAt(540, 1130), vision)
+    }
+
+    @Test
+    fun aSecureWindowInTheVisionPathIsProtectedNotNoCapture() {
+        // J3: bound() answered NO_CAPTURE for a FLAG_SECURE window while sampleFrame answered PROTECTED. The vision
+        // path now reports the same thing.
+        val fallback = TextScreenFallback(
+            captureFrame = { null },
+            captureWasProtected = { true },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
+            },
+            size = { width to height },
+        )
+        val outcome = kotlinx.coroutines.runBlocking { fallback.bound(observation(), display, "lease", 1_000L) }
+        assertTrue("a refused outcome", outcome is dev.pocketagent.agent.vision.FrameOutcome.Refused)
+        assertEquals(
+            "and it says the screen is protected, not missing",
+            dev.pocketagent.agent.vision.FrameRefusalKind.SECURE_CAPTURE,
+            (outcome as dev.pocketagent.agent.vision.FrameOutcome.Refused).kind,
+        )
+        assertEquals(TextScreenFallback.PROTECTED_OUTCOME, fallback.lastOutcome)
+    }
+
+    @Test
+    fun aWindowPictureOfAnotherWindowIsRefused() {
+        // J6: the frame is window 770 while the observation names 770 — matching. A frame of a different id is not.
+        var frameWindow = 999
+        val fallback = TextScreenFallback(
+            captureFrame = {
+                dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1, 2, 3), 0, 0, frameWindow, 1080, 2400)
+            },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> = listOf(OcrLine("x", listOf(0, 0, 10, 10), 0.9f))
+            },
+            frameFacts = { FrameFacts(false, 1000, 1080, 2400) },
+            size = { width to height },
+        )
+        val mismatched = kotlinx.coroutines.runBlocking { fallback.bound(observation(), display, "lease", 1_000L, setOf(pkg)) }
+        assertEquals(
+            dev.pocketagent.agent.vision.FrameRefusalKind.WINDOW_MISMATCH,
+            (mismatched as dev.pocketagent.agent.vision.FrameOutcome.Refused).kind,
+        )
+        frameWindow = 770
+        val matched = kotlinx.coroutines.runBlocking { fallback.bound(observation(), display, "lease", 1_000L, setOf(pkg)) }
+        assertTrue("the right window is read: $matched", matched is dev.pocketagent.agent.vision.FrameOutcome.Proven)
+    }
+
+    @Test
+    fun aSecretFieldsTextIsDroppedFromACroppedPictureToo() {
+        // The dialog's password field is at (440,1090)-(640,1170) on screen; its text is at (400,300)-(560,360) in the
+        // picture of the dialog, which starts at (60,800). Compared without moving, the two never overlap and the
+        // password's characters went to the model.
+        val view = kotlinx.coroutines.runBlocking {
+            oneFrame(60, 800, 960, 700, 960, 700).viewFor(
+                observation(
+                    Element(
+                        ref = "pwd", role = ElementRole.EDIT_TEXT, label = "", pkg = pkg, windowId = 770,
+                        bounds = Bounds(440, 1090, 640, 1170), sensitiveField = true, displayId = display,
+                    ),
+                ),
+                display, setOf(pkg),
+            )
+        }
+        assertTrue("the secret's text never reaches the view", view?.textLines.orEmpty().isEmpty())
+    }
+
+    @Test
+    fun aPointOffTheDisplayIsNotAPlaceToTap() {
+        // A window dragged half off the left edge: the left half of its picture is nowhere on screen.
+        val geometry = dev.pocketagent.agent.vision.FrameMapping.geometryOf(
+            pictureWidth = 960, pictureHeight = 700, displayWidth = 1080, displayHeight = 2400,
+            originX = -480, originY = 800, windowWidth = 960, windowHeight = 700,
+        )
+        assertNull(geometry.toScreen(100, 330))
+        assertEquals(20 to 1130, geometry.toScreen(500, 330))
+    }
+
+    @Test
+    fun theVisionPathDoesNotSendAnotherAppsScreenEither() {
+        val fallback = TextScreenFallback(
+            captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1, 2, 3), 0, 0, 0) },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
+            },
+            frameFacts = { FrameFacts(false, 1000, 1080, 2400) },
+            size = { width to height },
+        )
+        fun kind(vararg windows: Window) = kotlinx.coroutines.runBlocking {
+            fallback.bound(observation(windows = windows.toList()), display, "lease", 1_000L, setOf(pkg))
+        }.let { (it as dev.pocketagent.agent.vision.FrameOutcome.Proven).frame.refusal }
+        val ours = Window(pkg = pkg, type = WindowType.APPLICATION, windowId = 770, displayId = display)
+        val other = Window(pkg = "com.example.other", type = WindowType.APPLICATION, windowId = 5, displayId = display)
+        val bank = Window(pkg = "com.icbc", type = WindowType.APPLICATION, windowId = 6, displayId = display)
+        assertEquals(null, kind(ours))
+        assertEquals(dev.pocketagent.agent.vision.FrameRefusalKind.NO_APPLICATION_WINDOW, kind(other))
+        assertEquals("a bank over the run's page", dev.pocketagent.agent.vision.FrameRefusalKind.BLOCKED_APP, kind(ours, bank))
     }
 }

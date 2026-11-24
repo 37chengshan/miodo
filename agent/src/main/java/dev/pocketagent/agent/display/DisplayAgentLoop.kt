@@ -200,6 +200,15 @@ interface LoopObserver {
     /** One screen as it was read, before the model is asked about it. [step] is the turn number. */
     fun onObserved(step: Int, pkg: String?, text: String) {}
 
+    /**
+     * A read was a frame of a display that is drawing nothing, so the loop waited and captured again.
+     *
+     * Its own callback rather than [onObserved] with empty text: a blank frame is not evidence about the task,
+     * and putting it in the ledger would let a later answer be "verified" against a screen nobody could read
+     * (PhoneGo 5283a24, MIT).
+     */
+    fun onBlank(step: Int) {}
+
     /** The screen a step acted on had ended: the answer arrived. */
     fun onDone(answer: String) {}
 
@@ -288,6 +297,14 @@ internal class DisplayAgentLoop(
      * genuinely has nothing to offer.
      */
     private val ocrFallback: (suspend (Observation) -> DisplayPlanningView?)? = null,
+    /**
+     * TOOLS-1124 A3: the same fallback, told which packages this run may act on.
+     *
+     * The single-argument [ocrFallback] binds the target package at wiring time, and the allowed set grows while the
+     * run goes (a tap in Settings hands the frame to its search package). This form is asked with the set as it is
+     * *now*, so the picture is read against the windows the tree view would accept.
+     */
+    private val ocrFallbackForPackages: (suspend (Observation, Set<String>) -> DisplayPlanningView?)? = null,
     /** Why the fallback had nothing, when it had nothing: a protected screen is the owner's, not a retry. */
     private val fallbackRefusal: () -> LoopHandback? = { null },
     /**
@@ -297,6 +314,16 @@ internal class DisplayAgentLoop(
      * different sentences. Null/unknown keeps the existing behaviour — no extra event.
      */
     private val fallbackOutcome: () -> String? = { null },
+    /**
+     * Whether the frame behind an observation was a display that is drawing nothing.
+     *
+     * PhoneGo 5283a24 (MIT): the moment after a task is moved between displays is black, and handing that to the
+     * planner reads as "the page did not change" until the budget runs out. A blank read is a wait and a fresh
+     * capture instead, and never a look the model paid for.
+     *
+     * Defaulted to "never blank", so every existing replay and test is unchanged.
+     */
+    private val blankFrame: (Observation) -> Boolean = { false },
     /**
      * M06b: the visual fallback for a screen with neither a tree nor readable text.
      *
@@ -424,6 +451,14 @@ internal class DisplayAgentLoop(
         ownPackage = ownPackage,
     )
 
+    /**
+     * The packages this run may act on *right now*.
+     *
+     * The set grows on evidence (a tap that opens another package's activity). A capture or a view built from a set
+     * read once at wiring time would keep describing the app the run has already left, so the host reads it live.
+     */
+    fun allowedNow(): Set<String> = allowedPackages.current()
+
     /** M06b: the proven frame for the current turn, if this turn is a vision-only screen. */
     private var visionFrame: dev.pocketagent.agent.vision.FrameOutcome? = null
 
@@ -506,6 +541,8 @@ internal class DisplayAgentLoop(
         // `wait_until` is the one tool that spends wall time on purpose, so it is the one that needs the screen
         // reader and a clock: reading every 250 ms here is what keeps a slow page from costing a turn per read.
         readScreen = { observe() },
+        // A blank display answers neither "there" nor "gone": the wait keeps looking (PhoneGo 5283a24, MIT).
+        blankRead = blankFrame,
         clock = clock,
     )
     /**
@@ -615,6 +652,10 @@ internal class DisplayAgentLoop(
         var pageSeenSince: Long? = null
         /** Reads spent on the current "page is there, nothing actionable" stretch; the clock-independent ceiling. */
         var emptyPageReads = 0
+        // PhoneGo 5283a24: a display that is drawing nothing after a move. Its own short patience, kept out of the
+        // blind allowance so a transient blank does not spend the run's 3 s (or 12 s cold-start) budget.
+        var blankSince: Long? = null
+        var blankReads = 0
 
 
         while (true) {
@@ -719,7 +760,16 @@ internal class DisplayAgentLoop(
             if (fromText) {
                 // M02: the tree could not describe this page, so the picture route is what is being read now.
                 progress.post(RunPhase.ReadingScreen)
-                view = ocrFallback!!.invoke(observation)
+                val packages = allowedPackages.current()
+                // J4: when the package-aware fallback exists it is the ONLY one called. Its null means "this picture
+                // has nothing readable" (no text, protected, no window), and asking a second fallback then took a
+                // second capture and a second OCR pass — and overwrote the first one's outcome, erasing the reason
+                // (`no_window_for_packages`) the log exists to carry.
+                view = if (ocrFallbackForPackages != null) {
+                    ocrFallbackForPackages.invoke(observation, packages)
+                } else {
+                    ocrFallback!!.invoke(observation)
+                }
             }
             // M06b: the tree and OCR both had nothing, but a *proven* picture of this moment exists: the screen
             // may still be read by a vision model. A refused or unproven frame changes nothing — NO_VIEW stays.
@@ -809,6 +859,34 @@ internal class DisplayAgentLoop(
                 }
             }
             if (view == null) {
+                // PhoneGo 5283a24 (MIT): a display that is drawing nothing is neither a page nor a failure. The
+                // moment after a task is moved between displays gives exactly that frame, and answering it with a
+                // model turn is how a run spends its budget on "wait". Wait briefly, capture again, and keep the
+                // read out of both the stall history and the blind allowance.
+                //
+                // Bounded, because FLAG_SECURE's capture is black too: a page that stays black with no window would
+                // otherwise wait forever, or never report the owner's protected screen. Three blank reads or three
+                // seconds of run time, whichever comes first, and then the pre-port verdict for a flat capture is
+                // given back — the owner is told to take the screen. (A blank display that is genuinely transient
+                // ends this stretch long before that.)
+                if (blankFrame(observation)) {
+                    val now = elapsed.budgetNow()
+                    val since = blankSince ?: now.also { blankSince = it }
+                    blankReads++
+                    observer.onBlank(turns)
+                    progress.post(RunPhase.WaitingForContent)
+                    if (blankReads < MAX_BLANK_READS && now - since < BLANK_PATIENCE_MS) {
+                        // The screen could not be drawn at all, so nothing the model did is evidence of a stall.
+                        stall.reset()
+                        settle()
+                        continue
+                    }
+                    return LoopResult.HandedBack(fallbackRefusal() ?: LoopHandback.PROTECTED_SCREEN)
+                }
+                blankSince = null
+                blankReads = 0
+            }
+            if (view == null) {
                 // M02: name *why* the screen is not readable yet. A capture that failed, a protected page and a
                 // window that is not there are three different sentences, and "cannot read the screen" for
                 // all of them is the line the owner already had.
@@ -850,6 +928,8 @@ internal class DisplayAgentLoop(
             blindReads = 0
             pageSeenSince = null
             emptyPageReads = 0
+            blankSince = null
+            blankReads = 0
             firstViewSeen = true
 
             // "The screen stopped changing" is a verdict about a screen the loop could *act on*, and a page
@@ -1169,7 +1249,15 @@ internal class DisplayAgentLoop(
                             // tap "worked" and nothing moved. Counted against the screen it was dispatched on.
                             // The screen the call was dispatched on, by what it shows — never its refs, which are
                             // minted per observation and would make every turn look different.
-                            when (val verdict = stall.record(result.line, signatureOf(observation))) {
+                            when (
+                                val verdict = stall.record(
+                                    result.line,
+                                    signatureOf(observation),
+                                    // A display that was not drawing is not "the same screen" the run failed to
+                                    // change: it is not a screen at all (PhoneGo 5283a24, MIT).
+                                    blank = blankFrame(observation),
+                                )
+                            ) {
                                 is StallVerdict.Stalled -> when (stallPolicy.onStall(verdict.kind)) {
                                     StallAction.GIVE_UP -> return LoopResult.HandedBack(
                                         LoopHandback.STALLED,
@@ -1535,6 +1623,24 @@ internal const val EMPTY_PAGE_MS = 12_000L
  * reported NO_VIEW instead of a loop that never returns.
  */
 internal const val MAX_BLIND_READS_CEILING = 120
+
+/**
+ * How long one blank stretch may last before the run gives the screen back.
+ *
+ * The moment after a task is moved between displays is black while the platform lays the app out again; that
+ * resolves in a fraction of a second. Three seconds is enough for a slow relayout. The bound exists because
+ * FLAG_SECURE's own capture is black too: a page that stays black must not be waited on forever, and the owner
+ * must still be told to take the screen (PhoneGo 5283a24, MIT; the bound is ours).
+ */
+internal const val BLANK_PATIENCE_MS = 3_000L
+
+/**
+ * Blank reads in one stretch, including the first, before the pre-port verdict is given back.
+ *
+ * The clock-independent half of the bound: a test double whose clock never advances must not turn "the display is
+ * black" into an unbounded wait. Three reads is one detection and two re-captures.
+ */
+internal const val MAX_BLANK_READS = 3
 
 /**
  * What the run says when the owner reports they finished the task themselves.

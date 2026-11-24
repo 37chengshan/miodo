@@ -636,6 +636,14 @@ class DisplayAgentStep(
      * backend — a unit test of the other tools — should get.
      */
     private val readScreen: (() -> Observation)? = null,
+    /**
+     * Whether an observation's frame was a display that is drawing nothing.
+     *
+     * A blank display is neither "the text is here" nor "the text is gone": the moment after a task is moved
+     * between displays looks exactly like a page whose text has disappeared, and a `gone` wait would report
+     * success against a screen nobody can read. The wait keeps looking instead (PhoneGo 5283a24, MIT).
+     */
+    private val blankRead: (Observation) -> Boolean = { false },
     private val clock: Clock = object : Clock {
         override fun now(): Long = 0L
     },
@@ -681,6 +689,8 @@ class DisplayAgentStep(
             // tick that advances its clock instead, which is why this is a parameter and not a delay here.
             tick()
             val observation = read()
+            // A display that is drawing nothing is not an answer to "is it there yet": keep waiting.
+            if (blankRead(observation)) continue
             val current = DisplayPlanningView.from(observation, view.displayId, view.packageName)
             current ?: continue
             if (matches(current, text, gone)) return WaitUntilResult.Found
@@ -783,7 +793,8 @@ class DisplayAgentStep(
                 val locate = visionLocate ?: return DisplayStepResult.VisionMissed("no_vision")
                 when (val outcome = locate(view, tool)) {
                     is dev.pocketagent.agent.vision.VisionFallback.Outcome.Found -> {
-                        val tap = dev.pocketagent.agent.vision.VisionConfirm.tapFor(outcome)
+                        // H2: the candidate's own picture, so a cropped/scaled frame's point becomes a screen point.
+                        val tap = dev.pocketagent.agent.vision.VisionConfirm.tapFor(outcome, outcome.geometry)
                             ?: return DisplayStepResult.VisionMissed("unconfirmed")
                         if (!dev.pocketagent.agent.vision.VisionConfirm.mayAuthorise(tap)) {
                             return DisplayStepResult.VisionMissed("not_a_tap")

@@ -79,6 +79,13 @@ class VisionFallback(
             val box: VisionLocator.Box,
             val confirmed: Boolean,
             val unverified: Boolean,
+            /**
+             * The picture the point was found in: its pixel size, the display's, and the crop's origin.
+             *
+             * [point] is in the picture's coordinates (the locator works on the encoded image, and a window
+             * screenshot is both cropped and possibly scaled). Turning it into a tap needs this — VD-1124 H2.
+             */
+            val geometry: FrameGeometry? = null,
         ) : Outcome
 
         /** Nothing was sent, and [kind] says which rule stopped it. */
@@ -206,6 +213,7 @@ class VisionFallback(
                     box = box,
                     confirmed = result.confirmed,
                     unverified = result.unverified,
+                    geometry = frame.geometry,
                 )
             }
             is VisionLocator.Result.NotFound -> {

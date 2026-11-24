@@ -138,3 +138,41 @@ tests 1371  fail 0
 - 设备/5556 验证（主控统一排）。
 - `resume_on_main` 的续跑语义：目前是“说明发生了什么”，不假装任务已完成；真正的续跑需要在主屏上重建 loop，未实机验证前不做。
 - `IN_USE_ON_MAIN` 与 `resume_on_main` 的文案、卡片：主控补。
+
+---
+
+## 批次 3（基线 f9d9b1b）
+
+### 1. A3 剩下的一半：OCR 兜底认多包
+
+`TextScreenFallback.viewFor` 新增 `Set<String>` 重载；`viewFrom` 选窗口时先取“本 run 允许的包里的最后一个 APPLICATION 窗口”，
+找不到才退回旧行为。`DisplayAgentLoop` 新增 `ocrFallbackForPackages`，每次读屏时用 `allowedPackages.current()` 现取现传
+（该集合会在证据下增长，接线时取一次就永远是旧包）。`DisplayRun` 同时传两种形态，旧调用保持兼容。
+
+### 2. 主屏（display 0）没有画面
+
+- 路由：`M0cService.captureTaskFrame(0)` → `captureScreenPng(0)` → `AccessibilityService.takeScreenshot(0)`。
+  `MainScreenCapture`（纯函数 + 4 条测试）固定了“0 走无障碍截图、leased 走 helper（still → recapture → 无障碍截图）”的顺序。
+- 悬浮球不进截图：`OverlayHost.hideForScreenshot()` / `restoreAfterScreenshot()`，`BallApprovalUi` 转发；截图前隐藏、
+  `finally` 立即还原，另挂 10 s 兜底还原；审批卡（Review）在屏时不截，返回 `ball_review_visible`。
+- 敏感页 / FLAG_SECURE / 黑名单：字节仍走既有 `FrameSample` 判定，无新旁路。
+
+### 3. `letGestureThrough` 审查（三个真问题，已修）
+
+| 问题 | 证据 | 修法 |
+|---|---|---|
+| 双次手势重叠：第二次到达时 `removeCallbacksAndMessages(LET_THROUGH)` 抹掉第一次的超时，随后第一次 `putBack` 在第二次手势期间还原气泡 | 旧代码 1265-1269 | `GesturePassThrough` 引用计数 + 代际令牌；只有计数归零的 release 才还原，超时清零并推进代际 |
+| `putBack` 漏路径：`enqueueGesture` 的 `awaitResult` 未被调用（异常/取消）就永远不还原 | DeviceBackends 916-951 | 超时无条件还原；迟到的 release 因代际不符而 no-op |
+| `lets()` 可被伪造：只比窗口标题 + 矩形，任何无障碍服务都能加同名同尺寸 overlay 把自己排除出 hit test | OverlayHost 191-198 | 追加 `window.root.packageName == context.packageName` |
+
+`GesturePassThroughTest`（7 条）覆盖：单次、重叠、超时兜底、迟到 release、超时后又起新手势、5 层重叠。
+
+### 4. 5556 真虚拟屏验收：**未完成**
+
+- `emu.sh up 5556 xiaopiao-phone-3` 起机后 system_server **反复崩溃**：zygote 在 `JNI_CreateJavaVM` →
+  `art::GetDefaultBootImageLocation` 处 SIGABRT（crash buffer 每 5 s 一次，20:14:47–20:15:22 共 8 次），
+  `service check activity/package` 均 not found，`install` 报 `Can't find service: package`。
+  这是 AVD 镜像/ART 启动镜像的问题，不是本分支代码；该 AVD 已不可用，我 release 了租约并只关了自己起的那台。
+- 5560 归主控（`emu.sh who` 显示 `5560: main`），按要求未触碰。
+- 因此四项目均**未验证**：自动模式 3 次「打开设置看 Android 版本」、目标 app 逃主屏 1 次、虚拟屏打开后主屏是否跳前台、
+  实时画面是否为目标 app 而非镜像。**没有用单测代替**。
