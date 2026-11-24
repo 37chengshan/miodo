@@ -201,6 +201,7 @@ class WalkthroughChatGateTest {
         compose.mainClock.advanceTimeBy(500)
         compose.onNodeWithText("准备好就能开始", useUnmergedTree = true).assertExists()
         s.owner("每天 8 点提醒我看天气")
+        compose.waitForIdle()
         compose.mainClock.advanceTimeBy(800)
         compose.onNodeWithText("准备好就能开始", useUnmergedTree = true).assertDoesNotExist()
     }
