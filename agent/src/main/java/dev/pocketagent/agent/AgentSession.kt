@@ -152,9 +152,40 @@ interface AgentSession {
      * shown) and [ScheduledTasks.upcomingTimes] for the editor's "next three runs" preview.
      */
     val scheduled: ScheduledTasks? get() = null
+
+    // ---- the screen contract (ENGINE-1124 §1) ----
+
+    /**
+     * The mode, whether a hidden screen is available, and where the current task is actually drawing.
+     *
+     * The UI draws its mode badge and its "why is this on my screen" line from this alone; a session that never
+     * touches a display keeps the default, where `actual` is [ScreenActual.None].
+     */
+    val screenStatus: StateFlow<ScreenStatus> get() = UNKNOWN_SCREEN
+
+    /**
+     * The current task's degrade, or null.
+     *
+     * Non-null with [DegradeNotice.asksMain] means the run is **frozen** on that question: Auto could not make a
+     * hidden screen and will not touch the owner's display until [answerDegrade]. Non-null without it is the
+     * explanation of a refusal that already happened.
+     */
+    val degrade: StateFlow<DegradeNotice?> get() = NO_DEGRADE
+
+    /**
+     * The owner's answer to [degrade]: may this task run on their own screen?
+     *
+     * No-op when nothing is asking. `false` ends the run (it does not fall back silently), `true` moves it to the
+     * main display and clears the notice.
+     */
+    fun answerDegrade(allowMain: Boolean) {}
 }
 
 private val NO_QUEUE: StateFlow<List<QueuedFollowUp>> = MutableStateFlow(emptyList<QueuedFollowUp>()).asStateFlow()
+/** The pre-task status: the preference, whatever the device can do, and nothing drawing. */
+private val UNKNOWN_SCREEN: StateFlow<ScreenStatus> =
+    MutableStateFlow(ScreenStatus(RunMode.Auto, ScreenReadiness.Ready, ScreenActual.None)).asStateFlow()
+private val NO_DEGRADE: StateFlow<DegradeNotice?> = MutableStateFlow<DegradeNotice?>(null).asStateFlow()
 private val NO_AGENT_SCREEN: StateFlow<AgentScreen?> = MutableStateFlow<AgentScreen?>(null).asStateFlow()
 
 /**

@@ -48,6 +48,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -445,6 +447,86 @@ class EngineSession(
 
     override val state: StateFlow<AgentUiState> = mutable.asStateFlow()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    // ---- the screen contract (ENGINE-1124 §1) ------------------------------------------------
+
+    private val screen = MutableStateFlow(ScreenStatus())
+    private val degraded = MutableStateFlow<DegradeNotice?>(null)
+    private val degradeAnswer = MutableStateFlow<Boolean?>(null)
+
+    override val screenStatus: StateFlow<ScreenStatus> = screen.asStateFlow()
+    override val degrade: StateFlow<DegradeNotice?> = degraded.asStateFlow()
+
+    /** The app label of the run in flight, for a notice that has to name it. */
+    @Volatile
+    private var runAppLabel: String = ""
+
+    /** Publishes where the current task draws and what the device can do about a hidden screen. */
+    private fun publishScreenStatus(actual: ScreenActual, readiness: ScreenReadiness = screen.value.readiness) {
+        val mode = screen.value.mode
+        screen.value = ScreenStatus(mode, readiness, actual)
+    }
+
+    /** The fresh task's mode, before any screen exists: the badge is right from the first moment. */
+    private fun publishScreenMode(mode: RunMode, readiness: ScreenReadiness) {
+        screen.value = ScreenStatus(mode, readiness, screen.value.actual)
+    }
+
+    /**
+     * What the device layer can do about a hidden screen right now (ENGINE-1124 §1).
+     *
+     * The shell is the whole answer: no transport means no pairing, and a transport exists only after the pairing
+     * on this phone proved itself. A device layer that is not running at all is the same fact as a phone that was
+     * never paired — there is nothing to create a display with.
+     */
+    private fun deviceReadiness(): ScreenReadiness = runCatching {
+        if (engine()?.shell() == null) ScreenReadiness.NotPaired else ScreenReadiness.Ready
+    }.getOrElse { ScreenReadiness.NotPaired }
+
+    /**
+     * Why the device layer refused, in the contract's words.
+     *
+     * Two refusals, two causes, and the difference is what the owner can do: `NO_TRANSPORT` is pairing, which is
+     * theirs to fix in Settings; `DISPLAY_FAILED` is this phone refusing the display, which they cannot.
+     */
+    private fun causeFor(reason: dev.pocketagent.m0c.display.TaskDisplayRefusal): DegradeCause =
+        when (reason) {
+            dev.pocketagent.m0c.display.TaskDisplayRefusal.NO_TRANSPORT -> DegradeCause.NOT_PAIRED
+            dev.pocketagent.m0c.display.TaskDisplayRefusal.DISPLAY_FAILED -> DegradeCause.CREATE_FAILED
+        }
+
+    /** [DegradeCause] as the one device fact the badge shows. */
+    private fun readinessFor(cause: DegradeCause): ScreenReadiness = when (cause) {
+        DegradeCause.NOT_PAIRED -> ScreenReadiness.NotPaired
+        DegradeCause.DISCONNECTED -> ScreenReadiness.Disconnected
+        DegradeCause.CREATE_FAILED, DegradeCause.ESCAPED_TO_MAIN,
+        DegradeCause.APP_CLOSED_BY_SYSTEM, DegradeCause.NO_PICTURE -> ScreenReadiness.Failed
+    }
+
+    /**
+     * Raises the question and waits for the owner's answer (ENGINE-1124 §1).
+     *
+     * The wait is the session's own flow rather than a second mechanism: [answerDegrade] writes [degradeAnswer],
+     * and Stop clears it, so a stopped run leaves neither a stuck question nor a stale answer behind. False means
+     * the task must not proceed — declined, unanswered, or stopped — and the caller ends it with the cause.
+     */
+    private suspend fun askDegrade(runId: String, cause: DegradeCause, appLabel: String): Boolean {
+        degradeAnswer.value = null
+        degraded.value = DegradeNotice(runId = runId, cause = cause, appLabel = appLabel, asksMain = true)
+        val answer: Boolean? = kotlinx.coroutines.withTimeoutOrNull(DEGRADE_WAIT_MS) {
+            degradeAnswer.filterNotNull().first()
+        }
+        degraded.value = null
+        val allow = answer == true
+        if (allow) publishScreenStatus(ScreenActual.Main, ScreenReadiness.Ready)
+        return allow
+    }
+
+    override fun answerDegrade(allowMain: Boolean) {
+        val notice = degraded.value ?: return
+        if (!notice.asksMain) return
+        degradeAnswer.value = allowMain
+    }
 
     /**
      * One lane for memory writes and their answers, so two 记住… said in a row are stored and answered in the order
@@ -1933,6 +2015,13 @@ class EngineSession(
         // Only the UI updates come back to Main — otherwise the approval card cannot be drawn and answered, and
         // the run deadlocks against the person it is waiting for.
         val mode = activeRunMode
+        runAppLabel = appLabelOf(p)
+        // ENGINE-1124 §1: the badge is right before the first screen exists. A Foreground task never wants a
+        // hidden one, so its readiness is not a fact about this run.
+        publishScreenMode(
+            mode,
+            if (mode == RunMode.Foreground) ScreenReadiness.Ready else deviceReadiness(),
+        )
         loopJob = scope.launch(LoopDispatcher.single) {
             // The task's screen is created *here*, before anything else, and released in the finally below.
             // Order matters both ways: a launch before the display exists lands on the owner's screen (and the
@@ -1985,6 +2074,11 @@ class EngineSession(
                 )
                 val screen = startTaskDisplay(mode, runId)
                 if (!screen.run) return@launch
+                // ENGINE-1124 §1: where this task is drawing, from the moment it has a screen. Virtual is the
+                // only case with a lease; a fallback or a Foreground run is on the owner's display by then.
+                publishScreenStatus(
+                    if (screen.lease != null) ScreenActual.Virtual else ScreenActual.Main,
+                )
                 release = screen.release
                 // M01c: the still picture is owned by this run. A main-screen/fallback run starts with virtual=false
                 // and never publishes one; a previous run's picture is cleared here so it cannot linger.
@@ -2320,28 +2414,31 @@ class EngineSession(
                 TaskScreen(run = true, release = started.release, lease = started.lease)
             // Foreground by request: the owner's own screen, and nothing to release.
             dev.pocketagent.m0c.display.TaskDisplayStart.OnMain -> TaskScreen(run = true)
-            is dev.pocketagent.m0c.display.TaskDisplayStart.FellBackToMain -> fellBackToOwnerScreen(mode, runId)
+            is dev.pocketagent.m0c.display.TaskDisplayStart.FellBackToMain ->
+                fellBackToOwnerScreen(mode, runId, causeFor(started.reason))
             is dev.pocketagent.m0c.display.TaskDisplayStart.HandedBack ->
                 refuseRun(runId, TextKey.VirtualUnavailable, detail = started.reason.name.lowercase())
         }
     }
 
     /**
-     * What Auto does when the hidden screen could not be made.
+     * What Auto does when the hidden screen could not be made (ENGINE-1124 §1).
      *
-     * Three outcomes, one per [ForegroundFallback] answer, and the order matters: the owner reads the line
-     * *inside* the conversation before the target replaces it, or is asked before anything moves at all.
+     * Two outcomes, not three: the owner is **asked** (the degrade card), or the mode already allows their screen.
+     * `SayThenOpen` is gone — saying a line and opening anyway was the AUTO-STALL shape, where the sentence was
+     * written from another coroutine and Settings landed on top of the chat before anyone could read it. The
+     * question is the same wait the approval card uses; nothing opens until the answer is yes.
      */
-    private suspend fun fellBackToOwnerScreen(mode: RunMode, runId: String): TaskScreen =
-        when (fallbackDecision(mode, chatVisible())) {
+    private suspend fun fellBackToOwnerScreen(mode: RunMode, runId: String, cause: DegradeCause): TaskScreen =
+        when (fallbackDecision(mode)) {
             ForegroundFallback.JustOpen -> TaskScreen(run = true, fellBackToMain = true)
-            ForegroundFallback.SayThenOpen -> {
-                // On this thread and not through scope.launch: the loop is about to open the target, and a
-                // sentence queued for Main would arrive after the screen had already changed.
-                sayNow(runId, texts.text(TextKey.VirtualFellBack))
+            ForegroundFallback.AskFirst -> {
+                publishScreenStatus(ScreenActual.None, readinessFor(cause))
+                if (!askDegrade(runId, cause, appLabel = runAppLabel)) {
+                    return refuseRun(runId, TextKey.VirtualFallbackDeclined, detail = cause.name.lowercase())
+                }
                 TaskScreen(run = true, fellBackToMain = true)
             }
-            ForegroundFallback.AskFirst -> TaskScreen(run = true, ask = texts.text(TextKey.VirtualFallbackAsk), fellBackToMain = true)
         }
 
     /**
@@ -2887,6 +2984,11 @@ class EngineSession(
     private fun endProgress() {
         progressRunId = null
         mutable.update { it.copy(progress = null) }
+        // ENGINE-1124 §1: nothing is drawing any more, and no question outlives its run. `readiness` is kept —
+        // it is a fact about the phone, and the next task's badge needs it immediately.
+        publishScreenStatus(ScreenActual.None)
+        degraded.value = null
+        degradeAnswer.value = null
     }
 
     /**
@@ -3718,6 +3820,14 @@ class EngineSession(
 
         /** G3a: how many self-posted notice ids are remembered; older ones cannot be in the replayed turns. */
         private const val NOTICE_IDS_KEPT = 64
+
+        /**
+         * How long Auto waits for "may I use your screen" (ENGINE-1124 §1).
+         *
+         * The same order as the approval card's own reminder window: long enough that a person who stepped away
+         * finds the question still there, short enough that a task nobody answers does not hold the queue forever.
+         */
+        private const val DEGRADE_WAIT_MS = 120_000L
 
         /**
          * M01b: where the floating live window's switches live.

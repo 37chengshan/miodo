@@ -87,9 +87,12 @@ class EngineDisplayOrderTest {
     }
 
     @Test
-    fun virtualOnlyRefusesToRunWithoutADisplayAndAutoSaysWhyItFellBack() {
+    fun virtualOnlyRefusesToRunWithoutADisplayAndAutoAsksFirst() {
         assertTrue("VirtualOnly cannot quietly take the owner's screen", "TextKey.VirtualUnavailable" in session)
-        assertTrue("Auto says one line when it falls back", "TextKey.VirtualFellBack" in session)
+        // ENGINE-1124 §1: the fallback is a notice, not a sentence. `VirtualFellBack` was the copy that arrived
+        // after the screen had already changed, and the contract removed it from the message stream entirely.
+        assertFalse("no fallback line in the message stream", "TextKey.VirtualFellBack" in session)
+        assertTrue("Auto asks through the degrade notice", "askDegrade(" in session)
         // Foreground must not even try: the device layer decides that, and this is the mode it is given.
         assertTrue(
             "the mode reaches the device layer unchanged",
@@ -98,29 +101,20 @@ class EngineDisplayOrderTest {
     }
 
     @Test
-    fun theFallbackLineIsSaidBeforeTheTargetIsOpenedAndOnlyAfterAnAnswer() {
-        // AUTO-STALL: the shipped path said the line from `scope.launch` and opened the target on the next
-        // line, so the sentence was queued behind the switch it was meant to announce — and on the reported
-        // run it never appeared at all while Settings covered the chat.
-        assertTrue(
-            "the fallback line must not be queued asynchronously",
-            "scope.launch { if (activeRunId == runId) say(texts.text(TextKey.VirtualFellBack)) }" !in session,
-        )
+    fun aFallbackIsAQuestionBeforeTheTargetIsOpenedAndNeverASentence() {
+        // AUTO-STALL had two halves: a sentence written from another coroutine (so it arrived after the switch it
+        // announced, or never) and a launch that did not depend on any answer. ENGINE-1124 §1 removes both: the
+        // degrade notice is the question, and a declined/unanswered notice ends the run before the launch.
         val fallback = session.substringAfter("private suspend fun fellBackToOwnerScreen(")
             .substringBefore("    private suspend fun sayNow(")
-        val say = fallback.indexOf("sayNow(runId, texts.text(TextKey.VirtualFellBack))")
-        assertTrue("Auto says the line on the run's own thread", say >= 0)
-        assertTrue(
-            "and only reaches the owner's screen through the decision",
-            "fallbackDecision(mode, chatVisible())" in fallback,
-        )
-        // The question comes before the launch in the loop: an ask after the launch would announce a switch
-        // that had already happened.
-        val loop = session.substringAfter("val screen = startTaskDisplay(mode, runId)")
-        val ask = loop.indexOf("confirmOpenOnOwnerScreen(")
-        val launch = loop.indexOf("launchTargetFromForeground(")
-        assertTrue("the loop must be able to ask first", ask >= 0)
-        assertTrue("the question comes before the launch", ask < launch)
+        assertFalse("no chat line in the fallback path", "sayNow(" in fallback)
+        assertTrue("the owner is asked through the contract", "askDegrade(" in fallback)
+        // Inside the asking branch: refuse first, and the runnable screen only after the answer.
+        val asking = fallback.substringAfter("ForegroundFallback.AskFirst ->")
+        val refused = asking.indexOf("refuseRun(")
+        val taskScreen = asking.indexOf("TaskScreen(run = true, fellBackToMain = true)")
+        assertTrue("a declined question ends the run", refused >= 0)
+        assertTrue("and only a yes produces a runnable screen", refused < taskScreen)
     }
 
     @Test
