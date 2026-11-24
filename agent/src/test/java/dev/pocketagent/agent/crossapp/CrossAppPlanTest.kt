@@ -95,4 +95,12 @@ class CrossAppPlanTest {
         assertEquals(CrossAppProblem.OutsideConfirmedSet, asked.problem)
         assertFalse("nothing was started", state.currentPkg == alipayPkg)
     }
+
+    @Test
+    fun aStageFollowsApprovedAppsAndTheirOwnPagesOnly() {
+        val approved = AllowedApps(setOf("com.android.settings", "com.google.android.deskclock"))
+        assertTrue(approved.mayFollow("com.google.android.deskclock", launchable = true))
+        assertTrue("settings' own search page", approved.mayFollow("com.google.android.settings.intelligence", launchable = false))
+        assertFalse("an app nobody approved", approved.mayFollow("com.whatsapp", launchable = true))
+    }
 }

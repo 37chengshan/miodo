@@ -1,5 +1,6 @@
 package dev.pocketagent.agent
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -69,5 +70,100 @@ class DisplayRunWiringTest {
             index = text.indexOf(name, i)
         }
         return out
+    }
+
+    // ---- VD-1124 a16: the seams the first round had and the later segments did not ----------------------------
+
+    @Test
+    fun everyConstructionCanReadAPictureWhenTheTreeCannot() {
+        // The measured gap: a self-drawn app (no accessibility tree) was readable in the first round and unreadable
+        // in the continuation, the stages and the send stage — because those passed no textFallback/vision.
+        constructions("DisplayRun(").forEach { (line, body) ->
+            listOf("textFallback =", "vision =", "visionBound =", "visionLease =").forEach { wire ->
+                assertTrue(
+                    "the construction at EngineSession.kt:$line passes no `$wire`, so a screen with no tree is " +
+                        "unreadable in this segment",
+                    body.contains(wire),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun everyConstructionRefusesActionsOnALockedPhone() {
+        // The same shape: a locked phone was refused in the first round and acted on in the later ones.
+        constructions("DisplayRun(").forEach { (line, body) ->
+            assertTrue(
+                "the construction at EngineSession.kt:$line passes no deviceGate, so a locked phone is acted on here",
+                body.contains("deviceGate ="),
+            )
+        }
+    }
+
+    @Test
+    fun everyConstructionCanFollowTheModelIntoAnotherApp() {
+        // `open_app` needs both halves: the launch's confirmation and the engine rebuild. A segment with one and not
+        // the other reports success and then acts through an engine that still believes it is in the old app.
+        //
+        // The send stage is deliberately exempt: its whole job is one tap on send in the conversation the pre-check
+        // confirmed, and following the model into another app there would be a send to an app nothing verified. Its
+        // `actionIdPrefix = "vd-send"` is how it is told apart from the segments that do follow.
+        val following = constructions("DisplayRun(").filterNot { (_, body) -> body.contains("actionIdPrefix = \"vd-send\"") }
+        assertTrue("no following construction found", following.isNotEmpty())
+        following.forEach { (line, body) ->
+            assertTrue(
+                "the construction at EngineSession.kt:$line passes no takePendingOpen",
+                body.contains("takePendingOpen ="),
+            )
+            assertTrue(
+                "the construction at EngineSession.kt:$line passes no rebuildEngineFor",
+                body.contains("rebuildEngineFor ="),
+            )
+        }
+    }
+
+    /** A fill stage that changed apps was given the single-app guard, under which a send can be approved. */
+    @Test
+    fun aStageKeepsItsOwnGuardWhenItChangesApps() {
+        val stage = constructions("DisplayRun(").map { it.second }.single { "afterAnswer = bringBackAfterAnswer(service, displayId, runId)" in it && "sendOutcome" !in it }
+        assertTrue("rebuildEngineFor(target, service, displayId, runId, draftStageGuard)" in stage)
+        assertTrue("mayFollow(" in stage)
+    }
+
+    @Test
+    fun everyConstructionPhotographsOnlyTheRunsWindows() {
+        // A3: the capture is told the packages this run may act on, live. Without the installer the capture keeps
+        // whatever set the previous run left.
+        constructions("DisplayRun(").forEach { (line, body) ->
+            assertTrue(
+                "the construction at EngineSession.kt:$line passes no installAllowed",
+                body.contains("installAllowed ="),
+            )
+        }
+    }
+
+    @Test
+    fun everyLaterSegmentBuildsItsSeamsFromTheOneFactory() {
+        // One place decides what a segment can see and touch (a16). A construction that assembles its own copy is
+        // how the continuation and the stages drifted apart from the first round in the first place.
+        val text = source.readText()
+        val later = constructions("DisplayRun(").filterNot { (_, body) ->
+            // The first round predates the factory and is the reference it reproduces; it builds its fallback with a
+            // sample sink the factory has no run id for.
+            body.contains("onAction = { request ->") && body.contains("sendOutcome = settlement.wrap")
+        }
+        assertTrue("no later construction found", later.isNotEmpty())
+        later.forEach { (line, body) ->
+            assertTrue(
+                "the construction at EngineSession.kt:$line passes a fallback of its own instead of the factory's",
+                !body.contains("textFallbackFor(") || body.contains("textFallback = layer.fallback"),
+            )
+        }
+        assertEquals(
+            "the continuation, the stages and the send stage all build their seams from the factory",
+            3,
+            // Calls only: the declaration's parameter list is on the next line and has no `displayId` immediately.
+            Regex("""displayLayerFor\(displayId""").findAll(text).count(),
+        )
     }
 }

@@ -99,6 +99,14 @@ data class Subtask(
 data class AllowedApps(val packages: Set<String>) {
     fun allows(pkg: String): Boolean = pkg in packages
 
+    /**
+     * Whether a running stage may go on in [pkg] after its screen changed to it.
+     *
+     * The owner approved apps. A page with no launcher icon is part of one of them (Settings' search is another
+     * package); an app the owner could open by hand is one they would have been asked about.
+     */
+    fun mayFollow(pkg: String, launchable: Boolean): Boolean = allows(pkg) || !launchable
+
     companion object {
         /** A single-app plan: the one app it names. */
         fun of(pkg: String): AllowedApps = AllowedApps(setOf(pkg))
