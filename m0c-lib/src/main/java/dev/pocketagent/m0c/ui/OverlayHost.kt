@@ -187,11 +187,63 @@ class OverlayHost(
         return on
     }
 
-    /** Whether [window] is this capsule and is letting touches through right now: same name, same rectangle. */
+    /**
+     * For one screenshot: make the capsule invisible on screen, then bring it back.
+     *
+     * VD-1124 F4: the accessibility screenshot of display 0 is a picture of what the owner sees, and the capsule is
+     * ours — a picture of their screen with our ball on it would be read as part of the page (and uploaded as such if
+     * a vision model is asked). Hiding the *view* is the only way with `takeScreenshot`: the API offers no exclusion
+     * list. The ball's own touch state is untouched, so the owner's next tap still works.
+     *
+     * Always restorable, and never open-ended: [restore] is idempotent and the caller arms a timeout, so a crash in
+     * the capture path can never leave the owner without their ball. A card in Review keeps showing — it is what the
+     * owner must answer — and the caller skips the picture in that case instead (see canHideForScreenshot).
+     */
+    fun hideForScreenshot(): Boolean {
+        val v = view ?: return false
+        if (state.value is CapsuleState.Review) return false
+        synchronized(screenshotLock) {
+            if (hiddenForScreenshot) return true
+            val before = v.visibility
+            visibilityBeforeScreenshot = before
+            v.visibility = android.view.View.INVISIBLE
+            hiddenForScreenshot = true
+        }
+        runCatching { windowManager.updateViewLayout(v, params) }
+        return true
+    }
+
+    /** Undo [hideForScreenshot]. Safe to call whether or not it hid anything. */
+    fun restoreAfterScreenshot() {
+        val v = view
+        synchronized(screenshotLock) {
+            if (!hiddenForScreenshot) return
+            hiddenForScreenshot = false
+            if (v != null) runCatching { v.visibility = visibilityBeforeScreenshot }
+            visibilityBeforeScreenshot = android.view.View.VISIBLE
+        }
+        if (v != null) runCatching { windowManager.updateViewLayout(v, params) }
+    }
+
+    private val screenshotLock = Any()
+    private var hiddenForScreenshot = false
+    private var visibilityBeforeScreenshot = android.view.View.VISIBLE
+
+    /**
+     * Whether [window] is this capsule and is letting touches through right now.
+     *
+     * A window title is not an identity: any accessibility service can add an overlay titled like ours, and the
+     * omission would then exclude *its* window from the hit test while leaving ours counted — a way to make the loop
+     * act on a screen it cannot see. So the owner is checked too: the window's own package must be this app. The
+     * rectangle stays as the last check, because it is what the exclusion actually needs to match.
+     */
     fun lets(window: android.view.accessibility.AccessibilityWindowInfo): Boolean {
         val v = view ?: return false
         if (params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0) return false
-        if (window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY || window.title?.toString() != TITLE) return false
+        if (window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return false
+        if (window.title?.toString() != TITLE) return false
+        val pkg = runCatching { window.root?.packageName?.toString() }.getOrNull()
+        if (pkg != context.packageName) return false
         val loc = IntArray(2).also { v.getLocationOnScreen(it) }
         val at = android.graphics.Rect().also(window::getBoundsInScreen)
         return at == android.graphics.Rect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height)
