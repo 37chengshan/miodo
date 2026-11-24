@@ -74,6 +74,8 @@ internal class ModelDisplayPlanner(
     /** One reminder per run when the model talks instead of acting (Mika's TurnPolicy.afterEmpty). */
     private val reply = ReplyFallback()
 
+
+
     /**
      * How many `list_apps`/`open_app` answers one step may spend (TOOLS-1124 follow-up §1).
      *
@@ -261,9 +263,19 @@ internal class ModelDisplayPlanner(
             val scan = LeakedToolMarkup.scan(text)
             val recovered = scan.calls.firstOrNull()
             if (recovered != null) {
-                return parse(
+                val safeName = recovered.name.filter { c -> c.isLetter() || c == '_' }.take(32)
+                val parsed = parse(
                     dev.pocketagent.llm.ToolCall(id = "leaked", name = recovered.name, argumentsJson = recovered.argsJson),
                 )
+                if (parsed == null) {
+                    DisplayPlanningView.logger("turn call unusable name=$safeName source=leaked")
+                    return DisplayTool.Malformed(safeName)
+                }
+                // a21 item 8: a call recovered from prose is a real call, so it earns the same reset as one the
+                // provider sent properly. Without it, a run that recovered kept carrying the "you only talked"
+                // reminder into the next turn and was reminded again for a turn that had acted.
+                reply.reset()
+                return parsed
             }
         }
         val call = turn.toolCalls.firstOrNull()
@@ -271,14 +283,26 @@ internal class ModelDisplayPlanner(
         if (call == null) DisplayPlanningView.logger("turn without a call verdict=${verdict.javaClass.simpleName}")
         return when (verdict) {
             ReplyVerdict.Fine -> {
-                reply.reset()
-                call?.let { asked ->
-                    parse(asked).also {
-                        if (it == DisplayTool.Wait && asked.name != "wait") {
-                            DisplayPlanningView.logger("turn call unusable name=" + asked.name.filter { c -> c.isLetter() || c == '_' }.take(32))
-                        }
+                if (call == null) {
+                    // "Fine" with no call cannot happen (judge is told hasToolCall), but the expression below must
+                    // still be exhaustive without inventing an action.
+                    reply.reset()
+                    DisplayTool.Wait
+                } else {
+                    val safeName = call.name.filter { c -> c.isLetter() || c == '_' }.take(32)
+                    val parsed = parse(call)
+                    if (parsed == null) {
+                        // a21 item 7: an unknown tool or a call missing its argument is the model's own output being
+                        // unusable. It is not a wait (the model did not ask for time), and it must NOT clear the
+                        // reminder counter — a model that alternates "talk" and "nonsense" would otherwise never be
+                        // reminded. The loop tells it what was wrong and spends the mechanical budget.
+                        DisplayPlanningView.logger("turn call unusable name=$safeName")
+                        DisplayTool.Malformed(safeName)
+                    } else {
+                        reply.reset()
+                        parsed
                     }
-                } ?: DisplayTool.Wait
+                }
             }
             // A reminder, carried in the *next request* (see [takeReminder]), which is what makes the next turn different
             // from this one.
@@ -452,18 +476,18 @@ internal class ModelDisplayPlanner(
      * than acting on a guess. An unknown *ref* is not handled here — it is refused later, which is where it can
      * be told apart from a ref that simply went stale.
      */
-    private fun parse(call: dev.pocketagent.llm.ToolCall): DisplayTool {
+    private fun parse(call: dev.pocketagent.llm.ToolCall): DisplayTool? {
         val args = runCatching { JSONObject(call.argumentsJson) }.getOrNull() ?: return DisplayTool.Wait
         return when (call.name) {
-            "tap" -> args.optString("ref").takeIf { it.isNotBlank() }?.let { DisplayTool.Tap(it) } ?: DisplayTool.Wait
+            "tap" -> args.optString("ref").takeIf { it.isNotBlank() }?.let { DisplayTool.Tap(it) } ?: null
             "tap_text" -> {
                 val index = args.optInt("index", -1)
-                if (index < 0) DisplayTool.Wait else DisplayTool.TapText(index, 0, 0)
+                if (index < 0) null else DisplayTool.TapText(index, 0, 0)
             }
             // TOOLS-1124 §2: the hold a list row's menu needs. The ref is validated through the same view as a tap;
             // sensitivity is the gate's job, not this parser's, so nothing here decides what may be held.
             "long_press" -> args.optString("ref").takeIf { it.isNotBlank() }
-                ?.let { DisplayTool.LongPress(it) } ?: DisplayTool.Wait
+                ?.let { DisplayTool.LongPress(it) } ?: null
             // An unknown direction is a wait: acting on the nearest one would move the screen somewhere the model did
             // not ask for, and the next turn can read where it actually is.
             // A key outside the closed set is a wait, never the nearest one: "home" would leave the app the task is
@@ -475,12 +499,14 @@ internal class ModelDisplayPlanner(
                 "down" -> DisplayTool.Swipe(SwipeDirection.DOWN)
                 "left" -> DisplayTool.Swipe(SwipeDirection.LEFT)
                 "right" -> DisplayTool.Swipe(SwipeDirection.RIGHT)
+                // A direction outside the vocabulary is deliberately "do not move": the comment above the when
+                // explains why (acting on the nearest one would move the screen the model did not ask for).
                 else -> DisplayTool.Wait
             }
             "type" -> {
                 val ref = args.optString("ref")
                 val text = args.optString("text")
-                if (ref.isBlank() || text.isEmpty()) DisplayTool.Wait else DisplayTool.Type(ref, text)
+                if (ref.isBlank() || text.isEmpty()) null else DisplayTool.Type(ref, text)
             }
             "scroll" -> {
                 val ref = args.optString("ref")
@@ -488,7 +514,7 @@ internal class ModelDisplayPlanner(
                     "backward", "back", "up" -> ScrollDirection.BACKWARD
                     else -> ScrollDirection.FORWARD
                 }
-                if (ref.isBlank()) DisplayTool.Wait else DisplayTool.Scroll(ref, direction)
+                if (ref.isBlank()) null else DisplayTool.Scroll(ref, direction)
             }
             "back" -> DisplayTool.Back
             "wait" -> DisplayTool.Wait
@@ -505,7 +531,7 @@ internal class ModelDisplayPlanner(
                         else -> ScrollDirection.FORWARD
                     },
                 )
-            } ?: DisplayTool.Wait
+            } ?: null
             "set_alarm" -> {
                 val hour = args.optInt("hour", -1)
                 val minute = args.optInt("minute", -1)
@@ -557,7 +583,7 @@ internal class ModelDisplayPlanner(
             // contract — a bad scheme comes back as a refusal the loop reports, not as a wait that looks like a hang.
             "open_link" -> args.optString("url").takeIf { it.isNotBlank() }
                 ?.let { DisplayTool.SystemAction(dev.pocketagent.sysintent.SystemIntent.OpenLink(it)) }
-                ?: DisplayTool.Wait
+                ?: null
             "share_text" -> {
                 val pkg = args.optString("package").trim()
                 val text = args.optString("text")
@@ -569,19 +595,19 @@ internal class ModelDisplayPlanner(
             }
             "clipboard" -> args.optString("text").takeIf { it.isNotEmpty() }
                 ?.let { DisplayTool.SystemAction(dev.pocketagent.sysintent.SystemIntent.WriteClipboard(it)) }
-                ?: DisplayTool.Wait
+                ?: null
             "open_settings" -> dev.pocketagent.sysintent.SettingsPage
                 .fromWire(args.optString("page"))
                 // An unknown page is not "open something similar": the whitelist is the whole guarantee.
                 ?.let { DisplayTool.SystemAction(dev.pocketagent.sysintent.SystemIntent.OpenSettings(it)) }
-                ?: DisplayTool.Wait
+                ?: null
             "wait_until" -> args.optString("text").takeIf { it.isNotBlank() }?.let {
                 DisplayTool.WaitUntil(
                     text = it,
                     gone = args.optBoolean("gone", false),
                     timeoutMs = args.optLong("timeout_ms", 10_000L).coerceIn(500L, 60_000L),
                 )
-            } ?: DisplayTool.Wait
+            } ?: null
             "done" -> DisplayTool.Done(args.optString("answer"))
             "ask_user" -> DisplayTool.AskUser(args.optString("question"))
             "need_verification" -> DisplayTool.AskUser(
@@ -590,8 +616,10 @@ internal class ModelDisplayPlanner(
             )
             "locate" -> args.optString("wanted").takeIf { it.isNotBlank() }?.let {
                 DisplayTool.Locate(it, args.optString("label").takeIf { label -> label.isNotBlank() })
-            } ?: DisplayTool.Wait
-            else -> DisplayTool.Wait
+            } ?: null
+            // a21 item 7: a name that is not in the vocabulary is not a wait. Null says "this call could not be
+            // used", which the caller turns into a malformed turn (and does not clear the reminder for).
+            else -> null
         }
     }
 

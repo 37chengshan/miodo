@@ -281,7 +281,9 @@ class TalkOnlyTurnTest {
     fun anActionClearsTheReminders() {
         val run = run(
             listOf(
-                talked("a"), talked("b"), acted("tap", "{}"), talked("c"), talked("d"),
+                // A well-formed call: `tap {}` with no ref is now a *malformed* call (a21 item 7), which deliberately
+                // does not clear the reminder — this case is about an action doing it.
+                talked("a"), talked("b"), acted("tap", """{"ref":"n0-1"}"""), talked("c"), talked("d"),
                 acted("done", """{"answer":"on"}"""),
             ),
             actOnFirstRef = true,
