@@ -1425,6 +1425,11 @@ internal class DisplayAgentLoop(
                 // The model named something it was not offered. Nothing was tapped, so it is the same situation as
                 // an element that has gone ("node_missing"): the model is told once and reads again, under the bound.
                 // One wrong number used to end the whole task (5560, 11-23, right after an app switch).
+                // a22: the display went away while the model was thinking. The request was cancelled; the run ends on
+                // the existing display-loss path rather than reading a screen the platform has removed.
+                DisplayStepResult.DisplayGone -> return LoopResult.HandedBack(
+                    if (displayExists()) LoopHandback.NO_VIEW else LoopHandback.DISPLAY_LOST,
+                )
                 // a21 item 7: the model's own call could not be parsed. Bounded like a refused ref (the phone could
                 // not carry out what was written, and nothing was dispatched), and the next request says what was
                 // wrong instead of "the screen did not change".

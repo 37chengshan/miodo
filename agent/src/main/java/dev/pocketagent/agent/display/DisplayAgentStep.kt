@@ -642,6 +642,15 @@ sealed interface DisplayStepResult {
     data object InvalidRef : DisplayStepResult
 
     /**
+     * The display went away while the model was thinking (VD-1124 a22).
+     *
+     * The in-flight request was cancelled and the run has nothing left to read. Its own result rather than
+     * [Refresh]: there is no new screen coming, and re-reading would spend the rest of the budget on a display the
+     * platform has removed.
+     */
+    data object DisplayGone : DisplayStepResult
+
+    /**
      * The model's call could not be parsed (an unknown tool, a missing or malformed argument).
      *
      * Distinct from [Wait] and from [InvalidRef]: it is the model's own output that was unusable, so the loop tells it
@@ -995,7 +1004,14 @@ class DisplayAgentStep(
         if (stale(latestStamp, view, "before planning")) return DisplayStepResult.Refresh
         // A view built from a picture has no nodes to name: the planner must be asked in the vocabulary that view
         // supports, or it would answer with refs that cannot resolve.
-        val tool = plan(userText, view, done, context)
+        // a22: the display can go away while the request is in flight. Its own result, because there is no screen to
+        // re-read and no model answer to act on.
+        val tool = try {
+            plan(userText, view, done, context)
+        } catch (gone: dev.pocketagent.agent.display.ModelDisplayPlanner.DisplayGoneWhileWaiting) {
+            DisplayPlanningView.logger("model-wait display-gone")
+            return DisplayStepResult.DisplayGone
+        }
         // The kind of turn only, never its arguments: those can hold the owner's words.
         DisplayPlanningView.logger("turn tool=${tool.javaClass.simpleName}")
         // Before the stamp is asked about: opening an app is what moved the screen.

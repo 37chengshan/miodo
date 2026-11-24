@@ -6,6 +6,8 @@ import dev.pocketagent.llm.ChatRequest
 import dev.pocketagent.llm.Message
 import dev.pocketagent.llm.Part
 import dev.pocketagent.llm.ToolSpec
+import dev.pocketagent.llm.Turn
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
@@ -74,6 +76,17 @@ internal class ModelDisplayPlanner(
     /** One reminder per run when the model talks instead of acting (Mika's TurnPolicy.afterEmpty). */
     private val reply = ReplyFallback()
 
+    /**
+     * Watched while a model request is in flight (VD-1124 a22).
+     *
+     * A request can take minutes on a hidden display; if the display goes away meanwhile the run has nothing to read
+     * afterwards, and waiting out the model only delays the owner's answer. [ask] asks this on its own cadence, and a
+     * true answer cancels the in-flight call.
+     *
+     * Null (every test, a host with no device layer) means nothing is watched and the call runs as before.
+     */
+    var whileWaiting: (() -> Boolean)? = null
+
 
 
     /**
@@ -121,7 +134,7 @@ internal class ModelDisplayPlanner(
             // and three in a row end the run as MODEL_NO_ACTION (measured on 5560, `turn tool=NoAction`).
             requireToolUse = true,
         )
-        val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
+        val turn = ask(request)
         return turnToTool(turn, answered = request, nodes = nodes)
     }
 
@@ -151,7 +164,7 @@ internal class ModelDisplayPlanner(
             // and three in a row end the run as MODEL_NO_ACTION (measured on 5560, `turn tool=NoAction`).
             requireToolUse = true,
         )
-        val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
+        val turn = ask(request)
         // A page read from its picture can still ask which apps exist: the answer travels as text and the next turn
         // is planned against the same lines, so there is nothing to rebuild.
         return turnToTool(turn, answered = request, nodes = null)
@@ -189,7 +202,7 @@ internal class ModelDisplayPlanner(
             // and three in a row end the run as MODEL_NO_ACTION (measured on 5560, `turn tool=NoAction`).
             requireToolUse = true,
         )
-        val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
+        val turn = ask(request)
         return turnToTool(turn)
     }
 
@@ -252,8 +265,7 @@ internal class ModelDisplayPlanner(
                 return DisplayTool.AppOpened(answer.name)
             }
             is AppAnswer.Continue -> {
-                val second = failover?.send(answer.request) { client.start(answer.request).await() }
-                    ?: client.start(answer.request).await()
+                val second = ask(answer.request)
                 return turnToTool(second, answer.request, nodes, asks + 1)
             }
             null -> Unit
@@ -319,6 +331,44 @@ internal class ModelDisplayPlanner(
             ReplyVerdict.GiveUp -> DisplayTool.NoAction(final = true)
         }
     }
+
+    /**
+     * Answers one request, asking [whileWaiting] meanwhile.
+     *
+     * The cancel is the real one: `PendingTurn.cancel()` aborts the HTTP call and interrupts the worker, so a display
+     * that went away stops costing the run a request it will never use. [DisplayGoneWhileWaiting] is its own
+     * exception so the caller can tell "the screen went away" from a provider failure.
+     */
+    private suspend fun ask(request: ChatRequest): Turn {
+        val watch = whileWaiting
+        if (watch == null) {
+            return failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
+        }
+        val pending = client.start(request)
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val watcher = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            while (true) {
+                kotlinx.coroutines.delay(WHILE_WAITING_POLL_MS)
+                // One failed query is not "the display is gone": only a confirmed absence cancels.
+                if (runCatching { watch() }.getOrDefault(false)) {
+                    cancelled.set(true)
+                    pending.cancel()
+                    return@launch
+                }
+            }
+        }
+        try {
+            return failover?.send(request) { pending.await() } ?: pending.await()
+        } catch (error: dev.pocketagent.llm.LlmError) {
+            if (cancelled.get()) throw DisplayGoneWhileWaiting()
+            throw error
+        } finally {
+            watcher.cancel()
+        }
+    }
+
+    /** The display went away while the model was thinking: the run cannot read it any more (VD-1124 a22). */
+    class DisplayGoneWhileWaiting : Exception("display gone while waiting for the model")
 
     /**
      * The second request an `list_apps`/`open_app` call earns, or null when this turn is an ordinary action.
@@ -624,6 +674,15 @@ internal class ModelDisplayPlanner(
     }
 
     internal companion object {
+        /**
+         * How often [whileWaiting] is asked while a request is in flight.
+         *
+         * Short enough that a display lost mid-request is noticed in well under a second (the measured 0.5 s a
+         * dispatch-time check already took), long enough that the platform is not polled in a hot loop: each answer
+         * is a binder call on the engine's side.
+         */
+        internal const val WHILE_WAITING_POLL_MS = 250L
+
         /**
          * The loop's planner for this phone's configured model.
          *
