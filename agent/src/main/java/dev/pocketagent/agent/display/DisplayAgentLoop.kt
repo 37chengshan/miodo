@@ -613,6 +613,7 @@ internal class DisplayAgentLoop(
         null -> "none"
     }
 
+
     private val startAt = elapsed.budgetNow()
 
     /**
@@ -651,6 +652,16 @@ internal class DisplayAgentLoop(
         route?.takeIf { it.isNotEmpty() }?.let { emit(StepEvent.Planned(runId, it)) }
         var turns = 0
         var identical = 0
+        // F12: every engine-caused ending names the action, the gate's reason and the rule. Identity only — never
+        // screen text or typed input — so the line is safe in a release build, which is where the device run had
+        // nothing to read.
+        fun logEngineEnd(reason: String?, request: dev.pocketagent.contracts.ActionRequest?, rule: String? = null) {
+            val action = request?.let { "${it.actionId}/${toolNameOf(it)}" } ?: "none"
+            val named = reason ?: "none"
+            DisplayPlanningView.logger(
+                "engine-end run=$runId action=$action reason=$named rule=${rule ?: named} turn=$turns display=$displayId",
+            )
+        }
         var previous: String? = null
         /** Reads thrown away as stale since the last turn that reached the model; see [LoopBudget.maxRefreshes]. */
         var refreshes = 0
@@ -838,6 +849,7 @@ internal class DisplayAgentLoop(
             if (swappedThisIteration) {
                 val fresh = settle()
                 if (fresh == null) {
+                    logEngineEnd("observation_unreadable_after_switch", null)
                     return LoopResult.HandedBack(LoopHandback.ENGINE, "observation_unreadable_after_switch")
                 }
                 observation = fresh
@@ -1179,7 +1191,10 @@ internal class DisplayAgentLoop(
                 throw cancelled
             } catch (t: Throwable) {
                 val cause = dev.pocketagent.agent.ModelFailure.of(t)
-                    ?: return LoopResult.HandedBack(LoopHandback.ENGINE, t.javaClass.simpleName)
+                    ?: run {
+                        logEngineEnd(t.javaClass.simpleName, null)
+                        return LoopResult.HandedBack(LoopHandback.ENGINE, t.javaClass.simpleName)
+                    }
                 return LoopResult.HandedBack(cause.handback, t.javaClass.simpleName)
             }
             // Commit the read as a look the model had — unless the step threw it away. A `Refresh` means the view
@@ -1387,6 +1402,7 @@ internal class DisplayAgentLoop(
                     val sendKey = "$runId:${result.flow.approval?.approvalId ?: result.request?.actionId}"
                     val refusal = result.flow.action.reason
                     if (dev.pocketagent.agent.crossapp.SendProblemCopy.refusalKey(refusal) != null) {
+                        logEngineEnd(refusal, result.request)
                         return LoopResult.HandedBack(LoopHandback.ENGINE, refusal)
                     }
                     if (send && result.flow.action.status == ActionStatus.UNKNOWN && sendOutcome != null) {
@@ -1470,6 +1486,7 @@ internal class DisplayAgentLoop(
                                 dispatched = result.flow.action.status == ActionStatus.COMPLETED,
                             )
                             if (mechanical is MechanicalRefusal.Fatal) {
+                                logEngineEnd(engineReason, result.request)
                                 return LoopResult.HandedBack(LoopHandback.ENGINE, engineReason)
                             }
                             if (mechanical is MechanicalRefusal.Retryable) {
@@ -1515,7 +1532,10 @@ internal class DisplayAgentLoop(
                                     "pkg=${result.request?.target?.pkg ?: "none"}",
                             )
                             val answer = awaitOwner(engineReason?.let(::reasonFor), null, engineReason)
-                                ?: return LoopResult.HandedBack(LoopHandback.ENGINE, "needs_owner")
+                                ?: run {
+                                    logEngineEnd("needs_owner", result.request, engineReason ?: "needs_owner")
+                                    return LoopResult.HandedBack(LoopHandback.ENGINE, "needs_owner")
+                                }
                             when (answer) {
                                 OwnerAnswer.FinishedMyself -> return LoopResult.Done(OWNER_FINISHED, ownerFinished = true)
                                 OwnerAnswer.Skipped, OwnerAnswer.Handled, is OwnerAnswer.Said -> {
@@ -1542,6 +1562,7 @@ internal class DisplayAgentLoop(
                             // M11: a refused system intent says *why* (no handler, a third-party clock, bad extras…):
                             // the wire name travels as the detail so the session can give its own sentence.
                             if (status == ActionStatus.NOT_DISPATCHED && dev.pocketagent.agent.IntentCopy.refusalOf(engineReason) != null) {
+                                logEngineEnd(engineReason, result.request)
                                 return LoopResult.HandedBack(LoopHandback.ENGINE, engineReason)
                             }
                             val reason = if (status == ActionStatus.UNKNOWN) {
@@ -1550,6 +1571,7 @@ internal class DisplayAgentLoop(
                             } else {
                                 LoopHandback.ENGINE
                             }
+                            logEngineEnd(status.name.lowercase(), result.request)
                             return LoopResult.HandedBack(reason, status.name.lowercase())
                         }
                     }

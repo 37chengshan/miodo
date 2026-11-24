@@ -2092,8 +2092,30 @@ class M0cService : AccessibilityService() {
     private fun discoverAdbPort(deadlineAtMs: Long): Int? {
         val remaining = deadlineAtMs - System.currentTimeMillis()
         if (remaining <= 0) return null
+        // F6: how long looking is worth at all, from what the phone already knows. No port and never paired is an
+        // immediate answer; a pairing identity keeps a short window for mDNS to advertise; a known port gets the lot.
+        val budget = dev.pocketagent.m0c.display.PortSearch.budgetMs(
+            facts = dev.pocketagent.m0c.display.PortSearch.Facts(
+                cachedPort = runCatching {
+                    getSharedPreferences("agent", android.content.Context.MODE_PRIVATE).getInt("adbd_port", 0) > 0
+                }.getOrDefault(false),
+                hasIdentity = runCatching { java.io.File(pairingStoreDir()).listFiles()?.isNotEmpty() == true }
+                    .getOrDefault(false),
+                systemPortKnown = false,
+            ),
+            remainingMs = remaining,
+        )
+        if (budget <= 0) {
+            Log.w(TAG, "adb-port skipped reason=nothing_to_search_for")
+            recorder.record("adb-port", mapOf("source" to "skipped", "reason" to "nothing_to_search_for"))
+            return null
+        }
+        val searchDeadline = minOf(deadlineAtMs, System.currentTimeMillis() + budget)
         val advertised = runCatching {
-            dev.pocketagent.m0c.display.MdnsAdbFinder.findLivePort(this, timeoutMs = minOf(remaining, 2_000))
+            dev.pocketagent.m0c.display.MdnsAdbFinder.findLivePort(
+                this,
+                timeoutMs = (searchDeadline - System.currentTimeMillis()).coerceIn(0L, 2_000L),
+            )
         }.getOrNull()
         if (advertised != null) {
             Log.i(TAG, "adb-port source=mdns port=$advertised")
@@ -2101,7 +2123,7 @@ class M0cService : AccessibilityService() {
             return advertised
         }
         val scanned = runCatching {
-            dev.pocketagent.m0c.display.AdbPortScanner.discover(this, deadlineAtMs = deadlineAtMs)
+            dev.pocketagent.m0c.display.AdbPortScanner.discover(this, deadlineAtMs = searchDeadline)
         }.getOrNull()
         if (scanned != null) {
             Log.i(TAG, "adb-port source=scan port=$scanned")
