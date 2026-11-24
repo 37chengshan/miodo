@@ -2647,7 +2647,6 @@ class EngineSession(
                 }
                 val runFallback = textFallbackFor(
                     displayId,
-                    p.pkg,
                     // M01c: every capture the OCR path already takes also feeds the live still. A main-screen
                     // run gets no sink, so it can never mirror the owner's display.
                     onSample = if (screen.lease != null) {
@@ -2830,6 +2829,10 @@ class EngineSession(
                                 // What the first loop had left — derived from the meter, so the continuation cannot
                                 // double the allowance and the first segment's waits are not charged to either.
                                 remainingBudget = runMeter.budgetForNextSegment(),
+                                // a16: the continuation is the same task, so it gets the same lock gate and
+                                // reports into the same meter.
+                                runCare = runCare,
+                                meter = runMeter,
                             )
                             result = continued ?: result
                         }
@@ -3243,6 +3246,10 @@ class EngineSession(
         settlement: SendSettled,
         releaseLease: suspend () -> Unit,
         remainingBudget: dev.pocketagent.agent.display.LoopBudget,
+        /** The task's own care handle: the CPU lock is already held, and a second one would take it again. */
+        runCare: dev.pocketagent.m0c.care.RunCare? = null,
+        /** The task-wide meter, so the continuation reports into it like any other segment. */
+        meter: dev.pocketagent.agent.display.BudgetMeter? = null,
     ): dev.pocketagent.agent.display.LoopResult? {
         val escape = dev.pocketagent.agent.display.EscapeContinuation(
             stopStream = {
@@ -3256,7 +3263,7 @@ class EngineSession(
             },
             frontOn = { display -> runCatching { service.frontPackageOnDisplay(display) }.getOrNull() },
             startSecondLoop = { display, _, cont, settle ->
-                runSecondLoopOnMain(runId, plan, service, display, goal, cont, settle, remainingBudget)
+                runSecondLoopOnMain(runId, plan, service, display, goal, cont, settle, remainingBudget, runCare, meter)
             },
         )
         return when (val outcome = escape.run(continuation, settlement)) {
@@ -3282,6 +3289,8 @@ class EngineSession(
         continuation: RunContinuation,
         settlement: SendSettled,
         remainingBudget: dev.pocketagent.agent.display.LoopBudget,
+        runCare: dev.pocketagent.m0c.care.RunCare? = null,
+        meter: dev.pocketagent.agent.display.BudgetMeter? = null,
     ): dev.pocketagent.agent.display.LoopResult {
         val handle = runCatching {
             service.newEngine(runId, displayId = displayId, sendGuard = sendGuard, targetPackageOverride = plan.pkg)
@@ -3303,6 +3312,11 @@ class EngineSession(
         val loopClock = object : dev.pocketagent.contracts.Clock {
             override fun now(): Long = System.currentTimeMillis()
         }
+        // a16: the same device-facing seams the first round gets, from one factory. This loop is on the owner's
+        // screen, so there is no lease shell: the still picture comes from the accessibility capture, which is the
+        // path `captureScreenFrame` already takes for MAIN. Without this a self-drawn app could be read in the first
+        // round and was unreadable here, and a locked phone was refused in the first round and acted on here.
+        val layer = displayLayerFor(displayId, leaseId = null, care = runCare, clock = loopClock)
         val loop = DisplayRun(
             engine = handle,
             sendOutcome = settlement.wrap(::finishSend),
@@ -3318,10 +3332,30 @@ class EngineSession(
             // c17 item 3: this phone's own launcher and IMEs, so a continuation cannot adopt the home screen on a
             // device whose ids the AOSP fallback does not know (the same set the first loop gets).
             neverAdopted = neverAdopted,
+            // c13c K2: `open_app` works here too — the launch seam and the engine rebuild are the session's, and
+            // without them a continuation could not follow the model into another app at all.
+            takePendingOpen = { takePendingOpen() },
+            rebuildEngineFor = { target -> rebuildEngineFor(target, service, displayId, runId) },
+            // A3: the capture path photographs the windows of the packages this run may act on, read live.
+            installAllowed = { reader -> service.allowedForCapture = reader },
+            textFallback = layer.fallback,
+            vision = layer.vision,
+            visionBound = layer.visionBound,
+            visionLease = layer.visionLease,
+            // W1d: a locked or dark phone gets no actions here either.
+            deviceGate = layer.deviceGate,
+            // M01c: a completed coordinate tap rings on the next still.
+            onAction = { request ->
+                val params = request.params
+                if (params is dev.pocketagent.contracts.ActionParams.TapAt) {
+                    liveFrames.recordTap(runId, params.x, params.y)
+                }
+            },
             runId = runId,
             observer = observer,
             budget = remainingBudget,
-            vision = visionFor(loopClock),
+            // c12: the continuation reports its turns into the task's meter, so a later segment sees a remainder.
+            budgetMeter = meter,
             clock = loopClock,
             waitForOwner = waitForOwner,
             emit = { event -> scope.launch { applyStep(event) } },
@@ -3402,6 +3436,76 @@ class EngineSession(
     }
 
     /**
+     * Everything a `DisplayRun` needs from the device layer, built once per (display, engine, lease).
+     *
+     * VD-1124 a16. The first round was assembled inline, and the continuation, the cross-app stage and the send
+     * stage copied part of it — so a self-drawn app (no accessibility tree) could be read in the first round and not
+     * in any later one, and a locked phone was refused in the first round and acted on in the others. The *same*
+     * facts decide all four:
+     *
+     *  - [displayId] is where the run draws (the owner's screen for a main-screen continuation);
+     *  - the service is the engine's; a host with none gets nulls, which is the old behaviour;
+     *  - [leaseId] is the lease whose shell can capture, or null when there is none (a main-screen run);
+     *  - [care] is the run-wide handle (CPU lock, mute ledger, lock gate). It is **not** built here: `begin()` takes
+     *    the CPU lock and `close()` releases it, and a second one per segment would take and release the same lock
+     *    while the run is still going. The session creates one per task and passes it to every segment.
+     *
+     * A main-screen run has no lease shell, so its still picture comes from the accessibility service — the path
+     * `captureScreenFrame` already takes for [dev.pocketagent.contracts.MAIN_DISPLAY_ID]. There is no helper route
+     * to invent, and this factory does not pretend there is.
+     */
+    internal fun displayLayerFor(
+        displayId: Int,
+        leaseId: String?,
+        care: dev.pocketagent.m0c.care.RunCare?,
+        clock: dev.pocketagent.contracts.Clock,
+    ): DisplayLayer {
+        // One fallback for both routes: `bound` and the text path share its last-outcome/last-facts state, and two
+        // instances would each answer "what did the last capture say" from a different picture.
+        val fallback = textFallbackFor(displayId)
+        val vision = visionFor(clock)
+        return DisplayLayer(
+            fallback = fallback,
+            vision = vision,
+            visionBound = { observation ->
+                // The frame proof for a vision-only screen: the same fallback, asked for a bound picture. A run with
+                // no fallback has no proof, and the loop keeps NO_VIEW rather than spending a call on an unproven
+                // image.
+                fallback?.bound(
+                    observation = observation,
+                    displayId = displayId,
+                    leaseId = leaseId.orEmpty(),
+                    capturedAtMs = clock.now(),
+                    packages = engine()?.currentAllowedForCapture().orEmpty(),
+                )
+            },
+            visionLease = { leaseId },
+            deviceGate = care?.let { rc ->
+            dev.pocketagent.agent.display.DeviceGateHook {
+                // Per call, not cumulative: the third step of a run that waited once must not be told to re-read
+                // because of that earlier wait.
+                val waitsBefore = rc.gate.waits
+                if (rc.gate.awaitUsable()) {
+                    if (rc.gate.waits != waitsBefore) dev.pocketagent.agent.display.DeviceGateAnswer.Waited
+                    else dev.pocketagent.agent.display.DeviceGateAnswer.Ready
+                } else {
+                    dev.pocketagent.agent.display.DeviceGateAnswer.Blocked
+                }
+            }
+        },
+        )
+    }
+
+    /** What [displayLayerFor] produced: the four device-facing seams a loop is given. */
+    internal class DisplayLayer(
+        val fallback: dev.pocketagent.agent.display.TextScreenFallback?,
+        val vision: dev.pocketagent.agent.vision.VisionFallback?,
+        val visionBound: (suspend (dev.pocketagent.contracts.Observation) -> dev.pocketagent.agent.vision.FrameOutcome?)?,
+        val visionLease: () -> String?,
+        val deviceGate: dev.pocketagent.agent.display.DeviceGateHook?,
+    )
+
+    /**
      * The picture fallback for a task display, or null when this build cannot capture one.
      *
      * The frame comes from the same helper capture the step screenshots use; the recogniser is ML Kit with its
@@ -3409,7 +3513,6 @@ class EngineSession(
      */
     private fun textFallbackFor(
         displayId: Int,
-        pkg: String,
         onSample: ((dev.pocketagent.contracts.FrameSample) -> Unit)? = null,
     ): dev.pocketagent.agent.display.TextScreenFallback? {
         val service = engine() ?: return null
@@ -4105,6 +4208,13 @@ class EngineSession(
         AgentRunService.start(context)
         loopJob = scope.launch(LoopDispatcher.single) {
             var release: (suspend () -> Unit)? = null
+            // a16: a staged task is its own run, so it gets its own care handle — the CPU lock that keeps the phone
+            // awake and the lock gate that refuses actions on a dark screen and a locked one. Closed in the finally
+            // below, on every exit, like the single-app path's.
+            val stagedCare = care()?.forRun(
+                onOwnerScreen = { pkg -> service.visibleOnMainScreen(pkg) == true },
+            )
+            stagedCare?.begin()
             // G6: true when this run ended with its screen kept for the next sentence. The finally reads it to skip
             // the picture teardown; a kept display with a cleared window would be a screen nobody can see.
             var screenKept = false
@@ -4189,7 +4299,12 @@ class EngineSession(
                     observe = { display -> runCatching { service.observeStageDisplay(display, runId, 1L) }.getOrNull() },
                     runStep = { input ->
                         if (input.ordinal > 0) applyStep(StepEvent.Entered(runId, input.subtask.title))
-                        runCrossAppSubtask(service, input.displayId, p, input, runId, observer, wallClock, stagedMeter, goal = userText)
+                        runCrossAppSubtask(
+                            service, input.displayId, p, input, runId, observer, wallClock, stagedMeter,
+                            goal = userText,
+                            leaseId = screen.lease?.leaseId,
+                            care = stagedCare,
+                        )
                     },
                     // 5560: a stage that stopped before B left nothing in logcat to say why.
                     log = { line -> Log.i("EngineSession", line) },
@@ -4205,7 +4320,10 @@ class EngineSession(
                 when (val result = staged.run()) {
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Completed ->
                         if (!p.sendsMessage) dev.pocketagent.agent.display.LoopResult.Done(result.answer)
-                        else runCrossAppSend(service, displayId, p, runId, observer, wallClock, stagedMeter)
+                        else runCrossAppSend(
+                            service, displayId, p, runId, observer, wallClock, stagedMeter,
+                            care = stagedCare, leaseId = screen.lease?.leaseId,
+                        )
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.NeedsOwner -> stageNeedsOwner(result)
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Failed -> {
                         // b13b H6: only a *real* display loss asks. A model that could not answer, a slot that did not
@@ -4241,6 +4359,7 @@ class EngineSession(
                                     continueStagesOnMain(
                                         staged = staged, giveBack = giveBack, runId = runId, observer = observer,
                                         clock = wallClock, plan = p, service = service, meter = stagedMeter,
+                                        care = stagedCare,
                                     )
                                 }
                             }
@@ -4261,6 +4380,7 @@ class EngineSession(
                 crossAppState = null
                 stopLiveStream(runId)
                 liveFrames.end(runId)
+                withContext(kotlinx.coroutines.NonCancellable) { stagedCare?.close() }
                 releaseDisplayRegardlessOfCancellation(release) { line -> Log.w("EngineSession", line) }
                 if (activeRunId == runId) {
                     endProgress()
@@ -4286,6 +4406,10 @@ class EngineSession(
         observer: dev.pocketagent.agent.display.RunObserver,
         clock: dev.pocketagent.contracts.Clock,
         meter: dev.pocketagent.agent.display.BudgetMeter? = null,
+        /** a16: the task's care handle, so a locked phone is refused here as in every other segment. */
+        care: dev.pocketagent.m0c.care.RunCare? = null,
+        /** a16: the lease the stage draws on (null on the owner's screen), for the still picture. */
+        leaseId: String? = null,
     ): dev.pocketagent.agent.display.LoopResult {
         val unverified = dev.pocketagent.agent.display.LoopResult.HandedBack(
             dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_stage_unverified",
@@ -4330,6 +4454,10 @@ class EngineSession(
         }
         Log.i("EngineSession", "cross-app send stage pkg=$pkg")
         val settlement = SendSettled()
+        // a16: the send stage is a loop too. It draws the same screen as the fill stage before it, so it gets the
+        // same device-facing seams from the factory — a chat whose tree is withheld is read from the picture here,
+        // and a locked phone is refused rather than tapped.
+        val layer = displayLayerFor(displayId, leaseId = leaseId, care = care, clock = clock)
         return settlement.verdict(DisplayRun(
             engine = engineHandle,
             // The same settlement as a single-app send: delivery is classified from the screen and the ledger
@@ -4348,6 +4476,14 @@ class EngineSession(
             budgetMeter = meter,
             actionIdPrefix = "vd-send",
             neverAdopted = neverAdopted,
+            handedOver = { handedOverTask != null },
+            installAllowed = { reader -> service.allowedForCapture = reader },
+            textFallback = layer.fallback,
+            vision = layer.vision,
+            visionBound = layer.visionBound,
+            visionLease = layer.visionLease,
+            deviceGate = layer.deviceGate,
+            displayExists = { service.displayExists(displayId) },
         ).run(dev.pocketagent.agent.crossapp.CrossAppSendStage.prompt(plan)), sendsMessage = true, onDowngrade = observer::onStopped)
     }
 
@@ -4436,6 +4572,8 @@ class EngineSession(
         plan: AgentPlan,
         service: dev.pocketagent.m0c.M0cService,
         meter: dev.pocketagent.agent.display.BudgetMeter,
+        /** a16: the task's care handle, carried from the staged loop that is continuing here. */
+        care: dev.pocketagent.m0c.care.RunCare? = null,
     ): dev.pocketagent.agent.display.LoopResult {
         // H7: the old display's picture and lease go before anything is opened on the owner's screen, in the same
         // order EscapeContinuation uses. A Stop or a failure between here and the loop still releases it.
@@ -4455,6 +4593,7 @@ class EngineSession(
             } else {
                 runCrossAppSend(
                     service, dev.pocketagent.contracts.MAIN_DISPLAY_ID, plan, runId, observer, clock, meter = meter,
+                    care = care,
                 )
             }
         }
@@ -4569,6 +4708,10 @@ class EngineSession(
         meter: dev.pocketagent.agent.display.BudgetMeter = dev.pocketagent.agent.display.BudgetMeter(clock = clock),
         /** The owner's own sentence: the last stage answers it. */
         goal: String = "",
+        /** a16: the lease this stage draws on, so its picture fallback can ask the helper; null on the owner's screen. */
+        leaseId: String? = null,
+        /** a16: the task's care handle — the same CPU lock and lock gate the first round runs under. */
+        care: dev.pocketagent.m0c.care.RunCare? = null,
     ): dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome {
         // M07b: every stage gets its own engine, bound to its own package and created *after* the orchestrator
         // proved that package is in front. One engine for the whole walk kept targetPackage/recipientRef from the
@@ -4634,6 +4777,9 @@ class EngineSession(
                 append("Finish with done once the words are in the box; sending is a separate step the owner confirms.")
             }
         }
+        // a16: the same device-facing seams as the first round, from the factory. A stage whose app draws its own
+        // screen (no accessibility tree) could not be read before this, and a locked phone was acted on.
+        val layer = displayLayerFor(displayId, leaseId = leaseId, care = care, clock = clock)
         val run = DisplayRun(
             engine = engineHandle,
             planner = planner,
@@ -4652,6 +4798,22 @@ class EngineSession(
             afterAnswer = bringBackAfterAnswer(service, displayId, runId),
             neverAdopted = neverAdopted,
             displayExists = { service.displayExists(displayId) },
+            // `open_app` inside a stage: approved-only (b17 item 2, in `openAppDuringRun`), and the stage's own
+            // engine rebuilds so the gate follows the app the model opened.
+            takePendingOpen = { takePendingOpen() },
+            rebuildEngineFor = { target -> rebuildEngineFor(target, service, displayId, runId) },
+            installAllowed = { reader -> service.allowedForCapture = reader },
+            textFallback = layer.fallback,
+            vision = layer.vision,
+            visionBound = layer.visionBound,
+            visionLease = layer.visionLease,
+            deviceGate = layer.deviceGate,
+            onAction = { request ->
+                val params = request.params
+                if (params is dev.pocketagent.contracts.ActionParams.TapAt) {
+                    liveFrames.recordTap(runId, params.x, params.y)
+                }
+            },
         )
         openAppLaunchedThisRun = false
         return when (val result = run.run(prompt)) {
