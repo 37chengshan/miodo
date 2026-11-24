@@ -652,6 +652,24 @@ sealed interface DisplayStepResult {
      */
     data class KeyNeedsField(val key: KeySpec) : DisplayStepResult
 
+    /**
+     * c14: a `scroll_to` found its text. The step is appended (this is the only search outcome that is progress) and
+     * the loop reads again so the model sees the screen that has it.
+     */
+    data class ScrollToFound(val line: String, val swipes: Int = 0) : DisplayStepResult
+
+    /**
+     * c14: a `scroll_to` did not find its text. The model is told which way it ended — [reachedEnd] true means the
+     * list ended, false means the swipe budget ran out — so its next turn is not the same search again.
+     *
+     * Deliberately not a `Submitted`: nothing is appended to the task's steps, because a search that found nothing
+     * did not do anything the owner asked for.
+     */
+    data class ScrollToNotFound(val text: String, val swipes: Int, val reachedEnd: Boolean) : DisplayStepResult
+
+    /** c14: a swipe was refused mid-search. The loop treats it as a mechanical refusal, not as a wait. */
+    data class ScrollToRefused(val reason: String) : DisplayStepResult
+
     /** M06b: the vision gate refused; [kind] is the rule. The loop maps it to NO_VIEW or a budget nudge. */
     data class VisionRefused(val kind: dev.pocketagent.agent.vision.FrameRefusalKind) : DisplayStepResult
 
@@ -744,6 +762,104 @@ class DisplayAgentStep(
         /** How long one `wait_until` read sleeps. Short enough to feel instant, long enough to cost no CPU. */
         const val WAIT_TICK_MS = 150L
     }
+
+    /**
+     * Scroll until [text] is on screen (c14), as one tool call rather than one per swipe.
+     *
+     * The shape is [ScreenSearch.scrollTo]'s own and is the whole point: **read, then decide**. Each iteration takes
+     * the screen it is about to move (never one from before the last gesture), asks whether the text is on it, and
+     * only then swipes the container — through [submitter], so every swipe passes the same gate, the same device
+     * check and the same Stop as any other action. Then it settles and reads again.
+     *
+     * Three ways to stop without the text: the screen did not move (the end of the list, and more swipes are
+     * pointless), the swipe budget is spent, or the screen stopped being this run's (a popup, another app). Each says
+     * so to the model instead of pretending the step completed.
+     *
+     * Only [ScrollToResult.Found] may become a step in the task's list: a search that found nothing is not progress,
+     * and the old code recorded it as though it were.
+     */
+    internal suspend fun scrollTo(
+        text: String,
+        direction: ScrollDirection,
+        maxSwipes: Int,
+        view: DisplayPlanningView,
+        actionId: String,
+        deadline: Long,
+    ): ScrollToResult {
+        val read = readScreen ?: return ScrollToResult.RefreshOnly
+        var current = view
+        var swipes = 0
+        var previousSignature: String? = null
+        var lastFlow: FlowResult? = null
+        while (true) {
+            // Read before deciding: the text may already be here, and after a swipe this is the *new* screen.
+            if (contains(current, text)) {
+                return ScrollToResult.Found(
+                    line = current.stepLine(DisplayTool.ScrollTo(text, 0, direction)),
+                    swipes = swipes,
+                )
+            }
+            val signature = signatureOf(current)
+            val container = current.scrollContainer()
+                ?: return ScrollToResult.NothingToScroll
+            // The end of the list: the same screen after a swipe means nothing below is coming.
+            if (previousSignature != null && signature == previousSignature) {
+                return ScrollToResult.ReachedEnd(swipes)
+            }
+            if (swipes >= maxSwipes) return ScrollToResult.OutOfSwipes(swipes)
+            val target = current.target(container) ?: return ScrollToResult.Refused("invalid_ref")
+            val request = ActionRequest(
+                actionId = "$actionId-s$swipes",
+                toolCallId = "$actionId-s$swipes",
+                observationGeneration = current.stamp.generation,
+                target = target,
+                params = ActionParams.Scroll(direction.wire),
+                deadline = deadline,
+            )
+            val flow = aroundSubmit { submitter.submit(request, current.stamp) }
+            lastFlow = flow
+            // Nothing was scrolled: retrying the same gesture is the "keep swiping a screen nothing will move" loop.
+            if (flow.state != dev.pocketagent.engine.TaskState.COMPLETED) {
+                return ScrollToResult.Refused(flow.action.reason.orEmpty().ifBlank { flow.state.name.lowercase() })
+            }
+            swipes++
+            previousSignature = signature
+            // Settle, then read: a page that is still sliding has not answered yet, and swiping it again would act
+            // on an animation.
+            tick()
+            val observation = read()
+            if (blankRead(observation)) {
+                // A display drawing nothing is not a page that ended: keep looking rather than report "not here".
+                continue
+            }
+            val next = DisplayPlanningView.from(
+                observation,
+                current.displayId,
+                current.packageName,
+            ) ?: return ScrollToResult.Interrupted
+            // Another app in front (or a popup): this search is over and the loop decides what that means. Swiping
+            // here would move a screen this run may not act on.
+            if (next.packageName != current.packageName) return ScrollToResult.Interrupted
+            current = next
+        }
+        // Unreachable: every branch above returns. Kept out of the way rather than as a dead else.
+        @Suppress("UNREACHABLE_CODE")
+        return ScrollToResult.OutOfSwipes(swipes).also { lastFlow }
+    }
+
+    /** Whether [text] is on this screen, in the tree or in a recognised picture's lines. */
+    private fun contains(view: DisplayPlanningView, text: String): Boolean =
+        view.nodes.any { it.label?.contains(text, ignoreCase = true) == true } ||
+            view.textLines.any { it.text.contains(text, ignoreCase = true) }
+
+    /**
+     * What a screen *is*, for "did the swipe move anything".
+     *
+     * Never the refs: they are minted per read, so two reads of one unchanged screen would look different. Labels,
+     * their roles, and the window are what a person would see and what a swipe has to change.
+     */
+    private fun signatureOf(view: DisplayPlanningView): String =
+        view.packageName + "/" + view.nodes.joinToString("\u0001") { "${it.role}:${it.label}" }
 
     /**
      * The field a submit key should act on (c12 5a), as the target the gate will bind.
@@ -895,37 +1011,28 @@ class DisplayAgentStep(
             }
             is DisplayTool.Done -> DisplayStepResult.Done(tool.answer)
             is DisplayTool.AskUser -> DisplayStepResult.AskUser(tool.question, tool.reason)
-            // A search for something already on screen needs no gesture: the loop reads again and the model sees
-            // it, which is the "read before deciding" half of the rule.
-            is DisplayTool.ScrollTo -> {
-                if (view.nodes.any { it.label?.contains(tool.text, ignoreCase = true) == true }) {
-                    DisplayStepResult.Refresh
-                } else {
-                    // One swipe per turn, on the list container. Submitting it (rather than looping here) keeps
-                    // the swipe behind the same gate as any other action, and the loop's next read is what makes
-                    // the search "read, swipe, read" instead of "swipe, swipe, swipe".
-                    // The contract's roles are coarse (TEXT / BUTTON / LIST_ITEM / OTHER, no container role),
-                    // so the scroll target is the first list item with a ref: scrolling it moves the list it
-                    // belongs to, which is how a real gesture works anyway.
-                    val list = view.nodes.firstOrNull { it.role == ElementRole.LIST_ITEM }?.ref
-                        ?: view.nodes.firstOrNull { it.role == ElementRole.OTHER && it.ref != null }?.ref
-                    if (list == null) {
-                        // No list on screen: there is nothing to scroll, and swiping a random point would act on
-                        // an element the model never named.
-                        DisplayStepResult.Refresh
-                    } else {
-                        val target = view.target(list) ?: return DisplayStepResult.InvalidRef
-                        val request = ActionRequest(
-                            actionId = actionId,
-                            toolCallId = actionId,
-                            observationGeneration = view.stamp.generation,
-                            target = target,
-                            params = ActionParams.Scroll(ScrollDirection.FORWARD.wire),
-                            deadline = deadline,
-                        )
-                        DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, view.stepLine(tool), request)
-                    }
-                }
+            // c14: a real search, inside this one step. Read -> found? -> swipe through the gate -> settle -> read,
+            // bounded by the tool's own max_swipes and by the screen no longer moving. It used to swipe once and
+            // return, so every swipe cost a model turn (about eight seconds each) and a search that found nothing
+            // was still recorded as a completed step.
+            is DisplayTool.ScrollTo -> when (
+                val outcome = scrollTo(tool.text, tool.direction, tool.maxSwipes, view, actionId, deadline)
+            ) {
+                // Found: the model is shown the screen that has it, and this is the *only* case that earns a step.
+                is ScrollToResult.Found -> DisplayStepResult.ScrollToFound(outcome.line, outcome.swipes)
+                // Looked to the end and it is not there: the model is told, so its next turn differs from this one.
+                is ScrollToResult.ReachedEnd ->
+                    DisplayStepResult.ScrollToNotFound(tool.text, outcome.swipes, reachedEnd = true)
+                is ScrollToResult.OutOfSwipes ->
+                    DisplayStepResult.ScrollToNotFound(tool.text, outcome.swipes, reachedEnd = false)
+                // A popup or another app: the search stops and the loop decides, rather than swiping a screen this
+                // task may not act on.
+                is ScrollToResult.Interrupted -> DisplayStepResult.Wait
+                is ScrollToResult.Refused -> DisplayStepResult.ScrollToRefused(outcome.reason)
+                is ScrollToResult.NothingToScroll ->
+                    DisplayStepResult.ScrollToNotFound(tool.text, 0, reachedEnd = true)
+                // No screen reader to search with: the old one-refresh behaviour, for a caller with no backend.
+                ScrollToResult.RefreshOnly -> DisplayStepResult.Refresh
             }
             // A wait submits nothing and is satisfied by the loop reading again: there is no gesture to make, and
             // the deadline belongs to the loop, which is the only place that sees it.
@@ -1164,6 +1271,42 @@ fun interface TurnAwarePlanner {
 }
 
 /** What a `wait_until` found. */
+/**
+ * What a `scroll_to` search came to (c14).
+ *
+ * Its own type rather than a boolean because the four ways of *not* finding something are different sentences to the
+ * model, and one of them (a popup or another app) is not an answer about the search at all — it is the loop's to
+ * handle.
+ */
+sealed interface ScrollToResult {
+    /**
+     * The text is on the screen now. [line] is the step the owner reads — the only case that earns one — and [swipes]
+     * is how many gestures it took, which the loop charges to the stall watch rather than to the model's turns.
+     */
+    data class Found(val line: String, val swipes: Int) : ScrollToResult
+
+    /** The screen stopped moving: the list has ended and the text is not below. [swipes] were spent. */
+    data class ReachedEnd(val swipes: Int) : ScrollToResult
+
+    /** [maxSwipes] were spent with the screen still moving, and the text is not here (yet). */
+    data class OutOfSwipes(val swipes: Int) : ScrollToResult
+
+    /** Nothing on this screen can be scrolled. Told plainly rather than swiping a point nobody named. */
+    data object NothingToScroll : ScrollToResult
+
+    /**
+     * A popup or a different app took the screen. The search stops and hands back: swiping it would move a screen
+     * this run may not act on.
+     */
+    data object Interrupted : ScrollToResult
+
+    /** A swipe was refused, or named an element the view no longer has. Nothing was scrolled; stop and say why. */
+    data class Refused(val reason: String) : ScrollToResult
+
+    /** No screen reader (a caller with no backend): the old single-refresh behaviour. */
+    data object RefreshOnly : ScrollToResult
+}
+
 sealed interface WaitUntilResult {
     /** The screen now shows it (or no longer shows it, for a `gone` wait). */
     data object Found : WaitUntilResult

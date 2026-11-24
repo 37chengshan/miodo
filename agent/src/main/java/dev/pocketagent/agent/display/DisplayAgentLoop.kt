@@ -657,6 +657,20 @@ internal class DisplayAgentLoop(
         var interruptionReported = false
         /** Poki's StallWatch: the same call, or two calls taking turns, on a screen that never changes. */
         val stall = StallWatch()
+
+        /**
+         * Charges the gestures a `scroll_to` made inside one model turn (c14).
+         *
+         * The spec asks for exactly this asymmetry: **one** model turn, because the model decided once, but every
+         * swipe still counts on the stall watch — a search that swipes the same unmoving screen forty times is the
+         * stall the watch exists to catch, and it must not slip through because it happened to be inside one tool
+         * call. Wall time is not charged here: `tick()` between swipes already spends it on the budget's clock.
+         */
+        fun chargeScrollGestures(swipes: Int, observation: Observation) {
+            if (swipes <= 0) return
+            val screen = signatureOf(observation)
+            repeat(swipes) { stall.record("scroll", screen) }
+        }
         val stallPolicy = StallPolicy()
         /** The one change-of-approach line, shown to the planner on the turn after a stall was reported. */
         var nudge: String? = null
@@ -1241,6 +1255,54 @@ internal class DisplayAgentLoop(
                     settle()
                     afterTurn()
                 }
+                // c14: the search found it. This is the only search outcome that becomes a step of the task — the
+                // swipes are mechanics, and ten of them are not ten completed steps.
+                is DisplayStepResult.ScrollToFound -> {
+                    emit(StepEvent.Appended(runId, result.line))
+                    done += result.line
+                    // One model turn, however many swipes: the budget pays for the decision, not for the gestures.
+                    // The swipes are counted against the stall watch and the run's clock instead (c14).
+                    turns++
+                    chargeTurn()
+                    chargeScrollGestures(result.swipes, observation)
+                    settle()
+                    afterTurn()
+                }
+                // c14: it looked and it is not there. The model is told which way it ended, so the next turn is a
+                // different move rather than the same search again. No step is appended: nothing was achieved.
+                is DisplayStepResult.ScrollToNotFound -> {
+                    nudge = if (result.reachedEnd) {
+                        "scroll_to: \"${result.text}\" is not on this screen and the list has ended (${result.swipes} " +
+                            "swipes). Do not search for it again here; ask the owner or finish."
+                    } else {
+                        "scroll_to: \"${result.text}\" was not found in ${result.swipes} swipes. Do not search for it " +
+                            "again here; ask the owner or finish."
+                    }
+                    turns++
+                    chargeTurn()
+                    chargeScrollGestures(result.swipes, observation)
+                    settle()
+                    afterTurn()
+                }
+                // c14: a swipe was refused mid-search. The mechanical budget is the right owner — nothing was
+                // dispatched, and repeating the same search cannot help.
+                is DisplayStepResult.ScrollToRefused -> {
+                    val signature = signatureOf(observation)
+                    when (val verdict = mechanicalRefusals.record("scroll_to_refused", signature, runId, turns)) {
+                        is MechanicalBudget.Verdict.Stuck -> return LoopResult.HandedBack(
+                            LoopHandback.STUCK_MECHANICAL,
+                            verdict.reason,
+                        )
+                        MechanicalBudget.Verdict.Continue -> {
+                            nudge = "scroll_to could not scroll (${result.reason}): do not search again; " +
+                                "act on what is on screen, ask the owner, or finish with done"
+                            turns++
+                            chargeTurn()
+                            settle()
+                            afterTurn()
+                        }
+                    }
+                }
                 is DisplayStepResult.Done -> {
                     observer.onDone(result.answer)
                     return LoopResult.Done(result.answer)
@@ -1559,6 +1621,8 @@ internal class DisplayAgentLoop(
     private fun chargeTurn() {
         meter?.spendTurns(1)
     }
+
+
 
     private suspend fun awaitOwner(reason: HumanReason?, question: String?, detail: String? = null): OwnerAnswer? {
         val port = waitForOwner ?: return null
