@@ -46,6 +46,14 @@ data class PlanDraft(
     val enabled: Boolean = true,
     val notifyWhen: ConditionNotify = ConditionNotify.BecomesMet,
     val cooldownMinutes: String = "",
+    /**
+     * The app the plan is about, or null for "no app".
+     *
+     * TOOLS-1124 §3. Empty and null both mean no app: the page's "none" choice is an empty string, and storing that
+     * as a package would make a reminder look like a task whose app failed to resolve. See [TriggerDefinition.targetPkg]
+     * for why the field exists and [PlanApps] for the list the picker offers.
+     */
+    val targetPkg: String? = null,
 )
 
 private val EDIT_TIME: java.time.format.DateTimeFormatter = java.time.format.DateTimeFormatter
@@ -110,6 +118,7 @@ fun TriggerDefinition.toPlanDraft(): PlanDraft {
         enabled = enabled,
         notifyWhen = notifyWhen,
         cooldownMinutes = cooldownMs?.let { (it / 60_000).toString() }.orEmpty(),
+        targetPkg = targetPkg,
     )
 }
 
@@ -234,6 +243,9 @@ fun editedTrigger(
         calendarTimes = calendarTimes,
         notifyWhen = draft.notifyWhen,
         cooldownMs = cooldownMs,
+        // Two spellings of "no app" become one stored value; a blank string is not a package and must never reach
+        // TriggerDefinition's own validation.
+        targetPkg = draft.targetPkg?.trim()?.takeIf { it.isNotEmpty() },
     )
     return if (original == null) updated else updated.withConditionHistoryFrom(original)
 }

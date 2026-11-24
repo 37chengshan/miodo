@@ -203,7 +203,11 @@ class EngineThoughtTest {
             planner.release()
             awaitRows { session.state.value.rows.filterIsInstance<Row.Thought>().single().endedAt != null }
             assertEquals("先想一下", session.state.value.rows.filterIsInstance<Row.Thought>().single().text)
-            assertTrue(session.state.value.rows.any { it is Row.Assistant })
+            // The failure is the app speaking: a notice + a failed card, never an assistant row (ENGINE-1124).
+            assertTrue(
+                "the failure is reported",
+                session.notices.value.any { it.kind == dev.pocketagent.agent.SessionNoticeKind.PLANNER_PARSE },
+            )
         } finally {
             session.close()
         }

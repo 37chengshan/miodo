@@ -104,6 +104,10 @@ class SettingsBatch2Test {
         throw AssertionError("condition not met within ${timeoutMs}ms; rows=${session?.state?.value?.rows}")
     }
 
+    /** The sentence the app says as itself (ENGINE-1124: it is a notice now, not an assistant row). */
+    private fun noticeText(s: EngineSession, kind: dev.pocketagent.agent.SessionNoticeKind? = null): String? =
+        s.notices.value.lastOrNull { kind == null || it.kind == kind }?.text
+
     private fun voice() = VoiceSettings(PrefsKeyValueStore(context.getSharedPreferences(VoiceSettings.PREFS, Context.MODE_PRIVATE)))
 
     @Test
@@ -150,9 +154,11 @@ class SettingsBatch2Test {
         await { opened.isNotEmpty() }
         assertEquals("the owner is taken to the approval page", SettingsPage.Approval, opened.single())
         assertFalse("nothing was written", HandsOffPref.get(context))
+        // Was an assistant row; ENGINE-1124 moved the app's own sentence to a notice. The safety claim above
+        // (nothing was written, the page was opened) is unchanged.
         assertEquals(
             FixedTexts.text(dev.pocketagent.agent.TextKey.SettingsNeedsOwner),
-            s.state.value.rows.filterIsInstance<Row.Assistant>().last().text,
+            noticeText(s, dev.pocketagent.agent.SessionNoticeKind.SETTINGS_NEEDS_OWNER),
         )
     }
 
@@ -169,7 +175,7 @@ class SettingsBatch2Test {
         await { !HandsOffPref.get(context) }
         assertFalse("tightening takes effect immediately", HandsOffPref.get(context))
         assertTrue("tightening needs no page", opened.isEmpty())
-        val text = s.state.value.rows.filterIsInstance<Row.Assistant>().last().text
+        val text = noticeText(s) ?: ""
         assertTrue("and it says what is now true: $text", text.contains("approval mode"))
     }
 
@@ -192,7 +198,7 @@ class SettingsBatch2Test {
         assertFalse("the switch was not faked on", LiveOverlay.enabled(context))
         assertEquals(
             FixedTexts.text(dev.pocketagent.agent.TextKey.SettingsOverlayPermission),
-            s.state.value.rows.filterIsInstance<Row.Assistant>().last().text,
+            noticeText(s, dev.pocketagent.agent.SessionNoticeKind.SETTINGS_OVERLAY_PERMISSION),
         )
     }
 
@@ -210,7 +216,7 @@ class SettingsBatch2Test {
         planner.release()
         await { planner.calls.get() >= 2 }
         await {
-            s.state.value.rows.filterIsInstance<Row.Assistant>().any {
+            s.notices.value.any {
                 it.text == FixedTexts.text(dev.pocketagent.agent.TextKey.SettingsNotOwnTurn)
             }
         }

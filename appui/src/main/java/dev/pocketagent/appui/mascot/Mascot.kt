@@ -183,9 +183,11 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
         var acquired = false
         var clip: MascotClip? = null
         try {
-            if (!MascotClips.slots.tryAcquire()) return@LaunchedEffect
+            // Out of decoders: hold the first frame and take the next one that frees up, rather than stay still for good.
+            while (!MascotClips.slots.tryAcquire()) kotlinx.coroutines.delay(500) // clock: waiting for a decoder
             acquired = true
-            clip = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { MascotClip.open(ctx.assets, c.path) }.getOrNull() }
+            clip = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { MascotClip.open(ctx.assets, c.path) }
+                .onFailure { android.util.Log.w("MascotClip", "no decoder for ${c.path}; the mascot stays still", it) }.getOrNull() }
                 ?: return@LaunchedEffect
             if (!isActive) return@LaunchedEffect
             val playing = clip

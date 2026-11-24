@@ -102,4 +102,26 @@ class FakeAgentSession(
 
 
     override fun close() = Unit
+
+    // ---- the screen contract (ENGINE-1124 §1) ----
+    private val screen = MutableStateFlow(ScreenStatus())
+    private val degraded = MutableStateFlow<DegradeNotice?>(null)
+
+    override val screenStatus: kotlinx.coroutines.flow.StateFlow<ScreenStatus> = screen.asStateFlow()
+    override val degrade: kotlinx.coroutines.flow.StateFlow<DegradeNotice?> = degraded.asStateFlow()
+
+    /** Mirrors the production shape: a no ends the task, a yes records that it draws on the main screen. */
+    override fun answerDegrade(allowMain: Boolean) {
+        val notice = degraded.value ?: return
+        degraded.value = null
+        if (allowMain) {
+            screen.value = screen.value.copy(actual = ScreenActual.Main)
+        } else {
+            replaceTask(TaskState.Stopped, emptyList(), null, ended = true)
+        }
+    }
+
+    /** Drives the contract from a test or a preview: what the session would publish. */
+    fun publishScreen(status: ScreenStatus) { screen.value = status }
+    fun publishDegrade(notice: DegradeNotice?) { degraded.value = notice }
 }

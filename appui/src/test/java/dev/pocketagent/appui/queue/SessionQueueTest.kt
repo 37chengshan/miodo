@@ -128,9 +128,11 @@ class SessionQueueTest {
             assertEquals("second task", waiting.text)
             assertEquals(QueuedSource.Explicit, waiting.source)
             assertFalse(waiting.claimed)
+            // ENGINE-1124: "queued" is the app talking, so it is a notice. The queue itself is the assertion above;
+            // this pins that the owner is told, once, and not with a model row.
             assertTrue(
                 "the queue sentence is said",
-                session.state.value.rows.filterIsInstance<Row.Assistant>().any { it.text.isNotBlank() },
+                session.notices.value.any { it.kind == dev.pocketagent.agent.SessionNoticeKind.TRIGGER_QUEUED },
             )
             assertEquals(listOf("first task"), planner.asked)
         } finally {

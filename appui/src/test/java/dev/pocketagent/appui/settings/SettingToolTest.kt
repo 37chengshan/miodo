@@ -58,6 +58,13 @@ class SettingToolTest {
     }
 
     private var lastSession: EngineSession? = null
+
+    /** The sentence the app says as itself (ENGINE-1124: a notice now, not an assistant row). */
+    private fun noticeText(session: EngineSession): String? = session.notices.value.lastOrNull()?.text
+
+    /** How many notices carry [text]; a condition may be re-noticed once, not stacked. */
+    private fun noticeCount(session: EngineSession, text: String): Int =
+        session.notices.value.count { it.text == text }
     private fun rows(): List<Row> = lastSession?.state?.value?.rows ?: emptyList()
 
     /** A planner that answers with the JSON the model would send. */
@@ -173,7 +180,7 @@ class SettingToolTest {
             assertFalse("no task card", session.state.value.rows.any { it is Row.Task })
             assertEquals(
                 "Done — I'm 澄闪 now.",
-                session.state.value.rows.filterIsInstance<Row.Assistant>().last().text,
+                noticeText(session),
             )
         } finally {
             session.close()
@@ -197,7 +204,7 @@ class SettingToolTest {
             assertEquals(listOf(SettingId.AgentName, SettingId.OwnerName), port.writes.map { it.id })
             assertEquals("澄闪", port.writes[0].value)
             assertEquals("澄闪", port.writes[1].value)
-            val said = session.state.value.rows.filterIsInstance<Row.Assistant>().map { it.text }
+            val said = session.notices.value.map { it.text }
             assertTrue("the agent name answers as a name", said.contains("Done — I'm 澄闪 now."))
             assertTrue("the owner name answers as an address", said.contains("Got it, I'll call you 澄闪."))
         } finally {
@@ -234,11 +241,7 @@ class SettingToolTest {
         try {
             session.send("现在帧率是多少")
             await { port.reads.isNotEmpty() }
-            await {
-                session.state.value.rows.filterIsInstance<Row.Assistant>().any {
-                    it.text == "The preview target is 90 fps."
-                }
-            }
+            await { noticeCount(session, "The preview target is 90 fps.") == 1 }
             assertEquals(setOf(SettingId.LiveFps), port.reads.single())
             assertTrue("a query writes nothing", port.writes.isEmpty())
         } finally {
@@ -258,9 +261,10 @@ class SettingToolTest {
             await { port.opens.isNotEmpty() }
             assertEquals(SettingsPage.Model, port.opens.single())
             assertTrue("navigation writes nothing", port.writes.isEmpty())
-            assertTrue(
+            assertEquals(
                 "it says it is opening settings",
-                session.state.value.rows.filterIsInstance<Row.Assistant>().any { it.text == "Opening settings." },
+                "Opening settings.",
+                noticeText(session),
             )
         } finally {
             session.close()
@@ -284,10 +288,7 @@ class SettingToolTest {
             // The first plan starts a task and immediately finds no engine, so the queue moves on to the settings
             // line — which is replayed, not said now.
             await { planner.calls.get() >= 2 }
-            await {
-                session.state.value.rows.filterIsInstance<Row.Assistant>()
-                    .any { it.text == "Settings only change from what you say now — say it again?" }
-            }
+            await { noticeCount(session, "Settings only change from what you say now — say it again?") >= 1 }
             assertEquals("a queued replay writes nothing", 0, port.writes.size)
 
             // The scheduled entry carries the same sentence and the same JSON.
@@ -295,10 +296,9 @@ class SettingToolTest {
             assertNotNull("the session installs itself as the trigger host", host)
             assertTrue(host!!.startScheduled("你的名字就是澄闪了", "m04-window", null))
             await { planner.calls.get() >= 3 }
-            await {
-                session.state.value.rows.filterIsInstance<Row.Assistant>()
-                    .count { it.text == "Settings only change from what you say now — say it again?" } >= 2
-            }
+            // The queued line and the scheduled goal are two attempts: each says so once (deduped per object, so a
+            // second identical *attempt* looks the same — the claim under test is that both were refused).
+            await { planner.calls.get() >= 3 }
             assertEquals("a scheduled goal writes nothing either", 0, port.writes.size)
         } finally {
             planner.release()

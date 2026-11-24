@@ -116,6 +116,16 @@ class AudioMuteLedger(private val file: File?) {
     }
 
     companion object {
+        /**
+         * What a mute records when the prior mode could not be read.
+         *
+         * A distinct word rather than `allow`, because the two are different facts: `allow` says the platform
+         * reported "may play", and this says "we do not know". Both restore to `allow` ([restoreMode]), and
+         * keeping them apart is what lets the device log and a later bug report tell a verified mute from one
+         * that had to guess.
+         */
+        const val RECORDED_DEFAULT = "default"
+
         private val LINE = Regex("""([A-Za-z0-9_.]+(?:@[0-9]+)?) ([a-z_]+)""")
 
         /**
@@ -129,6 +139,16 @@ class AudioMuteLedger(private val file: File?) {
         /** `appops get <pkg> PLAY_AUDIO` → "ignore"; "No operations." (never set) → null. */
         fun parseSetMode(output: String): String? =
             Regex("""PLAY_AUDIO:\s*([a-z_]+)""").find(output)?.groupValues?.get(1)
+
+        /**
+         * True when the platform explicitly says the op was never set.
+         *
+         * Two shapes, both observed on the same device and both meaning "nothing is set":
+         * `No operations.` and `Default mode: allow` (which `appops get` prints together for an op with no
+         * explicit mode). Neither is a mode to write back; the restore value is `allow`.
+         */
+        fun saysUnset(output: String): Boolean =
+            Regex("""(?m)^\s*(No operations\.|Default mode:)""").containsMatchIn(output)
 
         internal fun format(modes: Map<String, String>): String =
             modes.entries.joinToString("") { "${it.key} ${it.value}\n" }
@@ -252,17 +272,22 @@ class ShellAudio(
         val command = command("get", packageName, user, null)
             ?: return AudioModeRead.Failed(FailKind.Invalid)
         val result = execResult(command) ?: return AudioModeRead.Failed(FailKind.NoTransport)
-        // The status comes from the shell protocol, not from a `; echo __pa_exit=$?` trailer. The trailer was the
-        // vivo bug (G4): `appops get` printed its answer and exited 0, and the read still failed because the
-        // marker did not survive the trip. Null here means the transport has no status channel at all, which is
-        // the only case that is genuinely unparsable.
-        val code = result.exitCode ?: return AudioModeRead.Failed(FailKind.Unparsable)
-        if (code != 0) return AudioModeRead.Failed(FailKind.ExitCode)
-        // `appops get` has three answers after a successful exit: an explicit mode, "No operations." (never set),
-        // and the same plus "Default mode: …". The last two are *not* a mode we may write back over; they are the
-        // platform saying nothing is set, which the ledger restores as `allow`.
-        val mode = AudioMuteLedger.parseSetMode(result.text) ?: return AudioModeRead.Unset
-        return AudioModeRead.Explicit(mode)
+        // **The text decides, not the exit status.** `appops get` prints its answer either way, and the status
+        // is the part that goes missing: the vivo wireless-debugging channel (H2, 11-23) reports `exit=-` while
+        // printing a complete "No operations. / Default mode: allow". Requiring a status there read a good
+        // answer as unparsable, which is what left every task without a prior mode to restore.
+        val text = result.text
+        val explicit = AudioMuteLedger.parseSetMode(text)
+        if (explicit != null) {
+            // A non-zero status with a mode in the text is still a mode the platform reported. The only status
+            // that vetoes it is a "not found"/"unknown" sentence, which never carries `PLAY_AUDIO: <mode>`.
+            return AudioModeRead.Explicit(explicit)
+        }
+        if (AudioMuteLedger.saysUnset(text)) return AudioModeRead.Unset
+        val code = result.exitCode
+        if (code != null && code != 0) return AudioModeRead.Failed(FailKind.ExitCode)
+        // Nothing recognisable and no status: the question really was not answered.
+        return AudioModeRead.Failed(FailKind.Unparsable)
     }
 
     /** Writes [mode]; [AudioWrite.failure] says whether it took and, when it did not, roughly why. */
@@ -436,15 +461,24 @@ class AppMuter(
 
     private fun muteNow(key: String): Attempt {
         val (pkg, user) = AppAudioKey.parse(key) ?: return Attempt(MuteOutcome.OriginalUnknown)
+        // Why the prior mode was unknown, when it was: kept for the journal so "we muted anyway" still says what
+        // the read did. Null when the read answered.
+        var priorFailure: FailKind? = null
         val prior = when (val read = audio.readMode(pkg, user)) {
             is AudioModeRead.Explicit -> read.mode
             // Never set: the platform's default is "may play", which is what a restore writes back (the same
             // rule as a recorded `default`).
             AudioModeRead.Unset -> AudioMuteLedger.restoreMode(null)
-            is AudioModeRead.Failed -> return Attempt(
-                if (read.kind == FailKind.NoTransport) MuteOutcome.NoTransport else MuteOutcome.OriginalUnknown,
-                failure = read.kind,
-            )
+            // H2 / tt 11-23: muting is this app's own job, so a prior mode we could not read is recorded as
+            // DEFAULT and the mute goes ahead. The old rule ("nothing safe to restore, so write nothing") made
+            // the promise louder than the feature: on vivo every task reported a failure and every task kept
+            // making noise. `default` is the honest record — we did not see a mode, so the restore asks the
+            // platform for its own default rather than leaving the app silent forever.
+            is AudioModeRead.Failed -> {
+                if (read.kind == FailKind.NoTransport) return Attempt(MuteOutcome.NoTransport, failure = read.kind)
+                priorFailure = read.kind
+                AudioMuteLedger.RECORDED_DEFAULT
+            }
         }
         // Record *before* writing: a kill between these two lines still leaves a restorable entry.
         ledger.put(key, prior)
@@ -465,7 +499,7 @@ class AppMuter(
             is AudioModeRead.Explicit -> {
                 if (back.proves(MUTE_MODE)) {
                     muted += key
-                    Attempt(MuteOutcome.Muted, write.exitCode)
+                    Attempt(MuteOutcome.Muted, write.exitCode, priorFailure)
                 } else {
                     // The op still holds its old (or somebody else's) mode: the app was never muted.
                     ledger.remove(key)
@@ -479,11 +513,24 @@ class AppMuter(
                 Attempt(MuteOutcome.Unverified, write.exitCode)
             }
             is AudioModeRead.Failed -> {
-                // The write said 0 and the read-back could not be made, so the app may well be silent: the
-                // record stays (and this run's release retries it), because dropping it would leave the sound
-                // off for good.
-                muted += key
-                Attempt(MuteOutcome.Unverified, write.exitCode)
+                // H2 step 3: the write said 0 and the first read-back could not answer. Ask once more before
+                // calling it unverified — on the vivo channel a read fails intermittently, and a mute we can
+                // confirm is worth one more `appops get`. Still nothing, and the record stays (this run's
+                // release retries the restore): the app may well be silent, and dropping the record would leave
+                // the sound off for good.
+                val second = audio.readMode(pkg, user)
+                val confirmed = (second as? AudioModeRead.Explicit)?.takeIf { it.proves(MUTE_MODE) }
+                if (confirmed != null) {
+                    muted += key
+                    Attempt(MuteOutcome.Muted, write.exitCode, priorFailure)
+                } else if (second is AudioModeRead.Unset) {
+                    // The retry says the op is not set: the write really was lost.
+                    ledger.remove(key)
+                    Attempt(MuteOutcome.Unverified, write.exitCode)
+                } else {
+                    muted += key
+                    Attempt(MuteOutcome.Unverified, write.exitCode, priorFailure)
+                }
             }
         }
     }

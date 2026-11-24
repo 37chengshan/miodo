@@ -102,7 +102,11 @@ class ScheduleFromChatTest {
             "no task row may appear for a plan that was only scheduled: $rows",
             rows.none { it is Row.Task },
         )
-        assertTrue("the owner is told it was saved", rows.any { it is Row.Assistant })
+        // ENGINE-1124: what the app says about itself is a notice now, not an assistant row.
+        assertTrue(
+            "the owner is told it was saved",
+            session.notices.value.any { it.kind == dev.pocketagent.agent.SessionNoticeKind.SCHEDULE_SAVED },
+        )
         // And the plan is in the store the plans page reads.
         val plans = TriggerRuntime.plans(context).value.triggers
         assertTrue("the plan reached the store: ${plans.map { it.goal }}", plans.any { it.goal == "check the weather" })
@@ -126,7 +130,15 @@ class ScheduleFromChatTest {
             before,
             TriggerRuntime.plans(context).value.triggers.size,
         )
-        assertTrue("and it asks", session.state.value.rows.any { it is Row.Assistant })
+        // Asking is a notice now: the scheduler refuses the missing time (PLAN_REFUSED carrying "needs a time"),
+        // and no assistant row may claim the plan was saved.
+        assertTrue(
+            "and it asks",
+            session.notices.value.any {
+                it.kind == dev.pocketagent.agent.SessionNoticeKind.PLAN_REFUSED &&
+                    it.text.contains("time")
+            },
+        )
         session.close()
     }
 
