@@ -895,12 +895,25 @@ class M0cService : AccessibilityService() {
      * page actually offers. The description is the same shape `prepareScroll` gives the named node, so the pure
      * [dev.pocketagent.m0c.ScrollTarget] choice and the handle lookup cannot disagree about identity.
      */
-    fun scrollableNodesOn(displayId: Int): List<Pair<dev.pocketagent.m0c.ScrollTarget.Node, AccessibilityNodeInfo>> =
+    fun scrollableNodesOn(
+        named: AccessibilityNodeInfo,
+        displayId: Int,
+    ): List<Pair<dev.pocketagent.m0c.ScrollTarget.Node, AccessibilityNodeInfo>> =
         onMain {
+            // c12 S1: **only the named node's own window, in its own app.** The first version scanned every
+            // APPLICATION window on the display and called it "the window"; on a split screen, in picture-in-picture or
+            // under a dialog's own window, the largest scrollable container on that display can belong to another app
+            // — and scrolling it would move a screen this task may not touch. A named node that cannot tell us its
+            // window gets no fallback at all (the caller then only has the named node and its ancestors).
+            val namedPkg = runCatching { named.packageName?.toString().orEmpty() }.getOrDefault("")
+            val namedWindowId = runCatching { named.windowId }.getOrDefault(0)
+            if (namedWindowId == 0 || namedPkg.isEmpty()) return@onMain emptyList()
             val out = mutableListOf<Pair<dev.pocketagent.m0c.ScrollTarget.Node, AccessibilityNodeInfo>>()
             windowsForDisplay(displayId).forEach { window ->
                 if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) return@forEach
+                if (window.id != namedWindowId) return@forEach
                 val root = runCatching { window.root }.getOrNull() ?: return@forEach
+                if (runCatching { root.packageName?.toString() }.getOrNull() != namedPkg) return@forEach
                 val stack = ArrayDeque<androidx.core.view.accessibility.AccessibilityNodeInfoCompat?>().also {
                     it.addLast(androidx.core.view.accessibility.AccessibilityNodeInfoCompat.wrap(root))
                 }
@@ -916,6 +929,10 @@ class M0cService : AccessibilityService() {
                             visible = true,
                             width = rect.width(),
                             height = rect.height(),
+                            // Same window and package as the named node by construction; carried so the decision can
+                            // re-check it rather than trust the scan.
+                            windowId = node.windowId,
+                            pkg = runCatching { node.packageName?.toString().orEmpty() }.getOrDefault(""),
                         ) to node
                     }
                     for (index in node.childCount - 1 downTo 0) {

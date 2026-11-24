@@ -2427,9 +2427,17 @@ class EngineSession(
             mode,
             if (mode == RunMode.Foreground) ScreenReadiness.Ready else deviceReadiness(),
         )
-        // b11 D1: one budget for the whole task. The continuation gets what is left of it, never a fresh one — a
-        // task that escaped and moved on would otherwise get twice the turns and twice the time.
-        val runBudget = dev.pocketagent.agent.display.LoopBudget()
+        // b11 D1 / c12 requirement 2: one budget for the whole task, and it has to be a *meter*, not a value.
+        //
+        // The previous version shared this LoopBudget between the first segment and its continuation, which reads as
+        // one budget and is not: both received the whole allowance, so an escaped task got sixty turns and twenty
+        // minutes twice. The meter is the one mutable place both report into; each segment's budget is derived from
+        // what is left.
+        // The same wall clock the loop is given below (`loopClock` wraps System.currentTimeMillis): the meter's default
+        // is that, and creating it here — before the segment's clock exists — keeps "one task, one clock" true.
+        val runMeter = dev.pocketagent.agent.display.BudgetMeter()
+        runMeter.begin()
+        var runBudget = runMeter.budgetForNextSegment()
         loopJob = scope.launch(LoopDispatcher.single) {
             // The task's screen is created *here*, before anything else, and released in the finally below.
             // Order matters both ways: a launch before the display exists lands on the owner's screen (and the
@@ -2636,6 +2644,9 @@ class EngineSession(
                     // different epoch entirely: a deadline built from it is always in the past for the gate.
                     clock = loopClock,
                     budget = runBudget,
+                    // c12 requirement 2: the first segment reports its turns and pauses into the task's meter, so the
+                    // continuation's budget is a remainder and not a second full allowance.
+                    budgetMeter = runMeter,
                     waitForOwner = waitForOwner,
                     // M01c: a completed coordinate tap rings on the next still. Node taps carry no coordinate.
                     onAction = { request ->
@@ -2729,8 +2740,9 @@ class EngineSession(
                                 continuation = RunContinuation.of(result, record = checkpoints.get(runId)?.done.orEmpty()),
                                 settlement = settlement,
                                 releaseLease = { leaseToRelease?.invoke() },
-                                // What the first loop had left; the continuation cannot double the allowance.
-                                remainingBudget = runBudget,
+                                // What the first loop had left — derived from the meter, so the continuation cannot
+                                // double the allowance and the first segment's waits are not charged to either.
+                                remainingBudget = runMeter.budgetForNextSegment(),
                             )
                             result = continued ?: result
                         }

@@ -68,6 +68,28 @@ class MechanicalRulesTest {
     }
 
     @Test
+    fun noSafetyDecisionIsEverMechanical() {
+        // c12 S3, the rule stated positively: a reason produced by a sensitivity, ownership or consent judgement is a
+        // person's answer. Retrying it would ask the model to find a way around a check that just refused it.
+        //
+        // `became_sensitive_at_commit` is the one that shipped wrong: the gate noticed at the commit boundary that the
+        // control had become sensitive, and the table treated that as a dead gesture.
+        listOf(
+            "became_sensitive_at_commit",
+            "stale_epoch",
+            "sensitive_field",
+            "sensitive_term",
+            "outward_intent",
+            "not_approved",
+            "auth_cancel",
+            "auth_fail",
+            "no_secure_lock",
+        ).forEach { reason ->
+            assertNull("$reason is a safety verdict, never a retry", MechanicalRules.classify(reason, ActionStatus.NOT_DISPATCHED, false))
+        }
+    }
+
+    @Test
     fun theReasonsThatMeanAPersonStillWait() {
         // The other direction, which must never regress: these are hands-over, not retries.
         listOf("payment_required", "captcha", "login", "verification_code", "sensitive_term", "no_secure_lock")

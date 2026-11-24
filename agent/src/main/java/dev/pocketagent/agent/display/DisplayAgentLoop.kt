@@ -32,9 +32,37 @@ data class LoopBudget(
     val maxRefreshes: Int = DEFAULT_REFRESHES,
 ) {
     companion object {
-        /** 12 turns: a Settings task takes 2–3, a long app task 8–10, a runaway model stops at 12. */
-        const val DEFAULT_TURNS = 12
-        const val DEFAULT_DURATION_MS = 90_000L
+        /**
+         * 60 turns (c12 requirement 1).
+         *
+         * 12 was the wrong unit: a Settings task takes 2–3 turns, but ordering food, or filling a form with a search,
+         * a scroll and three edits, does not fit in twelve — measured as one half of "the assistant can do too
+         * little". Mika's normal runs are unbounded and stop on the stall detectors (its 60-step constant is for
+         * evaluation only; PhoneGo's tasks run 25–35 steps). Those detectors are **untouched**: identical screens,
+         * refreshes, the stall watch and the mechanical bound are the real brakes, and they still end a run that is
+         * going nowhere long before the turn count does.
+         */
+        const val DEFAULT_TURNS = 60
+
+        /**
+         * Twenty minutes (c12 requirement 1).
+         *
+         * The old 90 s was inherited from the same 12-turn era. What ends a stuck run is the detectors above, not the
+         * clock; this ceiling exists for a task nobody is watching. Waiting for the owner is *not* counted (the loop
+         * pauses its clock), so a person taking their time does not consume it.
+         */
+        const val DEFAULT_DURATION_MS = 20 * 60_000L
+
+        /**
+         * How long one dispatched action stays valid — **not** the run's budget.
+         *
+         * These were the same number, which was harmless while it was 90 s and would have been a safety bug the moment
+         * the run's budget became twenty minutes: an approval or an action would have counted as fresh for twenty
+         * minutes after the screen it was planned against. Ninety seconds is the old value, kept deliberately: it is
+         * the window in which "the owner approved this specific tap on this specific screen" still means anything.
+         */
+        const val ACTION_DEADLINE_MS = 90_000L
+
         /** PhoneGo's "stranded" rule: three identical screens mean waiting will not help. */
         const val DEFAULT_IDENTICAL = 3
         const val DEFAULT_REFRESHES = 4
@@ -361,8 +389,20 @@ internal class DisplayAgentLoop(
      * the pre-existing behaviour for a host that has no window of its own on the task's screen.
      */
     private val ownPackage: String? = null,
+    /** The task-wide meter this segment reports into; null for a standalone loop (c12 requirement 2). */
+    private val budgetMeter: BudgetMeter? = null,
 ) {
     private val elapsed = PausableClock(clock)
+
+    /**
+     * The task's shared accounting, when this loop is one segment of a longer task (c12 requirement 2).
+     *
+     * The budget this loop was built with is already "what is left" (the session derives it from the meter). What the
+     * meter adds is the *reporting*: turns as they are spent and the pauses this segment took, so the continuation's
+     * budget is the remainder rather than the whole allowance again. Null keeps every existing caller and test exactly
+     * as it was — a standalone loop with a fixed budget.
+     */
+    private val meter: BudgetMeter? = budgetMeter
 
     /**
      * The packages this run may act on (TOOLS-1124 A1–A3).
@@ -558,6 +598,14 @@ internal class DisplayAgentLoop(
         var popupsClosedThisRun = 0
         /** False until the first screen of this run is readable: that first one may be a cold app start. */
         var firstViewSeen = false
+        /**
+         * The element this run last typed into successfully (c12 5a).
+         *
+         * A submit key names no element, so the step needs this to bind its EditorAction to the field the text actually
+         * went into. Reset whenever the run switches screens by package (the field belonged to the old app) — the
+         * step's own visible-and-EDITTEXT check covers a re-layout on the same screen.
+         */
+        var lastTypedRef: String? = null
         // When the current run of unreadable screens started, in budget time. Null means "the screen is
         // readable"; the first screen after launch gets a much longer allowance than a mid-run transition.
         var blindSince: Long? = null
@@ -661,7 +709,7 @@ internal class DisplayAgentLoop(
             // A screen mid-transition (the page a tap left sliding out, the new one not laid out yet) has nothing
             // visible to act on. That is a moment, not a verdict: let it settle, and hand back only when it stays
             // unreadable. It does not count toward "the screen stopped changing" either.
-            var view = DisplayPlanningView.from(observation, displayId, allowedPackages.current())
+            var view = DisplayPlanningView.from(observation, displayId, allowedPackages.current(), lastTypedRef)
             // The tree could not describe this screen. On Android 14 that is a page whose window hands out no root
             // (accessibilityDataSensitive), and the answer is the picture: Mika's route, which we take. Only a
             // screen with nothing on it at all reaches NO_VIEW now.
@@ -836,14 +884,21 @@ internal class DisplayAgentLoop(
                     val target = view.nodes.firstOrNull {
                         it.ref != null && it.label?.trim() == outcome.label.trim()
                     }?.ref
-                    if (target != null) {
+                    // c12 5b: a Tap needs an element. Falling back to `backTarget()` produced an **empty-ref Tap**,
+                    // which the gate answers `target_unobservable` — a refusal nobody asked for, in a shortcut that
+                    // exists to save a turn. No ref means no shortcut: the model is asked, and it can tap the control
+                    // it can see or press back itself.
+                    val actionTarget = target?.let { view.target(it) }
+                    if (actionTarget != null) {
                         val request = dev.pocketagent.contracts.ActionRequest(
                             actionId = "${actionIdPrefix}-${actionId++}",
                             toolCallId = "popup",
                             observationGeneration = view.stamp.generation,
-                            target = view.target(target) ?: view.backTarget(),
+                            target = actionTarget,
                             params = dev.pocketagent.contracts.ActionParams.Tap,
-                            deadline = clock.now() + budget.maxDurationMs,
+                            // The *action*'s validity, not the run's budget: an approval must not outlive the screen
+                            // it was planned against (c12 requirement 1).
+                            deadline = clock.now() + LoopBudget.ACTION_DEADLINE_MS,
                         )
                         // M02: a popup tap is an action like any other, including its approval wait.
                         progress.post(RunPhase.Executing)
@@ -859,6 +914,7 @@ internal class DisplayAgentLoop(
                             waiting()
                         }
                         turns++
+                        chargeTurn()
                         popupsClosedThisStep++
                         popupsClosedThisRun++
                         if (flow.state == TaskState.COMPLETED) {
@@ -924,8 +980,10 @@ internal class DisplayAgentLoop(
                     actionId = "${actionIdPrefix}-${actionId++}",
                     // FIX3: `ActionRequest.deadline` is an ABSOLUTE time (the engine compares it with its own
                     // clock), so passing the budget's duration made every action already expired and every run
-                    // end with `deadline_exceeded`. It is "now plus what the run may still spend".
-                    deadline = clock.now() + budget.maxDurationMs,
+                    // end with `deadline_exceeded`. It is "now plus how long an action stays valid" — which is NOT
+                    // the run's budget (c12 requirement 1): twenty minutes of run must not mean a twenty-minute-old
+                    // approval is still good.
+                    deadline = clock.now() + LoopBudget.ACTION_DEADLINE_MS,
                     latestStamp = stamp,
                     done = done.toList(),
                     context = TurnContext(turn = turns, maxTurns = budget.maxTurns, withheld = withheld()),
@@ -975,11 +1033,13 @@ internal class DisplayAgentLoop(
                 is DisplayStepResult.WaitTimedOut -> {
                     nudge = "wait timed out: \"${result.text}\" never ${if (result.gone) "went away" else "appeared"}"
                     turns++
+                    chargeTurn()
                     afterTurn()
                 }
                 DisplayStepResult.Wait -> {
                     settle()
                     turns++
+                    chargeTurn()
                     afterTurn()
                 }
                 // M06b: the gate refused the look. Budget spent is a nudge to ask/finish; anything else is the
@@ -988,6 +1048,7 @@ internal class DisplayAgentLoop(
                     if (result.kind == dev.pocketagent.agent.vision.FrameRefusalKind.BUDGET_EXHAUSTED) {
                         nudge = "vision budget exhausted: do not call locate again; ask the owner or finish with done"
                         turns++
+                        chargeTurn()
                         settle()
                         afterTurn()
                     } else {
@@ -1000,6 +1061,7 @@ internal class DisplayAgentLoop(
                     nudge = "vision could not find it (${result.reason}): do not look for the same thing again; " +
                         "ask the owner or finish with done"
                     turns++
+                    chargeTurn()
                     settle()
                     afterTurn()
                 }
@@ -1037,8 +1099,18 @@ internal class DisplayAgentLoop(
                 }
                 // The model named something it was not offered. Nothing was tapped, and the owner is told.
                 DisplayStepResult.InvalidRef -> return LoopResult.HandedBack(LoopHandback.ENGINE, "invalid_ref")
+                // c12 5a: a submit key with no field. Not a mechanical retry and not a wait: the model is told, in the
+                // next request, to tap the field it means — the one thing that makes the next attempt different.
+                is DisplayStepResult.KeyNeedsField -> {
+                    nudge = "press_key ${result.key.wire} needs a text field: tap the input first, then press the key"
+                    turns++
+                    chargeTurn()
+                    settle()
+                    afterTurn()
+                }
                 is DisplayStepResult.Submitted -> {
                     turns++
+                    chargeTurn()
                     dispatched = true
                     // TOOLS-1124 A1–A3: the evidence a later hand-off needs. Recorded for a *completed* dispatch
                     // only — a refused or stale action never touched the phone, and a switch after it would not be
@@ -1065,6 +1137,10 @@ internal class DisplayAgentLoop(
                             if (interruption == null) {
                                 emit(StepEvent.Appended(runId, result.line))
                                 done += result.line
+                            }
+                            // c12 5a: remember the field the text went into, so a later submit key can bind to it.
+                            (result.request?.params as? dev.pocketagent.contracts.ActionParams.SetText)?.let {
+                                lastTypedRef = result.request.target.ref
                             }
                             scrollRun = if (result.request?.params is dev.pocketagent.contracts.ActionParams.Scroll) scrollRun + 1 else 0
                             // Did that actually do anything?
@@ -1148,6 +1224,7 @@ internal class DisplayAgentLoop(
                                         progress.post(RunPhase.Verifying)
                                         settle()
                                         turns++
+                                        chargeTurn()
                                         afterTurn()
                                         continue
                                     }
@@ -1175,6 +1252,7 @@ internal class DisplayAgentLoop(
                                     // The screen may have changed under the owner's hands: settle (or re-read after
                                     // an unlock), then let the model look again. Nothing is re-dispatched here.
                                     turns++
+                                    chargeTurn()
                                     when (checkDevice()) {
                                         DeviceGateAnswer.Blocked -> return LoopResult.HandedBack(LoopHandback.LOCKED)
                                         DeviceGateAnswer.Waited -> continue
@@ -1221,10 +1299,12 @@ internal class DisplayAgentLoop(
      */
     private suspend fun <T> whileWaitingOnAPerson(block: suspend () -> T): T {
         elapsed.pause()
+        meter?.pause()
         return try {
             block()
         } finally {
             elapsed.resume()
+            meter?.resume()
         }
     }
 
@@ -1245,6 +1325,16 @@ internal class DisplayAgentLoop(
      * Null means there is nowhere to wait (no host, or the run ended): the caller then falls back to the old
      * behaviour of handing back. A cancellation (Stop) propagates out of the wait and out of the run unchanged.
      */
+    /**
+     * Charges one turn to the task's meter (c12 requirement 2).
+     *
+     * Called wherever the loop advances `turns`, so the continuation's budget is the remainder. Kept as one function
+     * because a missed call site is a turn the next segment would get twice.
+     */
+    private fun chargeTurn() {
+        meter?.spendTurns(1)
+    }
+
     private suspend fun awaitOwner(reason: HumanReason?, question: String?, detail: String? = null): OwnerAnswer? {
         val port = waitForOwner ?: return null
         return whileWaitingOnAPerson {
