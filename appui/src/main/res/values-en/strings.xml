@@ -162,6 +162,7 @@
     <string name="model_test_fail">Can’t connect; check the address and network</string>
     <string name="model_test_need_key">Save a key first</string>
     <string name="notif_channel_progress">Task progress</string>
+    <string name="notif_channel_result">Task results</string>
     <string name="notif_channel_attention">Needs you</string>
     <string name="notif_working">Using %1$s</string>
     <string name="notif_approve">Waiting for you</string>

@@ -21,7 +21,7 @@ import dev.pocketagent.agent.WaitingForOwner
  * - W2b: a running task has Stop; a run waiting on the owner (W2a) has the actions its card offers that need no
  *   screen — Handled / Skip, or a reply field for a question — so after a take-over the owner can carry on from
  *   wherever they are. Every action carries the wait's key, and a stale one does nothing (NotificationActions).
- * - over: if the app is in the background, one quiet result line; in the foreground it just goes away.
+ * - over: if the app is in the background, one silent banner with the model's answer; in the foreground it just goes away.
  * The lock screen sees only the app and the state, never the recipient or the message.
  */
 class TaskNotifier(context: Context) {
@@ -78,6 +78,9 @@ class TaskNotifier(context: Context) {
         nm.createNotificationChannels(listOf(
             NotificationChannel(PROGRESS, ctx.getString(R.string.notif_channel_progress), NotificationManager.IMPORTANCE_LOW),
             NotificationChannel(ATTENTION, ctx.getString(R.string.notif_channel_attention), NotificationManager.IMPORTANCE_HIGH),
+            // Seen where the owner is, never heard: a task that ran on their own screen ends in another app.
+            NotificationChannel(RESULT, ctx.getString(R.string.notif_channel_result), NotificationManager.IMPORTANCE_HIGH)
+                .apply { setSound(null, null); enableVibration(false) },
         ))
     }
 
@@ -88,6 +91,7 @@ class TaskNotifier(context: Context) {
     fun update(ui: AgentUiState, foreground: Boolean, owner: WaitingForOwner? = null) {
         // The channels' names follow the app language, and every update is a cheap chance to notice a change.
         ensureChannels()
+        if (foreground) nm.cancel(ID_RESULT) // they are reading it in the app
         val scope = ui.crossApp?.takeIf { it.state == CrossAppPrompt.State.AwaitingOwner }
         if (scope != null) {
             val key = "cross-app:${scope.requestId}:$foreground"
@@ -112,7 +116,7 @@ class TaskNotifier(context: Context) {
         if (over) {
             if (shownTask != task.id) return          // ended before we ever showed it (or already resolved)
             cancel()
-            if (!foreground) notifyResult(task)
+            if (!foreground) notifyResult(task, ui.rows.takeLastWhile { it !== task }.filterIsInstance<Row.Assistant>().lastOrNull()?.text ?: task.reason)
             shownTask = null
             return
         }
@@ -200,11 +204,17 @@ class TaskNotifier(context: Context) {
 
     fun cancel() { nm.cancel(ID_PROGRESS); nm.cancel(ID_ATTENTION); lastKey = null; lastMain = null }
 
-    private fun notifyResult(task: Row.Task) {
+    /** [answer]: what the model said, or why it ended, for the owner alone; a locked screen sees the app and that it is over. */
+    private fun notifyResult(task: Row.Task, answer: String?) {
         val title = ctx.getString(when (task.state) { TaskState.Done -> R.string.notif_done; TaskState.Stopped -> R.string.notif_stopped; else -> R.string.notif_failed })
-        val n = base(PROGRESS).setContentTitle(title).setContentText(task.app).setAutoCancel(true)
+        val public = base(RESULT).setContentTitle(title).setContentText(task.app).setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC).build()
-        post(ID_RESULT, n)
+        val said = answer?.takeIf { it.isNotBlank() } ?: return post(ID_RESULT, public)
+        // Markdown marks mean nothing in a notification.
+        val text = said.replace("**", "").replace("`", "").trim()
+        post(ID_RESULT, base(RESULT).setContentTitle(title).setContentText(text.lineSequence().first())
+            .setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public).build())
     }
 
     private fun base(channel: String) = Notification.Builder(ctx, channel)
@@ -219,6 +229,7 @@ class TaskNotifier(context: Context) {
     companion object {
         const val PROGRESS = "task_progress"
         const val ATTENTION = "task_needs_you"
+        const val RESULT = "task_result"
         const val ID_PROGRESS = 1
         const val ID_ATTENTION = 2
         const val ID_RESULT = 3

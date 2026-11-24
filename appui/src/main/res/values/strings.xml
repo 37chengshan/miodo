@@ -163,6 +163,7 @@
     <string name="model_test_fail">连不上，检查地址和网络</string>
     <string name="model_test_need_key">先填并保存密钥</string>
     <string name="notif_channel_progress">任务进度</string>
+    <string name="notif_channel_result">任务结果</string>
     <string name="notif_channel_attention">需要你</string>
     <string name="notif_working">正在用%1$s</string>
     <string name="notif_approve">等你确认</string>

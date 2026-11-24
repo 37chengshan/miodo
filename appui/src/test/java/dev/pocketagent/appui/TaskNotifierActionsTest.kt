@@ -81,6 +81,41 @@ class TaskNotifierActionsTest {
         assertEquals(emptyList<String>(), labels())
     }
 
+    /** 5560, 11-24: a task on the owner's own screen ended in another app and its answer was nowhere to be seen. */
+    @Test
+    fun aTaskThatEndsElsewhereShowsItsAnswerButNotOnTheLockScreen() {
+        val n = TaskNotifier(ctx)
+        n.update(running(), foreground = false)
+        val task = running().rows.single() as Row.Task
+        n.update(AgentUiState(rows = listOf(Row.Assistant(9, "以前的回答"), task.copy(state = TaskState.Done), Row.Assistant(2, "安卓版本是 **14**。"))), foreground = false)
+        val shown = shadowOf(nm).getNotification(TaskNotifier.ID_RESULT)
+        assertEquals("安卓版本是 14。", shown.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString())
+        assertEquals(android.app.Notification.VISIBILITY_PRIVATE, shown.visibility)
+        assertEquals("Settings", shown.publicVersion.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString())
+        val channel = nm.getNotificationChannel(shown.channelId)
+        assertEquals("seen", NotificationManager.IMPORTANCE_HIGH, channel.importance)
+        assertEquals("not heard", null, channel.sound)
+    }
+
+    @Test
+    fun theResultGoesOnceTheOwnerIsBackInTheApp() {
+        val n = TaskNotifier(ctx)
+        n.update(running(), foreground = false)
+        val over = AgentUiState(rows = listOf((running().rows.single() as Row.Task).copy(state = TaskState.Done)))
+        n.update(over, foreground = false)
+        assertTrue(shadowOf(nm).getNotification(TaskNotifier.ID_RESULT) != null)
+        n.update(over, foreground = true)
+        assertEquals(null, shadowOf(nm).getNotification(TaskNotifier.ID_RESULT))
+    }
+
+    @Test
+    fun aTaskThatEndsWithNothingSaidNamesTheAppOnly() {
+        val n = TaskNotifier(ctx)
+        n.update(running(), foreground = false)
+        n.update(AgentUiState(rows = listOf(Row.Assistant(9, "以前的回答"), (running().rows.single() as Row.Task).copy(state = TaskState.Failed))), foreground = false)
+        assertEquals("Settings", shadowOf(nm).getNotification(TaskNotifier.ID_RESULT).extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString())
+    }
+
     @Test
     fun theLocalisedContextIsResolvedPerReadNotAtConstruction() {
         // b10 item 4. Rendering both languages needs a locale switch Robolectric does not replay through
