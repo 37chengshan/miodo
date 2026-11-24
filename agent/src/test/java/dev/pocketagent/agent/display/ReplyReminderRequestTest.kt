@@ -60,8 +60,8 @@ class ReplyReminderRequestTest {
         val one = planner(client)
         runBlocking {
             val first = one.next("x", nodes, emptyList())
-            // The first turn is a wait — nothing to do with words yet — and the reminder is now pending.
-            assertEquals(DisplayTool.Wait, first)
+            // Words are not an action and not a wait; the reminder is now pending.
+            assertEquals(DisplayTool.NoAction(final = false), first)
             one.next("x", nodes, emptyList())
         }
         val secondText = userTextOf(client.requests[1])

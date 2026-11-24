@@ -58,6 +58,9 @@ object FixedTexts : Texts {
         TextKey.ReasonModelServer -> "the model service reported an error on its side. Try again later"
         TextKey.ReasonModelUnreachable -> "I could not reach the model service. Check the connection"
         TextKey.ReasonModelReply -> "the model sent a reply I could not use. Try again"
+        // c15: words are not actions. The screen is fine; the model never asked it to change.
+        TextKey.ReasonModelNoAction ->
+            "the model gave no next action, even after reminders, so the task stopped"
         // VD-1124 §3: the app name is what makes this sentence actionable, and both resource files carry %1$s —
         // a fallback without it desynchronised the two and failed the locale gate.
         TextKey.ReasonEscapedToMain ->
@@ -72,6 +75,7 @@ object FixedTexts : Texts {
         TextKey.CardModelServerShort -> "Model service error"
         TextKey.CardModelUnreachableShort -> "Can’t reach the model"
         TextKey.CardModelReplyShort -> "Unusable model reply"
+        TextKey.CardModelNoActionShort -> "The model did not act"
         TextKey.LoopStopped -> "Stopped."
         TextKey.MuteFailed -> "Couldn't mute ${args.getOrNull(0)} — it may make sound."
         TextKey.IntentNoHandler -> "No app on this phone can do that."

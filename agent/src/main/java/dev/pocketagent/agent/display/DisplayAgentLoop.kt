@@ -149,6 +149,17 @@ enum class LoopHandback {
     MODEL_REPLY,
 
     /**
+     * The model kept answering without a tool call, so nothing was ever done (c15).
+     *
+     * Its own value, and deliberately not [STRANDED]: the screen never stopped changing, the model never asked it to.
+     * The measured 5560 run ended "the screen stopped changing" after two reads of a page that was fine, because a
+     * talking turn was folded into a wait and three waits on one screen read as a stall. What the owner is owed is
+     * the truth — the model did not act — because the next step (a different model, or a plain answer) follows from
+     * that and nothing follows from "your phone is stuck".
+     */
+    MODEL_NO_ACTION,
+
+    /**
      * The screen cannot be read *and* cannot be captured.
      *
      * A page that is secure against screenshots (FLAG_SECURE) gives a capturer one flat colour, and its
@@ -1180,7 +1191,8 @@ internal class DisplayAgentLoop(
             // asked to change it.
             if (result != DisplayStepResult.Refresh) {
                 refreshes = 0
-                if (lookSignature != null) {
+                // A turn without a call is not a look either: the model asked for nothing, not for time.
+                if (lookSignature != null && result !is DisplayStepResult.NoAction) {
                     identical = lookRepeats
                     previous = lookSignature
                 }
@@ -1208,6 +1220,15 @@ internal class DisplayAgentLoop(
                 // next turn is the model's chance to answer with what it has instead of waiting again.
                 is DisplayStepResult.WaitTimedOut -> {
                     nudge = "wait timed out: \"${result.text}\" never ${if (result.gone) "went away" else "appeared"}"
+                    turns++
+                    chargeTurn()
+                    afterTurn()
+                }
+                // c15: the model made no call. Reminded in its next request, at the price of a turn; past the bound it
+                // is its own ending, because the screen is not the problem and no answer was given.
+                is DisplayStepResult.NoAction -> {
+                    if (result.final) return LoopResult.HandedBack(LoopHandback.MODEL_NO_ACTION)
+                    settle()
                     turns++
                     chargeTurn()
                     afterTurn()

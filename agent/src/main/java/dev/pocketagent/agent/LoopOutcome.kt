@@ -63,6 +63,8 @@ object LoopOutcome {
         LoopHandback.MODEL_SERVER -> TextKey.ReasonModelServer
         LoopHandback.MODEL_UNREACHABLE -> TextKey.ReasonModelUnreachable
         LoopHandback.MODEL_REPLY -> TextKey.ReasonModelReply
+        // c15: the model kept talking instead of calling a tool. Not the screen's problem, and the sentence says so.
+        LoopHandback.MODEL_NO_ACTION -> TextKey.ReasonModelNoAction
         LoopHandback.PROTECTED_SCREEN -> TextKey.ReasonProtectedScreen
         // VD-1124 §3: the app left the agent's display for the owner's and could not be pulled back.
         LoopHandback.ESCAPED_TO_MAIN -> TextKey.ReasonEscapedToMain
@@ -81,6 +83,8 @@ object LoopOutcome {
         LoopHandback.MODEL_SERVER -> TextKey.CardModelServerShort
         LoopHandback.MODEL_UNREACHABLE -> TextKey.CardModelUnreachableShort
         LoopHandback.MODEL_REPLY -> TextKey.CardModelReplyShort
+        // c15: a model that only talked is a model-service fact, so the card gets its own short line too.
+        LoopHandback.MODEL_NO_ACTION -> TextKey.CardModelNoActionShort
         else -> null
     }
 
@@ -93,6 +97,8 @@ object LoopOutcome {
      */
     fun actionKey(handback: LoopHandback): ModelSuggestion? = when (handback) {
         LoopHandback.MODEL_KEY, LoopHandback.MODEL_CREDIT -> ModelSuggestion.ModelAndKey
+        // A model that will not call tools is worth replacing, which is the same destination for the same reason.
+        LoopHandback.MODEL_NO_ACTION -> ModelSuggestion.ModelAndKey
         else -> null
     }
 

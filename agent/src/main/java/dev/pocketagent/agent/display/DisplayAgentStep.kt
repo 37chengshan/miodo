@@ -434,6 +434,7 @@ internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
         is DisplayTool.TapText -> "tapText:#${tool.index}"
         is DisplayTool.Locate -> "locate:" + labelize(tool.wanted)
         DisplayTool.Wait -> "wait"
+        is DisplayTool.NoAction -> "no_action"
         is DisplayTool.Back -> "back"
         is DisplayTool.Done -> "done"
         is DisplayTool.AskUser -> "ask"
@@ -544,6 +545,15 @@ sealed interface DisplayTool {
 
     /** The system back key: the one action that names no node, so it can never reach an unshown element. */
     data object Back : DisplayTool
+
+    /**
+     * The model answered with words, or nothing, and no tool call (c15). [final] once it has been reminded enough.
+     *
+     * Its own value rather than [Wait], which is what it used to become: a `wait` is the model *asking* for time, and
+     * the loop treats it as a deliberate look at the screen. A talking turn is the model doing nothing, and folding
+     * the two together is how three of them became "the screen stopped changing" on 5560 — the screen was fine.
+     */
+    data class NoAction(val final: Boolean) : DisplayTool
     data class Done(val answer: String) : DisplayTool
     /** [reason] set: a hand-over (a drawn captcha the owner solves on the phone), not a question. */
     data class AskUser(val question: String, val reason: dev.pocketagent.obstacle.HumanReason? = null) : DisplayTool
@@ -666,6 +676,13 @@ sealed interface DisplayStepResult {
      * did not do anything the owner asked for.
      */
     data class ScrollToNotFound(val text: String, val swipes: Int, val reachedEnd: Boolean) : DisplayStepResult
+
+    /**
+     * c15: the model made no tool call. Not [final]: it is reminded in its next request, and this was not a look at
+     * the screen. [final]: the loop ends the run with `MODEL_NO_ACTION` — never STRANDED (the screen is fine) and never
+     * as an answer (ordinary prose is a plan, not a result).
+     */
+    data class NoAction(val final: Boolean) : DisplayStepResult
 
     /** M06b: the vision gate refused; [kind] is the rule. The loop maps it to NO_VIEW or a budget nudge. */
     data class VisionRefused(val kind: dev.pocketagent.agent.vision.FrameRefusalKind) : DisplayStepResult
@@ -957,6 +974,8 @@ class DisplayAgentStep(
         if (stale(latestStamp, view, "before submitting")) return DisplayStepResult.Refresh
         return when (tool) {
             DisplayTool.Wait -> DisplayStepResult.Wait
+            // c15: the model made no call. Not a wait: it did not ask for time.
+            is DisplayTool.NoAction -> DisplayStepResult.NoAction(tool.final)
             is DisplayTool.Locate -> {
                 // M06b: a located point becomes a coordinate tap through the same submitter as every action.
                 // There is no second path here: VisionConfirm refuses anything but TapAt, and the gate sees the

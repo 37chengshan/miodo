@@ -18,11 +18,11 @@ package dev.pocketagent.agent.display
  * model that narrates its intentions ("now I will tap the Wi-Fi row") burned the budget saying so. The reminder
  * is what makes the next turn different.
  *
- * Once, not every turn: a model that ignores the reminder would otherwise spin "say something" → nothing →
+ * A bounded number of times ([MAX_REMINDERS]), not every turn: a model that ignores the reminder would otherwise spin "say something" → nothing →
  * "say something" until the budget runs out, which is exactly the loop this exists to prevent.
  */
 class ReplyFallback {
-    private var reminded = false
+    private var reminders = 0
 
     /**
      * @param text the assistant's text for this turn, or null when the provider sent none.
@@ -30,17 +30,23 @@ class ReplyFallback {
      */
     fun judge(text: String?, hasToolCall: Boolean): ReplyVerdict {
         if (hasToolCall) return ReplyVerdict.Fine
-        if (reminded) return ReplyVerdict.GiveUp
-        reminded = true
+        if (reminders >= MAX_REMINDERS) return ReplyVerdict.GiveUp
+        reminders++
         return if (text.isNullOrBlank()) ReplyVerdict.Empty else ReplyVerdict.TalkOnly
     }
 
     /** A run that recovered does not carry the reminder into the next stall of a different kind. */
     fun reset() {
-        reminded = false
+        reminders = 0
     }
 
     companion object {
+        /**
+         * Reminders in a row before the run ends. Upstream and PhoneGo give one; the model this app ships with talked
+         * without acting in about one turn in five on 5560 (11-24), so one would end a long task by chance.
+         */
+        const val MAX_REMINDERS = 2
+
         /** The same judgement without state, for a caller that only wants the classification. */
         fun judge(text: String?, hasToolCall: Boolean): ReplyVerdict = when {
             hasToolCall -> ReplyVerdict.Fine
@@ -54,12 +60,12 @@ sealed interface ReplyVerdict {
     /** The turn carried a call (or the caller should behave as before). */
     data object Fine : ReplyVerdict
 
-    /** The model said what it would do and did nothing: remind it once. */
+    /** The model said what it would do and did nothing: remind it. */
     data object TalkOnly : ReplyVerdict
 
     /** The turn had no text and no call at all. */
     data object Empty : ReplyVerdict
 
-    /** It was reminded and did it again: stop treating words as a plan. */
+    /** It was reminded [ReplyFallback.MAX_REMINDERS] times and did it again: stop treating words as a plan. */
     data object GiveUp : ReplyVerdict
 }

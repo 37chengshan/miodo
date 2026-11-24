@@ -206,6 +206,11 @@ enum class TextKey {
     ReasonModelReply,
 
     /**
+     * The model gave no action, even after reminders (c15).
+     */
+    ReasonModelNoAction,
+
+    /**
      * "this page blocks screenshots, so I cannot see it — you take it from here".
      *
      * A FLAG_SECURE window captures as a flat colour and may withhold its accessibility tree too, so neither of
@@ -226,6 +231,8 @@ enum class TextKey {
     CardModelServerShort,
     CardModelUnreachableShort,
     CardModelReplyShort,
+    /** "the model did not act" */
+    CardModelNoActionShort,
 
     /** "Stopped." — the owner stopped a run that was not asking anything. */
     LoopStopped,

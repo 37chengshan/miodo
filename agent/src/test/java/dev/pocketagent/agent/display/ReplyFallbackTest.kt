@@ -91,12 +91,12 @@ class ReplyFallbackTest {
     }
 
     @Test
-    fun `the reminder is given once and then the run moves on`() {
-        // Mika: one nudge, then the loop treats a silent model as a plain wait so the run cannot spin forever on
-        // "say something" -> "nothing" -> "say something".
+    fun `reminders are bounded and then the words stop counting as a plan`() {
+        // Bounded, so the run cannot spin forever on "say something" -> "nothing" -> "say something".
         val policy = ReplyFallback()
         assertEquals(ReplyVerdict.TalkOnly, policy.judge(text = "I will do it.", hasToolCall = false))
-        assertEquals(ReplyVerdict.GiveUp, policy.judge(text = "I will really do it.", hasToolCall = false))
+        assertEquals(ReplyVerdict.TalkOnly, policy.judge(text = "I will really do it.", hasToolCall = false))
+        assertEquals(ReplyVerdict.GiveUp, policy.judge(text = "Any moment now.", hasToolCall = false))
         assertNull("nothing to report when the model behaves", policy.judge(text = null, hasToolCall = true).let { null })
     }
 

@@ -86,6 +86,7 @@
     <string name="agent_reason_model_server">模型服务那边出错了，稍后再试</string>
     <string name="agent_reason_model_unreachable">连不上模型服务，检查一下网络</string>
     <string name="agent_reason_model_reply">模型回了一句我看不懂的内容，再试一次</string>
+    <string name="agent_reason_model_no_action">模型没有给出下一步操作，提醒过也没有，所以停下了</string>
     <string name="agent_open_model_and_key">打开「模型与密钥」</string>
     <string name="agent_card_model_key_short">密钥被拒</string>
     <string name="agent_card_model_credit_short">余额不足</string>
@@ -93,6 +94,7 @@
     <string name="agent_card_model_server_short">模型服务出错</string>
     <string name="agent_card_model_unreachable_short">连不上模型</string>
     <string name="agent_card_model_reply_short">模型回复没法用</string>
+    <string name="agent_card_model_no_action_short">模型没有动手</string>
     <string name="agent_reason_protected_screen">这个页面禁止截屏，我看不到它，这一半得你来做</string>
     <string name="agent_trigger_queued">已排队，等当前任务结束我就开始这一条。</string>
     <string name="agent_trigger_alarm_title">定时任务可能不准时</string>

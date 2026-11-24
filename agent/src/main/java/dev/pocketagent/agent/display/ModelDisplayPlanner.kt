@@ -266,20 +266,19 @@ internal class ModelDisplayPlanner(
                     }
                 } ?: DisplayTool.Wait
             }
-            // One reminder, carried in the *next request* (see [takeReminder]). The tool answer for this turn is
-            // still a wait — there is nothing else to do with it — but the model is told, which is what makes the
-            // next turn different from this one.
+            // A reminder, carried in the *next request* (see [takeReminder]), which is what makes the next turn different
+            // from this one.
             ReplyVerdict.TalkOnly -> {
                 pendingReminder = ModelPrompts.replyReminder(language, talked = true)
-                DisplayTool.Wait
+                DisplayTool.NoAction(final = false)
             }
             ReplyVerdict.Empty -> {
                 pendingReminder = ModelPrompts.replyReminder(language, talked = false)
-                DisplayTool.Wait
+                DisplayTool.NoAction(final = false)
             }
-            // Reminded already and it did it again: treat it as the wait it is, and stop spending turns on it.
-            // No second reminder — that is the loop this exists to prevent.
-            ReplyVerdict.GiveUp -> DisplayTool.Wait
+            // Reminded already and it did it again: the model will not act (c15). This used to be a wait, which the loop
+            // counts as a look at an unchanged screen, and the run ended by telling the owner their phone was stuck.
+            ReplyVerdict.GiveUp -> DisplayTool.NoAction(final = true)
         }
     }
 

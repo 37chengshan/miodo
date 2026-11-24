@@ -86,6 +86,7 @@
     <string name="agent_reason_model_server">the model service reported an error on its side. Try again later</string>
     <string name="agent_reason_model_unreachable">I could not reach the model service. Check the connection</string>
     <string name="agent_reason_model_reply">the model sent a reply I could not use. Try again</string>
+    <string name="agent_reason_model_no_action">the model gave no next action, even after reminders, so the task stopped</string>
     <string name="agent_open_model_and_key">Open Model &amp; key</string>
     <string name="agent_card_model_key_short">Key rejected</string>
     <string name="agent_card_model_credit_short">Out of credit</string>
@@ -93,6 +94,7 @@
     <string name="agent_card_model_server_short">Model service error</string>
     <string name="agent_card_model_unreachable_short">Can’t reach the model</string>
     <string name="agent_card_model_reply_short">Unusable model reply</string>
+    <string name="agent_card_model_no_action_short">The model did not act</string>
     <string name="agent_reason_protected_screen">this page blocks screenshots, so I cannot see it — you take it from here</string>
     <string name="agent_trigger_queued">Queued. I will start this when the current task finishes.</string>
     <string name="agent_trigger_alarm_title">Scheduled tasks may be late</string>
