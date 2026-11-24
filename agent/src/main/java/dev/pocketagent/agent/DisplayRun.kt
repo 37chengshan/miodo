@@ -56,6 +56,8 @@ internal class DisplayRun(
     private val neverAdopted: Set<String>? = null,
     private val listTasks: (() -> List<dev.pocketagent.m0c.display.TaskMove.RootTask>?)? = null,
     private val moveTask: ((Int) -> dev.pocketagent.m0c.display.TaskMove.MoveOutcome)? = null,
+    /** See [dev.pocketagent.agent.display.DisplayAgentLoop]: the owner answered and the run goes on. */
+    private val afterAnswer: (suspend () -> Unit)? = null,
     /** True while a hand-over is in progress: the app being on the owner's screen is then intended. */
     private val handedOver: () -> Boolean = { false },
     /**
@@ -175,6 +177,7 @@ internal class DisplayRun(
         }
         val loop = DisplayAgentLoop(
             observer = observer,
+            afterAnswer = afterAnswer,
             // §3: judge before every read, and move the task here so the loop only has to decide what a verdict
             // means. A move that cannot run (no lease shell any more) is still an attempt — it was made.
             watchForEscape = escape?.let { watcher ->

@@ -686,3 +686,41 @@ call 的 `Turn`）：只说话→`MODEL_NO_ACTION` 且 0 动作；说一句后�
 **没验证**：真模型上「多次只说话」的复现（没有 key，按规格不碰）；5560 上没有重跑。
 
 主控合并时的改动：最终文案改为「模型没有给出下一步操作，提醒过也没有，所以停下了」/ "the model gave no next action, even after reminders, so the task stopped"（原文案在做过几步后说「什么都没变」不属实，且含零宽字符）；提醒上限 2 次；被提醒的那一轮不算看屏；结束原因不带屏幕文字。
+
+## c16：VIVO-FINDINGS F2 / F3（e6f3dd50、0381d304）
+
+先核了原文和现在的代码，逐条给「还在 / 已修」：
+
+| 条目 | 状态 | 依据 |
+|---|---|---|
+| **F2** NEEDS_OWNER/HANDOFF 丢原因 | **还在，已修** | `DisplayAgentLoop.reasonFor` 只认四个 kind，其余返回 `null`；`WaitingForOwner.kindFor` 因此落到 `Blocked`，detail 又从同一个空值构建。日志 `wait-owner` 里 `reason=none` |
+| **F2** engineReason 没进日志 | **还在，已修** | 原来的日志带 `targetRef`/`role` 但没有动作类型，且 reason 只可能是 none；现在是 `rule` + `reason` + `action` + `pkg` |
+| **F3①** 点「我处理好了」→ 同一张卡 + 同一个被拒动作 | **还在，已修** | 原来的 `Handled` 分支只是 `settle()` 后继续，模型拿到的请求与上一次完全一样 |
+| **F3②** 主人停在喵办里 → 空转 8 秒 | **还在，已修** | 前台是 `ownPackage` 时直接 `OTHER_APP_IN_FRONT`，从不尝试拉回；blind 分支虽然有 8 s 上限，但从不主动把 app 拉回前台 |
+| F1/F4–F16 | 不在本批范围 | 未动 |
+
+**改动**
+
+1. `HumanReason` 加 `BLOCKED` / `CONFIRM` 两个枚举值（中文文案在 `values`，英文在 `values-en`）。`reasonFor` 变成**全函数**（返回 `HumanReason` 而非 `HumanReason?`），新出现的 wire name 再也不会让卡片退回「没有原因」。`CONFIRM` 单独一个值，因为「再问一次」和「屏幕上有东西挡着你」是两种不同的下一步。
+2. `wait-owner` 日志改为 `rule=<engine reason> reason=<HumanReason.name> action=<toolNameOf(request)> pkg=<target pkg>` —— 规则名、包名、动作类型，**不含任何屏幕文字**。
+3. `Handled`/`Skipped`/`Said` 之后：比较 `settle()` 前后的屏幕签名。相同 → 告诉模型「主人说处理了，但屏幕没变，同一个步骤还会被拒」，并计入**自己的** `MechanicalBudget`（与手机机械拒绝分开，主人点两次不该花掉整轮额度）；超界以 `STUCK_MECHANICAL` 收尾。
+4. 前台是**我们自己的包**时：不再是 `OTHER_APP_IN_FRONT`，而是请宿主把目标 app 拉回前台（同 escape 路径的 `moveTask` + 前台复核）。拉回成功 → 重读继续；拉不回 → 明确 `awaitOwner(BLOCKED, detail="target_not_front")`，**不烧预算**。
+5. `pullTargetToFront` 是构造函数参数，**默认 null**，所有既有调用方（replay、测试、无设备层）行为完全不变。
+
+**测试**：`OwnerHandoverReasonTest`，5 个用例，真 `DisplayAgentLoop`。
+
+**变异**（每个都红在具名断言上）：
+
+| 变异 | 红 |
+|---|---|
+| `reasonFor` 又返回 null（F2 原 bug） | `aRefusalOutsideTheNamedKindsStillHasAReason` |
+| 去掉「屏幕没变」的提示（F3①） | `pressingHandledOnAnUnchangedScreenTellsTheModelAndIsBounded` |
+| 拉回前台从不执行（F3②） | `whileTheOwnerSitsInOurAppTheLoopAsksForTheTaskAppBack` |
+
+**测试发现的一件事**：报告里 F2 举的 `foreground_mismatch` 现在在 `MechanicalRules` 的可重试表里（c13b 加的），所以它根本走不到 wait 分支；F2 的测试因此改用 `sensitive_field`——那才是真的需要主人。
+
+**新文案**（已进资源，UI 未动）：
+- `agent_owner_reason_blocked` — zh `这一步需要你处理一下，我才能继续` / en `This step needs you before I can go on`
+- `agent_owner_reason_confirm` — zh `这一步需要你确认一下` / en `I need you to confirm this step`
+
+**没验证**：真机上「主人停在喵办里」的实际 `frontPackageOnDisplay` 返回值与 `moveTask` 结果（无设备）；`STUCK_MECHANICAL` 在卡片上的措辞（UI 归主控）。

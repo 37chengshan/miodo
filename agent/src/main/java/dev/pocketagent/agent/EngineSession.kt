@@ -2634,6 +2634,7 @@ class EngineSession(
                     // c13c K2: what `open_app` just confirmed in front, for the loop's next read to adopt.
                     takePendingOpen = { takePendingOpen() },
                     neverAdopted = neverAdopted,
+                    afterAnswer = bringBackAfterAnswer(service, displayId, p.pkg, runId),
                     sendOutcome = settlement.wrap(::finishSend),
                     planner = plannerForLoop,
                     displayId = displayId,
@@ -3259,6 +3260,7 @@ class EngineSession(
             listTasks = null,
             moveTask = null,
             handedOver = { handedOverTask != null },
+            afterAnswer = bringBackAfterAnswer(service, displayId, plan.pkg, runId),
             runId = runId,
             observer = observer,
             budget = remainingBudget,
@@ -4363,6 +4365,27 @@ class EngineSession(
     }
 
     /**
+     * On the owner's own screen, an answer given in our chat leaves our chat in front: the app goes back there once.
+     *
+     * `chatVisible`, not a screen read: the reader leaves our own windows out, so it can never see us in front.
+     * Null on a virtual display, where the app never left.
+     */
+    private fun bringBackAfterAnswer(
+        service: dev.pocketagent.m0c.M0cService,
+        displayId: Int,
+        pkg: String,
+        runId: String,
+    ): (suspend () -> Unit)? {
+        if (displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID) return null
+        return {
+            if (chatVisible()) {
+                val back = launchPkgOnMainForStage(service, pkg, runId, stillRunning = { activeRunId == runId })
+                Log.i("EngineSession", "owner-answered pkg=$pkg broughtBack=$back")
+            }
+        }
+    }
+
+    /**
      * b13 item 2: opens a stage's app on the owner's own screen and waits until it is really in front.
      *
      * The lease-shell launcher only reaches a hidden display; on MAIN the app starts with the ordinary launcher and
@@ -4497,6 +4520,7 @@ class EngineSession(
             budget = meter.budgetForNextSegment(),
             budgetMeter = meter,
             actionIdPrefix = "vd-s${input.ordinal}",
+            afterAnswer = bringBackAfterAnswer(service, displayId, input.pkg, runId),
         )
         return when (val result = run.run(prompt)) {
             is dev.pocketagent.agent.display.LoopResult.Done -> {

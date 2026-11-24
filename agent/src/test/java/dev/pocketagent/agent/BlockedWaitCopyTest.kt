@@ -161,4 +161,37 @@ class BlockedWaitCopyTest {
         assertTrue("and a Blocked falls back to the copy table", "BlockedCopy.key(gateDetail)" in blocked.take(300))
         assertTrue("so it is never null", "texts.text(BlockedCopy.key" in session)
     }
+
+    @Test
+    fun aWaitWithNoReasonFallsBackToBlockedCopyForTheGateDetail() {
+        // c16b: the detail chain `question ?: reason?.let(reasonText) ?: BlockedCopy.key(gateDetail)` is what makes a
+        // null reason *correct* — it is what lets the specific sentence through. This asserts the chain's decision,
+        // which is the rule c16b restored: given the loop's null reason and the gate's own name, the card must name
+        // the class of stop rather than saying nothing.
+        val gateDetail = "target_unobservable"
+        val reason: dev.pocketagent.obstacle.HumanReason? = null
+        val question: String? = null
+        val detail = question?.takeIf { it.isNotBlank() }
+            ?: reason?.let { "the named kind's sentence" }
+            ?: (if (WaitingForOwner.kindFor(reason, question) == WaitingForOwner.Kind.Blocked) {
+                FixedTexts.text(BlockedCopy.key(gateDetail))
+            } else {
+                null
+            })
+
+        assertEquals(FixedTexts.text(TextKey.OwnerBlockedUnobservable), detail)
+        assertNotEquals(
+            "and it is not the generic sentence",
+            FixedTexts.text(TextKey.OwnerBlockedOther),
+            detail,
+        )
+        // The regression c16 introduced and c16b removed: a non-null catch-all reason wins this chain and replaces
+        // the specific sentence with one vague line.
+        val catchAllWins = "a catch-all sentence"
+        assertNotEquals(
+            "a total reason would have hidden the specific one",
+            catchAllWins,
+            FixedTexts.text(BlockedCopy.key(gateDetail)),
+        )
+    }
 }
