@@ -136,7 +136,7 @@ internal object MascotClips {
         synchronized(stillLocks.computeIfAbsent(path) { Any() }) {
             synchronized(stills) { stills[path] }?.let { return it }
             val pixels = IntArray(StackedAlpha.SIDE * StackedAlpha.SIDE)
-            val ok = runCatching { MascotClip.open(ctx.assets, path).use { it.next(pixels) } }.getOrDefault(false)
+            val ok = booleanArrayOf(false, true).any { software -> runCatching { MascotClip.open(ctx.assets, path, software).use { it.next(pixels) } }.getOrDefault(false) }
             if (!ok) return null
             val image = MascotClip.bitmap().apply { copyPixelsFromBuffer(java.nio.IntBuffer.wrap(pixels)) }.asImageBitmap()
             synchronized(stills) { stills[path] = image }
@@ -176,53 +176,62 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
     LaunchedEffect(state, character, reduceMotion, covered, still, onScreen, big) {
         val c = MascotClips.get(ctx, character, state) ?: return@LaunchedEffect
         withContext(Dispatchers.Default) { MascotClips.still(ctx, c.path) }?.let { frame = it }
-        if (reduceMotion || covered || still || !onScreen || !big) return@LaunchedEffect
-        // The permit and the decoder are released in finally whatever happens. The open itself is not cancellable: a
-        // cancelled withContext throws on return and drops its result, which leaked a decoder and a permit every time
-        // the effect restarted mid-open (the drawer opening, the size settling).
-        var acquired = false
-        var clip: MascotClip? = null
-        try {
-            // Out of decoders: hold the first frame and take the next one that frees up, rather than stay still for good.
-            while (!MascotClips.slots.tryAcquire()) kotlinx.coroutines.delay(500) // clock: waiting for a decoder
-            acquired = true
-            clip = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { MascotClip.open(ctx.assets, c.path) }
-                .onFailure { android.util.Log.w("MascotClip", "no decoder for ${c.path}; the mascot stays still", it) }.getOrNull() }
-                ?: return@LaunchedEffect
-            if (!isActive) return@LaunchedEffect
-            val playing = clip
-            // Three bitmaps in turn: the one on screen, the one the render thread may still be uploading, the one written.
-            val bitmaps = Array(3) { MascotClip.bitmap() }
-            val pixels = IntArray(StackedAlpha.SIDE * StackedAlpha.SIDE)
-            val frameNanos = 1_000_000_000L / c.fps
-            var decoded = 0 // the first frame is the still already on screen; the clip is positioned after it
-            withContext(Dispatchers.Default) { playing.next(null) }
-            var start = -1L
-            var ended = false
-            while (isActive && !ended) {
-                val now = withFrameNanos { it } // ambient: clip playback clock
-                if (start < 0) start = now
-                val due = ((now - start) / frameNanos).toInt()
-                if (due <= decoded) continue
-                val drawn = withContext(Dispatchers.Default) {
-                    var got = false
-                    var rewound = false
-                    while (decoded < due) {
-                        val last = decoded + 1 == due
-                        if (playing.next(if (last) pixels else null)) { decoded++; got = last; rewound = false; continue }
-                        // The end of a one-shot, or a loop whose decoder gives nothing even from the start.
-                        if (!c.loop || rewound) { ended = true; break }
-                        playing.rewind(); rewound = true
-                    }
-                    if (got) bitmaps[decoded % 3].also { it.copyPixelsFromBuffer(java.nio.IntBuffer.wrap(pixels)) } else null
-                }
-                drawn?.let { frame = it.asImageBitmap() }
-            }
-            if (ended && !c.loop) finished()
-        } finally {
-            clip?.let { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { it.close() } }
-            if (acquired) MascotClips.slots.release()
+        if (reduceMotion || covered || still || !onScreen || !big) {
+            if (reduceMotion && !covered) android.util.Log.i("MascotClip", "held still: animator_duration_scale is 0")
+            return@LaunchedEffect
         }
+        // The vendor's decoder first; a phone can refuse it or take it back at any time (the live window's stream wants
+        // one too), and then the platform's software decoder carries on rather than the mascot standing still for good.
+        for (software in booleanArrayOf(false, true)) {
+            // The permit and the decoder are released in finally whatever happens. The open itself is not cancellable: a
+            // cancelled withContext throws on return and drops its result, which leaked a decoder and a permit every time
+            // the effect restarted mid-open (the drawer opening, the size settling).
+            var acquired = false
+            var clip: MascotClip? = null
+            try {
+                // Out of decoders: hold the first frame and take the next one that frees up, rather than stay still for good.
+                while (!MascotClips.slots.tryAcquire()) kotlinx.coroutines.delay(500) // clock: waiting for a decoder
+                acquired = true
+                clip = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { MascotClip.open(ctx.assets, c.path, software) }
+                    .onFailure { android.util.Log.w("MascotClip", "no decoder for ${c.path} (software=$software)", it) }.getOrNull() }
+                    ?: continue
+                if (!isActive) return@LaunchedEffect
+                val playing = clip
+                // Three bitmaps in turn: the one on screen, the one the render thread may still be uploading, the one written.
+                val bitmaps = Array(3) { MascotClip.bitmap() }
+                val pixels = IntArray(StackedAlpha.SIDE * StackedAlpha.SIDE)
+                val frameNanos = 1_000_000_000L / c.fps
+                var decoded = 0 // the first frame is the still already on screen; the clip is positioned after it
+                withContext(Dispatchers.Default) { playing.next(null) }
+                var start = -1L
+                var ended = false
+                while (isActive && !ended) {
+                    val now = withFrameNanos { it } // ambient: clip playback clock
+                    if (start < 0) start = now
+                    val due = ((now - start) / frameNanos).toInt()
+                    if (due <= decoded) continue
+                    val drawn = withContext(Dispatchers.Default) {
+                        var got = false
+                        var rewound = false
+                        while (decoded < due) {
+                            val last = decoded + 1 == due
+                            if (playing.next(if (last) pixels else null)) { decoded++; got = last; rewound = false; continue }
+                            // The end of a one-shot, or a loop whose decoder gives nothing even from the start.
+                            if (!c.loop || rewound) { ended = true; break }
+                            playing.rewind(); rewound = true
+                        }
+                        if (got) bitmaps[decoded % 3].also { it.copyPixelsFromBuffer(java.nio.IntBuffer.wrap(pixels)) } else null
+                    }
+                    drawn?.let { frame = it.asImageBitmap() }
+                }
+                if (ended && !c.loop && !playing.broken) { finished(); return@LaunchedEffect }
+            } finally {
+                clip?.let { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { it.close() } }
+                if (acquired) MascotClips.slots.release()
+            }
+        }
+        android.util.Log.w("MascotClip", "neither decoder plays ${c.path}; the mascot stays still")
+        if (!c.loop) finished()
     }
     Box(modifier
         .onGloballyPositioned { c ->
