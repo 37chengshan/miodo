@@ -37,7 +37,7 @@ object FixedTexts : Texts {
         TextKey.PopupClosed -> "Closed a popup: ${args.getOrNull(0)}"
         TextKey.ReasonEngine -> "the phone would not carry out the step"
         TextKey.ReasonUncertain -> "I could not tell whether the last step happened, so I did not repeat it"
-        TextKey.ReasonDisplayLost -> "Its screen is gone (${args.getOrNull(0) ?: "the app"}): the connection dropped, so I cannot see it"
+        TextKey.ReasonDisplayLost -> "the virtual screen was disconnected, so I cannot see it"
         TextKey.ReasonNoView -> "I could not read the screen of ${args.getOrNull(0)}"
         TextKey.OwnerBlockedForeground ->
             "something else is in front of the app I was acting in"
@@ -48,8 +48,8 @@ object FixedTexts : Texts {
         TextKey.OwnerBlockedOther ->
             "this step needs you: the phone would not carry it out on its own"
         TextKey.ReasonStuckMechanical ->
-            "the screen would not respond to what I tried (${args.getOrNull(0)}); nothing was done, so try again"
-        TextKey.ReasonOtherApp -> "another app came to the front (${args.getOrNull(0)}), and I am not allowed to act there"
+            "the screen would not respond to what I tried; nothing was done, so try again"
+        TextKey.ReasonOtherApp -> "another app came to the front, and I am not allowed to act there"
         TextKey.ReasonDeclined -> "you didn’t allow it, so I didn’t do it"
         TextKey.ReasonNoLock -> "this phone has no screen lock, so I can’t check it’s you. Set a PIN and try again"
         TextKey.ReasonLocked -> "you did not unlock the phone, so I stopped here. Unlock it and ask me again"

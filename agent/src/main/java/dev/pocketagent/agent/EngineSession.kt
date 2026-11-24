@@ -2568,8 +2568,9 @@ class EngineSession(
                 )
                 // M01c: the first picture, taken from the display itself before the target is opened. It is the
                 // blank/launcher screen, so it cannot be a protected page, and it lets the live window appear
-                // without waiting for the first step. A display that has drawn nothing answers at once (a15).
-                if (screen.lease != null) {
+                // without waiting for the first step. A display that has drawn nothing answers at once (a15). A kept
+                // screen already shows an app, which may be a protected page: its stream is the first picture.
+                if (screen.lease != null && screen.lingering == null) {
                     val first = runCatching { service.captureTaskFrameAny(screen.lease.displayId) }.getOrNull()
                     if (first != null) {
                         liveFrames.publishStep(runId, first, shareable = true, displayId = screen.lease.displayId)

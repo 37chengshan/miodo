@@ -50,8 +50,8 @@
     <string name="agent_reason_engine">手机不肯执行这一步</string>
     <string name="agent_reason_uncertain">我无法确定上一步是否发生，所以没有重复它</string>
     <string name="agent_reason_no_view">我读不到 %1$s 的屏幕</string>
-    <string name="agent_reason_other_app">前面变成了另一个 app（%1$s），我不能在那里操作</string>
-    <string name="agent_reason_stuck_mechanical">屏幕对我试的动作没有反应（%1$s），什么都没做成，等一下再试一次</string>
+    <string name="agent_reason_other_app">前面变成了另一个 app，我不能在那里操作</string>
+    <string name="agent_reason_stuck_mechanical">屏幕对我试的动作没有反应，什么都没做成，等一下再试一次</string>
     <string name="agent_owner_blocked_foreground">前面是别的 app，我不能在这里操作</string>
     <string name="agent_owner_blocked_unobservable">我要用的那个控件在屏幕上已经看不到了</string>
     <string name="agent_owner_blocked_changed">我读屏和动手之间，屏幕变了</string>
@@ -258,5 +258,5 @@
     <string name="agent_cross_app_stage_unverified">我没能确认下一个应用或草稿，任务已停止。</string>
     <string name="agent_approval_timed_out">一直没等到你的确认，我什么都没发，先停在这里。</string>
     <string name="agent_reason_escaped_to_main">%1$s 跳到了你的主屏，我拉不回来——你先接手，或者把它关掉再让我试一次</string>
-    <string name="agent_reason_display_lost">它的屏幕断开了（%1$s），我看不到也接不回去</string>
+    <string name="agent_reason_display_lost">虚拟屏断开了，我看不到它，也接不回去</string>
 </resources>

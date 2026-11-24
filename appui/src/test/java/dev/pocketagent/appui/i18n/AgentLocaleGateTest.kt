@@ -52,6 +52,18 @@ class AgentLocaleGateTest {
     /** What a "CJK character" means for this gate: Han script, the marks that only Chinese copy carries. */
     private fun hasCjk(text: String): Boolean = text.any { it.code in 0x4E00..0x9FFF || it.code in 0x3400..0x4DBF }
 
+    /** 5560, 11-24: a reason whose sentence wanted an argument its caller never passed took the whole app down. */
+    @Test
+    fun everyHandbackReasonCanBeSaid() {
+        for (tag in listOf("zh", "en")) for (reason in dev.pocketagent.agent.display.LoopHandback.entries) {
+            val said = texts(tag).text(
+                dev.pocketagent.agent.LoopOutcome.reasonKey(reason),
+                *dev.pocketagent.agent.LoopOutcome.reasonArgs(reason, "App").toTypedArray(),
+            )
+            assertTrue("$tag $reason", said.isNotBlank() && '%' !in said)
+        }
+    }
+
     @Test
     fun englishCopyHasNoChinese() {
         val en = texts("en")
