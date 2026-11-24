@@ -29,6 +29,17 @@ class LoopOutcomeTest {
         }
     }
 
+    /** The chat is the model's: the app's own sentences are on the card or a notice. */
+    @Test
+    fun onlyTheModelsOwnAnswerIsAMessage() {
+        assertEquals("wifi is home", LoopOutcome.modelWords(LoopResult.Done("wifi is home")))
+        listOf(
+            LoopResult.Done("Sent to Alice", receipt = true), LoopResult.Done("ok", ownerFinished = true),
+            LoopResult.Done(dev.pocketagent.agent.display.CALENDAR_HANDED_OVER), LoopResult.Done(" "),
+            LoopResult.Ask("which account?"), LoopResult.HandedBack(LoopHandback.TIME),
+        ).forEach { assertEquals("$it", null, LoopOutcome.modelWords(it)) }
+    }
+
     @Test
     fun doneAskAndHandedBackEachPickTheirOwnLine() {
         val done = LoopOutcome.line(LoopResult.Done("wifi is home"), "pkg")

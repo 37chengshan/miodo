@@ -165,7 +165,8 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
                     // The reason leads: "the model service rejected the key" is the thing to read, and the
                     // old line ("Settings, not finished") repeated the title and explained nothing.
                     reasonText != null && task.state == TaskState.Failed -> reasonText
-                    task.state == TaskState.Done -> stringResource(R.string.task_done_in, clock)
+                    // A verified send leads its time.
+                    task.state == TaskState.Done -> stringResource(R.string.task_done_in, clock).let { took -> reasonText?.let { "$it · $took" } ?: took }
                     task.state == TaskState.Failed -> stringResource(R.string.task_failed, task.app)
                     task.state == TaskState.Stopped -> stringResource(R.string.task_stopped, task.app)
                     // The title already names the app: the running line is the clock, led by what the run is waiting

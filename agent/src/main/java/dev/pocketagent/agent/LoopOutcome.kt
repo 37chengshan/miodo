@@ -12,6 +12,11 @@ import dev.pocketagent.agent.display.LoopResult
  */
 object LoopOutcome {
 
+    /** What may be shown as the assistant: the model's answer, and nothing the app wrote itself. */
+    fun modelWords(result: LoopResult): String? = (result as? LoopResult.Done)
+        ?.takeUnless { it.ownerFinished || it.receipt || it.answer == dev.pocketagent.agent.display.CALENDAR_HANDED_OVER }
+        ?.answer?.takeIf { it.isNotBlank() }
+
     /** The line for one run's result. Always non-empty: a silent ending is the one thing the owner cannot read. */
     fun line(result: LoopResult, pkg: String): TextKey = when (result) {
         is LoopResult.Done -> TextKey.LoopDone

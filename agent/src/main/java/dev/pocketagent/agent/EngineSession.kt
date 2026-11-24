@@ -3507,16 +3507,7 @@ class EngineSession(
         // ENGINE-1124 hard rule: a run's ending is the card's, not the chat's. Only the model's own words — the
         // answer it reached, the question it asks — may be published; every framework sentence is a notice, and a
         // handback's reason goes on the row (see below).
-        val modelWords: String? = when (result) {
-            is dev.pocketagent.agent.display.LoopResult.Done ->
-                when {
-                    result.ownerFinished -> null
-                    result.answer == dev.pocketagent.agent.display.CALENDAR_HANDED_OVER -> null
-                    else -> result.answer.takeIf { it.isNotBlank() }
-                }
-            is dev.pocketagent.agent.display.LoopResult.Ask -> null
-            is dev.pocketagent.agent.display.LoopResult.HandedBack -> null
-        }
+        val modelWords = LoopOutcome.modelWords(result)
         // What the card and the notices say about the ending; never published as the assistant.
         val line = when (result) {
             is dev.pocketagent.agent.display.LoopResult.Done ->
@@ -3553,8 +3544,12 @@ class EngineSession(
                 )
             }
         }
+        // A verified send is said on the card, where the task is.
+        val receipt = (result as? dev.pocketagent.agent.display.LoopResult.Done)?.takeIf { it.receipt }?.answer
         mutable.update {
+            val card = it.rows.lastOrNull { row -> row is Row.Task }?.id
             it.copy(
+                rows = if (receipt == null) it.rows else it.rows.map { row -> if (row is Row.Task && row.id == card) row.copy(reason = receipt) else row },
                 mood = Mood.Done, thinking = false, waiting = null,
                 ownerCompletedTaskId = if (result is dev.pocketagent.agent.display.LoopResult.Done && result.ownerFinished)
                     it.rows.filterIsInstance<Row.Task>().lastOrNull()?.id else it.ownerCompletedTaskId,
@@ -3802,7 +3797,7 @@ class EngineSession(
             "inputBlank=${after?.let { dev.pocketagent.engine.ObservationFacts.body(it, approved?.pkg ?: "") }.isNullOrBlank()} result=$delivery")
         return when (delivery) {
             DeliveryResult.Delivered -> dev.pocketagent.agent.display.LoopResult.Done(
-                texts.text(TextKey.SendDelivered, approved?.recipient.orEmpty()),
+                texts.text(TextKey.SendDelivered, approved?.recipient.orEmpty()), receipt = true,
             )
             DeliveryResult.Unknown -> dev.pocketagent.agent.display.LoopResult.HandedBack(
                 dev.pocketagent.agent.display.LoopHandback.UNCERTAIN, "send_unknown",
