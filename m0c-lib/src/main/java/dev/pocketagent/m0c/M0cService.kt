@@ -1876,11 +1876,12 @@ class M0cService : AccessibilityService() {
         }
         val transport = lease!!.transport!!
         // The owner using this app in front of them is not a launch to interrupt (Mika inUseOnMainScreen).
-        val roots = runCatching { transport.exec(dev.pocketagent.m0c.display.TaskMove.listCommand(), 5_000) }
+        // Asked of the owner's display's focused window — a field that means what it says — rather than of the
+        // order of a task list, which AOSP has printed both ways.
+        val ownerFront = runCatching { transport.exec("dumpsys activity activities", 8_000) }
             .getOrNull()
-            ?.let { dev.pocketagent.m0c.display.TaskMove.rootTasks(it) }
-        if (roots != null &&
-            dev.pocketagent.m0c.display.MainScreenUse.judge(roots, pkg, MAIN_DISPLAY_ID, display) ==
+            ?.let { dev.pocketagent.m0c.display.MainScreenUse.frontOnMain(it, MAIN_DISPLAY_ID) }
+        if (dev.pocketagent.m0c.display.MainScreenUse.judge(ownerFront, pkg) ==
             dev.pocketagent.m0c.display.MainScreenUse.Verdict.IN_USE
         ) {
             Log.i(TAG, "launch-refused display=$display pkg=$pkg reason=in_use_on_main")

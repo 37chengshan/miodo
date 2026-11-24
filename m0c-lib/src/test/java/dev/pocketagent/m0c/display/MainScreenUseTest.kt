@@ -1,60 +1,81 @@
 package dev.pocketagent.m0c.display
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * VD-1124 §2 / Mika `ShellService.kt:667`: an app the owner is using must not be launched onto another display.
+ * VD-1124 §2 / Mika `ShellService.kt:667`: an app the owner is looking at must not be pulled out from under them.
  *
- * The device story is the opposite failure too: the agent launched Taobao, the platform put it in front of the
- * owner, and the agent's display sat empty (VIVO-FINDINGS-1123PM H17). Both are answered by the same question —
- * "is this package in front on the owner's screen right now" — so it is answered once, here, from the shell's own
- * task listing.
+ * The rule is answered from the field that means it — the focused window of the owner's display — rather than from
+ * the order of a task list. AOSP has printed both orders at different times; a test that pins an order would be
+ * pinning a guess. The dumps below are the shape `dumpsys activity activities` prints.
  */
 class MainScreenUseTest {
 
-    private fun root(id: Int, display: Int, pkg: String?) = TaskMove.RootTask(id, display, pkg)
-
-    @Test
-    fun nothingOfTheAppOnTheOwnersScreenMeansFree() {
-        val roots = listOf(root(1, 0, "com.android.launcher"), root(2, 3, "com.tencent.mm"))
-        assertEquals(MainScreenUse.Verdict.FREE, MainScreenUse.judge(roots, "com.taobao.taobao", mainDisplayId = 0))
+    /** Two display sections, the shape LaunchVerify.frontOnDisplay reads. */
+    private fun dump(vararg sections: Pair<Int, String?>): String = buildString {
+        sections.forEach { (id, focus) ->
+            // One header per display, the shape `dumpsys activity activities` prints and LaunchVerifyTest pins.
+            appendLine("Display #$id (activities from top to bottom):")
+            // Verbatim shapes from a device dump, because the parser's rule is about where the component sits:
+            // `Window{abc u0 pkg/pkg.Activity}` and `ActivityRecord{abc u0 pkg/.Activity t12}`.
+            if (focus != null) {
+                appendLine("    mCurrentFocus=Window{2f5a1d3 u0 " + focus + "/" + focus + ".MainActivity}")
+                appendLine("    mFocusedApp=ActivityRecord{9a1c u0 " + focus + "/.MainActivity t12}")
+            } else {
+                appendLine("    mCurrentFocus=null")
+                appendLine("    mFocusedApp=null")
+            }
+        }
     }
 
     @Test
-    fun theAppInFrontOfTheOwnerIsInUse() {
-        // Taobao on display 0, on top: launching it elsewhere would move the screen they are reading.
-        val roots = listOf(root(1, 0, "com.android.launcher"), root(2, 0, "com.taobao.taobao"))
-        assertEquals(MainScreenUse.Verdict.IN_USE, MainScreenUse.judge(roots, "com.taobao.taobao", mainDisplayId = 0))
+    fun theOwnerLookingAtTheAppIsInUse() {
+        val d = dump(0 to "com.taobao.taobao", 5 to "com.android.launcher")
+        assertEquals(MainScreenUse.Verdict.IN_USE, MainScreenUse.judge(d, "com.taobao.taobao", mainDisplayId = 0))
     }
 
     @Test
-    fun theAppBehindAnotherAppOnTheOwnersScreenIsFree() {
-        // Their task exists but the owner is looking at something else: pulling it onto the agent's display cannot
-        // take anything away from them.
-        val roots = listOf(root(1, 0, "com.taobao.taobao"), root(2, 0, "com.android.settings"))
-        assertEquals(MainScreenUse.Verdict.FREE, MainScreenUse.judge(roots, "com.taobao.taobao", mainDisplayId = 0))
-    }
-
-    @Test
-    fun theAppAlreadyOnTheAgentsDisplayIsFree() {
-        // The reuse path: its task is ours, so a normal launch on the agent's display continues it.
-        val roots = listOf(root(1, 0, "com.taobao.taobao"), root(2, 7, "com.taobao.taobao"))
+    fun anotherAppInFrontOnTheOwnersScreenIsFree() {
+        val d = dump(0 to "com.android.settings", 5 to "com.taobao.taobao")
         assertEquals(
+            "the agent's own display having the app is not the owner using it",
             MainScreenUse.Verdict.FREE,
-            MainScreenUse.judge(roots, "com.taobao.taobao", mainDisplayId = 0, agentDisplayId = 7),
+            MainScreenUse.judge(d, "com.taobao.taobao", mainDisplayId = 0),
         )
     }
 
     @Test
-    fun aBlankPackageIsNeverInUse() {
-        assertEquals(MainScreenUse.Verdict.FREE, MainScreenUse.judge(emptyList(), "", mainDisplayId = 0))
+    fun theAppOnlyOnTheAgentsDisplayIsFree() {
+        val d = dump(0 to "com.android.launcher", 5 to "com.taobao.taobao")
+        assertEquals(MainScreenUse.Verdict.FREE, MainScreenUse.judge(d, "com.taobao.taobao", mainDisplayId = 0))
     }
 
     @Test
-    fun aListingWithoutAnyRootTaskOnTheOwnersScreenIsFree() {
-        // The shell could read the display and it has no tasks: not a guess, an observation.
-        val roots = listOf(root(2, 3, "com.tencent.mm"))
-        assertEquals(MainScreenUse.Verdict.FREE, MainScreenUse.judge(roots, "com.tencent.mm", mainDisplayId = 0))
+    fun nothingFocusedOnTheOwnersScreenIsFree() {
+        val d = dump(0 to null, 5 to "com.taobao.taobao")
+        assertEquals(MainScreenUse.Verdict.FREE, MainScreenUse.judge(d, "com.taobao.taobao", mainDisplayId = 0))
+    }
+
+    @Test
+    fun anUnreadableDumpIsNotARefusal() {
+        // "I could not look" must not become "you are using it": a dropped shell command would stop every launch.
+        assertEquals(MainScreenUse.Verdict.FREE, MainScreenUse.judge("", "com.taobao.taobao", mainDisplayId = 0))
+        assertEquals(MainScreenUse.Verdict.FREE, MainScreenUse.judge("no such service: activity", "x", 0))
+    }
+
+    @Test
+    fun aBlankPackageIsNeverInUse() {
+        val d = dump(0 to "com.android.settings")
+        assertEquals(MainScreenUse.Verdict.FREE, MainScreenUse.judge(d, "", mainDisplayId = 0))
+    }
+
+    @Test
+    fun theFrontOfTheOwnersDisplayIsReadFromItsOwnSection() {
+        // The display scoping is the point: another display's focus must never answer for the owner's.
+        val d = dump(0 to "com.android.settings", 5 to "com.tencent.mm")
+        assertEquals("com.android.settings", MainScreenUse.frontOnMain(d, 0))
+        assertNull("a display the dump does not describe cannot be guessed", MainScreenUse.frontOnMain(d, 9))
     }
 }
