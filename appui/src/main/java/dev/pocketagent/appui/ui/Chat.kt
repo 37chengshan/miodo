@@ -111,8 +111,10 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // of the screen) gives way to the one-line notice, even when no task has run yet (a schedule, a question).
     val readyShown = ui.rows.none { it is dev.pocketagent.agent.Row.Task || it is dev.pocketagent.agent.Row.User } && vdNeeds.any { it in missing }
     // VD mode: the agent's screen, for the floating window, the voice panel and the latest result card.
-    val liveFrame by session.liveFrame.collectAsState()
-    val liveStream by session.liveStream.collectAsState()
+    val rawFrame by session.liveFrame.collectAsState()
+    val rawStream by session.liveStream.collectAsState()
+    val screenStatus by session.screenStatus.collectAsState()
+    val (liveFrame, liveStream) = dev.pocketagent.appui.livePictures(rawFrame, rawStream, screenStatus.actual)
     val queued by session.queued.collectAsState()
     val waitingOwner by session.waitingForOwner.collectAsState()
     // True once a take-over moved the app to the owner's own screen, for this wait only.
@@ -215,7 +217,6 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val degrade by session.degrade.collectAsState()
     // A question needs the room the keyboard takes.
     LaunchedEffect(degrade?.asksMain) { if (degrade?.asksMain == true) runCatching { focusManager.clearFocus() } }
-    val screenStatus by session.screenStatus.collectAsState()
     val jump = remember { mutableStateOf<Jump?>(null) }
     // VOICE-UI2 #1/#2: voice input (dictates into the draft) and the spoken conversation are two features with
     // two entries. Each is created here, and MicOwner is the single owner of the microphone between them.
