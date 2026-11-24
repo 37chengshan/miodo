@@ -25,11 +25,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -38,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pocketagent.agent.WaitingForOwner
@@ -51,8 +58,8 @@ import dev.pocketagent.appui.glass.pressableScale
  *
  * It sits where the owner's hands already are — right above the field — and offers exactly [WaitingForOwner.actions],
  * nothing more: a question is answered in the field below (whose hint says so), a captcha is taken over or handled.
- * One button is filled (the most likely next step), the rest are tinted, and cancelling the task is plain red text
- * at the end, so the destructive choice is never the easy one. [handedOver] is true after a take-over moved the app to
+ * One button is filled (the most likely next step), one is tinted, and the rest wait behind "more" with cancelling the
+ * task last in red, so the destructive choice is never the easy one. [handedOver] is true after a take-over moved the app to
  * the owner's screen; the card then says that coming back here and pressing "Handled" carries on.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -84,7 +91,7 @@ fun OwnerCard(
                 BasicText(stringResource(titleOf(w.kind)), Modifier.padding(start = 8.dp),
                     style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.SemiBold))
             }
-            w.detail?.takeIf { it.isNotBlank() }?.let {
+            (w.detail?.takeIf { it.isNotBlank() } ?: if (w.kind == Kind.Blocked) stringResource(R.string.owner_blocked_why) else null)?.let {
                 BasicText(it, maxLines = 3, overflow = TextOverflow.Ellipsis,
                     style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, lineHeight = 20.sp))
             }
@@ -102,27 +109,16 @@ fun OwnerCard(
             }
             FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // The filled one is the likely next step: take it over first, then "handled" once it is in your hands.
-                val primary = when {
-                    w.problem == WaitingForOwner.Problem.MoveToMainFailed -> null
-                    handedOver && Action.Handled in w.actions -> Action.Handled
-                    Action.TakeOver in w.actions -> Action.TakeOver
-                    else -> null
-                }
+                val (shown, more) = ownerChoices(w, handedOver)
                 if (w.problem == WaitingForOwner.Problem.MoveToMainFailed) OwnerPill(stringResource(R.string.owner_open_live), true, onOpenLive)
-                w.actions.forEach { a ->
+                val act: (Action) -> Unit = { a ->
                     when (a) {
-                        Action.TakeOver -> if (!handedOver && w.problem == null) OwnerPill(stringResource(R.string.owner_take_over), a == primary, onTakeOver)
-                        Action.Handled -> OwnerPill(stringResource(R.string.owner_handled), a == primary, onHandled)
-                        Action.FinishedMyself -> OwnerPill(stringResource(R.string.owner_finished), false, onFinished)
-                        Action.Skip -> OwnerPill(stringResource(R.string.owner_skip), false, onSkip)
-                        Action.Answer, Action.Cancel -> Unit
+                        Action.TakeOver -> onTakeOver(); Action.Handled -> onHandled(); Action.FinishedMyself -> onFinished()
+                        Action.Skip -> onSkip(); Action.Cancel -> onCancel(); Action.Answer -> Unit
                     }
                 }
-                if (Action.Cancel in w.actions) BasicText(stringResource(R.string.owner_cancel),
-                    Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button, onClick = onCancel)
-                        .padding(horizontal = 12.dp, vertical = 11.dp),
-                    style = TextStyle(color = t.red, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
+                shown.forEachIndexed { i, a -> OwnerPill(stringResource(actionOf(a)), i == 0 && w.problem != WaitingForOwner.Problem.MoveToMainFailed) { act(a) } }
+                if (more.isNotEmpty()) MoreChoices(more, act)
             }
         }
     }
@@ -146,4 +142,41 @@ private fun titleOf(kind: Kind) = when (kind) {
     Kind.Payment -> R.string.owner_title_payment
     Kind.Question -> R.string.owner_title_question
     Kind.Blocked -> R.string.owner_title_blocked
+}
+
+private fun actionOf(a: Action) = when (a) {
+    Action.TakeOver -> R.string.owner_take_over
+    Action.Handled -> R.string.owner_handled
+    Action.FinishedMyself -> R.string.owner_finished
+    Action.Skip -> R.string.owner_skip
+    Action.Cancel, Action.Answer -> R.string.owner_cancel
+}
+
+/** At most two choices in the open, most likely first; what is left goes behind "more". Cancel is never in the open. */
+internal fun ownerChoices(w: WaitingForOwner, handedOver: Boolean): Pair<List<Action>, List<Action>> {
+    val order = if (handedOver || w.problem != null) listOf(Action.Handled, Action.FinishedMyself, Action.Skip)
+        else listOf(Action.TakeOver, Action.Skip, Action.Handled, Action.FinishedMyself)
+    val can = order.filter { it in w.actions }
+    return can.take(2) to can.drop(2) + listOf(Action.Cancel).filter { it in w.actions }
+}
+
+@Composable
+private fun MoreChoices(choices: List<Action>, onPick: (Action) -> Unit) {
+    val t = tint
+    var open by remember { mutableStateOf(false) }
+    val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+    Box {
+        OwnerPill(stringResource(R.string.owner_more), false) { open = true }
+        MenuPopup(visible = open, onDismissRequest = { open = false }, origin = TransformOrigin(.5f, 1f),
+            positioner = positionedAt { anchor, window, _, popup -> IntOffset((anchor.right - popup.width).coerceIn(gap, (window.width - popup.width - gap).coerceAtLeast(gap)), (anchor.top - popup.height - gap).coerceAtLeast(0)) }) {
+            val shape = RoundedCornerShape(22.dp)
+            Column(Modifier.width(200.dp).shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
+                .clip(shape).background(if (t.dark) Color(0xFF2C2C2E) else Color.White).padding(vertical = 6.dp)) {
+                choices.forEach { a ->
+                    BasicText(stringResource(actionOf(a)), Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { open = false; onPick(a) }.padding(horizontal = 18.dp, vertical = 14.dp),
+                        style = TextStyle(color = if (a == Action.Cancel) t.red else t.label, fontSize = IosType.body))
+                }
+            }
+        }
+    }
 }

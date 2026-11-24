@@ -191,7 +191,7 @@ private fun degradeVerdict(c: DegradeCause) = when (c) {
 }
 
 /** The kinds that are only good news: they leave on their own. Anything the owner must know waits to be read. */
-private val passing = setOf(SessionNoticeKind.TRIGGER_QUEUED, SessionNoticeKind.SCHEDULE_SAVED, SessionNoticeKind.MEMORY_RESULT)
+private val passing = setOf(SessionNoticeKind.TRIGGER_QUEUED, SessionNoticeKind.SCHEDULE_SAVED, SessionNoticeKind.MEMORY_RESULT, SessionNoticeKind.DECLINED)
 
 /** At most two at once, an unknown result always among them. */
 internal fun noticesToShow(all: List<SessionNotice>): List<SessionNotice> =
