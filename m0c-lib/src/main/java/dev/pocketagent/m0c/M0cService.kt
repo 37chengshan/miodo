@@ -619,6 +619,19 @@ class M0cService : AccessibilityService() {
         onMain { captureFrom(windowsForDisplay(displayId), displayId) }
 
     /**
+     * [captureAppWindowsOn], empty when the read itself failed, and the failure named in [lastCaptureNote].
+     *
+     * It used to be swallowed: the log said `capture=ok` (the read before) about a screen that threw on every read.
+     */
+    fun tryCaptureAppWindowsOn(displayId: Int): List<CapturedWindow> =
+        runCatching { captureAppWindowsOn(displayId) }.getOrElse {
+            val note = "failed=${it.javaClass.simpleName}:${it.message?.take(60)}"
+            if (note != lastCaptureNote) Log.w(TAG, "capture display=$displayId $note", it)
+            lastCaptureNote = note
+            emptyList()
+        }
+
+    /**
      * The package of the window on top of the **owner's** screen, as `pkg/class`, or null when unreadable.
      *
      * For the self-check's "the owner's screen did not move" item (W5e): the check works on a hidden display, so the
@@ -807,7 +820,9 @@ class M0cService : AccessibilityService() {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
                 val ref = viewId ?: "path:$windowId:$path"
-                out += Element(
+                // Off its list's edge: nothing is drawn there to act on. Its children are still walked.
+                val area = Bounds.orNull(bounds.left, bounds.top, bounds.right, bounds.bottom)
+                if (area != null) out += Element(
                     ref = ref,
                     role = role,
                     // A credential field keeps its hint as a label but never its content.
@@ -816,7 +831,7 @@ class M0cService : AccessibilityService() {
                     sensitive = node.isPassword,
                     pkg = pkg,
                     windowId = windowId,
-                    bounds = Bounds(bounds.left, bounds.top, bounds.right, bounds.bottom),
+                    bounds = area,
                     visible = true,
                     actionable = actionable,
                     sensitiveField = credential,
@@ -1119,7 +1134,7 @@ class M0cService : AccessibilityService() {
 
     fun captureImeKeyElement(): Element? = onMain {
         val node = findImeActionNode() ?: return@onMain null
-        val bounds = boundsOf(node)
+        val bounds = boundsOf(node).let { Bounds.orNull(it.left, it.top, it.right, it.bottom) } ?: return@onMain null
         val pkg = node.packageName?.toString() ?: return@onMain null
         Element(
             ref = node.viewIdResourceName ?: "ime-action-key",
@@ -1129,7 +1144,7 @@ class M0cService : AccessibilityService() {
             sensitive = false,
             pkg = pkg,
             windowId = node.windowId,
-            bounds = Bounds(bounds.left, bounds.top, bounds.right, bounds.bottom),
+            bounds = bounds,
             visible = true,
             actionable = true,
         )
@@ -2011,6 +2026,7 @@ class M0cService : AccessibilityService() {
                     recorder.record("transport-arm-attempt", mapOf("attempt" to attempt, "ok" to ok))
                 },
                 deadlineAtMs = deadlineAt,
+                hopeless = { !wirelessDebuggingOn() },
             )
             mine.result = ok
             recorder.record(
@@ -2023,6 +2039,10 @@ class M0cService : AccessibilityService() {
             mine.done.countDown()
         }
     }
+
+    /** The phone's own switch; unreadable counts as on. */
+    private fun wirelessDebuggingOn(): Boolean =
+        dev.pocketagent.m0c.display.AndroidPairingEnvironment(this).debuggingEnabled()
 
     /** One arming attempt: find the port, build the shell, and prove it with `id`. */
     private fun armOnce(deadlineAtMs: Long): Boolean {
@@ -2074,6 +2094,7 @@ class M0cService : AccessibilityService() {
         }
         shellTransport = transport
         Log.i(TAG, "transport-arm ok port=$port")
+        dev.pocketagent.m0c.display.VdPairing.current()?.onShellInstalled()
         recorder.record("transport-arm", mapOf("ok" to true, "port" to port))
         return true
     }
@@ -2092,6 +2113,14 @@ class M0cService : AccessibilityService() {
     private fun discoverAdbPort(deadlineAtMs: Long): Int? {
         val remaining = deadlineAtMs - System.currentTimeMillis()
         if (remaining <= 0) return null
+        // F6: with wireless debugging off there is no port to look for, and a task was told so only after eight
+        // seconds of looking. The port that worked last is still tried: an answer there outranks the switch.
+        if (!wirelessDebuggingOn()) {
+            val cached = runCatching { dev.pocketagent.m0c.display.AdbPortScanner.cached(this) }.getOrNull()
+            Log.i(TAG, "adb-port source=cached port=$cached reason=wireless_debugging_off")
+            recorder.record("adb-port", mapOf("source" to "cached", "port" to cached, "reason" to "wireless_debugging_off"))
+            return cached
+        }
         val advertised = runCatching {
             dev.pocketagent.m0c.display.MdnsAdbFinder.findLivePort(this, timeoutMs = minOf(remaining, 2_000))
         }.getOrNull()

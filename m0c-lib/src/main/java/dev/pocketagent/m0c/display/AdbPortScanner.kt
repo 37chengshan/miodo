@@ -74,10 +74,7 @@ return@thread
      */
     fun discover(context: Context, deadlineAtMs: Long = Long.MAX_VALUE): Int? {
         val prefs = context.getSharedPreferences("agent", Context.MODE_PRIVATE)
-        val cached = prefs.getInt("adbd_port", 0)
-        if (cached > 0 && MdnsAdbFinder.speaksAdb(cached)) {
-return cached
-        }
+        cached(context)?.let { return it }
 
         // Every stage is bounded by the caller's deadline: mDNS is a service lookup that waits for a record
         // that may never arrive, and a scan pass is 28 000 connects. Both used to run on their own clocks,
@@ -104,6 +101,11 @@ return cached
 }
         return null
     }
+
+    /** The last port that worked, if it still answers: one loopback probe, no search. */
+    fun cached(context: Context): Int? =
+        context.getSharedPreferences("agent", Context.MODE_PRIVATE).getInt("adbd_port", 0)
+            .takeIf { it > 0 && MdnsAdbFinder.speaksAdb(it) }
 
     /** The longest one mDNS lookup may take inside a budgeted discovery. */
     private const val MDNS_MS = 2_000L

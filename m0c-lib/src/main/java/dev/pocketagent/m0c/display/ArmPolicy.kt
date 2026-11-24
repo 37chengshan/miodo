@@ -66,6 +66,8 @@ object ArmPolicy {
         onAttempt: (Int, Boolean) -> Unit = { _, _ -> },
         deadlineAtMs: Long = Long.MAX_VALUE,
         now: () -> Long = System::currentTimeMillis,
+        /** Asked after a failed attempt: true when another one cannot differ (wireless debugging is off). */
+        hopeless: () -> Boolean = { false },
     ): Boolean {
         var last = false
         for (attempt in 1..attempts) {
@@ -73,6 +75,7 @@ object ArmPolicy {
             last = runCatching(arm).getOrElse { false }
             onAttempt(attempt, last)
             if (last) return true
+            if (hopeless()) return false
             if (attempt < attempts) {
                 // The pause is part of the budget: a deadline that only stops the *next* attempt still
                 // spends this one sleeping.

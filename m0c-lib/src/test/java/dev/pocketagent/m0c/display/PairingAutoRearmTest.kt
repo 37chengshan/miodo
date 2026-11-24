@@ -214,4 +214,38 @@ class PairingAutoRearmTest {
         assertTrue(h.subject.state.value !is DebugConnectionState.Ready)
         assertFalse("an automatic attempt must actually run", h.armCalls.get() == 0)
     }
+
+    @Test
+    fun aShellBuiltElsewhereMakesTheStateConnected() {
+        // 5560, 11-24: the arm at start succeeded and the home page said "disconnected" over it.
+        val h = harness(keyOnDisk = true)
+        assertTrue(h.subject.state.value is DebugConnectionState.Disconnected)
+        h.subject.onShellInstalled()
+        assertTrue(h.subject.state.value is DebugConnectionState.Ready)
+        assertEquals("nothing is armed twice", 0, h.armCalls.get())
+    }
+
+    @Test
+    fun aShellThatFinishesAfterForgetDoesNotBringThePairingBack() {
+        val h = harness(keyOnDisk = false)
+        h.subject.onShellInstalled()
+        assertEquals(DebugConnectionState.Unpaired, h.subject.state.value)
+    }
+
+    @Test
+    fun aShellBuiltElsewhereDoesNotEndAPairingInProgress() {
+        val h = harness(keyOnDisk = true)
+        h.subject.beginPairing()
+        h.subject.onShellInstalled()
+        assertEquals(DebugConnectionState.Pairing, h.subject.state.value)
+    }
+
+    @Test
+    fun aConnectionThatIsUpKeepsItsIdentity() {
+        val h = harness(keyOnDisk = true)
+        h.subject.onShellInstalled()
+        val before = h.subject.state.value
+        h.subject.onShellInstalled()
+        assertEquals(before, h.subject.state.value)
+    }
 }
