@@ -82,10 +82,10 @@ EXIT=0
 | 模块 | tests | failures | errors |
 |---|---|---|---|
 | m0c-core:test | 668 | 0 | 0 |
-| m0c-lib:testDebugUnitTest | 216 | 0 | 0 |
-| agent:testDebugUnitTest | 1205 | 0 | 0 |
-| appui:testDebugUnitTest | 453 | 0 | 0 |
-| **合计** | **2558** | **0** | **0** |
+| m0c-lib:testDebugUnitTest | 249 | 0 | 0 |
+| agent:testDebugUnitTest | 1255 | 0 | 0 |
+| appui:testDebugUnitTest | 461 | 0 | 0 |
+| **合计** | **2657** | **0** | **0** |
 
 新增测试 72 个：
 
@@ -289,6 +289,91 @@ DisplayAgentLoop(..., ownPackage = context.packageName)   // 本批已加，默�
 **还有一处必须由 A/B 一起定**：`DisplayRun` 的 `textFallback.viewFor(observation, displayId, packageName)`
 （`DisplayRun.kt:144`）——OCR 兜底仍是单包。它要改成 `runPackages()`，否则无树的新 app（微信）照样读不到。
 这是 A3 的最后一块，因为文件在 A/B 手上，本批未动。
+
+## c10：设置首页误判「这一步要你来」
+
+### 诊断（先给结论，再给证据强度）
+
+`Kind.Blocked` 的定义就写死了：`WaitingForOwner.kindFor` 在 **reason 与 question 同时为 null** 时返回
+`Blocked`，而 `detail` 也正是从这两个字段拼的——所以 `Blocked` 这一个 kind **结构性**地等于「没有解释」。
+凡是闸门给出一个不在 captcha/payment/login/verification_code 四类里的原因，卡片必然是空的。
+5560 上那张「只有 5 个按钮、没有一句说明」的卡，就是这个形状。
+
+两条会走到这里、且都构不成真实障碍的路径：
+
+| 路径 | 代码 | 为什么卡片是空的 |
+|---|---|---|
+| 审批前的观察回读 | `ApprovalEngine.kt:163` `observationProblem(...) → handoff(reason, approval=null)` | 返回 `observation_wrong_display`/`observation_wrong_epoch`/`observation_incarnation_changed`/`observation_stale` 等；`DisplayAgentLoop.reasonFor()` 只认 4 个字符串，其余全 null |
+| 审批后的提交前复核 | `ApprovalEngine.kt:533` `handoff("foreground_mismatch")` | 同上 |
+
+**关于「是不是 SensitivityRules 误判了设置首页的某一行」——查证结论是不会。**
+我把真实的 Android 设置首页条目（含被怀疑的 Passwords & accounts / Security & privacy /
+Safety & emergency / Battery）逐条喂给真实的 `SensitivityRules.classify`：
+
+- 14 个条目全部返回 `NONE`；
+- 加上一个真实的列表容器（每个条目的 bounds 都被容器覆盖）仍是 `NONE`——重叠规则不会因为「在一个列表里」就触发；
+- 同时确认真敏感形状照旧：`Reset Wi-Fi, mobile & Bluetooth` / `Erase all data (factory reset)` /
+  `Remove account` 都返回 `TERM`，密码框 `SENSITIVE_FIELD`，敏感按钮上叠放的浮动控件 `OVERLAP`，无标签控件 `UNKNOWN`。
+
+所以**闸门的敏感判定没有放宽也没有收紧**（这两侧都写成了回归，见下）。
+
+### 改了什么
+
+| 要求 | 改动 |
+|---|---|
+| 1 进入等待时写诊断日志 | `DisplayAgentLoop` 在 `awaitOwner` 之前打一行：`wait-owner rule=<engine reason> reason=<HumanReason 或 none> targetRef=<ref> role=<role> pkg=<pkg>`。**不写文本内容**，只有身份。 |
+| 2 真机复现 ≥3 次 | **未做到**，见下节。 |
+| 3 普通导航不该要人 | 查证后确认不是敏感规则的误判（证据见上），因此没有为了「放行设置首页」去动 `SensitivityRules` —— 那会为了让一个不存在的假阳性消失而真放宽硬停。设置导航的「不该要人」由回归锁住：14 个条目全部 NONE + 真敏感形状全部照旧。 |
+| 4 Blocked 必须带 detail | 新增 `BlockedCopy`：把闸门的所有 wire reason 映射到 4 类文案（前方是别的 app / 控件不见了 / 屏幕变了 / 其他），中英各一条，未知原因落到通用的那一句——**永不为 null**。`WaitForOwner` 增加带 `detail` 的重载（默认委派给旧三参，所有既有宿主与测试不变），循环把 engine reason 作为 detail 传下去。 |
+| 5 提示词写清何时该交回 | 中英两段都加了：只有真的缺用户才知道的信息才 `ask_user`；打开设置子页 / 点菜单行 / 切标签是「点」，不是「问」；只有系统真的拦下来（验证码、付款确认、人机验证）才 `need_verification`。 |
+
+### 测试
+
+| 文件 | 内容 |
+|---|---|
+| `m0c-core/.../SettingsNavigationSensitivityTest.kt`（8） | 误判形状：14 个设置首页条目全 NONE、容器重叠不触发；真敏感形状：重置网络、擦除数据、移除账号 → TERM，密码框 → SENSITIVE_FIELD，浮动叠放 → OVERLAP，无标签 → UNKNOWN |
+| `agent/.../BlockedWaitCopyTest.kt`（6） | 闸门**每一条** handoff/observation-problem reason 都能映射到非空文案；未知原因不落 null；大小写/空格容错；规则名不泄漏进卡片；提问不会被当成 Blocked；带 detail 的重载被用且默认实现兼容 |
+| `agent/.../display/HandbackPromptTest.kt`（4） | 中英提示词都说了「导航是点不是问」、「真检查才交回」、「ask_user 仅限用户独有信息」 |
+
+变异验证（删掉规则看测试是否变红）：
+
+| 变异 | 变红数 |
+|---|---|
+| `BlockedCopy` 全部退化成通用文案 | 3 |
+| 让设置首页每一行都变敏感（模拟假阳性） | 4 |
+| 让所有 term 都不敏感（放宽硬停） | 4 |
+
+### 没做到的：3 次真机复现
+
+`appui/seed-model.properties` **在本 worktree 不存在**（被 gitignore），所以 APK 里 `SEED_KEY` 为空。
+在 5554 上按 c10 的原句 `打开系统设置看 Android 版本` 跑了 3 次，每次都是：
+
+```
+W EngineSession: plan-failed kind=UNCONFIGURED cause=PlannerUnavailable why=LLM not configured
+```
+
+即**三次都失败在「没有模型」，没能走到模型第一轮回复之后**，因此 c10 的原始症状（4 秒后进入
+WaitingForOwner kind=Blocked、detail=null）**没有在真机上复现出来**。我没有去找、也没有打印任何 key。
+报告里这一段是如实记录，不是"已验证"。
+
+要给主控一个可复现的最小条件：在有 `seed-model.properties` 的机器上装同一条 APK，跑同一句，然后
+`adb logcat | grep wait-owner` —— 那行现在会明确写出是哪个 rule；如果它是
+`observation_*` / `foreground_mismatch`，就证明我的定因；如果它是 `sensitive_term` 之类，说明还有第二种
+误判形状，那行日志会直接指出来。
+
+### EngineSession 需要改的一处（B 独占，我没动）
+
+`EngineSession.kt:798` 的 `detail = question ?: reason?.let(::reasonText)` **只认 4 个 HumanReason**。
+`BlockedCopy` 已经准备好文案，但要它真正进卡片，B 需要改成：
+
+```kotlin
+detail = question?.takeIf { it.isNotBlank() }
+    ?: reason?.let { reasonText(it) }
+    ?: detail                                   // 新的第四参
+    ?: texts.text(BlockedCopy.key(reason))      // 兜底，永不为空
+```
+
+并且 `waitForOwner` 的 lambda 签名加第四个参数 `detail: String?`（`WaitForOwner` 的重载已就绪，默认实现兼容）。
 
 ## 没验证什么
 

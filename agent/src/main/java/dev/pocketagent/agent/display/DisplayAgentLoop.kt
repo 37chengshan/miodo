@@ -1100,7 +1100,17 @@ internal class DisplayAgentLoop(
                             // the screen, and the owner's "handled it" re-reads it rather than starting over.
                             // M02: the run is waiting on the owner now, not failing.
                             progress.post(RunPhase.AwaitingOwner)
-                            val answer = awaitOwner(engineReason?.let(::reasonFor), null)
+                            // TOOLS-1124 c10, requirement 1: the one line that says *which* rule stopped the step.
+                            // The name and the target's identity only — never its text, never the owner's data — so a
+                            // card that says nothing can be traced back to the rule that produced it. (On 5560 the
+                            // log showed kind=Blocked detail=null five times and no way to tell which rule fired.)
+                            DisplayPlanningView.logger(
+                                "wait-owner rule=${engineReason ?: "none"} reason=${reasonFor(engineReason.orEmpty())?.name ?: "none"} " +
+                                    "targetRef=${result.request?.target?.ref ?: "none"} " +
+                                    "role=${result.request?.target?.role?.name ?: "none"} " +
+                                    "pkg=${result.request?.target?.pkg ?: "none"}",
+                            )
+                            val answer = awaitOwner(engineReason?.let(::reasonFor), null, engineReason)
                                 ?: return LoopResult.HandedBack(LoopHandback.ENGINE, "needs_owner")
                             when (answer) {
                                 OwnerAnswer.FinishedMyself -> return LoopResult.Done(OWNER_FINISHED, ownerFinished = true)
@@ -1178,9 +1188,14 @@ internal class DisplayAgentLoop(
      * Null means there is nowhere to wait (no host, or the run ended): the caller then falls back to the old
      * behaviour of handing back. A cancellation (Stop) propagates out of the wait and out of the run unchanged.
      */
-    private suspend fun awaitOwner(reason: HumanReason?, question: String?): OwnerAnswer? {
+    private suspend fun awaitOwner(reason: HumanReason?, question: String?, detail: String? = null): OwnerAnswer? {
         val port = waitForOwner ?: return null
-        return whileWaitingOnAPerson { port.await(reason, question, waitTimeoutMs) }
+        return whileWaitingOnAPerson {
+            // The detail is the gate's own wire name; the session turns it into the card's sentence. Passed through
+            // rather than folded into [reason]: "foreground_mismatch" is not a payment, and calling it one was the
+            // wrong explanation on a card that had no explanation at all.
+            port.await(reason, question, waitTimeoutMs, detail)
+        }
     }
 
     /** The reason a gate refusal is a hand-over, in the owner's terms. */

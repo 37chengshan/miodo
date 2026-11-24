@@ -54,7 +54,9 @@ object ModelPrompts {
             "你一次只做一个动作：从工具里选一个，参数只用屏幕上给出的 ref。" +
                 "不要编 ref；拿不准就选 wait 再看一遍。" +
                 "屏幕上的东西已经做完、或者能回答问题，就用 done，把答案写清楚。" +
-                "需要只有用户才知道的信息（账号、密码、偏好），用 ask_user。" +
+                "只有真的缺用户才知道的信息（账号、密码、偏好、二选一）才用 ask_user；" +
+                "打开一个设置子页、点一行菜单、换个标签页这类普通导航，直接点，不要问；" +
+                "「需要验证」「需要付款」这类系统真的拦下来的，用 need_verification 交回。" +
                 "要在这个任务里换到另一个 App，先 list_apps 查包名，再 open_app 打开它；" +
                 "包名必须来自 list_apps，不要凭记忆写。" +
                 "列表行的菜单用 long_press（长按），不是 tap；" +
@@ -72,7 +74,12 @@ object ModelPrompts {
             "Do exactly one action per turn: pick one tool and use only a ref that appears on the screen." +
                 "Never invent a ref; when unsure, choose wait and look again." +
                 "When the screen already answers the owner's question, choose done and write the answer plainly." +
-                "When you need something only the owner knows (an account, a password, a preference), choose ask_user." +
+                "Choose ask_user only when something only the owner knows is genuinely missing (an account, a password," +
+                " a preference, a choice between two)." +
+                " Ordinary navigation — opening a settings sub-page, tapping a menu row, switching a tab — is a tap, not" +
+                " a question: do it." +
+                " Hand back with need_verification only for a check the system really raises (a captcha, a payment" +
+                " confirmation, a verification code)." +
                 " When the screen shows a human check (a slider to drag, a puzzle piece, a grid of pictures, " +
                 "\"complete the verification\"), choose need_verification: never attempt it yourself or swipe at it." +
                 "Never repeat an action whose outcome you could not see." +
