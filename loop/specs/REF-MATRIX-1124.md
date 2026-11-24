@@ -152,3 +152,28 @@
 |---|---|---|---|---|---|
 | 广告/升级/引导弹窗 | `PopupDismiss.kt:32-160` | `general/HandleObstacle.kt:22-46`（只给提示） | 词表缺「以后再说/跳过广告/暂不需要」的变体；**「×」是图形按钮，没有文字** | §2.4：扩词表 + 加「×」的图形判定（`contentDescription` ∈ {close, dismiss, 关闭, ×} 且尺寸 < 屏幕 10%）+ 绝不点 `立即升级/同意/支付/立即安装` | P0 |
 | 只在有树时才关 | `DisplayAgentLoop.kt:689`（`view.textLines.isEmpty()`） | — | 截图型页面（微信）没有树 → 不关 | §2.4：视觉兜底页也要能关（用 `locate` 找 ×） | P1 |
+
+## 11 「只有文字、没有 tool call」的轮（c15，主控 11-24 追加）
+
+对照三份参考对「模型这一轮只说话、不调工具」的处理，以及我们改前/改后的规则。
+
+| 参考 | 位置 | 规则 |
+|---|---|---|
+| **PhoneGo** | `phoneagent/core/agent.py:1612-1622`（`if not action:` 分支）<br>`phoneagent/core/llm.py:142-152`（`calls` 为空则回 `Choice(text=...)`）<br>`phoneagent/core/prompts.py:529-531`（`EMPTY_NOTICE`） | 这一轮既没有 tool call、也没有能解析出的动作：`empty_nudges += 1`，第一次把 `EMPTY_NOTICE`（"Your last turn contained neither a function call nor an answer. Call exactly one function now; to answer the user, call finish(message=...)."）放进下一轮；**第二次**就 `return self._result(False, "", "empty_reply: the model neither acted nor answered", round_no)` 结束。计数器在拿到真动作后清零 |
+| **Mika** | `core/src/main/kotlin/com/wangzan101/mika/core/agent/AgentLoop.kt:606-611`<br>`.../TurnPolicy.kt:44-45`（`afterEmpty`）<br>`.../StopRules.kt:36`（`noAnswer`） | 文字为空或被 `MaxTokens` 截断：`TurnPolicy.afterEmpty(emptyNudged, ...)` 返回 null（已提醒过）就 `StopRules.noAnswer()` → `Failed("模型停止了操作,没有给出回答。", FailKind.Model)`；否则提醒一次并 `continue`。**它的收尾不是"屏幕卡住"，而是模型类的失败**，和 PhoneGo 同构 |
+| **Poki** | `native/ios-app/Poki/Chat/PiLoop.swift:141-196`（注释：「pi's loop until the model answers without tools」） | 没有自己的等价物：loop 交给 pi 的 agent，pi 在「没有 tool call」时视为任务结束，由 `finish_task` 的 verdict 决定成败；`PiLoop` 只在 `gate.stopped` 时给出 `overTurns/stuck/stopped`。**它的 `acted: toolCalls > 0`（ChatModel.swift:888）只用于 Live Activity 的措辞**，不是收尾原因 |
+
+**判定**：搬 PhoneGo 的「数一次 + 提醒一次 + 第二次以自己的原因收尾」形状，加上 Mika 的「收尾原因是模型类失败，不是 stall」。Poki 没有可搬的东西（它把这件事交给外层 pi，而我们的 loop 就是外层）。license：PhoneGo MIT（`phoneagent` 目录）、Mika Apache-2.0；已有 `ReplyFallback.kt` 头部的 Mika 来源注释保持不变，本批新增的逻辑写在自己的 KDoc 里。
+
+**我们改前**：`ReplyFallback.GiveUp -> DisplayTool.Wait`。`Wait` 在 loop 里是「模型主动要求等一下」，会被算成一次**对同一屏的注视**；三次之后 `identical` 触顶 → `STRANDED`（"屏幕不再变化了"）。5560 的 run10 就是这样：0 动作、两次看屏、STRANDED，而屏幕完全正常。
+
+**我们改后**：
+
+| 规则 | 位置 |
+|---|---|
+| 只有文字的轮 → `DisplayTool.NoAction`（提醒仍然进下一次请求，只有一次） | `ModelDisplayPlanner`（`ReplyVerdict.TalkOnly/Empty/GiveUp`） |
+| `NoAction` 不是 `Wait`：不进入「同一屏看了 N 次」的计数，也不再是 `Refresh` | `DisplayAgentStep`（`DisplayStepResult.NoAction`） |
+| 收尾用自己的 `LoopHandback.MODEL_NO_ACTION` + `TextKey.ReasonModelNoAction` / `CardModelNoActionShort`，中英文案在 `values` / `values-en` | `DisplayAgentLoop`、`LoopOutcome`、`Texts`、`FixedTexts`、`ResourcesTexts` |
+| 超界不再落到 STRANDED；也不把普通文字当答案（唯一答案路径仍是 `done` 工具） | `TalkOnlyTurnTest`（6 个用例） |
+| 每轮计一次 turn（`chargeTurn`），不会在「看起来在工作」的状态下烧光预算 | 同上第 6 个用例 |
+| 真的调用 `wait` 语义不变 | 同上第 5 个用例 |
