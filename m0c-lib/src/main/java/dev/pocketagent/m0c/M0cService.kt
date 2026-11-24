@@ -2477,8 +2477,15 @@ class M0cService : AccessibilityService() {
      * backend: the stage's engine still gets its own bound one after the front package is proven.
      */
     fun observeStageDisplay(displayId: Int, taskId: String, epoch: Long): dev.pocketagent.contracts.Observation =
-        DisplayObservationBackend(this, displayId, displayLeases[displayId]?.leaseId.orEmpty(), targetPackage)
-            .observe(taskId, epoch)
+        // b13b H9: the owner's screen has no lease, so the lease backend's `leaseId` was the empty string and its
+        // window listing was never the one the main screen actually answers. MAIN goes through the same
+        // DeviceObservationBackend the single-app main-screen path uses.
+        if (displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
+            DeviceObservationBackend(this, targetPackage, waitForTarget = true).observe(taskId, epoch)
+        } else {
+            DisplayObservationBackend(this, displayId, displayLeases[displayId]?.leaseId.orEmpty(), targetPackage)
+                .observe(taskId, epoch)
+        }
 
     /** The live binding source the engine reads at precheck, after auth and before the commit. */
     private val displayBindings = dev.pocketagent.contracts.DisplayBindings { displayId ->

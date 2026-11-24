@@ -176,6 +176,14 @@ enum class CrossAppProblem {
 
     /** A completion for a step that is not the one in progress. */
     NotTheCurrentStep,
+
+    /**
+     * b13b H10: the owner went to another app between stages.
+     *
+     * Not a failure: nothing was attempted on the wrong screen. The run hands back so the owner's app is not covered
+     * by the next stage's launch.
+     */
+    OtherAppInFront,
 }
 
 /** The step a loop reports as done, and what it claims it produced. */

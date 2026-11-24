@@ -70,7 +70,7 @@ class CrossAppWiringContractTest {
             allowed = AllowedApps(setOf(pkgA, pkgB)),
             displayId = 4,
             now = { 0L },
-            launch = { pkg ->
+            launch = { _, pkg ->
                 staleFrontAfterSwitch = pkg != frontPkg
                 frontPkg = pkg
                 true
