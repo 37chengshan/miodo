@@ -97,6 +97,13 @@ internal class DisplayRun(
      * "vd-0" made a send's DISPATCHED look COMPLETED by the earlier stage's entry. Defaulted for single loops.
      */
     private val actionIdPrefix: String = "vd",
+    /**
+     * The task-wide meter this segment reports into (TOOLS-1124 c12 requirement 2).
+     *
+     * Defaulted to null, so every existing caller and test — a preview, a replay, a cross-app stage — keeps its own
+     * fixed budget exactly as before. Only the session's first segment and its continuation share one.
+     */
+    private val budgetMeter: dev.pocketagent.agent.display.BudgetMeter? = null,
 ) {
 
     /**
@@ -151,6 +158,7 @@ internal class DisplayRun(
             },
             sendOutcome = sendOutcome,
             actionIdPrefix = actionIdPrefix,
+            budgetMeter = budgetMeter,
             budget = budget,
             clock = clock,
             route = null,
