@@ -10,7 +10,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -280,7 +279,7 @@ fun IssueNotice(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = M
         val was = shown
         if (top == null && was != null) {
             fixed = true; haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
-            delay(1400); fixed = false; shown = null
+            delay(1400); fixed = false; shown = null // clock: how long "fixed" is said, not motion
         } else { fixed = false; shown = top }
     }
     // BCD-D D3: the bar used to empty itself the moment its need went away (the text became "" because `shown`
@@ -295,10 +294,10 @@ fun IssueNotice(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = M
     LaunchedEffect(trans.isIdle, trans.currentState) { if (trans.isIdle && !trans.currentState) last = null }
     val content = if (shown != null) shown else last
     androidx.compose.animation.AnimatedVisibility(trans, modifier,
-        enter = androidx.compose.animation.expandVertically(spring(0.9f, 400f), expandFrom = androidx.compose.ui.Alignment.Top) + androidx.compose.animation.fadeIn(tween(200, easing = Motion.easeOut)),
-        exit = androidx.compose.animation.shrinkVertically(tween(Motion.foldMs, easing = Motion.easeOut), shrinkTowards = androidx.compose.ui.Alignment.Top) + androidx.compose.animation.fadeOut(tween(Motion.fadeMs, easing = Motion.easeOut))) {
+        enter = androidx.compose.animation.expandVertically(Physics.fold(), expandFrom = androidx.compose.ui.Alignment.Top) + androidx.compose.animation.fadeIn(Physics.quick()),
+        exit = androidx.compose.animation.shrinkVertically(Physics.fold(), shrinkTowards = androidx.compose.ui.Alignment.Top) + androidx.compose.animation.fadeOut(Physics.quick())) {
         val need = content ?: return@AnimatedVisibility
-        val fill by androidx.compose.animation.animateColorAsState(if (fixed) t.green.copy(alpha = .16f) else t.amberSoft, tween(260), label = "fill")
+        val fill by androidx.compose.animation.animateColorAsState(if (fixed) t.green.copy(alpha = .16f) else t.amberSoft, Physics.quick(), label = "fill")
         val ink = if (fixed) t.green else t.amberInk
         Row(
             Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(fill)
@@ -375,7 +374,7 @@ fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
             }
         }
         MainButton(stringResource(if (last) R.string.welcome_start else R.string.welcome_next), Modifier.padding(horizontal = 24.dp).padding(bottom = 12.dp)) {
-            if (last) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); onDone() } else scope.launch { pager.animateScrollToPage(pager.currentPage + 1, animationSpec = tween(380)) }
+            if (last) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); onDone() } else scope.launch { pager.animateScrollToPage(pager.currentPage + 1, animationSpec = Physics.page()) }
         }
     }
 }

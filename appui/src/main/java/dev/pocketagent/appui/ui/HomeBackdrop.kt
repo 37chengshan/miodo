@@ -2,8 +2,6 @@ package dev.pocketagent.appui.ui
 
 import android.graphics.RuntimeShader
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
@@ -143,7 +141,7 @@ private fun MeshLayer(mesh: LightMesh, dark: Boolean, drift: State<Float>, modif
         if (!moving) return@LaunchedEffect
         var last = 0L
         while (true) {
-            withFrameNanos { now -> if (now - last >= 66_000_000L) { t = now / 1e9; last = now } }
+            withFrameNanos { now -> if (now - last >= 66_000_000L) { t = now / 1e9; last = now } } // ambient: mesh clock
         }
     }
     // Reused every frame: the mesh ticks ~15 times a second and nothing in the loop may allocate.
@@ -169,12 +167,13 @@ private fun MeshLayer(mesh: LightMesh, dark: Boolean, drift: State<Float>, modif
 fun HomeBackdrop(home: Boolean, working: Boolean, dark: Boolean, modifier: Modifier = Modifier) {
     val t = tint
     val reduce = rememberReducedMotion()
-    // iOS HomeMotion.ground: easeInOut 0.45 s after 0.06 s.
-    val ground = tween<Float>(450, delayMillis = 60, easing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f))
-    val sink = animateFloatAsState(if (home || reduce || dark) 0f else 1f, if (reduce) tween(200) else ground, label = "sink")
-    val shown = animateFloatAsState(if (home) 1f else if (dark) 0.45f else 0f, if (reduce) tween(200) else ground, label = "shown")
-    val chatDrift = animateFloatAsState(if (working && !home && !reduce) 1f else 0f, tween(600), label = "drift")
-    val homeDrift = animateFloatAsState(if (home && !reduce) 1f else 0f, tween(1000), label = "breath")
+    // feel: the light is the biggest, softest thing on screen: smooth (1.8 Hz, ζ 1, ~0.5 s, iOS ground was 0.45 s).
+    // Reduced motion jumps to rest. Its drift ramps in gently (1.2 Hz): ambience never moves faster than what you touched.
+    val ground = Physics.smooth<Float>()
+    val sink = animateFloatAsState(if (home || reduce || dark) 0f else 1f, if (reduce) androidx.compose.animation.core.snap() else ground, label = "sink")
+    val shown = animateFloatAsState(if (home) 1f else if (dark) 0.45f else 0f, if (reduce) androidx.compose.animation.core.snap() else ground, label = "shown")
+    val chatDrift = animateFloatAsState(if (working && !home && !reduce) 1f else 0f, Physics.gentle(), label = "drift")
+    val homeDrift = animateFloatAsState(if (home && !reduce) 1f else 0f, Physics.gentle(), label = "breath")
     val sinkPx = with(LocalDensity.current) { 260.dp.toPx() }
     // tt 2026-11-18: in light mode the page behind the field is plain white, no coloured light.
     // Not pure white (tt: too bright) — a soft grey, so the white buttons, field and cards stand apart from it.

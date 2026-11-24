@@ -54,8 +54,9 @@ fun RisingSheet(visible: Boolean, onDismiss: () -> Unit, onSettled: (Boolean) ->
     }
     fun release(v: Float) {
         if (pull <= 0f) return
-        // v is px/s downward, so a flick to close is positive.
-        if (v > 1200f || (pull > height / 3 && v > -300f)) { flingV = -v / height.coerceAtLeast(1f); onDismiss() }
+        // v is px/s downward, so a flick to close is positive. feel: it closes if it would coast past a third of its
+        // height (Physics.project), so a quick flick from the top closes it and a flick back up keeps it, from anywhere.
+        if (Physics.project(pull, v) > height / 3) { flingV = -v / height.coerceAtLeast(1f); onDismiss() }
         else back = scope.launch { p.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 420f), v / height.coerceAtLeast(1f)) }
         pull = 0f
     }

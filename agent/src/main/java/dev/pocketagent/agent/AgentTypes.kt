@@ -286,6 +286,16 @@ data class PlanContext(
      */
     val memory: String? = null,
     /**
+     * G3a: earlier turns of this conversation, already rendered by `ConversationHistory.block`, or null when this
+     * is the first sentence.
+     *
+     * A string for the same reason as [knowledge] and [memory]: the planner must not know what a row is, and the
+     * session decides what may be replayed (owner sentences and final replies only — never steps, screen text or
+     * an approval payload). It travels in the context message, not the system prefix, so the cacheable prefix
+     * stays byte-identical.
+     */
+    val history: String? = null,
+    /**
      * G6: the app that is still open on the agent's own screen, as "Name = package", or null.
      *
      * tt 11-23: a follow-up sentence asked where, because the plan had no idea the previous task left an app open

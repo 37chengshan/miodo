@@ -131,7 +131,7 @@ fun Composer(
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(maxOf(2, room))) { pending = it.take(room) }
     var cameraOpen by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(problem) { if (problem != null) { kotlinx.coroutines.delay(2600); problem = null } }
+    LaunchedEffect(problem) { if (problem != null) { kotlinx.coroutines.delay(2600); problem = null } } // clock: how long the line is said
     InAppCamera(cameraOpen, onClose = { cameraOpen = false },
         onShot = { f, thumb -> onAttach(listOf(Attachment(Uri.fromFile(f), Attachment.Kind.Photo, f.name, thumb))) },
         onAlbum = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
@@ -184,7 +184,7 @@ fun Composer(
                 val plusSource = remember { MutableInteractionSource() }
                 val turn by animateFloatAsState(if (menu) 45f else 0f, spring(.6f, 500f), label = "plusTurn")
                 Box(Modifier.size(40.dp).pressableScale(plusSource, shape = CircleShape).clip(CircleShape)
-                    .clickable(plusSource, null, enabled = attachments.size < MOST, role = Role.Button) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); menu = !menu }
+                    .clickable(plusSource, null, enabled = attachments.size < MOST, role = Role.Button) { menu = !menu }
                     .semantics { contentDescription = ctx.getString(R.string.cd_add) }, contentAlignment = Alignment.Center) {
                     GlyphIcon(Glyph.Plus, t.label, Modifier.graphicsLayer { rotationZ = turn }, size = 21.dp)
                 }
@@ -220,20 +220,20 @@ fun Composer(
             // cannot start a call and says why.
             val callBlocked = mode == 0 && voiceCallBusy != null
             val source = remember { MutableInteractionSource() }
-            val ground by animateColorAsState(if (mode == 2) t.solid else t.blue.copy(alpha = if (callBlocked) .4f else 1f), tween(180), label = "btn")
+            val ground by animateColorAsState(if (mode == 2) t.solid else t.blue.copy(alpha = if (callBlocked) .4f else 1f), Physics.quick(), label = "btn")
             var modeMenu by remember { mutableStateOf(false) }
             if (sendWith != null) RunModeMenu(modeMenu, onDismiss = { modeMenu = false }) { m -> modeMenu = false; haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); sendWith(m) }
             Box(Modifier.size(40.dp).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground)
                 .combinedClickable(source, null, enabled = !callBlocked, role = Role.Button,
                     onLongClickLabel = if (mode == 1 && sendWith != null) ctx.getString(R.string.run_once) else null,
                     onLongClick = if (mode == 1 && sendWith != null) ({ haptics.performHapticFeedback(HapticFeedbackType.LongPress); modeMenu = true }) else null,
-                ) { when (mode) { 1 -> { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); send() }; 2 -> stop(); else -> (onVoiceCall ?: talk)() } }
+                ) { when (mode) { 1 -> send(); 2 -> stop(); else -> (onVoiceCall ?: talk)() } }
                 .semantics {
                     contentDescription = ctx.getString(when { mode == 2 -> R.string.cd_stop; mode == 1 -> R.string.cd_send; onVoiceCall != null -> R.string.cd_voice_call; else -> R.string.cd_talk })
                     if (callBlocked) stateDescription = voiceCallBusy.orEmpty()
                 },
                 contentAlignment = Alignment.Center) {
-                AnimatedContent(mode, transitionSpec = { (fadeIn(tween(120)) + scaleIn(spring(0.7f, 600f), 0.6f)) togetherWith fadeOut(tween(90)) }, label = "glyph") { m ->
+                AnimatedContent(mode, transitionSpec = { (fadeIn(Physics.quick()) + scaleIn(Physics.pop(), 0.6f)) togetherWith fadeOut(Physics.quick()) }, label = "glyph") { m ->
                     when (m) { 2 -> GlyphIcon(Glyph.Stop, t.onSolid, size = 17.dp); 1 -> GlyphIcon(Glyph.ArrowUp, Color.White, size = 16.dp, weight = 2.3.dp); else -> GlyphIcon(Glyph.Wave, Color.White, size = 18.dp) }
                 }
             }
@@ -281,8 +281,9 @@ private fun RunModeMenu(open: Boolean, onDismiss: () -> Unit, pick: (dev.pocketa
             BasicText(stringResource(R.string.run_once), Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 4.dp),
                 style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
             dev.pocketagent.agent.RunMode.entries.forEachIndexed { i, m ->
-                val row = remember { androidx.compose.animation.core.Animatable(0f) }
-                LaunchedEffect(Unit) { kotlinx.coroutines.delay(40L + 35L * (2 - i)); row.animateTo(1f, tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+                // feel: one body for the whole menu (it opens on the pop spring); each row is a slice of that one motion,
+                // the one nearest the button first, so the stagger comes from position, not from timers.
+                val row = rememberMenuRow(2 - i)
                 Row(Modifier.fillMaxWidth().graphicsLayer { alpha = row.value; translationY = (1f - row.value) * 8.dp.toPx() }
                     .clickable(role = Role.Button) { pick(m) }.padding(horizontal = 18.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -310,8 +311,9 @@ private fun PlusMenu(menu: Boolean, onDismiss: () -> Unit, photos: () -> Unit, c
             .shadow(18.dp, RoundedCornerShape(22.dp), ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
             .clip(RoundedCornerShape(22.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 6.dp)) {
             listOf(R.string.plus_photos to photos, R.string.plus_camera to camera, R.string.plus_files to files).forEachIndexed { i, (label, go) ->
-                val row = remember { androidx.compose.animation.core.Animatable(0f) }
-                LaunchedEffect(Unit) { kotlinx.coroutines.delay(40L + 35L * (2 - i)); row.animateTo(1f, tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+                // feel: one body for the whole menu (it opens on the pop spring); each row is a slice of that one motion,
+                // the one nearest the button first, so the stagger comes from position, not from timers.
+                val row = rememberMenuRow(2 - i)
                 BasicText(stringResource(label), Modifier.fillMaxWidth().graphicsLayer { alpha = row.value; translationY = (1f - row.value) * 8.dp.toPx() }
                     .clickable(role = Role.Button, onClick = go).padding(horizontal = 18.dp, vertical = 11.dp),
                     style = TextStyle(color = t.label, fontSize = IosType.body))
@@ -337,8 +339,9 @@ private val edgeColors = listOf(Color(0xFF4D8DFF), Color(0xFFA772FF), Color(0xFF
 @Composable
 fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolean, mode: EdgeLight): Modifier {
     val reduce = rememberReducedMotion()
-    val runState = animateFloatAsState(if (mode == EdgeLight.Run) 1f else 0f, tween(if (mode == EdgeLight.Run) 420 else 280), label = "edgeRun")
-    val glowState = animateFloatAsState(if (mode == EdgeLight.Glow) 1f else 0f, tween(if (mode == EdgeLight.Glow) 320 else 240), label = "edgeGlow")
+    // feel: a light coming on is smooth (1.8 Hz, ζ 1, ~0.5 s); going out is quick (no light lingers after its reason).
+    val runState = animateFloatAsState(if (mode == EdgeLight.Run) 1f else 0f, if (mode == EdgeLight.Run) Physics.smooth() else Physics.quick(), label = "edgeRun")
+    val glowState = animateFloatAsState(if (mode == EdgeLight.Glow) 1f else 0f, if (mode == EdgeLight.Glow) Physics.smooth() else Physics.quick(), label = "edgeGlow")
     val run by runState
     val glow by glowState
     // The loops tick only while their light shows; an unlit edge asks for no frames at all.
@@ -352,7 +355,7 @@ fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolea
     androidx.compose.runtime.LaunchedEffect(spinning, flickering, reduce) {
         if (reduce || (!spinning && !flickering)) return@LaunchedEffect
         var last = 0L
-        while (true) withFrameNanos { now ->
+        while (true) withFrameNanos { now -> // ambient: edge light clock
             if (last == 0L) last = now
             if (now - last >= 33_000_000L) {
                 val dt = (now - last) / 1e9f
@@ -410,3 +413,14 @@ fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolea
 
 /** AUDIT-H-FIX1: the field's own side margin. The reply card sits at the same width, so it reads as part of it. */
 val COMPOSER_EDGE = 16.dp
+
+/**
+ * A menu row's entrance as a slice of one body: the menu's own progress runs 0 → 1 on the pop spring, and row [order]
+ * (0 = nearest the button) appears over its own stretch of it. Read in the draw phase only.
+ */
+@Composable
+private fun rememberMenuRow(order: Int): androidx.compose.runtime.State<Float> {
+    val body = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) { body.animateTo(1f, Physics.pop()) }
+    return remember { androidx.compose.runtime.derivedStateOf { ((body.value - order * 0.12f) / 0.76f).coerceIn(0f, 1f) } }
+}

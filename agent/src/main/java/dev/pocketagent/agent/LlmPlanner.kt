@@ -18,16 +18,31 @@ import dev.pocketagent.secrets.SecretStore
 import org.json.JSONException
 import org.json.JSONObject
 
-/** How many installed apps the planner's context lists: enough to choose from, small enough to send every turn. */
-private const val MAX_INSTALLED_CANDIDATES = 40
+/**
+ * The installed apps as `label = package` lines, or empty when the phone cannot answer.
+ *
+ * The **whole launcher list**, with no count cap. A cap sorted by lowercase label was what made the model tell tt
+ * that Taobao was not installed (C4/C6, vivo 11-23): the list was cut at 40 lines, and Chinese labels sort after
+ * Latin ones in UTF-16 order, so 淘宝/微信 and friends fell off the end. The list is what the model may choose a
+ * package from, and a missing line is not a smaller prompt — it is a fact the model then denies.
+ *
+ * Order is by label so the prompt is stable between turns (a provider's prefix cache must not see it shuffle), and
+ * duplicates (two launcher activities of one package) are folded to one line.
+ */
+private fun installedAppsForPrompt(context: Context): List<String> =
+    runCatching { installedAppLines(dev.pocketagent.agent.InstalledApps(context.applicationContext).installed()) }
+        .getOrDefault(emptyList())
 
-/** The installed apps as `label = package` lines, or empty when the phone cannot answer. */
-private fun installedAppsForPrompt(context: Context): List<String> = runCatching {
-    dev.pocketagent.agent.InstalledApps(context.applicationContext).installed()
-        .sortedBy { it.label.lowercase() }
-        .take(MAX_INSTALLED_CANDIDATES)
+/**
+ * The prompt's app lines, from whatever the phone answered.
+ *
+ * Pure so the rule can be tested without a Context: **every** app is one line (no count cap — see
+ * [installedAppsForPrompt]), one line per package, sorted so two turns produce identical bytes.
+ */
+internal fun installedAppLines(apps: List<dev.pocketagent.agent.knowledge.AppNameResolver.InstalledApp>): List<String> =
+    apps.distinctBy { it.pkg }
+        .sortedWith(compareBy({ it.label.lowercase() }, { it.pkg }))
         .map { "${it.label} = ${it.pkg}" }
-}.getOrDefault(emptyList())
 
 /**
  * The real planner. Settings and the key are read from their stores on **every** plan, so saving a
@@ -123,11 +138,12 @@ class LlmPlanner(
             candidates: List<String> = emptyList(),
             knowledge: String? = null,
             memory: String? = null,
+            history: String? = null,
             openOnAgentScreen: String? = null,
         ): List<Message> = buildList {
             add(Message.System(ModelPrompts.plannerSystem(language)))
             ModelPrompts.plannerContext(
-                language, now, agentName, ownerName, candidates, knowledge, memory, openOnAgentScreen,
+                language, now, agentName, ownerName, candidates, knowledge, memory, history, openOnAgentScreen,
             )?.let { context -> add(Message.User(listOf(Part.Text(context)))) }
             add(Message.User(listOf(Part.Text(userText))))
         }
@@ -162,6 +178,7 @@ class LlmPlanner(
                 candidates = installedCandidates(),
                 knowledge = context.knowledge,
                 memory = context.memory,
+                history = context.history,
                 openOnAgentScreen = context.openOnAgentScreen,
             ),
             tools = emptyList(),
@@ -335,12 +352,53 @@ class FixedPlanner(
 
 
 object PlannerJson {
+    /**
+     * G3c: [text] as a plain chat answer, or null when it must not be shown.
+     *
+     * Three things disqualify it: it *looks* like a plan attempt (an opening brace, a fence, a JSON key), it is
+     * too short to be an answer ("ok"), or it is so long that it is a truncated dump. The caller shows what is
+     * left as `reply`, which the session already renders as one assistant line with no task attached.
+     */
+    private fun plainAnswer(text: String): String? {
+        val clean = text.trim()
+        if (clean.length < 2) return null
+        if (clean.length > MAX_PLAIN_ANSWER) {
+            // A cut-off answer still helps if it is prose; mark it so the owner knows why it stops.
+            return clean.take(MAX_PLAIN_ANSWER).trimEnd() + "…"
+        }
+        val head = clean.removePrefix("```json").removePrefix("```").trimStart()
+        if (head.startsWith("{") || head.startsWith("[")) return null
+        if (head.contains("\"steps\"") || head.contains("\"pkg\"")) return null
+        return clean
+    }
+
+    /** A non-task answer, in the same shape the prompt's own `reply` key produces. */
+    private fun answer(text: String): AgentPlan =
+        AgentPlan(title = "", app = "", pkg = "", to = "", body = "", steps = emptyList(), reply = text)
+
+    /** Past this, a non-JSON reply is a dump rather than something a person reads on a phone. */
+    private const val MAX_PLAIN_ANSWER = 2000
+
     fun parse(text: String?, stop: StopReason, context: PlanContext): AgentPlan {
-        if (stop != StopReason.EndTurn) throw PlannerUnavailable("planner did not finish normally")
         if (text == null) throw PlannerUnavailable("empty planner response")
+        // G3c: a reply that ran out of tokens is not a plan, but it can still be an *answer* — a long list of
+        // apps, an explanation. When the text cannot be a plan and it reads as prose, the owner gets the prose
+        // instead of "the model's reply was unreadable". A truncated JSON *object* is never shown: half a plan is
+        // not an answer, and the missing half is the part that would say what to do.
+        if (stop == StopReason.MaxTokens) {
+            val prose = plainAnswer(text)
+            if (prose != null) return answer(prose)
+            throw PlannerUnavailable("planner did not finish normally")
+        }
+        if (stop != StopReason.EndTurn) throw PlannerUnavailable("planner did not finish normally")
         var json = try {
             JSONObject(text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
         } catch (e: JSONException) {
+            // G3c: not an object — a list, a sentence, a markdown table — is the model answering rather than
+            // planning (the vivo log: a long app list, `not an object`). Shown as the answer it is, with no
+            // action attached, so nothing is dispatched from a shape the parser did not validate.
+            val prose = plainAnswer(text)
+            if (prose != null) return answer(prose)
             throw PlannerUnavailable("planner sent invalid JSON: ${structureOf(text)}")
         }
         // Some providers answer with the plan one level down (`{"plan": {…}}`) when the schema was described that

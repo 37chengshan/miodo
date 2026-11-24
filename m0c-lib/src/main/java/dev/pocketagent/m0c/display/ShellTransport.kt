@@ -14,6 +14,35 @@ interface ShellTransport {
     /** Runs [command] and returns stdout. Throws when the shell itself failed. */
     fun exec(command: String, timeoutMs: Int = 15_000): String
 
+    /**
+     * Runs [command] and returns its stdout **and** the status the protocol carried.
+     *
+     * The default keeps [exec]'s text and reports "status unknown", so a transport with no status channel (the
+     * host bridge, a test fake) is unchanged. The two ADB transports override it: `shell,v2` sends the exit code in
+     * its own packet, and losing it here forced the device-care commands to append `; echo __pa_exit=$?` and parse
+     * it back out of the text — which is what failed on vivo (G4).
+     *
+     * Throws exactly when [exec] throws: a command that ran and failed is a result, not an exception.
+     */
+    fun execResult(command: String, timeoutMs: Int = 15_000): ShellResult {
+        // No status channel here, so the status is made one: the command reports its own exit code in the text.
+        // This transport's `exec` is unchanged, so a caller that only wants stdout keeps its exact bytes.
+        val text = exec("$command 2>&1; echo $EXIT_MARK\$?", timeoutMs)
+        val marker = text.lineSequence().map { it.trim() }
+            .lastOrNull { it.startsWith(EXIT_MARK) }
+            ?.removePrefix(EXIT_MARK)?.trim()?.toIntOrNull()
+        val lines = text.lines().toMutableList()
+        while (lines.isNotEmpty() && (lines.last().trim().startsWith(EXIT_MARK) || lines.last().isBlank())) {
+            lines.removeAt(lines.size - 1)
+        }
+        return ShellResult(lines.joinToString("\n"), marker ?: -1)
+    }
+
+    private companion object {
+        /** The trailer [dev.pocketagent.m0c.care.ShellCommands.checked] appends; kept here to read it back. */
+        const val EXIT_MARK = "__pa_exit="
+    }
+
     /** Writes [bytes] to [path] on the device (the helper jar). Throws when it did not land. */
     fun pushFile(path: String, bytes: ByteArray, timeoutMs: Int = 20_000)
 

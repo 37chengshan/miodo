@@ -109,7 +109,7 @@ fun VoiceCallPanel(
             val glow = if (speaking) t.blue else t.green
             val moving = (listening || speaking) && !reduce
             val pulse = if (moving) rememberInfiniteTransition(label = "call").animateFloat(
-                0f, 6.2832f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "ph",
+                0f, 6.2832f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "ph", // ambient: breathing clock
             ) else null
             // The cat steps back while a send waits, to give the card the room.
             val catSize by animateDpAsState(if (state is CallUi.Confirm || frame != null) 120.dp else 176.dp,
@@ -133,7 +133,7 @@ fun VoiceCallPanel(
             var said by remember { mutableStateOf("") }
             if (state is CallUi.Listening && state.heard.isNotBlank() && state.heard != said) said = state.heard
             val echo = said.takeIf { it.isNotBlank() && (state is CallUi.Thinking || state is CallUi.Speaking || state is CallUi.Confirm || state is CallUi.Finished) }
-            AnimatedVisibility(echo != null, enter = fadeIn(tween(160)), exit = fadeOut(tween(120))) {
+            AnimatedVisibility(echo != null, enter = fadeIn(Physics.quick()), exit = fadeOut(Physics.quick())) {
                 BasicText(stringResource(R.string.call_you_said, echo ?: said), Modifier.padding(top = 12.dp).widthIn(max = 300.dp)
                     .clip(RoundedCornerShape(14.dp)).background(t.tertiaryFill).padding(horizontal = 12.dp, vertical = 6.dp),
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -154,8 +154,7 @@ fun VoiceCallPanel(
             val stage = state::class
             AnimatedContent(stage to line, contentKey = { it.first }, transitionSpec = {
                 if (reduce) EnterTransition.None togetherWith ExitTransition.None
-                else (fadeIn(tween(120, easing = HomeMotion.easeOut)) togetherWith
-                    fadeOut(tween(120, easing = HomeMotion.easeOut))).using(null)
+                else (fadeIn(Physics.quick()) togetherWith fadeOut(Physics.quick())).using(null)
             }, label = "call-line", modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp)) { (shownStage, pair) ->
                 val (text, ink) = pair
                 // No maxLines: the reply lives inside the scroll region above, so it may take its full height at
@@ -165,7 +164,7 @@ fun VoiceCallPanel(
                     style = TextStyle(color = if (ink) t.label else t.secondaryLabel, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center))
             }
             // The live picture, while the task is on the agent's screen (the approval card carries its own).
-            AnimatedVisibility(frame != null && state !is CallUi.Confirm, enter = fadeIn(tween(200)), exit = fadeOut(tween(140))) {
+            AnimatedVisibility(frame != null && state !is CallUi.Confirm, enter = fadeIn(Physics.quick()), exit = fadeOut(Physics.quick())) {
                 FramePicture(frame, Modifier.padding(top = 8.dp).width(128.dp).aspectRatio(frameAspect(frame, stream)).clip(RoundedCornerShape(16.dp)), stream = stream)
             }
             Spacer(Modifier.weight(1f))
@@ -218,7 +217,7 @@ internal fun statusOf(s: CallUi, muted: Boolean) = when (s) {
 @Composable
 private fun Bars(active: Boolean, color: Color, level: () -> Float) {
     val phase = if (active) rememberInfiniteTransition(label = "bars").animateFloat(
-        0f, 6.2832f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "b",
+        0f, 6.2832f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "b", // ambient: waveform clock
     ) else null
     Box(Modifier.size(width = 96.dp, height = 36.dp).clearAndSetSemantics {}.drawBehind {
         val bw = 6.dp.toPx(); val gap = (size.width - bw * 5) / 4

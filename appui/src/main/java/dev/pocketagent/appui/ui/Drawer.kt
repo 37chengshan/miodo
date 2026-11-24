@@ -3,7 +3,6 @@ package dev.pocketagent.appui.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -212,7 +211,9 @@ fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -
         fun release() {
             // Positions inside this layer move with it, so the speed is taken from the summed drag, not from x.
             val v = tracker.calculateVelocity().x / reach
-            val target = when { v > 1.4f -> true; v < -1.4f -> false; else -> held > 0.5f }
+            // feel: open or shut is where the drawer would coast to (x + v·0.5 s), so a short flick still carries it,
+            // a flick the wrong way brings it back, and a still release at halfway is decided by position alone.
+            val target = Physics.project(held, v) > 0.5f
             if (target != isOpen) {
                 flingV = v
                 setOpen(target)
@@ -288,7 +289,7 @@ fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -
 }
 
 @Composable
-fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, onDelete: (SavedChat) -> Unit, onSettings: () -> Unit) {
+fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, onDelete: (SavedChat) -> Unit, onSettings: () -> Unit, onSchedules: () -> Unit = {}) {
     val t = tint
     val haptics = LocalHapticFeedback.current
     val reduce = rememberReducedMotion()
@@ -301,6 +302,20 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                 GlyphIcon(Glyph.Compose, t.label, size = 20.dp)
             }
         }
+        // tt 11-23: scheduled tasks are their own place beside the conversations, not a row deep in settings.
+        val plans = dev.pocketagent.appui.SessionHolder.session?.scheduled?.plans?.collectAsState()?.value?.triggers?.size ?: 0
+        Row(
+            Modifier.padding(horizontal = 12.dp).fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button, onClick = onSchedules).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GlyphIcon(Glyph.Clock, t.label, size = 20.dp, weight = 1.8.dp)
+            Spacer(Modifier.width(12.dp))
+            BasicText(stringResource(R.string.schedules_title), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.body))
+            if (plans > 0) BasicText(plans.toString(), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body))
+            GlyphIcon(Glyph.Chevron, t.tertiaryLabel, Modifier.padding(start = 6.dp), size = 14.dp, weight = 2.dp)
+        }
+        Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth().height(0.5.dp).background(t.line))
         if (chats.list.isEmpty()) {
             // First empty: say it is normal and what makes one appear.
             Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -317,7 +332,7 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                 items(items, key = { it.id }) { c ->
                     var menu by remember { mutableStateOf(false) }
                     val on = c.id == chats.current
-                    Box(Modifier.animateItem(fadeInSpec = tween(200), placementSpec = if (reduce) null else spring(0.9f, 500f), fadeOutSpec = tween(160))) {
+                    Box(Modifier.animateItem(fadeInSpec = Physics.quick(), placementSpec = if (reduce) null else Physics.pop(androidx.compose.ui.unit.IntOffset(1, 1)), fadeOutSpec = Physics.quick())) {
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) t.fill else Color.Transparent)
                                 .combinedClickable(onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }) { onPick(c) }
@@ -340,7 +355,6 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                                 // this item (it is still fading over the row) must never delete the conversation.
                                 .clickable(role = Role.Button, enabled = menu) {
                                     menu = false
-                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                                     onDelete(c)
                                 }.padding(horizontal = 18.dp, vertical = 12.dp),
                                 style = TextStyle(color = t.red, fontSize = IosType.body))

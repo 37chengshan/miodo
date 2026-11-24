@@ -57,34 +57,39 @@ import kotlin.math.ceil
 /*
  * Home page and the flight into the conversation, ported from Poki iOS `Chat/HomeView.swift` (AGPL-3.0):
  * same sizes (picture 80 on home, 56 in the bar, buttons 48), same timings (flight .smooth 0.35 s, pills
- * fade/sink 14 in 180 ms easeIn and come back easeOut 250 ms after 300 ms, name capsule easeOut 180 ms
- * after 300 ms) and the same greeting type (Semibold 28, tracking -0.6, no gap between the lines).
+ * fade/sink 14 and come back after the picture, name capsule after the picture; here springs gated on the flight's
+ * position, see [HomeMotion]) and the same greeting type (Semibold 28, tracking -0.6, no gap between the lines).
  * Changed: our character instead of the bear; Android app icons; marquee re-implemented (Compose).
  */
 object HomeMotion {
     val avatar = 72.dp
     val homeAvatar = 80.dp
     val button = 44.dp
-    /** SwiftUI .smooth(duration: 0.35): a critically damped spring with that response. */
+    /**
+     * The picture's flight between home and the bar: SwiftUI .smooth(0.35 s), a critically damped spring at 2.86 Hz
+     * (stiffness 322). ζ 1 because the picture lands in a ring that must not be overshot.
+     */
     fun <T> flight(): AnimationSpec<T> = spring(dampingRatio = 1f, stiffness = 322f)
-    val easeInOut = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
-    val easeOut = CubicBezierEasing(0f, 0f, 0.58f, 1f)
-    val easeIn = CubicBezierEasing(0.42f, 0f, 1f, 1f)
-    /** The wait before the pills come back and the name capsule lands (iOS 300 ms). */
-    const val returnDelay = 300
 
-    // BCD-D D6: the 300 ms belongs to the first move only. A fixed delay on every retarget queued a fresh wait
-    // each time the owner toggled home and chat, so two quick taps showed nothing for 300 ms twice in a row; a
-    // move that interrupts another starts at once from wherever it is (motion-recipes: interruptible, from the
-    // current value). Durations never change.
-    fun pills(home: Boolean, settled: Boolean = true): AnimationSpec<Float> =
-        if (home) tween(250, if (settled) returnDelay else 0, easeOut) else tween(180, 0, easeIn)
-    fun landing(home: Boolean, settled: Boolean = true): AnimationSpec<Float> =
-        if (home) tween(120, 0, easeOut) else tween(180, if (settled) returnDelay else 0, easeOut)
-
-    /** How long an animation spec waits before it starts; the gate checks that the wait cannot stack (D6). */
-    fun delayOf(spec: AnimationSpec<Float>): Int =
-        if (spec is androidx.compose.animation.core.TweenSpec<Float>) spec.delay else 0
+    /**
+     * iOS waited 300 ms before the pills came back and the name capsule landed. Here the wait is a position, not a
+     * time: the pills return once the picture has flown [pillsBackAt] of the way home, the capsule lands once it has
+     * flown [capsuleAt] of the way up. Nothing is queued, so a retarget mid-flight never stacks a wait (D6), and a
+     * faster or slower flight keeps the same choreography.
+     */
+    const val pillsBackAt = 0.25f
+    const val capsuleAt = 0.8f
+    /**
+     * Home with the keyboard up keeps its pills over the field (AUDIT C9); coming back from a chat they wait for the
+     * picture. Once out on home they stay out ([showing]), so dropping the keyboard does not make them blink while
+     * the picture settles back down.
+     */
+    fun pillsWanted(home: Boolean, imeUp: Boolean, flight: Float, showing: Boolean = false): Boolean =
+        home && (imeUp || showing || flight <= pillsBackAt)
+    fun capsuleWanted(home: Boolean, flight: Float): Boolean = !home && flight >= capsuleAt
+    /** Both move on the pop spring (small things arriving and leaving). */
+    fun pills(): AnimationSpec<Float> = Physics.pop()
+    fun landing(): AnimationSpec<Float> = Physics.pop()
     /** Pills move in dp per second; positive goes left. */
     const val topSpeed = 20f
     const val bottomSpeed = -18f
@@ -182,6 +187,7 @@ private fun ShortcutPill(s: Shortcut, backdrop: Backdrop?, pick: (String) -> Uni
     val t = tint
     val source = remember { MutableInteractionSource() }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val view = androidx.compose.ui.platform.LocalView.current
     var menu by remember { mutableStateOf(false) }
     Box {
     Row(
@@ -190,7 +196,7 @@ private fun ShortcutPill(s: Shortcut, backdrop: Backdrop?, pick: (String) -> Uni
                 // Light mode sits on plain white (tt 2026-11-18): each shortcut is its own card, tinted with its app's colour.
                 else Modifier.brandCard(Color(s.brand), RoundedCornerShape(50)))
             .combinedClickable(source, indication = null, role = Role.Button,
-                onLongClick = if (act != null) ({ haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true; onMenu(true) }) else null) { pick(s.prompt) }
+                onLongClick = if (act != null) ({ haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true; onMenu(true) }) else null) { dev.pocketagent.appui.glass.tick(view); pick(s.prompt) }
             .padding(start = 9.dp, end = 14.dp)
             .semantics { contentDescription = s.app + ", " + s.action },
         verticalAlignment = Alignment.CenterVertically,
@@ -247,7 +253,7 @@ private fun Marquee(speed: Float, start: Dp, running: Boolean, content: @Composa
         var velocity = 0f
         var last = 0L
         val target = with(density) { speed.dp.toPx() }
-        while (true) withFrameNanos { now ->
+        while (true) withFrameNanos { now -> // ambient: marquee clock
             if (last != 0L) {
                 val dt = ((now - last) / 1e9f).coerceAtMost(0.1f)
                 if (held) velocity = 0f else velocity += ((if (dragging) 0f else target) - velocity) * dt * 3f

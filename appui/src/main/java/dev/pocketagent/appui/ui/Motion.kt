@@ -31,10 +31,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -63,25 +61,43 @@ import androidx.compose.ui.window.PopupProperties
  * Ported timings of the iOS-ported flight/pills stay in HomeMotion; new motion reads these.
  */
 
+/**
+ * Every motion in the app is a spring from the feel vocabulary (feel skill: m = 1, Compose stiffness = k, ratio = ζ).
+ * No durations and no easing curves: how long something takes falls out of these numbers, and a retarget or a grab
+ * mid-flight carries the velocity it has. Alpha, colour and anything that changes layout size use ζ = 1, because an
+ * overshoot there reads as flicker, or bounces the whole thread under it. Clocks (a shimmer, a breathing caret, a
+ * marquee) are not motion answering anything and stay time-based, tagged `// ambient`.
+ */
+object Physics {
+    /** crisp, 3.8 Hz · ζ 0.92: a press gives way within a frame or two and comes back without a wobble. */
+    fun <T> press(threshold: T? = null) = spring(0.92f, 570f, threshold)
+    /** snappy, 3.4 Hz · ζ 0.82: something small arriving (a menu, a pill): a 1 % overshoot, the tick of it landing. */
+    fun <T> pop(threshold: T? = null) = spring(0.82f, 456f, threshold)
+    /** quick, 3.6 Hz · ζ 1: fades, colours and anything leaving: done in about 230 ms, never past its end. */
+    fun <T> quick(threshold: T? = null) = spring(1f, 512f, threshold)
+    /** firm, 3.8 Hz · ζ 1: a height that changes (a card folding in): fast enough not to hold the page up, no bounce. */
+    fun <T> fold(threshold: T? = null) = spring(1f, 570f, threshold)
+    /** smooth+quick, 2.4 Hz · ζ 1: a whole page sliding; about 390 ms, and an edge never overshoots to show what is under it. */
+    fun <T> page(threshold: T? = null) = spring(1f, 227f, threshold)
+    /** smooth, 1.8 Hz · ζ 1: large soft things (the light behind the page, a reply opening): about half a second. */
+    fun <T> smooth(threshold: T? = null) = spring(1f, 128f, threshold)
+    /** gentle, 1.2 Hz · ζ 1: ambience coming and going (a glow starting to drift), slower than anything you touched. */
+    fun <T> gentle(threshold: T? = null) = spring(1f, 57f, threshold)
+    /** smooth·snappy blend, 2.5 Hz · ζ 0.91: your own message rising out of the field, landing with a 0.2 % settle. */
+    fun <T> rise(threshold: T? = null) = spring(0.91f, 241f, threshold)
+    /** instant, 6 Hz · ζ 1: the caret gliding to a tapped spot: there in about 150 ms. */
+    fun <T> instant(threshold: T? = null) = spring(1f, 1421f, threshold)
+
+    /**
+     * Where a thrown thing would come to rest if nothing but its own drag stopped it: x + v·m/c with m = 1 and the
+     * coasting drag of a scrolled page (Apple's normal deceleration, 0.998 per ms, so c = 2 /s and x + v·0.5 s).
+     * A release decides from this — which side, open or shut — never from a speed threshold or from where the
+     * finger happened to stop. [v] is in units of [x] per second.
+     */
+    fun project(x: Float, v: Float, decelerationRate: Float = 0.998f) = x + v / 1000f * decelerationRate / (1f - decelerationRate)
+}
+
 object Motion {
-    /** Enter and leave: fast at the start, so the interface answers on the first frame (motion-recipes §tokens). */
-    val easeOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
-    /** Moving inside the screen, and morphing (not used for entrances). */
-    val easeInOut = CubicBezierEasing(0.77f, 0f, 0.175f, 1f)
-
-    /** A menu, popover or card arriving: 200 ms is the popover budget. */
-    const val popMs = 200
-    /** Leaving is quicker than arriving; a menu that lingers reads as lag. */
-    const val popOutMs = 140
-    /** A touch of movement for a panel that changes the page's height (motion-recipes §7: keep it short). */
-    const val foldMs = 200
-    /** Cross-fade of a whole page or bar. */
-    const val fadeMs = 180
-    /** A field taking focus: the placeholder steps aside, the label / ring turn blue (frequent, so short). */
-    const val focusMs = 160
-    /** The caret arriving at a tapped spot (never while typing: keyboard-driven moves are instant). */
-    const val caretGlideMs = 110
-
     /** A menu grows out of its anchor rather than out of its own middle (motion-recipes §2). */
     const val popScale = 0.96f
 }
@@ -115,10 +131,8 @@ fun MenuPopup(
     ) {
         AnimatedVisibility(
             state,
-            enter = fadeIn(tween(Motion.popMs, easing = Motion.easeOut)) +
-                scaleIn(spring(1f, 700f), initialScale = Motion.popScale, transformOrigin = origin),
-            exit = fadeOut(tween(Motion.popOutMs, easing = Motion.easeOut)) +
-                scaleOut(tween(Motion.popOutMs, easing = Motion.easeOut), targetScale = Motion.popScale, transformOrigin = origin),
+            enter = fadeIn(Physics.quick()) + scaleIn(Physics.pop(), initialScale = Motion.popScale, transformOrigin = origin),
+            exit = fadeOut(Physics.quick()) + scaleOut(Physics.quick(), targetScale = Motion.popScale, transformOrigin = origin),
         ) {
             // Closing is not a gesture in progress: an exiting menu swallows every pointer event, so the tap
             // that dismissed it can never also land on an item that is still fading over the row. The rule is

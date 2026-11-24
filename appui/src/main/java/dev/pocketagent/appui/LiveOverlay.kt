@@ -57,7 +57,7 @@ class LiveOverlay(context: Context) {
     private val wm = ctx.getSystemService(WindowManager::class.java)
     private var view: DragFrame? = null
     private var owner: Owner? = null
-    private var edgeAnimator: ValueAnimator? = null
+    private var edgeAnimator: EdgeSpring? = null
     private var placed = false
     /** Which side the owner last left it on; a resize (collapse/expand) keeps it against that side. */
     private var rightSide by mutableStateOf(true)
@@ -71,11 +71,23 @@ class LiveOverlay(context: Context) {
     private val stream = MutableStateFlow<dev.pocketagent.agent.LiveStream?>(null)
     private val status = MutableStateFlow(LiveStatus(null, 0, 0, false))
 
+    private data class Overlaid(val ui: dev.pocketagent.agent.AgentUiState, val f: LiveFrame?, val inApp: Boolean, val held: dev.pocketagent.agent.AgentScreen?)
+    private var closeScreen: () -> Unit = {}
+
     fun bind(session: AgentSession, shown: StateFlow<Boolean>) {
+        closeScreen = { session.closeScreen() }
         MainScope().launch {
-            combine(session.state, session.liveFrame, session.liveStream, shown) { ui, f, s, inApp -> stream.value = s; Triple(ui, f, inApp) }.collect { (ui, f, inApp) ->
+            combine(session.state, session.liveFrame, session.liveStream, shown, session.agentScreen) { ui, f, s, inApp, held ->
+                stream.value = s; Overlaid(ui, f, inApp, held)
+            }.collect { (ui, f, inApp, held) ->
                 val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
                 val live = (f != null || stream.value != null) && task != null && (task.state == TaskState.Running || task.state == TaskState.NeedsYou)
+                // G6: a finished task that left its app open keeps a capsule up ("Notion 还开着"), closable from there.
+                if (!live && held != null && !inApp && allowed()) {
+                    frame.value = null
+                    status.value = LiveStatus(null, 0, 0, needsYou = false, holding = held.label)
+                    show(); return@collect
+                }
                 if (!live || inApp || !allowed()) { hide(); return@collect }
                 frame.value = f
                 status.value = LiveStatus(
@@ -102,9 +114,10 @@ class LiveOverlay(context: Context) {
             params.x += dx; params.y = (params.y + dy).coerceIn(0, (dm.heightPixels - v.height).coerceAtLeast(0))
             runCatching { wm.updateViewLayout(v, params) }
         }
-        v.onRelease = {
-            rightSide = params.x + v.width / 2 > dm.widthPixels / 2
-            snapTo(v, if (rightSide) dm.widthPixels - v.width - edge else edge)
+        v.onRelease = { vx ->
+            // feel: the side is where the window would coast to (x + v·0.5 s), so a flick toward the far side crosses.
+            rightSide = dev.pocketagent.appui.ui.Physics.project((params.x + v.width / 2).toFloat(), vx) > dm.widthPixels / 2
+            snapTo(v, if (rightSide) dm.widthPixels - v.width - edge else edge, vx)
         }
         v.onResize = { w, h ->
             if (!v.isDragging) {
@@ -118,11 +131,11 @@ class LiveOverlay(context: Context) {
         v.setViewTreeLifecycleOwner(o); v.setViewTreeSavedStateRegistryOwner(o)
         v.addView(ComposeView(ctx).apply {
             setContent {
-                CompositionLocalProvider(LocalTint provides Tint(isSystemInDarkTheme())) {
+                CompositionLocalProvider(LocalTint provides Tint(isSystemInDarkTheme()), androidx.compose.foundation.LocalIndication provides dev.pocketagent.appui.glass.PressIndication) {
                     val f by frame.collectAsState()
                     val s by status.collectAsState()
                     val st by stream.collectAsState()
-                    OverlayBody(f, s, st, rightSide = rightSide, onOpen = ::openApp)
+                    OverlayBody(f, s, st, rightSide = rightSide, onOpen = ::openApp, onClose = { closeScreen() })
                 }
             }
         })
@@ -130,7 +143,7 @@ class LiveOverlay(context: Context) {
         runCatching { wm.addView(v, params) }.onSuccess { view = v }.onFailure { o.stop(); owner = null }
     }
 
-    private fun snapTo(v: android.view.View, x: Int) {
+    private fun snapTo(v: android.view.View, x: Int, velocity: Float = 0f) {
         edgeAnimator?.cancel()
         edgeAnimator = null
         if (params.x == x) return
@@ -139,17 +152,12 @@ class LiveOverlay(context: Context) {
             if (v.isAttachedToWindow) runCatching { wm.updateViewLayout(v, params) }
             return
         }
-        edgeAnimator = ValueAnimator.ofInt(params.x, x).apply {
-            duration = 260
-            interpolator = android.view.animation.DecelerateInterpolator(1.6f)
-            addUpdateListener {
-                if (v.isAttachedToWindow) {
-                    params.x = it.animatedValue as Int
-                    runCatching { wm.updateViewLayout(v, params) }
-                }
+        edgeAnimator = EdgeSpring(params.x.toFloat(), velocity, x.toFloat()) { now ->
+            if (v.isAttachedToWindow) {
+                params.x = now.roundToInt()
+                runCatching { wm.updateViewLayout(v, params) }
             }
-            start()
-        }
+        }.also { it.start() }
     }
 
     private fun hide() {
@@ -198,7 +206,9 @@ class LiveOverlay(context: Context) {
  */
 private class DragFrame(ctx: Context) : android.widget.FrameLayout(ctx) {
     var onMove: (Int, Int) -> Unit = { _, _ -> }
-    var onRelease: () -> Unit = {}
+    /** Called with the release's horizontal speed, px/s. */
+    var onRelease: (Float) -> Unit = {}
+    private var tracker: android.view.VelocityTracker? = null
     var onDragStart: () -> Unit = {}
     var onResize: (Int, Int) -> Unit = { _, _ -> }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -214,6 +224,7 @@ private class DragFrame(ctx: Context) : android.widget.FrameLayout(ctx) {
         when (e.actionMasked) {
             android.view.MotionEvent.ACTION_DOWN -> {
                 downX = e.rawX; downY = e.rawY; lastX = e.rawX; lastY = e.rawY; isDragging = false
+                tracker?.recycle(); tracker = android.view.VelocityTracker.obtain()
             }
             android.view.MotionEvent.ACTION_MOVE -> if (!isDragging && kotlin.math.hypot(e.rawX - downX, e.rawY - downY) > slop) {
                 onDragStart()
@@ -228,20 +239,31 @@ private class DragFrame(ctx: Context) : android.widget.FrameLayout(ctx) {
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
         when (e.actionMasked) {
-            android.view.MotionEvent.ACTION_MOVE -> { onMove((e.rawX - lastX).roundToInt(), (e.rawY - lastY).roundToInt()); lastX = e.rawX; lastY = e.rawY }
-            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { if (isDragging) onRelease(); isDragging = false }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                // Screen coordinates: the window moves under the finger, so its own coordinates would hide the speed.
+                android.view.MotionEvent.obtain(e).also { m -> m.setLocation(e.rawX, e.rawY); tracker?.addMovement(m); m.recycle() }
+                onMove((e.rawX - lastX).roundToInt(), (e.rawY - lastY).roundToInt()); lastX = e.rawX; lastY = e.rawY
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                val vx = tracker?.let { it.computeCurrentVelocity(1000); it.xVelocity } ?: 0f
+                tracker?.recycle(); tracker = null
+                if (isDragging) onRelease(if (e.actionMasked == android.view.MotionEvent.ACTION_UP) vx else 0f)
+                isDragging = false
+            }
         }
         return true
     }
 }
 
 @Composable
-private fun OverlayBody(frame: LiveFrame?, status: LiveStatus, stream: dev.pocketagent.agent.LiveStream?, rightSide: Boolean, onOpen: () -> Unit) {
+private fun OverlayBody(frame: LiveFrame?, status: LiveStatus, stream: dev.pocketagent.agent.LiveStream?, rightSide: Boolean, onOpen: () -> Unit, onClose: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     val reduce = rememberReducedMotion()
     var collapsed by remember { mutableStateOf(false) }
     LaunchedEffect(status.needsYou) { if (status.needsYou) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
     // Room for the shadow inside the window, which clips to its own bounds.
+    // G6: nothing is running, the screen just holds an app: no picture to show, only the capsule that says so.
+    if (status.holding != null) { Box(Modifier.padding(10.dp)) { LiveCapsule(status, onExpand = onOpen, onClose = onClose) }; return }
     Box(Modifier.padding(10.dp)) {
         val anchor = if (rightSide) androidx.compose.ui.Alignment.CenterEnd else androidx.compose.ui.Alignment.CenterStart
         AnimatedContent(collapsed, contentAlignment = anchor,
@@ -251,5 +273,34 @@ private fun OverlayBody(frame: LiveFrame?, status: LiveStatus, stream: dev.pocke
             else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true },
                 stream = if (active) stream else null, enabled = active)
         }
+    }
+}
+
+/**
+ * The overlay window's snap to its side, stepped on the display's frames: the same body as the in-app live window
+ * (feel: m 1 · 3.6 Hz · ζ 0.9, stiffness 500), starting with the speed the finger let go at. A window outside any
+ * activity has no Compose frame clock, so the spring is integrated here (semi-implicit Euler in 2 ms steps).
+ */
+private class EdgeSpring(private var x: Float, private var v: Float, private val target: Float, private val onFrame: (Float) -> Unit) :
+    android.view.Choreographer.FrameCallback {
+    private val k = 500f
+    private val c = 2f * .9f * kotlin.math.sqrt(k)
+    private var last = 0L
+    private var running = false
+    fun start() { running = true; android.view.Choreographer.getInstance().postFrameCallback(this) }
+    fun cancel() { running = false; android.view.Choreographer.getInstance().removeFrameCallback(this) }
+    override fun doFrame(now: Long) {
+        if (!running) return
+        var dt = if (last == 0L) 1f / 120f else ((now - last) / 1e9f).coerceIn(0f, 0.05f)
+        last = now
+        while (dt > 0f) {
+            val h = minOf(dt, 0.002f)
+            v += (-k * (x - target) - c * v) * h
+            x += v * h
+            dt -= h
+        }
+        if (kotlin.math.abs(x - target) < 0.5f && kotlin.math.abs(v) < 5f) { onFrame(target); running = false; return }
+        onFrame(x)
+        android.view.Choreographer.getInstance().postFrameCallback(this)
     }
 }

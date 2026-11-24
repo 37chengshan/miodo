@@ -42,6 +42,28 @@ class AudioTest {
         /** A channel that drops right after a successful write, so the read-back cannot be made. */
         var dropAfterSet = false
 
+        /**
+         * The status the fake's shell protocol would report: 0 for a command the fake carried out, 1 for one it
+         * refused, and "not reported" only when the scenario explicitly says the reply was cut short.
+         */
+        override fun run(command: String): ShellOutput {
+            if (truncatedReads > 0 && command.contains(" PLAY_AUDIO") && command.contains(" get ")) {
+                // A reply that loses the whole status channel: the text is there, the code never arrives.
+                commands += command
+                truncatedReads--
+                return ShellOutput("No operations.\n", exitCode = null)
+            }
+            val text = exec(command)
+            val status = when {
+                command.contains(" get ") && failReads -> 1
+                command.contains(" set ") && failWrites -> 1
+                command.contains(" set ") -> 0
+                command.contains(" get ") -> 0
+                else -> 1
+            }
+            return ShellOutput(text, status)
+        }
+
         override fun exec(command: String): String {
             commands += command
             if (unreachable) throw IllegalStateException("no channel")
@@ -55,7 +77,8 @@ class AudioTest {
             return when (verb) {
                 "get" -> {
                     if (truncatedReads > 0) {
-                        truncatedReads--
+                        // The text arrives but the status does not: `run` reports null above, and `exec` keeps the
+                        // old "text without a marker" shape for the callers that only scrape.
                         "No operations.\n"
                     } else if (failReads) "Error: appop not found\n__pa_exit=1"
                     else {
@@ -268,6 +291,33 @@ class AudioTest {
         assertEquals(0, shell.commands.count { it.startsWith("appops set") })
         assertTrue(m.held().isEmpty())
         assertTrue(ledger().isEmpty())
+    }
+
+    @Test
+    fun theProtocolStatusIsUsedWithoutATrailerInTheText() {
+        // G4, vivo 11-23: `appops get` printed "No operations.\nDefault mode: allow" and exited 0, and the aim
+        // read still failed because it parsed a `__pa_exit=` marker out of the text. A shell whose status arrives
+        // out of band must be read as what it says, and "no operations" is Unset, not a failure.
+        val shell = object : ShellRunner {
+            val commands = mutableListOf<String>()
+            override fun exec(command: String): String {
+                commands += command
+                return error("the status-carrying half must be used")
+            }
+            override fun run(command: String): ShellOutput {
+                commands += command
+                return when {
+                    command.contains(" get ") -> ShellOutput("No operations.\nDefault mode: allow\n", exitCode = 0)
+                    command.contains(" set ") -> ShellOutput("", exitCode = 0)
+                    else -> ShellOutput("", exitCode = 1)
+                }
+            }
+        }
+        val audio = ShellAudio(runner = { shell }, currentUser = { 0 })
+
+        assertEquals(AudioModeRead.Unset, audio.readMode("com.tencent.mm"))
+        assertEquals(AudioWrite(0), audio.writeMode("com.tencent.mm", null, "deny"))
+        assertTrue("no trailer is ever appended", shell.commands.none { it.contains("__pa_exit") })
     }
 
     @Test

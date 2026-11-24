@@ -29,10 +29,35 @@ package dev.pocketagent.m0c.care
 import android.content.Context
 import android.content.SharedPreferences
 
+/**
+ * One command's result, with the status the *protocol* reported alongside the text.
+ *
+ * `AdbShell` reads the exit code out of the `shell,v2` framing (`id=3` packets) — the wire carries it — but the
+ * seam the care classes use returned only a string. That is why the audio read used to append
+ * `; echo __pa_exit=$?` and parse the marker back out of stdout, and why a reply the channel cut short (empty
+ * stdout, no marker) read as Unparsable instead of the status it really had (vivo 11-23, G4).
+ *
+ * [exitCode] is null when the transport genuinely does not know it (no status channel, or a reply that never
+ * reached the exit packet). It is never a guess: null is "unknown", 0 is "the shell said success".
+ */
+data class ShellOutput(val text: String, val exitCode: Int? = null)
+
 /** Runs one shell command as the shell user (uid 2000) and returns its combined output. */
 fun interface ShellRunner {
     /** Throws when the channel itself is gone. The *command's* failure is in the output, see [ShellCommands.exitCode]. */
     fun exec(command: String): String
+
+    /**
+     * [command]'s text and status.
+     *
+     * The default reads the `__pa_exit=` trailer out of the text, so a runner that only knows text — every test
+     * fake, and the host bridge — keeps its exact old behaviour; a transport that knows the protocol status
+     * overrides it.
+     */
+    fun run(command: String): ShellOutput {
+        val text = exec(command)
+        return ShellOutput(text, ShellCommands.exitCode(text))
+    }
 }
 
 /** Exit-code plumbing, because neither transport hands one back reliably. */
@@ -293,8 +318,12 @@ class AccessibilityRepair(
 
     private fun write(shell: ShellRunner, list: String): RepairResult {
         for (command in AccessibilityCommands.write(list)) {
-            val output = shell.exec(ShellCommands.checked(command))
-            if (ShellCommands.exitCode(output) != 0) return RepairResult.Failed("$command: ${output.trim().take(120)}")
+            // The protocol's status, not a trailer scraped out of the text: a reply cut short has neither, and
+            // "no status" must not read as success (G4 — the same shape of bug as the mute read).
+            val result = shell.run(command)
+            val status = result.exitCode
+            if (status == null) return RepairResult.Failed("$command: no status")
+            if (status != 0) return RepairResult.Failed("$command: ${result.text.trim().take(120)}")
         }
         return RepairResult.Repaired
     }
