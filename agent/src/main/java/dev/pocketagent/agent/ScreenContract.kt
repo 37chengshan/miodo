@@ -31,6 +31,15 @@ enum class DegradeCause {
 
     /** A screen exists but there is nothing to show from it (a live window with no picture). */
     NO_PICTURE,
+
+    /**
+     * The owner is using this app on their own screen right now, so the task did not take it from them.
+     *
+     * Not a failure: nothing is broken and nothing needs fixing. It is a *reason a launch did not happen*: the card
+     * should name the owner's own use of the app and offer waiting, rather than the generic could-not-open sentence.
+     * Added by session A per the §2 review; the copy and the card are the coordinator's.
+     */
+    IN_USE_ON_MAIN,
 }
 
 /** Can a task's hidden screen be made right now? */
