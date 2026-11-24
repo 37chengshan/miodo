@@ -9,65 +9,75 @@ import java.io.File
 /**
  * ENGINE-1124 hard rule (tt 2026-11-23): **an assistant row is only ever text the model wrote.**
  *
- * The trigger was Stop posting `LoopStopped` as an assistant message, so the app looked like it was talking. The
- * rule is mechanical, so it is pinned mechanically — a reviewer reading 40 call sites will miss one, a scan of the
- * file cannot:
+ * The first version of this test scanned single source lines for `Row.Assistant(...` built from `texts.text(...)`.
+ * The coordinator found the hole in it: `assistantRow(line)` with `line` rendered three lines above passes a
+ * line-based scan. The rule is typed now — [assistantRow] and [publishAssistant] take [ModelText], which only
+ * [ModelTexts] can mint — and this test pins the remaining edges a type cannot:
  *
- *  - `Row.Assistant(...)` is constructed only inside the two helpers that own model text (`assistantRow`,
- *    `streamedAssistantRow`) and published through `publishAssistant`;
- *  - nothing that builds an assistant row may take a `texts.text(...)` / `TextKey` argument — that is the app
- *    speaking, and it belongs in a [SessionNotice] or on [Row.Task];
- *  - and the routine the owner actually reported (Stop) writes no assistant row at all.
+ *  - the constructors are exactly the two that take a ModelText (a third, untyped one would reopen the hole);
+ *  - `ModelTexts` has no entry point that takes app copy;
+ *  - nothing in the session wraps `texts.text(...)` in a `ModelText`;
+ *  - Stopping still writes no row at all.
  */
 class AssistantIsModelTextTest {
 
-    private val source: String = File("src/main/java/dev/pocketagent/agent/EngineSession.kt").readText()
+    private fun read(rel: String): String = File(rel).readText()
 
-    /** Every `Row.Assistant(` after removing comments, so a doc mention does not count as a construction. */
-    private fun constructions(): List<String> = source.lines()
+    private val session: String = read("src/main/java/dev/pocketagent/agent/EngineSession.kt")
+    private val modelText: String = read("src/main/java/dev/pocketagent/agent/ModelText.kt")
+
+    private fun codeLines(text: String): List<String> = text.lines()
         .filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("//") }
-        .filter { "Row.Assistant(" in it }
 
     @Test
-    fun theOnlyConstructorsAreTheTwoModelTextHelpers() {
+    fun theOnlyConstructorsTakeModelText() {
+        val constructions = codeLines(session).filter { "Row.Assistant(" in it }
         val allowed = listOf(
-            "private fun assistantRow(text: String): Row.Assistant = Row.Assistant(++seq, text)",
-            "private fun streamedAssistantRow(id: Long, text: String): Row.Assistant = Row.Assistant(id, text)",
+            "private fun assistantRow(text: ModelText): Row.Assistant = Row.Assistant(++seq, text.value)",
+            "private fun streamedAssistantRow(id: Long, text: ModelText): Row.Assistant = Row.Assistant(id, text.value)",
         )
-        for (line in constructions()) {
-            val trimmed = line.trim()
-            assertTrue("an assistant row built outside the model-text helpers: $trimmed", trimmed in allowed)
+        for (line in constructions) {
+            assertTrue("an untyped assistant row: ${line.trim()}", line.trim() in allowed)
         }
-        assertEquals("both helpers exist, so the allow-list is not empty by accident", 2, constructions().size)
+        assertEquals("both constructors exist", 2, constructions.size)
     }
 
     @Test
-    fun noAssistantRowIsBuiltFromAppCopy() {
-        // The app's own sentences all come from these two shapes. If one of them ever ends up as an argument to a
-        // row construction (or to `say`, which is the older spelling of one), the build fails here.
-        val offenders = constructions().filter { "texts.text(" in it || "TextKey." in it }
-        assertTrue("app copy in an assistant row: $offenders", offenders.isEmpty())
+    fun modelTextCanOnlyBeMintedFromAModelReply() {
+        // The two entry points, and neither takes anything app-rendered. A second one would be the new hole.
+        val entryPoints = codeLines(modelText).filter { "fun " in it && "ModelText(" in it }
+            .map { it.trim() }.filter { it.startsWith("fun ") }
+        assertEquals(
+            "ModelTexts has exactly the two model-reply entry points: $entryPoints",
+            listOf(
+                "fun modelText(reply: String): ModelText = ModelText(reply)",
+                "fun demoText(script: String): ModelText = ModelText(script)",
+            ),
+            entryPoints,
+        )
+    }
 
-        val sayWithAppCopy = source.lines()
-            .filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("//") }
-            .filter { Regex("""\bsay(Now)?\([^)]*texts\.text\(""").containsMatchIn(it) }
+    @Test
+    fun noAppCopyIsEverWrappedAsModelText() {
+        // The one way left to break the rule with the types in place: wrap a rendered resource. Every call site
+        // passes a variable the parser produced; none of them may take `texts.text(...)` directly.
+        val offenders = codeLines(session).filter { "ModelTexts." in it && "texts.text(" in it }
+        assertTrue("app copy wrapped as model text: $offenders", offenders.isEmpty())
+
+        val sayWithAppCopy = codeLines(session).filter { Regex("""\bsay(Now)?\([^)]*texts\.text\(""").containsMatchIn(it) }
         assertTrue("say() called with app copy: $sayWithAppCopy", sayWithAppCopy.isEmpty())
     }
 
     @Test
     fun stoppingWritesNoAssistantRow() {
-        // The reported symptom. The stop path ends the task on its card and, when an approval never went out, raises
-        // SEND_NOT_SENT — it publishes no model text at all.
-        val stop = source.substringAfter("override fun stop()").substringBefore("override fun restore(")
+        val stop = session.substringAfter("override fun stop()").substringBefore("override fun restore(")
         assertFalse("Stop still speaks: $stop", "Row.Assistant(" in stop)
         assertFalse("Stop still speaks through say: $stop", Regex("""\bsay(Now)?\(""").containsMatchIn(stop))
-        assertTrue("the undelivered approval keeps its one notice", "SessionNoticeKind.SEND_NOT_SENT" in stop)
+        assertTrue("the unacknowledged stop keeps its one notice", "SessionNoticeKind.COMMAND_NOT_DELIVERED" in stop)
     }
 
     @Test
     fun theAppSpeakingGoesThroughNotices() {
-        // Anything the app says about itself must be a notice now; a handful of kinds are enough evidence that the
-        // migration happened where the audit said it would.
         for (kind in listOf(
             "SessionNoticeKind.PLANNER_PARSE",
             "SessionNoticeKind.LAUNCH_REFUSED",
@@ -76,15 +86,24 @@ class AssistantIsModelTextTest {
             "SessionNoticeKind.COMMAND_NOT_DELIVERED",
             "SessionNoticeKind.RESULT_UNKNOWN",
         )) {
-            assertTrue("$kind is never raised", kind in source)
+            assertTrue("$kind is never raised", kind in session)
         }
     }
 
     @Test
     fun theFixedPlanOpeningIsGone() {
-        // tt named this one: "好的，我打开 %1$s，看着屏幕一步步做。" is not the model's sentence, and the task card
-        // above it already says what runs.
-        assertFalse("the plan opening is back", "TextKey.PlanReadyApp," in source)
-        assertFalse("the plan opening is back", "TextKey.PlanReady, p.app" in source)
+        assertFalse("the plan opening is back", "TextKey.PlanReadyApp," in session)
+        assertFalse("the plan opening is back", "TextKey.PlanReady, p.app" in session)
+    }
+
+    @Test
+    fun onceIsReservedForTheMuteOnly() {
+        // Review point 1: `once` used to be per kind and picked up TRIGGER_QUEUED, so a second queued plan said
+        // nothing at all. Only a global, per-install condition may be once; everything else dedupes by object.
+        val onceCalls = codeLines(session).filter { "once = true" in it }
+        for (line in onceCalls) {
+            assertTrue("`once` is only for the mute: ${line.trim()}", "MUTE_NOT_WORKED" in line || "ScheduleNotice" in line && false)
+        }
+        assertTrue("the queued trigger says so every time", "once = true" !in session.substringAfter("SessionNoticeKind.TRIGGER_QUEUED"))
     }
 }

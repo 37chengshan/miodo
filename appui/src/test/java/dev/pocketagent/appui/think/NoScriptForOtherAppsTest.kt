@@ -72,8 +72,15 @@ class NoScriptForOtherAppsTest {
         throw AssertionError("the plan never finished: ${session.state.value.rows}")
     }
 
+    /**
+     * Everything the session has said to the owner, in one list: a model row or an app notice.
+     *
+     * ENGINE-1124 moved the app's own sentences (a refusal, a notice) out of the chat, so a test that asks "was
+     * the owner told X" has to look at both or it would pass by reading a surface that is no longer written.
+     */
     private fun answers(session: EngineSession): List<String> =
-        session.state.value.rows.filterIsInstance<Row.Assistant>().map { it.text }
+        session.state.value.rows.filterIsInstance<Row.Assistant>().map { it.text } +
+            session.notices.value.map { it.text }
 
     @Test
     fun aPlanForSettingsIsNotRefusedForBeingAForeignApp() {

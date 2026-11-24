@@ -14,7 +14,12 @@ enum class SessionNoticeKind {
     /** A line the owner sent while a run was busy, now queued (H7/H9). */
     TRIGGER_QUEUED,
 
-    /** A command (stop/allow/deny) never reached the engine: the outcome is unknown. */
+    /**
+     * An owner command never reached the engine.
+     *
+     * Which command matters: a **stop** that never arrived means the task may still be running, an approval that
+     * never arrived means the send did not go, and neither is "send it again" — see [SessionNoticeAction].
+     */
     COMMAND_NOT_DELIVERED,
 
     /** A send with these exact words may already have gone: never repeated (M08b). */
@@ -69,7 +74,7 @@ enum class SessionNoticeKind {
      */
     RESULT_UNKNOWN,
 
-    /** The app could not be muted (H2). Once for the whole app, never per task. */
+    /** The app could not be muted (H2). Once for the whole app, never per task; the only [once] kind. */
     MUTE_NOT_WORKED,
 
     /** A tool that needs the owner's hand (the device lock, a captcha) while a run is waiting. */
@@ -78,8 +83,13 @@ enum class SessionNoticeKind {
 
 /** What the owner can do about a notice; null means "just read it". */
 enum class SessionNoticeAction {
-    /** Try the same command again (it never reached the engine). */
-    RETRY_SEND,
+    /**
+     * Ask the engine again for the *same* command (an owner command that never arrived).
+     *
+     * Deliberately not "resend the message": a stop/approval/deny is not a chat line, and re-sending one
+     * automatically is how an approval would be confirmed twice.
+     */
+    RETRY_COMMAND,
 
     /** Open this phone's app so they can check what happened. */
     OPEN_APP,
@@ -97,9 +107,12 @@ enum class SessionNoticeAction {
 /**
  * One thing the app says about itself.
  *
- * [text] is already the owner's sentence (rendered from the existing `TextKey`s, so this change adds no copy), and
- * [once] is the app-wide rule for notices that describe a condition rather than an event: the mute failure, the
- * device lock. A UI keyed on [kind] can group them; a UI that only shows text can ignore all of this.
+ * [text] is already the owner's sentence (rendered from the existing `TextKey`s, so this change adds no copy).
+ *
+ * **[dedupeKey] is what makes a notice one-per-condition rather than one-per-event**, and it is the object, not the
+ * kind: two queued scheduled tasks are two facts and each deserves its line, while the same mute failure is one.
+ * The MUTE_NOT_WORKED condition is the only kind that is [once] (ever, per install); everything else may appear
+ * again after the condition clears or the owner dismisses it.
  */
 data class SessionNotice(
     val id: Long,
@@ -107,4 +120,11 @@ data class SessionNotice(
     val text: String,
     val once: Boolean = false,
     val action: SessionNoticeAction? = null,
+    /**
+     * Identity of the *condition* this notices, when it is not simply its [kind].
+     *
+     * A queued trigger uses its own window/key, so the second queued plan still says so; null means "the kind is
+     * the condition".
+     */
+    val dedupeKey: String? = null,
 )

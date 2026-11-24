@@ -161,7 +161,9 @@ class EngineDisplayOrderTest {
         assertTrue("a run claims the live-progress id when it starts", "beginProgress(runId)" in session)
         // Stop must end the live line immediately: `endProgress()`/the inline clear is what makes the guard
         // above meaningful for a cancelled run.
-        val stop = session.substringAfter("override fun stop()").take(4_000)
+        // The whole stop() body, to its closing brace: a fixed window is a test that fails when a comment grows,
+        // and the two lines it looks for are near the end.
+        val stop = session.substringAfter("override fun stop()").substringBefore("\n    override fun restore(")
         assertTrue("Stop drops the live progress identity", "progressRunId = null" in stop)
         assertTrue("and clears the card's line", "progress = null" in stop)
     }

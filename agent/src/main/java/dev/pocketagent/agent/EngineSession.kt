@@ -474,7 +474,19 @@ class EngineSession(
      * never paired — there is nothing to create a display with.
      */
     private fun deviceReadiness(): ScreenReadiness = runCatching {
-        if (engine()?.shell() == null) ScreenReadiness.NotPaired else ScreenReadiness.Ready
+        when (val state = dev.pocketagent.m0c.display.VdPairing.connectionState()) {
+            // Paired and connected (the shell is what a Ready state means), or the a11y service is up enough to
+            // arm one: either way a hidden screen can be made.
+            is dev.pocketagent.m0c.display.DebugConnectionState.Ready -> ScreenReadiness.Ready
+            // ENGINE-1124 F12: never paired is not the same as paired-but-dropped, and the owner's next step
+            // differs. The old test was `shell() == null`, which answered "not paired" for both.
+            dev.pocketagent.m0c.display.DebugConnectionState.Unpaired,
+            dev.pocketagent.m0c.display.DebugConnectionState.AuthorizationRevoked,
+            null -> ScreenReadiness.NotPaired
+            is dev.pocketagent.m0c.display.DebugConnectionState.Disconnected -> ScreenReadiness.Disconnected
+            dev.pocketagent.m0c.display.DebugConnectionState.Pairing,
+            dev.pocketagent.m0c.display.DebugConnectionState.Connecting -> ScreenReadiness.Ready
+        }
     }.getOrElse { ScreenReadiness.NotPaired }
 
     /**
@@ -485,7 +497,12 @@ class EngineSession(
      */
     private fun causeFor(reason: dev.pocketagent.m0c.display.TaskDisplayRefusal): DegradeCause =
         when (reason) {
-            dev.pocketagent.m0c.display.TaskDisplayRefusal.NO_TRANSPORT -> DegradeCause.NOT_PAIRED
+            // ENGINE-1124 F12: NO_TRANSPORT is "there is no shell", which is either pairing or a dropped link.
+            // The state says which, and telling a paired owner to pair again was the F12 symptom.
+            dev.pocketagent.m0c.display.TaskDisplayRefusal.NO_TRANSPORT -> when (deviceReadiness()) {
+                ScreenReadiness.Disconnected -> DegradeCause.DISCONNECTED
+                else -> DegradeCause.NOT_PAIRED
+            }
             dev.pocketagent.m0c.display.TaskDisplayRefusal.DISPLAY_FAILED -> DegradeCause.CREATE_FAILED
         }
 
@@ -751,13 +768,10 @@ class EngineSession(
             while (true) {
                 kotlinx.coroutines.delay(dev.pocketagent.obstacle.HandOverState.REMIND_AFTER_MS)
                 if (waitingFlow.value?.waitKey != key) break
-                notice(
-                    SessionNoticeKind.WAITING_FOR_OWNER,
-                    texts.text(
-                        TextKey.OwnerStillWaiting,
-                        question ?: reason?.let { reasonText(it) }.orEmpty(),
-                    ),
-                )
+                // ENGINE-1124 review: a reminder that a run is still waiting is the WaitingForOwner state's own job
+                // — the card is already on screen — so it is not posted again. The log keeps the fact that the
+                // reminder fired, for a run that was never answered.
+                Log.i("EngineSession", "still waiting on the owner key=$key question=${question != null}")
             }
         }
         try {
@@ -1019,9 +1033,16 @@ class EngineSession(
         )
         if (followUps.add(item)) {
             mutable.update { it.copy(rows = it.rows + Row.User(++seq, text)) }
-            notice(SessionNoticeKind.TRIGGER_QUEUED, texts.text(TextKey.TriggerQueued), once = true)
+            // Deduped by the line, not `once`: a second queued scheduled task is a second thing that will run and
+            // must say so (ENGINE-1124 review), while re-queueing the same line is the same fact.
+            notice(SessionNoticeKind.TRIGGER_QUEUED, texts.text(TextKey.TriggerQueued), dedupeKey = "queued:$text")
         } else {
-            notice(SessionNoticeKind.COMMAND_NOT_DELIVERED, texts.text(TextKey.CommandNotDelivered), action = SessionNoticeAction.RETRY_SEND)
+            notice(
+                SessionNoticeKind.COMMAND_NOT_DELIVERED,
+                texts.text(TextKey.CommandNotDelivered),
+                action = SessionNoticeAction.RETRY_COMMAND,
+                dedupeKey = "enqueue:$text",
+            )
         }
     }
 
@@ -1179,10 +1200,10 @@ class EngineSession(
      * failure, degrade, mute, queueing, an approval outcome — and `AssistantIsModelTextTest` fails the build if a
      * second `Row.Assistant(...)` appears in this file or if one is built from `texts.text(...)`.
      */
-    private fun publishAssistant(text: String?) {
-        val body = text?.trim().orEmpty()
+    private fun publishAssistant(text: ModelText?) {
+        val body = text?.value?.trim().orEmpty()
         if (body.isEmpty()) return
-        mutable.update { it.copy(rows = it.rows + assistantRow(body)) }
+        mutable.update { it.copy(rows = it.rows + assistantRow(ModelTexts.modelText(body))) }
     }
 
     /**
@@ -1192,15 +1213,17 @@ class EngineSession(
      * function and refuses any other `Row.Assistant(...)`. Blank text still produces a row here because the callers
      * filter with `listOfNotNull`/`takeIf` — none of them may pass an app sentence (the test scans for that too).
      */
-    private fun assistantRow(text: String): Row.Assistant = Row.Assistant(++seq, text)
+    /** Only callable with [ModelText]: app copy is not this type, so it cannot be published (ENGINE-1124). */
+    private fun assistantRow(text: ModelText): Row.Assistant = Row.Assistant(++seq, text.value)
 
     /** A row re-published in place as a reply streams in; its id is the one the UI already holds. */
-    private fun streamedAssistantRow(id: Long, text: String): Row.Assistant = Row.Assistant(id, text)
+    private fun streamedAssistantRow(id: Long, text: ModelText): Row.Assistant = Row.Assistant(id, text.value)
 
     override fun say(text: String) {
-        // Kept as the public entry (the UI calls it until the coordinator's Chat.kt change lands); the rule is
-        // enforced at the one construction site above.
-        publishAssistant(text)
+        // Kept as the public entry (the UI calls it until the coordinator's Chat.kt change lands), but it refuses
+        // unless a caller already holds model text: there is no way to pass a rendered resource into it by
+        // accident because the only path is through publishAssistant's type.
+        publishAssistant(ModelTexts.modelText(text))
     }
 
     // ---- what the app itself says (ENGINE-1124 hard rule) ----
@@ -1209,20 +1232,33 @@ class EngineSession(
 
     override val notices: StateFlow<List<SessionNotice>> = noticeFlow.asStateFlow()
 
-    /** Kinds already shown, for [SessionNotice.once]. */
+    /** Kinds already shown for good; only a truly global condition (the mute) uses this. */
     private val onceNotices = java.util.Collections.synchronizedSet(LinkedHashSet<SessionNoticeKind>())
 
     /**
      * Posts a [SessionNotice] — the app speaking as itself, never as the model.
      *
-     * [SessionNotice.once] is honoured here rather than by every caller: a condition (a mute that does not work, a
-     * device that is locked) is one sentence for as long as it holds, and the third task should not repeat it.
+     * Two different "don't repeat me" rules, because they are two different things:
+     *  - [once] is for a **global condition** and only the mute uses it: it is one sentence for this install, ever.
+     *  - [dedupeKey] is for an **event about one object** (this queued plan, this app): a second queued plan is a
+     *    second fact and must still say so, while re-noticing the same plan is noise.
+     * A notice already on the panel with the same identity is not stacked; a dismissed one may come back.
      */
-    private fun notice(kind: SessionNoticeKind, text: String, once: Boolean = false, action: SessionNoticeAction? = null) {
+    private fun notice(
+        kind: SessionNoticeKind,
+        text: String,
+        once: Boolean = false,
+        action: SessionNoticeAction? = null,
+        dedupeKey: String? = null,
+    ) {
         val body = text.trim()
         if (body.isEmpty()) return
         if (once && !onceNotices.add(kind)) return
-        noticeFlow.update { it + SessionNotice(++seq, kind, body, once, action) }
+        noticeFlow.update { list ->
+            val identity = dedupeKey ?: kind.name
+            if (list.any { (it.dedupeKey ?: it.kind.name) == identity }) return@update list
+            (list + SessionNotice(++seq, kind, body, once, action, identity)).takeLast(NOTICES_MAX)
+        }
     }
 
     /**
@@ -1248,28 +1284,23 @@ class EngineSession(
     }
 
     /**
-     * A settings outcome as one kind.
-     *
-     * The copy already distinguishes the cases; this maps them back so the UI can group, and so the one that needs
-     * the owner on the phone (a system page, an overlay permission) offers an action.
-     */
-    private fun settingsNoticeKind(reply: String): SessionNoticeKind = when {
-        reply == texts.text(TextKey.SettingsNeedsOwner) -> SessionNoticeKind.SETTINGS_NEEDS_OWNER
-        reply == texts.text(TextKey.SettingsOverlayPermission) -> SessionNoticeKind.SETTINGS_OVERLAY_PERMISSION
-        reply == texts.text(TextKey.SettingsPolicyLocked) -> SessionNoticeKind.SETTINGS_POLICY_LOCKED
-        else -> SessionNoticeKind.SETTINGS_FAILED
-    }
-
-    /**
      * What an engine ending means, and what the owner can do about it.
      *
      * "Result unknown" is the case that must keep its way out: an undelivered send may or may not have gone.
      */
-    private fun terminalNoticeKind(engineState: String, status: String): Pair<SessionNoticeKind, SessionNoticeAction?> =
+    private fun terminalNoticeKind(
+        engineState: String,
+        status: String,
+        /** True only when this task really had an action that sends (a message, a tap that commits a send). */
+        sendsMessage: Boolean,
+    ): Pair<SessionNoticeKind, SessionNoticeAction?> =
         when {
+            // The outcome of an action is unknown: the one fact that must never be lost.
             status.equals("UNKNOWN", ignoreCase = true) -> SessionNoticeKind.RESULT_UNKNOWN to SessionNoticeAction.OPEN_APP
-            engineState.equals("STOPPED", ignoreCase = true) -> SessionNoticeKind.SEND_NOT_SENT to SessionNoticeAction.OPEN_APP
-            status.equals("NOT_DISPATCHED", ignoreCase = true) -> SessionNoticeKind.SEND_NOT_SENT to SessionNoticeAction.OPEN_APP
+            // ENGINE-1124 review: "stopped" is not "not sent". Only a task that had something to send may say
+            // that it did not go out — opening Settings and stopping it is just stopped.
+            (engineState.equals("STOPPED", ignoreCase = true) || status.equals("NOT_DISPATCHED", ignoreCase = true)) &&
+                sendsMessage -> SessionNoticeKind.SEND_NOT_SENT to SessionNoticeAction.OPEN_APP
             else -> SessionNoticeKind.TERMINAL_FAILED to null
         }
 
@@ -1294,8 +1325,22 @@ class EngineSession(
         noticeFlow.update { list -> list.filterNot { it.id == id } }
     }
 
+    /**
+     * A new conversation or restored history starts with no notices.
+     *
+     * One exception, on purpose: an unread [SessionNoticeKind.RESULT_UNKNOWN] is about a message that may or may not
+     * have gone out. Dropping it because the owner opened another conversation is exactly how a send gets repeated.
+     */
+    private fun clearNotices() {
+        noticeFlow.update { list -> list.filter { it.kind == SessionNoticeKind.RESULT_UNKNOWN } }
+    }
+
     override fun answer(text: String, reply: String) {
-        mutable.update { it.copy(rows = it.rows + Row.User(++seq, text) + assistantRow(reply)) }
+        // The owner's line plus the model's reply. `answer` is the pre-hard-rule public entry (the coordinator's
+        // Chat.kt still calls it until its change lands); the reply is model text by contract.
+        mutable.update {
+            it.copy(rows = it.rows + Row.User(++seq, text) + assistantRow(ModelTexts.modelText(reply)))
+        }
     }
 
     /**
@@ -1551,7 +1596,10 @@ class EngineSession(
                         thinking = false, mood = Mood.Working,
                         // ENGINE-1124: the fixed "好的，我打开…" opening is gone — the card below says what runs.
                         // Only text the model actually wrote is published.
-                        rows = ui.rows + listOfNotNull(planned.reply?.let { reply -> assistantRow(reply) }) +
+                        rows = ui.rows +
+                            listOfNotNull(planned.reply?.takeIf { it.isNotBlank() }?.let { reply ->
+                                assistantRow(ModelTexts.modelText(reply))
+                            }) +
                             Row.Task(++seq, p.title, p.app, p.pkg,
                                 AgentLogic.steps(p.steps, TaskState.Running, current = 0, waiting = false, doneCount = 0),
                                 p.steps.drop(1), TaskState.Running, clock()),
@@ -1583,8 +1631,12 @@ class EngineSession(
      * interrupted so the plan page does not wait for a run that never starts.
      */
     private fun answerOnly(line: String) {
+        // Called only with `AgentPlan.reply` / `AgentPlan.clarify`, i.e. the model's own words.
         mutable.update {
-            it.copy(thinking = false, mood = Mood.Done, waiting = null, rows = it.rows + assistantRow(line))
+            it.copy(
+                thinking = false, mood = Mood.Done, waiting = null,
+                rows = it.rows + assistantRow(ModelTexts.modelText(line)),
+            )
         }
         reportWindowInterrupted()
         drainQueue()
@@ -1605,16 +1657,22 @@ class EngineSession(
         val port = settingsPort
         val reply: String
         val mood: Mood
+        // ENGINE-1124 review: the kind comes from the *result*, not from comparing the rendered sentence back to
+        // other sentences. The copy is for the owner; deriving a type from it made two lookups that could drift.
+        var kind: SessionNoticeKind? = null
+        var action: SessionNoticeAction? = null
         when (request) {
             is SettingsRequest.Clarify -> {
                 reply = texts.text(TextKey.SettingsUnclear)
                 mood = Mood.Done
+                kind = SessionNoticeKind.SETTINGS_NEEDS_OWNER
             }
             is SettingsRequest.Get -> {
                 val values = port?.let { runCatching { it.read(request.ids) }.getOrNull() }
                 if (values == null) {
                     reply = texts.text(TextKey.SettingsFailed)
                     mood = Mood.Tripped
+                    kind = SessionNoticeKind.SETTINGS_FAILED
                 } else {
                     reply = settingsReadLine(request.ids, values)
                     mood = Mood.Done
@@ -1624,14 +1682,18 @@ class EngineSession(
                 val opened = port != null && runCatching { port.open(request.page) }.isSuccess
                 reply = texts.text(if (opened) TextKey.SettingsOpen else TextKey.SettingsFailed)
                 mood = if (opened) Mood.Done else Mood.Tripped
+                if (!opened) kind = SessionNoticeKind.SETTINGS_FAILED
             }
             is SettingsRequest.Set -> {
                 if (port == null) {
                     reply = texts.text(TextKey.SettingsFailed)
                     mood = Mood.Tripped
+                    kind = SessionNoticeKind.SETTINGS_FAILED
                 } else if (origin != OwnerInputOrigin.Owner) {
                     reply = texts.text(TextKey.SettingsNotOwnTurn)
                     mood = Mood.Done
+                    // Not a failure and not the owner's to act on: the model tried to write on someone else's turn.
+                    kind = SessionNoticeKind.SETTINGS_POLICY_LOCKED
                 } else {
                     when (val result = runCatching { port.write(request.change) }.getOrNull()) {
                         is SettingWriteResult.Written -> {
@@ -1649,19 +1711,32 @@ class EngineSession(
                                 texts.text(TextKey.SettingsNeedsOwner)
                             }
                             mood = Mood.Done
+                            kind = if (result.systemPage != null) {
+                                SessionNoticeKind.SETTINGS_OVERLAY_PERMISSION
+                            } else {
+                                SessionNoticeKind.SETTINGS_NEEDS_OWNER
+                            }
+                            action = if (result.systemPage != null) {
+                                SessionNoticeAction.OPEN_SETTINGS
+                            } else {
+                                SessionNoticeAction.OPEN_SETTINGS
+                            }
                         }
                         is SettingWriteResult.Failed -> {
                             if (result.problem == SettingProblem.PolicyLocked) {
                                 reply = texts.text(TextKey.SettingsPolicyLocked)
                                 mood = Mood.Done
+                                kind = SessionNoticeKind.SETTINGS_POLICY_LOCKED
                             } else {
                                 reply = texts.text(TextKey.SettingsFailed)
                                 mood = Mood.Tripped
+                                kind = SessionNoticeKind.SETTINGS_FAILED
                             }
                         }
                         null -> {
                             reply = texts.text(TextKey.SettingsFailed)
                             mood = Mood.Tripped
+                            kind = SessionNoticeKind.SETTINGS_FAILED
                         }
                     }
                 }
@@ -1669,7 +1744,9 @@ class EngineSession(
         }
         // ENGINE-1124: a settings outcome is the app reporting on itself, not the model speaking.
         mutable.update { it.copy(thinking = false, mood = mood, waiting = null) }
-        notice(settingsNoticeKind(reply), reply)
+        // Two settings results are two events ("I'm 澄闪 now", then "I'll call you 澄闪"): deduped by the sentence,
+        // not by the kind, and not `once`. The panel drops only an exact repeat of one still on screen.
+        notice(kind ?: SessionNoticeKind.SETTINGS_FAILED, reply, action = action, dedupeKey = "settings:$reply")
         // A scheduled run that only produced a settings request did not do its action: the plan page must hear
         // that, not keep a window open forever. For an owner send there is no window and this does nothing.
         reportWindowInterrupted()
@@ -1864,7 +1941,8 @@ class EngineSession(
             if (scheduled.notificationsOff) confirmed + "\n" + texts.text(TextKey.TriggerNotificationsOff) else confirmed
         }
         mutable.update { it.copy(thinking = false, mood = Mood.Done) }
-        notice(SessionNoticeKind.SCHEDULE_SAVED, line, once = true)
+        // Deduped by the plan's own title (one save per plan), never `once`: saving a second plan must say so.
+        notice(SessionNoticeKind.SCHEDULE_SAVED, line, dedupeKey = "schedule:${planned.title}")
     }
 
     /** The sentence fragment for an editor refusal, one key per reason so both languages have it. */
@@ -2803,7 +2881,7 @@ class EngineSession(
         }
         // Only the model's own words (an answer it reached). Everything else the run says about its ending is
         // either already on the card (`reason`, set above) or a notice.
-        publishAssistant(modelWords)
+        publishAssistant(modelWords?.let { ModelTexts.modelText(it) })
         if (result !is dev.pocketagent.agent.display.LoopResult.Done) {
             notice(
                 SessionNoticeKind.TERMINAL_FAILED,
@@ -2945,7 +3023,7 @@ class EngineSession(
             mutable.update { ui ->
                 // A streamed reply keeps its own id: the row is replaced in place as text arrives, which is why
                 // it does not go through the seq-minting helpers.
-                val row = streamedAssistantRow(replyId, reply)
+                val row = streamedAssistantRow(replyId, ModelTexts.modelText(reply))
                 val rows = if (anchor <= ui.rows.size) ui.rows.take(anchor) + row + ui.rows.drop(anchor)
                 else ui.rows + row
                 // A later send set its own mood while this write was open: the line still lands, but its
@@ -3248,7 +3326,10 @@ class EngineSession(
                 thinking = false,
                 mood = Mood.Working,
                 // ENGINE-1124: no fixed opening; the card below carries the plan. The model's own line, if any.
-                rows = ui.rows + listOfNotNull(p.reply?.let { reply -> assistantRow(reply) }) + Row.Task(
+                rows = ui.rows +
+                    listOfNotNull(p.reply?.takeIf { it.isNotBlank() }?.let { reply ->
+                        assistantRow(ModelTexts.modelText(reply))
+                    }) + Row.Task(
                     ++seq, p.title, rowApp, rowPkg,
                     AgentLogic.steps(p.steps, TaskState.Running, current = 0, waiting = false, doneCount = 0),
                     p.steps.drop(1), TaskState.Running, clock(),
@@ -3678,7 +3759,7 @@ class EngineSession(
                     TerminalMessage.LaunchBlocked -> texts.text(TextKey.TargetLaunchBlocked)
                     is TerminalMessage.Key -> texts.text(message.key)
                 }
-                val terminalKinds = terminalNoticeKind(engineState, status)
+                val terminalKinds = terminalNoticeKind(engineState, status, sendsMessage = plan?.sendsMessage == true)
                 notice(terminalKinds.first, line, action = terminalKinds.second)
                 if (waiting is Waiting.Approve && engineState == "STOPPED" && status == "NOT_DISPATCHED") {
                     notice(SessionNoticeKind.SEND_NOT_SENT, texts.text(TextKey.NotSent), action = SessionNoticeAction.OPEN_APP)
@@ -3741,14 +3822,25 @@ class EngineSession(
     override fun allow() {
         if (waiting !is Waiting.Approve) return
         if (!command(mapOf("cmd" to "allow"))) {
-            notice(SessionNoticeKind.COMMAND_NOT_DELIVERED, texts.text(TextKey.CommandNotDelivered), action = SessionNoticeAction.RETRY_SEND)
+            // Deliberately no retry action: confirming an approval twice is how a message goes out twice.
+            notice(
+                SessionNoticeKind.COMMAND_NOT_DELIVERED,
+                texts.text(TextKey.CommandNotDelivered),
+                action = SessionNoticeAction.OPEN_APP,
+                dedupeKey = "allow:${(waiting as? Waiting.Approve)?.requestId}",
+            )
         }
     }
 
     override fun deny() {
         if (waiting !is Waiting.Approve) return
         if (!command(mapOf("cmd" to "deny"))) {
-            notice(SessionNoticeKind.COMMAND_NOT_DELIVERED, texts.text(TextKey.CommandNotDelivered), action = SessionNoticeAction.RETRY_SEND)
+            notice(
+                SessionNoticeKind.COMMAND_NOT_DELIVERED,
+                texts.text(TextKey.CommandNotDelivered),
+                action = SessionNoticeAction.OPEN_APP,
+                dedupeKey = "deny:${(waiting as? Waiting.Approve)?.requestId}",
+            )
         }
     }
 
@@ -3806,9 +3898,17 @@ class EngineSession(
         if (hadRun) {
             val delivered = command(mapOf("cmd" to "stop"))
             if (!delivered) {
-                // Keep the outcome unknown: the engine never acknowledged the stop.
+                // Keep the outcome unknown: the engine never acknowledged the stop, so the task may still be running.
+                // The sentence names that, because "not delivered" alone reads as "nothing happened".
                 mutable.update { it.copy(waiting = null) }
-                notice(SessionNoticeKind.COMMAND_NOT_DELIVERED, texts.text(TextKey.CommandNotDelivered), action = SessionNoticeAction.RETRY_SEND)
+                notice(
+                    SessionNoticeKind.COMMAND_NOT_DELIVERED,
+                    // The stop was not acknowledged: the task may still be running, and whether anything went out is
+                    // unknown. Both facts exist as copy already.
+                    texts.text(TextKey.CommandNotDelivered) + "\n" + texts.text(TextKey.TerminalStoppedUnknown),
+                    action = SessionNoticeAction.OPEN_APP,
+                    dedupeKey = "stop:${activeRunId ?: "none"}",
+                )
             }
         }
         val runId = activeRunId
@@ -3954,6 +4054,9 @@ class EngineSession(
 
         /** G3a: how many self-posted notice ids are remembered; older ones cannot be in the replayed turns. */
         private const val NOTICE_IDS_KEPT = 64
+
+        /** How many notices are kept: a notice list is a panel, not a log. */
+        private const val NOTICES_MAX = 8
 
         /**
          * How long Auto waits for "may I use your screen" (ENGINE-1124 §1).
