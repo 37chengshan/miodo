@@ -251,4 +251,88 @@ class FileFollowUpStoreTest {
         assertTrue(FollowUpQueue(FileFollowUpQueueStore(file)).changes.value.isEmpty())
         assertTrue(file.exists())
     }
+
+    // ---- c17: the mode chosen with a line survives the queue ----------------------------------------------
+
+    @Test
+    fun aQueuedLineKeepsTheModeTheOwnerChoseForIt() {
+        // The measured bug: `send(text, RunOptions(mode))` during a running task is queued, and the queue kept only
+        // the text — so a long-press "run this one in the foreground" was silently replaced by whatever preference
+        // happened to be set when the queue drained.
+        val file = Files.createTempFile("followups", ".json").toFile()
+        file.delete()
+        val q = FollowUpQueue(FileFollowUpQueueStore(file))
+        q.add(item("a1").copy(modeOverride = dev.pocketagent.agent.RunMode.Foreground))
+
+        // Round-trip through the file, because the queue outlives the process that filled it.
+        val reloaded = FollowUpQueue(FileFollowUpQueueStore(file))
+        val claimed = reloaded.claimNext({ true }, "c").single()
+
+        assertEquals(
+            "the chosen mode survives the disk",
+            dev.pocketagent.agent.RunMode.Foreground,
+            claimed.modeOverride,
+        )
+    }
+
+    @Test
+    fun aLineWithNoChoiceLoadsAsNoChoice() {
+        // A queue file written before c17 has no `modeOverride` at all, and a line typed with no choice has none
+        // either: both mean "the preference at drain time decides", which is the pre-c17 behaviour.
+        val file = Files.createTempFile("followups", ".json").toFile()
+        file.writeText(
+            """[{"id":"a1","conversationId":"c","text":"hi","createdAt":0,"source":"Explicit",
+               "windowKey":null,"checkGoal":null,"targetPkg":null}]""",
+        )
+        val q = FollowUpQueue(FileFollowUpQueueStore(file))
+
+        assertNull("an old file loads with no override", q.changes.value.single().modeOverride)
+    }
+
+    @Test
+    fun reAddingTheSameLineKeepsTheLaterChoice() {
+        // `add` is idempotent by id and replaces the unclaimed item. The replacement must carry the mode too, or an
+        // edit that only re-sends the text would silently drop the mode the owner had just picked.
+        val q = FollowUpQueue()
+        q.add(item("a1").copy(modeOverride = dev.pocketagent.agent.RunMode.VirtualOnly))
+        q.add(item("a1").copy(modeOverride = dev.pocketagent.agent.RunMode.Foreground))
+
+        assertEquals(
+            "the later choice wins, as the text does",
+            dev.pocketagent.agent.RunMode.Foreground,
+            q.changes.value.single().modeOverride,
+        )
+    }
+
+    @Test
+    fun anUnknownModeNameIsDroppedRatherThanGuessed() {
+        // A value renamed or removed between versions must not become some other mode.
+        val file = Files.createTempFile("followups", ".json").toFile()
+        file.writeText(
+            """[{"id":"a1","conversationId":"c","text":"hi","createdAt":0,"source":"Explicit",
+               "windowKey":null,"checkGoal":null,"targetPkg":null,"modeOverride":"Turbo"}]""",
+        )
+        val q = FollowUpQueue(FileFollowUpQueueStore(file))
+
+        assertNull(q.changes.value.single().modeOverride)
+    }
+
+    @Test
+    fun theDrainUsesTheLinesOwnModeOrNoneAtAll() {
+        // The other half of the round-trip: what the queue entry becomes when it starts. A line with a choice runs
+        // in it; a line without one runs in the preference, which is RunOptions' own behaviour.
+        val chosen = QueuedFollowUp("a", "c", "hi", 0L, QueuedSource.Explicit,
+            modeOverride = dev.pocketagent.agent.RunMode.Foreground)
+        val plain = QueuedFollowUp("b", "c", "hi", 0L, QueuedSource.Explicit)
+
+        assertEquals(
+            dev.pocketagent.agent.RunMode.Foreground,
+            QueueDrain.runOptions(chosen).modeOverride,
+        )
+        assertNull(QueueDrain.runOptions(plain).modeOverride)
+        assertEquals(
+            dev.pocketagent.agent.RunMode.Auto,
+            QueueDrain.runOptions(plain).resolveMode(dev.pocketagent.agent.RunMode.Auto),
+        )
+    }
 }

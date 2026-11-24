@@ -57,7 +57,7 @@ internal class DisplayRun(
     private val listTasks: (() -> List<dev.pocketagent.m0c.display.TaskMove.RootTask>?)? = null,
     private val moveTask: ((Int) -> dev.pocketagent.m0c.display.TaskMove.MoveOutcome)? = null,
     /** See [dev.pocketagent.agent.display.DisplayAgentLoop]: the owner answered and the run goes on. */
-    private val afterAnswer: (suspend () -> Unit)? = null,
+    private val afterAnswer: (suspend (pkg: String) -> Unit)? = null,
     /** True while a hand-over is in progress: the app being on the owner's screen is then intended. */
     private val handedOver: () -> Boolean = { false },
     /**

@@ -679,4 +679,66 @@ class OpenAppConnectionTest {
             allowed.needsSwitchTo(observation(Screen().apply { pkg = "com.vivo.launcher" }), display, activePkg = a),
         )
     }
+
+    @Test
+    fun theAnswerHookSeesTheAppTheRunIsOnNow() = kotlinx.coroutines.runBlocking {
+        // c17 item 2: `open_app` moves the run, so the owner's answer must bring back B — the run's current app — not
+        // A, the plan's original package. The old wiring captured the plan's package and pulled the app it had left.
+        var askedFor: String? = null
+        var pending: String? = b
+        current = Screen().apply { pkg = b; labels = listOf("B home") }
+        var engine = RealGate(a).engine
+        val gate = RealGate(a).also { currentGate = it }
+        val wait = object : WaitForOwner {
+            override suspend fun await(
+                reason: dev.pocketagent.obstacle.HumanReason?,
+                question: String?,
+                timeoutMs: Long,
+            ): OwnerAnswer = OwnerAnswer.Handled
+        }
+        // The gate must refuse and open a card, or the answer hook never runs. Wrapping the real submitter keeps
+        // everything else real: the request still goes through the engine, and only the *outcome* is a hand-off.
+        val real = SwappingSubmitter({ engine }, { gateIncarnation() })
+        val submits = object : DisplayActionSubmitter {
+            override fun submit(request: ActionRequest, plannedAt: ObservationStamp): FlowResult {
+                real.submit(request, plannedAt)
+                return FlowResult(TaskState.NEEDS_OWNER, ActionResult(ActionStatus.NOT_DISPATCHED, "sensitive_field"))
+            }
+        }
+        val loop = DisplayAgentLoop(
+            budget = LoopBudget(maxTurns = 6, maxDurationMs = 60_000L),
+            clock = object : dev.pocketagent.contracts.Clock { override fun now(): Long = 1_000L },
+            route = null,
+            observe = { read() },
+            stamp = { read().stampOf() },
+            settle = { read() },
+            // Tap first so the gate can refuse and open a card; then wait.
+            planner = object : DisplayPlanner {
+                override suspend fun next(
+                    userText: String,
+                    nodes: List<PlanningNode>,
+                    done: List<String>,
+                ): DisplayTool {
+                    val ref = nodes.firstOrNull { it.ref != null }?.ref ?: return DisplayTool.Done("done")
+                    return DisplayTool.Tap(ref)
+                }
+            },
+            submitter = submits,
+            displayId = display,
+            packageName = a,
+            emit = { },
+            waitForOwner = wait,
+            waitTimeoutMs = 60_000L,
+            pendingOpen = { pending.also { pending = null } },
+            swapEngineFor = { pkg ->
+                engine = RealGate(pkg).engine
+                true
+            },
+            afterAnswer = { pkg -> askedFor = pkg },
+        )
+
+        loop.run("open b")
+
+        assertEquals("the hook is told the app the run is on now, not the plan's", b, askedFor)
+    }
 }

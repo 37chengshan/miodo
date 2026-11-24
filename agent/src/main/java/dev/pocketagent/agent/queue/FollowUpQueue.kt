@@ -70,6 +70,18 @@ data class QueuedFollowUp(
      * model resolves from the goal when the queue finally drains.
      */
     val targetPkg: String? = null,
+    /**
+     * The mode the owner chose for *this sentence*, when they chose one (c17).
+     *
+     * `send(text, RunOptions(mode))` during a running task is queued, and the queue used to keep only the text —
+     * so a long-press "run this one in the foreground / on the virtual display" was silently replaced by whatever
+     * preference was set when the queue drained. Null means "the owner did not override for this line": the
+     * preference at drain time decides, which is the right answer for a line typed with no choice attached.
+     *
+     * A **new** entry field, so an existing queue file simply has no `modeOverride` and loads as null (the old
+     * behaviour). [RunMode] is stored by name, like [source], so a renamed value is dropped rather than guessed.
+     */
+    val modeOverride: dev.pocketagent.agent.RunMode? = null,
     val claimed: Boolean = false,
 )
 
@@ -120,6 +132,9 @@ class FileFollowUpQueueStore(private val file: File) : FollowUpQueueStore {
                     windowKey = (o["windowKey"] as? JsonValue.JsonString)?.value,
                     checkGoal = (o["checkGoal"] as? JsonValue.JsonString)?.value,
                     targetPkg = (o["targetPkg"] as? JsonValue.JsonString)?.value,
+                    // A file written before c17 has no key at all: null, which is the pre-c17 behaviour.
+                    modeOverride = (o["modeOverride"] as? JsonValue.JsonString)?.value
+                        ?.let { name -> dev.pocketagent.agent.RunMode.entries.firstOrNull { it.name == name } },
                 )
             }.distinctBy { it.id }
         }.getOrElse {
@@ -147,6 +162,7 @@ class FileFollowUpQueueStore(private val file: File) : FollowUpQueueStore {
                         "windowKey" to (q.windowKey?.let { JsonValue.JsonString(it) } ?: JsonValue.JsonNull),
                         "checkGoal" to (q.checkGoal?.let { JsonValue.JsonString(it) } ?: JsonValue.JsonNull),
                         "targetPkg" to (q.targetPkg?.let { JsonValue.JsonString(it) } ?: JsonValue.JsonNull),
+                        "modeOverride" to (q.modeOverride?.let { JsonValue.JsonString(it.name) } ?: JsonValue.JsonNull),
                     )
                 },
             ),
