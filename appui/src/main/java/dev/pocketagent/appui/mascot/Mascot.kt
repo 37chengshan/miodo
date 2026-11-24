@@ -192,7 +192,7 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
                 // Out of decoders: hold the first frame and take the next one that frees up, rather than stay still for good.
                 while (!MascotClips.slots.tryAcquire()) kotlinx.coroutines.delay(500) // clock: waiting for a decoder
                 acquired = true
-                clip = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { MascotClip.open(ctx.assets, c.path, software) }
+                clip = ioToTheEnd { runCatching { MascotClip.open(ctx.assets, c.path, software) }
                     .onFailure { android.util.Log.w("MascotClip", "no decoder for ${c.path} (software=$software)", it) }.getOrNull() }
                     ?: continue
                 if (!isActive) return@LaunchedEffect
@@ -226,7 +226,7 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
                 }
                 if (ended && !c.loop && !playing.broken) { finished(); return@LaunchedEffect }
             } finally {
-                clip?.let { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { it.close() } }
+                clip?.let { ioToTheEnd { it.close() } }
                 if (acquired) MascotClips.slots.release()
             }
         }
@@ -245,6 +245,15 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
         frame?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
     }
 }
+
+/**
+ * [block] on the IO dispatcher, and the caller goes on after it even when it has been cancelled.
+ *
+ * `withContext(NonCancellable + Dispatchers.IO)` does not do that: a change of dispatcher checks the caller's own job on
+ * the way back and throws there. In the player's finally that skipped giving back its place among the four decoders, so
+ * every change of face lost one and after four of them she stood still for good (tt 11-24, 5560).
+ */
+internal suspend fun <T> ioToTheEnd(block: () -> T): T = withContext(kotlinx.coroutines.NonCancellable) { withContext(Dispatchers.IO) { block() } }
 
 /** Below this drawn size a mascot shows its first frame only. */
 private val ANIMATE_MIN = 48.dp
