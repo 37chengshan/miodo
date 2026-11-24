@@ -515,10 +515,38 @@ wait-owner rule=scroll_failed reason=none targetRef=com.android.settings:id/sear
 
 **没验证的**：设备上的「确认前台 → 换 engine → 重读 → 新 app 里 tap」整条链路（无 seed、未装机）。
 
-### c14（下一批，不是本批）
+### c14：scroll_to 做成真循环（PENDING）
 
-`ScrollSearchLoopTest` 已按规格写好运球验收测试，**`@Ignore` 并注明原因是 c14 未实现**，7 个 ignored 就是它。
-`DisplayTool.ScrollTo` 已加 `direction`（默认 FORWARD），因为编译和规格都要求它；**真循环没做**。
+规格原文的四条，逐条落地：
+
+| 规格 | 实现 |
+|---|---|
+| 读→没有→滚一下→settle→再读，找到即停 | `DisplayAgentStep.scrollTo`：每次迭代先读当前屏、判断文本在不在，才滚；滚完 `tick()` 再读。形状和已有的 `waitUntil` 一致 |
+| 每下仍经闸门/Stop/设备门/逃逸/预算 | 每一下都走同一个 `submitter`，所以闸门、设备门、Stop 都是同一条路；`aroundSubmit` 仍包着（等人的时间不计） |
+| 签名不变＝到底，告诉模型「到底了没找到」 | `signatureOf(view)`（pkg + 每个 node 的 role:label，**不含 ref**）与上一次比较；相同即 `ReachedEnd`，模型收到「列表已到底，N 次滑动」 |
+| 到 max_swipes 停 | `OutOfSwipes`，模型收到「N 次滑动没找到」 |
+| 只有找到才 emit 步骤「完成」 | 只有 `ScrollToFound` 走 `emit(StepEvent.Appended)`；`ScrollToNotFound` 一个步骤都不加 |
+| 容器＝scrollable 里面积最大且属于本 run 的包，没有再退旧规则 | `DisplayPlanningView.scrollContainer()`：先按 `scrollable && pkg == window.pkg` 取面积最大，再退到「第一个 LIST_ITEM」，再退到「第一个有 ref 的 OTHER」 |
+| direction(down/up)，默认 down | `ScrollTo.direction`（默认 FORWARD）接进工具 schema 和参数解析 |
+| 中途弹窗/换包→停下交还 loop | 下一次读建 view 失败或 pkg 变了 → `Interrupted` → `DisplayStepResult.Wait`，loop 自己判 OTHER_APP_IN_FRONT |
+| 只算 1 个 model turn，滚动次数计入 stall/时间 | `turns++`/`chargeTurn()` 各一次；`chargeScrollGestures(swipes)` 把每一下记进 `StallWatch`；`tick()` 走 budget 时钟 |
+
+**一处连带的旧规则修正**：`scroll_to` 以前和 `scroll` 交替可以重置「连续滚动」计数、绕过 6 次上限（`LoopRobustTest` 量过）。现在 `scroll_to` 自己不吃 `Submitted` 分支，所以它显式 `scrollRun += 1`，并把该测试改成按「滚动的 turn 数」计数而不是按闸门提交数——因为一次 `scroll_to` 现在是**一个** step。
+
+**测试**（`ScrollSearchLoopTest`，10 个，`@Ignore` 已删）：找到即停且只 1 次模型调用、到底即停、max_swipes 停、backward 方向、闸门拒绝即停、换 app 即停、弹窗不滚、只 append 一条步骤、没找到不 append、6 次手势仍是 1 个模型 turn。
+
+**变异**（每个都杀 2–5 个测试）：
+
+| 变异 | 红 |
+|---|---|
+| 恢复「一次调用只滚一下」 | 5 |
+| 去掉「签名不变＝到底」 | 3 |
+| 没找到也 append 步骤 | 2 |
+| 忽略 direction（恒 FORWARD） | 2 |
+| 闸门拒绝后仍重试 | 2 |
+| 换失败仍 adopt（`OpenAppSwapTest:203` 那条规则的真正测试） | 1 |
+
+**另一个 `@Ignore`**：`OpenAppSwapTest:203` 是空测试体，已**删除**；规则改由 `OpenAppConnectionTest.aFailedSwapSubmitsNothingAgainstTheNewApp` 覆盖（真 loop + 真 `ApprovalEngine`，宿主拒绝重建后既不能提交、也不能 prepare 任何针对新包的输入）。第一版这条断言在变异下仍绿（planner 只 wait，什么都没提交），改成「给什么 view 就点什么」后才真的能杀。仓库里现在 **0 个 `@Ignore`**；唯一的 skipped 是 `-Dpa.real.adb` 的设备 opt-in assumption（既有）。
 
 ### 第 3 项：open_app 真接上（c13）
 

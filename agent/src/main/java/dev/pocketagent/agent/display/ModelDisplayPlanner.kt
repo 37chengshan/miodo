@@ -473,7 +473,16 @@ internal class ModelDisplayPlanner(
             // Blank text falls back to Wait rather than scrolling to "": an empty search would swipe the whole
             // budget looking for nothing.
             "scroll_to" -> args.optString("text").takeIf { it.isNotBlank() }?.let {
-                DisplayTool.ScrollTo(it, maxSwipes = args.optInt("max_swipes", 12).coerceIn(1, 40))
+                DisplayTool.ScrollTo(
+                    text = it,
+                    maxSwipes = args.optInt("max_swipes", 12).coerceIn(1, 40),
+                    // c14: where the content goes, the same vocabulary as `scroll`. Anything unrecognised is "further
+                    // down the page", which is what an unqualified "scroll to it" means.
+                    direction = when (args.optString("direction").lowercase()) {
+                        "up", "backward", "back" -> ScrollDirection.BACKWARD
+                        else -> ScrollDirection.FORWARD
+                    },
+                )
             } ?: DisplayTool.Wait
             "set_alarm" -> {
                 val hour = args.optInt("hour", -1)
@@ -720,8 +729,10 @@ internal class ModelDisplayPlanner(
             ToolSpec("wait", "Wait for the screen to change.", """{"type":"object","properties":{}}"""),
             ToolSpec(
                 "scroll_to",
-                "Scroll until this text is visible. Do not guess where it is: this reads after every swipe.",
-                """{"type":"object","properties":{"text":{"type":"string"},"max_swipes":{"type":"integer"}},"required":["text"]}""",
+                "Scroll until this text is visible. Do not guess where it is: this reads after every swipe and " +
+                    "stops when the text appears, when the list ends, or after max_swipes. Use direction=\"up\" to " +
+                    "look back up the page.",
+                """{"type":"object","properties":{"text":{"type":"string"},"max_swipes":{"type":"integer"},"direction":{"type":"string","enum":["down","up"]}},"required":["text"]}""",
             ),
             ToolSpec(
                 "wait_until",

@@ -1260,6 +1260,10 @@ internal class DisplayAgentLoop(
                 is DisplayStepResult.ScrollToFound -> {
                     emit(StepEvent.Appended(runId, result.line))
                     done += result.line
+                    // A search is a run of swipes, so it counts as one toward the "scrolling in a row" cap: without
+                    // this, alternating `scroll` and `scroll_to` reset the counter and dodged the cap the cap exists
+                    // to enforce (LoopRobustTest measures it).
+                    scrollRun += 1
                     // One model turn, however many swipes: the budget pays for the decision, not for the gestures.
                     // The swipes are counted against the stall watch and the run's clock instead (c14).
                     turns++
@@ -1271,6 +1275,7 @@ internal class DisplayAgentLoop(
                 // c14: it looked and it is not there. The model is told which way it ended, so the next turn is a
                 // different move rather than the same search again. No step is appended: nothing was achieved.
                 is DisplayStepResult.ScrollToNotFound -> {
+                    scrollRun += 1
                     nudge = if (result.reachedEnd) {
                         "scroll_to: \"${result.text}\" is not on this screen and the list has ended (${result.swipes} " +
                             "swipes). Do not search for it again here; ask the owner or finish."

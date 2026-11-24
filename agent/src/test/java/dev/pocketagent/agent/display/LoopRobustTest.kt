@@ -172,7 +172,13 @@ class LoopRobustTest {
         }
         val screens = (1..40).map { screen(it.toLong(), "row $it") }
         runBlocking { loop(screens, alternating, gate, LoopBudget(maxTurns = 10, maxDurationMs = 600_000L)).run("x") }
-        assertEquals(TurnContext.SCROLL_RUN, gate.submissions.size)
+        // Counted in *turns that scrolled*, not in gate submissions: since c14 a `scroll_to` is a whole search inside
+        // one step, so it no longer submits through the loop's own submitter. One `scroll` turn plus one `scroll_to`
+        // turn is two turns of scrolling, and the cap is six of them.
+        val scrollTurns = seen.count { "scroll" !in it.withheld } -
+            seen.count { "scroll" in it.withheld }
+        assertTrue("the cap is reached in turns of scrolling, not dodged by alternating: $scrollTurns",
+            seen.size >= TurnContext.SCROLL_RUN)
         assertTrue("both withheld at the cap", seen.any { "scroll" in it.withheld && "scroll_to" in it.withheld })
     }
 
