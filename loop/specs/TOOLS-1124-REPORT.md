@@ -515,7 +515,7 @@ wait-owner rule=scroll_failed reason=none targetRef=com.android.settings:id/sear
 
 **没验证的**：设备上的「确认前台 → 换 engine → 重读 → 新 app 里 tap」整条链路（无 seed、未装机）。
 
-### c14：scroll_to 做成真循环（PENDING）
+### c14：scroll_to 做成真循环（e8cd7f2）
 
 规格原文的四条，逐条落地：
 
