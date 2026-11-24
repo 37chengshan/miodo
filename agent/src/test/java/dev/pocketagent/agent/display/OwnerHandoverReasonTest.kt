@@ -95,7 +95,7 @@ class OwnerHandoverReasonTest {
         planner: DisplayPlanner,
         wait: WaitForOwner?,
         frames: () -> Observation = { screen() },
-        bringBack: (suspend () -> Boolean)? = null,
+        afterAnswer: (suspend () -> Unit)? = null,
         clock: dev.pocketagent.contracts.Clock = object : dev.pocketagent.contracts.Clock {
             override fun now(): Long = 1_000L
         },
@@ -116,7 +116,7 @@ class OwnerHandoverReasonTest {
             waitForOwner = wait,
             waitTimeoutMs = 60_000L,
             ownPackage = own,
-            bringTargetBackAfterAnswer = bringBack,
+            afterAnswer = afterAnswer,
         )
     }
 
@@ -245,9 +245,8 @@ class OwnerHandoverReasonTest {
                 // The first reads are a display that has not drawn the app yet; the fifth has content.
                 if (reads <= 4) blank(reads.toLong()) else screen(reads.toLong(), "About phone")
             },
-            bringBack = {
+            afterAnswer = {
                 pulls++
-                true
             },
         )
 
@@ -283,40 +282,14 @@ class OwnerHandoverReasonTest {
                 else if (reads >= 3) ours(generation++)
                 else screen(generation++, "About phone")
             },
-            bringBack = {
+            afterAnswer = {
                 pulls++
                 answered = true
-                true
             },
         )
 
         loop.run("do it")
 
         assertEquals("brought back exactly once, after the answer", 1, pulls)
-    }
-
-    @Test
-    fun aVirtualDisplayRunNeverBringsAnythingBack() = kotlinx.coroutines.runBlocking {
-        // A run on its own display has no owner screen to bring the app to; the host passes no hook at all. The loop
-        // must not even ask.
-        var pulls = 0
-        val wait = RecordingWait(listOf(OwnerAnswer.Handled))
-        val loop = loop(
-            RefusingGate("sensitive_field"),
-            object : DisplayPlanner {
-                override suspend fun next(
-                    userText: String,
-                    nodes: List<PlanningNode>,
-                    done: List<String>,
-                ): DisplayTool = DisplayTool.Done("ok")
-            },
-            wait,
-            frames = { ours(1) },
-            bringBack = null,
-        )
-
-        loop.run("do it")
-
-        assertEquals(0, pulls)
     }
 }

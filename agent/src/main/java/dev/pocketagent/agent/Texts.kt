@@ -448,7 +448,6 @@ enum class TextKey {
     /** "I need the verification code." */
     OwnerReasonCode,
 
-
     /** "I couldn't move the app to your screen. Use the live view to do it here, then tap Handled." */
     OwnerMoveFailed,
 

@@ -56,13 +56,8 @@ internal class DisplayRun(
     private val neverAdopted: Set<String>? = null,
     private val listTasks: (() -> List<dev.pocketagent.m0c.display.TaskMove.RootTask>?)? = null,
     private val moveTask: ((Int) -> dev.pocketagent.m0c.display.TaskMove.MoveOutcome)? = null,
-    /**
-     * c16 F3: bring the task's app back in front when the owner is sitting in our own window.
-     *
-     * The shell and the lease live with the caller, which is why this is a hook rather than a call here. Null means
-     * the host cannot move a task, and the loop then waits for the owner explicitly.
-     */
-    private val bringTargetBackAfterAnswer: (suspend () -> Boolean)? = null,
+    /** See [dev.pocketagent.agent.display.DisplayAgentLoop]: the owner answered and the run goes on. */
+    private val afterAnswer: (suspend () -> Unit)? = null,
     /** True while a hand-over is in progress: the app being on the owner's screen is then intended. */
     private val handedOver: () -> Boolean = { false },
     /**
@@ -182,9 +177,9 @@ internal class DisplayRun(
         }
         val loop = DisplayAgentLoop(
             observer = observer,
+            afterAnswer = afterAnswer,
             // §3: judge before every read, and move the task here so the loop only has to decide what a verdict
             // means. A move that cannot run (no lease shell any more) is still an attempt — it was made.
-            bringTargetBackAfterAnswer = bringTargetBackAfterAnswer,
             watchForEscape = escape?.let { watcher ->
                 {
                     // An unreadable listing is "no evidence", not "no escape": the watcher treats it as Fine.

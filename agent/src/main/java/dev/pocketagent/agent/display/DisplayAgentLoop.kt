@@ -356,17 +356,10 @@ internal class DisplayAgentLoop(
      */
     private val watchForEscape: (() -> EscapedApp.Verdict)? = null,
     /**
-     * Brings the task's app back to the front **after the owner has just answered** (c16 F3, rewritten in c16b).
-     *
-     * The measured report: the owner pressed "handled it" while still in our own window, and the loop went on reading
-     * a screen that was not the task's. The narrow rule matters as much as the fix: this is called *only* from the
-     * owner's answer — never from a blind or blank read — because a cold start's first frame is also "our app in
-     * front", and pulling there (or worse, asking a person about it) would hit every ordinary slow page. A run on a
-     * virtual display never calls it either: the task's app is not on the owner's screen to be brought forward.
-     *
-     * Null (the default) means the host cannot launch on MAIN; every existing caller and test is unchanged.
+     * Called once when the owner has answered and the run goes on (c16): the host puts the task's app back in front
+     * if our own chat is. Never called from a blind read — a cold start is blind too. Null: nothing to do.
      */
-    private val bringTargetBackAfterAnswer: (suspend () -> Boolean)? = null,
+    private val afterAnswer: (suspend () -> Unit)? = null,
     /** M06b: the capture bound to the current observation, asked once per turn for a vision-only screen. */
     private val visionBound: (suspend (dev.pocketagent.contracts.Observation) -> dev.pocketagent.agent.vision.FrameOutcome?)? = null,
     /** M06b: the display lease the run holds; the gate refuses a picture without it. */
@@ -1350,9 +1343,7 @@ internal class DisplayAgentLoop(
                         answer is OwnerAnswer.Skipped && result.reason != null -> result.question to OWNER_SKIPPED_CHECK
                         else -> result.question to OWNER_HANDLED
                     }
-                    // c16b F3: the owner answered while possibly still in our own window. Bring the app back once,
-                    // here — the only place that knows a person just answered.
-                    bringBackIfOursIsInFront(observation)
+                    afterAnswer?.invoke()
                     // W1d+W2a: answering may have involved unlocking the phone, so the next read is taken after
                     // the gate says it is usable — never planned against the screen that went dark while the owner
                     // was being asked. A refused answer ends the run the same way an ordinary lock does.
@@ -1567,9 +1558,7 @@ internal class DisplayAgentLoop(
                                     // an unlock), then let the model look again. Nothing is re-dispatched here.
                                     turns++
                                     chargeTurn()
-                                    // c16b F3: the app may be behind our own window because the owner answered the
-                                    // card and stayed here. Ask for it back before deciding whether the screen moved.
-                                    bringBackIfOursIsInFront(observation)
+                                    afterAnswer?.invoke()
                                     val before = signatureOf(observation)
                                     when (checkDevice()) {
                                         DeviceGateAnswer.Blocked -> return LoopResult.HandedBack(LoopHandback.LOCKED)
@@ -1705,28 +1694,6 @@ internal class DisplayAgentLoop(
         meter?.spendTurns(1)
     }
 
-    /**
-     * After the owner's answer: if **our own window** is in front, ask the host to bring the task's app back (c16b).
-     *
-     * Called from exactly the two places an answer arrives, and nowhere else. The narrowness is the requirement: a
-     * blind or blank read happens on every cold start, so pulling there would launch apps on ordinary slow pages and
-     * — with an "ask the owner" fallback — put a card up for a phone that was merely loading. A virtual-display run
-     * has no hook at all (the app is not on the owner's screen to be brought forward).
-     *
-     * Returns true when the app was brought back, so the caller knows the screen in hand is stale.
-     */
-    private suspend fun bringBackIfOursIsInFront(observation: Observation): Boolean {
-        val hook = bringTargetBackAfterAnswer ?: return false
-        // The screen in hand was read *before* the answer, so it says where the run was, not where the owner is. Read
-        // again — this is one read, not a stretch — and only then decide.
-        val now = settle()
-        val front = dev.pocketagent.engine.ObservationFacts.foregroundPackage(now) ?: return false
-        if (front != ownPackage) return false
-        val moved = runCatching { hook() }.getOrDefault(false)
-        DisplayPlanningView.logger("owner-answered front=$front broughtBack=$moved pkg=$packageName")
-        return moved
-    }
-
     private suspend fun awaitOwner(reason: HumanReason?, question: String?, detail: String? = null): OwnerAnswer? {
         val port = waitForOwner ?: return null
         return whileWaitingOnAPerson {
@@ -1737,7 +1704,6 @@ internal class DisplayAgentLoop(
         }
     }
 
-    /** The reason a gate refusal is a hand-over, in the owner's terms. */
     /**
      * The structured reason a stopped step is waiting on the owner, when the gate named one of the human kinds.
      *

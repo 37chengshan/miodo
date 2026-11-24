@@ -15,6 +15,8 @@ sealed interface StepEvent {
 
     data class Planned(override val runId: String, val list: List<String>) : StepEvent
     data class Appended(override val runId: String, val text: String) : StepEvent
+    /** The next app of a multi-app task is in front: what was under way is done, and this is under way now. */
+    data class Entered(override val runId: String, val text: String) : StepEvent
     data class Inserted(
         override val runId: String,
         /**
@@ -59,6 +61,14 @@ internal fun StepEvent.applyTo(steps: List<Step>): List<Step> = when (this) {
     is StepEvent.Appended -> steps.filter { it.state != StepState.Waiting }
         .map { if (it.state == StepState.Current) it.copy(state = StepState.Done) else it } +
         Step(text, StepState.Done)
+    // Idempotent: a stage continued on another screen enters its own line again.
+    is StepEvent.Entered -> if (steps.any { it.state == StepState.Current && it.text == text }) {
+        steps
+    } else {
+        steps.filter { it.state != StepState.Waiting }
+            .map { if (it.state == StepState.Current) it.copy(state = StepState.Done) else it } +
+            Step(text, StepState.Current)
+    }
     is StepEvent.Inserted -> {
         val kind = when (reason) {
             StepInsertionReason.Interruption -> StepKind.Inserted

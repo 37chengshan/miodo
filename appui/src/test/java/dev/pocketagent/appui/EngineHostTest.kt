@@ -1,0 +1,45 @@
+package dev.pocketagent.appui
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import dev.pocketagent.agent.AgentPlan
+import dev.pocketagent.agent.PlanContext
+import dev.pocketagent.agent.Planner
+import dev.pocketagent.agent.RunMode
+import dev.pocketagent.agent.RunOptions
+import dev.pocketagent.appui.ui.RunModePref
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** The mode the owner picked is the mode the engine runs: the switch was shown and stored, and never read. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class EngineHostTest {
+    private val app: Context = ApplicationProvider.getApplicationContext()
+    private val never = object : Planner {
+        override fun plan(userText: String, context: PlanContext): AgentPlan { java.util.concurrent.CountDownLatch(1).await(); error("unreached") }
+    }
+
+    @Test
+    fun `each stored mode is the mode a send runs in`() = RunMode.entries.forEach { mode ->
+        RunModePref.set(app, mode)
+        val session = engineSession(app, never)
+        session.send("open Clock")
+        assertEquals(mode, session.activeRunMode)
+        session.close()
+    }
+
+    @Test
+    fun `a one-off choice wins for that send, and a queued line does not change it`() {
+        RunModePref.set(app, RunMode.Auto)
+        val session = engineSession(app, never)
+        session.send("open Clock", RunOptions(RunMode.Foreground))
+        assertEquals(RunMode.Foreground, session.activeRunMode)
+        session.send("then Settings")
+        assertEquals(RunMode.Foreground, session.activeRunMode)
+        session.close()
+    }
+}

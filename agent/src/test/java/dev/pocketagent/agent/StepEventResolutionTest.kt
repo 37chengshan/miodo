@@ -43,4 +43,20 @@ class StepEventResolutionTest {
         val planned = StepEvent.Planned("r1", listOf("打开设置"))
         assertEquals(planned, planned.resolved(FixedTexts))
     }
+
+    @Test
+    fun `the next app's line closes the one under way`() {
+        val opening = listOf(Step("Open Clock", StepState.Current), Step("Open Settings", StepState.Waiting))
+        val entered = StepEvent.Entered("r1", "Open Settings").applyTo(opening)
+        assertEquals(
+            listOf(Step("Open Clock", StepState.Done), Step("Open Settings", StepState.Current)), entered,
+        )
+        // Continued on another screen, it enters again: one line, not two.
+        assertEquals(entered, StepEvent.Entered("r1", "Open Settings").applyTo(entered))
+        // What it then does closes it like any step under way.
+        assertEquals(
+            listOf(StepState.Done, StepState.Done, StepState.Done),
+            StepEvent.Appended("r1", "Tapped About").applyTo(entered).map { it.state },
+        )
+    }
 }

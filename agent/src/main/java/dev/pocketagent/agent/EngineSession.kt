@@ -1605,7 +1605,6 @@ class EngineSession(
         if (text.isBlank()) return
         // A run frozen on a question takes the next line as its answer: it is the reply the card asked for, not a new
         // task to queue behind the run that is waiting for it (which would wait forever). Checked before the queue.
-        activeRunMode = options.resolveMode(preferredRunMode())
         if (addUserRow && waitingFlow.value?.actions?.contains(WaitingForOwner.Action.Answer) == true) {
             mutable.update { it.copy(rows = it.rows + Row.User(++seq, text)) }
             answerOwner(text)
@@ -1619,6 +1618,8 @@ class EngineSession(
             enqueue(text, QueuedSource.Explicit)
             return
         }
+        // Only a line that starts something: an answer or a queued line must not move the run that is planning.
+        activeRunMode = options.resolveMode(preferredRunMode())
         // W4a: "记住…" and "忘掉…" are answered here, before the model is asked. They are not tasks — nothing is
         // opened and no screen is read — and asking the planner first would cost a call and then have to undo
         // whatever the model invented. A sentence this does not recognise falls through exactly as before.
@@ -2630,29 +2631,10 @@ class EngineSession(
                     rebuildEngineFor = { target ->
                         rebuildEngineFor(target, service, displayId, runId)
                     },
-                    // c16b F3: only after the owner has answered, only on the owner's own screen, and only when the
-                    // window in front is ours. Everything else is the ordinary read path, untouched.
-                    bringTargetBackAfterAnswer = if (runDisplay == dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
-                        {
-                            val front = runCatching {
-                                service.frontPackageOnDisplay(dev.pocketagent.contracts.MAIN_DISPLAY_ID)
-                            }.getOrNull()
-                            if (front != context.packageName) {
-                                true   // not us in front: nothing to bring back, and the read will say so
-                            } else {
-                                launchPkgOnMainForStage(
-                                    service = service,
-                                    pkg = p.pkg,
-                                    runId = runId,
-                                    stillRunning = { activeRunId == runId },
-                                ).also { moved ->
-                                    Log.i("EngineSession", "owner-answered pkg=${p.pkg} broughtBack=$moved front=$front")
-                                }
-                            }
-                        }
-                    } else {
-                        null
-                    },
+                    // c13c K2: what `open_app` just confirmed in front, for the loop's next read to adopt.
+                    takePendingOpen = { takePendingOpen() },
+                    neverAdopted = neverAdopted,
+                    afterAnswer = bringBackAfterAnswer(service, displayId, p.pkg, runId),
                     sendOutcome = settlement.wrap(::finishSend),
                     planner = plannerForLoop,
                     displayId = displayId,
@@ -3278,6 +3260,7 @@ class EngineSession(
             listTasks = null,
             moveTask = null,
             handedOver = { handedOverTask != null },
+            afterAnswer = bringBackAfterAnswer(service, displayId, plan.pkg, runId),
             runId = runId,
             observer = observer,
             budget = remainingBudget,
@@ -3940,7 +3923,7 @@ class EngineSession(
             if (steps == task.steps) return@update ui
             // Once the loop acts, what it did is the list: the plan's later steps were a guess made before the
             // screen was read, and leaving them under the real actions shows two versions of the same task.
-            val upcoming = if (event is StepEvent.Appended) emptyList() else task.upcoming
+            val upcoming = if (event is StepEvent.Appended || event is StepEvent.Entered) emptyList() else task.upcoming
             // A verified action after an approval means the owner answered and it happened: the card is no longer
             // waiting on them.
             val answered = event is StepEvent.Appended && ui.waiting is Waiting.Approve
@@ -4085,6 +4068,8 @@ class EngineSession(
                     return@launch
                 }
                 val onMain = displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID
+                // As a one-app task does: the mode pill, the live window and the floating ball all read it.
+                publishScreenStatus(if (onMain) ScreenActual.Main else ScreenActual.Virtual)
                 if (screen.lease != null) startLiveStream(runId, screen.lease, service)
                 val observer = dev.pocketagent.agent.display.RunObserver(
                     store = recordStore,
@@ -4121,6 +4106,7 @@ class EngineSession(
                     // M07b: the verification read is the *display's* front, not one engine's fixed target.
                     observe = { display -> runCatching { service.observeStageDisplay(display, runId, 1L) }.getOrNull() },
                     runStep = { input ->
+                        if (input.ordinal > 0) applyStep(StepEvent.Entered(runId, input.subtask.title))
                         runCrossAppSubtask(service, input.displayId, p, input, runId, observer, wallClock, stagedMeter, goal = userText)
                     },
                     // 5560: a stage that stopped before B left nothing in logcat to say why.
@@ -4379,6 +4365,27 @@ class EngineSession(
     }
 
     /**
+     * On the owner's own screen, an answer given in our chat leaves our chat in front: the app goes back there once.
+     *
+     * `chatVisible`, not a screen read: the reader leaves our own windows out, so it can never see us in front.
+     * Null on a virtual display, where the app never left.
+     */
+    private fun bringBackAfterAnswer(
+        service: dev.pocketagent.m0c.M0cService,
+        displayId: Int,
+        pkg: String,
+        runId: String,
+    ): (suspend () -> Unit)? {
+        if (displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID) return null
+        return {
+            if (chatVisible()) {
+                val back = launchPkgOnMainForStage(service, pkg, runId, stillRunning = { activeRunId == runId })
+                Log.i("EngineSession", "owner-answered pkg=$pkg broughtBack=$back")
+            }
+        }
+    }
+
+    /**
      * b13 item 2: opens a stage's app on the owner's own screen and waits until it is really in front.
      *
      * The lease-shell launcher only reaches a hidden display; on MAIN the app starts with the ordinary launcher and
@@ -4513,6 +4520,7 @@ class EngineSession(
             budget = meter.budgetForNextSegment(),
             budgetMeter = meter,
             actionIdPrefix = "vd-s${input.ordinal}",
+            afterAnswer = bringBackAfterAnswer(service, displayId, input.pkg, runId),
         )
         return when (val result = run.run(prompt)) {
             is dev.pocketagent.agent.display.LoopResult.Done -> {
