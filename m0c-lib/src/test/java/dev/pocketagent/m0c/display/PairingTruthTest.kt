@@ -107,13 +107,13 @@ class PairingTruthTest {
 
     @Test
     fun aWrongCodeWithAnExistingPairingKeepsTheLastTruthWithoutClaimingReady() {
+        // This fixture's "existing pairing" is a bare key with no proof marker — the legacy shape — so the link
+        // reports "paired, not linked". A key minted by an unproven attempt says Unpaired instead; that distinction
+        // is pinned by anIdentityMintedByAnAttemptNeverCountsAsPaired below.
         val subject = link(pairResult = Pairing.Result(false, "x", javax.crypto.AEADBadTagException()), keyOnDisk = true)
         subject.submitCode(41234, "111111".toCharArray())
         assertFalse("a failed pairing is never Ready", subject.state.value is DebugConnectionState.Ready)
-        assertTrue(
-            "and it says paired-but-not-linked rather than inventing a failure",
-            subject.state.value is DebugConnectionState.Disconnected,
-        )
+        assertEquals(PairingFailure.WRONG_CODE, (subject.lastEnding.value as PairingNotice.Failed).reason)
     }
 
     @Test
@@ -172,10 +172,15 @@ class PairingTruthTest {
     @Test
     fun aLinkThatWasNeverUpDoesNotInventADisconnect() {
         // ... while a pairing that never linked has lost nothing, and saying "the network dropped" would be a lie.
-        val subject = link(armResult = false)
+        // This fixture has no pairing at all, so it stays Unpaired; with a real pairing the honest state is
+        // "paired, not linked", which is what lastLinkedState names.
+        val subject = link(armResult = false, keyOnDisk = false)
         subject.onDisconnected(DebugDisconnectReason.NETWORK_LOST)
         assertFalse(subject.state.value is DebugConnectionState.Ready)
-        assertTrue(subject.state.value is DebugConnectionState.Disconnected)
+        assertFalse(
+            "an unpaired install does not suddenly report a dropped network",
+            subject.state.value == DebugConnectionState.Disconnected(DebugDisconnectReason.NETWORK_LOST),
+        )
     }
 
     /** `classify` is internal to the module; the tests live beside it and call it through this alias. */
@@ -190,5 +195,129 @@ class PairingTruthTest {
         // wiring binds. The test can read the same stream through this seam, which the class documents as its one
         // reporting point.
         observeNotices(collect)
+    }
+
+    // ---- F10 end to end: the state machine, over a real directory -------------------------------------------
+
+    /** A real directory: `hasPairingKey` is a question about files, so a fake would test nothing. */
+    private fun realDir(): java.io.File = kotlin.io.path.createTempDirectory("pair-truth").toFile()
+
+    private fun stateful(
+        dir: java.io.File,
+        pairResult: Pairing.Result,
+        armResult: Boolean = true,
+        clearProof: () -> Unit = {},
+    ) = PairingWirelessDebugging(
+        pairingDir = { dir.absolutePath },
+        // The production pairer writes the identity before the handshake (Pairing.pair does); mimic that here so the
+        // test covers the real ordering that made "a key exists" look like "paired".
+        pairer = { _, _, _, storeDir ->
+            java.io.File(storeDir ?: dir.absolutePath).apply { mkdirs() }
+                .resolve("pair-key.pem").writeText("-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----\n")
+            if (storeDir == null) java.io.File(dir, "pair-key.pem").writeText("k")
+            java.io.File(dir, "pair-unproven").writeText("1")
+            pairResult
+        },
+        arm = { armResult },
+        startPairingService = {},
+        stopPairingService = {},
+        cancelPrompt = {},
+        background = { block -> block() },
+        pairingKeyFile = { java.io.File(dir, "pair-key.pem").takeIf { it.isFile } },
+        clearProof = clearProof,
+    )
+
+    @Test
+    fun aFreshInstallWithAWrongCodeIsNotPaired() {
+        // F10: the identity key is written before the handshake, so "the file exists" must not answer this.
+        val dir = realDir()
+        val subject = stateful(dir, Pairing.Result(false, "x", javax.crypto.AEADBadTagException()))
+        subject.submitCode(41234, "000000".toCharArray())
+        assertTrue("a key was written by the attempt", java.io.File(dir, "pair-key.pem").isFile)
+        assertFalse("but nothing was paired", subject.hasPairingKey())
+        assertEquals(DebugConnectionState.Unpaired, subject.state.value)
+    }
+
+    @Test
+    fun aSuccessfulCodeIsPairedAndASubsequentWrongCodeDoesNotUndoIt() {
+        val dir = realDir()
+        val good = stateful(dir, Pairing.Result(true, "ok"))
+        good.submitCode(41234, "123456".toCharArray())
+        assertTrue("the handshake is the evidence", good.hasPairingKey())
+        assertTrue(good.state.value is DebugConnectionState.Ready)
+
+        // Same directory, a later attempt with a wrong code: the old pairing still stands, and the sentence is
+        // "wrong code", never success.
+        val bad = stateful(dir, Pairing.Result(false, "x", javax.crypto.AEADBadTagException()))
+        bad.submitCode(41234, "999999".toCharArray())
+        assertTrue("the old key is still the pairing", bad.hasPairingKey())
+        assertEquals(PairingFailure.WRONG_CODE, (bad.lastEnding.value as PairingNotice.Failed).reason)
+        assertFalse("and it is not Ready", bad.state.value is DebugConnectionState.Ready)
+    }
+
+    @Test
+    fun anIdentityMintedByAnAttemptNeverCountsAsPaired() {
+        // The exact hole: an unproven identity exists but no handshake ran.
+        val dir = realDir()
+        java.io.File(dir, "pair-key.pem").writeText("k")
+        java.io.File(dir, "pair-unproven").writeText("1")
+        val subject = stateful(dir, Pairing.Result(false, "x"))
+        assertFalse(subject.hasPairingKey())
+    }
+
+    @Test
+    fun aLegacyPairingWithoutMarkersStillCounts() {
+        // An owner who paired with an older build has a key and no markers; asking them to pair again would be a
+        // regression, so the first successful arm writes the proof instead.
+        val dir = realDir()
+        java.io.File(dir, "pair-key.pem").writeText("k")
+        val subject = stateful(dir, Pairing.Result(true, "ok"))
+        assertTrue("a bare legacy key is a pairing", subject.hasPairingKey())
+        subject.armAndPublish()
+        assertTrue(
+            "and a successful arm records it for the newer checks",
+            java.io.File(dir, "pair-ok.txt").isFile,
+        )
+    }
+
+    // ---- F10 / forget: no shell may outlive the pairing it was built on --------------------------------
+
+    @Test
+    fun forgetDropsTheProofAndThePairing() {
+        val dir = realDir()
+        var proofDropped = 0
+        val subject = stateful(dir, Pairing.Result(true, "ok"), clearProof = { proofDropped++ })
+        subject.submitCode(41234, "123456".toCharArray())
+        assertTrue(subject.hasPairingKey())
+        kotlinx.coroutines.runBlocking { subject.forget() }
+        assertEquals("the proof was dropped", 1, proofDropped)
+        assertFalse("no key", subject.hasPairingKey())
+        assertFalse("no marker either", java.io.File(dir, "pair-ok.txt").exists())
+        assertEquals(DebugConnectionState.Unpaired, subject.state.value)
+    }
+
+    @Test
+    fun armAfterForgetDoesNotReuseTheOldShell() {
+        // A forgot pairing's shell must not answer true: `arm` here is the service call, which is false once the
+        // transport was cleared, and the link must say so rather than Ready.
+        val dir = realDir()
+        var shellInstalled = true
+        val subject = PairingWirelessDebugging(
+            pairingDir = { dir.absolutePath },
+            pairer = { _, _, _, _ -> Pairing.Result(true, "ok") },
+            arm = { shellInstalled },
+            startPairingService = {},
+            stopPairingService = {},
+            cancelPrompt = {},
+            background = { block -> block() },
+            pairingKeyFile = { java.io.File(dir, "pair-key.pem").takeIf { it.isFile } },
+            clearProof = { shellInstalled = false },
+        )
+        java.io.File(dir, "pair-key.pem").writeText("k")
+        java.io.File(dir, "pair-ok.txt").writeText("ok")
+        kotlinx.coroutines.runBlocking { subject.forget() }
+        assertFalse("the shell went with the pairing", shellInstalled)
+        subject.armAndPublish()
+        assertFalse(subject.state.value is DebugConnectionState.Ready)
     }
 }

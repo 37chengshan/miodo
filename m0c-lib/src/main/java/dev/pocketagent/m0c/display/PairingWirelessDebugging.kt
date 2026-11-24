@@ -129,11 +129,49 @@ class PairingWirelessDebugging(
     private fun lastLinkedState(): DebugConnectionState =
         DebugConnectionState.Disconnected(DebugDisconnectReason.LINK_FAILED)
 
-    /** A pairing key on disk means this phone was paired, even if the link is down right now. */
+    /**
+     * Whether this phone was **paired**, not merely whether an identity key exists.
+     *
+     * F10: the key on disk is the TLS identity the handshake *uses*, and `Pairing` mints it before the handshake so a
+     * later arm reads the same key. That made `hasPairingKey()` true after any attempt — including a wrong code —
+     * which is how a fresh install showed "paired" for a pairing adbd had refused.
+     *
+     * The proof is the marker written only after the SPAKE2 exchange succeeds ([PAIRED_MARK]). An install from before
+     * the marker existed has a key and no marker; it is migrated by the first successful arm, so an owner who paired
+     * with an older build is never asked to pair again.
+     */
     fun hasPairingKey(): Boolean = runCatching {
-        val file = pairingKeyFile() ?: return@runCatching false
-        file.isFile && file.length() > 0
+        val dir = pairingDir() ?: return@runCatching false
+        // The key's own directory is where the markers live: `pairingKeyFile` is the injected handle a test and the
+        // production wiring both use, and the marks are written beside the key by construction.
+        val key = pairingKeyFile() ?: return@runCatching false
+        val marksDir = key.parentFile ?: File(dir)
+        // The credential comes first: a marker without its key is a stale proof (the owner deleted the key, or a
+        // forget half-finished), and answering "paired" would let the app build a shell it has no credential for.
+        if (!key.isFile || key.length() <= 0) return@runCatching false
+        val mark = File(marksDir, PAIRED_MARK)
+        if (mark.isFile && mark.length() > 0) return@runCatching true
+        // No proof yet. A key this app minted for an attempt that never proved itself is not a pairing:
+        // `pair-unproven` is removed only when SPAKE2 succeeds.
+        if (File(marksDir, dev.pocketagent.m0c.display.pairing.Pairing.UNPROVEN_MARK).isFile) return@runCatching false
+        // A legacy install (paired before the proofs existed) has a real key and no marker of any kind; the next
+        // successful arm writes the proof, so a working owner is never asked to pair again.
+        true
     }.getOrDefault(false)
+
+    /**
+     * Records that the handshake succeeded, which is the only thing "paired" may be based on.
+     *
+     * Written by [finishPairing] on success, and by a successful arm for an install that predates the marker.
+     */
+    private fun markPaired() {
+        val dir = pairingKeyFile()?.parentFile ?: pairingDir()?.let(::File) ?: return
+        runCatching {
+            dir.mkdirs()
+            File(dir, PAIRED_MARK).writeText("pa-spake2-ok\n" + System.currentTimeMillis())
+            File(dir, dev.pocketagent.m0c.display.pairing.Pairing.UNPROVEN_MARK).delete()
+        }
+    }
 
     override fun beginPairing() {
         if (pairing) return
@@ -251,6 +289,9 @@ class PairingWirelessDebugging(
         // result notice takes its place. (On vivo stopForeground alone left it spinning next to 4712.)
         stopPairingService()
         cancelPrompt()
+        // F10: the handshake succeeded, so this is a pairing — recorded before anything claims it (the key alone is
+        // not evidence: it exists from before the attempt).
+        markPaired()
         announce(PairingNotice.Paired)
         armAndPublish()
     }
@@ -268,6 +309,10 @@ class PairingWirelessDebugging(
         background {
             try {
                 val ok = runCatching { arm() }.getOrDefault(false)
+                // An install from before PAIRED_MARK existed proves itself here, by arming. A successful arm is the
+                // same evidence as a completed handshake, so an owner who paired with an older build never has to
+                // pair again.
+                if (ok) runCatching { markPaired() }
                 mutableState.value = if (ok) {
                     // F10: "connected" is said only here — after the shell was armed, which includes the probe
                     // that proves it answers. A SPAKE2 success alone is [PairingNotice.Paired], not this.
@@ -393,6 +438,11 @@ class PairingWirelessDebugging(
         // The pairing key is the credential; the proof is only how a connection is judged, so both go.
         runCatching { pairingKeyFile()?.delete() }
         runCatching { File(pairingDir() ?: "", PAIRED_CERT).delete() }
+        // The proofs go with the key: a forgotten pairing must not be resurrected by a stale marker.
+        runCatching { File(pairingDir() ?: "", PAIRED_MARK).delete() }
+        runCatching {
+            File(pairingDir() ?: "", dev.pocketagent.m0c.display.pairing.Pairing.UNPROVEN_MARK).delete()
+        }
         runCatching { clearProof() }
         mutableState.value = DebugConnectionState.Unpaired
         announce(PairingNotice.Forgotten)
@@ -472,6 +522,8 @@ class PairingWirelessDebugging(
          * a differently-named file would leave the pairing intact while reporting it gone.
          */
         private const val PAIRED_KEY = "pair-key.pem"
+        /** Written only after a successful SPAKE2 exchange: the evidence that a pairing really happened. */
+        private const val PAIRED_MARK = "pair-ok.txt"
         private const val PAIRED_CERT = "pair-cert.pem"
     }
 }

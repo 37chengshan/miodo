@@ -127,6 +127,13 @@ object VdPairing {
             stopPairingService = { PairingForegroundService.cancel(app) },
             cancelPrompt = { PairingForegroundService.cancelPrompt(app) },
             notice = { PairingForegroundService.post(app, it) },
+            // F10: a forgotten pairing must not leave the old shell usable — `armPairingTransport` would answer true
+            // for a transport built on the key that was just deleted. The service drops it here, before the state
+            // says Unpaired, so nothing can claim a link the owner asked to forget.
+            clearProof = {
+                LocalAdbEndpoints.forget()
+                service?.clearShellTransport("forget")
+            },
             // Auto-rearm: the pairing page promises that switching wireless debugging on reconnects, so the
             // signals that make that true are watched for as long as the link exists.
             environment = { AndroidPairingEnvironment(app) },
