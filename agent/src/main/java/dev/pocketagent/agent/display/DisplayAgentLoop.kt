@@ -61,6 +61,15 @@ enum class LoopHandback {
      */
     STALLED,
 
+    /**
+     * The phone kept refusing steps mechanically and the retry bound ran out (TOOLS-1124 c11).
+     *
+     * Not [ENGINE] and not a wait: each refusal provably had no effect, the loop re-read and tried something else, and
+     * after three on one screen (or six in the run) the honest answer is that this task cannot make progress on this
+     * screen. Its own value so the card can say so instead of "the phone would not carry out the step".
+     */
+    STUCK_MECHANICAL,
+
     /** The engine refused the action, or could not dispatch it: the loop must not invent its own outcome. */
     ENGINE,
 
@@ -362,6 +371,14 @@ internal class DisplayAgentLoop(
      * package in front on the same display — so a tap that opens another package's activity is followed and the
      * owner's own app switch is not. See [AllowedPackages] for the rules and the measured failure they come from.
      */
+    /**
+     * How many mechanical refusals this run may absorb (TOOLS-1124 c11).
+     *
+     * One per run, for the same reason as [allowedPackages]: a finished run's refusals must not spend the next
+     * task's allowance.
+     */
+    private val mechanicalRefusals = MechanicalBudget()
+
     private val allowedPackages = AllowedPackages(
         target = packageName,
         ownPackage = ownPackage,
@@ -1096,6 +1113,46 @@ internal class DisplayAgentLoop(
                             // A phone with no screen lock cannot be checked by a person either: that is a real
                             // handback, not something waiting fixes.
                             if (engineReason == "no_secure_lock") return LoopResult.HandedBack(LoopHandback.NO_LOCK, engineReason)
+                            // TOOLS-1124 c11: a refusal that provably had no effect is the machine's, not the
+                            // owner's. The measured case was `scroll_failed` on a container that cannot scroll:
+                            // the loop asked the owner to fix a gesture. Retry it here — re-read, tell the model
+                            // what went wrong, continue — under a bound, and never for anything that may have been
+                            // dispatched ([MechanicalRules] checks that first, fail-closed).
+                            val mechanical = MechanicalRules.classify(
+                                reason = engineReason,
+                                status = result.flow.action.status,
+                                dispatched = result.flow.action.status == ActionStatus.COMPLETED,
+                            )
+                            if (mechanical is MechanicalRefusal.Fatal) {
+                                return LoopResult.HandedBack(LoopHandback.ENGINE, engineReason)
+                            }
+                            if (mechanical is MechanicalRefusal.Retryable) {
+                                val signature = signatureOf(observation)
+                                when (val verdict = mechanicalRefusals.record(
+                                    mechanical.reason, signature, runId, turns,
+                                )) {
+                                    // The bound: not an infinite loop, and not a card for the owner.
+                                    is MechanicalBudget.Verdict.Stuck -> return LoopResult.HandedBack(
+                                        LoopHandback.STUCK_MECHANICAL,
+                                        verdict.reason,
+                                    )
+                                    MechanicalBudget.Verdict.Continue -> {
+                                        DisplayPlanningView.logger(
+                                            "mechanical-retry rule=${mechanical.reason} screen=${signature.take(80)} " +
+                                                "run=${mechanicalRefusals.runTotal()}",
+                                        )
+                                        // The model is told, in the same request as the next screen, so the retry
+                                        // differs from the attempt that failed.
+                                        nudge = "the last step was refused by the phone (${mechanical.reason}): " +
+                                            mechanical.hint
+                                        progress.post(RunPhase.Verifying)
+                                        settle()
+                                        turns++
+                                        afterTurn()
+                                        continue
+                                    }
+                                }
+                            }
                             // The gate refused the step and wants the owner. Waiting is the point: the run keeps
                             // the screen, and the owner's "handled it" re-reads it rather than starting over.
                             // M02: the run is waiting on the owner now, not failing.
