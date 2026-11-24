@@ -801,3 +801,22 @@ call 的 `Turn`）：只说话→`MODEL_NO_ACTION` 且 0 动作；说一句后�
 **变异**（各红在具名断言）：enqueue 丢 mode / drain 丢 mode / 回退成 `packageName` / 三处 `neverAdopted` 删掉。
 
 **没验证**：真机（无设备）；`deviceGate`/OCR 回退在续跑里的缺失是否真的发生过（只从代码判定）。
+
+## c18 滚动部分：OCR 审查 3/4/5/6/9/10（逐条）
+
+每条先证明，能证的就修，证不出的写「不成立 + 理由」。改动集中在 `DisplayAgentStep.scrollTo` 与它的结果类型。
+
+| # | 审查的说法 | 结论 | 证据 |
+|---|---|---|---|
+| **3** | scroll 的手指重试用了拒绝前的几何，且同包新弹窗会成为滑动目标 | **成立，已修** | 重试前重新 `read()`，并要求 `fresh.packageName == current.packageName && fresh.windowId() == current.windowId()`；不同即 `Refused`。测试：`theFingerRetryRefusesWhenTheWindowChanged`、`theFingerRetryUsesTheGeometryItJustRead` |
+| **4** | container 丢了 ≠ 列表到底；到底判定除角色/标签外要有位移证据 | **前半成立（已修），后半不成立** | 前半：`NothingToScroll(swipes)` 是独立结果，保留已滑次数；循环有独立分支并告诉模型「屏幕没有可滚的了，再看一次」。后半：`signatureOf` **本来就含每个节点的 label**，所以「角色/标签之外还要位移证据」的前提不成立——两个行不同的列表本来就不是同一个字符串。测试 `theEndCheckComparesLabelledRowsNotTheRawSignature` / `movedRowsAreAlreadyADifferentSignature` 把这个事实钉住，免得下次又被「修」一遍。真正补上的是：未标注的占位行会让签名看起来变了，`contentRows` 只比**有标签**的行 |
+| **5** | 滚动计数取决于怎么结束而不是动没动；成功的 scroll_to 没设 dispatched 会误报 STRANDED | **成立，已修** | 每种结果都带 `dispatched`（`Found/ReachedEnd/OutOfSwipes/Interrupted/Refused` 各带 `swipes`，`dispatched = swipes > 0`）；循环在 Found/NotFound 里 `if (result.dispatched) dispatched = true` 并 `chargeScrollGestures(result.swipes)`。测试：`aSuccessfulSearchWithGesturesSaysItDispatched`、`aSearchThatNeverMovedSaysItDidNotDispatch`、`anInterruptedSearchStillReportsTheGesturesItMade` |
+| **6** | scroll_to 滑动中不查剩余 run 预算与取消 | **成立，已修（预算部分）** | 新增构造参数 `mayContinue`，在**每次滑之前**和**每次轮询之后**各查一次；循环传 `elapsed.budgetNow() - startAt < budget.maxDurationMs`。取消（Stop）本来就走 coroutine cancellation，`runCatching` 不吞它、循环会 rethrow——这一半本来就没问题，没有额外改动，也没为新说法造代码。测试：`theSearchStopsWhenTheRunIsOutOfTime`、`theBudgetIsAlsoCheckedAfterEachRead` |
+| **9** | scroll_to 完成后丢了最后一次手势的证据与新观察 | **成立，已修；但只有一半被测试钉住** | 循环在 `result.dispatched` 时调 `allowedPackages.noteDispatched("scroll_to", displayId)`，用的是搜索结束时的观察。**未验证**：loop 级「搜索换包后被采纳」的测试写过两版都因 fixture 时序失败（不是规则失败），我删掉而不是留一个靠巧合变绿的测试；`AllowedPackages` 那一半有测试（`aSearchThatMovedTheScreenIsEvidenceForASwitch`），loop 那一半只有既有 `ScrollSearchLoopTest` 在变异时变红作为间接信号。报告如实标注 |
+| **10** | targets 只含 actionable，不可点击的 RecyclerView 不在其中 | **成立，已修** | 新增独立的 `scrollables` 映射（`scrollable && 有效唯一 ref`，**与 `actionable` 无关**），`scrollContainer()` 先读它、再退旧规则；`target()` 也认它，否则拿不到 target。测试：`anUnclickableContainerIsStillAScrollTarget`、`aContainerInAnotherWindowIsNotACandidate` |
+
+**变异**（每条一条，全部红在具名断言）：scrollables 关掉、窗口检查去掉、`mayContinue` 不查、`dispatched` 恒 false、到底判定变回一次。**第 9 条的 loop 接线**没有能杀死它的具名测试（见上），写在这里而不是补一个假绿。
+
+**测试文件**：`ScrollReviewTest`（12 个）。**四模块**：m0c-core 712 / m0c-lib 334 / agent 1541（1 skipped）/ appui 487 = **3074，0 fail**。
+
+**没验证**：真机（无设备）；第 9 条的 loop 端到端；手指滑动的真实几何（只在假 observation 上）。

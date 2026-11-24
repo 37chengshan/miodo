@@ -637,6 +637,10 @@ internal class DisplayAgentLoop(
         readScreen = { observe() },
         // A blank display answers neither "there" nor "gone": the wait keeps looking (PhoneGo 5283a24, MIT).
         blankRead = blankFrame,
+        // c18 item 6: a `scroll_to` is many gestures inside one turn, so it asks the run's own budget between them.
+        // Stop arrives as a cancellation of the caller's coroutine, which `runCatching` cannot swallow and which the
+        // loop rethrows; this is about the clock, which nothing else could check mid-search.
+        mayContinue = { elapsed.budgetNow() - startAt < budget.maxDurationMs },
         clock = clock,
     )
     /**
@@ -724,6 +728,19 @@ internal class DisplayAgentLoop(
         var interruptionReported = false
         /** Poki's StallWatch: the same call, or two calls taking turns, on a screen that never changes. */
         val stall = StallWatch()
+
+        /**
+         * Charges the gestures a `scroll_to` made inside one model turn (c18 item 5).
+         *
+         * **One** model turn, because the model decided once, but every swipe counts on the stall watch: a search
+         * that swipes the same unmoving screen forty times is the stall the watch exists to catch, and it must not
+         * slip through because it happened to be inside one tool call.
+         */
+        fun chargeScrollGestures(swipes: Int, observation: Observation) {
+            if (swipes <= 0) return
+            val screen = signatureOf(observation)
+            repeat(swipes) { stall.record("scroll", screen) }
+        }
         val stallPolicy = StallPolicy()
         /** The one change-of-approach line, shown to the planner on the turn after a stall was reported. */
         var nudge: String? = null
@@ -1352,6 +1369,15 @@ internal class DisplayAgentLoop(
                 is DisplayStepResult.ScrollToFound -> {
                     emit(StepEvent.Appended(runId, result.line))
                     done += result.line
+                    // c18 item 5: the gestures the search really made count as movement. A search that found the text
+                    // on the read it started with made none, so it must not clear a stall it never caused.
+                    if (result.dispatched) dispatched = true
+                    chargeScrollGestures(result.swipes, observation)
+                    // c18 item 9: the gestures were ours, so a switch that follows is attributable to this run. The
+                    // observation is the one the search left on screen — the current one, not the view the turn
+                    // started with — which is what makes "the app moved because we scrolled it" a fact rather than a
+                    // guess.
+                    if (result.dispatched) allowedPackages.noteDispatched("scroll_to", displayId)
                     // A search is a run of swipes, so it counts as one toward the "scrolling in a row" cap: without
                     // this, alternating `scroll` and `scroll_to` reset the counter and dodged the cap the cap exists
                     // to enforce (LoopRobustTest measures it).
@@ -1365,9 +1391,35 @@ internal class DisplayAgentLoop(
                 }
                 // c14: it looked and it is not there. The model is told which way it ended, so the next turn is a
                 // different move rather than the same search again. No step is appended: nothing was achieved.
+                // c18 item 4: the container went away. Not the end of the list, so the model is told to read the
+                // screen rather than to give up on the text, and the gestures already made are still counted.
+                is DisplayStepResult.ScrollToLostContainer -> {
+                    DisplayPlanningView.logger("scroll-to lost_container swipes=${result.swipes}")
+                    scrollRun += 1
+                    if (result.swipes > 0) dispatched = true
+                    chargeScrollGestures(result.swipes, observation)
+                    nudge = "scroll_to: the screen stopped having something to scroll after ${result.swipes} swipes. " +
+                        "Read the screen again before deciding; the text may still be further down."
+                    turns++
+                    chargeTurn()
+                    settle()
+                    afterTurn()
+                }
+                // c18 item 5: another window took the screen mid-search. The loop's ordinary "another app is in
+                // front" path decides what that means, but the gestures really happened and are counted first.
+                is DisplayStepResult.ScrollToInterrupted -> {
+                    DisplayPlanningView.logger("scroll-to interrupted swipes=${result.swipes}")
+                    if (result.swipes > 0) dispatched = true
+                    chargeScrollGestures(result.swipes, observation)
+                    settle()
+                    continue
+                }
                 is DisplayStepResult.ScrollToNotFound -> {
                     DisplayPlanningView.logger("scroll-to found=false swipes=${result.swipes} end=${result.reachedEnd}")
                     scrollRun += 1
+                    if (result.dispatched) dispatched = true
+                    chargeScrollGestures(result.swipes, observation)
+                    if (result.dispatched) allowedPackages.noteDispatched("scroll_to", displayId)
                     nudge = if (result.reachedEnd) {
                         "scroll_to: \"${result.text}\" is not on this screen and the list has ended (${result.swipes} " +
                             "swipes). It may be the other way, on another page, or under another name; do not repeat this search."
