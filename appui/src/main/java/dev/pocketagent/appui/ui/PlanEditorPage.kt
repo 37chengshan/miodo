@@ -123,6 +123,7 @@ internal fun PlanEditorPage(
 
 internal fun planProblem(problem: ScheduleEditor.Problem): Int = when (problem) {
     ScheduleEditor.Problem.TargetApp -> R.string.plan_bad_app
+    ScheduleEditor.Problem.NotSaved -> R.string.plan_not_saved
     is ScheduleEditor.Problem.Field -> when (problem.reason) {
         PlanValidation.MissingContent -> R.string.plan_bad_empty
         PlanValidation.ContentTooLong, PlanValidation.ConditionTooLong -> R.string.plan_bad_long

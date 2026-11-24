@@ -74,9 +74,9 @@ fun SchedulesPage(tasks: ScheduledTasks?, onBack: () -> Unit) {
     var at by remember { mutableStateOf(PlanStep.List) }
     var forward by remember { mutableStateOf(true) }
     fun go(step: PlanStep) { forward = step > at; at = step }
-    var original by remember { mutableStateOf<TriggerDefinition?>(null) }
-    var begun by remember { mutableStateOf(book.newDraft()) }
-    var draft by remember { mutableStateOf(begun) }
+    // One open editor keeps one plan id, so saving again after a failed write cannot make a second plan.
+    var session by remember { mutableStateOf(book.open(book.newDraft())) }
+    var begun by remember { mutableStateOf(session.draft) }
     var saving by remember { mutableStateOf(false) }
     var refusal by remember { mutableStateOf<String?>(null) }
     var leaving by remember { mutableStateOf(false) }
@@ -85,30 +85,33 @@ fun SchedulesPage(tasks: ScheduledTasks?, onBack: () -> Unit) {
         value = withContext(Dispatchers.IO) { book.appChoices().filter { it.pkg != ctx.packageName } }
     }
     fun edit(plan: TriggerDefinition?) {
-        original = plan; begun = plan?.let(book::draftOf) ?: book.newDraft(); draft = begun; refusal = null; go(PlanStep.Edit)
+        session = plan?.let { book.open(it) } ?: book.open(book.newDraft()); begun = session.draft; refusal = null; go(PlanStep.Edit)
     }
-    val notSaved = stringResource(R.string.plan_not_saved)
     PushContent(at, forward) { step ->
         when (step) {
             PlanStep.List -> ScheduleList(tasks, apps.orEmpty(), onNew = { edit(null) }, onEdit = ::edit, onBack = onBack)
             PlanStep.Edit -> {
+                val draft = session.draft
+                val original = session.original
                 val check = remember(draft, apps, original) {
-                    dev.pocketagent.trigger.ScheduleEditor.check(draft, original, original?.id ?: "draft", original?.threadId ?: "draft", System.currentTimeMillis(), apps)
+                    dev.pocketagent.trigger.ScheduleEditor.check(draft, original, session.id, original?.threadId ?: dev.pocketagent.agent.scheduling.PlanBook.DEVICE_THREAD, System.currentTimeMillis(), apps)
                 }
                 PlanEditorPage(draft, original != null, check, refusal, apps, saving,
-                    onDraft = { draft = it; refusal = null }, onPickApp = { go(PlanStep.App) }, onBack = { if (draft == begun) go(PlanStep.List) else leaving = true },
+                    onDraft = { session = session.withDraft(it); refusal = null }, onPickApp = { go(PlanStep.App) }, onBack = { if (draft == begun) go(PlanStep.List) else leaving = true },
                     onSave = {
                         if (saving) return@PlanEditorPage
                         saving = true
                         scope.launch {
-                            val done = withContext(Dispatchers.IO) { book.save(draft, original) }
+                            val done = withContext(Dispatchers.IO) { book.save(session) }
                             saving = false
-                            // The page only asks to save what it just checked, so a refusal here is the store's.
-                            if (done is dev.pocketagent.trigger.ScheduleEditor.Check.Ready) go(PlanStep.List) else refusal = notSaved
+                            when (done) {
+                                is dev.pocketagent.trigger.ScheduleEditor.Check.Ready -> go(PlanStep.List)
+                                is dev.pocketagent.trigger.ScheduleEditor.Check.Refused -> refusal = ctx.getString(planProblem(done.problem))
+                            }
                         }
                     })
             }
-            PlanStep.App -> AppPickerPage(apps, draft.targetPkg, onPick = { draft = draft.copy(targetPkg = it); go(PlanStep.Edit) }, onBack = { go(PlanStep.Edit) })
+            PlanStep.App -> AppPickerPage(apps, session.draft.targetPkg, onPick = { session = session.withDraft(session.draft.copy(targetPkg = it)); go(PlanStep.Edit) }, onBack = { go(PlanStep.Edit) })
         }
     }
     if (leaving) ConfirmCard(stringResource(R.string.plan_leave), stringResource(R.string.plan_leave_body), confirm = stringResource(R.string.plan_leave_yes), cancel = stringResource(R.string.plan_leave_no),

@@ -81,23 +81,43 @@ class WalkthroughChatGateTest {
         }
     }
 
-    /** A first line that is not a name goes out as a task; the second ask waits for that task's answer. */
-    @Test fun theNameIsAskedAgainOnlyAfterTheTaskIsAnswered() {
+    /** Asking for a name is the app's own: a strip, never a message. The first line sent is a task and ends the asking. */
+    @Test fun theNameIsAskedByTheAppAndNeverInTheConversation() {
         val s = Rec()
         compose.mainClock.autoAdvance = false
         show(s)
         compose.mainClock.advanceTimeBy(500)
-        assertEquals(1, s.said.size)
+        compose.onNodeWithText("怎么称呼你？").assertExists()
+        assertTrue("nothing written into the conversation", s.said.isEmpty() && s.flow.value.rows.isEmpty())
         compose.onNode(hasSetTextAction()).performTextInput("打开设置看看连的是哪个 Wi-Fi")
         compose.mainClock.advanceTimeBy(300)
         compose.onNodeWithContentDescription("发送").performClick()
         compose.mainClock.advanceTimeBy(800)
         assertEquals(listOf("打开设置看看连的是哪个 Wi-Fi"), s.sent)
-        assertEquals("no second ask under the request itself", 1, s.said.size)
         s.answer("当前连接 AndroidWifi。")
         compose.mainClock.advanceTimeBy(800)
-        assertEquals(2, s.said.size)
-        assertEquals("对了，我该怎么称呼你？", s.said.last())
+        assertTrue("the app said nothing as the model", s.said.isEmpty())
+        compose.onNodeWithText("怎么称呼你？").assertDoesNotExist()
+    }
+
+    /** Auto never takes the owner's screen on its own: the question is on the page and its answer is the owner's. */
+    @Test fun aTaskThatNeedsTheOwnersScreenAsksFirst() {
+        val answers = mutableListOf<Boolean>()
+        val asking = MutableStateFlow<dev.pocketagent.agent.DegradeNotice?>(
+            dev.pocketagent.agent.DegradeNotice("r1", dev.pocketagent.agent.DegradeCause.DISCONNECTED, "淘宝", asksMain = true))
+        val s = object : AgentSession by Rec(listOf(Row.User(1, "查物流"))) {
+            override val degrade: StateFlow<dev.pocketagent.agent.DegradeNotice?> = asking
+            override fun answerDegrade(allowMain: Boolean) { answers += allowMain; asking.value = null }
+        }
+        compose.mainClock.autoAdvance = false
+        show(s)
+        compose.mainClock.advanceTimeBy(800)
+        compose.onNodeWithText("虚拟屏断开了").assertExists()
+        compose.onNodeWithText("淘宝", substring = true).assertExists()
+        compose.onNodeWithText("不继续").performClick()
+        compose.mainClock.advanceTimeBy(800)
+        assertEquals(listOf(false), answers)
+        compose.onNodeWithText("不继续").assertDoesNotExist()
     }
 
     @Test fun stoppingDuringTransitionKeepsStopActionReachable() {

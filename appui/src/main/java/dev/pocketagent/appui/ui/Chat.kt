@@ -210,8 +210,11 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     LaunchedEffect(session) { replyTo = null; litRow = null }
     // What the page itself has to say (a call that could not start); the session's own notices come from [session].
     var pageNotice by remember { mutableStateOf<String?>(null) }
+    var naming by remember { mutableStateOf(false) }
     val notices by session.notices.collectAsState()
     val degrade by session.degrade.collectAsState()
+    // A question needs the room the keyboard takes.
+    LaunchedEffect(degrade?.asksMain) { if (degrade?.asksMain == true) runCatching { focusManager.clearFocus() } }
     val screenStatus by session.screenStatus.collectAsState()
     // VOICE-UI2 #1/#2: voice input (dictates into the draft) and the spoken conversation are two features with
     // two entries. Each is created here, and MicOwner is the single owner of the microphone between them.
@@ -559,7 +562,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             NoticeStrips(notices + listOfNotNull(pageNotice?.let { dev.pocketagent.agent.SessionNotice(PAGE_NOTICE, dev.pocketagent.agent.SessionNoticeKind.COMMAND_NOT_DELIVERED, it) }),
                 onDismiss = { id -> if (id == PAGE_NOTICE) pageNotice = null else session.dismissNotice(id) },
                 onPair = { fix(Need.Pairing) }, onModel = { fix(Need.Model) })
-            NameAsk(!names.asked && !ui.started, onSave = { names.save(names.agent, it) }, onSkip = names::skip)
+            NameAsk(!names.asked && !ui.started, onTell = { naming = true }, onSkip = names::skip)
             QueueTray(queued, onCancel = { session.cancelQueued(it) }, onClear = session::clearQueue)
             ui.memoryUndoRowId?.takeUnless { ui.busy }?.let { receiptId ->
                 Box(
@@ -633,6 +636,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
             }
         }
+        if (naming) NamesCard(first = true, backdrop) { naming = false }
         // VOICE-UI2 #2: the spoken conversation is a full-page panel over the chat. Opening it releases the
         // keyboard (the field is not needed there) and the chat keeps its draft and scroll position underneath;
         // the system back gesture ends the call, exactly like the red button.

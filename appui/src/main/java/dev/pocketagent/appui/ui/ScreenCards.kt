@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -49,7 +48,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -232,22 +230,20 @@ fun NoticeStrips(notices: List<SessionNotice>, onDismiss: (Long) -> Unit, onPair
     }
 }
 
-/** First launch: what to call the owner, asked by the app and not in the model's name. Optional; gone once anything is sent. */
+/** First launch: what to call the owner, asked by the app and not in the model's name. Opens the names card; gone once anything is sent. */
 @Composable
-fun NameAsk(visible: Boolean, onSave: (String) -> Unit, onSkip: () -> Unit) {
+fun NameAsk(visible: Boolean, onTell: () -> Unit, onSkip: () -> Unit) {
     val t = tint
-    var name by remember { mutableStateOf("") }
+    val close = stringResource(R.string.names_skip)
     Reveal(visible) {
         Strip {
-            Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
-                    SoftField(name, { name = it.take(MAX_NAME) }, Modifier.fillMaxWidth(), hint = stringResource(R.string.name_ask), textStyle = TextStyle(color = t.label, fontSize = IosType.body),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done))
+            Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                BasicText(stringResource(R.string.name_ask), Modifier.weight(1f).clickable(role = Role.Button, onClick = onTell).heightIn(min = 48.dp).padding(vertical = 14.dp),
+                    style = TextStyle(color = t.label, fontSize = IosType.subheadline))
+                GlyphIcon(Glyph.Pencil, t.blueText, size = 16.dp)
+                Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onSkip).semantics { contentDescription = close }, contentAlignment = Alignment.Center) {
+                    GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 12.dp)
                 }
-                val save = name.isNotBlank()
-                BasicText(stringResource(if (save) R.string.plan_save else R.string.names_skip), Modifier.heightIn(min = 48.dp).clip(CircleShape)
-                    .clickable(role = Role.Button) { if (save) onSave(name) else onSkip() }.padding(horizontal = 14.dp, vertical = 14.dp),
-                    style = TextStyle(color = if (save) t.blueText else t.secondaryLabel, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
             }
         }
     }
