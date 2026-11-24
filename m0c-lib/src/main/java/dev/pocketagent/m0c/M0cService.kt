@@ -63,6 +63,9 @@ class M0cService : AccessibilityService() {
 
     companion object {
         const val TAG = "M0C"
+        private val LET_THROUGH = Any()
+        private const val LET_THROUGH_MS = 4_000L
+        private const val LET_THROUGH_SETTLE_MS = 34L
         const val TARGET_PKG = "dev.pocketagent.m0target"
         const val INBOX_ACTIVITY = ".inbox.InboxActivity"
         /** In the merged Miodo APK the inbox lives in our own package but a separate process/task. */
@@ -713,7 +716,7 @@ class M0cService : AccessibilityService() {
             } else {
                 runCatching { windowsOnAllDisplays?.get(displayId) }.getOrNull().orEmpty()
             }
-            val mapped = all.map { window ->
+            val mapped = all.filterNot { ::capsuleUi.isInitialized && capsuleUi.lets(it) }.map { window ->
                 val rect = android.graphics.Rect()
                 val hasBounds = runCatching { window.getBoundsInScreen(rect) }.isSuccess &&
                     !rect.isEmpty
@@ -1234,6 +1237,20 @@ class M0cService : AccessibilityService() {
         Log.i(TAG, "swipe-enqueue ($x1,$y1)->($x2,$y2) display=$displayId sent=$sent")
         if (!sent) gestureCompletion.cancelled(gestureId)
         return if (sent) gestureId else -1L
+    }
+
+    /**
+     * Our own step bubble steps out of the way of a gesture on the owner's screen. The answer puts it back; it is
+     * also put back by the clock, so a caller that never gets there cannot leave Stop untouchable.
+     */
+    fun letGestureThrough(displayId: Int): () -> Unit {
+        if (displayId != MAIN_DISPLAY_ID || !::capsuleUi.isInitialized || !onMain { capsuleUi.letThrough(true) }) return {}
+        val back = Runnable { capsuleUi.letThrough(false) }
+        mainHandler.removeCallbacksAndMessages(LET_THROUGH)
+        mainHandler.postDelayed(back, LET_THROUGH, LET_THROUGH_MS)
+        // The input side learns of a window's flags a frame after the window manager does.
+        Thread.sleep(LET_THROUGH_SETTLE_MS)
+        return { mainHandler.removeCallbacksAndMessages(LET_THROUGH); mainHandler.post(back) }
     }
 
     fun awaitGesture(kind: String, gestureId: Long): Boolean {

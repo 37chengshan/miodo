@@ -50,6 +50,7 @@ class OverlayHost(
     private val onAllow: () -> Unit,
     private val onDeny: () -> Unit,
     private val onStop: () -> Unit,
+    private val onOpen: () -> Unit,
     /** Called when the set of placed buttons changes; read positions with [currentCenters]. */
     private val onButtons: (Set<CapsuleButton>) -> Unit,
 ) {
@@ -68,7 +69,7 @@ class OverlayHost(
         gravity = Gravity.TOP or Gravity.getAbsoluteGravity(Gravity.END, context.resources.configuration.layoutDirection)
         x = 0
         y = (context.resources.displayMetrics.heightPixels * 0.28f).toInt()
-        title = "M0cCapsule"
+        title = TITLE
     }
 
     fun show(next: CapsuleState) {
@@ -120,6 +121,7 @@ class OverlayHost(
                         onAllow = onAllow,
                         onDeny = onDeny,
                         onStop = onStop,
+                        onOpen = onOpen,
                         onButtonPlaced = ::placed,
                         onBallDrag = ::drag,
                         maxCardWidth = maxCard,
@@ -159,7 +161,34 @@ class OverlayHost(
         }
     }
 
+    /**
+     * While a gesture of ours is on its way the step bubble takes no touch, so a control under it gets the tap (Mika's
+     * OverlayHost, Apache-2.0, does the same). The approval card never steps aside: what it covers is not to be pressed.
+     * Returns whether it did.
+     */
+    fun letThrough(on: Boolean): Boolean {
+        val v = view ?: return false
+        if (on && (state.value is CapsuleState.Review || state.value is CapsuleState.Hidden)) return false
+        val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        val next = if (on) params.flags or flag else params.flags and flag.inv()
+        if (next == params.flags) return on
+        params.flags = next
+        runCatching { windowManager.updateViewLayout(v, params) }
+        return on
+    }
+
+    /** Whether [window] is this capsule and is letting touches through right now: same name, same rectangle. */
+    fun lets(window: android.view.accessibility.AccessibilityWindowInfo): Boolean {
+        val v = view ?: return false
+        if (params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0) return false
+        if (window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY || window.title?.toString() != TITLE) return false
+        val loc = IntArray(2).also { v.getLocationOnScreen(it) }
+        val at = android.graphics.Rect().also(window::getBoundsInScreen)
+        return at == android.graphics.Rect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height)
+    }
+
     private companion object {
+        const val TITLE = "M0cCapsule"
         const val MIN_CARD = 420
         const val MIN_BOTTOM = 56
         const val FINISH_MS = 1800L

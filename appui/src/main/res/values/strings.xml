@@ -355,6 +355,13 @@
     <string name="mode_now_virtual">在虚拟屏上运行</string>
     <string name="mode_now_main">正在用你的屏幕</string>
     <string name="mode_not_paired">虚拟屏没配对</string>
+    <string name="need_pairing_down">无线调试断开了</string>
+    <string name="need_pairing_connecting">无线调试正在连接</string>
+    <string name="mode_connecting">虚拟屏正在连接</string>
+    <string name="ball_done">做完了</string>
+    <string name="ball_failed">没做完</string>
+    <string name="ball_stopped">已停下</string>
+    <string name="ball_needs_you">需要你</string>
     <string name="mode_disconnected">虚拟屏断开了</string>
     <string name="mode_auto_is">先用虚拟屏，用不了就先问你</string>
     <string name="mode_virtual_is">只用虚拟屏，用不了就停下</string>

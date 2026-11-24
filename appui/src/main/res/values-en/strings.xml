@@ -354,6 +354,13 @@
     <string name="mode_now_virtual">running on its own screen</string>
     <string name="mode_now_main">using your screen</string>
     <string name="mode_not_paired">own screen not paired</string>
+    <string name="need_pairing_down">Wireless debugging disconnected</string>
+    <string name="need_pairing_connecting">Wireless debugging connecting</string>
+    <string name="mode_connecting">own screen connecting</string>
+    <string name="ball_done">Done</string>
+    <string name="ball_failed">Not finished</string>
+    <string name="ball_stopped">Stopped</string>
+    <string name="ball_needs_you">Needs you</string>
     <string name="mode_disconnected">own screen disconnected</string>
     <string name="mode_auto_is">Its own screen first; asks before using yours</string>
     <string name="mode_virtual_is">Its own screen only; stops if it can’t</string>

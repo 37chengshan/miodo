@@ -2,6 +2,7 @@
 <resources>
     <string name="capsule_review_title">Check before sending</string>
     <string name="capsule_stop">Stop</string>
+    <string name="capsule_open">Open</string>
     <string name="capsule_allow">Allow</string>
     <string name="capsule_deny">Deny</string>
     <string name="capsule_fact_app">App</string>

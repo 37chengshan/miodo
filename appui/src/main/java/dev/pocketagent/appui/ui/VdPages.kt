@@ -33,6 +33,8 @@ import dev.pocketagent.m0c.display.DebugConnectionState
 import dev.pocketagent.m0c.display.DebugDisconnectReason
 import dev.pocketagent.m0c.display.WirelessDebugging
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /*
@@ -42,7 +44,23 @@ import kotlinx.coroutines.launch
 
 /** What the pages read from the device layer. S1 sets [port] when wireless debugging is wired in. */
 object VdLink {
-    @Volatile var port: WirelessDebugging? = null
+    private val ports = MutableStateFlow<WirelessDebugging?>(null)
+    var port: WirelessDebugging?
+        get() = ports.value
+        set(v) { ports.value = v }
+
+    /** The one answer every surface shows (the chip, the ready card, Setup): a stored pairing is not a connection. */
+    enum class Link { NotPaired, Connecting, Down, Up }
+    fun linkOf(s: DebugConnectionState?): Link = when (s) {
+        is DebugConnectionState.Ready -> Link.Up
+        DebugConnectionState.Connecting -> Link.Connecting
+        is DebugConnectionState.Disconnected -> Link.Down
+        null, DebugConnectionState.Unpaired, DebugConnectionState.Pairing, DebugConnectionState.AuthorizationRevoked -> Link.NotPaired
+    }
+    val link: Link get() = linkOf(port?.state?.value)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val links: kotlinx.coroutines.flow.Flow<Link> = ports.flatMapLatest { it?.state ?: kotlinx.coroutines.flow.flowOf(null) }.map(::linkOf)
+
     /** Paired at some point: a dropped connection still counts, an unpaired or revoked one does not. */
     fun paired(): Boolean = when (port?.state?.value) {
         // Pairing is the attempt itself, not a pairing: the steps and the button must stay while it waits.
@@ -71,6 +89,7 @@ val vdNeeds = listOf(Need.Accessibility, Need.Pairing, Need.Battery)
 fun ReadyCard(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Modifier) {
     val t = tint
     val left = vdNeeds.count { it in missing }
+    val link = vdLink()
     AnimatedVisibility(left > 0, modifier, enter = androidx.compose.animation.fadeIn(Physics.quick()),
         exit = shrinkVertically(Physics.fold(), shrinkTowards = Alignment.Top) + fadeOut(Physics.quick())) {
         val shape = RoundedCornerShape(20.dp)
@@ -81,11 +100,11 @@ fun ReadyCard(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Mod
                 BasicText(stringResource(R.string.ready_left, left), style = TextStyle(color = t.amberInk, fontSize = IosType.caption, fontWeight = FontWeight.Medium))
             }
             vdNeeds.forEach { n ->
-                val ok = n !in missing
+                val ok = needOk(n, missing, link)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StatusMark(ok)
-                    BasicText(needTitle(n), Modifier.weight(1f), style = TextStyle(color = if (ok) t.secondaryLabel else t.label, fontSize = IosType.subheadline))
-                    if (!ok) BasicText(stringResource(R.string.need_fix), Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.blueSoft)
+                    BasicText(needTitle(n, link), Modifier.weight(1f), style = TextStyle(color = if (ok) t.secondaryLabel else t.label, fontSize = IosType.subheadline))
+                    if (n in missing) BasicText(stringResource(needFix(n, link)), Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.blueSoft)
                         .clickable(role = Role.Button) { fix(n) }.padding(horizontal = 12.dp, vertical = 6.dp),
                         style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
                 }

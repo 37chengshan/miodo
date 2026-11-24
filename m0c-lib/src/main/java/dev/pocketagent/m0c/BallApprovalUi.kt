@@ -40,7 +40,8 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
             windowManager = service.windowManager,
             onAllow = { tap("allow") { it.allow() } },
             onDeny = { tap("deny") { it.deny() } },
-            onStop = { tap("stop") { it.stop() } },
+            onStop = { if (review == null && stepStop != null) stepStop?.invoke() else tap("stop") { it.stop() } },
+            onOpen = ::openApp,
             onButtons = ::published,
         )
     }
@@ -89,14 +90,30 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
         }
     }
 
-    /** Not part of ApprovalUi yet: idle/working state for the ball. */
-    fun showStep(step: String, actions: ApprovalActions) {
-        service.onMain {
-            newShow()
-            this.actions = actions
-            pendingRecord = null
-            host.show(CapsuleState.Working(step))
-        }
+    /** What the owner's Stop does while a step shows; the approval card has its own. */
+    private var stepStop: (() -> Unit)? = null
+
+    /** A task is on the owner's own screen and they are looking at it: the step, and the way to stop. Main thread. */
+    fun showStep(step: String, index: Int, total: Int, needsYou: Boolean, onStop: () -> Unit) {
+        stepStop = onStop
+        if (review != null) return
+        val next = CapsuleState.Working(step, index, total, needsYou)
+        if (host.state.value != next) host.show(next)
+    }
+
+    /** The task on the owner's screen ended. Main thread. */
+    fun finishStep(ok: Boolean, text: String) { stepStop = null; if (review == null) host.finish(ok, text) }
+
+    /** The owner came back to the app, or the task left their screen. Main thread. */
+    fun hideStep() { stepStop = null; if (review == null && host.state.value is CapsuleState.Working) host.hide() }
+
+    fun letThrough(on: Boolean): Boolean = host.letThrough(on)
+    fun lets(window: android.view.accessibility.AccessibilityWindowInfo): Boolean = host.lets(window)
+
+    private fun openApp() {
+        val intent = service.packageManager.getLaunchIntentForPackage(service.packageName) ?: return
+        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        runCatching { service.startActivity(intent, android.app.ActivityOptions.makeBasic().setLaunchDisplayId(dev.pocketagent.contracts.MAIN_DISPLAY_ID).toBundle()) }
     }
 
     override fun hide() {
@@ -104,7 +121,8 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
             newShow()
             review = null
             pendingRecord = null
-            host.hide()
+            // The task's end has the last word; it leaves by itself.
+            if (host.state.value !is CapsuleState.Finished) host.hide()
         }
     }
 

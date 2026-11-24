@@ -5,6 +5,7 @@
     <string name="approval_title">Approval required</string>
     <string name="capsule_review_title">发送前核对</string>
     <string name="capsule_stop">停止</string>
+    <string name="capsule_open">去看看</string>
     <string name="capsule_allow">允许</string>
     <string name="capsule_deny">拒绝</string>
     <string name="capsule_fact_app">App</string>
