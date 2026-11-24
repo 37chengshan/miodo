@@ -32,6 +32,13 @@ class MainScreenBallTest {
     @Test fun aRunThatWaitsForTheOwnerSaysSoWhileItsTaskStillRuns() =
         assertTrue((ballMove(task(TaskState.Running), ScreenActual.Main, inApp = false, up = true, waiting = true) as BallMove.Show).needsYou)
 
+    @Test fun theSameLineTwiceCountsOnNotBack() {
+        val done = dev.pocketagent.agent.StepState.Done
+        val steps = listOf("滑动了一下", "点了「设置」", "滑动了一下").map { dev.pocketagent.agent.Step(it, done) }
+        val m = ballMove(task(TaskState.Running).copy(steps = steps, upcoming = emptyList()), ScreenActual.Main, inApp = false, up = true) as BallMove.Show
+        assertEquals("滑动了一下" to 3, m.step to m.index)
+    }
+
     @Test fun onlyADoneTaskGetsTheTick() {
         assertEquals(BallMove.Finish(true, R.string.ball_done), move(TaskState.Done, ScreenActual.None))
         assertEquals(BallMove.Finish(false, R.string.ball_failed), move(TaskState.Failed, ScreenActual.None))
