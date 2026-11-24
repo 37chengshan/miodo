@@ -215,7 +215,7 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
         if (task.state == TaskState.Done && lastFrame != null) ResultFrame(task, lastFrame)
         if (isOpen) {
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                task.steps.forEachIndexed { i, s -> key(i) { Entering { StepRow(s.text, s.state, tone, inserted = s.kind == dev.pocketagent.agent.StepKind.Inserted) } } }
+                task.steps.forEachIndexed { i, s -> key(i) { Entering { StepRow(s.text, s.state, tone, inserted = s.kind == dev.pocketagent.agent.StepKind.Inserted, over = over) } } }
                 task.upcoming.forEach { StepRow(it, null, tone) }
             }
             if (!over && total > 1) {
@@ -283,9 +283,12 @@ private fun EndMark(state: TaskState, animate: Boolean) {
     }.clip(CircleShape).background(c), contentAlignment = Alignment.Center) { GlyphIcon(g, Color.White, size = 13.dp, weight = 2.2.dp) }
 }
 
-/** A tick when done, a cross when it failed, a ring with a dot while under way, a dimmer ring for a step to come. */
+/**
+ * A tick when done, a cross when it failed, a breathing dot while under way, a small grey dot for a step to come
+ * (H5/H12: rings read as choices to pick). Once the run is over, the step it was on is a grey square, not a live dot.
+ */
 @Composable
-private fun StepRow(text: String, state: StepState?, tone: Tone, inserted: Boolean = false) {
+private fun StepRow(text: String, state: StepState?, tone: Tone, inserted: Boolean = false, over: Boolean = false) {
     val t = tint
     val ink = t.label
     val soft = t.secondaryLabel
@@ -301,19 +304,20 @@ private fun StepRow(text: String, state: StepState?, tone: Tone, inserted: Boole
                 StepState.Done -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.green), contentAlignment = Alignment.Center) {
                     GlyphIcon(Glyph.Check, Color.White, size = 12.dp, weight = 2.dp) }
                 StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp) }
-                StepState.Current, StepState.Waiting -> {
+                StepState.Current, StepState.Waiting -> if (over) GlyphIcon(Glyph.Stop, soft, size = 12.dp, weight = 2.dp) else {
                     val pulse = if (reduce) null else rememberInfiniteTransition(label = "now")
                         .animateFloat(.55f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "k") // ambient: "now" breathing
                     val c = if (state == StepState.Waiting) t.amber else accent
                     Canvas(Modifier.fillMaxSize()) {
-                        drawCircle(c, radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.6.dp.toPx()))
-                        drawCircle(c.copy(alpha = pulse?.value ?: 1f), radius = 4.dp.toPx())
+                        val k = pulse?.value ?: 1f
+                        drawCircle(c.copy(alpha = .24f * k), radius = size.minDimension / 2)
+                        drawCircle(c, radius = 4.5.dp.toPx())
                     }
                 }
-                null -> Canvas(Modifier.fillMaxSize()) { drawCircle(soft.copy(alpha = .45f), radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.4.dp.toPx())) }
+                null -> Canvas(Modifier.fillMaxSize()) { drawCircle(soft.copy(alpha = .45f), radius = 2.5.dp.toPx()) }
             }
         }
-        BasicText(text, Modifier.weight(1f, fill = false), style = TextStyle(color = if (state == null || inserted) soft else ink, fontSize = if (inserted) IosType.footnote else IosType.subheadline, fontWeight = if (state == StepState.Current || state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal))
+        BasicText(text, Modifier.weight(1f, fill = false), style = TextStyle(color = if (state == null || state == StepState.Done || inserted) soft else ink, fontSize = if (inserted) IosType.footnote else IosType.subheadline, fontWeight = if (state == StepState.Current || state == StepState.Waiting) FontWeight.Medium else FontWeight.Normal))
     }
 }
 

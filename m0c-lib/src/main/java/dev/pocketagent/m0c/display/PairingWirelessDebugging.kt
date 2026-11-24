@@ -94,13 +94,16 @@ class PairingWirelessDebugging(
         noticeListeners += listener
     }
 
+    /** "The code is right" was said and how the connection went was not yet. Whichever attempt ends first says it. */
+    private val verdictOwed = java.util.concurrent.atomic.AtomicBoolean(false)
+
     private fun announce(step: PairingNotice) {
         noticeListeners.forEach { runCatching { it(step) } }
         mutableEnding.value = when (step) {
             PairingNotice.WaitExpired, PairingNotice.Cancelled -> step
             is PairingNotice.Failed -> step
             // Not an ending: a prompt, progress, a successful pairing, or the owner's own forget.
-            PairingNotice.Working, is PairingNotice.PortFound, PairingNotice.Paired,
+            PairingNotice.Working, is PairingNotice.PortFound, PairingNotice.Paired, PairingNotice.NotConnected,
             PairingNotice.Connected, PairingNotice.Forgotten -> null
         }
         notice(step)
@@ -293,6 +296,7 @@ class PairingWirelessDebugging(
         // not evidence: it exists from before the attempt).
         markPaired()
         announce(PairingNotice.Paired)
+        verdictOwed.set(true)
         armAndPublish()
     }
 
@@ -316,9 +320,12 @@ class PairingWirelessDebugging(
                 mutableState.value = if (ok) {
                     // F10: "connected" is said only here — after the shell was armed, which includes the probe
                     // that proves it answers. A SPAKE2 success alone is [PairingNotice.Paired], not this.
+                    verdictOwed.set(false)
                     announce(PairingNotice.Connected)
                     DebugConnectionState.Ready(DebugConnectionId(UUID.randomUUID().toString()))
                 } else {
+                    // The last thing said was "the code is right": it must not stand there as if it were the end.
+                    if (verdictOwed.getAndSet(false)) announce(PairingNotice.NotConnected)
                     // Not a timeout: the pairing stands, this app just could not build its shell.
                     DebugConnectionState.Disconnected(DebugDisconnectReason.LINK_FAILED)
                 }
@@ -563,6 +570,9 @@ sealed interface PairingNotice {
      * means the link answered.
      */
     data object Paired : PairingNotice
+
+    /** The code was right, but the shell could not be built straight after. */
+    data object NotConnected : PairingNotice
 
     /** The shell was armed and answered a probe: the pairing is real and usable. */
     data object Connected : PairingNotice

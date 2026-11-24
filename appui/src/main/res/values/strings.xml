@@ -223,6 +223,7 @@
     <string name="reply_cancel">取消回复</string>
     <string name="queue_title">接下来做 · %d</string>
     <string name="queue_cancel">撤回：%s</string>
+    <string name="queue_edit">改这一句</string>
     <string name="queue_clear">全部撤回</string>
     <string name="owner_title_captcha">需要你验证一下</string>
     <string name="owner_title_login">需要你登录</string>
@@ -233,6 +234,8 @@
     <string name="owner_handled">我处理好了</string>
     <string name="owner_finished">我自己做完了</string>
     <string name="owner_skip">跳过</string>
+    <string name="owner_more">更多</string>
+    <string name="owner_blocked_why">这一步喵办不能替你做，你来按一下就能接着走。</string>
     <string name="owner_cancel">取消任务</string>
     <string name="owner_open_live">打开实时画面</string>
     <string name="owner_handed_over">已经挪到你的屏幕上了。弄好后回来点「我处理好了」。</string>

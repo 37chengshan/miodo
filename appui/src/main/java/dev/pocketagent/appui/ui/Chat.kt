@@ -111,8 +111,10 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // of the screen) gives way to the one-line notice, even when no task has run yet (a schedule, a question).
     val readyShown = ui.rows.none { it is dev.pocketagent.agent.Row.Task || it is dev.pocketagent.agent.Row.User } && vdNeeds.any { it in missing }
     // VD mode: the agent's screen, for the floating window, the voice panel and the latest result card.
-    val liveFrame by session.liveFrame.collectAsState()
-    val liveStream by session.liveStream.collectAsState()
+    val rawFrame by session.liveFrame.collectAsState()
+    val rawStream by session.liveStream.collectAsState()
+    val screenStatus by session.screenStatus.collectAsState()
+    val (liveFrame, liveStream) = dev.pocketagent.appui.livePictures(rawFrame, rawStream, screenStatus.actual)
     val queued by session.queued.collectAsState()
     val waitingOwner by session.waitingForOwner.collectAsState()
     // True once a take-over moved the app to the owner's own screen, for this wait only.
@@ -215,7 +217,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val degrade by session.degrade.collectAsState()
     // A question needs the room the keyboard takes.
     LaunchedEffect(degrade?.asksMain) { if (degrade?.asksMain == true) runCatching { focusManager.clearFocus() } }
-    val screenStatus by session.screenStatus.collectAsState()
+    val jump = remember { mutableStateOf<Jump?>(null) }
     // VOICE-UI2 #1/#2: voice input (dictates into the draft) and the spoken conversation are two features with
     // two entries. Each is created here, and MicOwner is the single owner of the microphone between them.
     LaunchedEffect(Unit) { shortcutCfg = shortcutPrefs.snapshot() }
@@ -422,7 +424,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = home, working = working, dark = t.dark) }
             // composerH is the field alone; under it sit the gesture bar and 12 dp (C2), so the last row clears both.
-            CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame, LocalFix provides fix, LocalRunProgress provides ui.progress) { Conversation(ui, pics, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
+            CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame, LocalFix provides fix, LocalRunProgress provides ui.progress) { Conversation(ui, pics, jump = jump, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
                 onReply = { id, text -> replyTo = id to text },
             ) }
         }
@@ -559,27 +561,21 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 onCancel = { session.stop() },
                 onOpenLive = { viewerOpen = true })
             DegradeCard(degrade, onAnswer = { yes -> session.answerDegrade(yes) }, onPair = { fix(Need.Pairing) })
+            val undoMemory: (() -> Unit)? = ui.memoryUndoRowId?.takeUnless { ui.busy }?.let { receiptId ->
+                { ownerScope.launch { if (session.undoMemory(receiptId)) playDelight(dev.pocketagent.appui.mascot.DelightTrigger.MemoryUndo) }; Unit }
+            }
             NoticeStrips(notices + listOfNotNull(pageNotice?.let { dev.pocketagent.agent.SessionNotice(PAGE_NOTICE, dev.pocketagent.agent.SessionNoticeKind.COMMAND_NOT_DELIVERED, it) }),
                 onDismiss = { id -> if (id == PAGE_NOTICE) pageNotice = null else session.dismissNotice(id) },
-                onPair = { fix(Need.Pairing) }, onModel = { fix(Need.Model) })
+                onPair = { fix(Need.Pairing) }, onModel = { fix(Need.Model) }, onUndoMemory = undoMemory)
             NameAsk(!names.asked && !ui.started, onTell = { naming = true }, onSkip = names::skip)
-            QueueTray(queued, onCancel = { session.cancelQueued(it) }, onClear = session::clearQueue)
-            ui.memoryUndoRowId?.takeUnless { ui.busy }?.let { receiptId ->
-                Box(
-                    Modifier.padding(horizontal = COMPOSER_EDGE).heightIn(min = 48.dp)
-                        .clip(CircleShape).background(t.card)
-                        .clickable(role = Role.Button) {
-                            ownerScope.launch {
-                                if (session.undoMemory(receiptId)) {
-                                    playDelight(dev.pocketagent.appui.mascot.DelightTrigger.MemoryUndo)
-                                }
-                            }
-                        }.padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BasicText(stringResource(R.string.memory_undo_action), style = TextStyle(color = t.blueText, fontSize = IosType.footnote))
-                }
-            }
+            QueueTray(queued, onCancel = { session.cancelQueued(it) }, onClear = session::clearQueue,
+                onEdit = { q -> if (session.cancelQueued(q.id)) { draft = if (draft.isBlank()) q.text else draft + "\n" + q.text; runCatching { focus.requestFocus() } } })
+            // Memory was kept with nothing said about it (its notice is gone): the way back still stands here.
+            if (undoMemory != null && notices.none { it.kind == dev.pocketagent.agent.SessionNoticeKind.MEMORY_RESULT }) Box(
+                Modifier.padding(horizontal = COMPOSER_EDGE).heightIn(min = 48.dp).clip(CircleShape).background(t.card)
+                    .clickable(role = Role.Button, onClick = undoMemory).padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) { BasicText(stringResource(R.string.memory_undo_action), style = TextStyle(color = t.blueText, fontSize = IosType.footnote)) }
             replyTo?.let { (id, text) ->
                 // AUDIT-H-FIX1 #3: the same width as the field (16 dp in, which is the Composer's own padding),
                 // a 3 dp brand bar instead of an arrow that read as "send", and a full 48 dp target for ×.
@@ -604,8 +600,12 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     }
                 }
             }
-            if (session !is dev.pocketagent.appui.proto.FakeSession) ModeChip(screenStatus, onPair = { fix(Need.Pairing) })
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { if (session !is dev.pocketagent.appui.proto.FakeSession) ModeChip(screenStatus, onPair = { fix(Need.Pairing) }) }
+                JumpToBottom(visible = jump.value != null, unseen = jump.value?.unseen == true, modifier = Modifier.padding(end = COMPOSER_EDGE, bottom = 4.dp)) { jump.value?.go?.invoke() }
+            }
             Composer(draft, { draft = it }, busy = ui.busy, canQueue = canQueue, backdrop = backdrop,
+                waiting = waitingOwner != null || ui.waiting != null || degrade?.asksMain == true,
                 hintOverride = waitingOwner?.takeIf { WaitingForOwner.Action.Answer in it.actions }?.let { stringResource(R.string.owner_answer_hint) },
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
                 focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { sendNow() }, sendWith = { m -> runOverride = m; sendNow() },
@@ -799,6 +799,8 @@ internal fun sentUserRow(rows: List<Row>, before: Int): Row.User? =
 private fun Conversation(
     ui: AgentUiState, pics: Map<Long, List<androidx.compose.ui.graphics.ImageBitmap>>,
     topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp,
+    /** Set while the list is away from its end; the button itself stands in the field's own row, over nothing (H13). */
+    jump: MutableState<Jump?>,
     // AUDIT-H: the bubble's own actions come from the page (session, history), the list work stays here.
     onReply: (Long, String) -> Unit = { _, _ -> },
 ) {
@@ -954,11 +956,13 @@ private fun Conversation(
             }
         }
     }
-    JumpToBottom(visible = !atBottom && shown.isNotEmpty(), unseen = unseen, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomPad + 4.dp)) {
-        scope.launch { list.animateScrollToItem(shown.size) }
-    }
+    val away = !atBottom && shown.isNotEmpty()
+    LaunchedEffect(away, unseen) { jump.value = if (away) Jump(unseen) { scope.launch { list.animateScrollToItem(shown.size) } } else null }
     }
 }
+
+/** Going back to the newest row: whether something new is there, and how. */
+internal class Jump(val unseen: Boolean, val go: () -> Unit)
 
 /** A small round button over the field when you have scrolled up; a blue dot when something new arrived below. */
 @Composable

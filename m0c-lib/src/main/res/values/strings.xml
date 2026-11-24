@@ -27,8 +27,8 @@
     <string name="vd_pair_hint_label">配对码</string>
     <string name="vd_pair_working">正在配对…</string>
     <string name="vd_pair_working_hint">别关掉设置里的那个弹窗</string>
-    <string name="vd_pair_ok">配对成功</string>
-    <string name="vd_pair_ok_hint">已经连上这台手机自己的调试通道</string>
+    <string name="vd_pair_ok">配对码对了</string>
+    <string name="vd_pair_ok_hint">正在连接这台手机…</string>
     <string name="vd_pair_code_wrong">配对码不对</string>
     <string name="vd_pair_code_wrong_hint">看看设置里的 6 位码，再输一次</string>
     <string name="vd_pair_no_port">找不到配对端口</string>
@@ -62,6 +62,8 @@
     <string name="care_mute_title">干活时把被操作的 App 静音</string>
     <string name="care_mute_hint">结束时把声音还回去；被系统杀掉的话，下次打开还会还</string>
     <string name="care_mute_pending">上次有 App 没来得及恢复声音：%1$s</string>
+    <string name="vd_pair_not_connected">配对码对了，但还没连上</string>
+    <string name="vd_pair_not_connected_hint">回喵办的无线调试页点「重新连接」</string>
     <string name="vd_pair_connected">已连上，可以开始用了</string>
-    <string name="vd_pair_connected_hint">无线调试的 shell 已经答过一次探测</string>
+    <string name="vd_pair_connected_hint">虚拟屏可以用了</string>
 </resources>
