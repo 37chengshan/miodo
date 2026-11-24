@@ -51,6 +51,7 @@
     <string name="agent_reason_uncertain">I could not tell whether the last step happened, so I did not repeat it</string>
     <string name="agent_reason_no_view">I could not read the screen of %1$s</string>
     <string name="agent_reason_other_app">another app came to the front (%1$s), and I am not allowed to act there</string>
+    <string name="agent_reason_stuck_mechanical">the screen would not respond to what I tried (%1$s); nothing was done, so try again</string>
     <string name="agent_owner_blocked_foreground">something else is in front of the app I was acting in</string>
     <string name="agent_owner_blocked_unobservable">the control I meant to use is no longer visible on the screen</string>
     <string name="agent_owner_blocked_changed">the screen changed between my reading it and acting on it</string>

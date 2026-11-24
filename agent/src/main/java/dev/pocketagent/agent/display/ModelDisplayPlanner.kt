@@ -706,7 +706,16 @@ internal class ModelDisplayPlanner(
                 """{"type":"object","properties":{"ref":{"type":"string"}},"required":["ref"]}""",
             ),
             ToolSpec("type", "Replace the text of the field with this ref.", """{"type":"object","properties":{"ref":{"type":"string"},"text":{"type":"string"}},"required":["ref","text"]}"""),
-            ToolSpec("scroll", "Scroll the element with this ref.", """{"type":"object","properties":{"ref":{"type":"string"},"direction":{"type":"string","enum":["forward","backward"]}},"required":["ref","direction"]}"""),
+            ToolSpec(
+                "scroll",
+                // TOOLS-1124 c11 requirement 4: the tool has to say which node is the scroll target, because the
+                // measured failure was a model scrolling a search bar. Naming any node still works (the device layer
+                // falls back to a scrollable ancestor or container), but the model should aim at the list.
+                "Scroll a list or container. Give the ref of the scrollable container (a list, a feed, a page), not a " +
+                    "single row or a search bar; direction is where the content goes. If the node cannot scroll, an " +
+                    "ancestor is used, and if nothing can scroll you get nothing_to_scroll — use swipe instead.",
+                """{"type":"object","properties":{"ref":{"type":"string"},"direction":{"type":"string","enum":["forward","backward"]}},"required":["ref","direction"]}""",
+            ),
             ToolSpec("back", "Press the system back key.", """{"type":"object","properties":{}}"""),
             ToolSpec("wait", "Wait for the screen to change.", """{"type":"object","properties":{}}"""),
             ToolSpec(

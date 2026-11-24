@@ -26,7 +26,7 @@ object LoopOutcome {
         // A handback's reason is a whole sentence of its own; see [reasonKey]. The exception is the app in front,
         // which is a fact the sentence names.
         is LoopResult.HandedBack -> when (result.reason) {
-            LoopHandback.OTHER_APP_IN_FRONT -> result.detail.orEmpty()
+            LoopHandback.OTHER_APP_IN_FRONT, LoopHandback.STUCK_MECHANICAL -> result.detail.orEmpty()
             else -> ""
         }
     }
@@ -48,6 +48,8 @@ object LoopOutcome {
         LoopHandback.NO_VIEW -> TextKey.ReasonNoView
         // Readable, and not ours. Its own key: the 5560 card claimed it could not read a readable screen.
         LoopHandback.OTHER_APP_IN_FRONT -> TextKey.ReasonOtherApp
+        // The retry bound ran out on mechanical refusals: the screen would not move, and nobody was asked.
+        LoopHandback.STUCK_MECHANICAL -> TextKey.ReasonStuckMechanical
         LoopHandback.DECLINED -> TextKey.ReasonDeclined
         LoopHandback.NO_LOCK -> TextKey.ReasonNoLock
         // The phone was left locked: nothing was refused and nothing failed, so the sentence is "unlock it and

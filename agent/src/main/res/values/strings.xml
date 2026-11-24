@@ -51,6 +51,7 @@
     <string name="agent_reason_uncertain">我无法确定上一步是否发生，所以没有重复它</string>
     <string name="agent_reason_no_view">我读不到 %1$s 的屏幕</string>
     <string name="agent_reason_other_app">前面变成了另一个 app（%1$s），我不能在那里操作</string>
+    <string name="agent_reason_stuck_mechanical">屏幕对我试的动作没有反应（%1$s），什么都没做成，等一下再试一次</string>
     <string name="agent_owner_blocked_foreground">前面是别的 app，我不能在这里操作</string>
     <string name="agent_owner_blocked_unobservable">我要用的那个控件在屏幕上已经看不到了</string>
     <string name="agent_owner_blocked_changed">我读屏和动手之间，屏幕变了</string>

@@ -46,6 +46,8 @@ object FixedTexts : Texts {
             "the screen changed between my reading it and acting on it"
         TextKey.OwnerBlockedOther ->
             "this step needs you: the phone would not carry it out on its own"
+        TextKey.ReasonStuckMechanical ->
+            "the screen would not respond to what I tried (${args.getOrNull(0)}); nothing was done, so try again"
         TextKey.ReasonOtherApp -> "another app came to the front (${args.getOrNull(0)}), and I am not allowed to act there"
         TextKey.ReasonDeclined -> "you didn’t allow it, so I didn’t do it"
         TextKey.ReasonNoLock -> "this phone has no screen lock, so I can’t check it’s you. Set a PIN and try again"

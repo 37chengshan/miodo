@@ -82,10 +82,10 @@ EXIT=0
 | 模块 | tests | failures | errors |
 |---|---|---|---|
 | m0c-core:test | 668 | 0 | 0 |
-| m0c-lib:testDebugUnitTest | 249 | 0 | 0 |
-| agent:testDebugUnitTest | 1255 | 0 | 0 |
-| appui:testDebugUnitTest | 461 | 0 | 0 |
-| **合计** | **2657** | **0** | **0** |
+| m0c-lib:testDebugUnitTest | 259 | 0 | 0 |
+| agent:testDebugUnitTest | 1279 | 0 | 0 |
+| appui:testDebugUnitTest | 469 | 0 | 0 |
+| **合计** | **2699** | **0** | **0** |
 
 新增测试 72 个：
 
@@ -374,6 +374,57 @@ detail = question?.takeIf { it.isNotBlank() }
 ```
 
 并且 `waitForOwner` 的 lambda 签名加第四个参数 `detail: String?`（`WaitForOwner` 的重载已就绪，默认实现兼容）。
+
+## c11：机械失败不再要人（5560 真因）
+
+主控用真 planner 在 5560 上拿到的那行：
+
+```
+wait-owner rule=scroll_failed reason=none targetRef=com.android.settings:id/search_action_bar role=OTHER pkg=com.android.settings
+```
+
+模型对着一个**不能滚动**的搜索栏发 scroll → `DeviceBackends` 返回 `NOT_DISPATCHED scroll_failed` → 引擎报 `HANDOFF`
+→ `DisplayAgentLoop` 一律 `awaitOwner`。**一次机械失败被当成了要人来**，这就是那张空卡的真正来源。
+
+### 改了什么
+
+| 要求 | 改动 |
+|---|---|
+| 1 机械失败不等人 | 新增 `MechanicalRules`：**白名单**列出机械失败（`scroll_failed`/`nothing_to_scroll`/`text_not_landed`/`node_missing`/`stale_plan`/观察回读族/`foreground_mismatch` 等），每条带一句给模型的「换个什么」；未列出的 reason **仍然是人的**（fail-closed）。`display_binding_changed` 单独归为 `Fatal`（屏幕没了，等人也没用）。循环里 `NEEDS_OWNER/HANDOFF` 先分类：Retryable → 记 nudge、settle、继续，**不问人**；Fatal → handback。 |
+| — 底线 | `MechanicalRules.classify` 第一件事是 `if (dispatched) return null`，其次 `UNKNOWN`/`DISPATCHED` 直接返回 null。**可能已产生副作用的绝不自动重试**。`foreground_mismatch` 只是「允许重读」，重读后前台若是本 run 不允许的包，`DisplayPlanningView` 照旧拒 → `OTHER_APP_IN_FRONT`（有测试）。 |
+| 2 有界 | 新增 `MechanicalBudget`：同一 reason + 同屏签名连续 **3** 次，或本次 run 累计 **6** 次 → `LoopHandback.STUCK_MECHANICAL`（带 reason），中英文案各一条。成功一次会打断连续计数，run 计数不清零。 |
+| 3 滚动修好 | 新增 `ScrollTarget`（纯 JVM，可无设备测试）：命名的节点能滚就用它；否则取**最近的能滚祖先**；再否则取**窗口内最大的可滚容器**；都没有则 `nothing_to_scroll`（模型能看懂的码，不是失败）。`DeviceBackends` 只改了 Scroll 的 prepare/commit（`prepareScroll` + `commit` 里记一条 `scroll-target`），**没有碰 `enqueueGesture`/`commitSwipe`**。新节点来自同一棵树，请求与 gate 判定的 target 不变——**不绕开 digest**。 |
+| 3b 标 scrollable | `Element` 加 `scrollable`（默认 false，所有既有生产者与测试不变），`M0cService` 的元素投影填 `node.isScrollable`。仅信息性：模型看得到哪个是列表，但即使不看，设备层仍会找祖先，所以不是「必须理解新字段才能用」。 |
+| 4 提示词 | 中英都写了 scroll 的 ref 该给**列表容器**（列表/信息流/整页），不要给单行或搜索栏；滚不动就用 swipe。工具描述同样改了。 |
+
+### 测试（每类一条）
+
+| 要求 | 测试 |
+|---|---|
+| 机械失败重试且不问人 | `MechanicalRetryLoopTest.aScrollFailureIsRetriedAndTheOwnerIsNeverAsked`（断言 `waits == 0`）、`aTextThatNeverLandedIsRetried` |
+| 未知 reason 仍等人 | `anUnknownReasonStillWaitsForTheOwner`、`aPaymentRefusalStillWaitsForTheOwner` |
+| 已派发不算机械失败 | `anAlreadyDispatchedActionIsNeverRetriedAutomatically`（UNKNOWN 走人的路径）+ `MechanicalRulesTest.nothingThatMayHaveHappenedIsEverMechanical` |
+| 第 3 次收尾 | `theThirdRefusalOnOneScreenEndsTheRunAsStuck`（`STUCK_MECHANICAL` + detail=`scroll_failed`） |
+| 六次跨屏也收尾 | `sixAcrossDifferentScreensEndsTheRun` |
+| 重试不越权到别的包 | `aMechanicalRetryStillRespectsTheAllowedPackages` |
+| 模型被告知换什么 | `theModelIsToldWhatToDoDifferently`（断言第二轮的请求里含 `scroll_failed` 与 `cannot scroll`） |
+| 滚动换祖先/容器/都没有 | `m0c-lib/.../ScrollTargetTest` 10 条（命名可滚/最近祖先/最大容器/不可见祖先/零尺寸/什么都没有/返回的 id 必是窗口里给出的） |
+| 白名单整体 | `MechanicalRulesTest` 7 条；`MechanicalBudgetTest` 6 条 |
+
+变异验证：
+
+| 变异 | 变红数 |
+|---|---|
+| 改成黑名单（一切皆机械） | 5 |
+| 去掉 dispatched/UNKNOWN 的底线 | 3 |
+| 预算永不停止 | 6 |
+| 滚动选择忽略祖先 | 4 |
+
+### 四模块
+
+`m0c-core 692 · m0c-lib 259 · agent 1279 · appui 469 = 2699 tests, 0 failures`
+
+真 planner 复测按你说的由你在 5560 做；本 worktree 没有 seed，我没有跑也没有去找 key。
 
 ## 没验证什么
 
