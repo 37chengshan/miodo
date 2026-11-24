@@ -44,7 +44,8 @@ object StateLine {
         if (selected) words += "selected"
         if (focused) words += "focused"
         if (!enabled) words += "disabled"
-        val description = stateDescription?.takeIf { it.isNotBlank() }
+        // A switch's own words are usually "ON" again.
+        val description = stateDescription?.takeIf { it.isNotBlank() && words.none { w -> w.equals(it.trim(), ignoreCase = true) } }
         if (!secret && description != null) words += description
         return words.takeIf { it.isNotEmpty() }?.joinToString(" ")
     }

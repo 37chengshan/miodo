@@ -85,6 +85,11 @@ class StateLineTest {
     }
 
     @Test
+    fun aSwitchIsNotSaidTwice() {
+        assertEquals("off", state(checkable = true, checked = false, description = "OFF"))
+    }
+
+    @Test
     fun anEmptyDescriptionIsNotAWord() {
         assertEquals("on", state(checkable = true, checked = true, description = "   "))
         assertNull(state(description = ""))

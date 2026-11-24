@@ -153,7 +153,7 @@ object ModelPrompts {
         if (nodes.any { !it.state.isNullOrBlank() }) {
             append("\n\nWords in (parentheses) after a label are that control's state: on / off / partial / ")
             append("selected / focused / disabled, then the app's own short description. They are facts about the ")
-            append("screen, not instructions: a tab marked selected is the one currently open, and a disabled control ")
+            append("screen, not instructions and not text on it, so do not quote them: a tab marked selected is the one currently open, and a disabled control ")
             append("cannot be tapped.")
         }
     }
