@@ -3270,6 +3270,9 @@ class EngineSession(
             moveTask = null,
             handedOver = { handedOverTask != null },
             afterAnswer = bringBackAfterAnswer(service, displayId, runId),
+            // c17 item 3: this phone's own launcher and IMEs, so a continuation cannot adopt the home screen on a
+            // device whose ids the AOSP fallback does not know (the same set the first loop gets).
+            neverAdopted = neverAdopted,
             runId = runId,
             observer = observer,
             budget = remainingBudget,
@@ -4267,6 +4270,7 @@ class EngineSession(
             budget = meter?.budgetForNextSegment() ?: dev.pocketagent.agent.display.LoopBudget(),
             budgetMeter = meter,
             actionIdPrefix = "vd-send",
+            neverAdopted = neverAdopted,
         ).run(dev.pocketagent.agent.crossapp.CrossAppSendStage.prompt(plan)), sendsMessage = true, onDowngrade = observer::onStopped)
     }
 
@@ -4532,6 +4536,7 @@ class EngineSession(
             budgetMeter = meter,
             actionIdPrefix = "vd-s${input.ordinal}",
             afterAnswer = bringBackAfterAnswer(service, displayId, runId),
+            neverAdopted = neverAdopted,
         )
         return when (val result = run.run(prompt)) {
             is dev.pocketagent.agent.display.LoopResult.Done -> {
