@@ -140,6 +140,16 @@ object SensitivityRules {
         anyHitLabelMakesSafe: Boolean = false,
     ): SensitivityReason {
         if (request.params is ActionParams.EditorAction) return SensitivityReason.IME_SUBMIT
+        // A key names no element, so no label can be judged; which key it is has to be the whole answer. ENTER and
+        // SEARCH submit whatever is focused (a chat box, a search, a form), which is the same act an editor action
+        // is and gets the same reason — the owner's word before it happens.
+        (request.params as? ActionParams.Key)?.let { key ->
+            return if (dev.pocketagent.contracts.KeySpec.of(key.keyCode)?.submits == true) {
+                SensitivityReason.IME_SUBMIT
+            } else {
+                SensitivityReason.NONE
+            }
+        }
         // Before anything else about the observation: a credential field is refused, not approved.
         if (request.params is ActionParams.SetText && observation != null && isCredentialTarget(request, observation)) {
             return SensitivityReason.SENSITIVE_FIELD
@@ -158,7 +168,11 @@ object SensitivityRules {
         }
         if (observation == null) {
             return when (request.params) {
-                ActionParams.Tap, is ActionParams.TapAt, ActionParams.LongPress -> SensitivityReason.UNKNOWN
+                ActionParams.Tap, is ActionParams.TapAt, ActionParams.LongPress, is ActionParams.Swipe ->
+                    SensitivityReason.UNKNOWN
+                // A key is decided by which key it is (above), never by the observation, so a missing observation
+                // changes nothing here.
+                is ActionParams.Key -> SensitivityReason.NONE
                 else -> SensitivityReason.NONE
             }
         }
@@ -170,6 +184,17 @@ object SensitivityRules {
             is ActionParams.TapAt -> classifyPointTap(
                 params.x,
                 params.y,
+                observation,
+                skipObservedSemantics,
+                unknownAsSafe,
+                anyHitLabelMakesSafe,
+            )
+            // A swipe is judged where the finger lands, not where it ends or what it "meant": the element under the
+            // start point is the one the gesture touches first, and a gesture that begins on 提交订单 is the very
+            // thing the approval exists for. Classified with the same point rule, so the two cannot drift.
+            is ActionParams.Swipe -> classifyPointTap(
+                params.fromX,
+                params.fromY,
                 observation,
                 skipObservedSemantics,
                 unknownAsSafe,

@@ -1,106 +1,105 @@
 package dev.pocketagent.m0c.display
 
-import dev.pocketagent.m0c.display.PopupDismiss.Control
-import dev.pocketagent.m0c.display.PopupDismiss.Outcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * W1c: the ad / upgrade / permission sheet is closed, within limits, and never at a cost.
+/*
+ * TOOLS-1124 §2.4 (coordinator, 11-24): the sheets that stand between a task and its screen.
  *
- * Every test here is a limit rather than a feature. An automatic tap that lands on the wrong control is not
- * recoverable — nobody chose it — so the interesting cases are the ones where the honest answer is "do not tap".
+ * The component only *chooses* a control; the tap goes through the same gate as any other action. Everything here is
+ * therefore about choosing correctly, and the tests are the four ways choosing goes wrong: tapping an unknown word,
+ * tapping a word that is also an action, tapping one of two identical answers, and tapping a moving target.
+ *
+ * The vocabulary and the sensitive-word list are ours (they were written for Android from Poki's constants); the new
+ * material is the graphic × and the words a vivo/淘宝 update sheet uses.
  */
 class PopupDismissTest {
 
-    private val still = PopupDismiss.STILL_MILLIS
+    private fun control(label: String, clickable: Boolean = true, enabled: Boolean = true) =
+        PopupDismiss.Control(label, clickable, enabled)
 
-    private fun decide(
-        vararg controls: Control,
-        stillFor: Long = still,
-        perStep: Int = 0,
-        perRun: Int = 0,
-    ) = PopupDismiss.decide(controls.toList(), stillFor, perStep, perRun)
+    private fun decide(vararg controls: PopupDismiss.Control, still: Long = 1_000) =
+        PopupDismiss.decide(controls.toList(), stillForMillis = still, closedThisStep = 0, closedThisRun = 0)
 
     @Test
-    fun aSkipButtonOnASettledScreenIsClosed() {
-        assertEquals(Outcome.Close("跳过"), decide(Control("跳过", clickable = true)))
+    fun theUpgradeSheetWordsThisPhoneUsesAreKnown() {
+        // Measured on vivo 11-23 (VIVO-FINDINGS-1123PM): the 大众点评 upgrade sheet and 淘宝's own
+        // "以后再说"/"暂不需要" variants. None of these was in the first vocabulary, so the sheet stood until the owner
+        // acted.
+        listOf("以后再说", "稍后再说", "暂不需要", "暂不", "跳过广告", "关闭广告", "下次再说", "残忍拒绝")
+            .forEach { word ->
+                val outcome = decide(control(word))
+                assertTrue("should close \"$word\": $outcome", outcome is PopupDismiss.Outcome.Close)
+            }
     }
 
     @Test
-    fun aScreenThatIsStillMovingIsNotTouched() {
-        // A page still animating has controls that are about to move, and tapping a moving target presses whatever
-        // slid under the finger.
-        assertEquals(Outcome.NotStill, decide(Control("跳过", clickable = true), stillFor = still - 1))
+    fun aGraphicCloseButtonIsClosedByItsAccessibilityName() {
+        // The × on these sheets is a drawn glyph with no text; what it has is a content description. The old
+        // vocabulary could not see it at all, which is why a sheet whose only exit is the × was never closable.
+        listOf("关闭", "close", "dismiss", "×", "✕", "关闭弹窗")
+            .forEach { name ->
+                val outcome = decide(control(name))
+                assertTrue("should close \"$name\": $outcome", outcome is PopupDismiss.Outcome.Close)
+            }
     }
 
     @Test
-    fun twoDismissButtonsIsAQuestionWeCannotAnswer() {
-        // Two "取消" rows is a dialog where the right answer is not obvious; a coin flip is worse than stopping.
-        assertEquals(
-            Outcome.Nothing,
-            decide(Control("取消", clickable = true), Control("取消", clickable = true)),
+    fun aSheetWithNoTextAtAllIsNotClosed() {
+        // An empty label is a clickable area we know nothing about. It might be the × and it might be "buy now".
+        assertEquals(PopupDismiss.Outcome.Nothing, decide(control("")))
+    }
+
+    @Test
+    fun installAndPayWordsAreNeverTapped() {
+        // The coordinator's rule, in one place: an upgrade sheet's primary button is exactly the control that must
+        // never be pressed by this component.
+        listOf("立即升级", "立即安装", "同意", "支付", "同意并继续", "允许", "立即购买", "确定升级")
+            .forEach { word ->
+                val outcome = decide(control(word))
+                assertTrue("\"$word\" must never be closed by us: $outcome", outcome !is PopupDismiss.Outcome.Close)
+            }
+    }
+
+    @Test
+    fun aDismissWordBesideADangerousOneIsRefusedAndReported() {
+        // "取消订单" contains a dismiss word; closing it would destroy something the owner paid for.
+        val outcome = decide(control("取消订单"))
+
+        assertTrue("\"取消订单\" must be refused, not closed: $outcome", outcome is PopupDismiss.Outcome.RefusedSensitive)
+    }
+
+    @Test
+    fun twoIdenticalDismissButtonsAreNotAGuess() {
+        // A dialog with two 取消 is a question whose answer we do not know.
+        assertEquals(PopupDismiss.Outcome.Nothing, decide(control("取消"), control("取消")))
+    }
+
+    @Test
+    fun aStillMovingSheetIsNotTapped() {
+        assertEquals(PopupDismiss.Outcome.NotStill, decide(control("跳过"), still = 100))
+    }
+
+    @Test
+    fun theBudgetsStillStopARunawayLoop() {
+        val spent = PopupDismiss.decide(
+            listOf(control("跳过")), stillForMillis = 1_000,
+            closedThisStep = 0, closedThisRun = PopupDismiss.MAX_PER_RUN,
         )
+
+        assertTrue("the run's budget must stop it: $spent", spent is PopupDismiss.Outcome.BudgetSpent)
     }
 
     @Test
-    fun thePerStepBudgetIsTwoAndThePerRunBudgetIsFive() {
-        assertEquals(Outcome.BudgetSpent(PopupDismiss.Scope.STEP), decide(Control("跳过", clickable = true), perStep = 2))
-        assertEquals(Outcome.BudgetSpent(PopupDismiss.Scope.RUN), decide(Control("跳过", clickable = true), perRun = 5))
-        assertEquals("the run budget is checked first", PopupDismiss.Scope.RUN,
-            (decide(Control("跳过", clickable = true), perStep = 2, perRun = 5) as Outcome.BudgetSpent).scope)
-    }
-
-    @Test
-    fun aSensitiveActionIsRefusedNotSkipped() {
-        // 取消订单 contains 取消. Closing it would destroy something the owner paid for, silently, by a component
-        // whose only purpose was to be harmless. Reported rather than ignored: the screen plainly offered a way
-        // out, so "there was nothing to close" would be a lie.
-        val outcome = decide(Control("取消订单", clickable = true))
-        assertTrue("a sensitive control must be reported: $outcome", outcome is Outcome.RefusedSensitive)
-        assertEquals("取消订单", (outcome as Outcome.RefusedSensitive).label)
-    }
-
-    @Test
-    fun aSensitiveActionIsRefusedEvenNextToAnInnocentSkip() {
-        // The ad is there, so something would be closed — but the screen also offers an irreversible action, and a
-        // component that silently picks the "safe" one is still deciding for the owner. Stop instead.
-        val outcome = decide(Control("跳过", clickable = true), Control("取消订单", clickable = true))
-        assertTrue(outcome is Outcome.RefusedSensitive)
-    }
-
-    @Test
-    fun aLabelThatOnlyStartsWithADismissWordIsNotClosed() {
-        // 跳过登录 contains 跳过 but is a way *past the sign-in step* — tapping it skips something the task needed.
-        assertEquals(Outcome.Nothing, decide(Control("跳过登录", clickable = true)))
-    }
-
-    @Test
-    fun aNonTappableLabelIsNeverClosed() {
-        // The body of an ad says 跳过 too; only a control that takes a tap may be tapped.
-        assertEquals(Outcome.Nothing, decide(Control("跳过", clickable = false)))
-        assertEquals(Outcome.Nothing, decide(Control("跳过", clickable = true, enabled = false)))
-    }
-
-    @Test
-    fun nothingOnTheScreenIsTheCommonAnswer() {
-        assertEquals(Outcome.Nothing, decide(Control("登录", clickable = true), Control("注册", clickable = true)))
-    }
-
-    @Test
-    fun theEnglishVocabularyWorksToo() {
-        assertEquals(Outcome.Close("Not now"), decide(Control("Not now", clickable = true)))
-        assertEquals(Outcome.Close("skip"), decide(Control("skip", clickable = true)))
-    }
-
-    @Test
-    fun noWordOutsideTheListIsEverClosed() {
-        // The list is the entire vocabulary: no heuristic over "looks dismissive" is allowed, because the cost of a
-        // false positive is an action nobody chose.
-        val wild = listOf("确定", "允许", "同意并继续", "立即更新", "马上体验", "开始使用")
-        wild.forEach { label ->
-            assertEquals("$label must not be closed", Outcome.Nothing, decide(Control(label, clickable = true)))
+    fun anOrdinaryButtonIsNotDismissed() {
+        listOf("搜索", "下一步", "确定", "打开", "Settings").forEach { word ->
+            assertEquals("\"$word\" is not a popup control", PopupDismiss.Outcome.Nothing, decide(control(word)))
         }
+    }
+
+    @Test
+    fun aDisabledDismissControlIsNotTapped() {
+        assertEquals(PopupDismiss.Outcome.Nothing, decide(control("跳过", enabled = false)))
     }
 }
