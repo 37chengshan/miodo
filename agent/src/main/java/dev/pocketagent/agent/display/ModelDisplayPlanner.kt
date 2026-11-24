@@ -3,9 +3,12 @@ package dev.pocketagent.agent.display
 import dev.pocketagent.agent.ModelPrompts
 import dev.pocketagent.llm.ChatClient
 import dev.pocketagent.llm.ChatRequest
+import dev.pocketagent.llm.LlmError
 import dev.pocketagent.llm.Message
 import dev.pocketagent.llm.Part
 import dev.pocketagent.llm.ToolSpec
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
 
 /**
@@ -119,7 +122,7 @@ internal class ModelDisplayPlanner(
             // and three in a row end the run as MODEL_NO_ACTION (measured on 5560, `turn tool=NoAction`).
             requireToolUse = true,
         )
-        val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
+        val turn = ask(request)
         return turnToTool(turn, answered = request, nodes = nodes)
     }
 
@@ -149,7 +152,7 @@ internal class ModelDisplayPlanner(
             // and three in a row end the run as MODEL_NO_ACTION (measured on 5560, `turn tool=NoAction`).
             requireToolUse = true,
         )
-        val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
+        val turn = ask(request)
         // A page read from its picture can still ask which apps exist: the answer travels as text and the next turn
         // is planned against the same lines, so there is nothing to rebuild.
         return turnToTool(turn, answered = request, nodes = null)
@@ -187,7 +190,7 @@ internal class ModelDisplayPlanner(
             // and three in a row end the run as MODEL_NO_ACTION (measured on 5560, `turn tool=NoAction`).
             requireToolUse = true,
         )
-        val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
+        val turn = ask(request)
         return turnToTool(turn)
     }
 
@@ -204,6 +207,25 @@ internal class ModelDisplayPlanner(
         return TOOLS.filter {
             it.name !in names && (it.name != "open_app" || openApp != null)
         }
+    }
+
+    private suspend fun ask(request: ChatRequest): dev.pocketagent.llm.Turn {
+        val run = currentCoroutineContext()
+        return failover?.send(request) { askTwice(request, run) } ?: askTwice(request, run)
+    }
+
+    /**
+     * One reply that could not be used, or never came, is asked for again. Nothing has been done to the phone yet, and a
+     * run of ten turns ended on its first bad one. A provider that answered no (key, quota, rate) is not asked twice.
+     */
+    private fun askTwice(request: ChatRequest, run: kotlin.coroutines.CoroutineContext): dev.pocketagent.llm.Turn = try {
+        client.start(request).await()
+    } catch (e: LlmError) {
+        // The kind only: a message can quote what the provider sent back.
+        DisplayPlanningView.logger("model-failed kind=${e.javaClass.simpleName}" + ((e as? LlmError.Http)?.let { " code=${it.code}" } ?: ""))
+        if (e !is LlmError.Malformed && e !is LlmError.Empty && e !is LlmError.Truncated && e !is LlmError.Timeout) throw e
+        run.ensureActive()
+        client.start(request).await()
     }
 
     /** The reminder this request owes the model, consumed as it is read. */
@@ -250,8 +272,7 @@ internal class ModelDisplayPlanner(
                 return DisplayTool.AppOpened(answer.name)
             }
             is AppAnswer.Continue -> {
-                val second = failover?.send(answer.request) { client.start(answer.request).await() }
-                    ?: client.start(answer.request).await()
+                val second = ask(answer.request)
                 return turnToTool(second, answer.request, nodes, asks + 1)
             }
             null -> Unit
