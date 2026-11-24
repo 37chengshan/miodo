@@ -77,6 +77,9 @@ object TriggerCodec {
         "baselineAtMs" to t.baselineAtMs.orNull(),
         "lastFiredAtMs" to t.lastFiredAtMs.orNull(),
         "calendarTimes" to jsonArray(t.calendarTimes.map { JsonValue.JsonString(it) }),
+        // Written only when set, so a document from a plan that has no app is byte-identical to what the previous
+        // build wrote: an unchanged prefix is what makes "an upgrade changed nothing" checkable by diff.
+        "targetPkg" to t.targetPkg.orNull(),
         "source" to JsonValue.JsonString(t.source.name),
     )
 
@@ -105,6 +108,9 @@ object TriggerCodec {
             lastFiredAtMs = o.longOrNull("lastFiredAtMs"),
             calendarTimes = (o["calendarTimes"] as? JsonValue.JsonArray)?.items.orEmpty()
                 .mapNotNull { (it as? JsonValue.JsonString)?.value },
+            // A missing key is "no app": every plan written before TOOLS-1124 has none, and dropping those plans on
+            // upgrade would be the owner's schedules disappearing.
+            targetPkg = o.stringOrNull("targetPkg"),
             source = TriggerSource.entries.firstOrNull { it.name == o.stringOrNull("source") } ?: TriggerSource.Model,
         )
     }

@@ -59,11 +59,23 @@ data class TriggerDefinition(
     val lastFiredAtMs: Long? = null,
     /** Multi-clock plans. A single clock keeps only [calendarTime] so the two fields cannot disagree. */
     val calendarTimes: List<String> = emptyList(),
+    /**
+     * The app a due task should open, or null for a reminder or a task that names its own app.
+     *
+     * TOOLS-1124 §3. The editor offers the installed apps by name (see [PlanApps]); what travels with the plan is
+     * the package, because a label is the owner's language and the launcher needs an id. Null means "no app", not
+     * "an app whose id we failed to resolve" — a plan built from a sentence that named none stays null, and the
+     * screen the task opens is decided at run time as it always was.
+     */
+    val targetPkg: String? = null,
     val source: TriggerSource = TriggerSource.Model,
 ) {
     init {
         require(id.isNotBlank() && threadId.isNotBlank() && goal.isNotBlank())
         require(nextAtMs >= 0 && (intervalMs == null || intervalMs > 0))
+        // A package id reaches `am start`: a launch-activity suffix, a space or a newline is a typo that would fail
+        // hours later, at the due time, with nothing pointing back at the edit that wrote it.
+        require(targetPkg == null || PACKAGE_ID.matches(targetPkg)) { "targetPkg is not a package id: $targetPkg" }
         require(calendarTime == null || (intervalMs == null && calendarZone != null && calendarDays.all { it in 1..7 }))
         require(cooldownMs == null || cooldownMs > 0)
         require(
@@ -74,6 +86,15 @@ data class TriggerDefinition(
 
     fun calendarClocks(): List<String> = calendarTimes.ifEmpty { listOfNotNull(calendarTime) }
 }
+
+/**
+ * A package id as the platform accepts it, and as [TriggerDefinition] validates it.
+ *
+ * Deliberately the plain form only: at least two dot-separated segments, letters/digits/underscore in each, starting
+ * with a letter. A launch-activity suffix (`pkg/.Main`) is *not* a package id, and letting one in would make a
+ * stored plan fail at `am start` instead of here.
+ */
+internal val PACKAGE_ID = Regex("""[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+""")
 
 enum class TriggerWindowState { Claimed, Dispatched, ActionDispatched, Delivered, Skipped, Failed, Unknown }
 
