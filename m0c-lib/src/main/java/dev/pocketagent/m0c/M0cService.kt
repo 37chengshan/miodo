@@ -74,6 +74,8 @@ class M0cService : AccessibilityService() {
         const val HELPER_JAR_PATH = "/data/local/tmp/pa-helper.jar"
         /** The same helper dex, pushed for the atms launch path. */
         const val LAUNCH_ASSET = "pa-helper.jar"
+        /** One cheap round trip to ask "is this shell still there". */
+        const val PROBE_TIMEOUT_MS = 3_000
 
         /** The helper dex inside our own assets; built by `:m0c-lib:buildHelperDex`. */
         const val HELPER_ASSET = "pa-helper.jar"
@@ -1448,6 +1450,25 @@ class M0cService : AccessibilityService() {
     /** The shell this process has, or null when there is no pairing. Read by the care facade. */
     fun shell(): dev.pocketagent.m0c.display.ShellTransport? = shellTransport
 
+    /**
+     * Drops the installed shell because its channel is gone, and publishes that.
+     *
+     * One place for "the transport is not the truth any more": pairing loss, a failed probe, a disconnect and forget
+     * all have to leave the same state, or one of them will keep answering Ready for a dead link (F10).
+     */
+    fun clearShellTransport(why: String) {
+        val had = shellTransport
+        shellTransport = null
+        if (had != null) Log.i(TAG, "shell cleared reason=$why")
+        recorder.record("transport-cleared", mapOf("reason" to why))
+        // The link reports itself, too: the pages and the notifications read the same state.
+        runCatching {
+            dev.pocketagent.m0c.display.VdPairing.current()?.onDisconnected(
+                dev.pocketagent.m0c.display.DebugDisconnectReason.LINK_FAILED,
+            )
+        }
+    }
+
     /** Installs the shell a virtual display may be launched through. Null disarms every later launch. */
     fun setShellTransport(transport: dev.pocketagent.m0c.display.ShellTransport?) {
         shellTransport = transport
@@ -1551,8 +1572,22 @@ class M0cService : AccessibilityService() {
             return false
         }
         val now = System.currentTimeMillis()
-        // A shell that is already installed needs no arming at all: this is the answer a second caller wants.
-        if (shellTransport != null) return true
+        // A shell that is already installed is *probed*, not trusted because the object is non-null.
+        //
+        // F10: the owner typed a wrong pairing code, the app said "paired", and the status bar said it was not.
+        // The object outlives the connection it was built on, so "there is a transport" answered "yes" long after
+        // the channel was dead. One cheap command is the only evidence that counts; a failed probe drops the
+        // object and falls through to a fresh attempt, which is the reconnect the review asked for.
+        val installed = shellTransport
+        if (installed != null) {
+            val alive = runCatching { installed.exec("id", timeoutMs = PROBE_TIMEOUT_MS) }
+                .getOrNull()
+                ?.let { dev.pocketagent.m0c.display.ArmPolicy.isShellIdentity(it) } == true
+            if (alive) return true
+            Log.w(TAG, "transport-arm installed shell is dead; dropping it and reconnecting")
+            recorder.record("transport-arm", mapOf("ok" to false, "reason" to "installed_shell_dead"))
+            clearShellTransport("probe_failed")
+        }
         val mine = ArmAttempt(now)
         val existing = synchronized(this) {
             armAttempt ?: mine.also { armAttempt = it }

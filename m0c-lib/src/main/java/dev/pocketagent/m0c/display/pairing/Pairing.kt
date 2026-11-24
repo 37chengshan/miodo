@@ -49,7 +49,14 @@ import javax.security.auth.x500.X500Principal
  */
 object Pairing {
 
-    data class Result(val ok: Boolean, val detail: String)
+    /**
+     * One pairing attempt's outcome.
+     *
+     * [failure] is the exception type, when a throw produced this result. The detail string already names the class,
+     * but a *type* is what a rule can be written on: `AEADBadTagException` is a wrong code whatever its message says,
+     * and matching on text made the classification depend on a phrase nobody promised (F14).
+     */
+    data class Result(val ok: Boolean, val detail: String, val failure: Throwable? = null)
 
     /** Minimal DER writer for the self-signed certificate. */
     private object Der {
@@ -433,7 +440,7 @@ object Pairing {
             ssl.close()
             Result(true, "配对成功，type=$type 设备信息=${data.take(60)}")
         } catch (t: Throwable) {
-            Result(false, "${t.javaClass.simpleName}: ${t.message}")
+            Result(false, "${t.javaClass.simpleName}: ${t.message}", t)
         }
     }
 }
