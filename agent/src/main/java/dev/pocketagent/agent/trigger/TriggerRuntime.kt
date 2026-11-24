@@ -72,6 +72,16 @@ interface TriggerHost {
      */
     fun startScheduled(goal: String, windowKey: String, checkGoal: String?): Boolean
 
+    /**
+     * The same run, with the app the plan belongs to (TOOLS-1124 §3).
+     *
+     * Defaulted to the three-argument call on purpose: a host that cannot yet open an app on its own display keeps
+     * working unchanged, and the difference is visible here rather than being a silently dropped argument. The app
+     * the plan names is shown on the plans page and saved either way; see [startPlanned].
+     */
+    fun startScheduledFor(goal: String, windowKey: String, checkGoal: String?, targetPkg: String?): Boolean =
+        startScheduled(goal, windowKey, checkGoal)
+
     /** A fixed reminder: show [text] to the owner. No model call, no task. */
     fun deliverReminder(text: String, windowKey: String)
 }
@@ -285,7 +295,7 @@ private const val REMINDER_CHANNEL = "agent_reminder"
             store.mark(window.key, TriggerWindowState.Skipped, decision.reason)
         } else {
             store.mark(window.key, TriggerWindowState.ActionDispatched)
-            val started = runCatching { host?.startScheduled(trigger.goal, window.key, checkGoal = null) ?: false }
+            val started = runCatching { host?.startPlanned(trigger, window.key, checkGoal = null) ?: false }
                 .onFailure { Log.w(TAG, "scheduled action could not start", it) }
                 .getOrDefault(false)
             if (!started) {
@@ -346,7 +356,7 @@ private const val REMINDER_CHANNEL = "agent_reminder"
             if (trigger.reminderText != null) {
                 deliverReminder(context, store, trigger, window.key)
                 started = true
-            } else if (host?.startScheduled(trigger.goal, window.key, trigger.conditionCheckGoal(ZoneId.systemDefault())) == true) {
+            } else if (host?.startPlanned(trigger, window.key, trigger.conditionCheckGoal(ZoneId.systemDefault())) == true) {
                 store.mark(window.key, TriggerWindowState.Dispatched)
                 started = true
             } else {
@@ -414,7 +424,7 @@ private const val REMINDER_CHANNEL = "agent_reminder"
         if (trigger.reminderText != null) {
             deliverReminder(context, store, trigger, window.key)
         } else {
-            val started = host?.startScheduled(trigger.goal, window.key, trigger.conditionCheckGoal(ZoneId.systemDefault())) ?: false
+            val started = host?.startPlanned(trigger, window.key, trigger.conditionCheckGoal(ZoneId.systemDefault())) ?: false
             if (!started) {
                 // The engine turns this throw into an Unknown window; the plan stays due next time.
                 store.mark(window.key, TriggerWindowState.Failed, "action_not_started")
