@@ -198,18 +198,19 @@ internal fun noticesToShow(all: List<SessionNotice>): List<SessionNotice> =
     all.sortedWith(compareByDescending<SessionNotice> { it.kind == SessionNoticeKind.RESULT_UNKNOWN }.thenByDescending { it.id }).take(2)
 
 @Composable
-fun NoticeStrips(notices: List<SessionNotice>, onDismiss: (Long) -> Unit, onPair: () -> Unit, onModel: () -> Unit) {
+fun NoticeStrips(notices: List<SessionNotice>, onDismiss: (Long) -> Unit, onPair: () -> Unit, onModel: () -> Unit, onUndoMemory: (() -> Unit)? = null) {
     val t = tint
     val close = stringResource(R.string.notice_close)
     noticesToShow(notices).forEach { n ->
         key(n.id) {
             var shown by remember { mutableStateOf(false) }
-            LaunchedEffect(Unit) { shown = true; if (n.kind in passing) { delay(6_000); onDismiss(n.id) } } // clock: how long good news stays
+            val undo = onUndoMemory?.takeIf { n.id == notices.lastOrNull { m -> m.kind == SessionNoticeKind.MEMORY_RESULT }?.id }
+            LaunchedEffect(undo != null) { shown = true; if (n.kind in passing && undo == null) { delay(6_000); onDismiss(n.id) } } // clock: how long good news stays
             Reveal(shown) {
                 Strip(amber = n.kind == SessionNoticeKind.RESULT_UNKNOWN) {
                     Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         BasicText(n.text, Modifier.weight(1f).padding(vertical = 12.dp), style = TextStyle(color = t.label, fontSize = IosType.subheadline, lineHeight = 20.sp))
-                        val go = when (n.action) {
+                        val go = if (undo != null) R.string.memory_undo_action to undo else when (n.action) {
                             SessionNoticeAction.OPEN_PAIRING -> R.string.mode_pair to onPair
                             SessionNoticeAction.OPEN_MODEL_SETTINGS -> R.string.notice_model to onModel
                             else -> null

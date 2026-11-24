@@ -561,28 +561,21 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 onCancel = { session.stop() },
                 onOpenLive = { viewerOpen = true })
             DegradeCard(degrade, onAnswer = { yes -> session.answerDegrade(yes) }, onPair = { fix(Need.Pairing) })
+            val undoMemory: (() -> Unit)? = ui.memoryUndoRowId?.takeUnless { ui.busy }?.let { receiptId ->
+                { ownerScope.launch { if (session.undoMemory(receiptId)) playDelight(dev.pocketagent.appui.mascot.DelightTrigger.MemoryUndo) }; Unit }
+            }
             NoticeStrips(notices + listOfNotNull(pageNotice?.let { dev.pocketagent.agent.SessionNotice(PAGE_NOTICE, dev.pocketagent.agent.SessionNoticeKind.COMMAND_NOT_DELIVERED, it) }),
                 onDismiss = { id -> if (id == PAGE_NOTICE) pageNotice = null else session.dismissNotice(id) },
-                onPair = { fix(Need.Pairing) }, onModel = { fix(Need.Model) })
+                onPair = { fix(Need.Pairing) }, onModel = { fix(Need.Model) }, onUndoMemory = undoMemory)
             NameAsk(!names.asked && !ui.started, onTell = { naming = true }, onSkip = names::skip)
             QueueTray(queued, onCancel = { session.cancelQueued(it) }, onClear = session::clearQueue,
                 onEdit = { q -> if (session.cancelQueued(q.id)) { draft = if (draft.isBlank()) q.text else draft + "\n" + q.text; runCatching { focus.requestFocus() } } })
-            ui.memoryUndoRowId?.takeUnless { ui.busy }?.let { receiptId ->
-                Box(
-                    Modifier.padding(horizontal = COMPOSER_EDGE).heightIn(min = 48.dp)
-                        .clip(CircleShape).background(t.card)
-                        .clickable(role = Role.Button) {
-                            ownerScope.launch {
-                                if (session.undoMemory(receiptId)) {
-                                    playDelight(dev.pocketagent.appui.mascot.DelightTrigger.MemoryUndo)
-                                }
-                            }
-                        }.padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BasicText(stringResource(R.string.memory_undo_action), style = TextStyle(color = t.blueText, fontSize = IosType.footnote))
-                }
-            }
+            // Memory was kept with nothing said about it (its notice is gone): the way back still stands here.
+            if (undoMemory != null && notices.none { it.kind == dev.pocketagent.agent.SessionNoticeKind.MEMORY_RESULT }) Box(
+                Modifier.padding(horizontal = COMPOSER_EDGE).heightIn(min = 48.dp).clip(CircleShape).background(t.card)
+                    .clickable(role = Role.Button, onClick = undoMemory).padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) { BasicText(stringResource(R.string.memory_undo_action), style = TextStyle(color = t.blueText, fontSize = IosType.footnote)) }
             replyTo?.let { (id, text) ->
                 // AUDIT-H-FIX1 #3: the same width as the field (16 dp in, which is the Composer's own padding),
                 // a 3 dp brand bar instead of an arrow that read as "send", and a full 48 dp target for ×.
