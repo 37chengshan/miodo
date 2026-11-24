@@ -158,6 +158,14 @@ class ApprovalEngine(
             }
         }
 
+        // Enter and search send whatever is focused. Without an element there is nothing an approval could be bound to,
+        // so a bare key is refused by name; submitting a field goes through [ActionParams.EditorAction], which has one.
+        (request.params as? ActionParams.Key)?.let { key ->
+            if (dev.pocketagent.contracts.KeySpec.of(key.keyCode)?.submits != false) {
+                return reject(request.actionId, "key_submit_needs_field", approval = null)
+            }
+        }
+
         val observation = observationBackend.observe(taskId, epoch)
         if (stopBlocks()) return stopped(request.actionId)
         observationProblem(observation, minGeneration = 0, request = request)?.let { problem ->
@@ -365,7 +373,7 @@ class ApprovalEngine(
             // A system intent has no element to re-check, and that is not a gap: what could change under it is the
             // task's ownership of the screen, which the foreground check above already covers. The event it posts
             // is whatever the owner approved, and that was fixed when the card was shown.
-            if (request.params !is ActionParams.System &&
+            if (!ObservationFacts.actsOnTheWindow(request.params) &&
                 ObservationFacts.observedTarget(request, fresh) == null
             ) {
                 return EnqueueRevalidation.Cancel(
@@ -996,7 +1004,7 @@ class ApprovalEngine(
         // A tap needs an element to land on. A system intent does not: it names an alarm, an event or a page, and
         // requiring a target here refused every intent before the code that knows what to do with them could run.
         if (request != null && request.params !is ActionParams.TapAt &&
-            request.params !is ActionParams.System &&
+            !ObservationFacts.actsOnTheWindow(request.params) &&
             ObservationFacts.observedTarget(request, observation) == null
         ) {
             return "target_unobservable"
