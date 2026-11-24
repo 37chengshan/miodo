@@ -96,14 +96,26 @@ object LeaseLaunch {
      * already shape-checked by [command] above. The helper answers `LAUNCH result=<n>`; anything else is a refusal
      * the caller falls back from.
      */
-    fun atmsCommand(displayId: Int, pkg: String, activity: String): String {
+    fun atmsCommand(displayId: Int, pkg: String, activity: String, jarPath: String = probeJarPathFor("")): String {
         require(displayId > 0 && isSafePart(pkg) && isSafePart(activity)) { "unsafe launch component" }
-        return "CLASSPATH=$ATMS_PROBE_JAR app_process / com.pocketagent.helper.Launch $displayId " +
-            "$pkg/$activity"
+        require(isSafePart(jarPath.substringAfterLast('/'))) { "unsafe helper path" }
+        return "CLASSPATH=$jarPath app_process / com.pocketagent.helper.Launch $displayId $pkg/$activity"
     }
 
-    /** Where the app pushes the small launch helper; the same directory the display helper lives in. */
-    const val ATMS_PROBE_JAR = "/data/local/tmp/pa-launch.jar"
+    /**
+     * Where the launch helper for this build lives, named by a hash of its own bytes.
+     *
+     * §2 review: the push used to be skipped when a file of the same *size* was already there, and two builds can
+     * produce equal sizes — the app would then keep running the previous dex, which is the bug that survives every
+     * test and every reinstall. A content hash in the name cannot collide without colliding in content.
+     */
+    fun probeJarPathFor(sha256Hex: String): String {
+        val tag = sha256Hex.take(12).ifBlank { "unhashed" }
+        return "/data/local/tmp/pa-launch-$tag.jar"
+    }
+
+    /** The directory the helper lives in; the same one the display helper uses. */
+    const val ATMS_PROBE_DIR = "/data/local/tmp"
 
     /** A package or class name, restricted to what may travel through a shell unquoted. */
     fun isSafePart(value: String): Boolean =

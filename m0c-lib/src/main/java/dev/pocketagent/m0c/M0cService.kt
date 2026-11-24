@@ -74,6 +74,15 @@ class M0cService : AccessibilityService() {
         const val HELPER_JAR_PATH = "/data/local/tmp/pa-helper.jar"
         /** The same helper dex, pushed for the atms launch path. */
         const val LAUNCH_ASSET = "pa-helper.jar"
+        /** How long a cold start may take to show up in the platform's own front-window report. */
+        /** The one refusal that is not a failure: the owner has the app in front of them. */
+        const val LAUNCH_IN_USE_ON_MAIN = "in_use_on_main"
+
+        const val LANDING_DEADLINE_MS = 8_000L
+
+        /** One read of the front window costs a dump; 250 ms turns eight of them into a patient wait. */
+        const val LANDING_POLL_MS = 250L
+
         /** One cheap round trip to ask "is this shell still there". */
         const val PROBE_TIMEOUT_MS = 3_000
 
@@ -1316,6 +1325,12 @@ class M0cService : AccessibilityService() {
         val latch = java.util.concurrent.CountDownLatch(1)
         val result = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
         val reason = java.util.concurrent.atomic.AtomicReference("timeout")
+        // §7 review: the callback arrives on the main executor and may land *after* this wait has timed out. It must
+        // then not write a refusal — or a picture — that belongs to the next capture. Each attempt owns an id, and
+        // only the attempt that is still the current one may publish anything.
+        val attempt = java.util.concurrent.atomic.AtomicLong()
+        val mine = screenshotAttempt.incrementAndGet()
+        attempt.set(mine)
         val callback = object : TakeScreenshotCallback {
             override fun onSuccess(result0: ScreenshotResult) {
                 val png = runCatching {
@@ -1354,9 +1369,16 @@ class M0cService : AccessibilityService() {
             latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         }
         val png = result.get()
-        if (png == null) lastTaskFrameRefusal = reason.get()
+        // Publish the outcome only for the newest attempt: an older attempt's late failure must not describe a screen
+        // that has already been captured again, and must not clear a newer one's success either.
+        if (screenshotAttempt.get() == mine) {
+            if (png == null) lastTaskFrameRefusal = reason.get()
+        }
         return png
     }
+
+    /** The newest screenshot attempt; a late callback from an older one is ignored when it publishes its verdict. */
+    private val screenshotAttempt = java.util.concurrent.atomic.AtomicLong()
 
     /**
      * The reason the last fallback capture had no picture, for the OCR fallback's log line.
@@ -1791,24 +1813,58 @@ class M0cService : AccessibilityService() {
      * having been made. A failed push is not fatal: the caller falls back to `am start --display`, and the log says
      * which route answered.
      */
-    private fun pushLaunchHelper(transport: dev.pocketagent.m0c.display.ShellTransport) {
-        // The file, not a process flag: another shell (a reconnnect, a forget and re-pair) has a different
-        // /data/local/tmp only if the helper was cleaned up, and a reboot or an owner's cleanup removes it. Asking
-        // the shell costs one command and cannot be stale.
-        val size = runCatching {
-            transport.exec("stat -c %s ${dev.pocketagent.m0c.display.LeaseLaunch.ATMS_PROBE_JAR} 2>/dev/null", 3_000)
-                .trim().toLongOrNull() ?: -1L
-        }.getOrDefault(-1L)
-        val bytes = runCatching { assets.open(LAUNCH_ASSET).use { it.readBytes() } }.getOrNull() ?: return
-        // A dex of the same size is the same build: the asset is written by this APK and never edited in place.
-        if (size == bytes.size.toLong()) return
-        runCatching {
-            transport.pushFile(
-                dev.pocketagent.m0c.display.LeaseLaunch.ATMS_PROBE_JAR,
-                bytes,
-                timeoutMs = 20_000,
-            )
-        }.onFailure { Log.w(TAG, "launch-helper push failed: ${it.javaClass.simpleName}") }
+    /** Where an atms launch ended up, as far as this shell can see before its deadline. */
+    private enum class Landing { Visible, OnMain, Unknown }
+
+    /**
+     * Waits for the launched task to appear on [display], up to [LANDING_DEADLINE_MS].
+     *
+     * Reads the platform's own per-display front window. A task that appears on the owner's display is reported as
+     * such — the caller must not relaunch, because a second `am start` is a second launch of the same app (and, on
+     * the phone measured, a second chance to land in front of the owner).
+     */
+    private fun pollLanding(
+        transport: dev.pocketagent.m0c.display.ShellTransport,
+        display: Int,
+        pkg: String,
+    ): Landing {
+        val deadline = System.currentTimeMillis() + LANDING_DEADLINE_MS
+        var sawMain = false
+        while (System.currentTimeMillis() < deadline) {
+            val dump = runCatching { transport.exec("dumpsys activity activities", 8_000) }.getOrNull()
+            if (dump != null) {
+                val here = dev.pocketagent.m0c.display.MainScreenUse.frontOnMain(dump, display)
+                if (here == pkg) return Landing.Visible
+                val owner = dev.pocketagent.m0c.display.MainScreenUse.frontOnMain(dump, MAIN_DISPLAY_ID)
+                if (owner == pkg) sawMain = true
+            }
+            Thread.sleep(LANDING_POLL_MS)
+        }
+        return if (sawMain) Landing.OnMain else Landing.Unknown
+    }
+
+    /**
+     * Makes sure the launch helper for this build is on the shell, and returns its path.
+     *
+     * The path names the content hash: two builds that happen to have the same byte size are still two versions, and
+     * the old size check would have kept the previous dex forever (§2 review). A file that is already there is the
+     * same build by definition, so the push is skipped — but the *name* is what decides that, never a stat of a
+     * fixed path.
+     */
+    private fun ensureLaunchHelper(transport: dev.pocketagent.m0c.display.ShellTransport): String? {
+        val bytes = runCatching { assets.open(LAUNCH_ASSET).use { it.readBytes() } }.getOrNull() ?: return null
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+        val path = dev.pocketagent.m0c.display.LeaseLaunch.probeJarPathFor(hash)
+        val present = runCatching {
+            transport.exec("stat -c %s $path 2>/dev/null", 3_000).trim().toLongOrNull()
+        }.getOrNull()
+        if (present == bytes.size.toLong()) return path
+        return runCatching {
+            transport.pushFile(path, bytes, timeoutMs = 20_000)
+            path
+        }.onFailure { Log.w(TAG, "launch-helper push failed: ${it.javaClass.simpleName}") }.getOrNull()
     }
 
     /** Where [dev.pocketagent.m0c.display.pairing.Pairing] keeps the key and certificate it must present again. */
@@ -1891,7 +1947,21 @@ class M0cService : AccessibilityService() {
      * all return false — the caller hands the task back with `launch_refused`. There is deliberately no fallback to
      * starting on the main display: that is how a task silently ends up observing a screen it never launched on.
      */
+    /**
+     * The reason the last [launchOnTaskDisplay] refused, or null when it launched.
+     *
+     * §2 review: "the owner is using it" kept collapsing into `false`, which every caller read as "could not open".
+     * The service already knows which refusal it made; this is that answer, and the session turns it into the
+     * structured [dev.pocketagent.agent.DegradeCause.IN_USE_ON_MAIN] notice.
+     */
+    @Volatile
+    private var lastLaunchRefusal: String? = null
+
+    /** Why the last launch did not happen, in the service's own words; null when it did. */
+    fun launchRefusal(): String? = lastLaunchRefusal
+
     fun launchOnTaskDisplay(pkg: String, activity: String): Boolean {
+        lastLaunchRefusal = null
         val display = taskDisplayId()
         if (display == MAIN_DISPLAY_ID) return false
         val lease = displayLeases[display]
@@ -1905,6 +1975,7 @@ class M0cService : AccessibilityService() {
             ownPackage = packageName,
         )
         if (refusal != null) {
+            lastLaunchRefusal = refusal.name.lowercase()
             Log.w(TAG, "launch-refused display=$display reason=$refusal")
             recorder.record("launch-refused", mapOf("display" to display, "reason" to refusal.name.lowercase()))
             return false
@@ -1919,15 +1990,19 @@ class M0cService : AccessibilityService() {
         if (dev.pocketagent.m0c.display.MainScreenUse.judge(ownerFront, pkg) ==
             dev.pocketagent.m0c.display.MainScreenUse.Verdict.IN_USE
         ) {
+            lastLaunchRefusal = LAUNCH_IN_USE_ON_MAIN
             Log.i(TAG, "launch-refused display=$display pkg=$pkg reason=in_use_on_main")
             recorder.record("launch-refused", mapOf("display" to display, "reason" to "in_use_on_main"))
             return false
         }
         // atms first: `am start --display` exits 0 on some builds while printing "Error:", and on vivo a cold
         // launch through it landed on the owner's screen. The helper prints exactly one LAUNCH line.
-        val viaAtms = runCatching {
-            pushLaunchHelper(transport)
-            transport.exec(dev.pocketagent.m0c.display.LeaseLaunch.atmsCommand(display, pkg, activity), 20_000)
+        val helperPath = runCatching { ensureLaunchHelper(transport) }.getOrNull()
+        val viaAtms = if (helperPath == null) null else runCatching {
+            transport.exec(
+                dev.pocketagent.m0c.display.LeaseLaunch.atmsCommand(display, pkg, activity, helperPath),
+                20_000,
+            )
         }.getOrNull()
         if (viaAtms != null && viaAtms.contains("LAUNCH result=")) {
             val code = viaAtms.substringAfter("LAUNCH result=").takeWhile { it.isDigit() || it == '-' }.toIntOrNull()
@@ -1937,21 +2012,30 @@ class M0cService : AccessibilityService() {
             // here. Only the screen's own front window is proof — the same check the launch verifier already makes
             // for `am start`. A task that went to display 0 instead is the escape case (§3), not a success.
             if (code != null && code >= 0) {
-                Thread.sleep(600)
-                val front = runCatching {
-                    transport.exec("dumpsys activity activities", 8_000)
-                }.getOrNull()?.let { dev.pocketagent.m0c.display.LaunchVerify.frontOnDisplay(it, display) }
-                val verdict = dev.pocketagent.m0c.display.LaunchVerify.judge(
-                    pkg,
-                    front?.let { dev.pocketagent.m0c.display.LaunchVerify.Front.On(it) }
-                        ?: dev.pocketagent.m0c.display.LaunchVerify.Front.Unknown,
-                )
+                // §3 review: one 600 ms sample is too short for a cold start (Taobao's welcome page), and the old
+                // fall-through then ran `am start` again — a second launch of the same app. Poll to a deadline
+                // instead. When the platform's own report says the task landed on display 0, that is the escape case
+                // (§3), not a reason to launch again: report it and stop.
+                val landing = pollLanding(transport, display, pkg)
                 recorder.record(
                     "launch",
-                    mapOf("display" to display, "via" to "atms", "front" to front, "verdict" to verdict.toString()),
+                    mapOf("display" to display, "via" to "atms", "landing" to landing.toString()),
                 )
-                if (verdict == dev.pocketagent.m0c.display.LaunchVerify.Verdict.Visible) return true
-                Log.w(TAG, "launch display=$display atms accepted but front=$front verdict=$verdict")
+                when (landing) {
+                    Landing.Visible -> return true
+                    Landing.OnMain -> {
+                        Log.w(TAG, "launch display=$display atms landed on the owner's screen; not relaunching")
+                        recorder.record("launch-refused", mapOf("display" to display, "reason" to "landed_on_main"))
+                        return false
+                    }
+                    // The deadline passed with nothing to read: never relaunch (the app is probably opening), and
+                    // let the caller's read decide — the escape watcher (§3) is what names a task that went away.
+                    Landing.Unknown -> {
+                        Log.w(TAG, "launch display=$display atms unconfirmed before deadline; not relaunching")
+                        recorder.record("launch", mapOf("display" to display, "via" to "atms", "landing" to "unconfirmed"))
+                        return true
+                    }
+                }
             }
         } else {
             Log.i(TAG, "launch display=$display via=atms unavailable ${viaAtms?.take(120)?.replace('\n', ' ')}")
