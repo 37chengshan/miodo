@@ -2482,6 +2482,7 @@ class EngineSession(
                 }
                 val runFallback = textFallbackFor(
                     displayId,
+                    p.pkg,
                     // M01c: every capture the OCR path already takes also feeds the live still. A main-screen
                     // run gets no sink, so it can never mirror the owner's display.
                     onSample = if (screen.lease != null) {
@@ -3013,12 +3014,15 @@ class EngineSession(
      */
     private fun textFallbackFor(
         displayId: Int,
+        pkg: String,
         onSample: ((dev.pocketagent.contracts.FrameSample) -> Unit)? = null,
     ): dev.pocketagent.agent.display.TextScreenFallback? {
         val service = engine() ?: return null
         return runCatching {
             dev.pocketagent.agent.display.TextScreenFallback(
-                capture = { service.captureTaskFrame(displayId) },
+                // E1: the frame carries the window its pixels came from. A main-screen capture is one window, so the
+                // OCR points must be moved by its origin before they can be tapped.
+                captureFrame = { service.captureScreenFrame(displayId, setOf(pkg)) },
                 // M02: "no picture" has a cause, and the log line that used to say only `no_capture` now names it.
                 captureRefusal = { service.taskFrameRefusal() },
                 ocr = dev.pocketagent.m0c.display.MlKitOcr(),

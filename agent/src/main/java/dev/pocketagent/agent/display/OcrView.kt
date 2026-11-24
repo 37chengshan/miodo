@@ -51,6 +51,15 @@ object OcrView {
         screen: OcrScreen,
         recognized: List<dev.pocketagent.m0c.display.OcrLine>,
         capturedBlack: Boolean = false,
+        /**
+         * The window's top-left on screen, when the picture is a crop of one window (VD-1124 E1).
+         *
+         * A recognised point is a pixel in the *picture*; a tap is a pixel on the *screen*. With a whole-screen capture
+         * the two were the same number and nothing had to be translated; a window screenshot (a dialog in the middle
+         * of the screen) needs the origin added or every tap lands above-left of where the model pointed.
+         */
+        originX: Int = 0,
+        originY: Int = 0,
     ): OcrResult {
         // A screen that cannot be captured has nothing to read either: that is the protected case, and it is the
         // owner's to take over rather than something to keep retrying.
@@ -65,7 +74,7 @@ object OcrView {
             // No words and no tree: there is genuinely nothing to show the model.
             return OcrResult.Empty(treeCheck)
         }
-        val lines = kept.map { OcrLineView(it.text, it.centerX, it.centerY) }
+        val lines = kept.map { OcrLineView(it.text, it.centerX + originX, it.centerY + originY) }
         val links = ScreenMap.links(screen, kept)
         return OcrResult.Readable(
             DisplayPlanningView.fromText(

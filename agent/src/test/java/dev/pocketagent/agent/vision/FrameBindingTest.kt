@@ -39,7 +39,7 @@ class FrameBindingTest {
     fun captureFailureIsTypedAndNeverReusesThePreviousFrame() = runBlocking {
         var capture: ByteArray? = byteArrayOf(0x41)
         val fallback = TextScreenFallback(
-            capture = { capture },
+            captureFrame = { capture?.let { dev.pocketagent.m0c.display.CapturedFrame(it, 0, 0, 0) } },
             ocr = EmptyOcr,
             size = { 1080 to 2400 },
             frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 300) },
@@ -58,7 +58,7 @@ class FrameBindingTest {
     @Test
     fun sensitivePageIsBoundLocallyButNotShareable() = runBlocking {
         val fallback = TextScreenFallback(
-            capture = { byteArrayOf(0x41) },
+            captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(0x41), 0, 0, 0) },
             ocr = EmptyOcr,
             size = { 1080 to 2400 },
             frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 300) },
@@ -73,7 +73,7 @@ class FrameBindingTest {
     @Test
     fun noApplicationWindowIsUnattributableAndNotShareable() = runBlocking {
         val fallback = TextScreenFallback(
-            capture = { byteArrayOf(0x41) },
+            captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(0x41), 0, 0, 0) },
             ocr = EmptyOcr,
             size = { 1080 to 2400 },
             frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 300) },

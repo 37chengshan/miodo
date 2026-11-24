@@ -188,48 +188,6 @@ class OverlayHost(
     }
 
     /**
-     * For one screenshot: make the capsule invisible on screen, then bring it back.
-     *
-     * VD-1124 F4: the accessibility screenshot of display 0 is a picture of what the owner sees, and the capsule is
-     * ours — a picture of their screen with our ball on it would be read as part of the page (and uploaded as such if
-     * a vision model is asked). Hiding the *view* is the only way with `takeScreenshot`: the API offers no exclusion
-     * list. The ball's own touch state is untouched, so the owner's next tap still works.
-     *
-     * Always restorable, and never open-ended: [restore] is idempotent and the caller arms a timeout, so a crash in
-     * the capture path can never leave the owner without their ball. A card in Review keeps showing — it is what the
-     * owner must answer — and the caller skips the picture in that case instead (see canHideForScreenshot).
-     */
-    fun hideForScreenshot(): Boolean {
-        val v = view ?: return false
-        if (state.value is CapsuleState.Review) return false
-        synchronized(screenshotLock) {
-            if (hiddenForScreenshot) return true
-            val before = v.visibility
-            visibilityBeforeScreenshot = before
-            v.visibility = android.view.View.INVISIBLE
-            hiddenForScreenshot = true
-        }
-        runCatching { windowManager.updateViewLayout(v, params) }
-        return true
-    }
-
-    /** Undo [hideForScreenshot]. Safe to call whether or not it hid anything. */
-    fun restoreAfterScreenshot() {
-        val v = view
-        synchronized(screenshotLock) {
-            if (!hiddenForScreenshot) return
-            hiddenForScreenshot = false
-            if (v != null) runCatching { v.visibility = visibilityBeforeScreenshot }
-            visibilityBeforeScreenshot = android.view.View.VISIBLE
-        }
-        if (v != null) runCatching { windowManager.updateViewLayout(v, params) }
-    }
-
-    private val screenshotLock = Any()
-    private var hiddenForScreenshot = false
-    private var visibilityBeforeScreenshot = android.view.View.VISIBLE
-
-    /**
      * Whether [window] is this capsule and is letting touches through right now.
      *
      * A window title is not an identity: any accessibility service can add an overlay titled like ours, and the
@@ -242,12 +200,45 @@ class OverlayHost(
         if (params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0) return false
         if (window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return false
         if (window.title?.toString() != TITLE) return false
-        val pkg = runCatching { window.root?.packageName?.toString() }.getOrNull()
-        if (pkg != context.packageName) return false
+        // Identity, not a name. The package is read from the window's root, and on some platforms/older paths our
+        // own accessibility overlay's root is null — the earlier check then said "not ours", and a tap under the ball
+        // was refused as occluded. The window id our view reports is the durable fact: it is the platform's own id
+        // for this window, and it cannot be forged by another service the way a title or a rectangle can.
+        //
+        // `View#getAccessibilityWindowId` is hidden, so it is read reflectively; the public fallback is
+        // `createAccessibilityNodeInfo().windowId`, which the platform fills with the same id. The package is only a
+        // second opinion when an id is unavailable.
+        if (viewWindowId() != window.id) {
+            val pkg = runCatching { window.root?.packageName?.toString() }.getOrNull()
+            if (pkg != context.packageName) return false
+        }
         val loc = IntArray(2).also { v.getLocationOnScreen(it) }
         val at = android.graphics.Rect().also(window::getBoundsInScreen)
         return at == android.graphics.Rect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height)
     }
+
+    /**
+     * The accessibility window id of our own view, or -1 when this build cannot say.
+     *
+     * Two sources, both the platform's own answer: the hidden `getAccessibilityWindowId` (exact, no allocation) and
+     * the public `createAccessibilityNodeInfo().windowId` (allocates one node, always available since API 14). The
+     * reflection result is cached: the id changes only when the window is recreated.
+     */
+    private fun viewWindowId(): Int {
+        cachedWindowId?.let { return it }
+        val current = view ?: return -1
+        val fromHidden = runCatching {
+            android.view.View::class.java.getMethod("getAccessibilityWindowId").invoke(current) as Int
+        }.getOrNull()
+        val id = fromHidden ?: runCatching {
+            current.createAccessibilityNodeInfo()?.windowId ?: -1
+        }.getOrDefault(-1)
+        if (id > 0) cachedWindowId = id
+        return id
+    }
+
+    @Volatile
+    private var cachedWindowId: Int? = null
 
     private companion object {
         const val TITLE = "M0cCapsule"

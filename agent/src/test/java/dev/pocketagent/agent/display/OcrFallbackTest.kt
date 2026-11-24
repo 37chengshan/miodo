@@ -417,7 +417,9 @@ class OcrFallbackTest {
         blank: Boolean = false,
         grey: Boolean = false,
     ) = TextScreenFallback(
-        capture = { png },
+        // E1: the capture is a frame, because a recognised point has to be moved by the window's origin.
+        captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(png, 0, 0, 0) },
+        // The blank verdict is measured from the frame (PhoneGo's <1%), and a test says what the frame shows.
         frameFacts = {
             FrameFacts(singleColour = blank || grey, nonBlackPermille = if (grey) 300 else if (blank) 0 else 300)
         },
@@ -454,7 +456,7 @@ class OcrFallbackTest {
         // The fallback now relays the capture path's own reason, so the line answers "why" by itself.
         val logs = mutableListOf<String>()
         val fallback = TextScreenFallback(
-            capture = { null },
+            captureFrame = { null },
             captureRefusal = { "file_never_appeared path=/data/local/tmp/pa-frame-1.png polls=320" },
             ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
                 override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
@@ -474,7 +476,7 @@ class OcrFallbackTest {
         // A reason from a previous failed attempt must not describe a frame that arrived.
         var reason = "file_never_appeared"
         val fallback = TextScreenFallback(
-            capture = { byteArrayOf(1, 2, 3) },
+            captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1, 2, 3), 0, 0, 0) },
             captureRefusal = { reason },
             ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
                 override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
@@ -485,5 +487,38 @@ class OcrFallbackTest {
         }
         assertFalse("a captured frame is not a refusal", fallback.lastOutcome.startsWith("no_capture"))
         reason = "none"
+    }
+
+    @Test
+    fun aWindowPicturesLinesMoveBackToScreenCoordinates() {
+        // E1: the picture is cropped to one window (a dialog in the middle of the screen), so a recognised point is a
+        // pixel in the picture. Tapping it without the window's origin would land above-left of the text.
+        val lines = listOf(OcrLine("确定", listOf(100, 60, 300, 100), 0.9f))
+        val result = OcrView.build(
+            stamp = observation().stampForPlan(),
+            window = null,
+            screen = screen(),
+            recognized = lines,
+            capturedBlack = false,
+            originX = 240,
+            originY = 900,
+        )
+        val readable = result as OcrView.OcrResult.Readable
+        // Centre of [100,60,300,100] inside the picture is (200, 80); on the screen it is (440, 980).
+        assertEquals(440, readable.lines[0].x)
+        assertEquals(980, readable.lines[0].y)
+    }
+
+    @Test
+    fun aFullScreenPictureNeedsNoShift() {
+        val lines = listOf(OcrLine("Settings", listOf(0, 100, 400, 160), 0.9f))
+        val result = OcrView.build(
+            stamp = observation().stampForPlan(),
+            window = null,
+            screen = screen(),
+            recognized = lines,
+        ) as OcrView.OcrResult.Readable
+        assertEquals("no origin means the pixels already are screen pixels", 200, result.lines[0].x)
+        assertEquals(130, result.lines[0].y)
     }
 }

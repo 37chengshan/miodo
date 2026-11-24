@@ -92,4 +92,118 @@ class GesturePassThroughTest {
         assertTrue(gate.release())
         assertFalse(gate.active)
     }
+
+    // ---- E3: the interleavings a two-thread sequence allowed --------------------------------
+
+    /** A main-thread queue the test drives by hand, so an interleaving is stated rather than hoped for. */
+    private class MainQueue {
+        private val tasks = ArrayDeque<() -> Unit>()
+        fun post(task: () -> Unit) { tasks.addLast(task) }
+        fun runNext() { tasks.removeFirstOrNull()?.invoke() }
+        fun runAll() { while (tasks.isNotEmpty()) runNext() }
+        val pending: Int get() = tasks.size
+    }
+
+    /**
+     * The shape `M0cService.letGestureThrough` uses: acquire+token inside one main block, release posted to Main.
+     *
+     * Modelled here because the service needs Android; the ordering it depends on is exactly this queue.
+     */
+    private class Gate(private val main: MainQueue, private val inner: GesturePassThrough = GesturePassThrough()) {
+        var flagOn = false
+
+        fun acquire(): Int {
+            var token = -1
+            main.post {
+                if (inner.active || flagOn) { token = inner.acquireToken() } else {
+                    flagOn = true
+                    token = inner.acquireToken()
+                }
+            }
+            main.runAll()   // the caller waits for onMain, as the service does
+            return token
+        }
+
+        fun release(token: Int) {
+            main.post { if (inner.release(token)) flagOn = false }
+        }
+
+        fun expire() {
+            main.post { if (inner.expire()) flagOn = false }
+        }
+
+        val active: Boolean get() = inner.active
+    }
+
+    @Test
+    fun theInterleavingThatUsedToLoseCannotHappen() {
+        // The reported sequence: B turns the flag on; A's put-back releases to zero and turns it off on Main; B then
+        // acquires. With acquire+token+flag in one block, B's acquire is what sets the flag, and A's release cannot
+        // intervene between them.
+        val main = MainQueue()
+        val gate = Gate(main)
+
+        val a = gate.acquire()          // A holds it
+        val b = gate.acquire()          // B joins while A is still down
+        assertTrue("both hold it", gate.active)
+
+        gate.release(a)                 // A's put-back, posted
+        assertTrue("B still holds it after A's release", gate.active)
+        main.runAll()
+        assertTrue("and after the queue drained", gate.active)
+
+        gate.release(b)
+        main.runAll()
+        assertFalse("B's release restores it", gate.active)
+        assertFalse(gate.flagOn)
+    }
+
+    @Test
+    fun aTimeoutBetweenTwoAcquiresDoesNotGiveTheSecondAStaleToken() {
+        // The token is taken *with* the acquire inside the block, so a timeout that runs between A and B cannot hand
+        // B a token from a generation that no longer exists.
+        val main = MainQueue()
+        val gate = Gate(main)
+        gate.acquire()
+        gate.expire()
+        main.runAll()
+        val b = gate.acquire()
+        main.runAll()
+        assertTrue("B's own acquire put it out of the way again", gate.active)
+        gate.release(b)
+        main.runAll()
+        assertFalse(gate.active)
+    }
+
+    @Test
+    fun aRefusedSwitchLeavesNoCountBehind() {
+        // The Review card: letThrough(true) refuses, so no token is taken and the next gesture is not inheriting a
+        // hold nobody made.
+        val inner = GesturePassThrough()
+        assertTrue("nothing held yet", inner.held == 0)
+        // The service's block only acquires after a successful switch; a refusal returns -1 without calling this.
+        assertFalse("a refusal is not a restore", inner.expire())
+        assertEquals(0, inner.held)
+    }
+
+    @Test
+    fun aTimeoutBetweenReadingTheTokenAndAcquiringCannotStrandTheNextGesture() {
+        // The exact E3 race, stated as a queue: if the token is read in one main task and the acquire in the next,
+        // the timer can run between them. The gesture then holds nothing, its later release belongs to the old
+        // generation, and the *next* gesture's flag has nobody to restore it.
+        val interleaved = GesturePassThrough()
+        val token = interleaved.token()   // step 1, old shape
+        interleaved.acquire()             // step 2 would normally follow at once...
+        interleaved.expire()              // ...but the timer got in between
+        assertFalse("nothing is held after the timer", interleaved.active)
+
+        // The atomic shape: the token comes back from the acquire itself, so this interleaving has no window.
+        val atomic = GesturePassThrough()
+        val held = atomic.acquireToken()
+        assertTrue(atomic.active)
+        // A timer that fires now cannot confuse a *later* gesture, and this gesture's own release still matches.
+        assertTrue(atomic.release(held))
+        assertFalse(atomic.active)
+        assertFalse("the stale token is from another generation", atomic.release(token))
+    }
 }

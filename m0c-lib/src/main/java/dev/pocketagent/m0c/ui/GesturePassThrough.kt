@@ -48,6 +48,18 @@ class GesturePassThrough {
         return was == 0
     }
 
+    /**
+     * Acquires and hands back the generation in one step.
+     *
+     * The two must not be two calls: a caller that reads the token first and acquires later can be interleaved by a
+     * timeout, and its release then belongs to a generation that no longer exists. This is the only acquire the
+     * service uses.
+     */
+    fun acquireToken(): Int {
+        holders++
+        return generation
+    }
+
     /** The generation a caller must hand back in [release]; acquisitions in one stretch share it. */
     fun token(): Int = generation
 

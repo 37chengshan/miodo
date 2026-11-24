@@ -26,8 +26,13 @@ import dev.pocketagent.m0c.display.OcrLine
  * is blank, whether the words are legible, when to stop asking — are the testable part and live here.
  */
 class TextScreenFallback(
-    /** The display's latest frame as PNG, or null when the capture path cannot provide one. */
-    private val capture: suspend () -> ByteArray?,
+    /**
+     * The display's latest frame, with its origin on screen, or null when the capture path cannot provide one.
+     *
+     * E1: a main-screen capture is a picture of **one window**, so its pixels are not screen pixels; the origin is what
+     * turns a recognised point back into a place to tap. A whole-screen capture reports (0, 0).
+     */
+    private val captureFrame: suspend () -> dev.pocketagent.m0c.display.CapturedFrame?,
     /**
      * Why [capture] returned nothing, when the caller can say.
      *
@@ -93,10 +98,12 @@ class TextScreenFallback(
      * has to take over, and saying "I cannot read it" is the honest answer.
      */
     suspend fun viewFor(observation: Observation, displayId: Int, packageNames: Set<String>): DisplayPlanningView? {
-        val sample = sample(observation, displayId)
-        val view = sample?.let { viewFrom(it, observation, displayId, packageNames) }
+        val view = sampleFrame(observation, displayId).let { pair ->
+            pair?.let { (sample, frame) -> viewFrom(sample, observation, displayId, packageNames, frame) }
+        }
         // The verdict belongs to the observation it was captured for; the loop reads it to tell a blank display
-        // from a blank page.
+        // from a blank page. E1 changed only where the pixels come from (one window, with an origin); the verdict
+        // is still recorded here, for exactly the observation that asked.
         lastJudgedGeneration = observation.generation
         return view
     }
@@ -120,7 +127,7 @@ class TextScreenFallback(
         leaseId: String,
         capturedAtMs: Long,
     ): dev.pocketagent.agent.vision.FrameOutcome {
-        val png = runCatching { capture() }.getOrNull()
+        val png = runCatching { captureFrame() }.getOrNull()?.png
         if (png == null) {
             lastOutcome = "no_capture:${captureRefusal()}"
             log("ocr-fallback display=$displayId outcome=no_capture why=${captureRefusal()} bound")
@@ -187,13 +194,26 @@ class TextScreenFallback(
      * Null means the capture path itself failed. A *refused* frame is still returned — with `shareable = false`
      * and a reason — because the local OCR may still read it even though it must not be uploaded.
      */
-    suspend fun sample(observation: Observation, displayId: Int): dev.pocketagent.contracts.FrameSample? {
-        val png = runCatching { capture() }.getOrNull()
-        if (png == null) {
+    suspend fun sample(observation: Observation, displayId: Int): dev.pocketagent.contracts.FrameSample? =
+        sampleFrame(observation, displayId)?.first
+
+    /**
+     * The judged frame and where its pixels sit on the screen.
+     *
+     * The origin is part of the answer, not a second capture: asking twice would let the picture and the origin
+     * describe different moments.
+     */
+    suspend fun sampleFrame(
+        observation: Observation,
+        displayId: Int,
+    ): Pair<dev.pocketagent.contracts.FrameSample, dev.pocketagent.m0c.display.CapturedFrame?>? {
+        val frame = runCatching { captureFrame() }.getOrNull()
+        if (frame == null) {
             lastOutcome = "no_capture:${captureRefusal()}"
             log("ocr-fallback display=$displayId outcome=no_capture why=${captureRefusal()}")
             return null
         }
+        val png = frame.png
         val (width, height) = size()
         val facts = runCatching { frameFacts(png) }.getOrNull()
         lastFacts = facts
@@ -215,7 +235,7 @@ class TextScreenFallback(
         } else {
             lastOutcome = "proven"
         }
-        return judged
+        return judged to frame
     }
 
     /** The last frame judged, for the caller that wants it and for the log line about a refused one. */
@@ -247,6 +267,7 @@ class TextScreenFallback(
         observation: Observation,
         displayId: Int,
         packageNames: Set<String>,
+        frame: dev.pocketagent.m0c.display.CapturedFrame?,
     ): DisplayPlanningView? {
         val png = sample.png
         // A screen that is entirely one colour is what FLAG_SECURE gives a capturer: nothing was drawn for us, and
@@ -293,6 +314,9 @@ class TextScreenFallback(
             screen = screen,
             recognized = lines,
             capturedBlack = false,
+            // A window screenshot is cropped to that window: its pixels are not screen pixels.
+            originX = frame?.originX ?: 0,
+            originY = frame?.originY ?: 0,
         )) {
             is OcrView.OcrResult.Readable -> {
                 lastOutcome = "readable lines=${result.lines.size} quality=${result.quality.quality?.wire ?: "unknown"}"

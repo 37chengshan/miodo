@@ -109,12 +109,14 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
 
     fun letThrough(on: Boolean): Boolean = host.letThrough(on)
 
-    /** Hide the ball for one screenshot; always paired with [restoreAfterScreenshot] and a timeout by the caller. */
-    fun hideForScreenshot(): Boolean = host.hideForScreenshot()
-    fun restoreAfterScreenshot() = host.restoreAfterScreenshot()
-
-    /** Whether the card on screen is the approval question — the thing that must never be captured away. */
-    fun showsReviewCard(): Boolean = review != null || host.state.value is CapsuleState.Review
+    /**
+     * Whether the approval question is on screen right now.
+     *
+     * A window screenshot never contains our card, but the card *covers* the page: a picture of the target window
+     * taken behind it would be the card's rectangle and the owner's unanswered question, so the capture is refused
+     * while this is true (VD-1124 E1). Nothing is hidden any more.
+     */
+    fun reviewCardVisible(): Boolean = review != null || host.state.value is CapsuleState.Review
     fun lets(window: android.view.accessibility.AccessibilityWindowInfo): Boolean = host.lets(window)
 
     private fun openApp() {

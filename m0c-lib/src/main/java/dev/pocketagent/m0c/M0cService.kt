@@ -86,9 +86,6 @@ class M0cService : AccessibilityService() {
         /** One read of the front window costs a dump; 250 ms turns eight of them into a patient wait. */
         const val LANDING_POLL_MS = 250L
 
-        /** A hidden ball is restored by the capture itself; this is only for a capture path that never returns. */
-        const val SCREENSHOT_RESTORE_TIMEOUT_MS = 10_000L
-
         /** One cheap round trip to ask "is this shell still there". */
         const val PROBE_TIMEOUT_MS = 3_000
 
@@ -1272,34 +1269,32 @@ class M0cService : AccessibilityService() {
      * restore is unconditional once the count is zero.
      */
     fun letGestureThrough(displayId: Int): () -> Unit {
-        if (displayId != MAIN_DISPLAY_ID || !::capsuleUi.isInitialized || !onMain { capsuleUi.letThrough(true) }) {
-            return {}
+        if (displayId != MAIN_DISPLAY_ID || !::capsuleUi.isInitialized) return {}
+        // E3: the flag and the hold change in one Main task (GesturePassThroughGate). The old three-step version could
+        // be interleaved by another gesture's put-back and leave a holder with the flag off.
+        val opened = onMain {
+            letThroughGate.switchOn()
         }
-        val token = letThrough.token()
-        letThrough.acquire()
+        if (opened !is dev.pocketagent.m0c.ui.GesturePassThroughGate.Opened.Held) return {}
+        val token = opened.token
         mainHandler.removeCallbacksAndMessages(LET_THROUGH)
         mainHandler.postDelayed(
-            Runnable {
-                // The timer restores whatever the holders forgot; a holder that does return later belongs to an
-                // older generation and cannot touch the next gesture's bubble.
-                if (letThrough.expire()) capsuleUi.letThrough(false)
-            },
+            Runnable { letThroughGate.expire() },
             LET_THROUGH,
             LET_THROUGH_MS,
         )
         // The input side learns of a window's flags a frame after the window manager does.
         Thread.sleep(LET_THROUGH_SETTLE_MS)
-        val putBack = Runnable {
-            if (letThrough.release(token)) {
-                mainHandler.removeCallbacksAndMessages(LET_THROUGH)
-                capsuleUi.letThrough(false)
-            }
-        }
-        return { mainHandler.post(putBack) }
+        // Every count is taken and released on Main: the worker only posts.
+        return { mainHandler.post { letThroughGate.close(token) } }
     }
 
-    /** Gestures currently holding the bubble out of the way; see [dev.pocketagent.m0c.ui.GesturePassThrough]. */
-    private val letThrough = dev.pocketagent.m0c.ui.GesturePassThrough()
+    /** The step bubble's pass-through, switched and counted in one Main task (VD-1124 E3). */
+    private val letThroughGate by lazy {
+        dev.pocketagent.m0c.ui.GesturePassThroughGate(setFlag = { on -> capsuleUi.letThrough(on) })
+    }
+
+
 
     fun awaitGesture(kind: String, gestureId: Long): Boolean {
         val completed = gestureCompletion.await(gestureId, 2500)
@@ -1361,6 +1356,21 @@ class M0cService : AccessibilityService() {
     private var lastTaskFrameRefusal: String = "none"
 
     /** The latest frame of [displayId] as PNG, for the text fallback. Null when no task display owns it. */
+    /** The package whose windows a fallback capture may photograph. Set by the caller that knows the run. */
+    @Volatile
+    var pkgForFrame: String = ""
+
+    /**
+     * E1: the same capture as [captureTaskFrame], with the window its pixels came from.
+     *
+     * The fallback needs the origin to turn a recognised point back into a tap, and the window id so it can say which
+     * window was read. [captureTaskFrame] is the byte-only form kept for the live still.
+     */
+    suspend fun captureScreenFrame(displayId: Int, allowed: Set<String>): dev.pocketagent.m0c.display.CapturedFrame? {
+        if (displayId == MAIN_DISPLAY_ID) return captureScreenPng(displayId, allowed = allowed)
+        return captureScreenPng(displayId, allowed = allowed)
+    }
+
     suspend fun captureTaskFrame(displayId: Int): ByteArray? {
         // F4: a run on the owner's own screen has no lease by design, and its picture comes from this service's
         // own `takeScreenshot` instead. The result is judged exactly like any other frame by the caller (a secure
@@ -1403,13 +1413,14 @@ class M0cService : AccessibilityService() {
         // VD-1124 §4: the display's own still path produced nothing twice. The accessibility service can take a
         // picture of this display too, and that is an independent path — on vivo the stills timed out while the
         // screen was plainly drawing. Shareability is still decided by the caller, on these bytes.
-        val screenShot = captureScreenPng(displayId)
+        // E1: a window screenshot; its origin is kept for the OCR coordinates (see captureScreenFrame).
+        val screenShot = captureScreenFrame(displayId, allowed = setOf(pkgForFrame))
         if (screenShot != null) {
             lastTaskFrameRefusal = "none"
             lastTaskFrameWasRecapture = true
-            Log.i(TAG, "frame-ok source=accessibility-screenshot display=$displayId")
+            Log.i(TAG, "frame-ok source=accessibility-screenshot display=$displayId window=${screenShot.windowId}")
         }
-        return screenShot
+        return screenShot?.png
     }
 
     /**
@@ -1439,7 +1450,8 @@ class M0cService : AccessibilityService() {
      * The refusal is recorded on the same `lastTaskFrameRefusal` field the virtual path uses, so the fallback's
      * `outcome=no_capture why=…` line is meaningful for both.
      */
-    suspend fun captureMainScreenPng(timeoutMs: Long = 3_000): ByteArray? = captureScreenPng(MAIN_DISPLAY_ID, timeoutMs)
+    suspend fun captureMainScreenPng(timeoutMs: Long = 3_000): ByteArray? =
+        captureScreenPng(MAIN_DISPLAY_ID, timeoutMs, setOf(pkgForFrame))?.png
 
     /**
      * A picture of [displayId] taken by this accessibility service.
@@ -1449,59 +1461,101 @@ class M0cService : AccessibilityService() {
      * is granted that capability by its config, so this is a second, independent image source rather than a second
      * policy: the bytes still go through the caller's `FrameSample` judgement.
      */
-    suspend fun captureScreenPng(displayId: Int, timeoutMs: Long = 3_000): ByteArray? {
-        // Ours must not be in the picture. A card in Review is what the owner has to answer, so the ball stays and
-        // the capture is refused instead of shipping a picture with our UI in it. The restore is armed before the
-        // screenshot starts and is idempotent, so no failure of the capture path can leave the ball hidden.
+    /**
+     * E1: a picture of one window — never the whole screen, so our own overlay cannot appear in it.
+     *
+     * The previous version captured the display and hid the ball first. Three things were wrong with that, and each
+     * was a device report waiting to happen: a Compose view was touched from the loop's thread (it throws), the
+     * picture could be taken before the platform composited the hidden view, and the owner watched the ball blink on
+     * every step. `takeScreenshotOfWindow` has none of those properties: the window is the subject, our overlay is a
+     * different window, and nothing changes on screen.
+     *
+     * Coordinates: the picture is cropped to the window, so a recognised point has to be moved by the window's origin
+     * before it can be tapped ([dev.pocketagent.m0c.display.CapturedFrame]). A full-screen window needs no shift.
+     */
+    suspend fun captureScreenPng(
+        displayId: Int,
+        timeoutMs: Long = 3_000,
+        allowed: Set<String> = emptySet(),
+    ): dev.pocketagent.m0c.display.CapturedFrame? {
         val ball = ::capsuleUi.isInitialized
-        val reviewUp = ball && capsuleUi.showsReviewCard()
-        if (!dev.pocketagent.m0c.display.MainScreenCapture.mayCaptureScreenshot(reviewUp, canHideBall = ball)) {
-            lastTaskFrameRefusal = "ball_review_visible"
+        val reviewUp = ball && capsuleUi.reviewCardVisible()
+        val candidates = windowCandidates(displayId)
+        val chosen = dev.pocketagent.m0c.display.CaptureWindow.choose(candidates, allowed)
+        if (chosen == null) {
+            lastTaskFrameRefusal = "no_target_window"
             return null
         }
-        val hideBall = ball && capsuleUi.hideForScreenshot()
-        val restore = Runnable {
-            if (::capsuleUi.isInitialized) runCatching { capsuleUi.restoreAfterScreenshot() }
+        // Re-read the windows immediately before the shot: a window can close, or its id be reused by another app,
+        // between the observation the caller saw and this moment.
+        val refusal = dev.pocketagent.m0c.display.CaptureWindow.verify(
+            chosen = chosen,
+            fresh = windowCandidates(displayId),
+            allowed = allowed,
+            cardVisible = reviewUp,
+        )
+        if (refusal != null) {
+            lastTaskFrameRefusal = refusal.name.lowercase()
+            return null
         }
-        if (hideBall) {
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(restore, SCREENSHOT_RESTORE_TIMEOUT_MS)
+        val origin = windowOrigin(chosen.windowId)
+        val shot = windowShot(chosen.windowId, timeoutMs)
+        if (shot == null) {
+            if (lastTaskFrameRefusal == "none") lastTaskFrameRefusal = "screenshot_unavailable"
+            return null
         }
-        try {
-            val shot = mainScreenShot(displayId, timeoutMs)
-            if (shot == null) {
-                if (lastTaskFrameRefusal == "none") lastTaskFrameRefusal = "screenshot_unavailable"
-                return null
-            }
-            lastTaskFrameRefusal = "none"
-            return shot
-        } finally {
-            // Restored the moment the picture is in hand (or has failed): the ball is the owner's, not ours to keep
-            // hidden past the capture.
-            if (hideBall) restore.run()
-        }
+        lastTaskFrameRefusal = "none"
+        return dev.pocketagent.m0c.display.CapturedFrame(
+            png = shot,
+            originX = origin?.first ?: 0,
+            originY = origin?.second ?: 0,
+            windowId = chosen.windowId,
+        )
     }
 
     /**
-     * The screenshot itself, as PNG bytes.
+     * The accessibility windows on [displayId], as capture candidates.
      *
-     * `takeScreenshot` is asynchronous and its callbacks arrive on the main executor; this waits on a latch off the
-     * main thread (the caller is the loop's own thread). A secure window, an interval refusal and "no service" are
-     * all reported as null with a reason on `lastTaskFrameRefusal`.
+     * Order is the platform's list order, which is bottom-to-top for windows; the same ordering the tree view relies
+     * on (`lastOrNull { APPLICATION }`). Root is read only for the package, and a window whose root is gone is kept
+     * with a null package so [dev.pocketagent.m0c.display.CaptureWindow.choose] skips it rather than us guessing.
      */
-    private suspend fun mainScreenShot(displayId: Int, timeoutMs: Long): ByteArray? {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
-            lastTaskFrameRefusal = "screenshot_unsupported"
-            return null
+    private fun windowCandidates(displayId: Int): List<dev.pocketagent.m0c.display.CaptureWindow.Candidate> = onMain {
+        val windows = if (displayId == MAIN_DISPLAY_ID) {
+            runCatching { windows }.getOrNull().orEmpty()
+        } else {
+            runCatching { windowsOnAllDisplays?.get(displayId) }.getOrNull().orEmpty()
         }
+        windows.mapIndexed { index, window ->
+            dev.pocketagent.m0c.display.CaptureWindow.Candidate(
+                windowId = window.id,
+                pkg = runCatching { window.root?.packageName?.toString() }.getOrNull(),
+                isApplication = window.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION,
+                index = index,
+            )
+        }
+    }
+
+    /** The window's top-left in screen pixels, for translating a point inside its picture back to the screen. */
+    private fun windowOrigin(windowId: Int): Pair<Int, Int>? = onMain {
+        val window = runCatching { windows.firstOrNull { it.id == windowId } }.getOrNull() ?: return@onMain null
+        val rect = android.graphics.Rect()
+        if (!runCatching { window.getBoundsInScreen(rect) }.isSuccess) return@onMain null
+        rect.left to rect.top
+    }
+
+    /**
+     * The window's own picture.
+     *
+     * `takeScreenshotOfWindow` is API 34 and this app's `minSdk` is 34, so there is no older path to fall back to.
+     * FLAG_SECURE comes back as the platform's own error code and is reported as `screenshot_secure` — the caller's
+     * `FrameSample` judgement then refuses it exactly like a blank capture always has.
+     */
+    private suspend fun windowShot(windowId: Int, timeoutMs: Long): ByteArray? {
         val latch = java.util.concurrent.CountDownLatch(1)
         val result = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
         val reason = java.util.concurrent.atomic.AtomicReference("timeout")
-        // §7 review: the callback arrives on the main executor and may land *after* this wait has timed out. It must
-        // then not write a refusal — or a picture — that belongs to the next capture. Each attempt owns an id, and
-        // only the attempt that is still the current one may publish anything.
-        val attempt = java.util.concurrent.atomic.AtomicLong()
         val mine = screenshotAttempt.incrementAndGet()
-        attempt.set(mine)
         val callback = object : TakeScreenshotCallback {
             override fun onSuccess(result0: ScreenshotResult) {
                 val png = runCatching {
@@ -1522,26 +1576,18 @@ class M0cService : AccessibilityService() {
 
             override fun onFailure(errorCode: Int) {
                 reason.set(
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-                        errorCode == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW
-                    ) {
-                        "screenshot_secure"
-                    } else {
-                        "screenshot_error_$errorCode"
-                    },
+                    if (errorCode == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW) "screenshot_secure"
+                    else "screenshot_error_$errorCode",
                 )
                 latch.countDown()
             }
         }
-        runCatching {
-            takeScreenshot(displayId, mainExecutor, callback)
-        }.onFailure { reason.set("screenshot_unavailable") }
+        runCatching { takeScreenshotOfWindow(windowId, mainExecutor, callback) }
+            .onFailure { reason.set("screenshot_unavailable") }
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         }
         val png = result.get()
-        // Publish the outcome only for the newest attempt: an older attempt's late failure must not describe a screen
-        // that has already been captured again, and must not clear a newer one's success either.
         if (screenshotAttempt.get() == mine) {
             if (png == null) lastTaskFrameRefusal = reason.get()
         }
