@@ -4103,7 +4103,7 @@ class EngineSession(
                     // M07b: the verification read is the *display's* front, not one engine's fixed target.
                     observe = { display -> runCatching { service.observeStageDisplay(display, runId, 1L) }.getOrNull() },
                     runStep = { input ->
-                        runCrossAppSubtask(service, input.displayId, p, input, runId, observer, wallClock, stagedMeter)
+                        runCrossAppSubtask(service, input.displayId, p, input, runId, observer, wallClock, stagedMeter, goal = userText)
                     },
                     // 5560: a stage that stopped before B left nothing in logcat to say why.
                     log = { line -> Log.i("EngineSession", line) },
@@ -4113,7 +4113,7 @@ class EngineSession(
                 crossAppState = staged
                 when (val result = staged.run()) {
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Completed ->
-                        if (!p.sendsMessage) dev.pocketagent.agent.display.LoopResult.Done(p.title)
+                        if (!p.sendsMessage) dev.pocketagent.agent.display.LoopResult.Done(result.answer)
                         else runCrossAppSend(service, displayId, p, runId, observer, wallClock, onMain, stagedMeter)
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.NeedsOwner -> stageNeedsOwner(result)
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Failed -> {
@@ -4346,7 +4346,7 @@ class EngineSession(
         if (!staged.resumeOn(dev.pocketagent.contracts.MAIN_DISPLAY_ID)) {
             // Nothing left to run: the plan finished before the screen broke. Sending is still the send stage's job.
             return if (!plan.sendsMessage) {
-                dev.pocketagent.agent.display.LoopResult.Done(plan.title)
+                dev.pocketagent.agent.display.LoopResult.Done(staged.lastAnswer)
             } else {
                 runCrossAppSend(
                     service, dev.pocketagent.contracts.MAIN_DISPLAY_ID, plan, runId, observer, clock, onMain = true, meter = meter,
@@ -4356,7 +4356,7 @@ class EngineSession(
         Log.i("EngineSession", "cross-app continued on main run=$runId")
         return when (val result = staged.run()) {
             is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Completed ->
-                if (!plan.sendsMessage) dev.pocketagent.agent.display.LoopResult.Done(plan.title)
+                if (!plan.sendsMessage) dev.pocketagent.agent.display.LoopResult.Done(result.answer)
                 else runCrossAppSend(
                     service, dev.pocketagent.contracts.MAIN_DISPLAY_ID, plan, runId, observer, clock, onMain = true, meter = meter,
                 )
@@ -4439,6 +4439,8 @@ class EngineSession(
         clock: dev.pocketagent.contracts.Clock,
         /** b13b H11: the task's one allowance; each stage gets what is left of it. */
         meter: dev.pocketagent.agent.display.BudgetMeter = dev.pocketagent.agent.display.BudgetMeter(clock = clock),
+        /** The owner's own sentence: the last stage answers it. */
+        goal: String = "",
     ): dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome {
         // M07b: every stage gets its own engine, bound to its own package and created *after* the orchestrator
         // proved that package is in front. One engine for the whole walk kept targetPackage/recipientRef from the
@@ -4475,6 +4477,13 @@ class EngineSession(
             input.subtask.produces?.let {
                 append("\n\nWhen this step is done, answer with only the exact value you read for ")
                 append(it.raw).append(';')
+            }
+            // The last stage speaks for the whole task; its title alone ("Check Android version") is not the question.
+            if (goal.isNotBlank() && !plan.sendsMessage && input.subtask.produces == null &&
+                input.subtask === plan.subtasks.lastOrNull()
+            ) {
+                append("\n\nThis is the last step. The owner asked: ").append(goal)
+                append("\nFinish with done and answer that in the owner's language.")
             }
             // 11-22 (OCR): a fill stage's title can read "send it to Mom", and this stage's guard refuses the send
             // tap, which ends the run before the send stage. Say plainly that sending is not this stage's job.
@@ -4519,6 +4528,10 @@ class EngineSession(
                 )
                 dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Completed(
                     claimed = input.subtask.produces?.let { mapOf(it to result.answer) } ?: emptyMap(),
+                    // Framework markers are not words of the model's.
+                    answer = result.answer.takeUnless {
+                        result.ownerFinished || it == dev.pocketagent.agent.display.CALENDAR_HANDED_OVER
+                    }.orEmpty(),
                 )
             }
             is dev.pocketagent.agent.display.LoopResult.Ask ->

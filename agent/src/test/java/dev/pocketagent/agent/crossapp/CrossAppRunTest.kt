@@ -512,4 +512,23 @@ class CrossAppRunTest {
         assertTrue("it ran, so it is not started again elsewhere: $result", failed == null || failed.dispatched)
         assertTrue("and it is not a success: $result", result !is StagedCrossAppRun.Result.Completed)
     }
+
+    @Test
+    fun theAnswerIsTheLastStagesOwnWords() = runBlocking {
+        // 5560, 11-24: the owner asked for the Android version and the chat showed the plan's title.
+        val steps = plan(subtask("A", pkgA), subtask("B", pkgB))
+        val fake = Fake(AllowedApps(setOf(pkgA, pkgB)), steps, mapOf(pkgA to screen(pkgA), pkgB to screen(pkgB))) { _, input ->
+            StagedCrossAppRun.StepOutcome.Completed(answer = if (input.pkg == pkgA) "opened" else "Android 14")
+        }
+        assertEquals("Android 14", (fake.run() as StagedCrossAppRun.Result.Completed).answer)
+    }
+
+    @Test
+    fun aLastStageThatSaidNothingPutsNoWordsInItsMouth() = runBlocking {
+        val steps = plan(subtask("A", pkgA), subtask("B", pkgB))
+        val fake = Fake(AllowedApps(setOf(pkgA, pkgB)), steps, mapOf(pkgA to screen(pkgA), pkgB to screen(pkgB))) { _, input ->
+            StagedCrossAppRun.StepOutcome.Completed(answer = if (input.pkg == pkgA) "opened" else "")
+        }
+        assertEquals("", (fake.run() as StagedCrossAppRun.Result.Completed).answer)
+    }
 }

@@ -101,6 +101,8 @@ class StagedCrossAppRun(
         data class Completed(
             val claimed: Map<SlotName, String> = emptyMap(),
             val effectConfirmed: Boolean = true,
+            /** The model's own words at the end of the stage; empty when it said none. */
+            val answer: String = "",
         ) : StepOutcome
 
         data class Failed(val problem: CrossAppProblem, val reconcile: Boolean = false) : StepOutcome
@@ -109,7 +111,8 @@ class StagedCrossAppRun(
     }
 
     sealed interface Result {
-        data class Completed(val slots: Map<String, String>) : Result
+        /** [answer] is the last stage's own words: the plan's title is not something the model said. */
+        data class Completed(val slots: Map<String, String>, val answer: String = "") : Result
         data class NeedsOwner(val pkg: String, val problem: CrossAppProblem) : Result
         data class Failed(
             val problem: CrossAppProblem,
@@ -164,6 +167,11 @@ class StagedCrossAppRun(
     @Volatile
     private var cancelled = false
 
+    /** What the model said at the end of the last stage that finished. */
+    @Volatile
+    var lastAnswer: String = ""
+        private set
+
     /** How many stage runs this task has started; see [StepInput.ordinal]. */
     private var stageRuns = 0
 
@@ -193,7 +201,7 @@ class StagedCrossAppRun(
 
         while (true) {
             if (cancelled) return Result.Cancelled
-            val step = plan.subtasks.getOrNull(state.index) ?: return Result.Completed(state.verified())
+            val step = plan.subtasks.getOrNull(state.index) ?: return Result.Completed(state.verified(), lastAnswer)
             if (!allowed.allows(step.pkg)) {
                 return Result.NeedsOwner(step.pkg, CrossAppProblem.OutsideConfirmedSet)
             }
@@ -244,6 +252,7 @@ class StagedCrossAppRun(
                 )
                 is StepOutcome.Completed -> {
                     if (cancelled) return Result.Cancelled
+                    lastAnswer = outcome.answer
                     val after = observe(displayId) ?: return Result.Failed(
                         CrossAppProblem.SlotMissing,
                         state.verified(),
@@ -264,7 +273,7 @@ class StagedCrossAppRun(
                             dispatchedThisStage = false
                             continue
                         }
-                        is HandoffResult.Done -> return Result.Completed(handoff.slots)
+                        is HandoffResult.Done -> return Result.Completed(handoff.slots, lastAnswer)
                         is HandoffResult.NeedsOwner ->
                             return Result.NeedsOwner(handoff.pkg, handoff.problem)
                         is HandoffResult.Failed ->
