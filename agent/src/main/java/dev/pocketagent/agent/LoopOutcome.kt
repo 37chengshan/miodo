@@ -23,8 +23,12 @@ object LoopOutcome {
     fun arg(result: LoopResult, pkg: String): String = when (result) {
         is LoopResult.Done -> result.answer
         is LoopResult.Ask -> result.question
-        // A handback's reason is a whole sentence of its own; see [reasonKey].
-        is LoopResult.HandedBack -> ""
+        // A handback's reason is a whole sentence of its own; see [reasonKey]. The exception is the app in front,
+        // which is a fact the sentence names.
+        is LoopResult.HandedBack -> when (result.reason) {
+            LoopHandback.OTHER_APP_IN_FRONT -> result.detail.orEmpty()
+            else -> ""
+        }
     }
 
     /**
@@ -42,6 +46,8 @@ object LoopOutcome {
         LoopHandback.ENGINE -> TextKey.ReasonEngine
         LoopHandback.UNCERTAIN -> TextKey.ReasonUncertain
         LoopHandback.NO_VIEW -> TextKey.ReasonNoView
+        // Readable, and not ours. Its own key: the 5560 card claimed it could not read a readable screen.
+        LoopHandback.OTHER_APP_IN_FRONT -> TextKey.ReasonOtherApp
         LoopHandback.DECLINED -> TextKey.ReasonDeclined
         LoopHandback.NO_LOCK -> TextKey.ReasonNoLock
         // The phone was left locked: nothing was refused and nothing failed, so the sentence is "unlock it and
