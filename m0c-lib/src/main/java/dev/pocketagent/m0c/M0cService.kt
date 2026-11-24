@@ -2511,7 +2511,9 @@ class M0cService : AccessibilityService() {
         } else {
             Log.i(TAG, "launch display=$display via=atms unavailable ${viaAtms?.take(120)?.replace('\n', ' ')}")
         }
-        val output = runCatching { transport.exec(command, timeoutMs = 20_000) }.getOrElse {
+        val output = runCatching {
+            dev.pocketagent.m0c.display.ShellRetry.run({ displayExists(display) }) { transport.exec(command, timeoutMs = 20_000) }
+        }.getOrElse {
             Log.w(TAG, "launch-refused display=$display reason=shell_failed", it)
             recorder.record("launch-refused", mapOf("display" to display, "reason" to "shell_failed"))
             return false
