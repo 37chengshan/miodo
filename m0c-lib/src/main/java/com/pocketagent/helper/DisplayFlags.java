@@ -16,6 +16,12 @@ import java.lang.reflect.Field;
  *    agent's screen taking the phone's focused window;
  *  - `TOUCH_FEEDBACK_DISABLED` (13+) is independent of trust.
  *
+ * The vivo probe (VIVO-FINDINGS-1123PM) settled what Mika's fallback only describes: an *untrusted* display mirrored
+ * the phone's screen, returned black frames and let a cold launch escape to the main display. So the trusted set is
+ * the only one the helper uses; [build] can still produce the untrusted one (a platform that keeps
+ * `ADD_TRUSTED_DISPLAY` for shells needs it, and the difference is worth a test), but the helper reports a refusal
+ * instead of creating an untrusted display.
+ *
  * What is ours: the constants are read by name from `android.hardware.display.DisplayManager` rather than copied as
  * shifts, so a platform that renumbers them cannot silently give us a different display. A name the platform does
  * not have is simply absent, and the flag set reports which ones were missing.
@@ -81,13 +87,14 @@ public final class DisplayFlags {
     }
 
     /**
-     * Whether a failed create is worth retrying without the trusted bits.
+     * Whether a failed create is a refusal of the *permission* rather than of the display.
      *
-     * Only a refusal of the *permission* is: a shell without `ADD_TRUSTED_DISPLAY` throws SecurityException (Mika
-     * `retryWithoutTrust`). Any other failure — a null display, an IllegalArgument, a platform that simply cannot
-     * make one — would fail the same way untrusted and must be reported instead.
+     * Only a shell without `ADD_TRUSTED_DISPLAY` throws SecurityException (Mika `retryWithoutTrust`). The helper
+     * uses this to say *which* failure it hit — `trusted-display-refused` is actionable by the owner, a generic
+     * failure is not — and deliberately does not retry with it: vivo showed the untrusted display mirrors the phone
+     * (VIVO-FINDINGS-1123PM).
      */
-    public static boolean retryWithoutTrust(Throwable failure) {
+    public static boolean isTrustRefusal(Throwable failure) {
         return failure instanceof SecurityException;
     }
 

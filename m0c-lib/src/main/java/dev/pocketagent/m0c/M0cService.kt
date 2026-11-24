@@ -1202,6 +1202,10 @@ class M0cService : AccessibilityService() {
 
     /** The latest frame of [displayId] as PNG, for the text fallback. Null when no task display owns it. */
     suspend fun captureTaskFrame(displayId: Int): ByteArray? {
+        // F4: a run on the owner's own screen has no lease by design, and its picture comes from this service's
+        // own `takeScreenshot` instead. The result is judged exactly like any other frame by the caller (a secure
+        // window or a blocked app is refused there), so the pixels never get a second policy.
+        if (displayId == MAIN_DISPLAY_ID) return captureMainScreenPng()
         val lease = displayLeases[displayId]
         if (lease == null) {
             lastTaskFrameRefusal = "no_lease_for_display"
@@ -1248,6 +1252,89 @@ class M0cService : AccessibilityService() {
 
     /** True when the last capture was answered from the helper's stored still (`capture-refused` then `recapture`). */
     fun lastFrameWasRecapture(): Boolean = lastTaskFrameWasRecapture
+
+    /**
+     * F4: one picture of the owner's own screen, taken by this accessibility service.
+     *
+     * A run in Foreground mode has no virtual display, so its `captureTaskFrame` answered `no_task_device` and the
+     * OCR/vision fallback had nothing to look at (VIVO-FINDINGS-1123PM: "前台模式没有任何画面"). The accessibility
+     * service may take that picture itself once its config declares `canTakeScreenshot` — which it now does — and
+     * this is the one channel a main-screen run can use.
+     *
+     * Mika's route (`ScreenAccessibility.kt:169-212`, Apache-2.0): `takeScreenshot(DEFAULT_DISPLAY)` on the service,
+     * wrap the buffer, and treat the platform's secure-window code as "this page cannot be captured" rather than as
+     * an error to retry. It waits at most a few seconds: a screenshot is not something the next model call should
+     * queue behind.
+     *
+     * The refusal is recorded on the same `lastTaskFrameRefusal` field the virtual path uses, so the fallback's
+     * `outcome=no_capture why=…` line is meaningful for both.
+     */
+    suspend fun captureMainScreenPng(timeoutMs: Long = 3_000): ByteArray? {
+        val shot = mainScreenShot(timeoutMs)
+        if (shot == null) {
+            if (lastTaskFrameRefusal == "none") lastTaskFrameRefusal = "screenshot_unavailable"
+            return null
+        }
+        lastTaskFrameRefusal = "none"
+        return shot
+    }
+
+    /**
+     * The screenshot itself, as PNG bytes.
+     *
+     * `takeScreenshot` is asynchronous and its callbacks arrive on the main executor; this waits on a latch off the
+     * main thread (the caller is the loop's own thread). A secure window, an interval refusal and "no service" are
+     * all reported as null with a reason on `lastTaskFrameRefusal`.
+     */
+    private suspend fun mainScreenShot(timeoutMs: Long): ByteArray? {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+            lastTaskFrameRefusal = "screenshot_unsupported"
+            return null
+        }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val result = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
+        val reason = java.util.concurrent.atomic.AtomicReference("timeout")
+        val callback = object : TakeScreenshotCallback {
+            override fun onSuccess(result0: ScreenshotResult) {
+                val png = runCatching {
+                    result0.hardwareBuffer.use { buffer ->
+                        val hardware = android.graphics.Bitmap.wrapHardwareBuffer(buffer, result0.colorSpace)
+                            ?: return@runCatching null
+                        val software = hardware.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                        hardware.recycle()
+                        val out = java.io.ByteArrayOutputStream()
+                        software.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                        software.recycle()
+                        out.toByteArray()
+                    }
+                }.getOrNull()
+                if (png == null) reason.set("screenshot_decode_failed") else result.set(png)
+                latch.countDown()
+            }
+
+            override fun onFailure(errorCode: Int) {
+                reason.set(
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                        errorCode == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW
+                    ) {
+                        "screenshot_secure"
+                    } else {
+                        "screenshot_error_$errorCode"
+                    },
+                )
+                latch.countDown()
+            }
+        }
+        runCatching {
+            takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, callback)
+        }.onFailure { reason.set("screenshot_unavailable") }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+        val png = result.get()
+        if (png == null) lastTaskFrameRefusal = reason.get()
+        return png
+    }
 
     /**
      * The reason the last fallback capture had no picture, for the OCR fallback's log line.
@@ -1650,20 +1737,24 @@ class M0cService : AccessibilityService() {
      * which route answered.
      */
     private fun pushLaunchHelper(transport: dev.pocketagent.m0c.display.ShellTransport) {
-        if (launchHelperPushed) return
+        // The file, not a process flag: another shell (a reconnnect, a forget and re-pair) has a different
+        // /data/local/tmp only if the helper was cleaned up, and a reboot or an owner's cleanup removes it. Asking
+        // the shell costs one command and cannot be stale.
+        val size = runCatching {
+            transport.exec("stat -c %s ${dev.pocketagent.m0c.display.LeaseLaunch.ATMS_PROBE_JAR} 2>/dev/null", 3_000)
+                .trim().toLongOrNull() ?: -1L
+        }.getOrDefault(-1L)
+        val bytes = runCatching { assets.open(LAUNCH_ASSET).use { it.readBytes() } }.getOrNull() ?: return
+        // A dex of the same size is the same build: the asset is written by this APK and never edited in place.
+        if (size == bytes.size.toLong()) return
         runCatching {
-            val bytes = assets.open(LAUNCH_ASSET).use { it.readBytes() }
             transport.pushFile(
                 dev.pocketagent.m0c.display.LeaseLaunch.ATMS_PROBE_JAR,
                 bytes,
                 timeoutMs = 20_000,
             )
-            launchHelperPushed = true
         }.onFailure { Log.w(TAG, "launch-helper push failed: ${it.javaClass.simpleName}") }
     }
-
-    @Volatile
-    private var launchHelperPushed: Boolean = false
 
     /** Where [dev.pocketagent.m0c.display.pairing.Pairing] keeps the key and certificate it must present again. */
     private fun pairingStoreDir(): String =
@@ -1786,7 +1877,26 @@ class M0cService : AccessibilityService() {
             val code = viaAtms.substringAfter("LAUNCH result=").takeWhile { it.isDigit() || it == '-' }.toIntOrNull()
             Log.i(TAG, "launch display=$display via=atms code=$code pkg=$pkg")
             recorder.record("launch", mapOf("display" to display, "via" to "atms", "code" to code))
-            if (code != null && code >= 0) return true
+            // §2 review: a non-negative atms code is the platform *accepting* the intent, not proof the task landed
+            // here. Only the screen's own front window is proof — the same check the launch verifier already makes
+            // for `am start`. A task that went to display 0 instead is the escape case (§3), not a success.
+            if (code != null && code >= 0) {
+                Thread.sleep(600)
+                val front = runCatching {
+                    transport.exec("dumpsys activity activities", 8_000)
+                }.getOrNull()?.let { dev.pocketagent.m0c.display.LaunchVerify.frontOnDisplay(it, display) }
+                val verdict = dev.pocketagent.m0c.display.LaunchVerify.judge(
+                    pkg,
+                    front?.let { dev.pocketagent.m0c.display.LaunchVerify.Front.On(it) }
+                        ?: dev.pocketagent.m0c.display.LaunchVerify.Front.Unknown,
+                )
+                recorder.record(
+                    "launch",
+                    mapOf("display" to display, "via" to "atms", "front" to front, "verdict" to verdict.toString()),
+                )
+                if (verdict == dev.pocketagent.m0c.display.LaunchVerify.Verdict.Visible) return true
+                Log.w(TAG, "launch display=$display atms accepted but front=$front verdict=$verdict")
+            }
         } else {
             Log.i(TAG, "launch display=$display via=atms unavailable ${viaAtms?.take(120)?.replace('\n', ' ')}")
         }

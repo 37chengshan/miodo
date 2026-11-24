@@ -161,18 +161,10 @@ public final class Main {
     }
 
     /**
-     * An editor focused on this display (the agent typing into a field) would otherwise bring the soft keyboard up
-     * on the phone's own screen: a display without system decorations falls back to the default display for its
-     * IME. HIDE keeps it off both screens; the agent writes text through accessibility and never needs one.
+     * WindowConfiguration.WINDOWING_MODE_FULLSCREEN on one display (Mika `ShellService.kt:1703`, Apache-2.0).
      *
-     * Silent either way: the app reads this process's first line as its reply, so nothing may be printed before
-     * "OK", and a missing API only means the old behaviour (a keyboard that shows), never a failed display.
-     */
-    /**
-     * WindowConfiguration.WINDOWING_MODE_FULLSCREEN on one display.
-     *
-     * Ported from Mika `ShellService.kt:1703` (Apache-2.0). Only this display is touched; a failure is a log line,
-     * never a reason not to run — the app still works, it may just be laid out as a window.
+     * Only this display is touched; a failure is a log line, never a reason not to run — the app still works, it may
+     * just be laid out as a freeform window with scaled accessibility coordinates.
      */
     private static void setFullscreenWindowingMode(int displayId) {
         applyToWindowManager("setWindowingMode", displayId, 1, null);
@@ -207,6 +199,15 @@ public final class Main {
         }
     }
 
+    /**
+     * An editor focused on this display (the agent typing into a field) would otherwise bring the soft keyboard up
+     * on the phone's own screen: a display without system decorations falls back to the default display for its
+     * IME. LOCAL is tried first (keyboard on the agent's display, the owner's screen untouched) and HIDE is the
+     * fallback for builds that ignore it.
+     *
+     * Silent on failure by design — the app reads this process's first line as its reply, and a missing API only
+     * means the old behaviour (a keyboard that shows), never a failed display.
+     */
     private static void hideImeOn(int displayId) {
         // Mika (ShellService.kt:1721, measured on Android 14): LOCAL keeps the keyboard on the agent's display and
         // leaves the owner's screen alone, so it is tried first. HIDE is the old fallback for builds that ignore it.
@@ -287,9 +288,9 @@ public final class Main {
         // differences that matter on a device: OWN_DISPLAY_GROUP stops an empty display showing the phone's home
         // screen, and OWN_FOCUS|STEAL_TOP_FOCUS_DISABLED stop the agent's screen taking the owner's focus.
         //
-        // The trusted bits need ADD_TRUSTED_DISPLAY. Where the shell lacks it the platform refuses the whole create
-        // with SecurityException, so that exact refusal is retried untrusted (Mika retryWithoutTrust); every other
-        // failure is reported, never retried into a second half-made display.
+        // The trusted bits need ADD_TRUSTED_DISPLAY. Where the shell lacks them the platform refuses the whole create
+        // with SecurityException: that refusal is *reported* (and the owner is asked), never retried untrusted —
+        // an untrusted display mirrors the phone on vivo (VIVO-FINDINGS-1123PM).
         int sdk = android.os.Build.VERSION.SDK_INT;
         final DisplayFlags.Choice trustedChoice = DisplayFlags.build(sdk, true, DisplayFlags.platform());
         setFlags.invoke(builder, trustedChoice.flags);
@@ -364,7 +365,7 @@ public final class Main {
             // display — it mirrored the phone, its frames were black, and a cold Taobao launch escaped to the
             // main screen. So a refusal of the trusted flags is REPORTED, never silently downgraded: the app turns
             // this into CREATE_FAILED and asks the owner, which is a state they can act on.
-            if (DisplayFlags.retryWithoutTrust(cause)) {
+            if (DisplayFlags.isTrustRefusal(cause)) {
                 emit("ERROR trusted-display-refused " + cause.getClass().getSimpleName()
                         + " (shell lacks ADD_TRUSTED_DISPLAY); not falling back to an untrusted display");
             } else {

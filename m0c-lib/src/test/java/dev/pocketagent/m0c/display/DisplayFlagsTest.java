@@ -107,12 +107,12 @@ public class DisplayFlagsTest {
     }
 
     @Test
-    public void onlyASecurityRefusalIsWorthRetrying() {
+    public void onlyASecurityRefusalIsATrustRefusal() {
         // Mika's retryWithoutTrust: a shell without ADD_TRUSTED_DISPLAY throws SecurityException. A null display or
-        // an argument error would fail identically without trust, and must be reported instead.
-        assertTrue(DisplayFlags.retryWithoutTrust(new SecurityException("no ADD_TRUSTED_DISPLAY")));
-        assertFalse(DisplayFlags.retryWithoutTrust(new IllegalStateException("null display")));
-        assertFalse(DisplayFlags.retryWithoutTrust(new IllegalArgumentException("bad config")));
+        // an argument error is a different failure and must not be described as "the phone refused trust".
+        assertTrue(DisplayFlags.isTrustRefusal(new SecurityException("no ADD_TRUSTED_DISPLAY")));
+        assertFalse(DisplayFlags.isTrustRefusal(new IllegalStateException("null display")));
+        assertFalse(DisplayFlags.isTrustRefusal(new IllegalArgumentException("bad config")));
     }
 
     @Test
