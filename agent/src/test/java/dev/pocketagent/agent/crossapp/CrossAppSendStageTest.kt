@@ -60,7 +60,7 @@ class CrossAppSendStageTest {
 
     @Test
     fun theComposedDraftStillOnScreenGoesToTheLastStagesApp() {
-        assertEquals(CrossAppSendStage.Decision.Go(pkgB), CrossAppSendStage.decide(plan(), composed, screen()))
+        assertEquals(CrossAppSendStage.Decision.Go(pkgB, null), CrossAppSendStage.decide(plan(), composed, screen()))
     }
 
     @Test
@@ -100,7 +100,7 @@ class CrossAppSendStageTest {
     fun anotherConversationNamedOnScreenIsRefused() {
         // 11-22 (OCR): the draft's recipient is the plan's own, so only the screen can say who is open.
         assertEquals("recipient_on_screen", refusal(CrossAppSendStage.decide(plan(), composed, titled("Bob"))))
-        assertEquals(CrossAppSendStage.Decision.Go(pkgB), CrossAppSendStage.decide(plan(), composed, titled("Alice")))
+        assertEquals(CrossAppSendStage.Decision.Go(pkgB, null), CrossAppSendStage.decide(plan(), composed, titled("Alice")))
     }
 
     @Test

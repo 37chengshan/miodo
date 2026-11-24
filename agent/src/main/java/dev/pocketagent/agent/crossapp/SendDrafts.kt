@@ -40,6 +40,15 @@ class SendDraftBook {
      */
     private var pendingConversation: ConversationRef? = null
 
+    /**
+     * The conversation the send stage's pre-check confirmed (VD-1124 a15).
+     *
+     * Fixed *before* the card exists, from the same screen the pre-check read. The card must bind this identity and
+     * nothing else: a conversation reached between the check and the card is a different recipient, and the owner's
+     * confirmation would be for words they never saw in that chat.
+     */
+    private var checkedConversation: ConversationRef? = null
+
     /** The run this book belongs to; a composition from any other run (or after a stop) is dropped. */
     private var run: String? = null
 
@@ -49,6 +58,32 @@ class SendDraftBook {
         composed = null
         approved = null
         pendingConversation = null
+        checkedConversation = null
+    }
+
+    /**
+     * The send stage confirmed this conversation on the screen it read (VD-1124 a15).
+     *
+     * Returns nothing: whether the card may then be built is [conversationMatches]'s answer, asked at card time.
+     */
+    fun confirmConversation(conversation: ConversationRef, runId: String? = null) = synchronized(lock) {
+        if (runId == null || runId == run) checkedConversation = conversation
+        Unit
+    }
+
+    /** The identity the pre-check confirmed, or null when a stage that had one did not bind it. */
+    fun confirmedConversation(): ConversationRef? = synchronized(lock) { checkedConversation }
+
+    /**
+     * Whether the card's own read agrees with the pre-checked identity.
+     *
+     * A pre-check that confirmed a conversation and a card whose screen names another one is a refusal, not a
+     * rebind: the two screens are different conversations, so the words the owner is about to approve were never
+     * shown to them in the chat the check covered.
+     */
+    fun conversationMatches(cardRead: ConversationRef?): Boolean = synchronized(lock) {
+        val want = checkedConversation ?: return true   // a run with no pre-check keeps its old card behaviour
+        want == cardRead
     }
 
     /**
@@ -134,6 +169,7 @@ class SendDraftBook {
         composed = null
         approved = null
         pendingConversation = null
+        checkedConversation = null
     }
 }
 
@@ -160,6 +196,12 @@ object SendWiring {
         val bubbles: BubbleReader = BubbleReader.ByRef,
         val ownerAuth: OwnerAuth = OwnerAuth.Unknown,
         val requireProvenConversation: Boolean = true,
+        /**
+         * Whether the card's conversation is the one a send stage's pre-check confirmed (VD-1124 a15).
+         *
+         * Null for a single-app run: there is no pre-check, and the card binds what its own screen says.
+         */
+        val conversationMatches: ((ConversationRef?) -> Boolean)? = null,
     )
 
     fun guard(drafts: SendDraftBook, options: SendGuardOptions): SendGuard =
@@ -172,6 +214,7 @@ object SendWiring {
             ownerAuth = options.ownerAuth,
             requireProvenConversation = options.requireProvenConversation,
             record = drafts::recordTicket,
+            conversationMatches = options.conversationMatches,
         )
 
     fun guard(drafts: SendDraftBook, ledger: SendLedger? = null, handsOff: () -> Boolean): SendGuard =

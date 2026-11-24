@@ -16,7 +16,11 @@ import dev.pocketagent.engine.SendProblem
 object CrossAppSendStage {
 
     sealed interface Decision {
-        data class Go(val pkg: String) : Decision
+        /**
+         * [conversation] is the identity this check *confirmed*, not a note: the card and the dispatch must both be
+         * built against it (VD-1124 a15).
+         */
+        data class Go(val pkg: String, val conversation: ConversationRef?) : Decision
         data class Refuse(val problem: CrossAppProblem, val why: String) : Decision
     }
 
@@ -41,7 +45,13 @@ object CrossAppSendStage {
         if (!open.isNullOrBlank() && open.trim() != plan.to.trim()) {
             return Decision.Refuse(CrossAppProblem.DraftChanged, "recipient_on_screen")
         }
-        return Decision.Go(pkg)
+        // a15: what this check confirmed is fixed here, not re-read at card time. Between this decision and the
+        // card the app can move to another conversation with the same typed words; the card would then bind the new
+        // one and the dispatch would verify against it, so the owner's confirmation would belong to a different
+        // recipient. The route is the app's own identity for the conversation (`ConversationReader`), so a reorder
+        // inside the same conversation does not change it.
+        val conversation = (ConversationReader.byEvidence { it.chatEvidence }.of(screen) as? ConversationRead.Found)?.ref
+        return Decision.Go(pkg, conversation)
     }
 
     private fun isRoute(element: dev.pocketagent.contracts.Element): Boolean =

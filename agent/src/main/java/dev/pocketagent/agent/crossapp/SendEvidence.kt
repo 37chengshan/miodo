@@ -416,6 +416,14 @@ class DraftSendGuard(
      * later renders it instead of replacing it.
      */
     private val record: (ApprovedSend) -> Unit = {},
+    /**
+     * Whether the card's conversation is the one a send stage's pre-check confirmed (VD-1124 a15).
+     *
+     * Null for every single-app run and every test that has no pre-check: the card then binds whatever its own
+     * screen says, as before. When a send stage checked a screen, the card must agree with it — a different
+     * conversation between the check and the card is refused rather than rebound.
+     */
+    private val conversationMatches: ((ConversationRef?) -> Boolean)? = null,
 ) : SendGuard {
 
     override fun isSend(request: ActionRequest, observation: Observation): Boolean =
@@ -467,6 +475,12 @@ class DraftSendGuard(
             ConversationRead.Ambiguous -> if (requireProvenConversation) return SendProblem.AmbiguousConversation
             ConversationRead.Unreadable -> if (requireProvenConversation) return SendProblem.Unreadable
             is ConversationRead.Found -> ref = read.ref
+        }
+        // VD-1124 a15: a send stage's pre-check confirmed one conversation; the card must be for that one. A
+        // different one reached while the card was being prepared is not a rebind — the owner is looking at a chat
+        // the check never covered, and its words have not been verified as the composed ones for that person.
+        if (conversationMatches?.invoke(ref) == false) {
+            return SendProblem.WrongConversation
         }
         val ticket = ApprovedSend(
             runId = approval.taskId,
