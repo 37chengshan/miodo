@@ -531,4 +531,107 @@ class CrossAppRunTest {
         }
         assertEquals("", (fake.run() as StagedCrossAppRun.Result.Completed).answer)
     }
+
+    @Test
+    fun aPackageTheStageAdoptedIsNotTheOwnerLeaving() = runBlocking {
+        // b14: the model tapped into Settings' search app (com.google.android.settings.intelligence) during stage A and
+        // that was adopted on evidence. Between stages that app is still in front; it is the agent's own doing, so the
+        // run continues instead of handing back.
+        val searchApp = "com.google.android.settings.intelligence"
+        val steps = plan(subtask("A", pkgA), subtask("B", pkgB))
+        val launches = mutableListOf<String>()
+        var front: Observation? = screenOnMain(pkgA)
+        val runner = StagedCrossAppRun(
+            runId = "run-adopted",
+            plan = steps,
+            allowed = AllowedApps(setOf(pkgA, pkgB)),
+            displayId = 0,
+            now = { 0L },
+            launch = { _, pkg -> launches += pkg; front = screenOnMain(pkg); true },
+            observe = { _ -> front },
+            runStep = { input ->
+                if (input.pkg == pkgA) {
+                    // The model opened the search app; its loop's evidence adopted it, and the stage ends there.
+                    front = screenOnMain(searchApp)
+                    StagedCrossAppRun.StepOutcome.Completed(adopted = setOf(pkgA, searchApp))
+                } else {
+                    StagedCrossAppRun.StepOutcome.Completed()
+                }
+            },
+            log = {},
+            ownPackage = "dev.pocket.agent",
+        )
+
+        val result = runner.run()
+
+        assertTrue("the adopted package is not an intrusion: $result", result is StagedCrossAppRun.Result.Completed)
+        assertEquals("and B still launched (front was not B)", listOf(pkgA, pkgB), launches)
+    }
+
+    @Test
+    fun aPackageWithNoEvidenceStillHandsBack() = runBlocking {
+        // The control for b14: the same shape of test, but this front app was never adopted by any stage.
+        val steps = plan(subtask("A", pkgA), subtask("B", pkgB))
+        val launches = mutableListOf<String>()
+        val theirApp = "com.example.owner"
+        var front: Observation? = screenOnMain(pkgA)
+        val runner = StagedCrossAppRun(
+            runId = "run-no-evidence",
+            plan = steps,
+            allowed = AllowedApps(setOf(pkgA, pkgB)),
+            displayId = 0,
+            now = { 0L },
+            launch = { _, pkg -> launches += pkg; front = screenOnMain(pkg); true },
+            observe = { _ -> front },
+            runStep = { _ ->
+                front = screenOnMain(theirApp)
+                StagedCrossAppRun.StepOutcome.Completed()
+            },
+            log = {},
+            ownPackage = "dev.pocket.agent",
+        )
+
+        val result = runner.run()
+
+        assertEquals(
+            StagedCrossAppRun.Result.NeedsOwner(theirApp, CrossAppProblem.OtherAppInFront),
+            result,
+        )
+        assertEquals("B never launched over them", listOf(pkgA), launches)
+    }
+
+    @Test
+    fun aBlockedPackageIsNeverExcusedByAdoption() = runBlocking {
+        // b14 item 2: adoption cannot widen the rule past the blocklist. Even if a stage claimed to adopt it, a bank's
+        // app in front is still a hand-back.
+        // A real entry from the blocklist: `AppBlocklist.blocked` is the rule that cannot be widened.
+        val blocked = "com.icbc"
+        val steps = plan(subtask("A", pkgA), subtask("B", pkgB))
+        val launches = mutableListOf<String>()
+        var front: Observation? = screenOnMain(pkgA)
+        val runner = StagedCrossAppRun(
+            runId = "run-blocked",
+            plan = steps,
+            allowed = AllowedApps(setOf(pkgA, pkgB)),
+            displayId = 0,
+            now = { 0L },
+            launch = { _, pkg -> launches += pkg; front = screenOnMain(pkg); true },
+            observe = { _ -> front },
+            runStep = { _ ->
+                front = screenOnMain(blocked)
+                StagedCrossAppRun.StepOutcome.Completed(adopted = setOf(pkgA, blocked))
+            },
+            log = {},
+            ownPackage = "dev.pocket.agent",
+        )
+
+        val result = runner.run()
+
+        assertEquals(
+            "a blocked package hands back even when a stage says it adopted it",
+            StagedCrossAppRun.Result.NeedsOwner(blocked, CrossAppProblem.OtherAppInFront),
+            result,
+        )
+        assertEquals(listOf(pkgA), launches)
+    }
 }

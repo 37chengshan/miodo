@@ -103,6 +103,13 @@ class StagedCrossAppRun(
             val effectConfirmed: Boolean = true,
             /** The model's own words at the end of the stage; empty when it said none. */
             val answer: String = "",
+            /**
+             * b14: what this stage's own evidence adopted (the model opening another package mid-stage).
+             *
+             * The next stage's "is someone else in front?" check must allow these: the agent put them there. It is
+             * the run's own adoption record, not a snapshot of the screen when the stage ended.
+             */
+            val adopted: Set<String> = emptySet(),
         ) : StepOutcome
 
         data class Failed(val problem: CrossAppProblem, val reconcile: Boolean = false) : StepOutcome
@@ -175,6 +182,14 @@ class StagedCrossAppRun(
     /** How many stage runs this task has started; see [StepInput.ordinal]. */
     private var stageRuns = 0
 
+    /**
+     * b14: packages earlier stages adopted **on evidence** (the model opened them, the engine allowed it).
+     *
+     * Deliberately the run's own adoption record rather than a snapshot of the front screen when a stage ended: a
+     * screen snapshot also contains whatever the owner did, which is exactly what the check must not permit.
+     */
+    private val adoptedPackages = linkedSetOf<String>()
+
     /** b13b H5: true once the stage in progress has been handed to the loop (it may have acted). */
     @Volatile
     private var dispatchedThisStage: Boolean = false
@@ -219,8 +234,16 @@ class StagedCrossAppRun(
                 if (front != null && front.isNotBlank() &&
                     front != step.pkg && front != currentFront && front != ownPackage
                 ) {
-                    log("cross-app other-app-in-front pkg=$front wanted=${step.pkg} previous=$currentFront")
-                    return Result.NeedsOwner(front, CrossAppProblem.OtherAppInFront)
+                    // b14: a package an earlier stage *adopted on evidence* is the agent's own doing, not the owner
+                    // leaving: Settings -> its search app is a tap the model made, and the engine allowed it. Those
+                    // are let through. A package with no such evidence — and anything on the blocklist — still hands
+                    // back, because refusing to act where the owner went is the point of this check.
+                    val adoptedByEvidence = front in adoptedPackages && !dev.pocketagent.engine.AppBlocklist.blocked(front)
+                    if (!adoptedByEvidence) {
+                        log("cross-app other-app-in-front pkg=$front wanted=${step.pkg} previous=$currentFront")
+                        return Result.NeedsOwner(front, CrossAppProblem.OtherAppInFront)
+                    }
+                    log("cross-app adopted-in-front pkg=$front wanted=${step.pkg}")
                 }
             }
             if (currentFront != step.pkg && !launch(displayId, step.pkg)) {
@@ -252,6 +275,8 @@ class StagedCrossAppRun(
                 )
                 is StepOutcome.Completed -> {
                     if (cancelled) return Result.Cancelled
+                    // b14: remember what this stage's evidence adopted, for the next stage's in-front check.
+                    adoptedPackages += outcome.adopted
                     lastAnswer = outcome.answer
                     val after = observe(displayId) ?: return Result.Failed(
                         CrossAppProblem.SlotMissing,

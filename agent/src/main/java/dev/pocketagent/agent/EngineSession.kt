@@ -4508,6 +4508,9 @@ class EngineSession(
             budgetMeter = meter,
             actionIdPrefix = "vd-s${input.ordinal}",
         )
+        // b14: what this stage's own evidence adopted (the model opening another package mid-stage). Recorded on the
+        // staged state before the outcome is classified, so the next stage's "someone else is in front" check can tell
+        // the agent's own switch from the owner's.
         return when (val result = run.run(prompt)) {
             is dev.pocketagent.agent.display.LoopResult.Done -> {
                 // M07b: a fill step leaves a draft on screen; record it with the provenance of the slots it used,
@@ -4532,6 +4535,8 @@ class EngineSession(
                     answer = result.answer.takeUnless {
                         result.ownerFinished || it == dev.pocketagent.agent.display.CALENDAR_HANDED_OVER
                     }.orEmpty(),
+                    // b14: the packages this stage's evidence adopted, read after its loop ended.
+                    adopted = run.adoptedAfterRun,
                 )
             }
             is dev.pocketagent.agent.display.LoopResult.Ask ->

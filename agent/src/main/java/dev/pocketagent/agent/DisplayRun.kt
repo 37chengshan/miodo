@@ -138,6 +138,17 @@ internal class DisplayRun(
 ) {
 
     /**
+     * b14: the packages this run's own evidence adopted (see [dev.pocketagent.agent.display.AllowedPackages]).
+     *
+     * Written once when the run ends. Empty until then, and empty for a run that never adopted anything. A staged
+     * task hands this to its state machine so "the model opened another package mid-stage" is not mistaken for the
+     * owner leaving the app.
+     */
+    @Volatile
+    var adoptedAfterRun: Set<String> = emptySet()
+        private set
+
+    /**
      * Runs until the loop has an answer, needs the owner, or runs out of what it may spend.
      *
      * The observation is read through the engine's backend *for this display*: the owner's screen shows something
@@ -282,6 +293,10 @@ internal class DisplayRun(
         return try {
             loop.run(userText, afterTurn)
         } finally {
+            // b14: what this stage's evidence *did* adopt, read before the run is torn down. A staged task's next
+            // stage uses this instead of the front-screen snapshot: the model opening another package mid-stage
+            // (Settings -> its search app) is the agent's own doing, not the owner leaving.
+            adoptedAfterRun = loop.allowedNow()
             installAllowed(null)
         }
     }
