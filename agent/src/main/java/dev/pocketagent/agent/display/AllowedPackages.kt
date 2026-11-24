@@ -101,10 +101,18 @@ class AllowedPackages(
         return pkg.takeIf { clock() - cause.atMs <= ADOPT_WINDOW_MS }
     }
 
-    /** Record [pkg] as allowed. Called for `open_app` (the loop asked for exactly this app). */
+    /**
+     * Record [pkg] as allowed. Called for `open_app` (the loop asked for exactly this app).
+     *
+     * The blocklist is checked **here** as well as in [adoptable] (c13 b): `open_app` reaches this directly, having
+     * done its own launch checks, and the rule "a bank never becomes part of a run" must not depend on the caller
+     * having remembered one of them. `adoptable`'s check alone was a hole a test found — `adopt("com.icbc")` returned
+     * true.
+     */
     fun adopt(pkg: String): Boolean {
         val id = pkg.trim()
         if (id.isEmpty() || id in NEVER_ADOPTED || id == ownPackage) return false
+        if (dev.pocketagent.engine.AppBlocklist.blocked(id)) return false
         return allowed.add(id)
     }
 

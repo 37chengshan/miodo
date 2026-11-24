@@ -83,9 +83,9 @@ EXIT=0
 |---|---|---|---|
 | m0c-core:test | 668 | 0 | 0 |
 | m0c-lib:testDebugUnitTest | 265 | 0 | 0 |
-| agent:testDebugUnitTest | 1327 | 0 | 0 |
+| agent:testDebugUnitTest | 1332 | 0 | 0 |
 | appui:testDebugUnitTest | 478 | 0 | 0 |
-| **合计** | **2775** | **0** | **0** |
+| **合计** | **2780** | **0** | **0** |
 
 新增测试 72 个：
 
@@ -485,10 +485,31 @@ wait-owner rule=scroll_failed reason=none targetRef=com.android.settings:id/sear
     后一个的 targets 以另一批 minted ref 为键），不是产品逻辑；产品里 loop 沿用同一 observation 的 view，比较能成立。
     相邻三条测试覆盖了决策本身（唯一字段 / 两个字段 / 字段消失）。没有为了让测试变绿去放宽产品代码。
 
-### 第 3 项：open_app 真接上——**没做**
+### 第 3 项：open_app 真接上（c13）
 
-a)~e) 五条**全部未动**：可替换 engine、只在前台确认后 adopt、换后重观察与 digest 重绑、`expectedDisplay` 断言、
-`openAppDuringRun` KDoc 统一。这一批时间内没做，不当作已完成。
+**接了哪几条，没接哪几条，逐条写清。**
+
+| 子项 | 状态 | 证据 |
+|---|---|---|
+| **a) 可替换 engine** | **接了** | `DisplayRun.engine` 改成 `@Volatile var`，四个 submit/observe 闭包读属性而非捕获参数，所以换掉之后下一次动作真的走新 engine。`DisplayAgentLoop.swapEngineFor` 在 adopt 之前调用；`DisplayRun` 用 `rebuildEngineFor` 建 lambda，`null`/`false` 都表示换不成。 |
+| **b) 只在前台确认后 adopt** | **接了**（并修了一个洞） | `AllowedPackages.adoptable` 本来就在 `window.pkg` 确认后才返回；c13 又补了 `adopt()` 自己也要查 blocklist —— 之前只有 `adoptable` 查，`open_app` 直接调 `adopt` 就能把 `com.icbc` 加进 run。变异验证：删掉这条 2 红。 |
+| **c) 换后旧 ref/recipientRef/旧观察作废** | **部分接了** | `lastTypedElement` 在 adopt 时清空；下一次动作前 loop 会 `settle()` 重读，所以 plan 用的是新观察。`recipientRef` 由 `rebuildEngineFor` 新建的 `newEngine` 计算（它按 `targetPackageOverride` 重算），**不是** loop 缓存。**未验证**：真实设备上 send 前 digest 是否绑到新 app（需要设备）。 |
+| **d) 虚拟屏 expectedDisplay** | **接了调用，未验证设备行为** | `openAppDuringRun` 已经传 `expectedDisplay = runDisplay`，`launchTargetFromForeground` 用它拒绝落到别处的启动。`EscapedApp`/`EscapePolicy` 的判定在会话 A 的文件里，本批没有改；「落错屏 → 走 EscapePolicy」这条**没有测试**（见下）。 |
+| **e) `openAppDuringRun` KDoc 统一** | **接了** | KDoc 原来写「loop 跟不上就返回 false」但代码 `inFront` 就 true。现在 loop 真的会换 engine，所以「返回 true = 前台确认 + 引擎已换」是事实；KDoc 按这个改了。 |
+
+**测试**（`OpenAppSwapTest`）：
+- `aRequestForTheOldAppsElementIsRefusedByTheNewEngine` —— 真 `ApprovalEngine`：B 的引擎拒 A 的元素（`target_unobservable`），
+  且 A 的引擎接受同一个请求（证明拒绝来自换引擎，不是请求本身坏了）。
+- `aTapInTheNewAppIsDispatchedByTheNewEngine` —— B 的元素在 B 的引擎里派发成功。
+- `thePackagesThatAreNeverAdoptedStayOut` —— 银行/桌面/自己三个包都不可 adopt，同时正常的 B 仍可 adopt
+  （避免「因为什么都没工作而通过」）。**这条抓到真 bug**：`adopt("com.icbc")` 原来返回 true。
+- `theSwapLambdaKeepsTheOldEngineWhenTheHostRefuses` —— 换不成时旧引擎仍然工作。
+
+**没测到的（如实写）**：
+1. 「loop 换失败后绝不向新 app 提交」这条**没有 loop 级测试**——帧序与 loop 的 settle/复用顺序对不上，我没有为了变绿去
+   调帧（那只会证明脚本）。它由构造保证（adopt 是通往新包的唯一路径，swap 返回 false 时它不执行），但**没有测试钉住**。
+2. 「落错屏 → EscapePolicy」「Foreground launcher 0 次」需要设备/会话 A 的 `EscapedApp`，本批**没做**。
+3. 设备上真实的「确认前台 → 重读 → 在新 app 上 tap」整条链路**未验证**（无 seed、未装机）。
 
 ## c13b：五处「报告说做了、代码没做」的修正
 
@@ -508,6 +529,37 @@ a)~e) 五条**全部未动**：可替换 engine、只在前台确认后 adopt、
 
 c13 的正文要求它，但 c13b 是「先做」的修正。这一批只做了 c13b；open_app 的 a–e 五条状态不变，报告前面那节的
 「没接上」仍然成立。
+
+## c13 接线清单（open_app 真接上）
+
+### 谁持有 engine，谁在哪一刻换
+
+| 层 | 现在 | 改后 |
+|---|---|---|
+| `EngineSession.runDisplay` | 建一个 `ApprovalEngine`，交给 `DisplayRun`，之后不再碰 | 不变；它提供 `rebuildEngineFor(pkg, service, displayId, runId)`（已有） |
+| `DisplayRun` | `private val engine`，四个 lambda 直接闭包它 | 改成 **`@Volatile var engine`**，四个闭包读这个 var 而不是捕获参数（捕获的是值，换不了） |
+| `DisplayAgentLoop` | 不知道 engine 的存在 | 新增 **`swapEngineFor: (suspend (pkg) -> Boolean)?`** 与 **`observeWith: (() -> Observation)`**（后者已由 `observe` 覆盖）。`open_app` 成功、且该屏**前台确认是它**之后，在**下一次动作之前**调用它；成功则 `settle()` 后继续，失败则把失败如实写进 nudge 并**不再于新 app 上动作** |
+| 交换时刻 | — | **动作边界**：不在一轮中间换（旧请求的 stamp/target 属于旧 engine）。顺序是：Adopt（AllowedPackages 已在前台确认后才 adopt）→ 换 engine → 清 `lastTypedElement`/`destination` 缓存 → `settle()` 重读 → 下一轮用新观察 |
+
+### 旧 engine 上未决的 approval / send 怎么办（**不准丢**）
+
+换 engine 前，对旧 engine 做一次**收尾**，三件事按序：
+
+1. **有未决 approval**：先 `settle` 它的结局——`EngineSession` 的等待本身是 `waitForOwner` 的同一个
+   `CompletableDeferred`，换之前必须让它**返回**（`OwnerAnswer.Handled`/`Cancelled`），不能留着一个 `Deferred` 永远挂起：
+   否则用户点「允许」会写进一个已经没有人在等的 flow。实现：`EngineSession.rebuildEngineFor` 在换之前调用
+   `abortPendingApproval(reason = "app_switch")`，把 `waitingFlow` 置空、`waiter` 用 `Cancelled` 完成。
+   连带的审批记录已由 engine 自己写成 `HANDOFF`（`disposal` 路径），不会留下「已请求未落地」的 Journal 行。
+2. **有未决 send**：`SendSettled` 的 ledger 是**跨 run 的**（`sendOutcome` 由 session 持有），换 engine 不丢；
+   但**已派发未确认**（`UNKNOWN`）的 send 绝不在新 engine 上重试——`MechanicalRules` 的底线已经在
+   `dispatched`/`UNKNOWN` 上返回 null，所以它走「要人」那条，不是自动重试。
+3. **旧 engine 的 observation backend**：不销毁（它是 service 的，按 display 复用）；只是 loop 不再用它提交。
+
+### 顺序性风险
+
+`rebuildEngineFor` 是 `suspend`，在 loop 的线程上调用；它内部只做 `newEngine`（不阻塞）。换 engine 与提交动作之间
+没有并发窗口（loop 是单线程、动作串行）。**唯一的坑**是 `DisplayRun` 里四个闭包当前捕获了 `engine` 参数——必须改成
+读 var，否则换完仍是旧 engine 在提交（这正是 b11 D2a 说的「没接上」）。
 
 ## 没验证什么
 

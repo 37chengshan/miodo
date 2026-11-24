@@ -2626,6 +2626,11 @@ class EngineSession(
                 val settlement = SendSettled()
                 val run = DisplayRun(
                     engine = engineHandle,
+                    // c13 a: `open_app` may move this run to another app; the new gate is built here so the blocklist,
+                    // the leased display and the pending-wait settlement all apply.
+                    rebuildEngineFor = { target ->
+                        rebuildEngineFor(target, service, displayId, runId)
+                    },
                     sendOutcome = settlement.wrap(::finishSend),
                     planner = plannerForLoop,
                     displayId = displayId,
@@ -3125,6 +3130,17 @@ class EngineSession(
         if (apps(pkg) is InstalledApps.Result.Refused) {
             Log.w("EngineSession", "package switch refused: $pkg is not launchable here")
             return null
+        }
+        // c13: nothing pending on the old engine may be left hanging. A wait for an approval on the app being left is
+        // completed here — the owner is done with that screen, and a `Deferred` nobody awaits would take a later
+        // "allow" and throw it away. `null` is the wait's own "no answer" (the same value Stop uses).
+        synchronized(waitLock) {
+            if (waiter?.isActive == true) {
+                Log.i("EngineSession", "app switch: settling the approval wait on the old engine pkg=$pkg")
+                waiter?.complete(null)
+                waiter = null
+                waitingFlow.value = null
+            }
         }
         return runCatching {
             service.newEngine(

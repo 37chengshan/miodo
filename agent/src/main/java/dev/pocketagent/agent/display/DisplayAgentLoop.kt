@@ -393,6 +393,16 @@ internal class DisplayAgentLoop(
     private val ownPackage: String? = null,
     /** The task-wide meter this segment reports into; null for a standalone loop (c12 requirement 2). */
     private val budgetMeter: BudgetMeter? = null,
+    /**
+     * Swaps the gate to the app `open_app` just opened (c13 a), or null when this host cannot (c12 item 3).
+     *
+     * Called **after** the new app is confirmed in front and **before** the next action, so nothing is ever planned
+     * against the old engine's `targetPackage`. False means the swap did not happen: the loop then tells the model
+     * plainly and does not act on the new screen through an engine that still believes it is in the old app.
+     *
+     * A suspend function because the host rebuilds an engine; null keeps every existing caller and test unchanged.
+     */
+    private val swapEngineFor: (suspend (pkg: String) -> Boolean)? = null,
 ) {
     private val elapsed = PausableClock(clock)
 
@@ -695,13 +705,27 @@ internal class DisplayAgentLoop(
             // Nothing here relaxes admission or the blocklist; both answer "can this be read" before we ask "may this
             // run act on it".
             allowedPackages.adoptable(observation, displayId)?.let { adopted ->
-                allowedPackages.adopt(adopted)
-                // The field belonged to the app this run just left; its identity can never match the new app's tree.
-                lastTypedElement = null
-                // A log line, not a step: the card's rows are the task's own progress and the owner's copy comes
-                // from the copy table. "Followed into X" is a mechanic, and a mechanic written here would be text
-                // the owner never asked to read (VIVO F9).
-                DisplayPlanningView.logger("allow-adopt pkg=$adopted display=$displayId")
+                // The order matters (c13 a): adopt only once the new package is *confirmed in front*, which is what
+                // `adoptable` proves, and swap the gate **before** the next action so nothing is planned against the
+                // old engine's `targetPackage`.
+                val swap = swapEngineFor
+                val swapped = if (swap == null) true else runCatching { swap(adopted) }.getOrDefault(false)
+                if (!swapped) {
+                    // Not adopted: acting here would go through an engine that still believes it is in the old app.
+                    // The model is told, and the loop's own refusal path (the view will not build for a package the
+                    // run may not act on) ends the run honestly rather than acting on a screen nothing gates.
+                    nudge = "opened $adopted, but I could not take over that app's screen; ask the owner or finish"
+                    DisplayPlanningView.logger("allow-adopt refused pkg=$adopted display=$displayId")
+                } else {
+                    allowedPackages.adopt(adopted)
+                    // The field belonged to the app this run just left; its identity can never match the new app's
+                    // tree. Same for the observation the next turn must re-take.
+                    lastTypedElement = null
+                    // A log line, not a step: the card's rows are the task's own progress and the owner's copy comes
+                    // from the copy table. "Followed into X" is a mechanic, and a mechanic written here would be text
+                    // the owner never asked to read (VIVO F9).
+                    DisplayPlanningView.logger("allow-adopt pkg=$adopted display=$displayId")
+                }
             }
 
             // Something that is not the task's app is drawn over it: reported once, and never counted as one of
