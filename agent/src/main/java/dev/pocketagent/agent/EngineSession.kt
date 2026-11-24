@@ -4532,6 +4532,8 @@ class EngineSession(
                     answer = result.answer.takeUnless {
                         result.ownerFinished || it == dev.pocketagent.agent.display.CALENDAR_HANDED_OVER
                     }.orEmpty(),
+                    // b14: the packages this stage's evidence adopted, read after its loop ended.
+                    adopted = run.adoptedAfterRun,
                 )
             }
             is dev.pocketagent.agent.display.LoopResult.Ask ->
