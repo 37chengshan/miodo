@@ -2,6 +2,8 @@ package dev.pocketagent.m0c.display
 
 import dev.pocketagent.m0c.display.pairing.AdbShell
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.ArrayDeque
 
@@ -107,5 +109,32 @@ class ReadReplyStaleAnswerTest {
         val one = session("NOFRAME\n", "FPS 5\n", "STREAMING 45325 fps=15\n")
         assertEquals(HelperProtocol.Reply.FpsChanged(5), subject.readReply(one, timeoutMs = 1_000))
         assertEquals(HelperProtocol.Reply.Streaming(45325, 15), subject.readReply(one, timeoutMs = 1_000))
+    }
+
+    // ---- VD-1124 a15 (2): a "no picture yet" reply ends the wait instead of spending the deadline ----
+
+    @Test
+    fun aNoFrameForThisCommandEndsTheWait() {
+        // The helper says it has nothing for the still that was just asked for. The file will not appear, so the
+        // remaining deadline (2 s for a first frame, 5 s for OCR) is time the run does not have to lose.
+        assertTrue(device().helperSaidNoFrame(session("NOFRAME\n")))
+    }
+
+    @Test
+    fun aHeartbeatOrNoteBeforeItDoesNotHideTheNoFrame() {
+        // Heartbeats arrive every second and notes at start-up; both are skipped, and the NOFRAME still ends the wait.
+        assertTrue(device().helperSaidNoFrame(session("HB 4\n", "NOTE display-flags flags=97737\n", "NOFRAME\n")))
+    }
+
+    @Test
+    fun aFrameReplyIsNotMistakenForNoFrame() {
+        // A picture did arrive (from the previous command): that is not "this display has not drawn", and the caller
+        // must keep waiting for *its* file rather than end early.
+        assertFalse(device().helperSaidNoFrame(session("FRAME /data/local/tmp/old.png 1080x1920\n")))
+    }
+
+    @Test
+    fun nothingBufferedIsNotANoFrame() {
+        assertFalse(device().helperSaidNoFrame(session()))
     }
 }

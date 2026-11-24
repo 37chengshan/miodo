@@ -262,6 +262,9 @@ class EngineSession(
                 else ApprovalOrigin.Unknown
             },
             requireProvenConversation = true,
+            // VD-1124 a15: when a cross-app send stage has confirmed a conversation, the card must be for that one.
+            // A single-app run never calls confirmConversation, so this answers true and nothing changes for it.
+            conversationMatches = { cardRead -> sendDrafts.conversationMatches(cardRead) },
         ))
     }
 
@@ -2525,7 +2528,7 @@ class EngineSession(
                 )
                 // M01c: the first picture, taken from the display itself before the target is opened. It is the
                 // blank/launcher screen, so it cannot be a protected page, and it lets the live window appear
-                // without waiting for the first step. A short deadline (2 s) keeps this from delaying the task.
+                // without waiting for the first step. A display that has drawn nothing answers at once (a15).
                 if (screen.lease != null) {
                     val first = runCatching { service.captureTaskFrameAny(screen.lease.displayId) }.getOrNull()
                     if (first != null) {
@@ -4113,7 +4116,7 @@ class EngineSession(
                 when (val result = staged.run()) {
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Completed ->
                         if (!p.sendsMessage) dev.pocketagent.agent.display.LoopResult.Done(result.answer)
-                        else runCrossAppSend(service, displayId, p, runId, observer, wallClock, onMain, stagedMeter)
+                        else runCrossAppSend(service, displayId, p, runId, observer, wallClock, stagedMeter)
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.NeedsOwner -> stageNeedsOwner(result)
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Failed -> {
                         // b13b H6: only a *real* display loss asks. A model that could not answer, a slot that did not
@@ -4190,8 +4193,6 @@ class EngineSession(
         runId: String,
         observer: dev.pocketagent.agent.display.RunObserver,
         clock: dev.pocketagent.contracts.Clock,
-        /** b13: the final stage is on the owner's screen, so the draft must be proven there before anything is sent. */
-        onMain: Boolean = false,
         meter: dev.pocketagent.agent.display.BudgetMeter? = null,
     ): dev.pocketagent.agent.display.LoopResult {
         val unverified = dev.pocketagent.agent.display.LoopResult.HandedBack(
@@ -4199,23 +4200,24 @@ class EngineSession(
         )
         val screen = runCatching { service.observeStageDisplay(displayId, runId, 1L) }.getOrNull()
         val pkg = when (val d = dev.pocketagent.agent.crossapp.CrossAppSendStage.decide(plan, sendDrafts.composition(), screen)) {
-            is dev.pocketagent.agent.crossapp.CrossAppSendStage.Decision.Go -> d.pkg
+            is dev.pocketagent.agent.crossapp.CrossAppSendStage.Decision.Go -> {
+                // VD-1124 a15: what the pre-check confirmed is fixed now, before the card exists. Between this and
+                // the card the app can move to another chat with the same words typed; the card would then bind
+                // that one and the dispatch would verify against it, so the owner's answer would be for a
+                // recipient the check never covered.
+                d.conversation?.let { sendDrafts.confirmConversation(it, runId) }
+                d.pkg
+            }
             is dev.pocketagent.agent.crossapp.CrossAppSendStage.Decision.Refuse -> {
                 Log.i("EngineSession", "cross-app send refused problem=${d.problem} why=${d.why}")
                 return unverified
             }
         }
-        if (onMain) {
-            // b13 item 3: on the owner's screen the send still needs the same proof — a fresh read of the draft,
-            // the same guard, the same recipient. If the screen cannot be read at all there is nothing to prove, and
-            // the send is refused with the reason rather than attempted blind.
-            if (screen == null) {
-                Log.w("EngineSession", "cross-app send on main refused: screen unreadable")
-                return dev.pocketagent.agent.display.LoopResult.HandedBack(
-                    dev.pocketagent.agent.display.LoopHandback.ENGINE, "main_screen_unreadable",
-                )
-            }
-        }
+        // a15: the `screen == null` branch that used to sit here was unreachable. `CrossAppSendStage.decide` refuses
+        // with `front` when the screen is null (CrossAppSendStage.kt), and this method returns `unverified` on every
+        // Refuse, so by the time control is here the screen is non-null — on the owner's screen as much as on a
+        // virtual one. The proof the owner's screen still needs is the same one every other send needs: the guard's
+        // fresh `check`, which runs at dispatch.
         val planner = runCatching { modelDisplayPlanner(pkg) }.getOrElse { return unverified }
         val engineHandle = runCatching {
             service.newEngine(
@@ -4339,7 +4341,7 @@ class EngineSession(
                 dev.pocketagent.agent.display.LoopResult.Done(staged.lastAnswer)
             } else {
                 runCrossAppSend(
-                    service, dev.pocketagent.contracts.MAIN_DISPLAY_ID, plan, runId, observer, clock, onMain = true, meter = meter,
+                    service, dev.pocketagent.contracts.MAIN_DISPLAY_ID, plan, runId, observer, clock, meter = meter,
                 )
             }
         }
@@ -4348,7 +4350,7 @@ class EngineSession(
             is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Completed ->
                 if (!plan.sendsMessage) dev.pocketagent.agent.display.LoopResult.Done(result.answer)
                 else runCrossAppSend(
-                    service, dev.pocketagent.contracts.MAIN_DISPLAY_ID, plan, runId, observer, clock, onMain = true, meter = meter,
+                    service, dev.pocketagent.contracts.MAIN_DISPLAY_ID, plan, runId, observer, clock, meter = meter,
                 )
             is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.NeedsOwner -> stageNeedsOwner(result)
             // One ask per run: a second degrade during the continuation ends it.

@@ -67,6 +67,12 @@ class LeaseVirtualDisplayDevice(
      */
     private val sessionLock = java.util.concurrent.locks.ReentrantLock()
 
+    /**
+     * Held from a command that waits for its reply until that reply is read. The still-capture probe reads the same
+     * stream and a line it reads is gone, so it only looks when nobody is waiting for one.
+     */
+    private val replyLock = java.util.concurrent.locks.ReentrantLock()
+
     /** Ids are generated from the clock so two tasks cannot collide inside one process. */
     private var leaseCounter = 0
 
@@ -314,6 +320,7 @@ class LeaseVirtualDisplayDevice(
         }
         val path = "/data/local/tmp/pa-frame-${current.leaseId}.png"
         runCatching { transport.exec("rm -f $path", 3_000) }
+        dropStaleReplies(active)
         val sent = runCatching {
             sessionLock.lock()
             try { active.sendLine(HelperProtocol.recaptureCommand(path)) } finally { sessionLock.unlock() }
@@ -322,7 +329,8 @@ class LeaseVirtualDisplayDevice(
             lastCaptureRefusal = "recapture_send_refused"
             return null
         }
-        return awaitFrameFile(path, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES)
+        // Same early exit: `recapture` answers `NOFRAME` when the helper holds no picture at all.
+        return awaitFrameFile(path, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES, active = active)
     }
 
     /**
@@ -360,6 +368,7 @@ class LeaseVirtualDisplayDevice(
         }
         // Remove the previous image first: a stale file of the right shape would answer for the new request.
         runCatching { transport.exec("rm -f $path", 3_000) }
+        dropStaleReplies(active)
         val sent = runCatching {
             sessionLock.lock()
             try { active.sendLine(HelperProtocol.frameCommand(path)) } finally { sessionLock.unlock() }
@@ -372,11 +381,22 @@ class LeaseVirtualDisplayDevice(
             // a helper that is already behind.
             log("frame-send-refused, waiting for the file anyway: ${sent.exceptionOrNull()?.message?.take(50)}")
         }
-        return awaitFrameFile(path, timeoutMs = timeoutMs, minBytes = minBytes)
+        return awaitFrameFile(path, timeoutMs = timeoutMs, minBytes = minBytes, active = active)
     }
 
-    /** Reads [path] once the helper has finished writing it, or null when it never appeared. */
-    private suspend fun awaitFrameFile(path: String, timeoutMs: Long, minBytes: Long): ByteArray? {
+    /**
+     * Reads [path] once the helper has finished writing it, or null when it never appeared.
+     *
+     * VD-1124 a15 (2): when the display has not drawn, the helper answers `NOFRAME` immediately — there is no file
+     * to wait for, and waiting out the caller's whole deadline was 2 s (first frame) or 5 s (OCR) of the run's time.
+     * The probe reads only while no other command waits for its reply ([replyLock]); the file decides everything else.
+     */
+    private suspend fun awaitFrameFile(
+        path: String,
+        timeoutMs: Long,
+        minBytes: Long,
+        active: ShellSession? = null,
+    ): ByteArray? {
         val deadline = clock() + timeoutMs
         var lastSize = -1L
         var stableSince = 0L
@@ -392,6 +412,12 @@ class LeaseVirtualDisplayDevice(
             }.getOrNull() ?: -1L
             if (size <= 0) {
                 lastSize = -1L
+                // The helper said "no picture yet" for this very command: end the wait now.
+                if (active != null && helperSaidNoFrame(active)) {
+                    lastCaptureRefusal = "helper_noframe"
+                    log("frame-refused why=helper_noframe path=$path polls=$polls")
+                    return null
+                }
                 kotlinx.coroutines.delay(200)
                 continue
             }
@@ -461,6 +487,51 @@ class LeaseVirtualDisplayDevice(
          * on a screen nobody can see (measured on vivo: two 45 s waits were the whole run).
          */
         const val OCR_CAPTURE_TIMEOUT_MS = 5_000L
+
+        /** How long the "did the helper say there is no picture" probe waits: enough to drain a buffer, not a wait. */
+        const val NOFRAME_PROBE_MS = 30
+
+        /** More unread answers than a run leaves behind between two stills. */
+        const val STALE_REPLY_MAX = 16
+    }
+
+    /**
+     * Whether the helper answered this still with `NOFRAME`; false while anything else is, or nothing has, arrived.
+     *
+     * Never reads while another command waits for its reply: that reply would be lost to it.
+     */
+    internal fun helperSaidNoFrame(active: ShellSession): Boolean {
+        if (!replyLock.tryLock()) return false
+        try { return readNoFrame(active) } finally { replyLock.unlock() }
+    }
+
+    /** Throws away answers no one waited for, so an earlier still's late `NOFRAME` cannot end the next one. */
+    private fun dropStaleReplies(active: ShellSession) {
+        if (!replyLock.tryLock()) return
+        try {
+            repeat(STALE_REPLY_MAX) {
+                val line = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: return
+                (HelperProtocol.parse(line) as? HelperProtocol.Reply.Heartbeat)?.let { VdDiagnostics.beat(it.displayId, clock()) }
+            }
+        } finally {
+            replyLock.unlock()
+        }
+    }
+
+    private fun readNoFrame(active: ShellSession): Boolean {
+        repeat(3) {
+            // A short read, not zero: a zero-length window can expire before the first socket read, which is how this
+            // probe would miss a reply that had already arrived. 30 ms is enough to drain what is buffered and too
+            // short to become part of the run's time.
+            val line = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: return false
+            when (val reply = HelperProtocol.parse(line)) {
+                HelperProtocol.Reply.NoFrame -> return true
+                is HelperProtocol.Reply.Heartbeat -> VdDiagnostics.beat(reply.displayId, clock())
+                is HelperProtocol.Reply.Note -> Unit
+                else -> return false
+            }
+        }
+        return false
     }
 
     private fun isPng(bytes: ByteArray): Boolean {
@@ -480,14 +551,19 @@ class LeaseVirtualDisplayDevice(
         val current = liveLease(lease) ?: return null
         if (!current.usable) return null
         val active = session ?: return null
-        runCatching {
-            sessionLock.lock()
-            try { active.sendLine(HelperProtocol.fpsCommand(requestedFps)) } finally { sessionLock.unlock() }
-        }.getOrElse { return null }
-        readReply(active, timeoutMs = 5_000)
-        runCatching { active.sendLine(HelperProtocol.streamCommand()) }.getOrElse { return null }
-        val reply = readReply(active, timeoutMs = 15_000) as? HelperProtocol.Reply.Streaming ?: return null
-        return reply.port.takeIf { it in 1..65535 }
+        replyLock.lock()
+        try {
+            runCatching {
+                sessionLock.lock()
+                try { active.sendLine(HelperProtocol.fpsCommand(requestedFps)) } finally { sessionLock.unlock() }
+            }.getOrElse { return null }
+            readReply(active, timeoutMs = 5_000)
+            runCatching { active.sendLine(HelperProtocol.streamCommand()) }.getOrElse { return null }
+            val reply = readReply(active, timeoutMs = 15_000) as? HelperProtocol.Reply.Streaming ?: return null
+            return reply.port.takeIf { it in 1..65535 }
+        } finally {
+            replyLock.unlock()
+        }
     }
 
     /** Live frame-rate change; the helper caps it at the panel and the encoder. */
@@ -495,11 +571,16 @@ class LeaseVirtualDisplayDevice(
         val current = liveLease(lease) ?: return null
         if (!current.usable) return null
         val active = session ?: return null
-        runCatching {
-            sessionLock.lock()
-            try { active.sendLine(HelperProtocol.fpsCommand(fps)) } finally { sessionLock.unlock() }
-        }.getOrElse { return null }
-        return (readReply(active, timeoutMs = 5_000) as? HelperProtocol.Reply.FpsChanged)?.fps
+        replyLock.lock()
+        try {
+            runCatching {
+                sessionLock.lock()
+                try { active.sendLine(HelperProtocol.fpsCommand(fps)) } finally { sessionLock.unlock() }
+            }.getOrElse { return null }
+            return (readReply(active, timeoutMs = 5_000) as? HelperProtocol.Reply.FpsChanged)?.fps
+        } finally {
+            replyLock.unlock()
+        }
     }
 
     /**
@@ -513,12 +594,17 @@ class LeaseVirtualDisplayDevice(
         val current = liveLease(lease) ?: return false
         if (!current.usable) return false
         val active = session ?: return false
-        val sent = runCatching {
-            sessionLock.lock()
-            try { active.sendLine(HelperProtocol.keyframeCommand()) } finally { sessionLock.unlock() }
-        }.isSuccess
-        if (!sent) return false
-        return readReply(active, timeoutMs = 2_000) is HelperProtocol.Reply.KeyFrame
+        replyLock.lock()
+        try {
+            val sent = runCatching {
+                sessionLock.lock()
+                try { active.sendLine(HelperProtocol.keyframeCommand()) } finally { sessionLock.unlock() }
+            }.isSuccess
+            if (!sent) return false
+            return readReply(active, timeoutMs = 2_000) is HelperProtocol.Reply.KeyFrame
+        } finally {
+            replyLock.unlock()
+        }
     }
 
     /**
