@@ -38,7 +38,7 @@ import dev.pocketagent.appui.glass.pressableScale
  */
 
 @Composable
-fun GroupedPage(title: String, onBack: (() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
+fun GroupedPage(title: String, onBack: (() -> Unit)?, action: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val t = tint
     if (onBack != null) BackHandler(onBack = onBack)
     val backLabel = androidx.compose.ui.res.stringResource(dev.pocketagent.appui.R.string.cd_back)
@@ -51,6 +51,7 @@ fun GroupedPage(title: String, onBack: (() -> Unit)?, content: @Composable Colum
             ) { GlyphIcon(Glyph.Back, t.blueText, size = 20.dp, weight = 2.2.dp) }
             BasicText(title, Modifier.align(Alignment.Center).padding(horizontal = 56.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = TextStyle(color = t.label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold))
+            if (action != null) Box(Modifier.align(Alignment.CenterEnd)) { action() }
         }
         Column(
             Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 32.dp),
