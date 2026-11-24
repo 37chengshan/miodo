@@ -485,7 +485,7 @@ wait-owner rule=scroll_failed reason=none targetRef=com.android.settings:id/sear
     后一个的 targets 以另一批 minted ref 为键），不是产品逻辑；产品里 loop 沿用同一 observation 的 view，比较能成立。
     相邻三条测试覆盖了决策本身（唯一字段 / 两个字段 / 字段消失）。没有为了让测试变绿去放宽产品代码。
 
-### c13c：ef46080 不合，K1–K7（sha `__SHA__`）
+### c13c：ef46080 不合，K1–K7（sha `32a661a`）
 
 `ef46080` 的 c13 被主控判为不合，逐条改。**每一条都有对应测试**；变异结果单独写在最下面，包括没杀死的。
 
