@@ -148,6 +148,11 @@ internal class DisplayRun(
     var adoptedAfterRun: Set<String> = emptySet()
         private set
 
+    /** Whether this run handed any action to the engine. A staged task must not replay a stage that did. */
+    @Volatile
+    var submittedAny: Boolean = false
+        private set
+
     /**
      * Runs until the loop has an answer, needs the owner, or runs out of what it may spend.
      *
@@ -246,6 +251,7 @@ internal class DisplayRun(
                         ),
                     )
                 } else {
+                    submittedAny = true
                     val result = engine.submit(request)
                     // M01c: only a completed action earns the tap ring on the next still.
                     if (result.state == dev.pocketagent.engine.TaskState.COMPLETED) onAction(request)

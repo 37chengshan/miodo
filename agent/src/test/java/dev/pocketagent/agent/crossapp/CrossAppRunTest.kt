@@ -1,5 +1,7 @@
 package dev.pocketagent.agent.crossapp
 
+import dev.pocketagent.agent.display.LoopHandback
+import dev.pocketagent.agent.display.LoopResult
 import dev.pocketagent.agent.AgentPlan
 import dev.pocketagent.agent.AllowedApps
 import dev.pocketagent.agent.CrossAppAnswer
@@ -686,5 +688,35 @@ class CrossAppRunTest {
     @Test
     fun threeStagesWithNobodyInTheWayFinish() {
         assertTrue(threeStages(frontAfterB = pkgB).first is StagedCrossAppRun.Result.Completed)
+    }
+
+    private fun failing(outcome: StagedCrossAppRun.StepOutcome.Failed) = runBlocking {
+        val steps = plan(subtask("A", pkgA), subtask("B", pkgB))
+        Fake(AllowedApps(setOf(pkgA, pkgB)), steps, mapOf(pkgA to screen(pkgA), pkgB to screen(pkgB))) { _, _ -> outcome }
+            .run() as StagedCrossAppRun.Result.Failed
+    }
+
+    @Test
+    fun aStageThatSentNothingIsNotMarkedAsDispatched() {
+        // 5560, 11-23: a stage whose model was never asked was reported as "already touched the screen".
+        assertFalse(failing(StagedCrossAppRun.StepOutcome.Failed(CrossAppProblem.SlotMissing, dispatched = false)).dispatched)
+    }
+
+    @Test
+    fun theOwnerIsToldHowTheStageReallyEnded() {
+        val ended = LoopResult.HandedBack(LoopHandback.STRANDED, "why")
+        assertEquals(ended, failing(StagedCrossAppRun.StepOutcome.Failed(CrossAppProblem.SlotMissing, ended = ended)).ending())
+        val asked = LoopResult.Ask("which one?")
+        assertEquals(asked, failing(StagedCrossAppRun.StepOutcome.Failed(CrossAppProblem.SlotMissing, ended = asked)).ending())
+    }
+
+    @Test
+    fun somethingThatMayHaveBeenSentOutranksHowTheStageEnded() {
+        val ending = failing(
+            StagedCrossAppRun.StepOutcome.Failed(
+                CrossAppProblem.SlotMissing, reconcile = true, ended = LoopResult.HandedBack(LoopHandback.STRANDED),
+            ),
+        ).ending()
+        assertEquals(LoopHandback.UNCERTAIN, (ending as LoopResult.HandedBack).reason)
     }
 }

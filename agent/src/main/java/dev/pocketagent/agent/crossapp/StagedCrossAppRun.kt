@@ -1,5 +1,7 @@
 package dev.pocketagent.agent.crossapp
 
+import dev.pocketagent.agent.display.LoopHandback
+import dev.pocketagent.agent.display.LoopResult
 import dev.pocketagent.agent.AgentPlan
 import dev.pocketagent.agent.AllowedApps
 import dev.pocketagent.agent.SlotName
@@ -112,7 +114,14 @@ class StagedCrossAppRun(
             val adopted: Set<String> = emptySet(),
         ) : StepOutcome
 
-        data class Failed(val problem: CrossAppProblem, val reconcile: Boolean = false) : StepOutcome
+        data class Failed(
+            val problem: CrossAppProblem,
+            val reconcile: Boolean = false,
+            /** Whether this stage sent anything to the phone; unknown counts as yes (it must not be replayed). */
+            val dispatched: Boolean = true,
+            /** How the stage's own loop ended, when it ran: the owner is told this, not "a stage failed". */
+            val ended: LoopResult? = null,
+        ) : StepOutcome
 
         data object Cancelled : StepOutcome
     }
@@ -141,7 +150,17 @@ class StagedCrossAppRun(
              * showed the app, the engine was never built) may be continued.
              */
             val dispatched: Boolean = false,
-        ) : Result
+            /** See [StepOutcome.Failed.ended]. */
+            val ended: LoopResult? = null,
+        ) : Result {
+            /** The task's ending. Something that may have been sent outranks whatever else the stage said. */
+            fun ending(): LoopResult = when {
+                reconcile -> LoopResult.HandedBack(LoopHandback.UNCERTAIN, "cross_app_stage_unverified")
+                ended != null -> ended
+                dispatched -> LoopResult.HandedBack(LoopHandback.ENGINE, "cross_app_stage_dispatched")
+                else -> LoopResult.HandedBack(LoopHandback.ENGINE, "cross_app_stage_unverified")
+            }
+        }
         data object Cancelled : Result
         data class Refused(val problem: CrossAppProblem) : Result
     }
@@ -192,10 +211,6 @@ class StagedCrossAppRun(
      * to it.
      */
     private var lastAdopted: Set<String> = emptySet()
-
-    /** b13b H5: true once the stage in progress has been handed to the loop (it may have acted). */
-    @Volatile
-    private var dispatchedThisStage: Boolean = false
 
     /** The app this run believes is in front; empty before the first verified launch. */
     @Volatile
@@ -263,9 +278,6 @@ class StagedCrossAppRun(
             state.observeScreen(step.pkg, screen.elements.map { it.ref }.toSet())
             val slots = state.plannerView(now())
             val missing = step.needs.mapNotNull { need -> need.slot.raw.takeIf { state.slot(need.slot, now()) == null } }.toSet()
-            // H5: from here on this stage may touch the screen. Any failure after this point is "may have had an
-            // effect" and must not be replayed elsewhere.
-            dispatchedThisStage = true
             val outcome = runStep(StepInput(step, step.pkg, slots, missing, screen, ordinal = stageRuns++, displayId = displayId))
             when (outcome) {
                 StepOutcome.Cancelled -> {
@@ -274,7 +286,7 @@ class StagedCrossAppRun(
                 }
                 is StepOutcome.Failed -> return Result.Failed(
                     outcome.problem, state.verified(), outcome.reconcile,
-                    doneStages = state.index, dispatched = dispatchedThisStage,
+                    doneStages = state.index, dispatched = outcome.dispatched, ended = outcome.ended,
                 )
                 is StepOutcome.Completed -> {
                     if (cancelled) return Result.Cancelled
@@ -297,8 +309,6 @@ class StagedCrossAppRun(
                     )) {
                         is HandoffResult.Next -> {
                             log("cross-app next pkg=${handoff.subtask.pkg} fresh=${handoff.freshObservation}")
-                            // A new stage has not been dispatched yet.
-                            dispatchedThisStage = false
                             continue
                         }
                         is HandoffResult.Done -> return Result.Completed(handoff.slots, lastAnswer)

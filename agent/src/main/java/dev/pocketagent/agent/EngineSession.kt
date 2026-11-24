@@ -4124,24 +4124,15 @@ class EngineSession(
                         // already dispatched an action — it may have had its effect, so it must not be re-run.
                         val degraded = stageDisplayLoss(service, displayId, p, result)
                         when {
-                            result.reconcile -> dev.pocketagent.agent.display.LoopResult.HandedBack(
-                                dev.pocketagent.agent.display.LoopHandback.UNCERTAIN, "cross_app_stage_unverified",
-                            )
+                            result.reconcile -> result.ending()
                             // H5: the stage in progress has already touched the screen; stopping is the only honest
                             // answer, because continuing would replay it.
                             result.dispatched -> {
                                 Log.i("EngineSession", "cross-app failed after dispatch run=$runId stage=${result.doneStages}")
-                                dev.pocketagent.agent.display.LoopResult.HandedBack(
-                                    dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_stage_dispatched",
-                                )
+                                result.ending()
                             }
                             // Already on the owner's screen, or the mode never takes it: no second question.
-                            onMain || startMode == RunMode.VirtualOnly -> dev.pocketagent.agent.display.LoopResult.HandedBack(
-                                dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_stage_unverified",
-                            )
-                            degraded == null -> dev.pocketagent.agent.display.LoopResult.HandedBack(
-                                dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_stage_unverified",
-                            )
+                            onMain || startMode == RunMode.VirtualOnly || degraded == null -> result.ending()
                             else -> {
                                 publishScreenStatus(ScreenActual.None, ScreenReadiness.Failed)
                                 val allowedMain = askDegrade(runId, degraded, appLabel = runAppLabel)
@@ -4362,12 +4353,7 @@ class EngineSession(
                 )
             is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.NeedsOwner -> stageNeedsOwner(result)
             // One ask per run: a second degrade during the continuation ends it.
-            is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Failed ->
-                dev.pocketagent.agent.display.LoopResult.HandedBack(
-                    if (result.reconcile) dev.pocketagent.agent.display.LoopHandback.UNCERTAIN
-                    else dev.pocketagent.agent.display.LoopHandback.ENGINE,
-                    "cross_app_stage_unverified",
-                )
+            is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Failed -> result.ending()
             dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Cancelled,
             is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Refused ->
                 dev.pocketagent.agent.display.LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.DECLINED)
@@ -4449,6 +4435,7 @@ class EngineSession(
             return dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Failed(
                 dev.pocketagent.agent.crossapp.CrossAppProblem.SlotMissing,
                 reconcile = false,
+                dispatched = false,
             )
         }
         val engineHandle = runCatching {
@@ -4461,6 +4448,7 @@ class EngineSession(
         }.getOrNull() ?: return dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Failed(
             dev.pocketagent.agent.crossapp.CrossAppProblem.SlotMissing,
             reconcile = false,
+            dispatched = false,
         )
         val label = appLabelFor(input.pkg, plan)
         val prompt = buildString {
@@ -4541,12 +4529,21 @@ class EngineSession(
                 dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Failed(
                     dev.pocketagent.agent.crossapp.CrossAppProblem.SlotMissing,
                     reconcile = false,
+                    dispatched = run.submittedAny,
+                    ended = result,
                 )
-            is dev.pocketagent.agent.display.LoopResult.HandedBack ->
+            is dev.pocketagent.agent.display.LoopResult.HandedBack -> {
+                Log.i(
+                    "EngineSession",
+                    "cross-app stage ended pkg=${input.pkg} reason=${result.reason} rule=${result.detail} dispatched=${run.submittedAny}",
+                )
                 dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Failed(
                     dev.pocketagent.agent.crossapp.CrossAppProblem.SlotMissing,
                     reconcile = result.reason == dev.pocketagent.agent.display.LoopHandback.UNCERTAIN,
+                    dispatched = run.submittedAny,
+                    ended = result,
                 )
+            }
         }
     }
 
