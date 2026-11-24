@@ -47,7 +47,11 @@ class Gate(private val compose: ComposeTestRule) {
         return compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().mapNotNull { n ->
             val b = n.touchBoundsInRoot
             if (b.width <= 0f || b.height <= 0f || !b.overlaps(root)) null
-            else Target(label(n), b.width / density, b.height / density)
+            else {
+                // A moving pill the screen's edge happens to cut is as wide as it is, not as wide as what is left of it.
+                val cut = b.left <= root.left || b.right >= root.right
+                Target(label(n), (if (cut) maxOf(b.width, n.size.width.toFloat()) else b.width) / density, b.height / density)
+            }
         }
     }
 

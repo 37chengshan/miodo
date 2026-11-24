@@ -90,6 +90,16 @@ class M0cService : AccessibilityService() {
         private const val MIN_MS = 1L
         private const val MAX_MS = 60_000L
 
+        /**
+         * The range a swipe's own duration must sit in.
+         *
+         * Below [SWIPE_MIN_MS] the platform delivers the stroke as a tap (its own tap timeout is ~100 ms), and above
+         * [SWIPE_MAX_MS] the app under the finger sees a long press instead of a move. Both would silently be a
+         * different gesture from the one the model asked for, which is exactly what a clamp should prevent.
+         */
+        private const val SWIPE_MIN_MS = 120L
+        private const val SWIPE_MAX_MS = 3_000L
+
         @Volatile
         var instance: M0cService? = null
             private set
@@ -1088,6 +1098,34 @@ class M0cService : AccessibilityService() {
     }
 
     /**
+     * Presses one key on [displayId] (TOOLS-1124 §2).
+     *
+     * The display argument is the whole point, exactly as it is for [pressBack]: `input keyevent` with no `-d` goes
+     * to the *focused* display, which is the owner's, so an unqualified Enter lands in whatever they are doing. Goes
+     * through the lease's shell for the same reason every other virtual-display launch does — the app cannot inject on
+     * another display from its own uid.
+     *
+     * False when there is no shell for that display, or the command reported an error: the caller reports
+     * `NOT_DISPATCHED`, and there is deliberately no fallback to the main display.
+     */
+    fun pressKeyOnDisplay(keyCode: Int, displayId: Int = MAIN_DISPLAY_ID): Boolean {
+        if (displayId == MAIN_DISPLAY_ID) {
+            // On the owner's own screen the accessibility service can send a small set of global actions; the rest of
+            // the vocabulary has no service-level form. Only Back is answered: it is the one key in [KeySpec], and a
+            // branch for a key the vocabulary does not contain is an entry point for the next accidental Home press
+            // (which leaves the app the task is working in).
+            if (keyCode != android.view.KeyEvent.KEYCODE_BACK) return false
+            return runCatching {
+                performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            }.getOrDefault(false)
+        }
+        val transport = displayLeases[displayId]?.transport ?: return false
+        val output = runCatching { transport.exec("input -d $displayId keyevent $keyCode", timeoutMs = 3_000) }
+            .getOrElse { return false }
+        return !output.contains("Error") && !output.contains("Exception")
+    }
+
+    /**
      * Taps at ([x], [y]) on [displayId]. Without the display id the platform injects on the default display, so a
      * tap meant for a virtual display lands on the owner's screen at the same coordinates.
      */
@@ -1135,6 +1173,65 @@ class M0cService : AccessibilityService() {
             ),
         )
         Log.i(TAG, "gesture-enqueue x=$x y=$y display=$displayId sent=$sent")
+        if (!sent) gestureCompletion.cancelled(gestureId)
+        return if (sent) gestureId else -1L
+    }
+
+    /**
+     * One swipe from ([x1],[y1]) to ([x2],[y2]) on [displayId] (TOOLS-1124 §2).
+     *
+     * A separate entry point rather than an overload of [dispatchGestureAt] because the shape of the gesture differs,
+     * not just its duration: a stroke needs a real end point, and building it from two points is the one thing that
+     * must not be got wrong. Same display rule as a tap: without the id the platform injects on the default display,
+     * so a swipe meant for a virtual screen would move the owner's own screen.
+     *
+     * The duration is clamped to a range where the platform still reports a swipe: below it the stroke is delivered
+     * as a tap, above it the screen looks frozen and the app's own long-press detector fires instead.
+     */
+    fun dispatchSwipeAt(
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        displayId: Int = MAIN_DISPLAY_ID,
+        durationMs: Long = dev.pocketagent.contracts.DEFAULT_SWIPE_MS,
+    ): Long {
+        val gestureId = gestureCompletion.begin()
+        val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(
+                GestureDescription.StrokeDescription(path, 0, durationMs.coerceIn(SWIPE_MIN_MS, SWIPE_MAX_MS)),
+            )
+            .setDisplayId(displayId)
+            .build()
+        val sent = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    val delay = FaultHooks.gestureCallbackDelayMs
+                    if (delay > 0L) {
+                        mainHandler.postDelayed({ gestureCompletion.completed(gestureId) }, delay)
+                    } else {
+                        gestureCompletion.completed(gestureId)
+                    }
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    gestureCompletion.cancelled(gestureId)
+                }
+            },
+            mainHandler,
+        )
+        recorder.record(
+            "swipe-enqueue",
+            mapOf(
+                "x1" to x1, "y1" to y1, "x2" to x2, "y2" to y2,
+                "display" to displayId, "durationMs" to durationMs,
+                "sent" to sent,
+                "nanos" to android.os.SystemClock.elapsedRealtimeNanos(),
+            ),
+        )
+        Log.i(TAG, "swipe-enqueue ($x1,$y1)->($x2,$y2) display=$displayId sent=$sent")
         if (!sent) gestureCompletion.cancelled(gestureId)
         return if (sent) gestureId else -1L
     }

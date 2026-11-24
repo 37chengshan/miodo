@@ -31,6 +31,15 @@ object ScheduleEditor {
          * with the page's own sentence: install it, or pick another app.
          */
         data object TargetApp : Problem
+
+        /**
+         * The plan was checked and then the store did not take it.
+         *
+         * Its own value rather than a borrowed field reason: "the time is wrong" sends the owner to fix a time that
+         * was fine, and the save fails again. Storage failing is its own sentence — "could not save, try again" —
+         * which is the only true thing to say at that point.
+         */
+        data object NotSaved : Problem
     }
 
     /** What the page shows for one draft: a checked plan with its preview, or the one thing to fix. */

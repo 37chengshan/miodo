@@ -60,6 +60,34 @@ class PlanBook(
     /** The draft a copy starts from: same rules, fresh id, paused, no ledger. */
     fun copyDraftOf(plan: TriggerDefinition): PlanDraft = ScheduleEditor.copyOf(plan, newId(), now())
 
+    /**
+     * One open editor, with the plan id it will be saved under.
+     *
+     * The id is minted **here**, once per session, and not per save: a page that saves twice (a first save, then an
+     * edit) must update one plan, not append a second. [copyOf] carries the id its copy draft was made with, which is
+     * why a copy does not mint another either.
+     */
+    data class Session(
+        val id: String,
+        val draft: PlanDraft,
+        /** The plan being edited; null for a new plan or a copy. */
+        val original: TriggerDefinition? = null,
+    ) {
+        /** The same session with a new draft (a keystroke, a picker). The id does not move. */
+        fun withDraft(next: PlanDraft): Session = copy(draft = next)
+    }
+
+    /** A session for a plan being edited: the plan's own id, thread and ledger. */
+    fun open(plan: TriggerDefinition): Session =
+        Session(id = plan.id, draft = plan.toPlanDraft(), original = plan)
+
+    /** A session for a new plan or a copy, holding the id its draft already carries. */
+    fun open(draft: PlanDraft): Session = Session(id = newId(), draft = draft)
+
+    /** A session for a copy of [plan]: fresh id, its rules, paused, no ledger. */
+    fun openCopyOf(plan: TriggerDefinition): Session =
+        Session(id = newId(), draft = ScheduleEditor.copyOf(plan, newId(), now()))
+
     /** Validate [draft] and preview it without saving. The page calls this on every keystroke. */
     fun preview(draft: PlanDraft, original: TriggerDefinition? = null): ScheduleEditor.Check =
         ScheduleEditor.check(draft, original, original?.id ?: newId(), original?.threadId ?: DEVICE_THREAD, now(), apps())
@@ -70,18 +98,31 @@ class PlanBook(
      * [original] non-null means the draft is an edit of it, and the plan keeps that plan's id, thread and ledger.
      * A copy passes null: it is a new plan, and its draft already carries a fresh id from [copyDraftOf].
      */
-    fun save(draft: PlanDraft, original: TriggerDefinition? = null): ScheduleEditor.Check {
-        val id = original?.id ?: draftId(draft)
+    fun save(draft: PlanDraft, original: TriggerDefinition? = null): ScheduleEditor.Check =
+        save(Session(id = original?.id ?: newId(), draft = draft, original = original))
+
+    /**
+     * Save [session]: the id it was opened with, so two saves of one editor are one plan.
+     *
+     * This is the form the page should call. [save] with a bare draft stays as the older shape, and mints an id per
+     * call — correct for a one-shot save, wrong for a page that can save twice, which is why [open] exists.
+     */
+    fun save(session: Session): ScheduleEditor.Check {
+        val draft = session.draft
+        val original = session.original
+        val id = session.id
         val thread = original?.threadId ?: DEVICE_THREAD
-        val checked = ScheduleEditor.check(draft, original, id, thread, now(), apps())
+        val checked = ScheduleEditor.check(draft, original?.copy(), id, thread, now(), apps())
         if (checked !is ScheduleEditor.Check.Ready) return checked
         // A store that refuses the write is reported as a refusal rather than thrown: the page has a field to point
         // at either way, and an exception here would crash a Compose save button.
-        if (!write(checked.plan, original != null)) {
-            // A store that did not take the plan is not a validation problem, but the page needs one field to point
-            // at and "the time" is where a save lands first. The alternative — throwing — crashes a Compose button.
-            return ScheduleEditor.Check.Refused(PlanValidation.InvalidFirstTime)
-        }
+        // Replace, not insert, when the plan already exists: a session saved twice is an edit the second time, and
+        // inserting would either fail or (on a store that allows it) leave two plans with one id. Answering from the
+        // store rather than from `original` is what makes "save, save" one plan with the last content.
+        val exists = original != null || all().any { it.id == checked.plan.id }
+        // A store that did not take the plan says so as itself. Borrowing "the time is wrong" sent the owner to fix a
+        // time that was fine. Throwing is not an option either: this runs behind a Compose save button.
+        if (!write(checked.plan, exists)) return ScheduleEditor.Check.Refused(ScheduleEditor.Problem.NotSaved)
         return checked.copy(preview = upcoming(checked.plan, now(), ScheduleEditor.PREVIEW_COUNT))
     }
 
@@ -96,15 +137,6 @@ class PlanBook(
 
     /** Every plan, as the page lists them. */
     fun plans(): List<TriggerDefinition> = all()
-
-    /**
-     * The id a draft's plan should have.
-     *
-     * A copy draft carries its own id (from [copyDraftOf]); a brand-new draft carries an empty scaffold id, so one
-     * is minted here. Reading it off the draft rather than minting per call is what keeps two saves of one open
-     * editor from creating two plans.
-     */
-    private fun draftId(draft: PlanDraft): String = newId()
 
     companion object {
         /**

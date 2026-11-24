@@ -56,14 +56,28 @@ class ModelDisplayPlannerTest {
             // an alarm by tapping through the clock app breaks whenever that app changes its layout. They still go
             // through the gate, as their own action kind.
             listOf(
-                "tap_text", "tap", "type", "scroll", "back", "wait", "scroll_to", "wait_until",
-                "set_alarm", "set_timer", "add_calendar_event", "open_settings",
+                // TOOLS-1124 §2 (tt, 2026-11-24): a task may open another app mid-run, and the model can ask which
+                // apps exist. `open_app` was deliberately absent before this; the safety now lives in the launch
+                // seam (task display only, installed + blocklist checked, refusal reported) and in the gate.
+                "list_apps", "open_app",
+                "tap_text", "tap",
+                // TOOLS-1124 §2: a gesture for the pages a container scroll cannot move, plus the keys a screen needs.
+                // Home/recents/volume are deliberately absent, as they are in Mika's whitelist: those act on the
+                // phone, not on the screen being worked.
+                "press_key", "swipe",
+                // TOOLS-1124 §2: a list row's menu is reached by holding it, and the hold is judged by the gate.
+                "long_press",
+                "type", "scroll", "back", "wait", "scroll_to", "wait_until",
+                "set_alarm", "set_timer", "add_calendar_event",
+                // TOOLS-1124 follow-up §5: each is an OUTWARD_INTENT at the gate, so the owner's card comes first.
+                "open_link", "share_text", "clipboard", "open_settings",
                 // 11-22 (PhoneGo c7c121c): a drawn captcha has no tree text, so the model needs a way to say so.
                 "done", "ask_user", "need_verification",
             ),
             names,
         )
-        // The one tool that must never appear: which app to open was decided before the loop started.
-        assertFalse("open_app must never be offered", names.contains("open_app"))
+        // The rule that replaced "open_app must never be offered": it IS offered now, but the model cannot open
+        // anything the phone does not have, and a refusal is reported rather than retried (AppToolsInPlannerTest).
+        assertTrue(names.contains("open_app"))
     }
 }

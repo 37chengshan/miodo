@@ -42,12 +42,45 @@ internal class ModelDisplayPlanner(
     private val knowledge: String? = null,
     /** The owner's date as `YYYY-MM-DD`, or null when it could not be read (see [ModelPrompts.displayLoopSystem]). */
     private val today: String? = null,
+    /**
+     * What is installed on this phone, read when the plan needs it (TOOLS-1124 §2).
+     *
+     * A lambda rather than a list so a planner built once does not answer with a list from before the owner installed
+     * something. Null (the default) is the old world: `list_apps` then answers "unavailable" instead of pretending the
+     * phone has no apps, and every existing caller and test keeps working unchanged.
+     */
+    private val installedApps: (() -> List<dev.pocketagent.agent.knowledge.AppNameResolver.InstalledApp>)? = null,
+    /**
+     * Launches [pkg] on the task's own display, or answers false when it cannot (TOOLS-1124 §2).
+     *
+     * The loop cannot do this itself: the app has to be started through the lease's shell on the display the run is
+     * bound to, which is the session's business. Null means this host cannot open an app mid-run, and `open_app` then
+     * answers "not available here" rather than leaving the model to guess that the tap failed.
+     */
+    private val openApp: ((pkg: String) -> Boolean)? = null,
+    /**
+     * Whether [pkg] could be opened at all: installed, has a launcher entry, not on the blocklist (TOOLS-1124
+     * follow-up §3).
+     *
+     * Checked *before* [openApp], so the answer does not depend on the launch seam repeating the same judgement — a
+     * seam that forgot one of them would turn a bank app into an ordinary tap-away from the run. Null means this host
+     * cannot answer, and then the blocklist and the installed list are still checked below.
+     */
+    private val launchable: ((pkg: String) -> dev.pocketagent.agent.LaunchTarget.Refusal?)? = null,
     // Reads a screen the tree could not describe (see `TextScreenPlanner`). Both capabilities on one planner:
     // the loop picks the vocabulary by what the view has, not by which implementation it holds.
 ) : DisplayPlanner, TextScreenPlanner, TurnAwarePlanner, VisionPlanner {
 
     /** One reminder per run when the model talks instead of acting (Mika's TurnPolicy.afterEmpty). */
     private val reply = ReplyFallback()
+
+    /**
+     * How many `list_apps`/`open_app` answers one step may spend (TOOLS-1124 follow-up §1).
+     *
+     * Three is the measured chain: find the package, open the app, act. A fourth is a model that is not converging,
+     * and the answer it gets is a sentence saying so rather than another chance.
+     */
+    private val MAX_APP_ASKS = 3
 
     /**
      * The reminder owed to the model on its next request, if any.
@@ -79,12 +112,12 @@ internal class ModelDisplayPlanner(
                     ),
                 ),
             ),
-            tools = TOOLS.filter { it.name !in context.withheld },
+            tools = offered(context),
             stream = false,
             timeoutMs = timeoutMs,
         )
         val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
-        return turnToTool(turn)
+        return turnToTool(turn, answered = request, nodes = nodes)
     }
 
     override suspend fun nextFromText(
@@ -106,12 +139,14 @@ internal class ModelDisplayPlanner(
                     ),
                 ),
             ),
-            tools = TOOLS,
+            tools = offered(),
             stream = false,
             timeoutMs = timeoutMs,
         )
         val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
-        return turnToTool(turn)
+        // A page read from its picture can still ask which apps exist: the answer travels as text and the next turn
+        // is planned against the same lines, so there is nothing to rebuild.
+        return turnToTool(turn, answered = request, nodes = null)
     }
 
     /**
@@ -147,6 +182,21 @@ internal class ModelDisplayPlanner(
         return turnToTool(turn)
     }
 
+    /**
+     * The tools this planner may name right now (TOOLS-1124 follow-up §2).
+     *
+     * `open_app` is left out when [openApp] is null. Announcing a tool whose only possible answer is "unavailable on
+     * this host" spends a turn to learn something the prompt could have said by omission — and a model that reads it
+     * as a real option will keep picking it. `list_apps` stays: reading the list is useful even when nothing here can
+     * launch, and its answer is a fact rather than a failure.
+     */
+    private fun offered(context: TurnContext? = null): List<ToolSpec> {
+        val names = context?.withheld.orEmpty()
+        return TOOLS.filter {
+            it.name !in names && (it.name != "open_app" || openApp != null)
+        }
+    }
+
     /** The reminder this request owes the model, consumed as it is read. */
     private fun takeReminder(): String {
         val line = pendingReminder ?: return ""
@@ -166,7 +216,32 @@ internal class ModelDisplayPlanner(
      *    again, so it is told once; after that the silence stands and the loop moves on.
      *  - nothing at all was said. Same reminder, different wording.
      */
-    private suspend fun turnToTool(turn: dev.pocketagent.llm.Turn): DisplayTool {
+    private suspend fun turnToTool(
+        turn: dev.pocketagent.llm.Turn,
+        answered: ChatRequest? = null,
+        nodes: List<PlanningNode>? = null,
+        /**
+         * How many app-tool answers this turn has already spent (TOOLS-1124 follow-up §1).
+         *
+         * Passed explicitly rather than inferred from recursion depth: the previous version recursed without
+         * [answered], so the *second* ask built no request and the whole chain collapsed to a wait. A named counter
+         * makes "at most [MAX_APP_ASKS]" a fact about this function rather than about how it happens to call itself.
+         */
+        asks: Int = 0,
+    ): DisplayTool {
+        // The two app tools are questions about the phone, not actions on the screen: they are answered here and the
+        // model is asked once more with the answer. One extra call per ask, capped, and the loop still sees one tool.
+        when (val answer = appToolAnswer(turn, answered, asks)) {
+            // The turn is over. A wait says exactly that: nothing was done to this screen, and the loop's next read
+            // is the app that was just opened.
+            AppAnswer.Stop -> return DisplayTool.Wait
+            is AppAnswer.Continue -> {
+                val second = failover?.send(answer.request) { client.start(answer.request).await() }
+                    ?: client.start(answer.request).await()
+                return turnToTool(second, answer.request, nodes, asks + 1)
+            }
+            null -> Unit
+        }
         val text = turn.text
         if (turn.toolCalls.isEmpty() && text != null && LeakedToolMarkup.hasLeak(text)) {
             val scan = LeakedToolMarkup.scan(text)
@@ -200,6 +275,144 @@ internal class ModelDisplayPlanner(
         }
     }
 
+    /**
+     * The second request an `list_apps`/`open_app` call earns, or null when this turn is an ordinary action.
+     *
+     * The answer is appended as a user turn in the *same* message shape the loop already uses (the screen, then the
+     * answer), so the model sees it exactly where it expects to read state. The system prefix is untouched, which
+     * keeps the provider's prefix cache valid across the pair.
+     */
+    /**
+     * What one app-tool call earns: another request, or the end of this turn.
+     *
+     * [Stop] is its own value rather than a null `ChatRequest`, because null already means "this was not an app
+     * tool" and the caller must then go on to parse the turn normally. Collapsing the two would either drop a real
+     * action or continue the conversation against a screen that no longer exists.
+     */
+    private sealed interface AppAnswer {
+        data class Continue(val request: ChatRequest) : AppAnswer
+        data object Stop : AppAnswer
+    }
+
+    private fun appToolAnswer(turn: dev.pocketagent.llm.Turn, answered: ChatRequest?, asks: Int): AppAnswer? {
+        if (answered == null) return null
+        val call = turn.toolCalls.firstOrNull() ?: return null
+        if (call.name != "list_apps" && call.name != "open_app") return null
+        if (asks >= MAX_APP_ASKS) {
+            // Over budget: the model is told in plain words and gets no further request. It travels as the pending
+            // reminder — the same channel a "you talked instead of acting" nudge uses — because the alternative,
+            // one more request carrying only a refusal, is a fourth call and a loop that never ends.
+            pendingReminder = "${call.name}: asked $MAX_APP_ASKS times already in this step, which is the limit. " +
+                "Do not ask again; act on what you have, or use ask_user / done."
+            return AppAnswer.Stop
+        }
+        val section = when (call.name) {
+            "list_apps" -> listAppsSection(call.argumentsJson)
+            else -> when (val outcome = openAppSection(call.argumentsJson)) {
+                // Opened: the turn ends here. The screen the request describes is the one that was just left, so a
+                // second question would be answered against stale nodes — and the model would then act on them
+                // inside this same step. The loop reads the new app instead.
+                OpenOutcome.Opened -> return AppAnswer.Stop
+                is OpenOutcome.Refused -> outcome.sentence
+            }
+        }
+        return AppAnswer.Continue(
+            answered.copy(messages = answered.messages + Message.User(listOf(Part.Text(section)))),
+        )
+    }
+
+    /** The answer `list_apps` owes the model, in the one line format the prompt already uses. */
+    private fun listAppsSection(argumentsJson: String): String {
+        val query = runCatching { JSONObject(argumentsJson).optString("query") }.getOrNull().orEmpty()
+        val read = installedApps
+        // "This host cannot see the app list" and "the phone has no apps" are different facts, and answering with the
+        // second would be the C4 failure again.
+        if (read == null) return "list_apps: unavailable on this host. Do not claim the phone has no apps."
+        val result = InstalledAppList.render(query, read())
+        return buildString {
+            append("list_apps")
+            if (query.isNotBlank()) append(" query=").append(query)
+            append(" (").append(if (result.truncated) "showing ${result.lines.size} of ${result.total}" else "${result.total} apps")
+            append("):\n")
+            if (result.lines.isEmpty()) {
+                append("no app matches")
+            } else {
+                append(result.lines.joinToString("\n"))
+            }
+            append("\nTo open one, call open_app with its package.")
+        }
+    }
+
+    /**
+     * The answer `open_app` owes the model.
+     *
+     * Every path says what happened in words: opened, not installed, not openable here, or the launch failed. A model
+     * told only "false" retries the same package, and a model told nothing assumes it worked.
+     */
+    private fun openAppSection(argumentsJson: String): OpenOutcome {
+        val pkg = runCatching { JSONObject(argumentsJson).optString("package").trim() }
+            .getOrNull().orEmpty()
+        if (pkg.isEmpty()) {
+            return OpenOutcome.Refused("open_app: no package given. Pass the package from list_apps.")
+        }
+        return openAppAnswer(pkg)
+    }
+
+    /**
+     * What `open_app` came to, as the one distinction the turn needs.
+     *
+     * [Opened] is not "the sentence was written" — it is the one case where continuing the conversation in this turn
+     * would be wrong. The request the model was working from describes the screen of the app it just left: every ref,
+     * the stamp, and the package in the prompt are that app's. Asking again with that request made the model pick a
+     * tap on a node that is no longer in front (review finding, 9d6efd9).
+     */
+    private sealed interface OpenOutcome {
+        /** The launch happened. The turn ends; the loop's next read is the new app. */
+        data object Opened : OpenOutcome
+
+        /** Not opened, with the sentence to say. The screen has not changed, so the conversation can continue. */
+        data class Refused(val sentence: String) : OpenOutcome
+    }
+
+    private fun openAppAnswer(pkg: String): OpenOutcome {
+        // The blocklist first, and by itself: banks, wallets and password managers are refused whatever the launch
+        // seam thinks, because this is the layer that decides what the model may even attempt. The sentence is final
+        // and offers no retry — a model told "try another package" after naming a bank would try the next one.
+        if (dev.pocketagent.engine.AppBlocklist.blocked(pkg)) {
+            return OpenOutcome.Refused(
+                "open_app: $pkg cannot be opened by this app (it is on the list of apps the agent never drives). " +
+                    "This is not retryable; ask the owner or finish.",
+            )
+        }
+        // The launcher question, when the host can answer it: an app with no launcher entry cannot be started, and
+        // finding that out here is one turn instead of a failed launch nobody can explain.
+        launchable?.invoke(pkg)?.let {
+            return OpenOutcome.Refused(
+                "open_app: $pkg cannot be opened here (${it.name.lowercase()}). Use list_apps to find another " +
+                    "app, or ask the owner.",
+            )
+        }
+        val read = installedApps
+        if (read != null && read().none { it.pkg == pkg }) {
+            return OpenOutcome.Refused(
+                "open_app: $pkg is not installed on this phone. Use list_apps to find the right package.",
+            )
+        }
+        val launch = openApp ?: return OpenOutcome.Refused(
+            "open_app: unavailable on this host. Do not assume $pkg is open.",
+        )
+        val ok = runCatching { launch(pkg) }.getOrDefault(false)
+        // Opened stops the turn: from here the only truthful thing to say about the screen is the next read's, and
+        // the request in hand describes the app that was just left.
+        return if (ok) {
+            OpenOutcome.Opened
+        } else {
+            OpenOutcome.Refused(
+                "open_app: $pkg could not be opened here (launch failed). Do not retry it; ask the owner or finish.",
+            )
+        }
+    }
+
     /** Weekday names to `java.util.Calendar` numbers (1 = Sunday), ignoring anything unrecognised. */
     private fun weekdays(array: org.json.JSONArray?): List<Int> {
         if (array == null) return emptyList()
@@ -224,6 +437,23 @@ internal class ModelDisplayPlanner(
             "tap_text" -> {
                 val index = args.optInt("index", -1)
                 if (index < 0) DisplayTool.Wait else DisplayTool.TapText(index, 0, 0)
+            }
+            // TOOLS-1124 §2: the hold a list row's menu needs. The ref is validated through the same view as a tap;
+            // sensitivity is the gate's job, not this parser's, so nothing here decides what may be held.
+            "long_press" -> args.optString("ref").takeIf { it.isNotBlank() }
+                ?.let { DisplayTool.LongPress(it) } ?: DisplayTool.Wait
+            // An unknown direction is a wait: acting on the nearest one would move the screen somewhere the model did
+            // not ask for, and the next turn can read where it actually is.
+            // A key outside the closed set is a wait, never the nearest one: "home" would leave the app the task is
+            // working in, and there is deliberately no Home in the vocabulary to fall back to.
+            "press_key" -> dev.pocketagent.contracts.KeySpec.fromWire(args.optString("key").lowercase())
+                ?.let { DisplayTool.PressKey(it) } ?: DisplayTool.Wait
+            "swipe" -> when (args.optString("direction").lowercase()) {
+                "up" -> DisplayTool.Swipe(SwipeDirection.UP)
+                "down" -> DisplayTool.Swipe(SwipeDirection.DOWN)
+                "left" -> DisplayTool.Swipe(SwipeDirection.LEFT)
+                "right" -> DisplayTool.Swipe(SwipeDirection.RIGHT)
+                else -> DisplayTool.Wait
             }
             "type" -> {
                 val ref = args.optString("ref")
@@ -291,6 +521,24 @@ internal class ModelDisplayPlanner(
                     )
                 }
             }
+            // TOOLS-1124 follow-up §5: the three intents that leave this app. Each is judged by the engine before it
+            // is sent (OUTWARD_INTENT), so this parser only carries the text and the scheme check happens in the
+            // contract — a bad scheme comes back as a refusal the loop reports, not as a wait that looks like a hang.
+            "open_link" -> args.optString("url").takeIf { it.isNotBlank() }
+                ?.let { DisplayTool.SystemAction(dev.pocketagent.sysintent.SystemIntent.OpenLink(it)) }
+                ?: DisplayTool.Wait
+            "share_text" -> {
+                val pkg = args.optString("package").trim()
+                val text = args.optString("text")
+                if (pkg.isEmpty() || text.isEmpty()) {
+                    DisplayTool.Wait
+                } else {
+                    DisplayTool.SystemAction(dev.pocketagent.sysintent.SystemIntent.ShareText(pkg, text))
+                }
+            }
+            "clipboard" -> args.optString("text").takeIf { it.isNotEmpty() }
+                ?.let { DisplayTool.SystemAction(dev.pocketagent.sysintent.SystemIntent.WriteClipboard(it)) }
+                ?: DisplayTool.Wait
             "open_settings" -> dev.pocketagent.sysintent.SettingsPage
                 .fromWire(args.optString("page"))
                 // An unknown page is not "open something similar": the whitelist is the whole guarantee.
@@ -344,6 +592,22 @@ internal class ModelDisplayPlanner(
                 // The owner's date, read once when the loop is built. A model asked "what is on today" without
                 // one invents a day; the format is the one a person writes (PhoneGo agent.py:1912).
                 today = todayFor(context),
+                // TOOLS-1124 §2: read on demand, not cached, so an app installed a minute ago is findable.
+                installedApps = {
+                    runCatching { dev.pocketagent.agent.InstalledApps(context.applicationContext).installed() }
+                        .getOrDefault(emptyList())
+                },
+                // The launch seam is the session's: on a device the session owns the display lease the app has to be
+                // started on, and this host has no business starting anything on the owner's own screen.
+                openApp = null,
+                // What CAN be opened is answerable here (installed, launcher entry, blocklist), and that answer must
+                // not wait on the seam: it is what decides whether the model is told "no" at all.
+                launchable = { pkg ->
+                    when (val r = dev.pocketagent.agent.InstalledApps(context.applicationContext).resolve(pkg)) {
+                        is dev.pocketagent.agent.InstalledApps.Result.Ready -> null
+                        is dev.pocketagent.agent.InstalledApps.Result.Refused -> r.reason
+                    }
+                },
             )
         }
 
@@ -401,11 +665,38 @@ internal class ModelDisplayPlanner(
 
         val TOOLS = listOf(
             ToolSpec(
+                "list_apps",
+                "Which apps are installed on this phone. Optional query matches the name or the package.",
+                """{"type":"object","properties":{"query":{"type":"string"}}}""",
+            ),
+            ToolSpec(
+                "open_app",
+                "Open an installed app on this task's own screen, to work in it instead. The package must come from list_apps.",
+                """{"type":"object","properties":{"package":{"type":"string"}},"required":["package"]}""",
+            ),
+            ToolSpec(
                 "tap_text",
                 "Tap the recognised line with this index (a coordinate tap on its centre). Only on a page that gives no accessibility tree.",
                 """{"type":"object","properties":{"index":{"type":"integer"}},"required":["index"]}""",
             ),
             ToolSpec("tap", "Tap the element with this ref.", """{"type":"object","properties":{"ref":{"type":"string"}},"required":["ref"]}"""),
+            ToolSpec(
+                "press_key",
+                "Press one key: enter/search to run a search or send a field, back to leave the screen, tab/escape/delete for editing. No other key exists.",
+                """{"type":"object","properties":{"key":{"type":"string","enum":["enter","search","back","tab","escape","delete"]}},"required":["key"]}""",
+            ),
+            ToolSpec(
+                "swipe",
+                "Swipe the screen in a direction, for a page whose list ignores scroll or for a horizontal page. " +
+                    "direction is where the content goes: down means further down the page. The points are this " +
+                    "screen's own, never yours.",
+                """{"type":"object","properties":{"direction":{"type":"string","enum":["up","down","left","right"]}},"required":["direction"]}""",
+            ),
+            ToolSpec(
+                "long_press",
+                "Press and hold the element with this ref, for a row menu or a drag handle. A sensitive control is refused by the approval gate.",
+                """{"type":"object","properties":{"ref":{"type":"string"}},"required":["ref"]}""",
+            ),
             ToolSpec("type", "Replace the text of the field with this ref.", """{"type":"object","properties":{"ref":{"type":"string"},"text":{"type":"string"}},"required":["ref","text"]}"""),
             ToolSpec("scroll", "Scroll the element with this ref.", """{"type":"object","properties":{"ref":{"type":"string"},"direction":{"type":"string","enum":["forward","backward"]}},"required":["ref","direction"]}"""),
             ToolSpec("back", "Press the system back key.", """{"type":"object","properties":{}}"""),
@@ -434,6 +725,21 @@ internal class ModelDisplayPlanner(
                 "add_calendar_event",
                 "Open the calendar's own editor with this event filled in; the owner saves it there.",
                 """{"type":"object","properties":{"title":{"type":"string"},"begin_ms":{"type":"integer"},"end_ms":{"type":"integer"},"all_day":{"type":"boolean"},"location":{"type":"string"},"description":{"type":"string"}},"required":["title","begin_ms"]}""",
+            ),
+            ToolSpec(
+                "open_link",
+                "Open one web page (http or https only) in the browser. Needs the owner's approval; other schemes are refused.",
+                """{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}""",
+            ),
+            ToolSpec(
+                "share_text",
+                "Open one app's own share sheet with this text. Nothing is sent by this call: the owner sends it there.",
+                """{"type":"object","properties":{"package":{"type":"string"},"text":{"type":"string"}},"required":["package","text"]}""",
+            ),
+            ToolSpec(
+                "clipboard",
+                "Put text on the clipboard, for a field that accepts pasting but not typing. Needs the owner's approval. There is no way to read the clipboard.",
+                """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}""",
             ),
             ToolSpec(
                 "open_settings",

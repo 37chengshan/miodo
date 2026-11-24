@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -52,6 +53,9 @@ import dev.pocketagent.trigger.TriggerDefinition
 import dev.pocketagent.trigger.TriggerSnapshot
 import dev.pocketagent.trigger.TriggerWindow
 import dev.pocketagent.trigger.TriggerWindowState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Scheduled and conditional tasks (PORT-BACKLOG UI #7).
@@ -60,14 +64,73 @@ import dev.pocketagent.trigger.TriggerWindowState
  * paused, each row says what, when (repeat + next run) and how the last run went, with its own switch; the exact
  * alarm warning sits on top until the grant is given and is re-read when the owner comes back from Settings.
  * Differences: the actions open in place under the row instead of an action sheet, and the row shows the next three
- * runs (Mika's editor preview) so "when will this run" is answered without an editor. Editing a time and creating a
- * plan by hand are not here yet: plans are created from the conversation.
+ * runs (Mika's editor preview). A plan is made by hand with the plus, or by saying when in the conversation.
  */
 @Composable
 fun SchedulesPage(tasks: ScheduledTasks?, onBack: () -> Unit) {
     val ctx = LocalContext.current
-    GroupedPage(stringResource(R.string.schedules_title), onBack) {
-        if (tasks == null) { EmptySchedules(); return@GroupedPage }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val book = remember { dev.pocketagent.agent.scheduling.PlanBook.from(ctx) }
+    var at by remember { mutableStateOf(PlanStep.List) }
+    var forward by remember { mutableStateOf(true) }
+    fun go(step: PlanStep) { forward = step > at; at = step }
+    // One open editor keeps one plan id, so saving again after a failed write cannot make a second plan.
+    var session by remember { mutableStateOf(book.open(book.newDraft())) }
+    var begun by remember { mutableStateOf(session.draft) }
+    var saving by remember { mutableStateOf(false) }
+    var refusal by remember { mutableStateOf<String?>(null) }
+    var leaving by remember { mutableStateOf(false) }
+    // Reading every label is tens of milliseconds: once, off the main thread, when the page opens.
+    val apps by androidx.compose.runtime.produceState<List<dev.pocketagent.trigger.PlanApps.App>?>(null) {
+        value = withContext(Dispatchers.IO) { book.appChoices().filter { it.pkg != ctx.packageName } }
+    }
+    fun edit(plan: TriggerDefinition?) {
+        session = plan?.let { book.open(it) } ?: book.open(book.newDraft()); begun = session.draft; refusal = null; go(PlanStep.Edit)
+    }
+    PushContent(at, forward) { step ->
+        when (step) {
+            PlanStep.List -> ScheduleList(tasks, apps.orEmpty(), onNew = { edit(null) }, onEdit = ::edit, onBack = onBack)
+            PlanStep.Edit -> {
+                val draft = session.draft
+                val original = session.original
+                val check = remember(draft, apps, original) {
+                    dev.pocketagent.trigger.ScheduleEditor.check(draft, original, session.id, original?.threadId ?: dev.pocketagent.agent.scheduling.PlanBook.DEVICE_THREAD, System.currentTimeMillis(), apps)
+                }
+                PlanEditorPage(draft, original != null, check, refusal, apps, saving,
+                    onDraft = { session = session.withDraft(it); refusal = null }, onPickApp = { go(PlanStep.App) }, onBack = { if (draft == begun) go(PlanStep.List) else leaving = true },
+                    onSave = {
+                        if (saving) return@PlanEditorPage
+                        saving = true
+                        scope.launch {
+                            val done = withContext(Dispatchers.IO) { book.save(session) }
+                            saving = false
+                            when (done) {
+                                is dev.pocketagent.trigger.ScheduleEditor.Check.Ready -> go(PlanStep.List)
+                                is dev.pocketagent.trigger.ScheduleEditor.Check.Refused -> refusal = ctx.getString(planProblem(done.problem))
+                            }
+                        }
+                    })
+            }
+            PlanStep.App -> AppPickerPage(apps, session.draft.targetPkg, onPick = { session = session.withDraft(session.draft.copy(targetPkg = it)); go(PlanStep.Edit) }, onBack = { go(PlanStep.Edit) })
+        }
+    }
+    if (leaving) ConfirmCard(stringResource(R.string.plan_leave), stringResource(R.string.plan_leave_body), confirm = stringResource(R.string.plan_leave_yes), cancel = stringResource(R.string.plan_leave_no),
+        onConfirm = { leaving = false; go(PlanStep.List) }, onCancel = { leaving = false })
+}
+
+/** How deep the schedules page is: its list, one plan, that plan's app. */
+private enum class PlanStep { List, Edit, App }
+
+@Composable
+private fun ScheduleList(tasks: ScheduledTasks?, apps: List<dev.pocketagent.trigger.PlanApps.App>, onNew: () -> Unit, onEdit: (TriggerDefinition) -> Unit, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val newLabel = stringResource(R.string.plan_new)
+    GroupedPage(stringResource(R.string.schedules_title), onBack, action = if (tasks == null) null else ({
+        Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onNew).semantics { contentDescription = newLabel }, contentAlignment = Alignment.Center) {
+            GlyphIcon(Glyph.Plus, tint.blueText, size = 20.dp, weight = 2.2.dp)
+        }
+    })) {
+        if (tasks == null) { EmptySchedules(null); return@GroupedPage }
         val snapshot by tasks.plans.collectAsState()
         var exact by remember { mutableStateOf(tasks.exactAlarmsGranted()) }
         LifecycleResumeEffect(Unit) { exact = tasks.exactAlarmsGranted(); onPauseOrDispose {} }
@@ -82,14 +145,14 @@ fun SchedulesPage(tasks: ScheduledTasks?, onBack: () -> Unit) {
                 leading = { StatusMark(false) },
                 onClick = { runCatching { ctx.startActivity(tasks.exactAlarmSettings()) } })
         }
-        if (snapshot.triggers.isEmpty()) { EmptySchedules(); return@GroupedPage }
+        if (snapshot.triggers.isEmpty()) { EmptySchedules(onNew); return@GroupedPage }
         problem?.let { BasicText(it, Modifier.padding(start = 16.dp, top = 12.dp), style = TextStyle(color = tint.red, fontSize = IosType.footnote)) }
         val (running, paused) = snapshot.triggers.sortedBy { it.nextAtMs }.partition { it.enabled }
         listOf(running to R.string.schedules_running, paused to R.string.schedules_paused).forEach { (plans, header) ->
             if (plans.isNotEmpty()) Section(stringResource(header, plans.size)) {
                 plans.forEachIndexed { i, plan ->
                     PlanRow(
-                        plan, snapshot, expanded = open == plan.id, last = i == plans.lastIndex,
+                        plan, snapshot, apps, onEdit = { onEdit(plan) }, expanded = open == plan.id, last = i == plans.lastIndex,
                         upcoming = { if (plan.enabled) tasks.upcomingTimes(plan.id, 3) else emptyList() },
                         onTap = { open = if (open == plan.id) null else plan.id },
                         onToggle = { act(tasks.setEnabled(plan.id, !plan.enabled)) },
@@ -112,7 +175,7 @@ fun SchedulesPage(tasks: ScheduledTasks?, onBack: () -> Unit) {
 
 /** No plans yet: say that this is normal and how one is made — in the conversation, by saying when. */
 @Composable
-private fun EmptySchedules() {
+private fun EmptySchedules(onNew: (() -> Unit)?) {
     val t = tint
     Column(Modifier.fillMaxWidth().padding(top = 72.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -123,6 +186,7 @@ private fun EmptySchedules() {
         BasicText(stringResource(R.string.schedules_empty), style = TextStyle(color = t.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold))
         BasicText(stringResource(R.string.schedules_empty_hint), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, lineHeight = 20.sp,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+        if (onNew != null) { Spacer(Modifier.height(16.dp)); MainButton(stringResource(R.string.plan_new), onClick = onNew) }
     }
 }
 
@@ -141,7 +205,7 @@ private fun ClockMark(color: androidx.compose.ui.graphics.Color) {
 
 @Composable
 private fun PlanRow(
-    plan: TriggerDefinition, snapshot: TriggerSnapshot, expanded: Boolean, last: Boolean,
+    plan: TriggerDefinition, snapshot: TriggerSnapshot, apps: List<dev.pocketagent.trigger.PlanApps.App>, onEdit: () -> Unit, expanded: Boolean, last: Boolean,
     upcoming: () -> List<Long>, onTap: () -> Unit, onToggle: () -> Unit, onRunNow: () -> Unit, onDelete: () -> Unit,
 ) {
     val t = tint
@@ -153,6 +217,7 @@ private fun PlanRow(
     val result = lastWindow?.let { stringResource(R.string.schedules_last, at(ctx, it.dueAtMs), windowLabel(ctx, it)) }
     Column(Modifier.fillMaxWidth()) {
         SettingRow(plan.reminderText ?: plan.goal, sub = listOfNotNull(sub, result).joinToString("\n"), chevron = false, last = last || expanded,
+            leading = plan.targetPkg?.let { pkg -> { AppIcon(pkg, dev.pocketagent.trigger.PlanApps.labelFor(pkg, apps) ?: pkg, 0xFF0177FD, 32.dp) } },
             trailing = { SwitchDot(plan.enabled, onClickLabel = stringResource(if (plan.enabled) R.string.schedules_pause else R.string.schedules_resume), onClick = onToggle) },
             onClick = onTap)
         AnimatedVisibility(expanded, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
@@ -164,6 +229,7 @@ private fun PlanRow(
                     if (history.isEmpty()) stringResource(R.string.schedules_never) else history.joinToString("\n") { "${at(ctx, it.dueAtMs)}  ${windowLabel(ctx, it)}" })
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Pill(stringResource(R.string.schedules_run_now), t.blue.copy(alpha = .14f), t.blueText, onRunNow)
+                    Pill(stringResource(R.string.plan_edit_short), t.tertiaryFill, t.label, onEdit)
                     Pill(stringResource(R.string.schedules_delete), t.tertiaryFill, t.red, onDelete)
                 }
             }
@@ -191,6 +257,11 @@ private fun Pill(label: String, fill: androidx.compose.ui.graphics.Color, ink: a
         style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
 }
 
+/** A time of day the way this phone writes it (12 or 24 hours). */
+internal fun clock(ctx: Context, t: java.time.LocalTime): String =
+    java.time.format.DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(ctx.resources.configuration.locales[0],
+        if (android.text.format.DateFormat.is24HourFormat(ctx)) "Hm" else "hm"), ctx.resources.configuration.locales[0]).format(t)
+
 /** "today 08:00", "tomorrow 08:00", otherwise a short date with the time, in the device's own words. */
 internal fun at(ctx: Context, ms: Long): String {
     val time = DateUtils.formatDateTime(ctx, ms, DateUtils.FORMAT_SHOW_TIME)
@@ -209,7 +280,7 @@ internal fun repeatLabel(ctx: Context, plan: TriggerDefinition): String {
             val locale = ctx.resources.configuration.locales[0]
             val days = if (plan.calendarDays.isEmpty() || plan.calendarDays.size == 7) ctx.getString(R.string.schedules_every_day)
             else plan.calendarDays.sorted().joinToString(sep) { java.time.DayOfWeek.of(it).getDisplayName(java.time.format.TextStyle.SHORT, locale) }
-            "$days ${plan.calendarClocks().joinToString(sep)}"
+            "$days ${plan.calendarClocks().joinToString(sep) { clock(ctx, java.time.LocalTime.parse(it)) }}"
         }
         plan.intervalMs != null -> {
             val min = (plan.intervalMs!! / 60_000).toInt()

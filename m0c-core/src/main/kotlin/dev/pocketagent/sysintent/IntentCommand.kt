@@ -79,6 +79,11 @@ object IntentCommand {
             )
             // The calendar is not launched through the shell: its editor belongs to the owner's screen.
             is SystemIntent.AddEvent -> null
+            // A URL, a share payload and clipboard text are all *model text*: splicing any of them into a shell
+            // command is the arbitrary-execution surface this file exists to close, and quoting for `am`'s parser on
+            // top of the shell's is two layers deep. They are sent through startActivity from the app's own uid
+            // instead (see SystemIntentsAndroid.build), where no shell is involved.
+            is SystemIntent.OpenLink, is SystemIntent.ShareText, is SystemIntent.WriteClipboard -> null
         }
     }
 

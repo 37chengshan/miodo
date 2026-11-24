@@ -5,6 +5,7 @@ import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionTarget
 import dev.pocketagent.contracts.Clock
 import dev.pocketagent.contracts.Element
+import dev.pocketagent.contracts.KeySpec
 import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationStamp
@@ -62,6 +63,40 @@ class DisplayPlanningView private constructor(
         windowType = window.type,
         displayId = window.displayId,
     )
+
+    /**
+     * Where a swipe in [direction] travels, computed from the screen the observation actually described.
+     *
+     * Never from numbers the model wrote: a gesture that starts on the wrong control is not recoverable, so the model
+     * picks a direction and this picks where. The span is the largest visible element's box inset by a tenth on each
+     * side — a swipe that starts or ends on a screen edge is the one the system's own gesture navigation steals
+     * (back, home, the notification shade).
+     *
+     * Null when the observation described nothing with a usable box: a page with no tree has no geometry to swipe
+     * across, and a fraction of the display would be a guess about a screen nobody read.
+     */
+    fun swipePath(direction: SwipeDirection): SwipePath? {
+        val area = targets.values
+            .filter { it.bounds.right > it.bounds.left && it.bounds.bottom > it.bounds.top }
+            .maxByOrNull { (it.bounds.right - it.bounds.left).toLong() * (it.bounds.bottom - it.bounds.top) }
+            ?: return null
+        val w = area.bounds.right - area.bounds.left
+        val h = area.bounds.bottom - area.bounds.top
+        val left = area.bounds.left + w / 10
+        val right = area.bounds.right - w / 10
+        val top = area.bounds.top + h / 10
+        val bottom = area.bounds.bottom - h / 10
+        if (right <= left || bottom <= top) return null
+        val cx = (left + right) / 2
+        val cy = (top + bottom) / 2
+        // [direction] is where the content goes, so the finger travels the other way (Mika's convention).
+        return when (direction) {
+            SwipeDirection.UP -> SwipePath(cx, bottom, cx, top)
+            SwipeDirection.DOWN -> SwipePath(cx, top, cx, bottom)
+            SwipeDirection.LEFT -> SwipePath(right, cy, left, cy)
+            SwipeDirection.RIGHT -> SwipePath(left, cy, right, cy)
+        }
+    }
 
     fun target(ref: String): ActionTarget? = targets[ref]?.let { element ->
         ActionTarget(
@@ -278,6 +313,9 @@ internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
         is DisplayTool.Tap -> "tap:" + (label ?: "node")
         is DisplayTool.Type -> "type:" + (label ?: "field")
         is DisplayTool.Scroll -> "scroll:" + tool.direction.name.lowercase()
+        is DisplayTool.LongPress -> "long_press:" + (label ?: "node")
+        is DisplayTool.Swipe -> "swipe:" + tool.direction.name.lowercase()
+        is DisplayTool.PressKey -> "key:" + tool.key.wire
         // The view that produced a TapText has no nodes; its lines are the labels.
         is DisplayTool.TapText -> "tapText:#${tool.index}"
         is DisplayTool.Locate -> "locate:" + labelize(tool.wanted)
@@ -307,6 +345,35 @@ sealed interface DisplayTool {
 
     data class Scroll(override val ref: String, val direction: ScrollDirection) : NodeAction {
         override val params get() = ActionParams.Scroll(direction.wire)
+    }
+
+    /**
+     * TOOLS-1124 §2: one key press from [KeySpec]'s closed set.
+     *
+     * Its own tool rather than a `tap` on a search glyph: a key needs no element, so it works on a page whose search
+     * box the tree cannot describe, and it carries the task's display explicitly.
+     */
+    data class PressKey(val key: KeySpec) : DisplayTool
+
+    /**
+     * TOOLS-1124 §2: a finger moving across the screen, for the pages a container scroll cannot move.
+     *
+     * [direction] is where the *content* goes (Mika's convention: "down" means further down the page, so the finger
+     * travels up). The two points are computed by the step from the view's own bounds, never written by the model:
+     * a coordinate it invented could start the gesture on a sensitive control.
+     */
+    data class Swipe(val direction: SwipeDirection) : DisplayTool
+
+    /**
+     * TOOLS-1124 §2: press and hold the element with this ref.
+     *
+     * A list row's menu is reached by holding it, and until this existed the loop could only tap and hope. It is a
+     * [NodeAction], so the request names a ref the view minted; the gate classifies the *element* exactly as it does
+     * for a tap (SensitivityRules: LongPress takes the tap branch), and the device layer refuses a sensitive hold
+     * outright rather than giving it a path the semantic click does not have.
+     */
+    data class LongPress(override val ref: String) : NodeAction {
+        override val params = ActionParams.LongPress
     }
 
     /**
@@ -359,6 +426,17 @@ sealed interface DisplayTool {
 }
 
 enum class ScrollDirection(val wire: String) { FORWARD("forward"), BACKWARD("backward") }
+
+/**
+ * Which way the *content* should move (TOOLS-1124 §2).
+ *
+ * Named from the reader's point of view, as Mika's `scroll` is: "down" means the content below comes up, so the
+ * finger travels up the glass. A gesture vocabulary named after the finger is the one people get backwards.
+ */
+enum class SwipeDirection { UP, DOWN, LEFT, RIGHT }
+
+/** The two points of a swipe, in the observation's own pixel frame: where the finger goes down and where it lifts. */
+data class SwipePath(val fromX: Int, val fromY: Int, val toX: Int, val toY: Int)
 
 fun interface DisplayPlanner {
     /**
@@ -719,6 +797,56 @@ class DisplayAgentStep(
                 } else {
                     DisplayStepResult.Submitted(flow, view.stepLine(tool), request)
                 }
+            }
+            // A hold names an element like a tap, so it travels through the same resolution and the same gate; only
+            // the params differ, which is why the gate can judge it with the tap rules.
+            is DisplayTool.LongPress -> {
+                val target = view.target(tool.ref) ?: return DisplayStepResult.InvalidRef
+                val request = ActionRequest(
+                    actionId = actionId,
+                    toolCallId = actionId,
+                    observationGeneration = view.stamp.generation,
+                    target = target,
+                    params = tool.params,
+                    deadline = deadline,
+                )
+                DisplayStepResult.Submitted(aroundSubmit { submitter.submit(request, view.stamp) }, view.stepLine(tool), request)
+            }
+            // A swipe names a direction, not an element: the two points come from the view's own geometry, and the
+            // gate judges the start point like a coordinate tap. No geometry means nothing to swipe across, which is
+            // a refresh rather than a gesture at an invented place.
+            is DisplayTool.Swipe -> {
+                val path = view.swipePath(tool.direction) ?: return DisplayStepResult.Refresh
+                val request = ActionRequest(
+                    actionId = actionId,
+                    toolCallId = actionId,
+                    observationGeneration = view.stamp.generation,
+                    target = view.backTarget(),
+                    params = ActionParams.Swipe(path.fromX, path.fromY, path.toX, path.toY),
+                    deadline = deadline,
+                )
+                DisplayStepResult.Submitted(
+                    aroundSubmit { submitter.submit(request, view.stamp) },
+                    "swipe:" + tool.direction.name.lowercase(),
+                    request,
+                )
+            }
+            // A key names no element and touches no pixel, so its target is the window as it stands: the gate needs
+            // the display, and the device layer needs to know which screen the key belongs to.
+            is DisplayTool.PressKey -> {
+                val request = ActionRequest(
+                    actionId = actionId,
+                    toolCallId = actionId,
+                    observationGeneration = view.stamp.generation,
+                    target = view.backTarget(),
+                    params = ActionParams.Key(tool.key.keyCode),
+                    deadline = deadline,
+                )
+                DisplayStepResult.Submitted(
+                    aroundSubmit { submitter.submit(request, view.stamp) },
+                    "key:" + tool.key.wire,
+                    request,
+                )
             }
             is DisplayTool.NodeAction -> {
                 val target = view.target(tool.ref) ?: return DisplayStepResult.InvalidRef

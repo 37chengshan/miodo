@@ -306,6 +306,39 @@ private data class GesturePreparation(
     override val description: String = "gesture:${request.actionId}:$kind"
 }
 
+/**
+ * One key press, prepared with the display it belongs to.
+ *
+ * [displayId] is frozen at prepare time from the request's target, because the commit happens inside the gate's lock
+ * and must not read anything: the key goes to the display the action was planned against, even if the front window
+ * has moved since.
+ */
+private data class KeyPreparation(
+    val request: ActionRequest,
+    val keyCode: Int,
+    val displayId: Int,
+) : AndroidPreparation() {
+    override val description: String = "key:${request.actionId}"
+}
+
+/**
+ * A swipe, prepared as the two points it will travel between.
+ *
+ * Its own class rather than a [GesturePreparation] with a second point bolted on: the hit test that refuses a tap on
+ * an occluded window only makes sense for a point, and a swipe that started clear and ended on an overlay is a
+ * different question — the start point is what the finger touches, and that is what gets tested.
+ */
+private data class SwipePreparation(
+    val request: ActionRequest,
+    val fromX: Float,
+    val fromY: Float,
+    val toX: Float,
+    val toY: Float,
+    val durationMs: Long,
+) : AndroidPreparation() {
+    override val description: String = "swipe:${request.actionId}"
+}
+
 private data class TextPreparation(
     val request: ActionRequest,
     val node: AccessibilityNodeInfo,
@@ -328,6 +361,9 @@ private data class ScrollPreparation(
  * - [commit] is invoked by the gate inside its serialized commit lock and does
  *   exactly one physical injection.
  */
+/** The clipboard entry's own label, as the paste UI shows it. Neutral on purpose: it must not describe the text. */
+private const val CLIP_LABEL = "pocket-agent"
+
 class DeviceInputBackend(private val service: M0cService) : InputBackend {
     override fun prepare(
         request: ActionRequest,
@@ -388,6 +424,18 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                         ?: return failed("node_missing")
                     InputPreparationResult.Ready(ScrollPreparation(request, node))
                 }
+                is ActionParams.Swipe -> prepareSwipe(request, params, cancelled)
+                is ActionParams.Key -> {
+                    // The closed set is checked again at the layer that would inject: a caller that skipped the
+                    // planner must not be able to send an arbitrary keycode through here.
+                    if (dev.pocketagent.contracts.KeySpec.of(params.keyCode) == null) {
+                        failed("key_not_allowed")
+                    } else {
+                        InputPreparationResult.Ready(
+                            KeyPreparation(request, params.keyCode, request.target.displayId),
+                        )
+                    }
+                }
             }
         } catch (t: Throwable) {
             Log.e(M0cService.TAG, "input-prepare-exception ref=${request.target.ref}", t)
@@ -413,6 +461,11 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             is BackPreparation -> InputPreparationResult.Ready(prep)
             // No element to re-check: the action names an alarm, a timer or a page.
             is IntentPreparation -> InputPreparationResult.Ready(prep)
+            // A swipe names two points, not an element: there is nothing to look up again, and the points are the
+            // gesture. Re-checking them against a new observation would be re-planning, which is the loop's job.
+            is SwipePreparation -> InputPreparationResult.Ready(prep)
+            // A key names no element: there is nothing to look up again.
+            is KeyPreparation -> InputPreparationResult.Ready(prep)
 
             is SemanticPreparation -> {
                 val target = findObserved(prep.request, finalObservation)
@@ -585,6 +638,34 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         )
     }
 
+    /**
+     * A swipe, with the start point checked against what is actually drawn there.
+     *
+     * The occlusion check is the same one a coordinate tap gets, and for the same reason: our own approval sheet or a
+     * system dialog may have arrived since the screen was observed, and a gesture that starts on it is a gesture at
+     * something the model never saw. Off-screen points are refused here rather than at the platform, which would
+     * accept them and move nothing.
+     */
+    private fun prepareSwipe(
+        request: ActionRequest,
+        params: ActionParams.Swipe,
+        cancelled: () -> Boolean,
+    ): InputPreparationResult {
+        if (!service.settleBeforeCommit(cancelled)) return failed("cancelled_before_commit")
+        if (!service.isPointOnScreen(params.fromX, params.fromY)) return failed("point_offscreen")
+        if (!service.isPointOnScreen(params.toX, params.toY)) return failed("point_offscreen")
+        return InputPreparationResult.Ready(
+            SwipePreparation(
+                request = request,
+                fromX = params.fromX.toFloat(),
+                fromY = params.fromY.toFloat(),
+                toX = params.toX.toFloat(),
+                toY = params.toY.toFloat(),
+                durationMs = params.durationMs,
+            ),
+        )
+    }
+
     private fun prepareEditor(
         request: ActionRequest,
         sensitive: Boolean,
@@ -632,6 +713,8 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             is ScrollPreparation -> androidPreparation.request.actionId
             is BackPreparation -> androidPreparation.request.actionId
             is IntentPreparation -> androidPreparation.request.actionId
+            is SwipePreparation -> androidPreparation.request.actionId
+            is KeyPreparation -> androidPreparation.request.actionId
         }
         service.recorder.record(
             "admission-entry",
@@ -655,6 +738,8 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                 )
             }
             is IntentPreparation -> commitIntent(prep)
+            is SwipePreparation -> commitSwipe(prep)
+            is KeyPreparation -> commitKey(prep)
             is SemanticPreparation -> commitSemantic(prep)
             is GesturePreparation -> enqueueGesture(prep)
             is TextPreparation -> {
@@ -712,6 +797,68 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                 )
             }
         }
+    }
+
+    /**
+     * One swipe, dispatched on the request's own display.
+     *
+     * The hit test runs at the start point, like a tap's, because that is where the finger touches. A refusal there
+     * is `NOT_DISPATCHED`: nothing moved, and the loop may plan again against a screen it has re-read.
+     */
+    private fun commitSwipe(prep: SwipePreparation): InputCommit {
+        // The same "what is under the finger now" question a tap asks, at the point the gesture begins.
+        val hit = hitTestRefusal(
+            GesturePreparation(
+                request = prep.request,
+                sensitive = false,
+                x = prep.fromX,
+                y = prep.fromY,
+                kind = "swipe",
+            ),
+        )
+        hit?.let { return ImmediateCommit(it) }
+        val gestureId = service.dispatchSwipeAt(
+            prep.fromX, prep.fromY, prep.toX, prep.toY, prep.request.target.displayId, prep.durationMs,
+        )
+        val sent = gestureId >= 0L
+        if (!sent) return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "swipe_unavailable"))
+        service.recordPhysicalEvent(prep.request, "swipe", sensitive = false)
+        return object : InputCommit {
+            override fun awaitResult(): ActionResult {
+                val completed = service.awaitGesture("swipe", gestureId)
+                // An unacknowledged swipe is unknown, never "nothing happened": the finger may have moved the screen
+                // before the callback was lost, and telling the model it did not would make it swipe again.
+                return if (completed) {
+                    ActionResult(ActionStatus.COMPLETED, "gesture_completed")
+                } else {
+                    ActionResult(ActionStatus.UNKNOWN, "gesture_ack_missing")
+                }
+            }
+        }
+    }
+
+    /**
+     * One key press, on the request's own display.
+     *
+     * Two channels, because the platform has two and they are not interchangeable:
+     *  - Back on the owner's screen goes through the accessibility service's own global action, which is the only
+     *    path that exists outside a shell (this is [M0cService.pressBack], pre-existing and unchanged);
+     *  - everything else goes through the lease's shell with an explicit `-d <display>`. A bare `input keyevent` goes
+     *    to the *focused* display, which is the owner's own, so an unqualified key would press Enter in whatever they
+     *    are doing.
+     *
+     * No shell (no pairing, no lease) means the key is not sent: `NOT_DISPATCHED`, never a fallback to the main screen.
+     */
+    private fun commitKey(prep: KeyPreparation): InputCommit {
+        val sent = if (prep.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+            service.pressBack(prep.displayId)
+        } else {
+            service.pressKeyOnDisplay(prep.keyCode, prep.displayId)
+        }
+        if (sent) service.recordPhysicalEvent(prep.request, "key", sensitive = false)
+        return ImmediateCommit(
+            if (sent) ActionResult(ActionStatus.COMPLETED, "key") else ActionResult(ActionStatus.NOT_DISPATCHED, "key_unavailable"),
+        )
     }
 
     private fun commitSemantic(prep: SemanticPreparation): InputCommit {
@@ -878,6 +1025,26 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
      * the platform throws rather than opening anything.
      */
     private fun commitIntent(prep: IntentPreparation): InputCommit {
+        // A clipboard write has no `startActivity` form: it is one platform call, and it is made here — after the
+        // engine approved it, inside the commit, which is the only place an approved action may touch the phone.
+        (prep.intent as? dev.pocketagent.sysintent.SystemIntent.WriteClipboard)?.let { copy ->
+            val ok = runCatching {
+                val clipboard = service.getSystemService(android.content.ClipboardManager::class.java)
+                    ?: return@runCatching false
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(CLIP_LABEL, copy.text))
+                true
+            }.getOrDefault(false)
+            recordIntent(
+                prep,
+                if (ok) dev.pocketagent.sysintent.SystemIntentResult.Started
+                else dev.pocketagent.sysintent.SystemIntentResult.Refused(dev.pocketagent.sysintent.Refusal.LaunchFailed),
+                displayId = dev.pocketagent.contracts.MAIN_DISPLAY_ID,
+            )
+            return ImmediateCommit(
+                if (ok) ActionResult(ActionStatus.COMPLETED, "clipboard")
+                else notDispatched(dev.pocketagent.sysintent.Refusal.LaunchFailed),
+            )
+        }
         val built = runCatching { SystemIntentsAndroid.build(service, prep.intent) }.getOrNull()
         if (built == null) {
             // This kind of intent has no `startActivity` form at all: a routing error, not a phone that cannot do it.

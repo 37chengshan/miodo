@@ -170,10 +170,6 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     }
     val names = LocalNames.current
     var renameAsk by remember { mutableIntStateOf(0) }
-    // How many times the first-launch name question was repeated after a non-name reply (AUDIT C8).
-    var nameAsks by remember { mutableIntStateOf(0) }
-    /** Rows when a not-a-name first message went out as a task; the second ask waits for its answer (walkthrough 11-20). */
-    var askAgainAfter by remember { mutableStateOf<Int?>(null) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val renamePrefix = stringResource(R.string.rename_prefix)
@@ -196,7 +192,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // A one-shot face ends when its clip does (onFinished below); a looping face (the nap) and a still picture under
     // reduced motion never finish, so they end after a while. The long wait is only a safety net.
     LaunchedEffect(pokes) { if (pokes > 0) { kotlinx.coroutines.delay(if (reduce || pokeFace?.once != true) 2200 else 12_000); pokeFace = null } } // clock: a face's lifetime
-    LaunchedEffect(ui.busy) { if (ui.busy) pokeFace = null }
+    // The cat's answer to a joke outlives the send that carries the joke to the model.
+    var eggFace by remember { mutableStateOf<MascotState?>(null) }
+    LaunchedEffect(ui.busy) { if (ui.busy && pokeFace != eggFace) pokeFace = null }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val store = remember { ShortcutStore(ctx.applicationContext) }
     val shortcutPrefs = remember { ShortcutPrefs(ctx.applicationContext) }
@@ -210,20 +208,14 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     LaunchedEffect(litRow) { if (litRow != null) { kotlinx.coroutines.delay(900); litRow = null } } // clock: how long a row stays lit
     // A different conversation has no reply in flight.
     LaunchedEffect(session) { replyTo = null; litRow = null }
-    // First launch: the assistant's first line asks what to call the owner; the reply is saved as the name.
-    val askLine = stringResource(R.string.onboard_ask, agentName())
-    val okLine = stringResource(R.string.onboard_ok)
-    LaunchedEffect(names.asked) { if (!names.asked && !session.state.value.started) session.say(askLine) }
-    val askAgainLine = stringResource(R.string.onboard_ask_again)
-    LaunchedEffect(askAgainAfter, ui.busy, ui.rows.size) {
-        val after = askAgainAfter ?: return@LaunchedEffect
-        val rows = ui.rows
-        if (names.asked) { askAgainAfter = null; return@LaunchedEffect }
-        if (!ui.busy && rows.size > after && rows.last() !is dev.pocketagent.agent.Row.User && rows.last() !is dev.pocketagent.agent.Row.Thought) {
-            askAgainAfter = null
-            session.say(askAgainLine)
-        }
-    }
+    // What the page itself has to say (a call that could not start); the session's own notices come from [session].
+    var pageNotice by remember { mutableStateOf<String?>(null) }
+    var naming by remember { mutableStateOf(false) }
+    val notices by session.notices.collectAsState()
+    val degrade by session.degrade.collectAsState()
+    // A question needs the room the keyboard takes.
+    LaunchedEffect(degrade?.asksMain) { if (degrade?.asksMain == true) runCatching { focusManager.clearFocus() } }
+    val screenStatus by session.screenStatus.collectAsState()
     // VOICE-UI2 #1/#2: voice input (dictates into the draft) and the spoken conversation are two features with
     // two entries. Each is created here, and MicOwner is the single owner of the microphone between them.
     LaunchedEffect(Unit) { shortcutCfg = shortcutPrefs.snapshot() }
@@ -237,7 +229,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     fun endCall() { call.end() }
     val callMicAsk = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
-    ) { granted -> if (granted) call.start() else session.say(ctx.getString(R.string.voice_call_no_mic)) }
+    ) { granted -> if (granted) call.start() else pageNotice = ctx.getString(R.string.voice_call_no_mic) }
     val callRefusal by dev.pocketagent.appui.voice.CallHolder.refusal.collectAsState()
     LaunchedEffect(callRefusal) {
         val r = callRefusal ?: return@LaunchedEffect
@@ -245,8 +237,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         when (r) {
             // The entry is disabled while the bar holds the microphone, and a second tap is harmless: nothing to say.
             dev.pocketagent.appui.voice.CallSession.Refusal.MicrophoneBusy, dev.pocketagent.appui.voice.CallSession.Refusal.AlreadyRunning -> Unit
-            dev.pocketagent.appui.voice.CallSession.Refusal.NoPermission -> session.say(ctx.getString(R.string.voice_call_no_mic))
-            else -> session.say(ctx.getString(R.string.voice_call_failed))
+            dev.pocketagent.appui.voice.CallSession.Refusal.NoPermission -> pageNotice = ctx.getString(R.string.voice_call_no_mic)
+            else -> pageNotice = ctx.getString(R.string.voice_call_failed)
         }
     }
     // M13: every cat moment goes through one policy — its own interval, a 30 s global cooldown, nothing while a task
@@ -266,30 +258,23 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         ),
         System.currentTimeMillis(),
     )
-    // A whole-sentence joke ("喵", "are you a cat?"). Answered by the cat only when the policy allows it now; otherwise
-    // the sentence is an ordinary message and the planner answers it like any other. 摸摸头 is not a policy moment
-    // and keeps its old reply.
-    fun eggFor(said: String): Boolean {
-        val match = dev.pocketagent.appui.mascot.DelightMatcher.match(said) ?: return false
-        if (match == dev.pocketagent.appui.mascot.DelightMatch.HeadPat) {
-            session.answer(said, easterEgg(said, zh, dev.pocketagent.appui.mascot.MascotLook.character) ?: return false); pokeFace = MascotState.Wave; pokes++; return true
-        }
-        val trigger = when (match) {
+    // A whole-sentence joke ("喵", "are you a cat?"): the cat's face and motion answer at once, its line goes to the
+    // screen reader, and the sentence is sent like any other so that what is said back is the model's own.
+    val delightView = androidx.compose.ui.platform.LocalView.current
+    fun playEgg(said: String) {
+        val look = dev.pocketagent.appui.mascot.MascotLook.character
+        val match = dev.pocketagent.appui.mascot.DelightMatcher.match(said) ?: return
+        val face = if (match == dev.pocketagent.appui.mascot.DelightMatch.HeadPat) MascotState.Wave else delightFor(when (match) {
             dev.pocketagent.appui.mascot.DelightMatch.Meow -> dev.pocketagent.appui.mascot.DelightTrigger.Meow
             dev.pocketagent.appui.mascot.DelightMatch.CatQuestion -> dev.pocketagent.appui.mascot.DelightTrigger.CatQuestion
             dev.pocketagent.appui.mascot.DelightMatch.HighFive -> dev.pocketagent.appui.mascot.DelightTrigger.HighFive
             else -> dev.pocketagent.appui.mascot.DelightTrigger.Goodnight
-        }
-        val d = delightFor(trigger) ?: return false
-        // The chat joke's own variants where it has them (four meows), the policy's line otherwise.
-        val look = dev.pocketagent.appui.mascot.MascotLook.character
-        val line = easterEgg(said, zh, look) ?: d.text?.let { ctx.getString(it.resourceFor(look)) } ?: return false
-        session.answer(said, line); pokeFace = d.mascotState; pokes++
-        return true
+        })?.mascotState ?: return
+        easterEgg(said, zh, look)?.let { delightView.announceForAccessibility(it) }
+        eggFace = face; pokeFace = face; pokes++
     }
     // M13: an indirect moment (setup finished, a name saved, the first live view, a look tried on) is the cat's face and
     // motion only — no new bubble in the room. Its line goes to the screen reader, the one place words help here.
-    val delightView = androidx.compose.ui.platform.LocalView.current
     val delightScope = androidx.compose.runtime.rememberCoroutineScope()
     fun playDelight(trigger: dev.pocketagent.appui.mascot.DelightTrigger) {
         val d = delightFor(trigger) ?: return
@@ -330,21 +315,10 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         feel.sent()
         // Spent by this send, whichever branch takes it.
         val runOnce = runOverride; runOverride = null
-        if (!names.asked && draft.isNotBlank()) {
-            val said = draft.trim()
-            val name = callName(said)
-            if (name != null) { draft = ""; names.save(names.agent, name); session.answer(said, okLine.format(name)) }
-            else {
-                // Not a name: it is the task the owner actually meant ("Call Mom"). Send it as one and ask again
-                // once, instead of swallowing it as a name (AUDIT C8).
-                store.record(draft); shortcutsVersion++; session.send(said); draft = ""; attachments.clear()
-                // Ask again once the task has been answered, in other words: asking "first time we meet, what do I
-                // call you?" right under the request read as not having heard it.
-                if (nameAsks++ == 0) askAgainAfter = session.state.value.rows.size else names.skip()
-            }
-        } else if (attachments.isEmpty() && eggFor(draft.trim())) {
-            draft = ""
-        } else if (draft.isNotBlank() || attachments.isNotEmpty()) {
+        if (draft.isNotBlank() || attachments.isNotEmpty()) {
+            // Sending without answering the name question is an answer: it is not asked again.
+            if (!names.asked) names.skip()
+            if (attachments.isEmpty()) playEgg(draft.trim())
             store.record(draft); shortcutsVersion++
             val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }
             val quoted = replyTo
@@ -584,6 +558,11 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 onSkip = { offMain { session.ownerSkipped() } },
                 onCancel = { session.stop() },
                 onOpenLive = { viewerOpen = true })
+            DegradeCard(degrade, onAnswer = { yes -> session.answerDegrade(yes) }, onPair = { fix(Need.Pairing) })
+            NoticeStrips(notices + listOfNotNull(pageNotice?.let { dev.pocketagent.agent.SessionNotice(PAGE_NOTICE, dev.pocketagent.agent.SessionNoticeKind.COMMAND_NOT_DELIVERED, it) }),
+                onDismiss = { id -> if (id == PAGE_NOTICE) pageNotice = null else session.dismissNotice(id) },
+                onPair = { fix(Need.Pairing) }, onModel = { fix(Need.Model) })
+            NameAsk(!names.asked && !ui.started, onTell = { naming = true }, onSkip = names::skip)
             QueueTray(queued, onCancel = { session.cancelQueued(it) }, onClear = session::clearQueue)
             ui.memoryUndoRowId?.takeUnless { ui.busy }?.let { receiptId ->
                 Box(
@@ -625,6 +604,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     }
                 }
             }
+            if (session !is dev.pocketagent.appui.proto.FakeSession) ModeChip(screenStatus, onPair = { fix(Need.Pairing) })
             Composer(draft, { draft = it }, busy = ui.busy, canQueue = canQueue, backdrop = backdrop,
                 hintOverride = waitingOwner?.takeIf { WaitingForOwner.Action.Answer in it.actions }?.let { stringResource(R.string.owner_answer_hint) },
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
@@ -656,6 +636,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
             }
         }
+        if (naming) NamesCard(first = true, backdrop) { naming = false }
         // VOICE-UI2 #2: the spoken conversation is a full-page panel over the chat. Opening it releases the
         // keyboard (the field is not needed there) and the chat keeps its draft and scroll position underneath;
         // the system back gesture ends the call, exactly like the red button.
@@ -1192,27 +1173,8 @@ internal fun mergeDraft(draft: String, picked: String): String {
     return draft.trimEnd() + separator + picked
 }
 
-/** Whether a first reply is a name rather than the task itself (AUDIT C8). */
-internal fun looksLikeName(reply: String): Boolean = callName(reply) != null
-
-/** First words that start an instruction in either language (AUDIT C8's "Call Mom" case). */
-private val TASK_VERBS = listOf(
-    "call", "phone", "ring", "dial", "text", "message", "msg", "email", "remind", "reminder",
-    "add", "schedule", "play", "set", "turn", "check", "search", "find", "show", "tell", "ask",
-    "say", "make", "book", "buy", "order", "open", "go", "navigate", "send", "please", "in ",
-    "帮", "给", "打开", "去", "在", "用", "请", "发", "查", "搜", "提醒", "设置", "播放",
-    "打电话", "导航", "订", "买", "找", "记一下", "告诉",
-)
-
-internal fun callName(reply: String): String? {
-    var s = reply.trim().trimEnd('。', '.', '!', '！', '~', '～')
-    listOf("你可以叫我", "可以叫我", "就叫我", "叫我", "我叫", "我是", "call me ", "i'm ", "i am ", "it's ", "my name is ").firstOrNull { s.lowercase().startsWith(it) }?.let { s = s.drop(it.length).trim() }
-    s = s.trimEnd('就', '吧', '好', '了').trim()
-    // A sentence that starts with a verb is a task, not a name: "Call Mom" must not become the
-    // owner's name (AUDIT C8). The list covers what the first reply realistically is on this phone.
-    val task = TASK_VERBS.any { s.lowercase().startsWith(it) }
-    return s.takeIf { it.isNotEmpty() && !task && it.length <= 12 && it.count { c -> c.isWhitespace() } <= 2 }
-}
+/** The page's own notice among the session's, whose ids count up from one. */
+private const val PAGE_NOTICE = -1L
 
 /** Photos sent with a message, over its bubble on the right: one large, or a row of squares. */
 @Composable

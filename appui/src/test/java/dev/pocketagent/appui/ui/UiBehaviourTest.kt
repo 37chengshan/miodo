@@ -46,20 +46,14 @@ class UiBehaviourTest {
         assertEquals("Call Mom first. Open WeChat", mergeDraft("Call Mom first.", "Open WeChat"))
     }
 
-    // ---- C8: only a real name is taken as the name ----
+    // ---- notices: two at most, and an unknown result is never the one left out ----
 
     @Test
-    fun anInstructionIsNotTakenAsTheName() {
-        for (reply in listOf("Call Mom", "call mom", "Open Settings", "Send a text to Ann", "Remind me at 7", "给妈妈发消息", "打开微信", "帮我订一张票")) {
-            assertFalse("\"$reply\" is a task, not a name", looksLikeName(reply))
-        }
-    }
-
-    @Test
-    fun aNameIsStillTakenAsTheName() {
-        for (reply in listOf("小明", "tt", "你可以叫我小克", "Call me Sam", "I'm Alex", "就叫我球球吧")) {
-            assertTrue("\"$reply\" reads as a name", looksLikeName(reply))
-        }
+    fun anUnknownResultIsAlwaysAmongTheNoticesShown() {
+        fun n(id: Long, kind: dev.pocketagent.agent.SessionNoticeKind) = dev.pocketagent.agent.SessionNotice(id, kind, "x")
+        val shown = noticesToShow(listOf(n(1, dev.pocketagent.agent.SessionNoticeKind.RESULT_UNKNOWN), n(2, dev.pocketagent.agent.SessionNoticeKind.TRIGGER_QUEUED),
+            n(3, dev.pocketagent.agent.SessionNoticeKind.TERMINAL_FAILED), n(4, dev.pocketagent.agent.SessionNoticeKind.MEMORY_RESULT)))
+        assertEquals(listOf(1L, 4L), shown.map { it.id })
     }
 
     // ---- B8: the notification fallback lands on the app's own page ----
