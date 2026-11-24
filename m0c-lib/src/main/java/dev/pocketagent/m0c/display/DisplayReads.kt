@@ -1,0 +1,44 @@
+package dev.pocketagent.m0c.display
+
+/**
+ * b16: how an observation read treats a display that the platform no longer has.
+ *
+ * The device run spent four eight-second waits reading a display that had been removed when wireless debugging was
+ * turned off. The distinction this makes is the whole fix — and it is a distinction, not a new timer:
+ *
+ *  - **The display is gone** ([ReadAction.ReturnEmpty]): there is nothing to wait for. The caller gets an empty
+ *    observation at once, and the loop ends with `DISPLAY_LOST` instead of spending its blind allowance.
+ *  - **The display exists but has no window yet** ([ReadAction.KeepWaiting]): a cold start, a transition, a page
+ *    being rebuilt. This is the case the old eight-second rule existed for, and it is unchanged to the millisecond.
+ */
+object DisplayReads {
+
+    /** What one read should do when it has an empty capture. */
+    enum class ReadAction {
+        /** Answer empty now; waiting cannot help. */
+        ReturnEmpty,
+
+        /** Ask again after the usual pause, until the existing ceiling. */
+        KeepWaiting,
+    }
+
+    /**
+     * The action for an empty capture.
+     *
+     * [displayExists] is the platform's answer (`DisplayManager.getDisplay(id) != null`), never the lease book: a
+     * display removed by the system never unregisters its lease, which is why the old test could not see it.
+     */
+    fun onEmptyCapture(displayExists: Boolean, elapsedMs: Long, ceilingMs: Long): ReadAction = when {
+        !displayExists -> ReadAction.ReturnEmpty
+        elapsedMs >= ceilingMs -> ReadAction.ReturnEmpty
+        else -> ReadAction.KeepWaiting
+    }
+
+    /**
+     * Whether this empty read is the one worth a log line.
+     *
+     * Once per gone display, not once per read: the device log had four identical lines and no way to see they were
+     * one fact.
+     */
+    fun shouldLogGone(alreadyLogged: Boolean, displayExists: Boolean): Boolean = !displayExists && !alreadyLogged
+}

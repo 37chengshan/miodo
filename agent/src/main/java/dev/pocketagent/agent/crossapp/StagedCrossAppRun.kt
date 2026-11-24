@@ -96,6 +96,13 @@ class StagedCrossAppRun(
         val ordinal: Int = 0,
         /** The display this stage runs on: the run's, as it is now. */
         val displayId: Int = 0,
+        /**
+         * b16 item 5: what this stage already did before its screen went away.
+         *
+         * Non-empty only for a stage resumed after a lost display. The prompt names them so the model looks at the
+         * new screen before deciding instead of starting the stage over — and the send stage still confirms.
+         */
+        val alreadyDone: List<String> = emptyList(),
     )
 
     sealed interface StepOutcome {
@@ -182,9 +189,23 @@ class StagedCrossAppRun(
      * progress) stays. Returns false when there is nothing left to run, so a caller cannot pretend a finished plan
      * was continued.
      */
-    fun resumeOn(newDisplayId: Int): Boolean {
+    /**
+     * b16 item 5: the steps the *next* stage already did before the screen was lost.
+     *
+     * Set by [resumeOn] from the caller, keyed by the stage that will run next. Cleared once that stage is reported,
+     * so a later resume does not inherit another stage's history.
+     */
+    private var resumedSteps: List<String> = emptyList()
+    private var resumedForStage: Subtask? = null
+
+    private fun resumedStepsFor(step: Subtask): List<String> =
+        if (resumedForStage === step || resumedForStage == step) resumedSteps else emptyList()
+
+    fun resumeOn(newDisplayId: Int, alreadyDone: List<String> = emptyList()): Boolean {
         if (state.index >= plan.subtasks.size) return false
         displayId = newDisplayId
+        resumedSteps = alreadyDone
+        resumedForStage = plan.subtasks.getOrNull(state.index)
         currentFront = ""
         log("cross-app resume display=$newDisplayId from=${state.index}")
         return true
@@ -278,7 +299,13 @@ class StagedCrossAppRun(
             state.observeScreen(step.pkg, screen.elements.map { it.ref }.toSet())
             val slots = state.plannerView(now())
             val missing = step.needs.mapNotNull { need -> need.slot.raw.takeIf { state.slot(need.slot, now()) == null } }.toSet()
-            val outcome = runStep(StepInput(step, step.pkg, slots, missing, screen, ordinal = stageRuns++, displayId = displayId))
+            val outcome = runStep(
+                StepInput(
+                    step, step.pkg, slots, missing, screen,
+                    ordinal = stageRuns++, displayId = displayId,
+                    alreadyDone = resumedStepsFor(step),
+                ),
+            )
             when (outcome) {
                 StepOutcome.Cancelled -> {
                     cancelled = true

@@ -597,6 +597,25 @@ class M0cService : AccessibilityService() {
      * a display this service is no longer told about — a different failure from "the window has no elements",
      * and the two were indistinguishable in the logs from the device run.
      */
+    /**
+     * b16: whether the platform still has this display at all.
+     *
+     * The one source of truth for "that screen is gone". The old test was "the lease no longer resolves to it", but a
+     * display removed by the system (wireless debugging turned off kills the helper) never unregisters its lease, so
+     * that test answered false forever and the run waited eight seconds per read on a screen that no longer existed.
+     *
+     * `currentTaskDisplay()` keeps its own meaning: this asks the platform, not the lease book.
+     */
+    fun displayExists(displayId: Int): Boolean = try {
+        val dm = getSystemService(android.hardware.display.DisplayManager::class.java)
+        dm?.getDisplay(displayId) != null
+    } catch (t: Throwable) {
+        // A platform that will not answer is not evidence that the display is gone: say "exists" and let the
+        // observation's own empty-read rule decide, which is what it did before this check existed.
+        Log.w(TAG, "displayExists display=$displayId unknown; assuming it exists", t)
+        true
+    }
+
     fun displayInventory(): String {
         val perDisplay: android.util.SparseArray<List<AccessibilityWindowInfo>>? =
             runCatching { windowsOnAllDisplays }.getOrNull()

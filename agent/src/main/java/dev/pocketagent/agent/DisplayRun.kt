@@ -121,6 +121,13 @@ internal class DisplayRun(
      */
     private val actionIdPrefix: String = "vd",
     /**
+     * b16: whether the display this run is on still exists; null for a host with no device layer (tests, replays).
+     *
+     * The loop ends with DISPLAY_LOST the moment this answers false, instead of spending its blind allowance on a
+     * screen the platform has removed.
+     */
+    private val displayExists: (() -> Boolean)? = null,
+    /**
      * The task-wide meter this segment reports into (TOOLS-1124 c12 requirement 2).
      *
      * Defaulted to null, so every existing caller and test — a preview, a replay, a cross-app stage — keeps its own
@@ -205,6 +212,7 @@ internal class DisplayRun(
             },
             sendOutcome = sendOutcome,
             actionIdPrefix = actionIdPrefix,
+            displayExists = displayExists ?: { true },
             budgetMeter = budgetMeter,
             // c13 a: the swap happens on the loop's thread, between two of its turns, so the engine this run submits
             // through can change without two threads disagreeing about which one is current.

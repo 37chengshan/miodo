@@ -116,6 +116,15 @@ enum class LoopHandback {
      */
     OTHER_APP_IN_FRONT,
 
+    /**
+     * b16: the display the run is on **no longer exists**.
+     *
+     * Not [NO_VIEW] and not [ENGINE]: the screen did not go dark or wrong, the platform removed it (wireless
+     * debugging turned off kills the helper, and the system drops the display with it). Reads stop being worth
+     * waiting for and the owner's next step is a different one — ask whether the rest may run on their screen.
+     */
+    DISPLAY_LOST,
+
     /** Dispatched but unverified: nothing may be retried, because a retry could repeat a real action. */
     UNCERTAIN,
 
@@ -463,6 +472,16 @@ internal class DisplayAgentLoop(
      * *acted on*, not what the gate is currently *looking at*.
      */
     private var enginePackage: String? = packageName,
+    /**
+     * b16: whether the display this run is on still exists.
+     *
+     * The one fact that tells "the screen is unreadable for a moment" from "there is no screen any more". A display
+     * the platform removed (wireless debugging off kills the helper) answers false, and the loop then ends with
+     * [LoopHandback.DISPLAY_LOST] at once instead of spending its blind allowance on a screen that is not there.
+     *
+     * Null keeps every existing caller and test unchanged: a host without a device layer has no display to lose.
+     */
+    private val displayExists: () -> Boolean = { true },
 ) {
     private val elapsed = PausableClock(clock)
 
@@ -785,7 +804,11 @@ internal class DisplayAgentLoop(
                 watch.planSwitch()
             }
             when (watch.classify(ScreenRoute.of(observation))) {
-                ScreenChange.Lost -> return LoopResult.HandedBack(LoopHandback.NO_VIEW)
+                ScreenChange.Lost ->
+                    // b16: a lost route on a display that no longer exists is the display, not the app.
+                    return LoopResult.HandedBack(
+                        if (displayExists()) LoopHandback.NO_VIEW else LoopHandback.DISPLAY_LOST,
+                    )
                 ScreenChange.Planned -> {
                     identical = 0
                     previous = null
@@ -921,6 +944,13 @@ internal class DisplayAgentLoop(
                 firstViewSeen = true
             }
             if (view == null) {
+                // b16: the display itself is gone. Checked *first*, and before any blind allowance is spent: there
+                // is nothing to wait for, and the owner's next step is a different question than "I cannot read it".
+                // A display that still exists keeps every waiting rule below untouched.
+                if (!displayExists()) {
+                    DisplayPlanningView.logger("display-lost run=$runId display=$displayId blind=$blindReads")
+                    return LoopResult.HandedBack(LoopHandback.DISPLAY_LOST)
+                }
                 // Readable, but not ours to act on (TOOLS-1124 A1–A3). Checked before every other view==null reason:
                 // the tree refused for *this* cause and nothing about it is a transient (a picture pass cannot make
                 // the front app ours, and waiting cannot either). Counting it as NO_VIEW is the sentence this value
@@ -1486,6 +1516,16 @@ internal class DisplayAgentLoop(
                             )
                             if (mechanical is MechanicalRefusal.Fatal) {
                                 logEngineEnd(engineReason, result.request)
+                                // b16: a step that failed because its display vanished is that, not the engine's
+                                // refusal — the outcome is still honest: a dispatched action keeps its own status.
+                                if (result.flow.action.status != ActionStatus.COMPLETED && !displayExists()) {
+                                    // Logged like every other engine-caused ending: the action is named, its real
+                                    // status, and the fact that the display is what went away (b16 F12).
+                                    logEngineEnd(
+                                        engineReason ?: "display_lost", result.request, rule = "display_lost",
+                                    )
+                                    return LoopResult.HandedBack(LoopHandback.DISPLAY_LOST)
+                                }
                                 return LoopResult.HandedBack(LoopHandback.ENGINE, engineReason)
                             }
                             if (mechanical is MechanicalRefusal.Retryable) {

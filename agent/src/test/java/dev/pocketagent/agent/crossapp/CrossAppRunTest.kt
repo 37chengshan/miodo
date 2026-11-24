@@ -719,4 +719,37 @@ class CrossAppRunTest {
         ).ending()
         assertEquals(LoopHandback.UNCERTAIN, (ending as LoopResult.HandedBack).reason)
     }
+
+    @Test
+    fun aResumedStageIsToldWhatItAlreadyDid() = runBlocking {
+        // b16 item 5: after a lost display the same stage continues on the owner's screen. The prompt must carry what
+        // it already did, so the model looks at the new screen before deciding instead of redoing the stage.
+        val steps = plan(subtask("A", pkgA, produces = SlotName("body")), subtask("B", pkgB))
+        val seen = mutableListOf<List<String>>()
+        var front: Observation? = screen(pkgA, "hello" to "a1")
+        val screens = mapOf(pkgA to screen(pkgA, "hello" to "a1"), pkgB to screen(pkgB))
+        val runner = StagedCrossAppRun(
+            runId = "run-resume",
+            plan = steps,
+            allowed = AllowedApps(setOf(pkgA, pkgB)),
+            displayId = 4,
+            now = { 0L },
+            launch = { d, pkg -> front = screens[pkg]?.copy(displayId = d); true },
+            observe = { _ -> front },
+            runStep = { input ->
+                seen += input.alreadyDone
+                if (input.pkg == pkgA) StagedCrossAppRun.StepOutcome.Completed(claimed = mapOf(SlotName("body") to "hello"))
+                else StagedCrossAppRun.StepOutcome.Completed()
+            },
+            factsOf = { o -> o.elements.mapNotNull { e -> e.label?.let { ObservedFact("run-resume", e.pkg, it, "s", 0L) } } },
+            log = {},
+        )
+
+        assertTrue(runner.resumeOn(0, alreadyDone = listOf("tapped Network", "read the version")))
+        val result = runner.run()
+
+        assertTrue("the plan finished: $result", result is StagedCrossAppRun.Result.Completed)
+        assertEquals("the first stage did it before the move", listOf("tapped Network", "read the version"), seen[0])
+        assertEquals("and the next stage starts clean", emptyList<String>(), seen[1])
+    }
 }
