@@ -521,4 +521,103 @@ class OcrFallbackTest {
         assertEquals("no origin means the pixels already are screen pixels", 200, result.lines[0].x)
         assertEquals(130, result.lines[0].y)
     }
+
+    // ---- VD-1124 G2/G5/G6 ------------------------------------------------------------------------------------
+
+    /** A fallback whose capture can be refused the way the service refuses it. */
+    private fun refusingFallback(
+        protectedRefusal: Boolean,
+        png: ByteArray? = null,
+    ): Pair<TextScreenFallback, MutableList<dev.pocketagent.contracts.FrameSample>> {
+        val samples = mutableListOf<dev.pocketagent.contracts.FrameSample>()
+        val fallback = TextScreenFallback(
+            captureFrame = { if (png == null) null else dev.pocketagent.m0c.display.CapturedFrame(png, 0, 0, 0) },
+            captureWasProtected = { protectedRefusal },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
+            },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000) },
+            size = { width to height },
+            onSample = { samples += it },
+        )
+        return fallback to samples
+    }
+
+    @Test
+    fun aSecureWindowIsProtectedNotNoCapture() {
+        // G5: `screenshot_secure` used to become no_capture, and the run told the owner "I could not look" about a
+        // page it was never allowed to look at. It is a protected screen, which is the loop's existing handback.
+        val (fallback, _) = refusingFallback(protectedRefusal = true)
+        val result = runBlockingSample(fallback, observation())
+        assertNull("no observation is invented for a protected page", result)
+        assertEquals(TextScreenFallback.PROTECTED_OUTCOME, fallback.lastOutcome)
+        assertTrue("and the loop's handback sees it", fallback.protectedFor(observation().generation))
+    }
+
+    @Test
+    fun anOrdinaryCaptureFailureIsStillNoCapture() {
+        val (fallback, _) = refusingFallback(protectedRefusal = false)
+        runBlockingSample(fallback, observation())
+        assertTrue(fallback.lastOutcome.startsWith("no_capture"))
+        assertFalse(fallback.protectedFor(observation().generation))
+    }
+
+    @Test
+    fun aProtectedReadDoesNotPoisonTheNextObservations() {
+        // G6: `protected` must follow the observation, not latch for the run. A secure page one turn ago says nothing
+        // about the page in front of the run now.
+        val (fallback, _) = refusingFallback(protectedRefusal = true)
+        val first = observation()
+        runBlockingSample(fallback, first)
+        assertTrue(fallback.protectedFor(first.generation))
+        assertFalse("a different observation is not protected", fallback.protectedFor(first.generation + 1))
+    }
+
+    @Test
+    fun aWindowPictureIsNotTheLiveStill() {
+        // G2: a one-window picture is cropped. Feeding it to the live window would show a dialog stretched over the
+        // display, and every point the owner taps would be off.
+        val samples = mutableListOf<dev.pocketagent.contracts.FrameSample>()
+        val windowFrame = TextScreenFallback(
+            captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1, 2, 3), 60, 400, 7) },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
+            },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000) },
+            size = { width to height },
+            onSample = { samples += it },
+        )
+        runBlockingSample(windowFrame, observation())
+        assertEquals("a cropped window never becomes the live still", 0, samples.size)
+
+        val wholeDisplay = TextScreenFallback(
+            captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1, 2, 3), 0, 0, 0) },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
+            },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000) },
+            size = { width to height },
+            onSample = { samples += it },
+        )
+        runBlockingSample(wholeDisplay, observation())
+        assertEquals("a whole-display picture still does", 1, samples.size)
+    }
+
+    @Test
+    fun thePackagesToPhotographAreTheCallersLiveSet() {
+        // G3: the capture is told which packages may be photographed, and it is the set the loop holds *now*.
+        var seen: Set<String> = emptySet()
+        val fallback = TextScreenFallback(
+            captureFrame = { packages -> seen = packages; dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1), 0, 0, 0) },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
+            },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000) },
+            size = { width to height },
+        )
+        kotlinx.coroutines.runBlocking {
+            fallback.viewFor(observation(), display, setOf("com.android.settings", "com.google.android.settings.intelligence"))
+        }
+        assertEquals(setOf("com.android.settings", "com.google.android.settings.intelligence"), seen)
+    }
 }

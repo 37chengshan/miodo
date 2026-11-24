@@ -32,7 +32,15 @@ class TextScreenFallback(
      * E1: a main-screen capture is a picture of **one window**, so its pixels are not screen pixels; the origin is what
      * turns a recognised point back into a place to tap. A whole-screen capture reports (0, 0).
      */
-    private val captureFrame: suspend () -> dev.pocketagent.m0c.display.CapturedFrame?,
+    private val captureFrame: suspend (Set<String>) -> dev.pocketagent.m0c.display.CapturedFrame?,
+    /**
+     * Whether the capture path's last failure was the platform refusing to photograph the window (FLAG_SECURE).
+     *
+     * A protected page is not an absent one: the owner has a screen to fix, and the loop's existing PROTECTED handback
+     * is the honest answer. Without this, `screenshot_secure` arrived as `no_capture` and the run said "I could not
+     * look" about a page it was never allowed to look at (VD-1124 G5).
+     */
+    private val captureWasProtected: () -> Boolean = { false },
     /**
      * Why [capture] returned nothing, when the caller can say.
      *
@@ -89,7 +97,9 @@ class TextScreenFallback(
      * captures again rather than handing it to the planner as a page.
      */
     fun blankFor(observation: Observation): Boolean =
-        lastOutcome == BLANK_OUTCOME && lastJudgedGeneration == observation.generation && !protected
+        lastOutcome == BLANK_OUTCOME &&
+            lastJudgedGeneration == observation.generation &&
+            !protectedFor(observation.generation)
 
     /**
      * The view for [observation], or null when the picture had nothing readable.
@@ -98,7 +108,7 @@ class TextScreenFallback(
      * has to take over, and saying "I cannot read it" is the honest answer.
      */
     suspend fun viewFor(observation: Observation, displayId: Int, packageNames: Set<String>): DisplayPlanningView? {
-        val view = sampleFrame(observation, displayId).let { pair ->
+        val view = sampleFrame(observation, displayId, packageNames).let { pair ->
             pair?.let { (sample, frame) -> viewFrom(sample, observation, displayId, packageNames, frame) }
         }
         // The verdict belongs to the observation it was captured for; the loop reads it to tell a blank display
@@ -127,7 +137,8 @@ class TextScreenFallback(
         leaseId: String,
         capturedAtMs: Long,
     ): dev.pocketagent.agent.vision.FrameOutcome {
-        val png = runCatching { captureFrame() }.getOrNull()?.png
+        val captured = runCatching { captureFrame(emptySet()) }.getOrNull()
+        val png = captured?.png
         if (png == null) {
             lastOutcome = "no_capture:${captureRefusal()}"
             log("ocr-fallback display=$displayId outcome=no_capture why=${captureRefusal()} bound")
@@ -162,7 +173,8 @@ class TextScreenFallback(
             reason = reason,
         )
         lastFrame = judged
-        onSample?.invoke(judged)
+        // A live still is the display; a one-window picture would be shown at the display's geometry (see sampleFrame).
+        if (captured?.windowId == 0) onSample?.invoke(judged)
         lastJudgedGeneration = observation.generation
         if (blankDisplay) {
             lastOutcome = BLANK_OUTCOME
@@ -206,9 +218,17 @@ class TextScreenFallback(
     suspend fun sampleFrame(
         observation: Observation,
         displayId: Int,
+        packages: Set<String> = emptySet(),
     ): Pair<dev.pocketagent.contracts.FrameSample, dev.pocketagent.m0c.display.CapturedFrame?>? {
-        val frame = runCatching { captureFrame() }.getOrNull()
+        val frame = runCatching { captureFrame(packages) }.getOrNull()
         if (frame == null) {
+            if (captureWasProtected()) {
+                protected = true
+                protectedGeneration = observation.generation
+                lastOutcome = PROTECTED_OUTCOME
+                log("ocr-fallback display=$displayId outcome=protected why=screenshot_secure")
+                return null
+            }
             lastOutcome = "no_capture:${captureRefusal()}"
             log("ocr-fallback display=$displayId outcome=no_capture why=${captureRefusal()}")
             return null
@@ -228,11 +248,16 @@ class TextScreenFallback(
         lastFrame = judged
         // M01c: the live window's still comes from this same capture; a refused frame reaches the publisher too, as
         // a clear instruction rather than a picture.
-        onSample?.invoke(judged)
+        //
+        // Not when the picture is ONE WINDOW (`frame.windowId != 0`): the live window shows the display, and a cropped
+        // picture would be shown at the display's geometry — a dialog would be stretched across the screen, and every
+        // point the owner taps would be off. A window picture is for OCR, which knows its origin.
+        if (frame.windowId == 0) onSample?.invoke(judged)
         if (refusal != null) {
             lastOutcome = "frame_refused:${refusal.wire}"
             log("ocr-fallback display=$displayId outcome=frame_refused reason=${refusal.wire}")
         } else {
+            protected = false
             lastOutcome = "proven"
         }
         return judged to frame
@@ -355,10 +380,24 @@ class TextScreenFallback(
          * reaction is to wait and capture again (PhoneGo 5283a24, MIT).
          */
         const val BLANK_OUTCOME = "blank"
+
+        /** The platform refused to photograph the window (FLAG_SECURE); the owner has to take over. */
+        const val PROTECTED_OUTCOME = "protected"
     }
 
-    /** True when the last failure was a screen that cannot be captured, which the owner must take over. */
+    /**
+     * True when the failure for *this* observation was a screen that cannot be captured.
+     *
+     * Per generation, not a latch: a secure page once seen must not make every later read look protected (VD-1124
+     * G6). `blankFor` and the loop's handback both ask about the observation in hand.
+     */
     @Volatile
+    private var protectedGeneration: Long = Long.MIN_VALUE
+
+    /** Whether the observation [generation] was refused because the window cannot be captured. */
+    fun protectedFor(generation: Long): Boolean = protectedGeneration == generation
+
+    /** The compatibility spelling for callers with no observation: true only while the last read said protected. */
     var protected: Boolean = false
         private set
 }

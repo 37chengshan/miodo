@@ -43,6 +43,13 @@ internal class DisplayRun(
     /** True while a hand-over is in progress: the app being on the owner's screen is then intended. */
     private val handedOver: () -> Boolean = { false },
     /**
+     * A3/E1: the capture path asks "which packages may this run photograph?" while the run is going.
+     *
+     * Null for a host with no service (a replay, a test). The loop's set is read live; installing it here rather than
+     * at construction is what makes the capture see the set as it is *now*.
+     */
+    private val installAllowed: ((() -> Set<String>)?) -> Unit = {},
+    /**
      * Reads the screen from its *picture* when the accessibility tree cannot describe it.
      *
      * Null means no fallback in this build (a test, or a host without the capture path): a screen with no tree is
@@ -104,7 +111,6 @@ internal class DisplayRun(
      * run, so "two attempts for this run" is the caller's object, not this loop's state. Null keeps the old
      * behaviour for every host and test without a device layer.
      */
-    private val guardDisplay: (() -> Boolean)? = null,
 ) {
 
     /**
@@ -226,13 +232,19 @@ internal class DisplayRun(
             deviceGate = deviceGate,
             waitForOwner = waitForOwner,
             // PhoneGo 6be6d1f (MIT): a page that jumped to the owner's screen is pulled back before it is read.
-            recoverDisplay = guardDisplay,
             // PhoneGo 5283a24 (MIT): a frame of a display drawing nothing is waited out, not planned against.
             // The fallback's verdict belongs to the observation generation it captured, so a readable screen is
             // never mistaken for the blank one that came before it.
             blankFrame = { observation -> textFallback?.blankFor(observation) == true },
         )
-        return loop.run(userText, afterTurn)
+        // The capture path reads the run's packages while the run is going, and nothing after it: a later run must
+        // not inherit this one's set.
+        installAllowed { loop.allowedNow() }
+        return try {
+            loop.run(userText, afterTurn)
+        } finally {
+            installAllowed(null)
+        }
     }
 
     /**

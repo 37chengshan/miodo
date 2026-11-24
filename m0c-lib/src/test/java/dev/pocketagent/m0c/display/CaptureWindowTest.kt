@@ -131,4 +131,31 @@ class CaptureWindowTest {
         assertEquals(120, frame.toScreenX(120))
         assertEquals(80, frame.toScreenY(80))
     }
+
+    @Test
+    fun aCandidateWithoutBoundsCannotBePhotographed() {
+        // G4: the old code asked a *different* list for the origin and fell back to (0,0) when it was missing, which
+        // is a silent tap offset. The bound now travels with the candidate, and its absence is refused.
+        val noBounds = CaptureWindow.Candidate(windowId = 5, pkg = settings, isApplication = true, index = 0)
+        assertEquals("no origin, no picture", false, noBounds.hasOrigin)
+        val withBounds = CaptureWindow.Candidate(5, settings, true, 0, left = 60, top = 400)
+        assertEquals(true, withBounds.hasOrigin)
+        assertEquals(60, withBounds.left)
+        assertEquals(400, withBounds.top)
+    }
+
+    @Test
+    fun theOriginIsTheCandidatesOwnBoundsNotASecondLookup() {
+        // Two windows, one of them chosen: the picture's origin must be the chosen one's bounds. A second lookup by id
+        // against the current display's list is how a virtual display's window got (0,0) and a dialog's tap missed.
+        val chosen = CaptureWindow.choose(
+            listOf(
+                CaptureWindow.Candidate(1, settings, true, 0, left = 0, top = 0),
+                CaptureWindow.Candidate(2, settings, true, 1, left = 60, top = 400),
+            ),
+            allowed = setOf(settings),
+        )
+        assertEquals(2, chosen?.windowId)
+        assertEquals(400, chosen?.top)
+    }
 }

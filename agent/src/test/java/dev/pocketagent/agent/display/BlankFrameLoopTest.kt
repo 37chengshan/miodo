@@ -73,7 +73,7 @@ class BlankFrameLoopTest {
         perReadMs: Long,
         observer: LoopObserver = LoopObserver.NONE,
         blankFrame: (Observation) -> Boolean = { it.windows.isEmpty() },
-        recover: (() -> Boolean)? = null,
+        escape: (() -> EscapedApp.Verdict)? = null,
         turns: Int = 40,
     ): DisplayAgentLoop {
         val time = longArrayOf(0L)
@@ -93,7 +93,7 @@ class BlankFrameLoopTest {
             packageName = pkg,
             emit = { },
             blankFrame = blankFrame,
-            recoverDisplay = recover,
+            watchForEscape = escape,
         )
     }
 
@@ -189,8 +189,20 @@ class BlankFrameLoopTest {
             displayId = display,
             packageName = pkg,
             emit = { },
-            // The first turn has nothing to pull; after the action the guard pulls once.
-            recoverDisplay = { (++guardCalls == 2).also { if (it) current = readable(9) } },
+            // The first turn has nothing to pull; after the action the guard pulls once. Stated as the mechanism
+            // the product uses: EscapedApp judges a listing, the caller moves the task, the loop re-reads.
+            watchForEscape = {
+                if (++guardCalls == 2) {
+                    val guard = EscapedApp(pkg = pkg, ownDisplay = display)
+                    val roots = listOf(dev.pocketagent.m0c.display.TaskMove.RootTask(154, 0, pkg))
+                    val verdict = guard.judge(roots)
+                    check(verdict is EscapedApp.Verdict.PullBack) { "the listing is an escape: $verdict" }
+                    current = readable(9)
+                    EscapedApp.Verdict.Moved(verdict.taskId)
+                } else {
+                    EscapedApp.Verdict.Fine
+                }
+            },
         )
         val result = runBlocking { loop.run("open the shop") }
         assertTrue("the run finished on the pulled-back screen: $result", result is LoopResult.Done)

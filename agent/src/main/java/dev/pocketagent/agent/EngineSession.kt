@@ -2503,18 +2503,6 @@ class EngineSession(
                 )
                 val runVision = visionFor(loopClock)
                 val settlement = SendSettled()
-                // PhoneGo 6be6d1f (MIT): some apps open a page as a NEW_TASK the system hosts on the owner's
-                // screen, so the app leaves this display. Pull it back — at most twice for this run — instead of
-                // following it onto the screen the person is using.
-                val escape = dev.pocketagent.agent.display.VdEscapeGuard(
-                    pkg = p.pkg,
-                    ownDisplay = displayId,
-                    listTasks = { service.listRootTasks() },
-                    moveTask = { id, to -> service.moveTask(id, to) },
-                    // A hand-over is the owner using that screen on purpose; the task must not be moved under them.
-                    handedOver = { handedOverTask != null },
-                    log = { line -> Log.i("EngineSession", line) },
-                )
                 val run = DisplayRun(
                     engine = engineHandle,
                     sendOutcome = settlement.wrap(::finishSend),
@@ -2532,6 +2520,8 @@ class EngineSession(
                         null
                     },
                     handedOver = { handedOverTask != null },
+                    // A3: the capture path photographs the windows of the packages this run may act on, read live.
+                    installAllowed = { reader -> service.allowedForCapture = reader },
                     runId = runId,
                     observer = observer,
                     // The picture path: a page whose tree is withheld (Android 14's accessibilityDataSensitive) is
@@ -2586,7 +2576,6 @@ class EngineSession(
                             }
                         }
                     },
-                    guardDisplay = { escape.check() },
                 )
                 var result = runCatching { settlement.verdict(run.run(userText), p.sendsMessage, observer::onStopped) }.getOrElse {
                     Log.w("EngineSession", "loop failed", it)
@@ -3022,7 +3011,15 @@ class EngineSession(
             dev.pocketagent.agent.display.TextScreenFallback(
                 // E1: the frame carries the window its pixels came from. A main-screen capture is one window, so the
                 // OCR points must be moved by its origin before they can be tapped.
-                captureFrame = { service.captureScreenFrame(displayId, setOf(pkg)) },
+                // A3: the packages the run may drive, read *now* — the set grows as evidence arrives, and a set taken
+                // once here would keep photographing the window of the app the run left.
+                captureFrame = { packages ->
+                    // The loop passes its live set; a caller that passes none (the vision path) still photographs the
+                    // run's own packet rather than every window on the display.
+                    service.captureScreenFrame(displayId, packages.ifEmpty { service.currentAllowedForCapture() })
+                },
+                // A secure window is a protected page, not an absent one: the loop hands it to the owner.
+                captureWasProtected = { service.lastCaptureWasProtected() },
                 // M02: "no picture" has a cause, and the log line that used to say only `no_capture` now names it.
                 captureRefusal = { service.taskFrameRefusal() },
                 ocr = dev.pocketagent.m0c.display.MlKitOcr(),
@@ -3752,15 +3749,6 @@ class EngineSession(
         }
         Log.i("EngineSession", "cross-app send stage pkg=$pkg")
         val settlement = SendSettled()
-        // PhoneGo 6be6d1f (MIT): the same pull as the single-app loop, for the page this stage drives.
-        val escape = dev.pocketagent.agent.display.VdEscapeGuard(
-            pkg = pkg,
-            ownDisplay = displayId,
-            listTasks = { service.listRootTasks() },
-            moveTask = { id, to -> service.moveTask(id, to) },
-            handedOver = { handedOverTask != null },
-            log = { line -> Log.i("EngineSession", line) },
-        )
         return settlement.verdict(DisplayRun(
             engine = engineHandle,
             // The same settlement as a single-app send: delivery is classified from the screen and the ledger
@@ -3776,7 +3764,6 @@ class EngineSession(
             emit = { event -> scope.launch { applyStep(event) } },
             waitForOwner = waitForOwner,
             actionIdPrefix = "vd-send",
-            guardDisplay = { escape.check() },
         ).run(dev.pocketagent.agent.crossapp.CrossAppSendStage.prompt(plan)), sendsMessage = true, onDowngrade = observer::onStopped)
     }
 
@@ -3849,16 +3836,6 @@ class EngineSession(
                 append("Finish with done once the words are in the box; sending is a separate step the owner confirms.")
             }
         }
-        // PhoneGo 6be6d1f (MIT): one guard for this stage — each stage is its own run of the loop, so the two
-        // attempts are the stage's, not the whole cross-app task's.
-        val escape = dev.pocketagent.agent.display.VdEscapeGuard(
-            pkg = input.pkg,
-            ownDisplay = displayId,
-            listTasks = { service.listRootTasks() },
-            moveTask = { id, to -> service.moveTask(id, to) },
-            handedOver = { handedOverTask != null },
-            log = { line -> Log.i("EngineSession", line) },
-        )
         val run = DisplayRun(
             engine = engineHandle,
             planner = planner,
@@ -3871,7 +3848,6 @@ class EngineSession(
             emit = { event -> scope.launch { applyStep(event) } },
             waitForOwner = waitForOwner,
             actionIdPrefix = "vd-s${input.ordinal}",
-            guardDisplay = { escape.check() },
         )
         return when (val result = run.run(prompt)) {
             is dev.pocketagent.agent.display.LoopResult.Done -> {

@@ -288,18 +288,6 @@ internal class DisplayAgentLoop(
      */
     private val blankFrame: (Observation) -> Boolean = { false },
     /**
-     * Pulls the run's task back onto its display when it jumped to the owner's screen.
-     *
-     * PhoneGo 6be6d1f (MIT): some apps open a page as a NEW_TASK activity the system hosts on the default display,
-     * so the app leaves the task's display and lands in front of the owner. The loop pulls it back before reading
-     * (the counter lives in the caller), and only after that gives up does the existing NO_VIEW handback apply.
-     *
-     * Returns true when a pull happened and was verified: the loop then re-reads instead of reusing a settled
-     * observation from the display the app had left. Null keeps the old behaviour for every host/test without a
-     * device layer.
-     */
-    private val recoverDisplay: (() -> Boolean)? = null,
-    /**
      * M06b: the visual fallback for a screen with neither a tree nor readable text.
      *
      * Null keeps every existing replay and test unchanged. A non-null fallback is only consulted when the tree
@@ -405,6 +393,14 @@ internal class DisplayAgentLoop(
         target = packageName,
         ownPackage = ownPackage,
     )
+
+    /**
+     * The packages this run may act on *right now*.
+     *
+     * The set grows on evidence (a tap that opens another package's activity). A capture or a view built from a set
+     * read once at wiring time would keep describing the app the run has already left, so the host reads it live.
+     */
+    fun allowedNow(): Set<String> = allowedPackages.current()
 
     /** M06b: the proven frame for the current turn, if this turn is a vision-only screen. */
     private var visionFrame: dev.pocketagent.agent.vision.FrameOutcome? = null
@@ -605,10 +601,6 @@ internal class DisplayAgentLoop(
                 return LoopResult.HandedBack(LoopHandback.TURNS, done.takeIf { it.isNotEmpty() }?.joinToString("；"))
             }
             if (elapsed.budgetNow() - startAt >= budget.maxDurationMs) return LoopResult.HandedBack(LoopHandback.TIME)
-
-            // A page some apps open as a NEW_TASK lands on the owner's screen (PhoneGo 6be6d1f, MIT): pull it back
-            // before reading. Everything in hand was read from a display the app has left, so it is dropped.
-            if (recoverDisplay?.invoke() == true) pendingObservation = null
 
             // A settled screen from the previous turn is reused: the effect verdict already read it, and reading
             // the tree twice for one moment is both slower and a chance for the two reads to disagree.

@@ -39,7 +39,13 @@ object CaptureWindow {
         val isApplication: Boolean,
         /** Order in the list: later is higher. Both sources print bottom-to-top for windows. */
         val index: Int,
-    )
+        /** The window's top-left in screen pixels, or -1 when the platform would not say. */
+        val left: Int = -1,
+        val top: Int = -1,
+    ) {
+        /** Whether this candidate carries the bounds a cropped picture needs. */
+        val hasOrigin: Boolean get() = left >= 0 && top >= 0
+    }
 
     /** Why there is no window to capture, when there is not. */
     enum class Refusal {
