@@ -696,7 +696,7 @@ internal class ModelDisplayPlanner(
             ToolSpec(
                 "swipe",
                 "Swipe the screen in a direction, for a page whose list ignores scroll or for a horizontal page. " +
-                    "direction is where the content goes: down means further down the page. The points are this " +
+                    "direction is where the content you want is: down = further down the page, up = further up. The points are this " +
                     "screen's own, never yours.",
                 """{"type":"object","properties":{"direction":{"type":"string","enum":["up","down","left","right"]}},"required":["direction"]}""",
             ),
@@ -712,7 +712,7 @@ internal class ModelDisplayPlanner(
                 // measured failure was a model scrolling a search bar. Naming any node still works (the device layer
                 // falls back to a scrollable ancestor or container), but the model should aim at the list.
                 "Scroll a list or container. Give the ref of the scrollable container (a list, a feed, a page), not a " +
-                    "single row or a search bar; direction is where the content goes. If the node cannot scroll, an " +
+                    "single row or a search bar; forward = further down or right, backward = back up or left. If the node cannot scroll, an " +
                     "ancestor is used, and if nothing can scroll you get nothing_to_scroll — use swipe instead.",
                 """{"type":"object","properties":{"ref":{"type":"string"},"direction":{"type":"string","enum":["forward","backward"]}},"required":["ref","direction"]}""",
             ),

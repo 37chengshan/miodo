@@ -73,7 +73,7 @@
     <string name="agent_step_add_event">Opened a new event</string>
     <string name="agent_step_open_settings">Opened a settings page</string>
     <string name="agent_step_tapped_text">Tapped text on screen</string>
-    <string name="agent_step_scrolled_to">Scrolled to “%1$s”</string>
+    <string name="agent_step_scrolled_to">Looked for “%1$s”</string>
     <string name="agent_step_waited_for">Waited for “%1$s”</string>
     <string name="agent_step_waited_gone">Waited for “%1$s” to go</string>
     <string name="agent_refusal_not_installed">it is not installed on this phone</string>

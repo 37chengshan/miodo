@@ -20,6 +20,11 @@ package dev.pocketagent.m0c
  */
 object ScrollTarget {
 
+    /** The platform action for a request's direction. Every scroll went forward until 2026-11-23, "backward" too. */
+    fun actionFor(direction: String): Int =
+        if (direction == "backward") android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        else android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+
     /**
      * One node as this decision needs it: its scrollability, its ancestry, its size — and **which window it is in**.
      *

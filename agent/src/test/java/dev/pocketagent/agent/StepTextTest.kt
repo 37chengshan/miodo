@@ -13,7 +13,7 @@ class StepTextTest {
         assertEquals("Opened a settings page", LoopOutcome.stepText("system:OpenSettings", texts))
         assertEquals("Set an alarm", LoopOutcome.stepText("system:SetAlarm", texts))
         assertEquals("Tapped text on screen", LoopOutcome.stepText("tapText:#3", texts))
-        assertEquals("Scrolled to “Wi-Fi”", LoopOutcome.stepText("scroll_to:Wi-Fi", texts))
+        assertEquals("Looked for “Wi-Fi”", LoopOutcome.stepText("scroll_to:Wi-Fi", texts))
         assertEquals("Waited for “Done” to go", LoopOutcome.stepText("wait_until:Done (gone)", texts))
         listOf("system:SetTimer", "system:AddEvent", "wait_until:Saved").forEach { line ->
             val worded = LoopOutcome.stepText(line, texts)
