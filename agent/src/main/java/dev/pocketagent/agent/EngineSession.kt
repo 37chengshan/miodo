@@ -3920,7 +3920,7 @@ class EngineSession(
             if (steps == task.steps) return@update ui
             // Once the loop acts, what it did is the list: the plan's later steps were a guess made before the
             // screen was read, and leaving them under the real actions shows two versions of the same task.
-            val upcoming = if (event is StepEvent.Appended) emptyList() else task.upcoming
+            val upcoming = if (event is StepEvent.Appended || event is StepEvent.Entered) emptyList() else task.upcoming
             // A verified action after an approval means the owner answered and it happened: the card is no longer
             // waiting on them.
             val answered = event is StepEvent.Appended && ui.waiting is Waiting.Approve
@@ -4065,6 +4065,8 @@ class EngineSession(
                     return@launch
                 }
                 val onMain = displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID
+                // As a one-app task does: the mode pill, the live window and the floating ball all read it.
+                publishScreenStatus(if (onMain) ScreenActual.Main else ScreenActual.Virtual)
                 if (screen.lease != null) startLiveStream(runId, screen.lease, service)
                 val observer = dev.pocketagent.agent.display.RunObserver(
                     store = recordStore,
@@ -4101,6 +4103,7 @@ class EngineSession(
                     // M07b: the verification read is the *display's* front, not one engine's fixed target.
                     observe = { display -> runCatching { service.observeStageDisplay(display, runId, 1L) }.getOrNull() },
                     runStep = { input ->
+                        if (input.ordinal > 0) applyStep(StepEvent.Entered(runId, input.subtask.title))
                         runCrossAppSubtask(service, input.displayId, p, input, runId, observer, wallClock, stagedMeter, goal = userText)
                     },
                     // 5560: a stage that stopped before B left nothing in logcat to say why.

@@ -670,7 +670,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         )
         if (viewerOpen && liveStatus != null && liveTask != null) {
             BackHandler { viewerOpen = false }
-            LiveViewer(liveFrame, liveStream, liveTask.app, liveStatus, onClose = { viewerOpen = false },
+            LiveViewer(liveFrame, liveStream, ui.progress?.app ?: liveTask.app, liveStatus, onClose = { viewerOpen = false },
                 onStop = { session.stop(); viewerOpen = false }, onTakeOver = { offMain { if (session.takeOver()) handedOver = true }; viewerOpen = false },
                 onReview = { viewerOpen = false })
         }
