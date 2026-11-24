@@ -72,6 +72,8 @@ class M0cService : AccessibilityService() {
 
         /** Where the helper dex is pushed. A path the shell can read and a task cannot race us on. */
         const val HELPER_JAR_PATH = "/data/local/tmp/pa-helper.jar"
+        /** The same helper dex, pushed for the atms launch path. */
+        const val LAUNCH_ASSET = "pa-helper.jar"
 
         /** The helper dex inside our own assets; built by `:m0c-lib:buildHelperDex`. */
         const val HELPER_ASSET = "pa-helper.jar"
@@ -1640,6 +1642,29 @@ class M0cService : AccessibilityService() {
      */
     fun helperJarBytes(): ByteArray = assets.open(HELPER_ASSET).use { it.readBytes() }
 
+    /**
+     * Pushes the small atms launch helper once per shell.
+     *
+     * The same dex the display helper runs from, copied to its own path so a launch never depends on a display
+     * having been made. A failed push is not fatal: the caller falls back to `am start --display`, and the log says
+     * which route answered.
+     */
+    private fun pushLaunchHelper(transport: dev.pocketagent.m0c.display.ShellTransport) {
+        if (launchHelperPushed) return
+        runCatching {
+            val bytes = assets.open(LAUNCH_ASSET).use { it.readBytes() }
+            transport.pushFile(
+                dev.pocketagent.m0c.display.LeaseLaunch.ATMS_PROBE_JAR,
+                bytes,
+                timeoutMs = 20_000,
+            )
+            launchHelperPushed = true
+        }.onFailure { Log.w(TAG, "launch-helper push failed: ${it.javaClass.simpleName}") }
+    }
+
+    @Volatile
+    private var launchHelperPushed: Boolean = false
+
     /** Where [dev.pocketagent.m0c.display.pairing.Pairing] keeps the key and certificate it must present again. */
     private fun pairingStoreDir(): String =
         java.io.File(filesDir, "pairing").apply { mkdirs() }.absolutePath
@@ -1739,6 +1764,32 @@ class M0cService : AccessibilityService() {
             return false
         }
         val transport = lease!!.transport!!
+        // The owner using this app in front of them is not a launch to interrupt (Mika inUseOnMainScreen).
+        val roots = runCatching { transport.exec(dev.pocketagent.m0c.display.TaskMove.listCommand(), 5_000) }
+            .getOrNull()
+            ?.let { dev.pocketagent.m0c.display.TaskMove.rootTasks(it) }
+        if (roots != null &&
+            dev.pocketagent.m0c.display.MainScreenUse.judge(roots, pkg, MAIN_DISPLAY_ID, display) ==
+            dev.pocketagent.m0c.display.MainScreenUse.Verdict.IN_USE
+        ) {
+            Log.i(TAG, "launch-refused display=$display pkg=$pkg reason=in_use_on_main")
+            recorder.record("launch-refused", mapOf("display" to display, "reason" to "in_use_on_main"))
+            return false
+        }
+        // atms first: `am start --display` exits 0 on some builds while printing "Error:", and on vivo a cold
+        // launch through it landed on the owner's screen. The helper prints exactly one LAUNCH line.
+        val viaAtms = runCatching {
+            pushLaunchHelper(transport)
+            transport.exec(dev.pocketagent.m0c.display.LeaseLaunch.atmsCommand(display, pkg, activity), 20_000)
+        }.getOrNull()
+        if (viaAtms != null && viaAtms.contains("LAUNCH result=")) {
+            val code = viaAtms.substringAfter("LAUNCH result=").takeWhile { it.isDigit() || it == '-' }.toIntOrNull()
+            Log.i(TAG, "launch display=$display via=atms code=$code pkg=$pkg")
+            recorder.record("launch", mapOf("display" to display, "via" to "atms", "code" to code))
+            if (code != null && code >= 0) return true
+        } else {
+            Log.i(TAG, "launch display=$display via=atms unavailable ${viaAtms?.take(120)?.replace('\n', ' ')}")
+        }
         val output = runCatching { transport.exec(command, timeoutMs = 20_000) }.getOrElse {
             Log.w(TAG, "launch-refused display=$display reason=shell_failed", it)
             recorder.record("launch-refused", mapOf("display" to display, "reason" to "shell_failed"))
