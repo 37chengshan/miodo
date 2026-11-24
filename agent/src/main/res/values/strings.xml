@@ -259,4 +259,5 @@
     <string name="agent_approval_timed_out">一直没等到你的确认，我什么都没发，先停在这里。</string>
     <string name="agent_reason_escaped_to_main">%1$s 跳到了你的主屏，我拉不回来——你先接手，或者把它关掉再让我试一次</string>
     <string name="agent_reason_display_lost">虚拟屏断开了，没法继续</string>
+    <string name="agent_schedule_unknown_reason">遇到了意外的问题</string>
 </resources>

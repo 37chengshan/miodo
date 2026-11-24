@@ -422,6 +422,9 @@ enum class TextKey {
     ScheduleInHours,
     /** "I could not save that plan: %1$s" */
     ScheduleNotSaved,
+
+    /** b18: the fragment used when a plan could not be saved and no specific reason was given. */
+    ScheduleUnknownReason,
     /** "When should I do that? Give me a time, like “tomorrow at 8” or “every day at 8”." */
     ScheduleNeedsTime,
     /** The reason fragments [ScheduleNotSaved] and the chat use for a refusal (one per [PlanValidation]). */

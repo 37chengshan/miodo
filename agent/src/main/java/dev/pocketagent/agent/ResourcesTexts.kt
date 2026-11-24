@@ -186,6 +186,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ScheduleInMinutes -> R.string.agent_schedule_in_minutes
         TextKey.ScheduleInHours -> R.string.agent_schedule_in_hours
         TextKey.ScheduleNotSaved -> R.string.agent_schedule_not_saved
+        TextKey.ScheduleUnknownReason -> R.string.agent_schedule_unknown_reason
         TextKey.ScheduleNeedsTime -> R.string.agent_schedule_needs_time
         TextKey.ScheduleBadTime -> R.string.agent_schedule_bad_time
         TextKey.ScheduleTimePast -> R.string.agent_schedule_time_past

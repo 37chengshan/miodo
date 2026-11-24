@@ -2241,7 +2241,8 @@ class EngineSession(
             dev.pocketagent.trigger.PlanValidation.ConditionTooLong,
             -> texts.text(TextKey.ScheduleTooLong)
         }
-        null -> texts.text(TextKey.ScheduleNotSaved)
+        // A fragment like the others: the caller wraps it in the "I did not save that" sentence.
+        null -> texts.text(TextKey.ScheduleUnknownReason)
     }
 
     private fun plannerMessage(t: Throwable): String = when (AgentLogic.plannerFailureKind(t).also {
