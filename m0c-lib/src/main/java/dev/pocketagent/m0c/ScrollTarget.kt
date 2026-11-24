@@ -20,7 +20,16 @@ package dev.pocketagent.m0c
  */
 object ScrollTarget {
 
-    /** One node as this decision needs it: its scrollability, its ancestry and its size. */
+    /**
+     * One node as this decision needs it: its scrollability, its ancestry, its size — and **which window it is in**.
+     *
+     * [windowId] and [pkg] are not decoration (c12 S1/S2). Without them the "largest container in the window"
+     * fallback searched every application window on the display, so on a split screen, in picture-in-picture, or under
+     * a dialog it could pick a scrollable container belonging to **another app** and scroll that. They also make the
+     * node's identity unambiguous: two `RecyclerView`s in one app share a class name, so an id built from
+     * "viewId or className plus windowId" collides, and a lookup by that string can return the wrong node. The
+     * decision returns a [Choice] naming *the instance it was given*, not a string to be resolved again.
+     */
     data class Node(
         val id: String,
         /** Whether the platform says this node accepts ACTION_SCROLL_FORWARD. */
@@ -31,13 +40,26 @@ object ScrollTarget {
         val height: Int = 0,
         /** The ancestor chain, nearest first. Only nodes that can still be scrolled are candidates from here. */
         val ancestors: List<Node> = emptyList(),
+        /** The window this node lives in. The largest-container fallback never crosses it. */
+        val windowId: Int = 0,
+        /** The app that owns that window. A different package is a different app, whatever the display. */
+        val pkg: String = "",
     ) {
         val area: Long get() = width.toLong() * height.toLong()
+
+        /** Whether [other] is in the same app window as this node: same package, same window id. */
+        fun sameWindowAs(other: Node): Boolean =
+            windowId != 0 && windowId == other.windowId && pkg.isNotEmpty() && pkg == other.pkg
     }
 
     /** What to scroll, or why nothing can be. */
     sealed interface Choice {
-        /** The node to scroll, and how it was reached (for the log and the tests). */
+        /**
+         * The node to scroll.
+         *
+         * [id] is for the log and the tests; the caller uses the *instance* from the tree it walked. Naming an id and
+         * looking it up again is how S2's wrong-node bug happened — two same-class recyclers in one window share an id.
+         */
         data class Scroll(val id: String, val how: How) : Choice
 
         /** Nothing in this window can scroll: the model should swipe, or stop. */
@@ -60,7 +82,17 @@ object ScrollTarget {
         }
         // Nothing above the named node can scroll — the bar at the top of Settings is exactly this. The page still
         // scrolls, so fall back to its largest scrollable container, which is the list the user would drag.
-        val largest = window.filter { it.visible && it.scrollable && it.area > 0 }
+        //
+        // **Scoped to the node's own window and package** (c12 S1). A display can hold several application windows —
+        // split screen, picture-in-picture, a dialog's own window — and the largest scrollable thing on the display may
+        // belong to another app. Scrolling that would move a screen this task may not touch at all, so a named node
+        // without a usable window identity gets no fallback: the first two rules are all it has.
+        val scoped = if (named.windowId != 0 && named.pkg.isNotEmpty()) {
+            window.filter { it.sameWindowAs(named) }
+        } else {
+            emptyList()
+        }
+        val largest = scoped.filter { it.visible && it.scrollable && it.area > 0 }
             .maxByOrNull { it.area }
             ?: return Choice.Nothing
         // The node the model named is itself in the window; if it is the largest scrollable one, the first rule would

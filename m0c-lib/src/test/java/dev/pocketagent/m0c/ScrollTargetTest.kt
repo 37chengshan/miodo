@@ -22,7 +22,9 @@ class ScrollTargetTest {
         w: Int = 0,
         h: Int = 0,
         ancestors: List<Node> = emptyList(),
-    ) = Node(id, scrollable, visible, w, h, ancestors)
+        windowId: Int = 7,
+        pkg: String = "com.android.settings",
+    ) = Node(id, scrollable, visible, w, h, ancestors, windowId, pkg)
 
     @Test
     fun aScrollableNodeIsUsedAsNamed() {
@@ -103,6 +105,52 @@ class ScrollTargetTest {
         val gone = node("gone", visible = false, ancestors = listOf(list))
 
         assertEquals(Choice.Scroll("list", Choice.How.ANCESTOR), ScrollTarget.choose(gone, listOf(list)))
+    }
+
+    // ---- c12 S1: the fallback never crosses into another app's window -------------------------------------
+
+    @Test
+    fun theLargestFallbackStaysInTheNamedNodesOwnWindow() {
+        // Split screen: two application windows on one display, and the other app's list is bigger. Scrolling it would
+        // move a screen this task may not touch at all.
+        val theirs = node("their-list", scrollable = true, w = 2000, h = 4000, windowId = 11, pkg = "com.other.app")
+        val bar = node("bar", windowId = 7, pkg = "com.android.settings")
+
+        assertEquals(
+            "the larger container in another window must not be chosen",
+            Choice.Nothing,
+            ScrollTarget.choose(bar, listOf(theirs, bar)),
+        )
+    }
+
+    @Test
+    fun aSameWindowSamePackageContainerIsStillFound() {
+        val ours = node("our-list", scrollable = true, w = 1000, h = 2000, windowId = 7, pkg = "com.android.settings")
+        val bar = node("bar", windowId = 7, pkg = "com.android.settings")
+
+        assertEquals(
+            Choice.Scroll("our-list", Choice.How.LARGEST_CONTAINER),
+            ScrollTarget.choose(bar, listOf(ours, bar)),
+        )
+    }
+
+    @Test
+    fun aDifferentPackageInTheSameWindowIdIsStillRefused() {
+        // Window ids are per-display counters; a rebuilt window can reuse a number. The package is the other half of
+        // the identity, so both must match.
+        val impostor = node("list", scrollable = true, w = 1000, h = 2000, windowId = 7, pkg = "com.other.app")
+        val bar = node("bar", windowId = 7, pkg = "com.android.settings")
+
+        assertEquals(Choice.Nothing, ScrollTarget.choose(bar, listOf(impostor, bar)))
+    }
+
+    @Test
+    fun aNamedNodeWithNoWindowIdentityGetsNoFallback() {
+        // c12 S1's last clause, literally: no window id means the ancestor chain is all it has.
+        val list = node("list", scrollable = true, w = 1000, h = 2000, windowId = 0, pkg = "")
+        val bar = node("bar", windowId = 0, pkg = "")
+
+        assertEquals(Choice.Nothing, ScrollTarget.choose(bar, listOf(list, bar)))
     }
 
     @Test

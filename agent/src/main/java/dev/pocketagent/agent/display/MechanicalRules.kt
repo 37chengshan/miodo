@@ -46,8 +46,14 @@ object MechanicalRules {
      * a rule added to the engine later gets the safe treatment until somebody classifies it. A blacklist would make
      * every new refusal silently automatic.
      *
-     * Nothing that may have had an effect belongs here. `UNKNOWN` and `DISPATCHED` are filtered before this map is
-     * consulted (see [classify]), so an unconfirmed send can never become an automatic retry.
+     * Two things keep a reason out of this table, and the second one was learned the hard way (c12 S3):
+     *  1. **It may have had an effect.** `UNKNOWN` and `DISPATCHED` are filtered before this map is consulted (see
+     *     [classify]), so an unconfirmed send can never become an automatic retry.
+     *  2. **It is a safety decision.** Anything produced by a sensitivity, ownership or consent judgement is a
+     *     person's answer, never a machine's: retrying it would re-ask the model to find a way around a check that
+     *     just refused it. `became_sensitive_at_commit` and `stale_epoch` were both in the first version of this
+     *     table and both were removed for that reason — the first *is* a sensitivity verdict, and the second is an
+     *     ownership verdict about an approval that belonged to another epoch.
      */
     private val RETRYABLE: Map<String, String> = mapOf(
         // The container the model named cannot scroll. The loop's answer is "try another target", and the scroll fix
@@ -66,8 +72,6 @@ object MechanicalRules {
         "node_target_missing_at_rebind" to "the screen changed before the action; read it again",
         // The screen moved between the model's read and its action. Not a duplicate: nothing was dispatched.
         "stale_plan" to "the screen moved while you were deciding; read it again before acting",
-        "stale_epoch" to "the screen was re-read; act on what is in front of you now",
-        "became_sensitive_at_commit" to "that control needs the owner; choose a different step",
         // The observation the step was planned against is no longer current.
         "observation_stale" to "the screen was re-read; act on what is in front of you now",
         "observation_wrong_epoch" to "the screen was re-read; act on what is in front of you now",
