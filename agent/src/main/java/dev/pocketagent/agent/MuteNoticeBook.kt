@@ -8,6 +8,10 @@ import dev.pocketagent.secrets.KeyValueStore
  * tt, 2026-11-23: muting is the app's own job; when it truly cannot be done, say so once for that app rather than
  * on every task. The device layer decides *whether* an attempt failed (see `MuteOutcome`); this decides whether that
  * failure earns a sentence this time.
+ * tt, 2026-11-23: muting must work; if it truly cannot, say it once. The first version of this was once per
+ * app, which on a phone with a channel that fails for every app still produced one sentence per app — the noise
+ * the rule exists to stop. The question the owner actually asked is "is this a thing that works here", and its
+ * answer does not change between apps.
  *
  * A plain [KeyValueStore] rather than `SharedPreferences` so the rule is testable on the JVM, and the app passes
  * the same `app` prefs file its own switches live in.
