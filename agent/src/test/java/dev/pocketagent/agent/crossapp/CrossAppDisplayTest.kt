@@ -1,69 +1,67 @@
 package dev.pocketagent.agent.crossapp
 
-import dev.pocketagent.agent.RunMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * b13: a **staged** (multi-app) task follows the same three-mode display rule as a single-app one.
+ * b13b H1/H6: the staged path must **read** the display decision, not make a second one.
  *
- * The device failure was `open Clock then Settings…` on 5560: the hidden display could not be made
- * (`no_transport`), and the staged path failed outright — never asking, although a single-app task in Auto asks
- * through the same card. tt's rule is one rule: Auto prefers the hidden display and asks if it cannot be made;
- * VirtualOnly stops and says so; Foreground runs on the owner's screen.
+ * `startTaskDisplay` already asked the owner in Auto, and returns `run = true, fellBackToMain = true, lease = null`
+ * when they said yes. The first version of this class answered `Ask` for that shape, `displayFor(Ask)` was null, and
+ * the task was refused *after* the owner agreed. The values below are the three real `TaskScreen` shapes.
  */
 class CrossAppDisplayTest {
 
+    /** `TaskScreen(run = true, release = …, lease = …)`: a hidden display was made. */
+    private fun virtual(displayId: Int = 4) =
+        CrossAppDisplay.whereOf(run = true, hasLease = true, virtualDisplayId = displayId)
+
+    /** `TaskScreen(run = true, fellBackToMain = true)`: Auto asked and the owner agreed. */
+    private fun fellBack() = CrossAppDisplay.whereOf(run = true, hasLease = false, virtualDisplayId = 0)
+
+    /** `TaskScreen(run = true)` from Foreground mode: the owner's screen by request. */
+    private fun foreground() = CrossAppDisplay.whereOf(run = true, hasLease = false, virtualDisplayId = 0)
+
+    /** `TaskScreen(run = false)`: nothing may run. */
+    private fun refused() = CrossAppDisplay.whereOf(run = false, hasLease = false, virtualDisplayId = 0)
+
     @Test
-    fun autoWithAHiddenDisplayRunsThere() {
-        assertEquals(CrossAppDisplay.Plan.Virtual, CrossAppDisplay.forStart(RunMode.Auto, virtualMade = true))
-        assertEquals(4, CrossAppDisplay.displayFor(CrossAppDisplay.Plan.Virtual, virtualDisplay = 4))
+    fun anOwnerWhoAgreedRunsOnTheirScreen() {
+        // The device failure: this answered "ask" and the task was refused after the answer was already yes.
+        assertEquals(CrossAppDisplay.Where.Main, fellBack())
+        assertEquals(0, CrossAppDisplay.displayFor(fellBack(), virtualDisplayId = 0))
     }
 
     @Test
-    fun autoWithNoHiddenDisplayAsksInsteadOfFailing() {
-        // The bug: this answered "fail" without ever showing the question.
-        assertEquals(CrossAppDisplay.Plan.Ask, CrossAppDisplay.forStart(RunMode.Auto, virtualMade = false))
-        assertNull("nothing runs until the owner answers", CrossAppDisplay.displayFor(CrossAppDisplay.Plan.Ask, 0))
+    fun aHiddenDisplayRunsThere() {
+        assertEquals(CrossAppDisplay.Where.Virtual, virtual())
+        assertEquals(4, CrossAppDisplay.displayFor(virtual(displayId = 4), virtualDisplayId = 4))
     }
 
     @Test
-    fun autoThatGotAYesRunsOnTheOwnersScreen() {
-        assertEquals(0, CrossAppDisplay.displayFor(CrossAppDisplay.Plan.Main, virtualDisplay = 0))
+    fun foregroundRunsOnTheOwnersScreen() {
+        assertEquals(CrossAppDisplay.Where.Main, foreground())
+        assertEquals(0, CrossAppDisplay.displayFor(foreground(), virtualDisplayId = 0))
     }
 
     @Test
-    fun virtualOnlyNeverAsksAndNeverTakesTheOwnersScreen() {
-        assertEquals(CrossAppDisplay.Plan.Stop, CrossAppDisplay.forStart(RunMode.VirtualOnly, virtualMade = false))
-        assertNull(CrossAppDisplay.displayFor(CrossAppDisplay.Plan.Stop, 0))
-        // Even mid-run, a degrade stops: this mode exists so a hidden-screen loss cannot become a task in front of
-        // someone.
-        assertEquals(CrossAppDisplay.Plan.Stop, CrossAppDisplay.forDegrade(RunMode.VirtualOnly))
+    fun aRefusedScreenRunsNothing() {
+        assertNull(refused())
+        assertNull(CrossAppDisplay.displayFor(refused(), virtualDisplayId = 0))
     }
 
     @Test
-    fun foregroundRunsOnTheOwnersScreenWithoutAsking() {
-        assertEquals(CrossAppDisplay.Plan.Main, CrossAppDisplay.forStart(RunMode.Foreground, virtualMade = false))
-        assertEquals(CrossAppDisplay.Plan.Main, CrossAppDisplay.forDegrade(RunMode.Foreground))
-    }
-
-    @Test
-    fun aLeaseThatDidNotResolveIsNotAHiddenDisplay() {
-        // `startTaskDisplay` can hand back a lease whose task landed on MAIN; treating that as "virtual made" is how
-        // the staged path used to drive a screen it did not own.
+    fun aLeaseWhoseTaskLandedOnMainIsNotAHiddenDisplay() {
+        // `startTaskDisplay` can hand back a lease whose task resolved to MAIN; driving that as "virtual" is how the
+        // staged path would act on a screen it does not own.
         assertEquals(
-            CrossAppDisplay.Plan.Ask,
-            CrossAppDisplay.forStart(RunMode.Auto, virtualMade = false),
+            CrossAppDisplay.Where.Main,
+            CrossAppDisplay.whereOf(run = true, hasLease = true, virtualDisplayId = 0),
         )
         assertNull(
-            "a 'virtual' plan whose display is MAIN has nowhere to run",
-            CrossAppDisplay.displayFor(CrossAppDisplay.Plan.Virtual, virtualDisplay = 0),
+            "a 'virtual' answer with no real display has nowhere to run",
+            CrossAppDisplay.displayFor(CrossAppDisplay.Where.Virtual, virtualDisplayId = 0),
         )
-    }
-
-    @Test
-    fun aMidRunDegradeInAutoAsksTheSameQuestionAsAtTheStart() {
-        assertEquals(CrossAppDisplay.Plan.Ask, CrossAppDisplay.forDegrade(RunMode.Auto))
     }
 }

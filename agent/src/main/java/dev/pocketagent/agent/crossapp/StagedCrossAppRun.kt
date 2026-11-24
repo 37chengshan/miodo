@@ -49,9 +49,11 @@ class StagedCrossAppRun(
     private val runId: String,
     private val plan: AgentPlan,
     private val allowed: AllowedApps,
-    private val displayId: Int,
+    /** b13b H4: the display the stages run on; swappable so the same state continues elsewhere. */
+    @Volatile
+    private var displayId: Int,
     private val now: () -> Long,
-    private val launch: (pkg: String) -> Boolean,
+    private val launch: suspend (pkg: String) -> Boolean,
     private val observe: () -> Observation?,
     private val runStep: suspend (StepInput) -> StepOutcome,
     private val factsOf: (Observation) -> List<ObservedFact> = { observation ->
@@ -67,6 +69,13 @@ class StagedCrossAppRun(
             }
     },
     private val log: (String) -> Unit = {},
+    /**
+     * b13b H10: our own package, so the agent's chat being in front is not mistaken for the owner's app.
+     *
+     * Null keeps every existing caller unchanged: the "some other app is in front" rule then has one fewer exclusion,
+     * which is what a test with no session wants.
+     */
+    private val ownPackage: String? = null,
 ) {
 
     /** One step's prompt input: the verified slots it needs, the missing ones, and the app being read. */
@@ -111,6 +120,14 @@ class StagedCrossAppRun(
              * of restarting).
              */
             val doneStages: Int = 0,
+            /**
+             * b13b H5: true when the stage in progress had already sent an action to the screen.
+             *
+             * Such a stage may have had its effect, so it must not be run again on the owner's screen: the honest
+             * answer is to stop and say so. Only a failure that happened *before* any dispatch (the launch never
+             * showed the app, the engine was never built) may be continued.
+             */
+            val dispatched: Boolean = false,
         ) : Result
         data object Cancelled : Result
         data class Refused(val problem: CrossAppProblem) : Result
@@ -118,14 +135,38 @@ class StagedCrossAppRun(
 
     private val state = CrossAppRunState(runId, plan.subtasks, allowed, displayId, now)
 
-    /** The one display this staged run is bound to; a switch never changes it. */
-    val display: Int get() = state.displayId
+    /**
+     * The display this staged run is bound to.
+     *
+     * b13b H4: a degrade moves the *same* run to the owner's screen. The slots, the run id, the approved set and the
+     * stage index all live in [state], so nothing is re-derived and a stage that already ran is not replayed.
+     */
+    val display: Int get() = displayId
+
+    /**
+     * Continue on another display (the owner's screen, after they agreed to a degrade).
+     *
+     * The front app is forgotten because the new screen has its own; everything that is evidence (slots, run id,
+     * progress) stays. Returns false when there is nothing left to run, so a caller cannot pretend a finished plan
+     * was continued.
+     */
+    fun resumeOn(newDisplayId: Int): Boolean {
+        if (state.index >= plan.subtasks.size) return false
+        displayId = newDisplayId
+        currentFront = ""
+        log("cross-app resume display=$newDisplayId from=${state.index}")
+        return true
+    }
 
     @Volatile
     private var cancelled = false
 
     /** How many stage runs this task has started; see [StepInput.ordinal]. */
     private var stageRuns = 0
+
+    /** b13b H5: true once the stage in progress has been handed to the loop (it may have acted). */
+    @Volatile
+    private var dispatchedThisStage: Boolean = false
 
     /** The app this run believes is in front; empty before the first verified launch. */
     @Volatile
@@ -156,6 +197,21 @@ class StagedCrossAppRun(
             // The same display, a new front app. Verification is the launch's own postcondition: a task never
             // plans against a screen that is not the app it is about to touch. Every step observes again — a page
             // that scrolled or a stage whose app was replaced must not reuse the previous screen's refs.
+            // b13b H10: between stages, the owner may have gone somewhere else. If what is in front is an app we
+            // never drove and never asked for, that is their app — the run hands back instead of opening over it.
+            //
+            // Deliberately narrow: on the *first* stage there is no "previous app" to compare with, and after a
+            // move to the owner's screen (`currentFront` cleared) the screen is expected to show something else. So
+            // the rule only runs when the run has already driven an app on this display.
+            if (displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID && currentFront.isNotBlank()) {
+                val front = runCatching { observe() }.getOrNull()?.let { ObservationFacts.foregroundPackage(it) }
+                if (front != null && front.isNotBlank() &&
+                    front != step.pkg && front != currentFront && front != ownPackage
+                ) {
+                    log("cross-app other-app-in-front pkg=$front wanted=${step.pkg} previous=$currentFront")
+                    return Result.NeedsOwner(front, CrossAppProblem.OtherAppInFront)
+                }
+            }
             if (currentFront != step.pkg && !launch(step.pkg)) {
                 return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false, doneStages = state.index)
             }
@@ -170,13 +226,19 @@ class StagedCrossAppRun(
             state.observeScreen(step.pkg, screen.elements.map { it.ref }.toSet())
             val slots = state.plannerView(now())
             val missing = step.needs.mapNotNull { need -> need.slot.raw.takeIf { state.slot(need.slot, now()) == null } }.toSet()
+            // H5: from here on this stage may touch the screen. Any failure after this point is "may have had an
+            // effect" and must not be replayed elsewhere.
+            dispatchedThisStage = true
             val outcome = runStep(StepInput(step, step.pkg, slots, missing, screen, ordinal = stageRuns++))
             when (outcome) {
                 StepOutcome.Cancelled -> {
                     cancelled = true
                     return Result.Cancelled
                 }
-                is StepOutcome.Failed -> return Result.Failed(outcome.problem, state.verified(), outcome.reconcile, doneStages = state.index)
+                is StepOutcome.Failed -> return Result.Failed(
+                    outcome.problem, state.verified(), outcome.reconcile,
+                    doneStages = state.index, dispatched = dispatchedThisStage,
+                )
                 is StepOutcome.Completed -> {
                     if (cancelled) return Result.Cancelled
                     val after = observe() ?: return Result.Failed(
@@ -184,6 +246,9 @@ class StagedCrossAppRun(
                         state.verified(),
                         reconcile = !outcome.effectConfirmed,
                         doneStages = state.index,
+                        // The step completed, so it certainly dispatched; with effectConfirmed the effect is unknown
+                        // but it happened, and without it the slot still cannot be trusted from a replay.
+                        dispatched = true,
                     )
                     val facts = factsOf(after)
                     when (val handoff = state.advance(
@@ -192,6 +257,8 @@ class StagedCrossAppRun(
                     )) {
                         is HandoffResult.Next -> {
                             log("cross-app next pkg=${handoff.subtask.pkg} fresh=${handoff.freshObservation}")
+                            // A new stage has not been dispatched yet.
+                            dispatchedThisStage = false
                             continue
                         }
                         is HandoffResult.Done -> return Result.Completed(handoff.slots)
