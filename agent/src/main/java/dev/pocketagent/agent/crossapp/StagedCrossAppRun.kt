@@ -103,6 +103,14 @@ class StagedCrossAppRun(
             val problem: CrossAppProblem,
             val verified: Map<String, String>,
             val reconcile: Boolean,
+            /**
+             * b13: how many stages finished, in order, before this one failed.
+             *
+             * A continuation on the owner's screen starts at this index: a stage that already ran is **never**
+             * replayed, because its side effect may have happened (the whole reason a mid-run degrade asks instead
+             * of restarting).
+             */
+            val doneStages: Int = 0,
         ) : Result
         data object Cancelled : Result
         data class Refused(val problem: CrossAppProblem) : Result
@@ -149,14 +157,14 @@ class StagedCrossAppRun(
             // plans against a screen that is not the app it is about to touch. Every step observes again — a page
             // that scrolled or a stage whose app was replaced must not reuse the previous screen's refs.
             if (currentFront != step.pkg && !launch(step.pkg)) {
-                return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false)
+                return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false, doneStages = state.index)
             }
             val screen = awaitFront(step.pkg)
             if (cancelled) return Result.Cancelled
             if (screen == null) {
                 log("cross-app front-unverified pkg=${step.pkg}")
                 currentFront = ""
-                return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false)
+                return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false, doneStages = state.index)
             }
             currentFront = step.pkg
             state.observeScreen(step.pkg, screen.elements.map { it.ref }.toSet())
@@ -168,13 +176,14 @@ class StagedCrossAppRun(
                     cancelled = true
                     return Result.Cancelled
                 }
-                is StepOutcome.Failed -> return Result.Failed(outcome.problem, state.verified(), outcome.reconcile)
+                is StepOutcome.Failed -> return Result.Failed(outcome.problem, state.verified(), outcome.reconcile, doneStages = state.index)
                 is StepOutcome.Completed -> {
                     if (cancelled) return Result.Cancelled
                     val after = observe() ?: return Result.Failed(
                         CrossAppProblem.SlotMissing,
                         state.verified(),
                         reconcile = !outcome.effectConfirmed,
+                        doneStages = state.index,
                     )
                     val facts = factsOf(after)
                     when (val handoff = state.advance(
@@ -189,7 +198,9 @@ class StagedCrossAppRun(
                         is HandoffResult.NeedsOwner ->
                             return Result.NeedsOwner(handoff.pkg, handoff.problem)
                         is HandoffResult.Failed ->
-                            return Result.Failed(handoff.problem, handoff.verified, handoff.reconcile)
+                            return Result.Failed(
+                                handoff.problem, handoff.verified, handoff.reconcile, doneStages = state.index,
+                            )
                         is HandoffResult.Refused -> return Result.Refused(handoff.problem)
                     }
                 }

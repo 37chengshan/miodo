@@ -283,4 +283,47 @@ class CrossAppRunTest {
             gate.prompt?.state,
         )
     }
+
+    @Test
+    fun aFailureCarriesHowManyStagesFinished() = runBlocking {
+        // b13 item 4: a continuation on the owner's screen starts after the finished stages. Without this number the
+        // only options are "replay them" (a side effect twice) or "throw the evidence away"; both are wrong.
+        val steps = plan(
+            subtask("A", pkgA, produces = SlotName("body")),
+            subtask("B", pkgB, needs = listOf(SlotNeed(SlotName("body"), SlotShape.TEXT))),
+        )
+        // The produced value has to be on the screen: evidence, not the model's claim.
+        val fake = Fake(
+            AllowedApps(setOf(pkgA, pkgB)), steps,
+            mapOf(pkgA to screen(pkgA, "hello" to "a1"), pkgB to screen(pkgB)),
+        ) { f, input ->
+            when (input.ordinal) {
+                0 -> StagedCrossAppRun.StepOutcome.Completed(claimed = mapOf(SlotName("body") to "hello"))
+                // The second stage's screen never comes up: the display went away mid-run.
+                else -> {
+                    f.front = null
+                    StagedCrossAppRun.StepOutcome.Failed(CrossAppProblem.SlotMissing, reconcile = false)
+                }
+            }
+        }
+
+        val result = fake.run()
+        val failed = result as StagedCrossAppRun.Result.Failed
+        assertEquals("one stage finished and must not be replayed", 1, failed.doneStages)
+        assertFalse("and nothing was sent", failed.reconcile)
+        assertEquals("the finished stage's evidence is kept", setOf("body"), failed.verified.keys)
+    }
+
+    @Test
+    fun aFailureAtTheFirstStageCarriesZero() = runBlocking {
+        val steps = plan(subtask("A", pkgA, produces = SlotName("body")))
+        // The app never comes up at all: this stage fails before producing anything.
+        val fake = Fake(AllowedApps.of(steps), steps, mapOf(pkgA to screen(pkgA))) { f, _ ->
+            f.front = null
+            StagedCrossAppRun.StepOutcome.Failed(CrossAppProblem.SlotMissing, reconcile = false)
+        }
+
+        val failed = fake.run() as StagedCrossAppRun.Result.Failed
+        assertEquals(0, failed.doneStages)
+    }
 }

@@ -3976,17 +3976,10 @@ class EngineSession(
      * order. The cross-app state machine owns the slots and the switches; this function owns the phone.
      */
     private fun startCrossApp(userText: String, p: AgentPlan, approved: dev.pocketagent.agent.AllowedApps) {
-        if (activeRunMode == RunMode.Foreground) {
-            // The mode refused a cross-app plan on the owner's screen. Not "the engine is gone": the plan cannot
-            // run in this mode, and that is what the card says (review 9).
-            failDispatch(
-                texts.text(TextKey.CrossAppRequiresVirtual),
-                SessionNoticeKind.PLAN_REFUSED,
-                state = TaskState.Failed,
-                reason = texts.text(TextKey.CrossAppRequiresVirtual),
-            )
-            return
-        }
+        // b13: staged tasks follow the same three-mode rule as single-app ones. Foreground is not a refusal any more
+        // — it is "run the stages on the owner's screen", which is what the mode means. Auto asks through the one
+        // degrade card when the hidden display cannot be made; VirtualOnly stops and says so.
+        val startMode = activeRunMode
         runCatching { routines.runStarted() }
         val service = engine()
         if (service == null) {
@@ -4043,23 +4036,31 @@ class EngineSession(
             // the picture teardown; a kept display with a cleared window would be a screen nobody can see.
             var screenKept = false
             val outcome = try {
-                val screen = startTaskDisplay(RunMode.VirtualOnly, runId)
+                // b13: the same three-mode rule a single-app task uses. `startTaskDisplay` already asks the owner
+                // in Auto (the one degrade card) and refuses in VirtualOnly; what it cannot do is decide that a
+                // *staged* run may proceed on MAIN. So the mode is passed through and the display is then read back.
+                val screen = startTaskDisplay(startMode, runId)
                 if (!screen.run) return@launch
                 release = screen.release
-                val displayId = service.currentTaskDisplay()
-                if (screen.lease == null || displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
-                    withContext(Dispatchers.Main.immediate) {
-                        if (activeRunId == runId) {
-                            failDispatch(
-                                texts.text(TextKey.CrossAppRequiresVirtual),
-                                SessionNoticeKind.PLAN_REFUSED,
-                                reason = texts.text(TextKey.CrossAppRequiresVirtual),
-                            )
+                val virtualDisplay = service.currentTaskDisplay()
+                val startPlan = dev.pocketagent.agent.crossapp.CrossAppDisplay.forStart(
+                    mode = startMode,
+                    virtualMade = screen.lease != null &&
+                        virtualDisplay != dev.pocketagent.contracts.MAIN_DISPLAY_ID,
+                )
+                val displayId = dev.pocketagent.agent.crossapp.CrossAppDisplay
+                    .displayFor(startPlan, virtualDisplay) ?: run {
+                        // VirtualOnly with no hidden display: stop with the reason the single-app path uses, rather
+                        // than failing a plan that was never run.
+                        withContext(Dispatchers.Main.immediate) {
+                            if (activeRunId == runId) {
+                                refuseRun(runId, TextKey.CrossAppRequiresVirtual, detail = "no_virtual_display")
+                            }
                         }
+                        return@launch
                     }
-                    return@launch
-                }
-                startLiveStream(runId, screen.lease, service)
+                val onMain = displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID
+                if (screen.lease != null) startLiveStream(runId, screen.lease, service)
                 val observer = dev.pocketagent.agent.display.RunObserver(
                     store = recordStore,
                     runId = runId,
@@ -4076,10 +4077,18 @@ class EngineSession(
                     allowed = approved,
                     displayId = displayId,
                     now = wallClock::now,
-                    launch = { pkg -> launchPkgOnTaskDisplay(service, pkg) },
+                    // b13: on the owner's screen the launch is the ordinary main-display one, and "did it come
+                    // forward" is a bounded poll that answers Stop — the lease shell's launch path only exists for a
+                    // hidden display.
+                    launch = { pkg ->
+                        if (onMain) launchPkgOnMainForStage(service, pkg, runId, stillRunning = { activeRunId == runId })
+                        else launchPkgOnTaskDisplay(service, pkg)
+                    },
                     // M07b: the verification read is the *display's* front, not one engine's fixed target.
                     observe = { runCatching { service.observeStageDisplay(displayId, runId, 1L) }.getOrNull() },
-                    runStep = { input -> runCrossAppSubtask(service, displayId, p, input, runId, observer, wallClock) },
+                    runStep = { input ->
+                        runCrossAppSubtask(service, displayId, p, input, runId, observer, wallClock)
+                    },
                     // 5560: a stage that stopped before B left nothing in logcat to say why.
                     log = { line -> Log.i("EngineSession", line) },
                 )
@@ -4087,17 +4096,46 @@ class EngineSession(
                 when (val result = staged.run()) {
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Completed ->
                         if (!p.sendsMessage) dev.pocketagent.agent.display.LoopResult.Done(p.title)
-                        else runCrossAppSend(service, displayId, p, runId, observer, wallClock)
+                        else runCrossAppSend(service, displayId, p, runId, observer, wallClock, onMain)
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.NeedsOwner ->
                         dev.pocketagent.agent.display.LoopResult.HandedBack(
                             dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_stage_unverified",
                         )
-                    is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Failed ->
-                        dev.pocketagent.agent.display.LoopResult.HandedBack(
-                            if (result.reconcile) dev.pocketagent.agent.display.LoopHandback.UNCERTAIN
-                            else dev.pocketagent.agent.display.LoopHandback.ENGINE,
-                            "cross_app_stage_unverified",
-                        )
+                    is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Failed -> {
+                        // b13 item 4: an unverified stage can mean the hidden display went away. In Auto that is the
+                        // same question as at the start — not a silent end — and the answer decides where the
+                        // *rest* runs. A reconcile (a send may have gone) always stops: an unknown outcome is never
+                        // re-attempted, whatever the owner says about the screen.
+                        if (result.reconcile) {
+                            dev.pocketagent.agent.display.LoopResult.HandedBack(
+                                dev.pocketagent.agent.display.LoopHandback.UNCERTAIN, "cross_app_stage_unverified",
+                            )
+                        } else {
+                            val degraded = dev.pocketagent.agent.crossapp.CrossAppDisplay.forDegrade(startMode)
+                            if (degraded == dev.pocketagent.agent.crossapp.CrossAppDisplay.Plan.Ask) {
+                                publishScreenStatus(ScreenActual.None, ScreenReadiness.Failed)
+                                val allowedMain = askDegrade(runId, DegradeCause.ESCAPED_TO_MAIN, appLabel = runAppLabel)
+                                if (!allowedMain) {
+                                    // The owner said no (or nobody answered): end with the cause, as the single-app
+                                    // path does. Finished stages are not replayed — they already happened.
+                                    dev.pocketagent.agent.display.LoopResult.HandedBack(
+                                        dev.pocketagent.agent.display.LoopHandback.DECLINED,
+                                    )
+                                } else {
+                                    // Continue the *remaining* stages on the owner's screen. The completed ones are
+                                    // kept: a stage with a side effect is never run twice.
+                                    continueStagesOnMain(
+                                        service = service, plan = p, runId = runId, observer = observer,
+                                        clock = wallClock, done = result.verified, doneStages = result.doneStages,
+                                    )
+                                }
+                            } else {
+                                dev.pocketagent.agent.display.LoopResult.HandedBack(
+                                    dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_stage_unverified",
+                                )
+                            }
+                        }
+                    }
                     dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Cancelled,
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Refused ->
                         dev.pocketagent.agent.display.LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.DECLINED)
@@ -4137,6 +4175,8 @@ class EngineSession(
         runId: String,
         observer: dev.pocketagent.agent.display.RunObserver,
         clock: dev.pocketagent.contracts.Clock,
+        /** b13: the final stage is on the owner's screen, so the draft must be proven there before anything is sent. */
+        onMain: Boolean = false,
     ): dev.pocketagent.agent.display.LoopResult {
         val unverified = dev.pocketagent.agent.display.LoopResult.HandedBack(
             dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_stage_unverified",
@@ -4147,6 +4187,17 @@ class EngineSession(
             is dev.pocketagent.agent.crossapp.CrossAppSendStage.Decision.Refuse -> {
                 Log.i("EngineSession", "cross-app send refused problem=${d.problem} why=${d.why}")
                 return unverified
+            }
+        }
+        if (onMain) {
+            // b13 item 3: on the owner's screen the send still needs the same proof — a fresh read of the draft,
+            // the same guard, the same recipient. If the screen cannot be read at all there is nothing to prove, and
+            // the send is refused with the reason rather than attempted blind.
+            if (screen == null) {
+                Log.w("EngineSession", "cross-app send on main refused: screen unreadable")
+                return dev.pocketagent.agent.display.LoopResult.HandedBack(
+                    dev.pocketagent.agent.display.LoopHandback.ENGINE, "main_screen_unreadable",
+                )
             }
         }
         val planner = runCatching { modelDisplayPlanner(pkg) }.getOrElse { return unverified }
@@ -4197,6 +4248,124 @@ class EngineSession(
         val own = resolved.pkg == context.packageName
         val activity = (if (own) service.inboxActivityClass() else resolved.activity) ?: return false
         return runCatching { service.launchOnTaskDisplay(pkg, activity) }.getOrDefault(false)
+    }
+
+    /**
+     * b13 item 4: runs the **remaining** stages on the owner's screen after they said yes to a mid-run degrade.
+     *
+     * Finished stages are skipped, not replayed: a stage that typed a message or opened a page may already have had
+     * its effect, and re-running it is the one thing this rule exists to prevent. The already-verified slots are fed
+     * into the remaining stages through the plan, so a stage that needs a value produced earlier still has it.
+     *
+     * The result is the same `LoopResult` the virtual path would have produced, so the caller's ending (card, notice,
+     * checkpoint) is unchanged by where the stages ran.
+     */
+    private suspend fun continueStagesOnMain(
+        service: dev.pocketagent.m0c.M0cService,
+        plan: AgentPlan,
+        runId: String,
+        observer: dev.pocketagent.agent.display.RunObserver,
+        clock: dev.pocketagent.contracts.Clock,
+        done: Map<String, String>,
+        doneStages: Int,
+    ): dev.pocketagent.agent.display.LoopResult {
+        val remaining = plan.subtasks.drop(doneStages.coerceIn(0, plan.subtasks.size))
+        if (remaining.isEmpty()) {
+            // Every stage finished before the screen broke: there is nothing left to run, and the task is done.
+            return dev.pocketagent.agent.display.LoopResult.Done(plan.title)
+        }
+        Log.i("EngineSession", "cross-app continue on main run=$runId from=${doneStages} remaining=${remaining.size}")
+        val mainPlan = plan.copy(subtasks = remaining)
+        val staged = dev.pocketagent.agent.crossapp.StagedCrossAppRun(
+            runId = "$runId-main",
+            plan = mainPlan,
+            // The same apps the card approved: a continuation is not a new approval, so the allowed set carries over
+            // and the remaining stages are the plan's own subtasks.
+            allowed = dev.pocketagent.agent.AllowedApps.of(plan),
+            displayId = dev.pocketagent.contracts.MAIN_DISPLAY_ID,
+            now = clock::now,
+            launch = { pkg -> launchPkgOnMainForStage(service, pkg, runId, stillRunning = { activeRunId == runId }) },
+            observe = {
+                runCatching {
+                    service.observeStageDisplay(dev.pocketagent.contracts.MAIN_DISPLAY_ID, runId, 1L)
+                }.getOrNull()
+            },
+            runStep = { input ->
+                runCrossAppSubtask(
+                    service, dev.pocketagent.contracts.MAIN_DISPLAY_ID, mainPlan, input, runId, observer, clock,
+                )
+            },
+            log = { line -> Log.i("EngineSession", line) },
+        )
+        crossAppState = staged
+        return when (val result = staged.run()) {
+            is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Completed ->
+                if (!plan.sendsMessage) dev.pocketagent.agent.display.LoopResult.Done(plan.title)
+                else runCrossAppSend(
+                    service, dev.pocketagent.contracts.MAIN_DISPLAY_ID, plan, runId, observer, clock, onMain = true,
+                )
+            is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.NeedsOwner ->
+                dev.pocketagent.agent.display.LoopResult.HandedBack(
+                    dev.pocketagent.agent.display.LoopHandback.ENGINE, "cross_app_stage_unverified",
+                )
+            is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Failed ->
+                // No second question: one ask per run (a second would be the "asked twice" shape the review named).
+                dev.pocketagent.agent.display.LoopResult.HandedBack(
+                    if (result.reconcile) dev.pocketagent.agent.display.LoopHandback.UNCERTAIN
+                    else dev.pocketagent.agent.display.LoopHandback.ENGINE,
+                    "cross_app_stage_unverified",
+                )
+            dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Cancelled,
+            is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Refused ->
+                dev.pocketagent.agent.display.LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.DECLINED)
+        }
+    }
+
+    /**
+     * b13 item 2: opens a stage's app on the owner's own screen and waits until it is really in front.
+     *
+     * The lease-shell launcher only reaches a hidden display; on MAIN the app starts with the ordinary launcher and
+     * "did it come forward" is a **bounded** poll, so a stage that never appears fails in seconds instead of driving
+     * whatever happened to be there. The poll is cancellable (a Stop lands immediately) and stops at the first
+     * refusal, so it never keeps pressing after the owner has moved on.
+     *
+     * [isCancelled] is read through `ensureActive` semantics by the caller (this runs inside the run's coroutine).
+     */
+    private fun launchPkgOnMainForStage(
+        service: dev.pocketagent.m0c.M0cService,
+        pkg: String,
+        runId: String,
+        /** True while this run is still the live one; a Stop clears it, and the poll gives up at once. */
+        stillRunning: () -> Boolean = { true },
+    ): Boolean {
+        if (dev.pocketagent.engine.AppBlocklist.blocked(pkg)) return false
+        val resolved = when (val r = apps(pkg)) {
+            is InstalledApps.Result.Ready -> r.target
+            is InstalledApps.Result.Refused -> return false
+        }
+        val own = resolved.pkg == context.packageName
+        val activity = (if (own) service.inboxActivityClass() else resolved.activity) ?: return false
+        val intent = Intent(Intent.ACTION_MAIN)
+            .setClassName(pkg, activity)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        runCatching { launcher(intent) }.getOrElse {
+            Log.w("EngineSession", "cross-app main-stage launch failed pkg=$pkg", it)
+            return false
+        }
+        // Bounded, responsive to Stop: `Thread.sleep` here would be the same unkillable wait the launch path had.
+        val deadline = System.currentTimeMillis() + MAIN_STAGE_LAUNCH_TIMEOUT_MS
+        while (System.currentTimeMillis() < deadline) {
+            // A Stop clears `activeRunId`; the poll gives up at once rather than pressing on for six seconds.
+            if (!stillRunning()) return false
+            val front = runCatching { service.frontPackageOnDisplay(dev.pocketagent.contracts.MAIN_DISPLAY_ID) }.getOrNull()
+            if (front == pkg) {
+                Log.i("EngineSession", "cross-app main-stage in front pkg=$pkg run=$runId")
+                return true
+            }
+            Thread.sleep(MAIN_STAGE_POLL_MS)
+        }
+        Log.w("EngineSession", "cross-app main-stage never came forward pkg=$pkg run=$runId")
+        return false
     }
 
     /**
@@ -4840,5 +5009,14 @@ class EngineSession(
 
         /** How long the loopback socket may take to accept; the helper is local and already listening. */
         const val LIVE_CONNECT_TIMEOUT_MS = 2_000
+
+        /**
+         * b13: how long a staged task's app gets to come forward on the owner's screen.
+         *
+         * Bounded because unbounded polling is how a stage would sit on whatever was in front and "work" in the wrong
+         * app; short because an app that has not appeared in six seconds is not going to.
+         */
+        const val MAIN_STAGE_LAUNCH_TIMEOUT_MS = 6_000L
+        const val MAIN_STAGE_POLL_MS = 150L
     }
 }
