@@ -301,15 +301,15 @@ class EngineSession(
     private val noticeRowIds = java.util.Collections.synchronizedSet(LinkedHashSet<Long>())
 
     /**
-     * True the first time an app's mute failure is about to be reported, false afterwards.
+     * True the first time a mute failure is about to be reported, false afterwards — for the whole app.
      *
-     * Persisted under the app's own prefs (the same file the owner's switches live in, with its own key), because
-     * "tell them once" must mean once per app rather than once per process: a phone restart would otherwise replay
-     * the same sentence for WeChat on the next task. A store that cannot be written is treated as "already told":
-     * the log still has the attempt, and saying it every time is the behaviour this exists to stop.
+     * tt, 11-23: once, not per app. On a phone whose shell channel fails for everything, per-app meant one
+     * sentence per app opened, which is the noise the rule exists to stop. Persisted under the app's own prefs,
+     * because "once" that resets at the next launch is not once; a store that cannot be written is treated as
+     * already told (the log still has every attempt).
      */
-    private fun muteNoticeOnce(pkg: String): Boolean = runCatching {
-        muteNotices.firstTime(pkg)
+    private fun muteNoticeOnce(): Boolean = runCatching {
+        muteNotices.firstTime()
     }.getOrDefault(false)
 
     /** The persisted "already told" set; see [MuteNoticeBook] and [muteNoticeOnce]. */
@@ -1914,7 +1914,7 @@ class EngineSession(
                         // ever** — not on every task. The set is on disk because "once" that resets at the next
                         // launch is not once. A later success for the same app clears nothing: the sentence was
                         // about that app's first failure, and repeating it later would be the noise it replaces.
-                        if (activeRunId == runId && !onOwnerScreen && muteNoticeOnce(pkg)) {
+                        if (activeRunId == runId && !onOwnerScreen && muteNoticeOnce()) {
                             // A notice about the app, not an answer to the owner: kept out of the replayed
                             // conversation history (G3a) so it cannot become "the last thing that happened".
                             sayNotice(texts.text(key, appLabelFor(pkg, p)))

@@ -48,10 +48,10 @@ class AudioTest {
          */
         override fun run(command: String): ShellOutput {
             if (truncatedReads > 0 && command.contains(" PLAY_AUDIO") && command.contains(" get ")) {
-                // A reply that loses the whole status channel: the text is there, the code never arrives.
+                // A reply the channel cut short: no text and no status, so nothing can be read out of it.
                 commands += command
                 truncatedReads--
-                return ShellOutput("No operations.\n", exitCode = null)
+                return ShellOutput("", exitCode = null)
             }
             val text = exec(command)
             val status = when {
@@ -257,8 +257,8 @@ class AudioTest {
 
     @Test
     fun transientUnparsableReadIsRetriedOnce() {
-        // A busier channel can cut the first reply short (no exit marker). The same question a moment later
-        // is a different answer, and only reads are retried: the mute still starts from a real prior mode.
+        // A busier channel can cut the first reply short (no status). The same question a moment later is a
+        // different answer, and only reads are retried: the mute still starts from the real prior mode.
         val shell = FakeAudio()
         shell.put("com.example.app", "allow")
         shell.truncatedReads = 1
@@ -276,9 +276,10 @@ class AudioTest {
     }
 
     @Test
-    fun aRetriedReadThatAlsoCannotBeReadStillNeverWrites() {
-        // The safety rule is unchanged by the retry: once the second question also fails, there is no prior
-        // mode and therefore no write that could overwrite somebody else's mode later.
+    fun anUnreadablePriorModeIsStillMutedAndRecordedAsDefault() {
+        // H2, tt 11-23: muting is the app's own job. A prior mode we could not read is recorded as `default` and
+        // the mute goes ahead — the old rule (write nothing without a prior) is what left every vivo task noisy
+        // while telling the owner muting had failed.
         val shell = FakeAudio()
         shell.truncatedReads = 2
         val recorded = Recorder()
@@ -286,11 +287,11 @@ class AudioTest {
 
         m.opened("com.example.app")
 
-        assertEquals(listOf(MuteOutcome.OriginalUnknown to "com.example.app"), recorded.outcomes)
-        assertEquals(2, shell.commands.count { it.startsWith("appops get") })
-        assertEquals(0, shell.commands.count { it.startsWith("appops set") })
-        assertTrue(m.held().isEmpty())
-        assertTrue(ledger().isEmpty())
+        assertEquals(listOf(MuteOutcome.Muted to "com.example.app"), recorded.outcomes)
+        assertEquals("a write did happen", 1, shell.commands.count { it.startsWith("appops set") })
+        assertEquals("the restore value is the platform default", "default", ledger()["com.example.app"])
+        assertEquals("and the app is held so the run gives the sound back", setOf("com.example.app"), m.held())
+        assertEquals("two cut-short reads, then the read-back", 3, shell.commands.count { it.startsWith("appops get") })
     }
 
     @Test
@@ -321,9 +322,9 @@ class AudioTest {
     }
 
     @Test
-    fun exitCodeFailureIsNotRetriedIntoAWrite() {
-        // A non-zero exit is the platform's answer, not a moment: asking the same question again changes
-        // nothing, and a failed read must never turn into a write.
+    fun aRefusedReadIsRetriedOnceThenMutedWithADefaultRecord() {
+        // A non-zero exit is the platform's answer, so it is not retried as a read — but H2 says the mute still
+        // happens, with `default` on record (we did not see a mode, so the restore asks for the platform default).
         val shell = FakeAudio()
         shell.failReads = true
         val recorded = Recorder()
@@ -331,9 +332,13 @@ class AudioTest {
 
         m.opened("com.example.app")
 
-        assertEquals(listOf(MuteOutcome.OriginalUnknown to "com.example.app"), recorded.outcomes)
-        assertEquals("one question, not two", 1, shell.commands.count { it.startsWith("appops get") })
-        assertEquals("and it never becomes a write", 0, shell.commands.count { it.startsWith("appops set") })
+        // Every read is refused, so the write cannot be confirmed — but it was attempted, and the record says
+        // "we did not know the prior mode" rather than silently giving up.
+        assertEquals(listOf(MuteOutcome.Unverified to "com.example.app"), recorded.outcomes)
+        // One prior read, then two read-back attempts (the retry added by H2 step 3): every one is refused.
+        assertEquals("the prior read and two read-backs, no extra", 3, shell.commands.count { it.startsWith("appops get") })
+        assertEquals("and the mute still happened", 1, shell.commands.count { it.startsWith("appops set") })
+        assertEquals("default", ledger()["com.example.app"])
     }
 
     @Test
@@ -347,15 +352,15 @@ class AudioTest {
 
         m.opened("com.example.app")
 
-        val line = recorded.lines.single()
+        val line = recorded.lines.first { it.contains("mute outcome=") }
         assertTrue("the failure kind: $line", line.contains("why=ExitCode"))
         assertFalse("the command's output is not in the log: $line", line.contains("appop not found"))
     }
 
     @Test
-    fun aReadThePlatformRefusesIsOriginalUnknownNotNoTransport() {
-        // The channel is there and answers with a failure: a different fact from "no channel", and a different
-        // next step for whoever reads the journal.
+    fun aReadThePlatformRefusesStillMutesAndTheReasonSurvives() {
+        // The channel is there and answers with a failure: a different fact from "no channel". The mute happens
+        // anyway (H2), and the journal still names why the prior mode was unknown.
         val shell = FakeAudio()
         shell.failReads = true
         val recorded = Recorder()
@@ -363,9 +368,13 @@ class AudioTest {
 
         m.opened("com.example.app")
 
-        assertEquals(listOf(MuteOutcome.OriginalUnknown to "com.example.app"), recorded.outcomes)
-        assertFalse("the get was refused, and no set followed it", shell.commands.any { it.startsWith("appops set") })
-        assertTrue(ledger().isEmpty())
+        assertEquals(listOf(MuteOutcome.Unverified to "com.example.app"), recorded.outcomes)
+        assertTrue("the mute went through", shell.commands.any { it.startsWith("appops set") })
+        assertEquals("default", ledger()["com.example.app"])
+        assertTrue(
+            "the log says the read was refused",
+            recorded.lines.any { it.contains("mute outcome=Unverified") && it.contains("why=ExitCode") },
+        )
     }
 
     @Test
