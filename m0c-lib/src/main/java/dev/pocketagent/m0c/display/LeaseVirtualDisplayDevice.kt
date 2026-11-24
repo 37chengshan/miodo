@@ -322,7 +322,8 @@ class LeaseVirtualDisplayDevice(
             lastCaptureRefusal = "recapture_send_refused"
             return null
         }
-        return awaitFrameFile(path, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES)
+        // Same early exit: `recapture` answers `NOFRAME` when the helper holds no picture at all.
+        return awaitFrameFile(path, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES, active = active)
     }
 
     /**
@@ -372,11 +373,24 @@ class LeaseVirtualDisplayDevice(
             // a helper that is already behind.
             log("frame-send-refused, waiting for the file anyway: ${sent.exceptionOrNull()?.message?.take(50)}")
         }
-        return awaitFrameFile(path, timeoutMs = timeoutMs, minBytes = minBytes)
+        return awaitFrameFile(path, timeoutMs = timeoutMs, minBytes = minBytes, active = active)
     }
 
-    /** Reads [path] once the helper has finished writing it, or null when it never appeared. */
-    private suspend fun awaitFrameFile(path: String, timeoutMs: Long, minBytes: Long): ByteArray? {
+    /**
+     * Reads [path] once the helper has finished writing it, or null when it never appeared.
+     *
+     * VD-1124 a15 (2): when the display has not drawn, the helper answers `NOFRAME` immediately — there is no file
+     * to wait for, and waiting out the caller's whole deadline was 2 s (first frame) or 5 s (OCR) of the run's time.
+     * The reply is read *here*, from this command's own buffer, with a zero-length read: nothing else is consumed,
+     * and the `readReply` used by `fps`/`stream`/`stop` is untouched. Any other line is put back is not possible
+     * over this stream, so it is left for the next reader — the file is authoritative either way.
+     */
+    private suspend fun awaitFrameFile(
+        path: String,
+        timeoutMs: Long,
+        minBytes: Long,
+        active: ShellSession? = null,
+    ): ByteArray? {
         val deadline = clock() + timeoutMs
         var lastSize = -1L
         var stableSince = 0L
@@ -392,6 +406,13 @@ class LeaseVirtualDisplayDevice(
             }.getOrNull() ?: -1L
             if (size <= 0) {
                 lastSize = -1L
+                // The helper said "no picture yet" for this very command: end the wait now. A heartbeat or a note
+                // is skipped; anything else is left in the buffer for the next reader.
+                if (active != null && helperSaidNoFrame(active)) {
+                    lastCaptureRefusal = "helper_noframe"
+                    log("frame-refused why=helper_noframe path=$path polls=$polls")
+                    return null
+                }
                 kotlinx.coroutines.delay(200)
                 continue
             }
@@ -461,6 +482,31 @@ class LeaseVirtualDisplayDevice(
          * on a screen nobody can see (measured on vivo: two 45 s waits were the whole run).
          */
         const val OCR_CAPTURE_TIMEOUT_MS = 5_000L
+
+        /** How long the "did the helper say there is no picture" probe waits: enough to drain a buffer, not a wait. */
+        const val NOFRAME_PROBE_MS = 30
+    }
+
+    /**
+     * Whether the next buffered line this helper printed is this command's `NOFRAME`.
+     *
+     * A zero-length read consumes only what has already arrived, so a command in flight is never disturbed; a
+     * heartbeat is skipped and a note is skipped (they are not answers to `frame`). Returns false on anything else,
+     * including "nothing arrived yet".
+     */
+    internal fun helperSaidNoFrame(active: ShellSession): Boolean {
+        repeat(3) {
+            // A short read, not zero: a zero-length window can expire before the first socket read, which is how this
+            // probe would miss a reply that had already arrived. 30 ms is enough to drain what is buffered and too
+            // short to become part of the run's time.
+            val line = runCatching { active.readLine(NOFRAME_PROBE_MS) }.getOrNull() ?: return false
+            when (HelperProtocol.parse(line)) {
+                HelperProtocol.Reply.NoFrame -> return true
+                is HelperProtocol.Reply.Heartbeat, is HelperProtocol.Reply.Note -> Unit
+                else -> return false
+            }
+        }
+        return false
     }
 
     private fun isPng(bytes: ByteArray): Boolean {
