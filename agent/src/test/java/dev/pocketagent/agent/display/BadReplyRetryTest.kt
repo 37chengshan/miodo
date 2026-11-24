@@ -23,7 +23,9 @@ class BadReplyRetryTest {
 
     private class Fails(private val errors: List<LlmError>, private val onFail: () -> Unit = {}) : ChatClient {
         var calls = 0
+        val waits = mutableListOf<Long>()
         override fun start(request: ChatRequest): PendingTurn {
+            waits += request.timeoutMs
             val error = errors.getOrNull(calls++)
             return object : PendingTurn {
                 override fun await(): Turn {
@@ -47,6 +49,13 @@ class BadReplyRetryTest {
             assertTrue("$error", next(client) is DisplayTool.Tap)
             assertEquals("$error", 2, client.calls)
         }
+    }
+
+    @Test
+    fun aCallThatHangsIsGivenUpEarlyTheFirstTime() {
+        val client = Fails(listOf(LlmError.Timeout()))
+        next(client)
+        assertEquals(listOf(30_000L, 60_000L), client.waits)
     }
 
     @Test

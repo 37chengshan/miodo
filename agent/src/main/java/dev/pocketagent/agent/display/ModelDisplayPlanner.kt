@@ -219,10 +219,13 @@ internal class ModelDisplayPlanner(
      * run of ten turns ended on its first bad one. A provider that answered no (key, quota, rate) is not asked twice.
      */
     private fun askTwice(request: ChatRequest, run: kotlin.coroutines.CoroutineContext): dev.pocketagent.llm.Turn = try {
-        client.start(request).await()
+        // Half its time: a call that hangs is asked again while the owner still waits.
+        client.start(request.copy(timeoutMs = request.timeoutMs / 2)).await()
     } catch (e: LlmError) {
-        // The kind only: a message can quote what the provider sent back.
-        DisplayPlanningView.logger("model-failed kind=${e.javaClass.simpleName}" + ((e as? LlmError.Http)?.let { " code=${it.code}" } ?: ""))
+        // The kind and the rule it broke, up to the first thing quoted: what follows can be what the provider sent.
+        DisplayPlanningView.logger("model-failed kind=${e.javaClass.simpleName}" +
+            ((e as? LlmError.Http)?.let { " code=${it.code}" } ?: "") +
+            ((e as? LlmError.Malformed)?.let { " rule=" + it.detail.takeWhile { c -> c.isLetterOrDigit() || c in " .[]_-" }.take(60) } ?: ""))
         if (e !is LlmError.Malformed && e !is LlmError.Empty && e !is LlmError.Truncated && e !is LlmError.Timeout) throw e
         run.ensureActive()
         client.start(request).await()
