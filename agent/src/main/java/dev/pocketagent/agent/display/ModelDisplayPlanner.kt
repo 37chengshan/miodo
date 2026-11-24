@@ -277,9 +277,14 @@ internal class ModelDisplayPlanner(
                 pendingReminder = ModelPrompts.replyReminder(language, talked = false)
                 DisplayTool.Wait
             }
-            // Reminded already and it did it again: treat it as the wait it is, and stop spending turns on it.
-            // No second reminder — that is the loop this exists to prevent.
-            ReplyVerdict.GiveUp -> DisplayTool.Wait
+            // Reminded already and it did it again: the model will not act (c15).
+            //
+            // This used to be `DisplayTool.Wait`, and that was the bug behind the 5560 report: a wait is the model
+            // *asking* for time, so the loop counted each talking turn as a deliberate look at an unchanged screen.
+            // Three of them reached the identical-screen limit and the run ended STRANDED — telling the owner their
+            // phone was stuck when the phone had never been asked to do anything. No second reminder: the reminder
+            // is what the next turn is *for*, and repeating it is the spin it exists to prevent.
+            ReplyVerdict.GiveUp -> DisplayTool.NoAction
         }
     }
 

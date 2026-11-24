@@ -206,6 +206,16 @@ enum class TextKey {
     ReasonModelReply,
 
     /**
+     * "the model kept answering with words but never took an action".
+     *
+     * Candidate copy (approve or replace; it is not in a chat bubble yet):
+     *   en — "The model kept describing what it would do without doing anything, so I stopped it. Nothing was
+     *         changed on the phone."
+     *   zh — "模型一直只说要做什​么，却始终没有真正操作，所以我停下了。手机上什么都没变。"
+     */
+    ReasonModelNoAction,
+
+    /**
      * "this page blocks screenshots, so I cannot see it — you take it from here".
      *
      * A FLAG_SECURE window captures as a flat colour and may withhold its accessibility tree too, so neither of
@@ -226,6 +236,8 @@ enum class TextKey {
     CardModelServerShort,
     CardModelUnreachableShort,
     CardModelReplyShort,
+    /** "the model did not act" */
+    CardModelNoActionShort,
 
     /** "Stopped." — the owner stopped a run that was not asking anything. */
     LoopStopped,

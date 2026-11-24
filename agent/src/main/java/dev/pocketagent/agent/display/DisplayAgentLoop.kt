@@ -149,6 +149,17 @@ enum class LoopHandback {
     MODEL_REPLY,
 
     /**
+     * The model kept answering without a tool call, so nothing was ever done (c15).
+     *
+     * Its own value, and deliberately not [STRANDED]: the screen never stopped changing, the model never asked it to.
+     * The measured 5560 run ended "the screen stopped changing" after two reads of a page that was fine, because a
+     * talking turn was folded into a wait and three waits on one screen read as a stall. What the owner is owed is
+     * the truth — the model did not act — because the next step (a different model, or a plain answer) follows from
+     * that and nothing follows from "your phone is stuck".
+     */
+    MODEL_NO_ACTION,
+
+    /**
      * The screen cannot be read *and* cannot be captured.
      *
      * A page that is secure against screenshots (FLAG_SECURE) gives a capturer one flat colour, and its
@@ -1211,6 +1222,18 @@ internal class DisplayAgentLoop(
                     turns++
                     chargeTurn()
                     afterTurn()
+                }
+                // c15: the model talked instead of acting, after its one reminder. Its own ending, because the
+                // screen is not the problem and no answer was given: the owner is told the model did not act.
+                //
+                // Also the end of the budget question: without this branch a talking model fell through the wait
+                // path, which re-read the same screen and charged no turn, so it could burn every model call the
+                // run had while the loop looked like it was working.
+                DisplayStepResult.NoAction -> {
+                    return LoopResult.HandedBack(
+                        LoopHandback.MODEL_NO_ACTION,
+                        done.takeIf { it.isNotEmpty() }?.joinToString("；"),
+                    )
                 }
                 DisplayStepResult.Wait -> {
                     settle()
