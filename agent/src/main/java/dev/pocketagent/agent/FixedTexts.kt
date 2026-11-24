@@ -38,6 +38,7 @@ object FixedTexts : Texts {
         TextKey.ReasonEngine -> "the phone would not carry out the step"
         TextKey.ReasonUncertain -> "I could not tell whether the last step happened, so I did not repeat it"
         TextKey.ReasonNoView -> "I could not read the screen of ${args.getOrNull(0)}"
+        TextKey.ReasonOtherApp -> "another app came to the front (${args.getOrNull(0)}), and I am not allowed to act there"
         TextKey.ReasonDeclined -> "you didn’t allow it, so I didn’t do it"
         TextKey.ReasonNoLock -> "this phone has no screen lock, so I can’t check it’s you. Set a PIN and try again"
         TextKey.ReasonLocked -> "you did not unlock the phone, so I stopped here. Unlock it and ask me again"

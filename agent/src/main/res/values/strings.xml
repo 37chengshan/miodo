@@ -50,6 +50,7 @@
     <string name="agent_reason_engine">手机不肯执行这一步</string>
     <string name="agent_reason_uncertain">我无法确定上一步是否发生，所以没有重复它</string>
     <string name="agent_reason_no_view">我读不到 %1$s 的屏幕</string>
+    <string name="agent_reason_other_app">前面变成了另一个 app（%1$s），我不能在那里操作</string>
     <string name="agent_reason_declined">你没有允许，这一步我就没做</string>
     <string name="agent_reason_no_lock">这台手机没有设锁屏，我没法确认是你本人。设一个锁屏密码再试</string>
     <string name="agent_loop_stopped">已停止。</string>

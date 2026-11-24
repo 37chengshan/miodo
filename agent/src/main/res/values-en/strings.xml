@@ -50,6 +50,7 @@
     <string name="agent_reason_engine">the phone would not carry out the step</string>
     <string name="agent_reason_uncertain">I could not tell whether the last step happened, so I did not repeat it</string>
     <string name="agent_reason_no_view">I could not read the screen of %1$s</string>
+    <string name="agent_reason_other_app">another app came to the front (%1$s), and I am not allowed to act there</string>
     <string name="agent_reason_declined">you didn’t allow it, so I didn’t do it</string>
     <string name="agent_reason_no_lock">this phone has no screen lock, so I can’t check it’s you. Set a PIN and try again</string>
     <string name="agent_loop_stopped">Stopped.</string>
