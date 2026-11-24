@@ -171,7 +171,7 @@ internal class MascotClip private constructor(
 
     companion object {
         /** Opens [path] (an uncompressed asset: `noCompress += "mp4"`). Throws when no decoder can be had. */
-        fun open(assets: AssetManager, path: String): MascotClip {
+        fun open(assets: AssetManager, path: String, software: Boolean = false): MascotClip {
             val afd = assets.openFd(path)
             val extractor = MediaExtractor()
             try {
@@ -182,7 +182,8 @@ internal class MascotClip private constructor(
                 extractor.selectTrack(track)
                 val format = extractor.getTrackFormat(track)
                 format.setInteger(MediaFormat.KEY_COLOR_FORMAT, android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
-                val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+                val mime = format.getString(MediaFormat.KEY_MIME)!!
+                val codec = if (software) MediaCodec.createByCodecName(softwareDecoder(mime)) else MediaCodec.createDecoderByType(mime)
                 try {
                     codec.configure(format, null, null, 0)
                     codec.start()
@@ -197,6 +198,9 @@ internal class MascotClip private constructor(
                 throw failed
             }
         }
+
+        private fun softwareDecoder(mime: String): String = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos
+            .first { !it.isEncoder && it.isSoftwareOnly && mime in it.supportedTypes }.name
 
         /** A fresh bitmap the clip's frames can be copied into. */
         fun bitmap(): Bitmap = Bitmap.createBitmap(StackedAlpha.SIDE, StackedAlpha.SIDE, Bitmap.Config.ARGB_8888)

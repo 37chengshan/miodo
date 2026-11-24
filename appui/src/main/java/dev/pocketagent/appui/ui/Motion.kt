@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.spring
@@ -171,14 +172,19 @@ fun positionedAt(where: (anchor: IntRect, window: IntSize, layout: LayoutDirecti
 @Composable
 fun MenuScrim(visible: Boolean, hole: IntRect?, cornerDp: Float, dark: Boolean, onDismiss: () -> Unit) {
     if (!visible) return
+    val host = androidx.compose.ui.platform.LocalView.current.rootView
+    val hostW = host.width
+    val hostH = host.height
     Popup(popupPositionProvider = positionedAt { _, _, _, _ -> IntOffset.Zero },
         onDismissRequest = onDismiss,
         // A popup with the platform default width is a *wrapped* window: its content is measured to nothing and
         // the Canvas draws into a zero-sized area, which is why the shade never showed. Full-bleed it is.
-        properties = PopupProperties(focusable = false, usePlatformDefaultWidth = false)) {
+        properties = PopupProperties(focusable = false, usePlatformDefaultWidth = false, clippingEnabled = false)) {
+        // The whole window, system bars included: stopping at them left a bright band above and below the shade.
+        val full = with(androidx.compose.ui.platform.LocalDensity.current) { androidx.compose.ui.unit.DpSize(hostW.toDp(), hostH.toDp()) }
         // The scrim's own place in the window, so the hole can be expressed relative to it (FIX3).
         var scrimAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-        Box(Modifier.fillMaxSize().onGloballyPositioned { scrimAt = it.localToScreen(androidx.compose.ui.geometry.Offset.Zero) }) {
+        Box(Modifier.requiredSize(full).onGloballyPositioned { scrimAt = it.localToScreen(androidx.compose.ui.geometry.Offset.Zero) }) {
             Canvas(Modifier.fillMaxSize()) {
                 val veil = if (dark) 0.30f else 0.08f
                 val shade = Color.Black.copy(alpha = veil)

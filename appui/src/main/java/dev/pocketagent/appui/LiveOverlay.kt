@@ -77,7 +77,9 @@ class LiveOverlay(context: Context) {
     fun bind(session: AgentSession, shown: StateFlow<Boolean>) {
         closeScreen = { session.closeScreen() }
         MainScope().launch {
-            combine(session.state, session.liveFrame, session.liveStream, shown, session.agentScreen) { ui, f, s, inApp, held ->
+            // One combine carries the live pictures already sorted out, so a change of screen alone also closes the window.
+            val pictures = combine(session.liveFrame, session.liveStream, session.screenStatus) { f, s, screen -> livePictures(f, s, screen.actual) }
+            combine(session.state, pictures, shown, session.agentScreen) { ui, (f, s), inApp, held ->
                 stream.value = s; Overlaid(ui, f, inApp, held)
             }.collect { (ui, f, inApp, held) ->
                 val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
@@ -304,3 +306,12 @@ private class EdgeSpring(private var x: Float, private var v: Float, private val
         android.view.Choreographer.getInstance().postFrameCallback(this)
     }
 }
+/**
+ * What the live window may show. A picture of the owner's own screen is never shown in a window on that same screen:
+ * it would hold the window, which holds the picture, and so on without end (tt, vivo 11-23).
+ */
+internal fun livePictures(
+    frame: LiveFrame?, stream: dev.pocketagent.agent.LiveStream?, actual: dev.pocketagent.agent.ScreenActual,
+): Pair<LiveFrame?, dev.pocketagent.agent.LiveStream?> =
+    if (actual == dev.pocketagent.agent.ScreenActual.Main) null to null else frame?.takeIf { it.displayId != android.view.Display.DEFAULT_DISPLAY } to stream
+

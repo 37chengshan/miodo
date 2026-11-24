@@ -223,6 +223,7 @@
     <string name="reply_cancel">取消回复</string>
     <string name="queue_title">接下来做 · %d</string>
     <string name="queue_cancel">撤回：%s</string>
+    <string name="queue_edit">改这一句</string>
     <string name="queue_clear">全部撤回</string>
     <string name="owner_title_captcha">需要你验证一下</string>
     <string name="owner_title_login">需要你登录</string>
