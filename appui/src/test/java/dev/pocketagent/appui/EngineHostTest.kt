@@ -42,4 +42,32 @@ class EngineHostTest {
         assertEquals(RunMode.Foreground, session.activeRunMode)
         session.close()
     }
+
+    /**
+     * c17: a line queued behind a running task starts in the mode the owner chose **with that line**.
+     *
+     * The bug this pins: `send(text, RunOptions(mode))` during a run went into the queue as text only, so the
+     * long-press "this one in the foreground" was replaced by the stored preference when the queue drained. The
+     * preference here is deliberately a different mode from the one the line asks for.
+     */
+    @Test
+    fun `a queued line drains in the mode chosen with it`() {
+        RunModePref.set(app, RunMode.VirtualOnly)
+        val session = engineSession(app, never)
+        // The first send is running (the planner blocks), so this one is queued.
+        session.send("open Clock")
+        session.send("then Settings", RunOptions(RunMode.Foreground))
+        assertEquals(
+            "the first run is the preference",
+            RunMode.VirtualOnly,
+            session.activeRunMode,
+        )
+        // The queued line's own mode is what it carries, not the stored preference.
+        assertEquals(
+            "the queued line keeps its own choice",
+            RunMode.Foreground,
+            session.queued.value.getOrNull(0)?.modeOverride,
+        )
+        session.close()
+    }
 }

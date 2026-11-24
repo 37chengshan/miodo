@@ -1169,7 +1169,7 @@ class EngineSession(
      * The write is what makes a line durable, so the sentence is only said after [FollowUpQueue.add] returned true;
      * a full disk therefore reads "that did not go through" instead of a promise the queue cannot keep.
      */
-    private fun enqueue(text: String, source: QueuedSource) {
+    private fun enqueue(text: String, source: QueuedSource, options: RunOptions = RunOptions()) {
         // A scheduled line keeps the window it was started for, even when it lands here: `startScheduled` consults
         // busy and then sends, and the two are not one lock, so a run that became busy in between would otherwise
         // lose its window and its check — the plan would never learn the outcome.
@@ -1178,6 +1178,9 @@ class EngineSession(
             windowKey = activeWindowKey.takeIf { source == QueuedSource.Scheduled },
             checkGoal = activeCheckGoal.takeIf { source == QueuedSource.Scheduled },
             targetPkg = activePlanPkg.takeIf { source == QueuedSource.Scheduled },
+            // c17: the mode the owner chose for this line survives the queue. A scheduled line has no owner choice,
+            // and its plan's own mode is resolved when it starts, so this stays null for it.
+            modeOverride = options.modeOverride.takeIf { source == QueuedSource.Explicit },
         )
         if (followUps.add(item)) {
             // b10 item 5: a line the owner typed while a task was running says what it is in **one** place — the
@@ -1223,7 +1226,13 @@ class EngineSession(
         } else {
             // The row appears now, once: this is the moment the sentence stops being "queued" and becomes the thing
             // being worked on. A cancelled item never reaches here, so it leaves no trace in the chat.
-            sendInternal(next.text, RunOptions(), addUserRow = true, origin = OwnerInputOrigin.Queue)
+            // c17: the mode chosen with the line, not the preference at drain time.
+            sendInternal(
+                next.text,
+                dev.pocketagent.agent.queue.QueueDrain.runOptions(next),
+                addUserRow = true,
+                origin = OwnerInputOrigin.Queue,
+            )
         }
     }
 
@@ -1615,7 +1624,7 @@ class EngineSession(
             // (Mika's rule, and the reason `agent_busy` is no longer what the owner reads on this path). It also
             // covers the approval card: that keeps asking about the task in flight, and the owner's new line waits
             // its turn instead of being told to press stop.
-            enqueue(text, QueuedSource.Explicit)
+            enqueue(text, QueuedSource.Explicit, options)
             return
         }
         // Only a line that starts something: an answer or a queued line must not move the run that is planning.
