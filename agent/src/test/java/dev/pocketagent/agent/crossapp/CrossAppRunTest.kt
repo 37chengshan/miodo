@@ -752,4 +752,112 @@ class CrossAppRunTest {
         assertEquals("the first stage did it before the move", listOf("tapped Network", "read the version"), seen[0])
         assertEquals("and the next stage starts clean", emptyList<String>(), seen[1])
     }
+
+    // ---- b17: the OCR audit's staged findings ------------------------------------------------
+
+    @Test
+    fun anotherAppInFrontBetweenStagesHandsBackInsteadOfOpeningOverIt() = runBlocking {
+        // b17 item 8: when the app never comes forward the run must not start the next one over the owner's screen.
+        val steps = plan(subtask("A", pkgA), subtask("B", pkgB))
+        var front: Observation? = screenOnMain(pkgA)
+        val runner = StagedCrossAppRun(
+            runId = "run-b17-8",
+            plan = steps,
+            allowed = AllowedApps(setOf(pkgA, pkgB)),
+            displayId = 0,
+            now = { 0L },
+            // The launch "succeeds" but the app never actually comes forward.
+            launch = { _, _ -> true },
+            observe = { _ -> front },
+            runStep = { _ ->
+                front = screenOnMain("com.example.owner")
+                StagedCrossAppRun.StepOutcome.Completed()
+            },
+            log = {},
+            ownPackage = "dev.pocket.agent",
+        )
+
+        val result = runner.run()
+        assertTrue("handed back rather than opening B over them: $result", result is StagedCrossAppRun.Result.NeedsOwner)
+    }
+
+    @Test
+    fun evidenceFromTheOwnersOwnAppIsNotASlotValue() = runBlocking {
+        // b17 item 10: on the owner's screen a coincidental value in their app must not verify this stage's slot.
+        val steps = plan(subtask("A", pkgA, produces = SlotName("body")), subtask("B", pkgB))
+        var front: Observation? = screenOnMain(pkgA, "hello" to "a1")
+        val runner = StagedCrossAppRun(
+            runId = "run-b17-10",
+            plan = steps,
+            allowed = AllowedApps(setOf(pkgA, pkgB)),
+            displayId = 0,
+            now = { 0L },
+            launch = { _, pkg -> front = screenOnMain(pkg); true },
+            observe = { _ -> front },
+            runStep = { input ->
+                if (input.ordinal == 0) {
+                    // The owner's own app comes forward and happens to contain the same word.
+                    front = screenOnMain("com.example.owner", "hello" to "o1")
+                    StagedCrossAppRun.StepOutcome.Completed(claimed = mapOf(SlotName("body") to "hello"))
+                } else {
+                    StagedCrossAppRun.StepOutcome.Completed()
+                }
+            },
+            log = {},
+            ownPackage = "dev.pocket.agent",
+        )
+
+        val result = runner.run()
+        assertTrue("the value was not accepted from another app: $result", result is StagedCrossAppRun.Result.Failed)
+        assertEquals(CrossAppProblem.SlotAltered, (result as StagedCrossAppRun.Result.Failed).problem)
+    }
+
+    @Test
+    fun noFurtherStageIsOpenedOnceTheBudgetIsSpent() = runBlocking {
+        // b17 item 11.
+        val steps = plan(subtask("A", pkgA), subtask("B", pkgB))
+        val launches = mutableListOf<String>()
+        var front: Observation? = screenOnMain(pkgA)
+        val runner = StagedCrossAppRun(
+            runId = "run-b17-11",
+            plan = steps,
+            allowed = AllowedApps(setOf(pkgA, pkgB)),
+            displayId = 0,
+            now = { 0L },
+            launch = { _, pkg -> launches += pkg; front = screenOnMain(pkg); true },
+            observe = { _ -> front },
+            runStep = { _ -> StagedCrossAppRun.StepOutcome.Completed() },
+            log = {},
+            ownPackage = "dev.pocket.agent",
+            hasBudget = { false },
+        )
+
+        val result = runner.run()
+        assertTrue("nothing was opened: $launches", launches.isEmpty())
+        assertTrue("and the run ended without pretending success: $result", result is StagedCrossAppRun.Result.Failed)
+    }
+
+    @Test
+    fun theLastStageIsGivenTheOwnersQuestion() = runBlocking {
+        // b17 item 13: a last stage that also reads a slot must still answer the person.
+        val steps = plan(subtask("A", pkgA), subtask("B", pkgB, produces = SlotName("body")))
+        val asked = mutableListOf<String?>()
+        var front: Observation? = screenOnMain(pkgA)
+        val runner = StagedCrossAppRun(
+            runId = "run-b17-13",
+            plan = steps,
+            allowed = AllowedApps(setOf(pkgA, pkgB)),
+            displayId = 0,
+            now = { 0L },
+            launch = { _, pkg -> front = screenOnMain(pkg); true },
+            observe = { _ -> front },
+            runStep = { input -> asked += input.answerOwner; StagedCrossAppRun.StepOutcome.Completed() },
+            log = {},
+            ownPackage = "dev.pocket.agent",
+            ownerQuestion = "有没有新消息",
+        )
+
+        runner.run()
+        assertEquals("only the last stage is asked to answer", listOf(null, "有没有新消息"), asked)
+    }
 }

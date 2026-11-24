@@ -18,10 +18,12 @@ class CrossAppDisplayTest {
         CrossAppDisplay.whereOf(run = true, hasLease = true, virtualDisplayId = displayId)
 
     /** `TaskScreen(run = true, fellBackToMain = true)`: Auto asked and the owner agreed. */
-    private fun fellBack() = CrossAppDisplay.whereOf(run = true, hasLease = false, virtualDisplayId = 0)
+    private fun fellBack() =
+        CrossAppDisplay.whereOf(run = true, hasLease = false, virtualDisplayId = 0, ownerAgreed = true)
 
     /** `TaskScreen(run = true)` from Foreground mode: the owner's screen by request. */
-    private fun foreground() = CrossAppDisplay.whereOf(run = true, hasLease = false, virtualDisplayId = 0)
+    private fun foreground() =
+        CrossAppDisplay.whereOf(run = true, hasLease = false, virtualDisplayId = 0, foregroundMode = true)
 
     /** `TaskScreen(run = false)`: nothing may run. */
     private fun refused() = CrossAppDisplay.whereOf(run = false, hasLease = false, virtualDisplayId = 0)
@@ -52,11 +54,11 @@ class CrossAppDisplayTest {
     }
 
     @Test
-    fun aLeaseWhoseTaskLandedOnMainIsNotAHiddenDisplay() {
-        // `startTaskDisplay` can hand back a lease whose task resolved to MAIN; driving that as "virtual" is how the
-        // staged path would act on a screen it does not own.
+    fun aLeaseWhoseTaskLandedOnMainIsLostNotTheOwnersScreen() {
+        // b17 item 4: `startTaskDisplay` handing back a lease whose task resolved to MAIN means the hidden display
+        // went away — not that the owner agreed to their own screen. It follows the DISPLAY_LOST path instead.
         assertEquals(
-            CrossAppDisplay.Where.Main,
+            CrossAppDisplay.Where.Lost,
             CrossAppDisplay.whereOf(run = true, hasLease = true, virtualDisplayId = 0),
         )
         assertNull(

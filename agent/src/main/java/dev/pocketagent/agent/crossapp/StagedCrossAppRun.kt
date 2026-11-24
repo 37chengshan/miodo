@@ -79,7 +79,22 @@ class StagedCrossAppRun(
      * which is what a test with no session wants.
      */
     private val ownPackage: String? = null,
+    /**
+     * b17 item 11: whether the task still has turns/time for another stage. True for every caller without a meter
+     * (a test, a replay); the session passes its own.
+     */
+    private val hasBudget: () -> Boolean = { true },
+    /** b17 item 13: the owner's sentence, given to the last stage so its answer can address it. */
+    private val ownerQuestion: String = "",
 ) {
+
+    /**
+     * b14/b17 item 3: packages earlier stages adopted **on evidence**.
+     *
+     * Only the package a stage confirmed in front at its end enters this (see `DisplayRun.adoptedAfterRun`), so an
+     * A -> B -> A history cannot make the owner's own visit to B look like the model's.
+     */
+    private val adoptedPackages = linkedSetOf<String>()
 
     /** One step's prompt input: the verified slots it needs, the missing ones, and the app being read. */
     data class StepInput(
@@ -103,6 +118,14 @@ class StagedCrossAppRun(
          * new screen before deciding instead of starting the stage over — and the send stage still confirms.
          */
         val alreadyDone: List<String> = emptyList(),
+        /**
+         * b17 item 13: the owner's own question, when this is the **last** stage.
+         *
+         * A last stage that also produces a slot used to be told "answer with only the value", so its completion
+         * carried the field value and the owner's question went unanswered. The two are different jobs: the slot is
+         * evidence the state machine verifies, the answer is what the person asked for.
+         */
+        val answerOwner: String? = null,
     )
 
     sealed interface StepOutcome {
@@ -285,15 +308,36 @@ class StagedCrossAppRun(
                     log("cross-app adopted-in-front pkg=$front wanted=${step.pkg}")
                 }
             }
-            if (currentFront != step.pkg && !launch(displayId, step.pkg)) {
+            // b17 item 9: what to launch is decided by what is in front **now**, not by the package the previous
+            // stage left. Two stages of the same app after an adopted switch is the shape that broke: `currentFront`
+            // still said the old package, so the run skipped the launch while a different app was actually in front.
+            // b17 item 11: nothing more may be opened once the task has spent its allowance. The probe is the
+            // session's meter, so the answer is the whole task's, not this stage's.
+            if (!hasBudget()) {
+                log("cross-app budget-exhausted stage=${state.index}")
+                return Result.Failed(
+                    CrossAppProblem.SlotMissing, state.verified(), reconcile = false, doneStages = state.index,
+                )
+            }
+            // b17 item 9: the *fast path* is still the package this run last drove, but the decision is confirmed
+            // against the screen: if something else is in front now, the stage is launched even when `currentFront`
+            // says it is already there (two stages of one app after an adopted switch is the shape that broke).
+            val frontNow = runCatching { observe(displayId) }.getOrNull()
+                ?.let { ObservationFacts.foregroundPackage(it) }
+            val alreadyThere = currentFront == step.pkg && (frontNow == null || frontNow == step.pkg)
+            if (!alreadyThere && !launch(displayId, step.pkg)) {
                 return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false, doneStages = state.index)
             }
+            // b17 item 8: awaiting the app is bounded (it already polls); what must not happen is starting the
+            // next app over whatever the owner has in front. When the app never appears, the run hands back.
             val screen = awaitFront(step.pkg)
             if (cancelled) return Result.Cancelled
             if (screen == null) {
                 log("cross-app front-unverified pkg=${step.pkg}")
                 currentFront = ""
-                return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false, doneStages = state.index)
+                val front = runCatching { observe(displayId) }.getOrNull()
+                    ?.let { ObservationFacts.foregroundPackage(it) }
+                return Result.NeedsOwner(front ?: step.pkg, CrossAppProblem.OtherAppInFront)
             }
             currentFront = step.pkg
             state.observeScreen(step.pkg, screen.elements.map { it.ref }.toSet())
@@ -304,6 +348,9 @@ class StagedCrossAppRun(
                     step, step.pkg, slots, missing, screen,
                     ordinal = stageRuns++, displayId = displayId,
                     alreadyDone = resumedStepsFor(step),
+                    // b17 item 13: only the last stage answers the owner, and only when the plan sends nothing
+                    // (a sending plan's last stage is the send stage, whose whole job is the message).
+                    answerOwner = if (state.index == plan.subtasks.lastIndex && !plan.sendsMessage) ownerQuestion else null,
                 ),
             )
             when (outcome) {
@@ -329,6 +376,24 @@ class StagedCrossAppRun(
                         // but it happened, and without it the slot still cannot be trusted from a replay.
                         dispatched = true,
                     )
+                    // b17 item 10: the evidence must come from this stage's app (or one this run adopted on
+                    // evidence), not from whatever the owner has on screen. On the owner's display a coincidental
+                    // value in their app would otherwise pass for the slot this stage was asked to read.
+                    // Only on the owner's screen: a hidden display only ever shows the task's own apps, so a
+                    // mismatch there has always been the display's business rather than a foreign app's value.
+                    // Only when this step claims to have *read* a value: a step with nothing to produce has no
+                    // evidence to be fooled by, and a refusal there would be a new failure mode for every plan.
+                    val afterPkg = ObservationFacts.foregroundPackage(after)
+                    val claimsAValue = outcome.claimed.isNotEmpty()
+                    if (claimsAValue && displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID &&
+                        afterPkg != null && afterPkg != step.pkg && afterPkg !in adoptedPackages
+                    ) {
+                        log("cross-app evidence-wrong-app pkg=$afterPkg wanted=${step.pkg}")
+                        return Result.Failed(
+                            CrossAppProblem.SlotAltered, state.verified(), reconcile = false,
+                            doneStages = state.index, dispatched = true,
+                        )
+                    }
                     val facts = factsOf(after)
                     when (val handoff = state.advance(
                         StepReport(step, outcome.claimed, outcome.effectConfirmed),

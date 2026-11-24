@@ -22,6 +22,16 @@ object CrossAppDisplay {
 
         /** The owner's screen: Foreground by request, or an Auto fallback they agreed to. */
         Main,
+
+        /**
+         * b17 item 4: the hidden display is gone under the run.
+         *
+         * This is the shape the old rule got wrong: `hasLease` true with the task on MAIN means the lease no longer
+         * resolves to a display — a lease that *was* made and then lost — not "the owner approved their screen". It
+         * used to fall through to [Main], which put a VirtualOnly task and an unanswered Auto task on the owner's
+         * screen without asking. It is a loss, and follows the same path as b16's DISPLAY_LOST.
+         */
+        Lost,
     }
 
     /**
@@ -36,10 +46,17 @@ object CrossAppDisplay {
         hasLease: Boolean,
         virtualDisplayId: Int,
         mainDisplayId: Int = MAIN_DISPLAY_ID,
+        /** True only when the owner was asked and agreed (Auto's fallback), or the mode is Foreground. */
+        ownerAgreed: Boolean = false,
+        foregroundMode: Boolean = false,
     ): Where? = when {
         !run -> null
         hasLease && virtualDisplayId != mainDisplayId -> Where.Virtual
-        else -> Where.Main
+        // A lease that no longer resolves: the hidden screen is gone, not the owner's screen by consent.
+        hasLease -> Where.Lost
+        // No lease at all: MAIN only when a mode or an answer says so.
+        foregroundMode || ownerAgreed -> Where.Main
+        else -> Where.Lost
     }
 
     /** The display a stage runs on. Null when nothing may run. */
@@ -47,7 +64,8 @@ object CrossAppDisplay {
         when (where) {
             Where.Virtual -> virtualDisplayId.takeIf { it != mainDisplayId }
             Where.Main -> mainDisplayId
-            null -> null
+            // Nothing may run on a display that is gone; the caller ends with DISPLAY_LOST.
+            Where.Lost, null -> null
         }
 
     /**

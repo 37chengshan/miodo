@@ -2379,10 +2379,36 @@ class M0cService : AccessibilityService() {
     /** Why the last launch did not happen, in the service's own words; null when it did. */
     fun launchRefusal(): String? = lastLaunchRefusal
 
-    fun launchOnTaskDisplay(pkg: String, activity: String): Boolean {
+    /**
+     * The display the task currently resolves to.
+     *
+     * Still used by the self-check, the scripted plan and the single-app fallback path; a *staged* run binds the
+     * display it was given instead (see the overload below), because re-resolving here was how a stage could open on
+     * a different screen from the one it observes.
+     */
+    fun launchOnTaskDisplay(pkg: String, activity: String): Boolean = launchOnTaskDisplay(pkg, activity, taskDisplayId())
+
+    /**
+     * b17 item 5: the same launch on the display the caller was given, not "the smallest registered one".
+     *
+     * A staged run is bound to the display `startTaskDisplay` handed it. Re-resolving `taskDisplayId()` at launch time
+     * meant a run could open its app on a *different* display (a second lease, a stale registration) while every
+     * observation and the engine still pointed at the original one. [expectedLeaseId] makes the binding checkable:
+     * a lease that no longer matches is a refusal, not a silent re-target.
+     */
+    fun launchOnTaskDisplay(
+        pkg: String,
+        activity: String,
+        display: Int,
+        expectedLeaseId: String? = null,
+    ): Boolean {
         lastLaunchRefusal = null
-        val display = taskDisplayId()
         if (display == MAIN_DISPLAY_ID) return false
+        if (expectedLeaseId != null && displayLeases[display]?.leaseId != expectedLeaseId) {
+            lastLaunchRefusal = "lease_changed"
+            Log.w(TAG, "launch-refused display=$display reason=lease_changed")
+            return false
+        }
         val lease = displayLeases[display]
         val (command, refusal) = dev.pocketagent.m0c.display.LeaseLaunch.command(
             displayId = display,

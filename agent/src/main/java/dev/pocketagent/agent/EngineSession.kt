@@ -656,6 +656,15 @@ class EngineSession(
     /** The plans page's data; a session without a device store still answers (empty) rather than crashing. */
     override val scheduled: ScheduledTasks = LocalScheduledTasks(context)
 
+    /**
+     * b17 item 1: a run's `open_app` was asked for, so the stage may have had an effect even though nothing went
+     * through `engine.submit`. Reset per run (see where the run starts) and ORed into the stage's `dispatched`.
+     */
+    @Volatile private var openAppLaunchedThisRun: Boolean = false
+
+    /** b17 item 2: the set the owner approved for this staged task; null for a single-app plan (no card). */
+    @Volatile private var approvedPackagesForThisRun: dev.pocketagent.agent.AllowedApps? = null
+
     /** The window key of the run in flight when it came from a scheduled task, so its outcome can be recorded. */
     private var activeWindowKey: String? = null
 
@@ -2467,6 +2476,8 @@ class EngineSession(
         // A launch the last run never followed is not this run's.
         pendingOpenPkg = null
         var runBudget = runMeter.budgetForNextSegment()
+        openAppLaunchedThisRun = false
+        approvedPackagesForThisRun = null
         loopJob = scope.launch(LoopDispatcher.single) {
             // The task's screen is created *here*, before anything else, and released in the finally below.
             // Order matters both ways: a launch before the display exists lands on the owner's screen (and the
@@ -3452,8 +3463,19 @@ class EngineSession(
     private fun openAppDuringRun(pkg: String): Boolean {
         if (pkg.isBlank()) return false
         val plan = plan ?: return false
+        // b17 item 2: a staged task may only open what the owner approved. Otherwise `open_app` was a way for the
+        // model to put an unapproved app in front of the owner — the card's set is the authorisation, and this is
+        // the path that has to honour it. Null (a single-app plan) has no card and keeps the old behaviour.
+        val approved = approvedPackagesForThisRun
+        if (approved != null && !approved.allows(pkg)) {
+            Log.w("EngineSession", "open_app refused pkg=$pkg reason=not_approved")
+            return false
+        }
         val display = runDisplay
         val attempt = launchTargetFromForeground(plan.copy(pkg = pkg), expectedDisplay = display, confirm = false)
+        // b17 item 1: `open_app` starts an app without ever calling `engine.submit`, so the loop's own
+        // "may have had an effect" flag missed it. A launch that was asked for counts — fail-closed like any other.
+        if (attempt is dev.pocketagent.agent.LaunchAttempt.Launched) openAppLaunchedThisRun = true
         if (attempt is dev.pocketagent.agent.LaunchAttempt.Refused) {
             Log.w("EngineSession", "open_app refused pkg=$pkg cause=${attempt.reason} detail=${attempt.detail}")
             return false
@@ -4005,6 +4027,8 @@ class EngineSession(
         // — it is "run the stages on the owner's screen", which is what the mode means. Auto asks through the one
         // degrade card when the hidden display cannot be made; VirtualOnly stops and says so.
         val startMode = activeRunMode
+        // b17 item 2: the card's set is this run's authorisation, used by `open_app` as well as by the stages.
+        approvedPackagesForThisRun = approved
         runCatching { routines.runStarted() }
         val service = engine()
         if (service == null) {
@@ -4073,21 +4097,36 @@ class EngineSession(
                 val giveBack: suspend () -> Unit = { if (given.compareAndSet(false, true)) screen.release?.invoke() }
                 release = giveBack
                 val virtualDisplay = service.currentTaskDisplay()
-                val displayId = dev.pocketagent.agent.crossapp.CrossAppDisplay.displayFor(
-                    where = dev.pocketagent.agent.crossapp.CrossAppDisplay.whereOf(
-                        run = screen.run,
-                        hasLease = screen.lease != null,
-                        virtualDisplayId = virtualDisplay,
-                    ),
+                val where = dev.pocketagent.agent.crossapp.CrossAppDisplay.whereOf(
+                    run = screen.run,
+                    hasLease = screen.lease != null,
                     virtualDisplayId = virtualDisplay,
-                ) ?: run {
-                    withContext(Dispatchers.Main.immediate) {
-                        if (activeRunId == runId) {
-                            refuseRun(runId, TextKey.CrossAppRequiresVirtual, detail = "no_display")
+                    // b17 item 4: only a question the owner answered, or Foreground by request, may put a staged
+                    // task on their screen. Everything else that cannot get a hidden display is a loss, not consent.
+                    ownerAgreed = screen.fellBackToMain,
+                    foregroundMode = startMode == RunMode.Foreground,
+                )
+                val displayId = dev.pocketagent.agent.crossapp.CrossAppDisplay.displayFor(where, virtualDisplay)
+                    ?: run {
+                        withContext(Dispatchers.Main.immediate) {
+                            if (activeRunId == runId) {
+                                if (where == dev.pocketagent.agent.crossapp.CrossAppDisplay.Where.Lost) {
+                                    // The same ending a single-app task uses for it (b16): a lost display is a
+                                    // DISPLAY_LOST, and asking is the Auto answer.
+                                    finishRun(
+                                        runId,
+                                        dev.pocketagent.agent.display.LoopResult.HandedBack(
+                                            dev.pocketagent.agent.display.LoopHandback.DISPLAY_LOST,
+                                        ),
+                                        p,
+                                    )
+                                } else {
+                                    refuseRun(runId, TextKey.CrossAppRequiresVirtual, detail = "no_display")
+                                }
+                            }
                         }
+                        return@launch
                     }
-                    return@launch
-                }
                 val onMain = displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID
                 // As a one-app task does: the mode pill, the live window and the floating ball all read it.
                 publishScreenStatus(if (onMain) ScreenActual.Main else ScreenActual.Virtual)
@@ -4132,6 +4171,10 @@ class EngineSession(
                     },
                     // 5560: a stage that stopped before B left nothing in logcat to say why.
                     log = { line -> Log.i("EngineSession", line) },
+                    // b17 item 11: the whole task's allowance, checked before another app is opened.
+                    hasBudget = { stagedMeter.budgetForNextSegment().maxTurns > 0 && stagedMeter.timeLeftMs() > 0 },
+                    // b17 item 13: the last stage answers this sentence as well as reading its slot.
+                    ownerQuestion = userText,
                     // H10: our own chat in front is not the owner going somewhere else.
                     ownPackage = context.packageName,
                 )
@@ -4286,7 +4329,11 @@ class EngineSession(
     }
 
     /** Opens [pkg] on the display the run already holds; never on the owner's own screen. */
-    private fun launchPkgOnTaskDisplay(service: dev.pocketagent.m0c.M0cService, pkg: String): Boolean {
+    private fun launchPkgOnTaskDisplay(
+        service: dev.pocketagent.m0c.M0cService,
+        pkg: String,
+        display: Int = service.currentTaskDisplay(),
+    ): Boolean {
         if (dev.pocketagent.engine.AppBlocklist.blocked(pkg)) return false
         val resolved = when (val r = apps(pkg)) {
             is InstalledApps.Result.Ready -> r.target
@@ -4294,7 +4341,9 @@ class EngineSession(
         }
         val own = resolved.pkg == context.packageName
         val activity = (if (own) service.inboxActivityClass() else resolved.activity) ?: return false
-        return runCatching { service.launchOnTaskDisplay(pkg, activity) }.getOrDefault(false)
+        // b10/b17 item 5: the display and lease the stage was started on, not whatever resolves now.
+        val leaseId = runCatching { lingering.peek()?.lease?.leaseId }.getOrNull()
+        return runCatching { service.launchOnTaskDisplay(pkg, activity, display, leaseId) }.getOrDefault(false)
     }
 
     /** The owner's own app between two stages is theirs; any other unproven stage keeps the stage's sentence. */
@@ -4452,6 +4501,13 @@ class EngineSession(
         /** True while this run is still the live one; a Stop clears it, and the poll gives up at once. */
         stillRunning: () -> Boolean = { true },
     ): Boolean {
+        // b17 item 7: a Stop between choosing the app and starting it must not open it anyway on the owner's screen.
+        // A cancelled coroutine is the owner's Stop: `isActive` is the same check without importing the extension.
+        kotlin.require(kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive != false) {
+            "stopped before the stage launch"
+        }
+
+        if (!stillRunning()) return false
         if (dev.pocketagent.engine.AppBlocklist.blocked(pkg)) return false
         val resolved = when (val r = apps(pkg)) {
             is InstalledApps.Result.Ready -> r.target
@@ -4474,7 +4530,13 @@ class EngineSession(
         while (System.nanoTime() - startedAt < timeoutNanos) {
             // A Stop clears `activeRunId`; the poll gives up at once rather than pressing on for six seconds.
             if (!stillRunning()) return false
-            val front = runCatching { service.frontPackageOnDisplay(dev.pocketagent.contracts.MAIN_DISPLAY_ID) }.getOrNull()
+            // b17 item 7: one non-blocking read, not `frontPackageOnDisplay` — that goes through an observation
+            // backend whose own ceiling is eight seconds, so a single "poll" could outlast the whole six-second
+            // bound and could not be cancelled. One capture, then the loop's own delay.
+            val front = runCatching {
+                service.captureAppWindowsOn(dev.pocketagent.contracts.MAIN_DISPLAY_ID)
+                    .lastOrNull()?.pkg
+            }.getOrNull()
             if (front == pkg) {
                 Log.i("EngineSession", "cross-app main-stage in front pkg=$pkg run=$runId")
                 return true
@@ -4548,6 +4610,12 @@ class EngineSession(
                 append("\n\nWhen this step is done, answer with only the exact value you read for ")
                 append(it.raw).append(';')
             }
+            // b17 item 13: the last stage also answers the person. Both jobs are stated separately so the slot's
+            // "answer with only the value" does not swallow the owner's question.
+            input.answerOwner?.takeIf { it.isNotBlank() }?.let { asked ->
+                append("\n\nThe owner asked: \"").append(asked).append('"')
+                append("\nAfter the value above, on a new line, answer them in one sentence.")
+            }
             // The last stage speaks for the whole task; its title alone ("Check Android version") is not the question.
             if (goal.isNotBlank() && !plan.sendsMessage && input.subtask.produces == null &&
                 input.subtask === plan.subtasks.lastOrNull()
@@ -4618,12 +4686,16 @@ class EngineSession(
             is dev.pocketagent.agent.display.LoopResult.HandedBack -> {
                 Log.i(
                     "EngineSession",
-                    "cross-app stage ended pkg=${input.pkg} reason=${result.reason} rule=${result.detail} dispatched=${run.submittedAny}",
+                    // b17 item 12: the rule is the handback's enum name. `detail` is a free-form string that may
+                    // carry the step's own text (the model's words, or a wire name from the screen), and it was
+                    // being written to logcat on every stage ending.
+                    "cross-app stage ended pkg=${input.pkg} reason=${result.reason}" +
+                        " rule=${result.reason.name} dispatched=${run.submittedAny}",
                 )
                 dev.pocketagent.agent.crossapp.StagedCrossAppRun.StepOutcome.Failed(
                     dev.pocketagent.agent.crossapp.CrossAppProblem.SlotMissing,
                     reconcile = result.reason == dev.pocketagent.agent.display.LoopHandback.UNCERTAIN,
-                    dispatched = run.submittedAny,
+                    dispatched = run.submittedAny || openAppLaunchedThisRun,
                     ended = result,
                 )
             }

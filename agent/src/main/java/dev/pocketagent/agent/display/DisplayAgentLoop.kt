@@ -540,6 +540,18 @@ internal class DisplayAgentLoop(
      */
     fun allowedNow(): Set<String> = allowedPackages.current()
 
+    /**
+     * b17 item 3: the app this run last confirmed in front, or null before any read.
+     *
+     * Distinct from [allowedNow] on purpose. The allowed set is cumulative (A → B → A leaves both), which is right
+     * for "what may I act on" and wrong for "who did I switch to": a staged task that let the accumulated set excuse
+     * the *owner* opening B afterwards was reading a history as a present fact.
+     */
+    fun confirmedFrontNow(): String? = lastConfirmedFront
+
+    /** b17 item 3: the package the last settled read found in front, and that this run allowed. */
+    @Volatile private var lastConfirmedFront: String? = null
+
     /** M06b: the proven frame for the current turn, if this turn is a vision-only screen. */
     private var visionFrame: dev.pocketagent.agent.vision.FrameOutcome? = null
 
@@ -830,6 +842,10 @@ internal class DisplayAgentLoop(
                 }
                 ScreenChange.Progress -> Unit
             }
+            // b17 item 3: whatever this settled read shows in front, when it is an app this run may act on.
+            dev.pocketagent.engine.ObservationFacts.foregroundPackage(observation)
+                ?.takeIf { allowedPackages.allows(it) }
+                ?.let { lastConfirmedFront = it }
 
 
             // TOOLS-1124 A1–A3: a switch our own action caused makes its package part of this run, so the view below
@@ -868,6 +884,8 @@ internal class DisplayAgentLoop(
                     allowedPackages.clearExpected()
                     swappedThisIteration = true
                     enginePackage = adopted
+                    // b17 item 3: the front this run itself confirmed by switching to it.
+                    lastConfirmedFront = adopted
                     // The field belonged to the app this run just left; its identity can never match the new app's
                     // tree. Same for the observation the next turn must re-take.
                     lastTypedElement = null
