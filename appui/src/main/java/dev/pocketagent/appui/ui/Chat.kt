@@ -125,6 +125,17 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // keeps the old "stop while busy" button.
     val canQueue = session !is dev.pocketagent.appui.proto.FakeSession
     val home = !ui.started
+    // A3 (vivo 11-23): a conversation reopened from the drawer arrives whole, and the home greeting used to cross-fade
+    // over its bubbles. A batch from empty is a reopen: the greeting is simply gone. Plain holders, read while drawing.
+    val reopened = remember { booleanArrayOf(false) }
+    val lastRows = remember { intArrayOf(ui.rows.size) }
+    run {
+        val n = ui.rows.size
+        // A send arrives as the owner's line plus a live thought; anything else arriving into an empty page is a reopen.
+        val live = (ui.rows.lastOrNull() as? Row.Thought)?.endedAt == null && ui.rows.lastOrNull() is Row.Thought
+        if (n == 0) reopened[0] = false else if (lastRows[0] == 0 && !live) reopened[0] = true
+        lastRows[0] = n
+    }
     // Photo thumbnails are display-only (the M1 planner never sees them), kept by the id of the row they went with.
     val pics = remember { mutableStateMapOf<Long, List<androidx.compose.ui.graphics.ImageBitmap>>() }
     // A new conversation starts its row ids again, so old thumbnails must not carry over.
@@ -166,7 +177,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val renamePrefix = stringResource(R.string.rename_prefix)
-    LaunchedEffect(renameAsk) { if (renameAsk > 0) { draft = renamePrefix; kotlinx.coroutines.delay(60); runCatching { focus.requestFocus() } } }
+    LaunchedEffect(renameAsk) { if (renameAsk > 0) { draft = renamePrefix; kotlinx.coroutines.delay(60); runCatching { focus.requestFocus() } } } // clock: focus after the field exists
     // Walkthrough 11-21: after a task the owner comes back to read its result, and the field still focused from the
     // send brought the keyboard up over it. Leaving with nothing typed lets the field go; a half-typed line keeps it.
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { if (draft.isBlank()) runCatching { focusManager.clearFocus() } }
@@ -184,7 +195,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     var pokes by remember { mutableIntStateOf(0) }
     // A one-shot face ends when its clip does (onFinished below); a looping face (the nap) and a still picture under
     // reduced motion never finish, so they end after a while. The long wait is only a safety net.
-    LaunchedEffect(pokes) { if (pokes > 0) { kotlinx.coroutines.delay(if (reduce || pokeFace?.once != true) 2200 else 12_000); pokeFace = null } }
+    LaunchedEffect(pokes) { if (pokes > 0) { kotlinx.coroutines.delay(if (reduce || pokeFace?.once != true) 2200 else 12_000); pokeFace = null } } // clock: a face's lifetime
     LaunchedEffect(ui.busy) { if (ui.busy) pokeFace = null }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val store = remember { ShortcutStore(ctx.applicationContext) }
@@ -196,7 +207,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // AUDIT-H #2: what "Reply" is answering, and which bubble is briefly lit after jumping to it.
     var replyTo by remember { mutableStateOf<Pair<Long, String>?>(null) }
     var litRow by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(litRow) { if (litRow != null) { kotlinx.coroutines.delay(900); litRow = null } }
+    LaunchedEffect(litRow) { if (litRow != null) { kotlinx.coroutines.delay(900); litRow = null } } // clock: how long a row stays lit
     // A different conversation has no reply in flight.
     LaunchedEffect(session) { replyTo = null; litRow = null }
     // First launch: the assistant's first line asks what to call the owner; the reply is saved as the name.
@@ -288,7 +299,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         if (trigger == dev.pocketagent.appui.mascot.DelightTrigger.FirstLiveFrame && !d.still) {
             val occurrence = pokes
             delightScope.launch {
-                delay(250)
+                delay(250) // clock: which picture plays, not motion
                 if (pokes == occurrence && pokeFace == d.mascotState && !session.state.value.busy && !reduceNow &&
                     delight.enabled && delightLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
                 ) {
@@ -415,11 +426,15 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // slide does not recompose the page every frame.
     val ime = WindowInsets.ime
     val imeUp by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
-    val flight = animateFloatAsState(if (home && !imeUp) 0f else 1f, if (reduce) tween(200) else HomeMotion.flight(), label = "flight")
-    // BCD-D D6: only the first move of a burst waits; a retarget in the middle of one starts immediately.
-    var settledHome by remember { mutableStateOf(true) }
-    LaunchedEffect(home) { settledHome = false }
-    val pills = animateFloatAsState(if (home) 1f else 0f, HomeMotion.pills(home, settledHome), label = "pills")
+    val flight = animateFloatAsState(if (home && !imeUp) 0f else 1f, if (reduce) snap() else HomeMotion.flight(), label = "flight")
+    // feel: the pills come back once the picture is nearly home, and leave the moment a chat starts. Gated on the
+    // flight's position (D6: nothing is queued, so toggling home and chat never stacks a wait), moved by a spring.
+    var pillsWanted by remember { mutableStateOf(home) }
+    LaunchedEffect(home, imeUp) {
+        androidx.compose.runtime.snapshotFlow { HomeMotion.pillsWanted(home, imeUp, flight.value, pillsWanted) }.collect { pillsWanted = it }
+    }
+    val pills = animateFloatAsState(if (pillsWanted) 1f else 0f, if (reduce) snap() else HomeMotion.pills(), label = "pills")
+    val capsuleWanted by remember(home) { derivedStateOf { HomeMotion.capsuleWanted(home, flight.value) } }
     val pillsShown by remember { derivedStateOf { pills.value > 0.01f } }
     // The burst lives for 1.3 s and only while someone pokes the cat: a two-valued size keeps it out of the flight.
     val burstSide by remember { derivedStateOf { if (flight.value > .5f) HomeMotion.avatar else HomeMotion.homeAvatar } }
@@ -457,7 +472,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     // same read decides (rise -> translationY) settles into a two-value flip that recomposed this
                     // whole page on every frame, for as long as the chat was open.
                     Box(Modifier.padding(bottom = 4.dp).size(HomeMotion.homeAvatar).onGloballyPositioned { homeRaw = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f) })
-                    Box(Modifier.graphicsLayer { val k = flight.value; alpha = 1f - k; translationY = if (reduce) 0f else -rise * k }) { HomeGreeting() }
+                    Box(Modifier.graphicsLayer { val k = flight.value; alpha = if (reopened[0]) 0f else 1f - k; translationY = if (reduce) 0f else -rise * k }) { HomeGreeting() }
                 }
 
                 // Anchored to the bottom, not pushed down by the greeting: with the keyboard up there is no room for both.
@@ -486,7 +501,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         val statusWord = stringResource(when (mood) { Mood.Thinking, Mood.Working -> R.string.status_working; Mood.Waiting -> R.string.status_waiting; else -> if (blocking(missing).isNotEmpty()) R.string.status_not_ready else R.string.status_ready })
         val statusColor = when (mood) { Mood.Thinking, Mood.Working -> t.blue; Mood.Waiting -> t.amber; else -> if (blocking(missing).isNotEmpty()) t.amber else t.green }
         val statusSub = "${remember(missing) { ModelPrefs(ctxStatus).model }} · ${stringResource(R.string.approval_every)}"
-        TopBar(home, ui.busy, backdrop, onNew = { onNew(); draft = "" }, onRename = { renameAsk++ },
+        TopBar(home, capsuleWanted, ui.busy, backdrop, onNew = { onNew(); draft = "" }, onRename = { renameAsk++ },
             topPlace = { topRaw = it }, bottom = { barBottom = it }, onMenu = onMenu, status = Triple(statusWord, statusColor, statusSub),
             onLook = { playDelight(dev.pocketagent.appui.mascot.DelightTrigger.OutfitTry) })
         // VD-UI-ALIGN v1 A: on the home page the three things VD needs show as one ready card; in a conversation
@@ -542,8 +557,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             // property that moves, and it is kept short).
             AnimatedVisibility(
                 ui.waiting != null,
-                enter = expandVertically(spring(0.9f, 400f), expandFrom = Alignment.Bottom) + fadeIn(tween(Motion.foldMs, easing = Motion.easeOut)),
-                exit = shrinkVertically(tween(Motion.foldMs, easing = Motion.easeOut), shrinkTowards = Alignment.Bottom) + fadeOut(tween(Motion.foldMs, easing = Motion.easeOut)),
+                enter = expandVertically(Physics.fold(), expandFrom = Alignment.Bottom) + fadeIn(Physics.quick()),
+                exit = shrinkVertically(Physics.fold(), shrinkTowards = Alignment.Bottom) + fadeOut(Physics.quick()),
             ) {
                 CompositionLocalProvider(LocalCardBackdrop provides backdrop) {
                     when (val w = shownWaiting) {
@@ -745,11 +760,11 @@ private fun RoundGlassButton(glyph: Glyph, label: String, backdrop: Backdrop, di
 
 /** iOS ChatTopBar: two round glass buttons at the sides, the picture and the name in a glass capsule between them. */
 @Composable
-private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -> Unit, onRename: () -> Unit, topPlace: (Offset) -> Unit, bottom: (Float) -> Unit,
+private fun TopBar(home: Boolean, capsule: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -> Unit, onRename: () -> Unit, topPlace: (Offset) -> Unit, bottom: (Float) -> Unit,
     onMenu: () -> Unit, status: Triple<String, Color, String>, onLook: () -> Unit = {}) {
     val t = tint
     val haptics = LocalHapticFeedback.current
-    val landing = animateFloatAsState(if (home) 0f else 1f, HomeMotion.landing(home), label = "landing")
+    val landing = animateFloatAsState(if (capsule) 1f else 0f, HomeMotion.landing(), label = "landing")
     // Composed as soon as it starts arriving; the fade and scale are read while drawing.
     val landed by remember { derivedStateOf { landing.value > 0.01f } }
     Box(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp)
@@ -767,7 +782,7 @@ private fun TopBar(home: Boolean, busy: Boolean, backdrop: Backdrop, onNew: () -
             Box(Modifier.heightIn(min = 24.dp).graphicsLayer { val k = landing.value; alpha = k; scaleX = 0.9f + 0.1f * k; scaleY = scaleX }) {
                 NameMenu(status, onDismiss = { menu = false }, rename = { menu = false; onRename() }, visible = menu, onLook = onLook, ctxApp = androidx.compose.ui.platform.LocalContext.current.applicationContext)
                 if (landed) BasicText(agentName(),
-                    Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names)) { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove); menu = !menu }.liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
+                    Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names)) { menu = !menu }.liquidGlass(backdrop, RoundedCornerShape(50), film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     style = TextStyle(color = t.label, fontSize = IosType.caption, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
@@ -824,7 +839,7 @@ private fun Conversation(
     val scope = rememberCoroutineScope()
     // AUDIT-H #2: which bubble was jumped to, lit for a moment so the eye can find it.
     var litRow by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(litRow) { if (litRow != null) { kotlinx.coroutines.delay(900); litRow = null } }
+    LaunchedEffect(litRow) { if (litRow != null) { kotlinx.coroutines.delay(900); litRow = null } } // clock: how long a row stays lit
     var wasAtBottom by remember { mutableStateOf(true) }
     fun jumpToQuote(id: Long) {
         val i = rows.indexOfFirst { it.id == id }
@@ -860,11 +875,17 @@ private fun Conversation(
     var seenUserId by remember { mutableStateOf(lastUserId) }
     /** A send, until something else moves the view: the one event that scrolls even from further up. */
     var justSent by remember { mutableStateOf(false) }
+    // A7 (vivo 11-23): a reopened chat (a batch of rows at once) lands at its end in one step; animating there scrolled
+    // the whole conversation past the eye, the "jolt" on opening.
+    var seenSize by remember { mutableIntStateOf(shown.size) }
     LaunchedEffect(shown.size, ui.thinking, lastUserId) {
         val sent = lastUserId != null && lastUserId != seenUserId
+        val batch = shown.size - seenSize > 2
         seenUserId = lastUserId
+        seenSize = shown.size
         justSent = sent
         if (shown.isEmpty()) return@LaunchedEffect
+        if (batch && !sent) { list.scrollToItem(shown.size); wasAtBottom = true; return@LaunchedEffect }
         // sent: always. A new row: only if you were already at the bottom.
         if (sent || wasAtBottom) list.animateScrollToItem(shown.size) else unseen = true
     }
@@ -884,18 +905,19 @@ private fun Conversation(
     // arrives, leaves or grows, so nothing jumps.
     val reduce = rememberReducedMotion()
     val sides = remember(shown) { shown.map { bubbleSide(it) } }
-    // Walkthrough 11-20: rows scrolled up under the bar and the notice were cut hard (at 2x the name sat on a
-    // bubble's text). The list fades out over the bar's band instead — a mask, so any backdrop shows through.
+    // tt 11-23: the picture and the glass buttons float over the thread, which scrolls on underneath them (it used to
+    // be faded out before it reached the bar, so the bar read as a wall). Only a soft top edge stays (iOS's scroll
+    // edge): gone under the status bar, half there behind the buttons, whole from the bar's lower edge. A mask, so
+    // the light behind shows through, and the glass refracts what passes under it.
+    val statusTop = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
     LazyColumn(Modifier.fillMaxSize()
         .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
-            // Scrolled: the fade reaches past the notice's lower edge too. At rest the first row starts at topPad and
-            // must not be dimmed.
-            val pad = topPad.toPx()
-            val (from, to) = if (list.canScrollBackward) (pad - 8.dp.toPx()) to (pad + 40.dp.toPx()) else (pad * 0.55f) to pad
-            drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black, startY = from, endY = to),
-                blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+            val bar = (topPad.toPx() - 8.dp.toPx()).coerceAtLeast(statusTop + 1f)
+            drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(
+                0f to Color.Transparent, (statusTop / bar) to Color.Transparent, ((statusTop + bar) / 2f / bar) to Color.Black.copy(alpha = .3f), 1f to Color.Black,
+                startY = 0f, endY = bar), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
         },
         state = list, contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 16.dp, end = 16.dp)) {
         itemsIndexed(shown, key = { _, it -> it.id }) { i, row ->
@@ -943,7 +965,7 @@ private fun Conversation(
         item(key = "thinking") {
             val since = remember(ui.thinking) { System.currentTimeMillis() }
             val ownRow = rows.any { it is Row.Thought && it.endedAt == null }
-            AnimatedVisibility(ui.thinking && !ownRow, enter = fadeIn(tween(200, 150)), exit = fadeOut(tween(120))) {
+            AnimatedVisibility(ui.thinking && !ownRow, enter = fadeIn(Physics.quick()), exit = fadeOut(Physics.quick())) {
                 Box(Modifier.padding(top = BETWEEN_GROUPS)) { ThoughtRow("", since, null) }
             }
         }
@@ -963,8 +985,8 @@ private fun JumpToBottom(visible: Boolean, unseen: Boolean, modifier: Modifier, 
     // What it showed when it was last visible is what it leaves with.
     var label by remember { mutableStateOf(false) }
     if (visible) label = unseen
-    AnimatedVisibility(visible, modifier, enter = fadeIn(tween(160, easing = Motion.easeOut)) + androidx.compose.animation.scaleIn(spring(0.7f, 600f), initialScale = .6f),
-        exit = fadeOut(tween(Motion.popOutMs, easing = Motion.easeOut)) + androidx.compose.animation.scaleOut(tween(Motion.popOutMs, easing = Motion.easeOut), targetScale = .6f)) {
+    AnimatedVisibility(visible, modifier, enter = fadeIn(Physics.quick()) + androidx.compose.animation.scaleIn(Physics.pop(), initialScale = .6f),
+        exit = fadeOut(Physics.quick()) + androidx.compose.animation.scaleOut(Physics.quick(), targetScale = .6f)) {
         // FIX3 ③: an opaque ground (the card colour is fully opaque in both modes) plus a hairline, so the pill
         // reads as a button even when it floats over a task card's text.
         Row(Modifier.shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f)).clip(CircleShape)
@@ -978,19 +1000,19 @@ private fun JumpToBottom(visible: Boolean, unseen: Boolean, modifier: Modifier, 
 }
 
 /**
- * Your words rise into place (vibedesign 012 §4, the solid material): from 40 dp below, scale 0.9 → 1 over 380 ms on
- * the strong ease-out, faded in over the first 120 ms. Grown from the bubble's own bottom corner on your side, so it
+ * Your words rise into place (vibedesign 012 §4, the solid material): from 40 dp below, scale 0.9 → 1 on the rise
+ * spring (2.5 Hz, ζ 0.91), faded in over the first third of the way (alpha follows position, not time). Grown from the bubble's own bottom corner on your side, so it
  * reads as coming out of the field. Reduced motion keeps only the fade.
  */
 @Composable
 private fun Rising(id: Long, fresh: Boolean, content: @Composable () -> Unit) {
     // Only a message just sent rises; one that scrolls back into view (or was there at launch) is simply there.
     val p = remember(id) { Animatable(if (fresh) 0f else 1f) }
-    LaunchedEffect(id) { p.animateTo(1f, tween(SEND_MS, easing = EaseOutStrong)) }
+    LaunchedEffect(id) { p.animateTo(1f, Physics.rise()) }
     val reduce = rememberReducedMotion()
     Box(Modifier.graphicsLayer {
         val k = p.value
-        alpha = (k * SEND_MS / FADE_IN_MS).coerceAtMost(1f)
+        alpha = (k / FADE_IN_SHARE).coerceIn(0f, 1f)
         if (!reduce) {
             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f)
             translationY = (1f - k) * 40.dp.toPx()
@@ -1000,18 +1022,18 @@ private fun Rising(id: Long, fresh: Boolean, content: @Composable () -> Unit) {
 }
 
 /**
- * A reply opens where the thinking was (012 §5): from its top corner on the cat's side to its full size over 560 ms
- * on the strong ease-out, faded in over the first 120 ms. A scale, not a size change, so the text is laid out once
+ * A reply opens where the thinking was (012 §5): from its top corner on the cat's side to its full size on the smooth
+ * spring (1.8 Hz, ζ 1, about half a second), faded in over the first third of the way. A scale, not a size change, so the text is laid out once
  * and never rewraps while it opens (spec MO4: not typed out letter by letter). Reduced motion keeps only the fade.
  */
 @Composable
 private fun Dropping(id: Long, fresh: Boolean, content: @Composable () -> Unit) {
     val p = remember(id) { Animatable(if (fresh) 0f else 1f) }
-    LaunchedEffect(id) { p.animateTo(1f, tween(REPLY_MS, easing = EaseOutStrong)) }
+    LaunchedEffect(id) { p.animateTo(1f, Physics.smooth()) }
     val reduce = rememberReducedMotion()
     Box(Modifier.graphicsLayer {
         val k = p.value
-        alpha = (k * REPLY_MS / FADE_IN_MS).coerceAtMost(1f)
+        alpha = (k / FADE_IN_SHARE).coerceIn(0f, 1f)
         if (!reduce) {
             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
             scaleX = 0.92f + 0.08f * k; scaleY = scaleX
@@ -1030,11 +1052,8 @@ private val GROUP_GAP = 4.dp
 private val BETWEEN_GROUPS = 16.dp
 /** 012 §3, solid: response 0.42 s → stiffness (2π / 0.42)² ≈ 224, damping 0.86. */
 private const val THREAD_STIFFNESS = 224f
-private const val SEND_MS = 380
-private const val REPLY_MS = 560
-private const val FADE_IN_MS = 120
-/** vibedesign 011 --ease-out-strong: small parts settling right after an action. */
-private val EaseOutStrong = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+/** A row is fully opaque once it has covered this share of its way in (was 120 ms of a 380 ms tween ≈ 0.32). */
+private const val FADE_IN_SHARE = 0.32f
 /** vibedesign 004: radii on the 4 dp grid. The outer corner, where a group's bubbles meet, and the tail. */
 private val BUBBLE_R = 20.dp
 private val JOIN_R = 8.dp
@@ -1061,15 +1080,15 @@ private fun Bubble(
     // side stays fully round. Reshaped over 200 ms when a message joins or leaves the group (012 §1).
     val near = if (joinAbove) JOIN_R else BUBBLE_R
     val nearBottom = if (joinBelow) JOIN_R else TAIL_R
-    val topNear by androidx.compose.animation.core.animateDpAsState(near, tween(200), label = "rTop")
-    val bottomNear by androidx.compose.animation.core.animateDpAsState(nearBottom, tween(200), label = "rBottom")
+    val topNear by androidx.compose.animation.core.animateDpAsState(near, Physics.quick(), label = "rTop")
+    val bottomNear by androidx.compose.animation.core.animateDpAsState(nearBottom, Physics.quick(), label = "rBottom")
     val shape = if (outgoing) RoundedCornerShape(BUBBLE_R, topNear, bottomNear, BUBBLE_R) else RoundedCornerShape(topNear, BUBBLE_R, BUBBLE_R, bottomNear)
     val haptics = LocalHapticFeedback.current
     val clip = androidx.compose.ui.platform.LocalClipboardManager.current
     var menu by remember { mutableStateOf(false) }
     // Held: the bubble sinks a little; let go after the long press and the bar and menu are there.
     val sink by animateFloatAsState(if (menu) 0.96f else 1f, spring(0.6f, 700f), label = "sink")
-    val hl by animateFloatAsState(if (highlighted) 1f else 0f, tween(if (highlighted) 220 else 520), label = "hl")
+    val hl by animateFloatAsState(if (highlighted) 1f else 0f, if (highlighted) Physics.quick() else Physics.smooth(), label = "hl")
     // The bubble's own rectangle, so the menu can align to it and the dim can leave it lit.
     var bubbleAt by remember { mutableStateOf<androidx.compose.ui.unit.IntRect?>(null) }
     val densityNow = LocalDensity.current

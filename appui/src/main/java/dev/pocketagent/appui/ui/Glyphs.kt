@@ -28,6 +28,8 @@ enum class Glyph {
     TextCursor,
     /** An arrow leaving a box: share. */
     Share,
+    /** A clock face at ten past: scheduled tasks. */
+    Clock,
 }
 
 @Composable
@@ -112,6 +114,11 @@ fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: D
                 drawPath(Path().apply { moveTo(w * .66f, w * .10f); lineTo(w * .90f, w * .10f); lineTo(w * .90f, w * .34f) }, color, style = stroke)
             }
             Glyph.Chevron -> drawPath(Path().apply { moveTo(w * .4f, w * .22f); lineTo(w * .66f, w * .5f); lineTo(w * .4f, w * .78f) }, color, style = stroke)
+            Glyph.Clock -> {
+                drawCircle(color, w * .38f, Offset(w / 2, w / 2), style = stroke)
+                drawLine(color, Offset(w / 2, w / 2), Offset(w / 2, w * .27f), s, StrokeCap.Round)
+                drawLine(color, Offset(w / 2, w / 2), Offset(w * .67f, w * .6f), s, StrokeCap.Round)
+            }
             Glyph.Gear -> {
                 drawCircle(color, w * .17f, Offset(w / 2, w / 2), style = stroke)
                 for (i in 0 until 8) {

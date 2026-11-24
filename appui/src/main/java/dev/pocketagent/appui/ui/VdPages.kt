@@ -6,7 +6,6 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
@@ -44,9 +43,6 @@ import kotlinx.coroutines.launch
 /** What the pages read from the device layer. S1 sets [port] when wireless debugging is wired in. */
 object VdLink {
     @Volatile var port: WirelessDebugging? = null
-    /** Shown in diagnostics: the agent's display, the helper's last heartbeat and how often it reconnected. */
-    data class Diag(val displayId: Int?, val lastBeatAt: Long?, val reconnects: Int)
-    val diag = MutableStateFlow(Diag(null, null, 0))
     /** Paired at some point: a dropped connection still counts, an unpaired or revoked one does not. */
     fun paired(): Boolean = when (port?.state?.value) {
         // Pairing is the attempt itself, not a pairing: the steps and the button must stay while it waits.
@@ -75,8 +71,8 @@ val vdNeeds = listOf(Need.Accessibility, Need.Pairing, Need.Battery)
 fun ReadyCard(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Modifier) {
     val t = tint
     val left = vdNeeds.count { it in missing }
-    AnimatedVisibility(left > 0, modifier, enter = androidx.compose.animation.fadeIn(tween(200)),
-        exit = shrinkVertically(tween(260), shrinkTowards = Alignment.Top) + fadeOut(tween(180))) {
+    AnimatedVisibility(left > 0, modifier, enter = androidx.compose.animation.fadeIn(Physics.quick()),
+        exit = shrinkVertically(Physics.fold(), shrinkTowards = Alignment.Top) + fadeOut(Physics.quick())) {
         val shape = RoundedCornerShape(20.dp)
         Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().solidCard(shape).padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -143,7 +139,8 @@ fun PairingPage(onBack: () -> Unit) {
     val state = port?.state?.collectAsState()?.value
     // Walkthrough 11-21: a wait that ran out (or failed) went back to "not paired" with the reason only in a notification.
     val ending = port?.lastEnding?.collectAsState()?.value
-    val diag by VdLink.diag.collectAsState()
+    // G8: the device layer's own reading (heartbeat parse, lease re-creations), no longer a placeholder nobody wrote.
+    val diag by dev.pocketagent.m0c.display.VdDiagnostics.state.collectAsState()
     // The code arrives through a notification, so without them pairing cannot finish; Readiness re-reads on resume.
     val notifyOff = Need.Notifications in Readiness.missing.collectAsState().value
     val fix = rememberFixer(openModel = {})
@@ -233,9 +230,9 @@ fun PairingPage(onBack: () -> Unit) {
         }
         Section(stringResource(R.string.pair_diag)) {
             val none = stringResource(R.string.diag_none)
-            val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } }
+            val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } } // clock: a 1 s ticker
             SettingRow(stringResource(R.string.diag_display), value = diag.displayId?.toString() ?: none, chevron = false)
-            SettingRow(stringResource(R.string.diag_beat), value = diag.lastBeatAt?.let { stringResource(R.string.diag_ago, ((now - it) / 1000).toInt().coerceAtLeast(0)) } ?: none, chevron = false)
+            SettingRow(stringResource(R.string.diag_beat), value = diag.lastBeatAtMs?.let { stringResource(R.string.diag_ago, ((now - it) / 1000).toInt().coerceAtLeast(0)) } ?: none, chevron = false)
             SettingRow(stringResource(R.string.diag_reconnects), value = diag.reconnects.toString(), chevron = false, last = true)
         }
     }

@@ -76,6 +76,23 @@ interface AgentSession {
     /** Smooth video of the agent's screen while a task runs there; null when there is none (main-screen runs). */
     val liveStream: StateFlow<LiveStream?> get() = NO_STREAM
 
+    /**
+     * G6: the agent's screen outliving its task, with the app the task left open on it; null when nothing lingers.
+     *
+     * The floating window should stay up while this is non-null, even with no task Running/NeedsYou: the screen is
+     * still holding an app the owner can ask about: a follow-up sentence about that app needs no "open it first".
+     * [AgentScreen] is the whole contract — package, label, display id — and [closeScreen] is the owner's own switch.
+     */
+    val agentScreen: StateFlow<AgentScreen?> get() = NO_AGENT_SCREEN
+
+    /**
+     * Lets go of the agent's screen now.
+     *
+     * True when a kept screen was released; false when nothing was lingering (a run may be driving it). The idle
+     * timeout does the same thing after ten minutes, so this call is for the owner who wants it gone immediately.
+     */
+    fun closeScreen(): Boolean = false
+
     // ---- waiting for the owner (W2a) ----
 
     /**
@@ -138,6 +155,15 @@ interface AgentSession {
 }
 
 private val NO_QUEUE: StateFlow<List<QueuedFollowUp>> = MutableStateFlow(emptyList<QueuedFollowUp>()).asStateFlow()
+private val NO_AGENT_SCREEN: StateFlow<AgentScreen?> = MutableStateFlow<AgentScreen?>(null).asStateFlow()
+
+/**
+ * G6: the agent's own screen after the task that used it ended.
+ *
+ * [displayId] is the virtual display's id and [label]/[pkg] are the app still in front of it. A UI that shows the
+ * live window only while a task is Running should also show it while this is non-null.
+ */
+data class AgentScreen(val displayId: Int, val pkg: String, val label: String)
 private val NO_WAITING: StateFlow<WaitingForOwner?> = MutableStateFlow<WaitingForOwner?>(null).asStateFlow()
 private val NO_FRAME: StateFlow<LiveFrame?> = MutableStateFlow<LiveFrame?>(null).asStateFlow()
 private val NO_STREAM: StateFlow<LiveStream?> = MutableStateFlow<LiveStream?>(null).asStateFlow()

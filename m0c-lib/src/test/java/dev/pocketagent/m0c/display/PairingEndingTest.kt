@@ -25,6 +25,9 @@ class PairingEndingTest {
     private val tmp: File = kotlin.io.path.createTempDirectory("vd-ending").toFile()
     private val keyFile: File get() = kotlin.io.path.createTempDirectory("vd-ending-key").toFile()
 
+    /** Every terminal path is counted here: the prompt must be cancelled on all of them, not just some. */
+    private val promptCancels = java.util.concurrent.atomic.AtomicInteger(0)
+
     private fun link(
         pairResult: dev.pocketagent.m0c.display.pairing.Pairing.Result =
             dev.pocketagent.m0c.display.pairing.Pairing.Result(true, "ok"),
@@ -34,6 +37,7 @@ class PairingEndingTest {
         arm = { true },
         startPairingService = {},
         stopPairingService = {},
+        cancelPrompt = { promptCancels.incrementAndGet() },
         background = { block -> block() },
         pairingKeyFile = { keyFile },
         clearProof = {},
@@ -134,5 +138,36 @@ class PairingEndingTest {
             "a successful pairing does not leave the link in a failure state: ${subject.state.value}",
             subject.state.value is DebugConnectionState.Ready,
         )
+    }
+
+    @Test
+    fun aSuccessfulPairingCancelsTheCodePrompt() {
+        // vivo D2: the 4711 box spun next to the 4712 "paired" notice. stopForeground alone did not take it down,
+        // so the ending itself must cancel it by id.
+        val subject = link()
+        subject.submitCode(41234, "123456".toCharArray())
+        assertNull("a successful pairing is not an ending", subject.lastEnding.value)
+        assertTrue("a successful pairing must take the prompt down", promptCancels.get() > 0)
+    }
+
+    @Test
+    fun everyEndingCancelsTheCodePrompt() {
+        // Four endings, four cancels: a path that forgets is a code box the owner is still being asked to fill in.
+        val expired = link()
+        expired.beginPairing()
+        expired.onWaitExpired()
+        assertEquals(PairingNotice.WaitExpired, expired.lastEnding.value)
+        val afterExpiry = promptCancels.get()
+
+        val cancelled = link()
+        cancelled.beginPairing()
+        cancelled.cancelPairing()
+        assertEquals(PairingNotice.Cancelled, cancelled.lastEnding.value)
+        assertTrue("a cancel must take the prompt down", promptCancels.get() > afterExpiry)
+
+        val failed = link(dev.pocketagent.m0c.display.pairing.Pairing.Result(false, "wrong"))
+        val beforeFailure = promptCancels.get()
+        failed.submitCode(41234, "000000".toCharArray())
+        assertTrue("a failed attempt must not leave the prompt spinning", promptCancels.get() > beforeFailure)
     }
 }

@@ -118,7 +118,7 @@ fun RecordingBar(
             }
             BarPhase.Transcribing -> {
                 val pulse = if (reduce) null else rememberInfiniteTransition(label = "transcribing")
-                    .animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "t")
+                    .animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "t") // ambient: listening clock
                 Wave(0.35f, Modifier.weight(1f)) { (pulse?.value ?: 0f) * 0.35f }
                 BasicText(stringResource(R.string.voice_bar_recognising), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
@@ -144,7 +144,7 @@ private fun Wave(scale: Float, modifier: Modifier, level: () -> Float) {
     val reduce = rememberReducedMotion()
     val bars = 5
     val ph = if (reduce) null else rememberInfiniteTransition(label = "wave").animateFloat(
-        0f, 6.2832f, infiniteRepeatable(tween(800, easing = LinearEasing)), label = "w",
+        0f, 6.2832f, infiniteRepeatable(tween(800, easing = LinearEasing)), label = "w", // ambient: waveform clock
     )
     val colour = if (scale > 0.9f) t.blue else t.secondaryLabel.copy(alpha = .7f)
     Box(modifier.height(20.dp).clearAndSetSemantics {}.drawBehind {
@@ -344,7 +344,7 @@ class VoiceBarRunner(
         })
         t.own(scope.launch {
             // 60 s hard limit, independent of what the recorder does.
-            kotlinx.coroutines.delay(MAX_DICTATION_MS)
+            kotlinx.coroutines.delay(MAX_DICTATION_MS) // clock: dictation limit
             if (take === t && last is BarPhase.Recording) finish(send = false)
         })
         report(BarPhase.Recording(0, 0f))

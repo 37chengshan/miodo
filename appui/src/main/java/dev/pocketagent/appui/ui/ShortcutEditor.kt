@@ -1,9 +1,9 @@
 package dev.pocketagent.appui.ui
 
+import kotlinx.coroutines.flow.first
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,9 +48,11 @@ fun ShortcutEditor(shortcut: Shortcut, apps: List<Shortcut>, zh: Boolean, backdr
     // there while it fades. Opacity and transform only.
     var shown by remember { mutableStateOf(true) }
     var closing by remember { mutableStateOf(false) }
-    val k by animateFloatAsState(if (shown) 1f else 0f, if (shown) spring(1f, 400f) else tween(Motion.popOutMs, easing = Motion.easeOut), label = "editor")
+    val kState = animateFloatAsState(if (shown) 1f else 0f, if (shown) Physics.pop() else Physics.quick(), label = "editor")
+    val k by kState
     val leave = { if (!closing) closing = true }
-    LaunchedEffect(closing) { if (closing) { shown = false; kotlinx.coroutines.delay(Motion.popOutMs.toLong()); onClose() } }
+    // Dropped once it has actually left (the spring settled at 0), not after a guessed number of milliseconds.
+    LaunchedEffect(closing) { if (closing) { shown = false; androidx.compose.runtime.snapshotFlow { kState.value }.first { it <= 0.001f }; onClose() } }
     val app = apps.firstOrNull { it.pkg == pkg }
     Box(Modifier.fillMaxSize().imePadding()) {
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = k }.background(Color.Black.copy(alpha = if (t.dark) .45f else .25f))

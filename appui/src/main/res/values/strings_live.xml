@@ -6,6 +6,8 @@
     <string name="live_close">关闭</string>
     <string name="live_takeover">我来接手</string>
     <string name="live_needs_you">需要你确认</string>
+    <string name="live_holding">%1$s 还开着</string>
+    <string name="live_close_screen">关掉后台屏幕</string>
     <string name="live_go_confirm">去确认</string>
     <string name="live_title">%1$s · 实时</string>
     <string name="live_waiting_frame">正在连接画面…</string>

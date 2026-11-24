@@ -67,6 +67,21 @@ class LoadingPageTest {
         )
     }
 
+    /**
+     * The window is there and is the task's app, but the tree describes none of its content.
+     *
+     * This is what WeChat hands out on a virtual display (`vd-observe elements=0`): a window with no nodes, which
+     * is neither "the app is gone" nor "a list still filling in".
+     */
+    private fun emptyWindow(generation: Long): Observation {
+        val window = Window(pkg = pkg, type = WindowType.APPLICATION, windowId = 770, displayId = display)
+        return Observation(
+            taskId = "t", epoch = 1, capturedAt = generation * 100, displayId = display,
+            incarnation = "lease", generation = generation, contentVersion = generation,
+            windows = listOf(window), elements = emptyList(),
+        )
+    }
+
     /** No window at all: the app is gone from this display. */
     private fun gone(generation: Long): Observation = Observation(
         taskId = "t", epoch = 1, capturedAt = generation * 100, displayId = display,
@@ -88,6 +103,7 @@ class LoadingPageTest {
         gate: Gate = Gate(),
         perReadMs: Long = 500,
         turns: Int = 40,
+        captureMissing: Boolean = false,
     ): DisplayAgentLoop {
         val time = longArrayOf(0L)
         var index = 0
@@ -104,6 +120,9 @@ class LoadingPageTest {
             displayId = display,
             packageName = pkg,
             emit = { },
+            // The picture path's verdict for the last capture. `no_capture:<why>` is what the fallback reports now;
+            // the loop only asks whether it starts with `no_capture`.
+            fallbackOutcome = { if (captureMissing) "no_capture:file_never_appeared" else null },
         )
     }
 
@@ -192,6 +211,49 @@ class LoadingPageTest {
         }
         assertEquals(LoopHandback.NO_VIEW, (result as LoopResult.HandedBack).reason)
         assertTrue("ended on the blind rule, not the longer loading one: $reads reads", reads < 25)
+    }
+
+    @Test
+    fun aWindowWithNoNodesAndNoPictureIsHandedBackWithoutSpendingTheBudget() {
+        // The vivo run: WeChat on the VD handed out `elements=0`, the picture fallback answered
+        // `outcome=no_capture`, and the loop waited on its "the list is still filling in" allowance — once per
+        // capture timeout — until the 90-second run budget said "this task ran out of time".
+        //
+        // With no nodes *and* no picture, nothing can arrive: the page is not loading, it is unreadable. The run
+        // must end on its first read instead of spending the budget.
+        var planned = 0
+        val result = runBlocking {
+            loop(
+                List(50) { emptyWindow(it + 1L) },
+                DisplayPlanner { _, _, _ -> planned++; DisplayTool.Wait },
+                captureMissing = true,
+            ).run("打开微信")
+        }
+        assertEquals(LoopHandback.NO_VIEW, (result as LoopResult.HandedBack).reason)
+        assertEquals("no_tree_no_frame", result.detail)
+        assertEquals("the model was never asked about a screen nobody could read", 0, planned)
+    }
+
+    @Test
+    fun aWindowWithNoNodesIsNamedAsSuchButAPageWithUnusableNodesIsNot() {
+        // Two pages that both end NO_VIEW, and the difference is the reason the owner's log can act on: a window
+        // whose tree has no nodes at all (WeChat on a VD) is "nothing here can be read", while a drawn page whose
+        // nodes are all invisible is still "a page that has not finished". Only the first is named.
+        var reads = 0
+        val empty = runBlocking {
+            loop(List(200) { emptyWindow(it + 1L) }, DisplayPlanner { _, _, _ -> reads++; DisplayTool.Wait }, perReadMs = 500)
+                .run("打开微信")
+        }
+        assertEquals("empty_window", (empty as LoopResult.HandedBack).detail)
+        assertTrue("bounded: $reads reads at 500 ms is ${reads / 2}s", reads <= 26)
+
+        val drawn = runBlocking {
+            loop(List(200) { drawnButEmpty(it.toLong()) }, DisplayPlanner { _, _, _ -> DisplayTool.Wait }, perReadMs = 500)
+                .run("which wifi")
+        }
+        val reason = (drawn as LoopResult.HandedBack).reason
+        assertEquals(LoopHandback.NO_VIEW, reason)
+        assertNull("a drawn page is not an empty window", drawn.detail)
     }
 
     @Test

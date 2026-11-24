@@ -587,6 +587,15 @@ internal class DisplayAgentLoop(
                 // screen that cannot be read at all. The first is a list still loading (the device's Wi-Fi page
                 // showed three nodes and then a full list), and waiting is correct; the second is what NO_VIEW
                 // is for. Only the second spends the blind allowance.
+                // A window the tree cannot describe at all (WeChat on a VD: `elements=0`) is not "a list still
+                // filling in". It will produce nothing however long it is waited on, so the loop must not spend the
+                // run's time budget here — most of all when the picture path also had no picture (the vivo run:
+                // two `no_capture` lines, then "this task ran out of time").
+                val windowIsEmpty = DisplayPlanningView.emptyWindow() ==
+                    DisplayPlanningView.Companion.EmptyWindow.NO_NODES
+                if (windowIsEmpty && fallbackOutcome()?.startsWith("no_capture") == true) {
+                    return LoopResult.HandedBack(LoopHandback.NO_VIEW, detail = "no_tree_no_frame")
+                }
                 if (DisplayPlanningView.refusal() == DisplayPlanningView.Companion.Refusal.NOTHING_ACTIONABLE) {
                     // M02: the first entry into this wait is what the owner needed to see within seconds —
                     // "waiting for WeChat to load" instead of a card that says nothing until the 12 s allowance
@@ -603,8 +612,15 @@ internal class DisplayAgentLoop(
                     // returns. A page that has produced nothing for this many reads is stuck, whatever the clock
                     // says.
                     emptyPageReads++
-                    if (nowNotEmpty - sinceEmpty >= EMPTY_PAGE_MS || emptyPageReads > MAX_BLIND_READS_CEILING) {
-                        return LoopResult.HandedBack(LoopHandback.NO_VIEW)
+                    // A window with *no nodes at all* is given the cold-start allowance and no more: unlike a list
+                    // that is filling in, nothing is going to arrive. Twelve seconds is the same time the cold-start
+                    // case gets, which covers an app whose tree is attached a moment after its first frame.
+                    val allowance = if (windowIsEmpty) BLIND_BEFORE_FIRST_VIEW_MS else EMPTY_PAGE_MS
+                    if (nowNotEmpty - sinceEmpty >= allowance || emptyPageReads > MAX_BLIND_READS_CEILING) {
+                        return LoopResult.HandedBack(
+                            LoopHandback.NO_VIEW,
+                            detail = if (windowIsEmpty) "empty_window" else null,
+                        )
                     }
                     settle()
                     continue

@@ -80,7 +80,8 @@ import kotlin.math.roundToInt
  */
 
 /** What the floating window shows besides the picture. */
-data class LiveStatus(val step: String?, val done: Int, val total: Int, val needsYou: Boolean)
+/** [holding]: the app a finished task left open on the agent's screen (G6); the capsule then says so and can close it. */
+data class LiveStatus(val step: String?, val done: Int, val total: Int, val needsYou: Boolean, val holding: String? = null)
 
 /** The window's own width when open; the height follows the picture (a phone is about 9:20). */
 private val WINDOW_WIDTH = 112.dp
@@ -89,10 +90,8 @@ private val EDGE = 12.dp
 internal fun AnimatedContentTransitionScope<Boolean>.liveFormMotion(reduced: Boolean, rightSide: Boolean): ContentTransform {
     if (reduced) return (EnterTransition.None togetherWith ExitTransition.None).using(null)
     val origin = TransformOrigin(if (rightSide) 1f else 0f, 0.5f)
-    return (fadeIn(tween(150, easing = HomeMotion.easeOut)) +
-        scaleIn(spring(.9f, 500f), initialScale = .96f, transformOrigin = origin)) togetherWith
-        (fadeOut(tween(110, easing = HomeMotion.easeOut)) +
-            scaleOut(tween(110, easing = HomeMotion.easeOut), targetScale = .96f, transformOrigin = origin))
+    return (fadeIn(Physics.quick()) + scaleIn(Physics.pop(), initialScale = .96f, transformOrigin = origin)) togetherWith
+        (fadeOut(Physics.quick()) + scaleOut(Physics.quick(), targetScale = .96f, transformOrigin = origin))
 }
 
 /**
@@ -131,16 +130,27 @@ fun FloatingLive(
         // Fractions keep the anchored edge fixed even while the capsule and video window are changing size.
         val pos = remember { Animatable(Offset(if (rightSide) 1f else 0f, yFraction), Offset.VectorConverter) }
         var dragging by remember { mutableStateOf(false) }
+        // feel: the window is a body on a 3.6 Hz spring (ζ 0.9, so a throw lands with a 0.2 % settle against its side).
+        // A release keeps its own speed and the side is chosen by where it would coast (Physics.project), not by where the
+        // finger let go, so a flick toward the far side crosses even from a short throw.
+        val snapStiffness = 500f
+        val snapRatio = .9f
+        val tracker = remember { androidx.compose.ui.input.pointer.util.VelocityTracker() }
+        var throwV by remember { mutableStateOf(Offset.Zero) }
         LaunchedEffect(rightSide, yFraction, dragging, reduce, status.needsYou) {
             if (dragging || status.needsYou) return@LaunchedEffect
             val target = Offset(if (rightSide) 1f else 0f, yFraction)
-            if (reduce) pos.snapTo(target) else pos.animateTo(target, spring(.9f, 500f, visibilityThreshold = Offset(.001f, .001f)))
+            val v = throwV; throwV = Offset.Zero
+            if (reduce) pos.snapTo(target) else pos.animateTo(target, spring(snapRatio, snapStiffness, visibilityThreshold = Offset(.001f, .001f)), v)
         }
         fun horizontalSpan() = (area.width - 2 * edge - size.width).coerceAtLeast(0f)
         fun verticalSpan() = (bottomLimit - top - size.height).coerceAtLeast(0f)
         fun settleDrag() {
-            rightSide = pos.value.x > .5f
-            yFraction = pos.value.y.coerceIn(0f, 1f)
+            val raw = tracker.calculateVelocity()
+            val v = Offset(raw.x / horizontalSpan().coerceAtLeast(1f), raw.y / verticalSpan().coerceAtLeast(1f))
+            rightSide = Physics.project(pos.value.x, v.x) > .5f
+            yFraction = Physics.project(pos.value.y, v.y).coerceIn(0f, 1f)
+            throwV = v
             dragging = false
         }
         if (!status.needsYou) Box(
@@ -156,10 +166,12 @@ fun FloatingLive(
                     detectDragGestures(
                         onDragStart = {
                             dragging = true
+                            tracker.resetTracking()
                             scope.launch(start = CoroutineStart.UNDISPATCHED) { pos.stop() }
                         },
                         onDrag = { change, delta ->
                             change.consume()
+                            tracker.addPosition(change.uptimeMillis, change.position + androidx.compose.ui.geometry.Offset(pos.value.x * horizontalSpan(), pos.value.y * verticalSpan()))
                             val x = pos.value.x + delta.x / horizontalSpan().coerceAtLeast(1f)
                             val y = pos.value.y + delta.y / verticalSpan().coerceAtLeast(1f)
                             scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -222,7 +234,7 @@ internal fun LiveMiniWindow(frame: LiveFrame?, status: LiveStatus, onOpen: () ->
 
 /** The collapsed form: the cat and how far it is, amber when it needs the owner. */
 @Composable
-internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Boolean = true) {
+internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Boolean = true, onClose: (() -> Unit)? = null) {
     val t = tint
     val expand = stringResource(R.string.live_expand)
     val needs = stringResource(R.string.live_needs_you)
@@ -233,7 +245,7 @@ internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Bool
             .border(if (status.needsYou) 1.5.dp else 0.5.dp, if (status.needsYou) t.amber else if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .06f), CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = expand, onClick = onExpand)
             .semantics { contentDescription = expand; if (status.needsYou) stateDescription = needs }
-            .padding(start = 6.dp, end = 14.dp),
+            .padding(start = 6.dp, end = if (onClose != null) 6.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(Modifier.size(36.dp).clip(CircleShape).background(if (status.needsYou) t.amberSoft else t.blueSoft), contentAlignment = Alignment.TopCenter) {
@@ -242,10 +254,18 @@ internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Bool
         }
         val label = when {
             status.needsYou -> needs
+            status.holding != null -> stringResource(R.string.live_holding, status.holding)
             status.total > 0 -> "${minOf(status.done + 1, status.total)}/${status.total}"
             else -> "${status.done + 1}"
         }
         BasicText(label, style = TextStyle(color = if (status.needsYou) t.amberInk else t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"))
+        if (onClose != null) {
+            val close = stringResource(R.string.live_close_screen)
+            Box(Modifier.size(36.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClickLabel = close, onClick = onClose)
+                .semantics { contentDescription = close }, contentAlignment = Alignment.Center) {
+                GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 12.dp, weight = 1.6.dp)
+            }
+        }
     }
 }
 
@@ -254,7 +274,7 @@ internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Bool
 private fun LiveBadge(modifier: Modifier, amber: Boolean) {
     val t = tint
     val reduce = rememberReducedMotion()
-    val beat = if (reduce) 1f else rememberInfiniteTransition(label = "live").animateFloat(.35f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "dot").value
+    val beat = if (reduce) 1f else rememberInfiniteTransition(label = "live").animateFloat(.35f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "dot").value // ambient: live dot
     Row(modifier.clip(CircleShape).background(Color.Black.copy(alpha = .5f)).padding(5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(Modifier.size(6.dp).graphicsLayer { alpha = beat }.clip(CircleShape).background(if (amber) t.amber else Color(0xFFFF4D4F)))
@@ -308,7 +328,7 @@ fun FramePicture(frame: LiveFrame?, modifier: Modifier = Modifier, showTap: Bool
             StreamView(stream, Modifier.fillMaxSize(), onPainted = { if (!painted) painted = true })
         }
         val placeholder by animateFloatAsState(if (painted) 0f else 1f,
-            if (reduce || !painted) snap() else tween(130, easing = HomeMotion.easeOut), label = "livePlaceholder")
+            if (reduce || !painted) snap() else Physics.quick(), label = "livePlaceholder")
         if (!painted || placeholder > 0f) Box(
             Modifier.matchParentSize().graphicsLayer { alpha = if (painted) placeholder else 1f }
                 .background(Color(0xFF111214)),
@@ -325,7 +345,7 @@ fun FramePicture(frame: LiveFrame?, modifier: Modifier = Modifier, showTap: Bool
         val tap = frame?.tap
         if (showTap && tap != null) {
             val k = remember(frame.seq) { Animatable(if (reduce) 1f else 0f) }
-            LaunchedEffect(frame.seq) { if (!reduce) k.animateTo(1f, tween(900)) }
+            LaunchedEffect(frame.seq) { if (!reduce) k.animateTo(1f, Physics.smooth()) }
             Canvas(Modifier.fillMaxSize()) {
                 val c = Offset(size.width * tap.x, size.height * tap.y)
                 val small = size.minDimension * .035f

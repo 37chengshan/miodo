@@ -4,13 +4,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.focus.focusRequester
 import android.content.Context
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -74,17 +67,17 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
         "care" -> SettingsPage.Care; "runmode" -> SettingsPage.RunMode; else -> null
     }
     val start = asked ?: if (startAtModel) SettingsPage.Model else if (startAtPairing) SettingsPage.Pairing else SettingsPage.Main
-    var page by remember { mutableStateOf(start) }
-    var depth by remember { mutableIntStateOf(if (start != SettingsPage.Main) 1 else 0) }
-    val go = { p: SettingsPage -> page = p; depth = if (p == SettingsPage.Main) 0 else 1 }
-    AnimatedContent(page, transitionSpec = {
-        val forward = targetState != SettingsPage.Main
-        (slideInHorizontally(tween(320)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(220))) togetherWith
-            (slideOutHorizontally(tween(320)) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(160)))
-    }, label = "settings") { p ->
-        // Opened straight at the model page (welcome, the notice): back returns to where it came from.
-        val back = { if ((startAtModel && p == SettingsPage.Model) || (startAtPairing && p == SettingsPage.Pairing) || (asked != null && p == asked)) onClose() else go(SettingsPage.Main) }
-        when (p) {
+    // A real stack (tt 11-23): Setup → Model and back lands on Setup again, not on the main list. Opened straight at a
+    // page (welcome, the notice, a sentence), that page is the root and back from it closes settings.
+    val stack = remember { androidx.compose.runtime.mutableStateListOf(start) }
+    var pushing by remember { mutableStateOf(true) }
+    // The main list keeps its scroll while a sub-page is open over it; a popped page forgets its own.
+    val states = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val go = { p: SettingsPage -> if (stack.last() != p) { pushing = true; stack.add(p) } }
+    val pop = { if (stack.size > 1) { pushing = false; states.removeState(stack.removeAt(stack.lastIndex).name) } else onClose() }
+    PushContent(stack.last(), forward = pushing, label = "settings") { p ->
+        val back = pop
+        states.SaveableStateProvider(p.name) { when (p) {
             SettingsPage.Main -> MainSettings(onClose, go, onWelcome)
             SettingsPage.Names -> NamesPage(back)
             SettingsPage.Model -> ModelPage(back)
@@ -102,7 +95,7 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
             SettingsPage.Live -> LiveViewPage(back)
             SettingsPage.Care -> CarePage(back)
             SettingsPage.Schedules -> SchedulesPage(dev.pocketagent.appui.SessionHolder.session?.scheduled, back)
-        }
+        } }
     }
 }
 
@@ -137,8 +130,6 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             val mode = remember { AppearancePrefs(ctx) }.mode
             SettingRow(stringResource(R.string.settings_call), value = stringResource(R.string.call_settings_voice_name, callVoice), onClick = { go(SettingsPage.Call) })
             SettingRow(stringResource(R.string.settings_shortcuts), value = stringResource(R.string.shortcuts_rows_value, shortcutRows), onClick = { go(SettingsPage.Shortcuts) })
-            val plans = dev.pocketagent.appui.SessionHolder.session?.scheduled?.plans?.collectAsState()?.value?.triggers?.size ?: 0
-            SettingRow(stringResource(R.string.settings_schedules), value = if (plans == 0) stringResource(R.string.schedules_none) else stringResource(R.string.schedules_count, plans), onClick = { go(SettingsPage.Schedules) })
             SettingRow(stringResource(R.string.call_settings_appearance), value = stringResource(
                 when (mode) {
                     ThemeMode.System -> R.string.look_follow_system
@@ -176,8 +167,8 @@ internal fun FieldRow(label: String, value: String, onChange: (String) -> Unit, 
     // A gesture, not a clickable, so TalkBack still sees one node; the trailing control takes its own taps.
     // Focus answers the tap (tt 2026-11-18): the label turns blue and a blue line draws itself under the row.
     var focused by remember { mutableStateOf(false) }
-    val labelInk by androidx.compose.animation.animateColorAsState(if (focused) t.blue else t.secondaryLabel, tween(Motion.focusMs, easing = Motion.easeOut), label = "label")
-    val under by androidx.compose.animation.core.animateFloatAsState(if (focused) 1f else 0f, tween(if (focused) 220 else Motion.focusMs, easing = Motion.easeOut), label = "under")
+    val labelInk by androidx.compose.animation.animateColorAsState(if (focused) t.blue else t.secondaryLabel, Physics.quick(), label = "label")
+    val under by androidx.compose.animation.core.animateFloatAsState(if (focused) 1f else 0f, Physics.press(), label = "under")
     Column(Modifier.fillMaxWidth()
         .pointerInput(Unit) { detectTapGestures { runCatching { field.requestFocus() }; ime?.show() } }
         .padding(start = 16.dp, end = 16.dp, top = 10.dp)) {

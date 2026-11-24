@@ -6,6 +6,8 @@
     <string name="live_close">Close</string>
     <string name="live_takeover">Take over</string>
     <string name="live_needs_you">Needs you</string>
+    <string name="live_holding">%1$s is still open</string>
+    <string name="live_close_screen">Close the background screen</string>
     <string name="live_go_confirm">Review</string>
     <string name="live_title">%1$s · Live</string>
     <string name="live_waiting_frame">Connecting to the screen…</string>

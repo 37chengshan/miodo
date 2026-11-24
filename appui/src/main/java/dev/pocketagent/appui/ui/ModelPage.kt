@@ -1,13 +1,6 @@
 package dev.pocketagent.appui.ui
 
 import android.content.Context
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -163,11 +156,7 @@ internal fun ModelPage(onBack: () -> Unit) {
     // Any edit makes earlier answers stale: a "connected" must never sit next to different values.
     val changed = { saved = false; problem = null; outcome = null; testing?.cancel(); testing = null }
 
-    AnimatedContent(sub, transitionSpec = {
-        val forward = targetState != ModelSub.Form
-        (slideInHorizontally(tween(320)) { if (forward) it / 3 else -it / 3 } + fadeIn(tween(220))) togetherWith
-            (slideOutHorizontally(tween(320)) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(160)))
-    }, label = "model") { s ->
+    PushContent(sub, forward = sub != ModelSub.Form, label = "model") { s ->
         val back = { sub = ModelSub.Form }
         when (s) {
             ModelSub.Provider -> ProviderPicker(provider, back) { spec ->

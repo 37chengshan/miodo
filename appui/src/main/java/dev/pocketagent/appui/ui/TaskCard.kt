@@ -108,7 +108,7 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
         if (reduce) lift.snapTo(0f) else lift.animateTo(0f, spring(.88f, 240f))
     }
     LaunchedEffect(task.id, reduce) {
-        if (reduce) opacity.snapTo(1f) else opacity.animateTo(1f, tween(170, easing = HomeMotion.easeOut))
+        if (reduce) opacity.snapTo(1f) else opacity.animateTo(1f, Physics.quick())
     }
     val blue = task.state == TaskState.Running
     val waits = task.state == TaskState.NeedsYou || task.state == TaskState.YourTurn
@@ -124,7 +124,7 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
     val needsYouCd = stringResource(R.string.needs_you)
     val total = task.steps.size + task.upcoming.size
     val finished = task.steps.count { it.state == StepState.Done }
-    val now by produceState(System.currentTimeMillis(), task.state) { while (blue || waits) { value = System.currentTimeMillis(); delay(1000) } }
+    val now by produceState(System.currentTimeMillis(), task.state) { while (blue || waits) { value = System.currentTimeMillis(); delay(1000) } } // clock: a 1 s ticker
 
     Column(
         Modifier.fillMaxWidth()
@@ -178,8 +178,7 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
                 Box(Modifier.heightIn(min = IosType.footnote.value.dp)) {
                     AnimatedContent(caption, contentKey = { it.first }, transitionSpec = {
                         if (reduce) EnterTransition.None togetherWith ExitTransition.None
-                        else (fadeIn(tween(140, easing = HomeMotion.easeOut)) togetherWith
-                            fadeOut(tween(90, easing = HomeMotion.easeOut))).using(null)
+                        else (fadeIn(Physics.quick()) togetherWith fadeOut(Physics.quick())).using(null)
                     }, label = "taskLine") { (shownPhase, text, announcement) ->
                         val semantics = when {
                             shownPhase != phase -> Modifier.clearAndSetSemantics {}
@@ -221,7 +220,7 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
             }
             if (!over && total > 1) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val p by animateFloatAsState(finished / total.toFloat(), if (reduce) snap() else tween(250, easing = HomeMotion.easeInOut), label = "bar")
+                    val p by animateFloatAsState(finished / total.toFloat(), if (reduce) snap() else Physics.quick(), label = "bar")
                     Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(t.tertiaryFill)) {
                         Box(Modifier.fillMaxHeight().fillMaxWidth(p).clip(CircleShape).background(if (blue) t.blue else t.amber))
                     }
@@ -304,7 +303,7 @@ private fun StepRow(text: String, state: StepState?, tone: Tone, inserted: Boole
                 StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp) }
                 StepState.Current, StepState.Waiting -> {
                     val pulse = if (reduce) null else rememberInfiniteTransition(label = "now")
-                        .animateFloat(.55f, 1f, infiniteRepeatable(tween(900, easing = HomeMotion.easeInOut), RepeatMode.Reverse), label = "k")
+                        .animateFloat(.55f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "k") // ambient: "now" breathing
                     val c = if (state == StepState.Waiting) t.amber else accent
                     Canvas(Modifier.fillMaxSize()) {
                         drawCircle(c, radius = size.minDimension / 2 - 1.dp.toPx(), style = Stroke(1.6.dp.toPx()))

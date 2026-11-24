@@ -1,5 +1,6 @@
 package dev.pocketagent.appui.ui
 
+import kotlinx.coroutines.flow.first
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -16,9 +17,7 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,7 +52,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.glass.pressableScale
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -117,13 +115,14 @@ private fun CameraCard(onClose: () -> Unit, onShot: (File, ImageBitmap?) -> Unit
     var busy by remember { mutableStateOf(false) }
     val capture = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build() }
 
-    LaunchedEffect(Unit) { slide.animateTo(1f, spring(dampingRatio = 1f, stiffness = 420f)) }
-    LaunchedEffect(streaming) { if (streaming) { delay(180); live.animateTo(1f, tween(200)) } }
+    LaunchedEffect(Unit) { slide.animateTo(1f, Physics.page()) }
+    // The picture comes up once the sheet has nearly arrived (gated on its position, not a timer).
+    LaunchedEffect(streaming) { if (streaming) { androidx.compose.runtime.snapshotFlow { slide.value }.first { it > .9f }; live.animateTo(1f, Physics.quick()) } }
 
     fun close(then: () -> Unit = {}) {
         if (closing) return
         closing = true
-        scope.launch { slide.animateTo(0f, tween(220, easing = FastOutLinearInEasing)); onClose(); then() }
+        scope.launch { slide.animateTo(0f, Physics.page()); onClose(); then() }
     }
     BackHandler { close() }
 
@@ -131,7 +130,7 @@ private fun CameraCard(onClose: () -> Unit, onShot: (File, ImageBitmap?) -> Unit
         if (busy || closing) return
         busy = true
         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-        scope.launch { flash.snapTo(0.6f); flash.animateTo(0f, tween(200)) }
+        scope.launch { flash.snapTo(0.6f); flash.animateTo(0f, Physics.quick()) }
         val file = File(File(context.cacheDir, "chat").apply { mkdirs() }, "shot-${System.currentTimeMillis()}.jpg")
         capture.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(), ContextCompat.getMainExecutor(context),
             object : ImageCapture.OnImageSavedCallback {

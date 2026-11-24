@@ -37,6 +37,9 @@ dependencies {
 // dex on app_process's CLASSPATH can be run that way. The dex is built here, never committed.
 
 val helperSourceDir = layout.projectDirectory.dir("src/main/helper")
+// The helper's pure-Java parts (the frame row-stride copy) live in the library's own sources so the JVM tests can
+// compile them, and are handed to the helper's javac as well. No AOSP APIs in them, so both compilers accept them.
+val helperSharedSource = layout.projectDirectory.file("src/main/java/com/pocketagent/helper/FrameCopy.java")
 val helperOutDir = layout.buildDirectory.dir("generated/helperAssets")
 
 val buildHelperDex by tasks.registering {
@@ -44,6 +47,7 @@ val buildHelperDex by tasks.registering {
     group = "build"
     // Re-run whenever the helper source changes.
     inputs.dir(helperSourceDir)
+    inputs.file(helperSharedSource)
     outputs.dir(helperOutDir)
 
     doLast {
@@ -66,7 +70,8 @@ val buildHelperDex by tasks.registering {
         val classes = File(work, "classes").apply { mkdirs() }
         val dexDir = File(work, "dex").apply { mkdirs() }
 
-        val javaFiles = helperSourceDir.asFile.walkTopDown().filter { it.extension == "java" }.toList()
+        val javaFiles = (helperSourceDir.asFile.walkTopDown().filter { it.extension == "java" }.toList() +
+            helperSharedSource.asFile)
         check(javaFiles.isNotEmpty()) { "no helper sources under $helperSourceDir" }
         val javac = File(System.getProperty("java.home"), "bin/javac")
         providers.exec {

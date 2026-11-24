@@ -295,6 +295,13 @@ data class PlanContext(
      * stays byte-identical.
      */
     val history: String? = null,
+    /**
+     * G6: the app that is still open on the agent's own screen, as "Name = package", or null.
+     *
+     * tt 11-23: a follow-up sentence asked where, because the plan had no idea the previous task left an app open
+     * on that screen. This is that fact, and nothing else: the screen's *content* is still read by the loop.
+     */
+    val openOnAgentScreen: String? = null,
     val reasoning: (String) -> Unit = {},
 )
 
