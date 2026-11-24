@@ -106,6 +106,8 @@ fun Composer(
     draft: String, onDraft: (String) -> Unit, busy: Boolean, backdrop: Backdrop,
     /** While busy, a typed line is sent (and queued) instead of the button staying Stop; Stop returns once the field is empty. */
     canQueue: Boolean = false,
+    /** The run stands still for the owner: the light that says "working" is off. */
+    waiting: Boolean = false,
     /** Replaces the field's hint, e.g. "type your answer" while the run waits on a question. */
     hintOverride: String? = null,
     attachments: List<Attachment>, onAttach: (List<Attachment>) -> Unit, onRemove: (Attachment) -> Unit,
@@ -161,7 +163,7 @@ fun Composer(
         Row(
             Modifier.weight(1f)
                 .liquidGlass(backdrop, sheet, film = if (t.dark) Color.White.copy(alpha = .04f) else Color.White.copy(alpha = .92f), rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false, lensHeight = Chrome.softLensHeight, lensAmount = Chrome.softLensAmount)
-                .chromeEdge(sheet).flowingEdge(sheet, t.dark, when { busy -> EdgeLight.Run; typing -> EdgeLight.Glow; else -> EdgeLight.Off })
+                .chromeEdge(sheet).flowingEdge(sheet, t.dark, when { busy && !waiting -> EdgeLight.Run; typing -> EdgeLight.Glow; else -> EdgeLight.Off })
                 // AUDIT C1: the whole capsule is the text field's target. The plus and send consume their own taps,
                 // so only the rest of the glass gets here; a gesture, not a clickable, so no extra a11y node.
                 .pointerInput(Unit) { detectTapGestures { runCatching { field.requestFocus() }; keyboard?.show() } }
@@ -344,68 +346,46 @@ fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolea
     val glowState = animateFloatAsState(if (mode == EdgeLight.Glow) 1f else 0f, if (mode == EdgeLight.Glow) Physics.smooth() else Physics.quick(), label = "edgeGlow")
     val run by runState
     val glow by glowState
-    // The loops tick only while their light shows; an unlit edge asks for no frames at all.
-    val spinning by remember { androidx.compose.runtime.derivedStateOf { runState.value > 0f } }
-    val flickering by remember { androidx.compose.runtime.derivedStateOf { glowState.value > 0f } }
-    // One clock for both lights, ticked 30 times a second instead of once per frame: the arc turns 60° a second,
-    // the flicker's clock runs a second a second, each continuing from where it stopped. An unlit edge asks for
-    // no frames at all.
+    // The ring drifts only while the run really works; a light for typing stands still. An unlit edge asks for no frames.
+    val drifting by remember { androidx.compose.runtime.derivedStateOf { runState.value > 0f } }
     var turn by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    var clock by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    androidx.compose.runtime.LaunchedEffect(spinning, flickering, reduce) {
-        if (reduce || (!spinning && !flickering)) return@LaunchedEffect
+    androidx.compose.runtime.LaunchedEffect(drifting, reduce) {
+        if (reduce || !drifting) return@LaunchedEffect
         var last = 0L
         while (true) withFrameNanos { now -> // ambient: edge light clock
-            if (last == 0L) last = now
-            if (now - last >= 33_000_000L) {
-                val dt = (now - last) / 1e9f
-                if (spinning) turn = (turn + dt * 60f) % 360f
-                if (flickering) clock += dt
-                last = now
-            }
+            if (last != 0L) turn = (turn + (now - last) / 1e9f * 36f) % 360f
+            last = now
         }
     }
+    // H15: one closed ring of soft light. It has no dark stretch, so there is no arc to see turning like a wheel and
+    // nothing that looks stuck when motion is off.
     val a = if (dark) 0.75f else 0.85f
-    fun argb(c: Color, k: Float = 1f) = c.copy(alpha = a * k).toArgb()
-    val arc = intArrayOf(android.graphics.Color.TRANSPARENT, argb(edgeColors[0]), argb(edgeColors[1]), argb(edgeColors[2]), android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-    val arcStops = floatArrayOf(0f, 0.16f, 0.38f, 0.60f, 0.72f, 1f)
+    fun argb(c: Color) = c.copy(alpha = a).toArgb()
     val ring = intArrayOf(argb(edgeColors[0]), argb(edgeColors[1]), argb(edgeColors[2]), argb(edgeColors[1]), argb(edgeColors[0]))
     val ringStops = floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)
     return this.drawWithCache {
         val path = androidx.compose.ui.graphics.Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
         val cx = size.width / 2f; val cy = size.height / 2f
-        val arcShader = android.graphics.SweepGradient(cx, cy, arc, arcStops)
-        val ringShader = android.graphics.SweepGradient(cx, cy, ring, ringStops).apply { setLocalMatrix(android.graphics.Matrix().apply { setRotate(200f, cx, cy) }) }
+        val shader = android.graphics.SweepGradient(cx, cy, ring, ringStops)
+        val brush = androidx.compose.ui.graphics.ShaderBrush(shader)
         val matrix = android.graphics.Matrix()
-        val arcBrush = androidx.compose.ui.graphics.ShaderBrush(arcShader)
-        val ringBrush = androidx.compose.ui.graphics.ShaderBrush(ringShader)
-        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.8.dp.toPx())
-        // The soft glow just inside the edge is the 12 dp stroke's area intersected with the capsule, worked out
-        // once per size: it used to be a clipPath (a stencil clip and its clear) on every frame.
-        //
-        // The intersection is an annulus — a 6 dp band just inside the outline — so it only reads as a band when the
-        // hole is honoured when filling. The result is kept as the path Path.op() handed back (its fill type is
-        // already the one that keeps the hole) and pinned to EvenOdd for a single annulus: copying the contours into
-        // a fresh Compose Path lost that, and the NonZero default filled the whole capsule with the gradient.
-        val innerPath = android.graphics.Path().also { ring ->
-            android.graphics.Paint().apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = 12.dp.toPx() }
-                .getFillPath(path.asAndroidPath(), ring)
-            ring.op(path.asAndroidPath(), android.graphics.Path.Op.INTERSECT)
-            ring.fillType = android.graphics.Path.FillType.EVEN_ODD
-        }.asComposePath()
+        // Three bands just inside the outline, each narrower and brighter, add up to one light that falls off inwards.
+        // Each is a stroke's area intersected with the capsule, worked out once per size (a clipPath per frame was a
+        // stencil clip). EvenOdd keeps the hole: NonZero filled the whole capsule.
+        val bands = listOf(12.dp to .16f, 7.dp to .24f, 3.dp to .42f).map { (w, k) ->
+            android.graphics.Path().also { band ->
+                android.graphics.Paint().apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = w.toPx() }.getFillPath(path.asAndroidPath(), band)
+                band.op(path.asAndroidPath(), android.graphics.Path.Op.INTERSECT)
+                band.fillType = android.graphics.Path.FillType.EVEN_ODD
+            }.asComposePath() to k
+        }
         onDrawWithContent {
             drawContent()
-            if (run > 0f) {
+            val light = maxOf(run, glow * .7f)
+            if (light > 0f) {
                 matrix.setRotate((if (reduce) 0f else turn) + 200f, cx, cy)
-                arcShader.setLocalMatrix(matrix)
-                drawPath(innerPath, arcBrush, alpha = 0.32f * run)
-                drawPath(path, arcBrush, alpha = run, style = stroke)
-            }
-            if (glow > 0f) {
-                // Two slow waves of different speeds: bright, dim, a quick flicker, bright again.
-                val w = if (reduce) .8f else (.5f + .3f * kotlin.math.sin(clock * 3.1f) + .2f * kotlin.math.sin(clock * 7.3f + 1f)).coerceIn(.15f, 1f)
-                drawPath(innerPath, ringBrush, alpha = 0.30f * glow * w)
-                drawPath(path, ringBrush, alpha = glow * (.35f + .65f * w), style = stroke)
+                shader.setLocalMatrix(matrix)
+                bands.forEach { (band, k) -> drawPath(band, brush, alpha = k * light) }
             }
         }
     }

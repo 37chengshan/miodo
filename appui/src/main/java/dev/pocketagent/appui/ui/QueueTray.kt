@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.pocketagent.agent.queue.QueuedFollowUp
+import dev.pocketagent.agent.queue.QueuedSource
 import dev.pocketagent.appui.R
 
 /**
@@ -50,7 +51,7 @@ import dev.pocketagent.appui.R
  * mid-run guidance yet. A claimed line is about to start and is no longer withdrawable, so it is not listed.
  */
 @Composable
-fun QueueTray(items: List<QueuedFollowUp>, onCancel: (String) -> Unit, onClear: () -> Unit) {
+fun QueueTray(items: List<QueuedFollowUp>, onCancel: (String) -> Unit, onClear: () -> Unit, onEdit: (QueuedFollowUp) -> Unit = {}) {
     val waiting = items.filterNot { it.claimed }
     AnimatedVisibility(waiting.isNotEmpty(), enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
         val t = tint
@@ -73,7 +74,10 @@ fun QueueTray(items: List<QueuedFollowUp>, onCancel: (String) -> Unit, onClear: 
                 Column(Modifier.heightIn(max = 144.dp).verticalScroll(rememberScrollState())) {
                     waiting.forEach { item ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                            BasicText(item.text.lines().first(), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            BasicText(item.text.lines().first(), Modifier.weight(1f)
+                                // Your own line goes back into the field to be changed; a plan's line only runs or is dropped.
+                                .then(if (item.source == QueuedSource.Scheduled) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.queue_edit)) { onEdit(item) })
+                                .padding(vertical = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = TextStyle(color = t.label, fontSize = IosType.subheadline))
                             Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button) { onCancel(item.id) }
                                 .semantics { contentDescription = ctx.getString(R.string.queue_cancel, item.text.lines().first().take(40)) },

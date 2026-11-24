@@ -222,6 +222,7 @@
     <string name="reply_cancel">Cancel reply</string>
     <string name="queue_title">Up next · %d</string>
     <string name="queue_cancel">Withdraw: %s</string>
+    <string name="queue_edit">Edit this line</string>
     <string name="queue_clear">Withdraw all</string>
     <string name="owner_title_captcha">A verification needs you</string>
     <string name="owner_title_login">Please sign in</string>
