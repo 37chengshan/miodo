@@ -135,7 +135,7 @@ class NoScriptForOtherAppsTest {
                 session.denyCrossApp(prompt.requestId),
             )
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertEquals("This task needs more than one app. Try the steps as separate tasks.", answers(session).last())
+            assertEquals("These apps weren't allowed, so the task didn't start.", answers(session).last())
         } finally {
             session.close()
         }

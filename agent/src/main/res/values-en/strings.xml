@@ -254,7 +254,7 @@
     <string name="agent_settings_mute_on">I\'ll try to mute the target app during background tasks.</string>
     <string name="agent_settings_repair_ask_first_line">I\'ll ask you before repairing the connection.</string>
     <string name="agent_memory_restored">Memory restored.</string>
-    <string name="agent_cross_app_unavailable">This task needs more than one app. Try the steps as separate tasks.</string>
+    <string name="agent_cross_app_unavailable">These apps weren\'t allowed, so the task didn\'t start.</string>
     <string name="agent_cross_app_requires_virtual">This task needs a virtual screen. Connect it before trying again.</string>
     <string name="agent_cross_app_stage_unverified">I stopped because I couldn’t verify the next app or draft.</string>
     <string name="agent_approval_timed_out">No answer came, so I sent nothing and stopped here.</string>

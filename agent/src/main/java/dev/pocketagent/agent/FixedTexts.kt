@@ -144,7 +144,7 @@ object FixedTexts : Texts {
         TextKey.TriggerNotificationsOff ->
             "Notifications are off, so the reminder may not appear at the due time — the task still runs."
         TextKey.CrossAppInserted -> "Temporarily switching to ${args.getOrNull(0)}."
-        TextKey.CrossAppUnavailable -> "This task needs more than one app. Try the steps as separate tasks."
+        TextKey.CrossAppUnavailable -> "These apps weren't allowed, so the task didn't start."
         TextKey.CrossAppRequiresVirtual -> "This task needs a virtual screen. Connect it before trying again."
         TextKey.CrossAppStageUnverified -> "I stopped because I couldn’t verify the next app or draft."
         TextKey.ApprovalTimedOut -> "No answer came, so I sent nothing and stopped here."
