@@ -533,15 +533,7 @@ class EngineSession(
      * theirs to fix in Settings; `DISPLAY_FAILED` is this phone refusing the display, which they cannot.
      */
     private fun causeFor(reason: dev.pocketagent.m0c.display.TaskDisplayRefusal): DegradeCause =
-        when (reason) {
-            // ENGINE-1124 F12: NO_TRANSPORT is "there is no shell", which is either pairing or a dropped link.
-            // The state says which, and telling a paired owner to pair again was the F12 symptom.
-            dev.pocketagent.m0c.display.TaskDisplayRefusal.NO_TRANSPORT -> when (deviceReadiness()) {
-                ScreenReadiness.Disconnected -> DegradeCause.DISCONNECTED
-                else -> DegradeCause.NOT_PAIRED
-            }
-            dev.pocketagent.m0c.display.TaskDisplayRefusal.DISPLAY_FAILED -> DegradeCause.CREATE_FAILED
-        }
+        DegradeCauses.forRefusal(reason, deviceReadiness())
 
     /** [DegradeCause] as the one device fact the badge shows. */
     private fun readinessFor(cause: DegradeCause): ScreenReadiness = when (cause) {
