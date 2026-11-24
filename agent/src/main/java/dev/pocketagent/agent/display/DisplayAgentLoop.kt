@@ -518,9 +518,19 @@ internal class DisplayAgentLoop(
             // platform's own launch decision). The listing is read *before* the screen, because every read taken
             // while the app is elsewhere describes a display it is no longer on.
             when (val escape = watchForEscape?.invoke()) {
-                is EscapedApp.Verdict.PullBack -> {
-                    // The move happened in the caller; this read is from the display the app left.
+                is EscapedApp.Verdict.Moved -> {
+                    // The app is home again, but everything in hand was read from the display it had left. Both the
+                    // pending observation and this turn's read would describe the wrong screen, so the loop starts
+                    // a fresh iteration instead of planning against them.
                     pendingObservation = null
+                    continue
+                }
+                is EscapedApp.Verdict.PullBack -> {
+                    // The move did not land: this display has no app to read. Reading it and planning against an
+                    // empty screen is how a run acts on nothing; skip the turn and let the next judgement spend the
+                    // remaining attempt (the cap then ends the run with the cause).
+                    pendingObservation = null
+                    continue
                 }
                 EscapedApp.Verdict.GaveUp ->
                     return LoopResult.HandedBack(LoopHandback.ESCAPED_TO_MAIN, detail = "vd-escape")

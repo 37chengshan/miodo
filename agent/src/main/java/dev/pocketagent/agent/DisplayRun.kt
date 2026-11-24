@@ -134,9 +134,14 @@ internal class DisplayRun(
                         // A refused or unverified move is not a success, and the caller's loop reads again: the next
                         // judge call sees the same task and spends the next attempt (or gives up).
                         if (outcome?.ok == true) {
-                            dev.pocketagent.agent.display.EscapedApp.Verdict.Fine
+                            // Moved and verified: the caller must drop the observation it was about to reuse and
+                            // read the display the app is now on. Reporting Fine here reused the old screen — the
+                            // §1 review's severe bug.
+                            dev.pocketagent.agent.display.EscapedApp.Verdict.Moved(verdict.taskId)
                         } else {
-                            // Keep the read from the display the app just left out of this turn.
+                            // The move failed: the display still lacks the app, so reading it and planning against
+                            // it would be worse than waiting. The caller skips this read; the next judgement spends
+                            // the next attempt, and the cap ends the run.
                             dev.pocketagent.agent.display.EscapedApp.Verdict.PullBack(verdict.taskId, verdict.attempt)
                         }
                     } else {

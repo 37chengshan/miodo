@@ -66,6 +66,15 @@ class EscapedApp(
         data class PullBack(val taskId: Int, val attempt: Int) : Verdict
 
         /**
+         * The task was moved home and verified.
+         *
+         * Its own verdict rather than [Fine] because the caller must not reuse the screen it read before the move:
+         * that observation describes the display the app had left, and acting on it is how a tap lands on the wrong
+         * page (the §1 review's severe finding). The caller re-reads and judges again.
+         */
+        data class Moved(val taskId: Int) : Verdict
+
+        /**
          * The task escaped and the attempt budget is spent.
          *
          * The caller hands the run back with the cause, rather than following the app onto the owner's screen.
