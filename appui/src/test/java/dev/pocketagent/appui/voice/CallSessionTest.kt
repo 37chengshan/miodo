@@ -394,8 +394,6 @@ class CallSessionTest {
     private class FakeAgent : AgentSession {
         private val _state = MutableStateFlow(AgentUiState())
         override val state: StateFlow<AgentUiState> = _state
-        override fun say(text: String) = Unit
-        override fun answer(text: String, reply: String) = Unit
         override fun send(text: String) = Unit
         override fun stop() = Unit
         override fun allow() = Unit

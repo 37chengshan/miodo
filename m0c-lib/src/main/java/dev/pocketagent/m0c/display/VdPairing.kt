@@ -59,6 +59,17 @@ object VdPairing {
      */
     fun connectionState(): DebugConnectionState? = link?.state?.value
 
+    /**
+     * The same value as a flow, for a caller that has to *follow* it (ENGINE-1124 review 11).
+     *
+     * Before install there is no link and no state; this then emits [DebugConnectionState.Unpaired] once and
+     * completes, so a UI badge does not sit on a null it can never resolve.
+     */
+    fun connectionStateFlow(): kotlinx.coroutines.flow.Flow<DebugConnectionState> {
+        val state = link?.state
+        return state ?: kotlinx.coroutines.flow.flowOf(DebugConnectionState.Unpaired)
+    }
+
     fun install(context: Context): PairingWirelessDebugging {
         link?.let { return it }
         return synchronized(this) {

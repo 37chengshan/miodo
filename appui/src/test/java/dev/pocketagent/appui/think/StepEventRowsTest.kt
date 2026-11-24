@@ -98,18 +98,19 @@ class StepEventRowsTest {
     }
 
     @Test
-    fun theLoopSaysWhenItHasAnAnswer() {
-        // The answer is the owner's answer: it arrives as the assistant's line, and the task row ends.
-        val session = session().let { it.first }.startTask()
+    fun anAnswerReachesTheOwnerAsTheModelsOwnLine() {
+        // ENGINE-1124: there is no `say` any more (an assistant row is model text), so what is left to pin here is
+        // the shape an answer takes — a plain assistant row among the task's rows, which is what the loop's reply
+        // and a streamed model reply both produce.
+        val session = session().first
         try {
-            session.applyStep(StepEvent.Updated("run-1", 0, StepState.Done))
+            // History is the only way a row enters this session from outside, and it refuses while a task runs —
+            // so the answer is restored into a conversation with no live run, exactly like reopening one.
+            session.restore(listOf(Row.Assistant(999, "连的是 AndroidWifi。")))
 
-            session.say("连的是 AndroidWifi。")
-
-            assertTrue(
-                "the answer is shown",
-                session.state.value.rows.filterIsInstance<Row.Assistant>().any { it.text.contains("AndroidWifi") },
-            )
+            val answers = session.state.value.rows.filterIsInstance<Row.Assistant>()
+            assertEquals("exactly the model's line was restored", 1, answers.size)
+            assertTrue("and it says what was found", answers.single().text.contains("AndroidWifi"))
         } finally {
             session.close()
         }

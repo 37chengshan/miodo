@@ -92,13 +92,6 @@ class RealCallControllerTest {
         val stops: Int get() = stopsCount.get()
         val closes: Int get() = closesCount.get()
 
-        override fun say(text: String) {
-            sent.add("say:$text")
-        }
-
-        override fun answer(text: String, reply: String) {
-            sent.add("answer:$text")
-        }
         override fun send(text: String) {
             sent.add(text)
         }

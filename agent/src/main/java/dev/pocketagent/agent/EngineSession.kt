@@ -304,6 +304,33 @@ class EngineSession(
     private val noticeRowIds = java.util.Collections.synchronizedSet(LinkedHashSet<Long>())
 
     /**
+     * ENGINE-1124 review 11: keep `screenStatus.readiness` live instead of only publishing when a task starts.
+     *
+     * Idle, the badge showed `Ready` unconditionally, so a phone with no accessibility service — no task could run,
+     * every dispatch failed — still claimed a working engine (5560). Two
+     * facts decide it and both are flows: the pairing link's connection state, and whether the accessibility
+     * service is listed and connected. A change in either republishes; nothing polls.
+     */
+    private fun watchReadiness() {
+        scope.launch {
+            // Two facts, two collectors: merging them would need a common type for a pairing state and an
+            // accessibility observation, and the only thing shared is "something changed, publish".
+            launch { dev.pocketagent.m0c.display.VdPairing.connectionStateFlow().collect { publishReadiness() } }
+            care()?.accessibility?.let { flow -> flow.collect { publishReadiness() } }
+        }
+    }
+
+    /** One read of both facts, published. Called by [watchReadiness] and wherever the device facts change. */
+    private fun publishReadiness() {
+        val readiness = when {
+            // The accessibility service is the engine's eye: without it no task can run on any screen, hidden or not.
+            care()?.accessibility?.value?.loss != null -> ScreenReadiness.NotPaired
+            else -> deviceReadiness()
+        }
+        screen.value = screen.value.copy(readiness = readiness)
+    }
+
+    /**
      * True the first time a mute failure is about to be reported, false afterwards — for the whole app.
      *
      * tt, 11-23: once, not per app. On a phone whose shell channel fails for everything, per-app meant one
@@ -475,19 +502,27 @@ class EngineSession(
      */
     private fun deviceReadiness(): ScreenReadiness = runCatching {
         when (val state = dev.pocketagent.m0c.display.VdPairing.connectionState()) {
-            // Paired and connected (the shell is what a Ready state means), or the a11y service is up enough to
-            // arm one: either way a hidden screen can be made.
+            // Connected: the ready answer. Nothing else is.
             is dev.pocketagent.m0c.display.DebugConnectionState.Ready -> ScreenReadiness.Ready
-            // ENGINE-1124 F12: never paired is not the same as paired-but-dropped, and the owner's next step
-            // differs. The old test was `shell() == null`, which answered "not paired" for both.
+            // Never paired (or the pairing was revoked): the owner's next step is the pairing page. The old test
+            // was `shell() == null`, which answered this for a paired-but-dropped phone too (review of ebd83e2).
             dev.pocketagent.m0c.display.DebugConnectionState.Unpaired,
             dev.pocketagent.m0c.display.DebugConnectionState.AuthorizationRevoked,
             null -> ScreenReadiness.NotPaired
-            is dev.pocketagent.m0c.display.DebugConnectionState.Disconnected -> ScreenReadiness.Disconnected
+            // ENGINE-1124 F12 / review 5: an attempt in flight is **not** Ready — reporting it so made the badge
+            // claim a working channel that does not exist yet, and the very next read fails. It is also not "not
+            // paired": it is the same wait the pairing page is showing, so it shares DISCONNECTED's answer (a
+            // hidden screen cannot be made *yet*), and the UI's own state says why.
             dev.pocketagent.m0c.display.DebugConnectionState.Pairing,
-            dev.pocketagent.m0c.display.DebugConnectionState.Connecting -> ScreenReadiness.Ready
+            dev.pocketagent.m0c.display.DebugConnectionState.Connecting,
+            is dev.pocketagent.m0c.display.DebugConnectionState.Disconnected -> ScreenReadiness.Disconnected
         }
-    }.getOrElse { ScreenReadiness.NotPaired }
+    }.getOrElse {
+        // Not silent (review 5): a failure to read the state used to present as "not paired" with no trace, which
+        // is a wrong instruction to the owner and an invisible bug.
+        Log.w("EngineSession", "pairing state unavailable", it)
+        ScreenReadiness.Disconnected
+    }
 
     /**
      * Why the device layer refused, in the contract's words.
@@ -720,7 +755,9 @@ class EngineSession(
         }
 
         override fun deliverReminder(text: String, windowKey: String) {
-            say(text)
+            // The reminder body is the task's own output (the model's or the plan's text), not app copy: it is the
+            // one thing this session may publish without a model turn behind it (ENGINE-1124 §1).
+            publishAssistant(ModelTexts.modelText(text))
         }
     }
 
@@ -973,6 +1010,8 @@ class EngineSession(
         // open starts, and re-arming on the way in is what picks up a plan that came due while it was closed.
         TriggerRuntime.host = triggerHost
         runCatching { TriggerRuntime.rearm(context) }
+        // Review 11: the badge is right before any task exists, not only once one starts.
+        watchReadiness()
         // A checkpoint with no ending is a process that died mid-run. Marking it here — before anything can resume —
         // is what keeps "interrupted" honest: a run is never left looking alive after the app is restarted.
         runCatching { markInterruptedRuns() }
@@ -1033,9 +1072,14 @@ class EngineSession(
         )
         if (followUps.add(item)) {
             mutable.update { it.copy(rows = it.rows + Row.User(++seq, text)) }
-            // Deduped by the line, not `once`: a second queued scheduled task is a second thing that will run and
-            // must say so (ENGINE-1124 review), while re-queueing the same line is the same fact.
-            notice(SessionNoticeKind.TRIGGER_QUEUED, texts.text(TextKey.TriggerQueued), dedupeKey = "queued:$text")
+            // Deduped by the queued item, not `once` and not the text: a second queued plan is a second run and must
+            // say so, even when it says the same sentence (review of ebd83e2).
+            notice(
+                SessionNoticeKind.TRIGGER_QUEUED,
+                texts.text(TextKey.TriggerQueued),
+                // The queued item's own id: unique per queue slot, so two plans with one sentence are two notices.
+                dedupeKey = "queued:${item.id}",
+            )
         } else {
             notice(
                 SessionNoticeKind.COMMAND_NOT_DELIVERED,
@@ -1159,17 +1203,33 @@ class EngineSession(
         return true
     }
 
-    private fun failDispatch(message: String) {
+    /**
+     * A task that could not be dispatched at all.
+     *
+     * [kind] is the caller's real reason (review 9/7): this used to end with `say(message)`, i.e. every dispatch
+     * failure — a user saying "no", a VirtualOnly refusal, a missing engine — arrived in the chat as the app talking.
+     * It is a notice now, and the card carries [reason] so the two cannot disagree.
+     *
+     * [state] exists because "the owner declined" is not a failure (review 9): it is [TaskState.Stopped].
+     */
+    private fun failDispatch(
+        message: String,
+        kind: SessionNoticeKind,
+        action: SessionNoticeAction? = null,
+        state: TaskState = TaskState.Failed,
+        reason: String = message,
+    ) {
         reportWindowInterrupted()
         receiptJob?.cancel()
         // End the live task row first so `busy` clears and the next send is accepted, even
         // though updateTask() cannot run once the plan is gone.
         endProgress()
         mutable.update { AgentLogic.engineAbsentState(it, clock()) }
+        endTaskWithReason(reason, state = state)
         plan = null
         activeRunId = null
         AgentRunService.stop(context)
-        say(message)
+        notice(kind, message, action = action)
         // The queue is not the failed task's: the next line still gets its turn.
         drainQueue()
     }
@@ -1180,18 +1240,47 @@ class EngineSession(
     /**
      * The app's name for a package, for a line the owner reads.
      *
-     * The plan's own `app` wins when the package is the plan's: that is the name the owner saw on the card. Any
-     * other package falls back to the launcher label, and only then to the id — a line that says
-     * `com.android.settings` tells the owner nothing they can act on.
+     * The launcher label wins for the run's own app, in the app's own language — not the model's name for it. Two
+     * runs of the same task named the degrade card's app differently (Settings / the Chinese for it) because the
+     * plan's `app` came out of the model (b9); the launcher is one name per app, and the localized context is what
+     * makes it follow the UI's language.
+     *
+     * Fallbacks keep a line readable when the package is gone or unnamed: the plan's own `app` (it is the card the
+     * owner just read), a subtask's name, and only then the id.
      */
     private fun appLabelFor(pkg: String, p: AgentPlan): String {
-        if (pkg == p.pkg) return appLabelOf(p)
-        p.subtasks.firstOrNull { it.pkg == pkg && it.app.isNotBlank() }?.let { return it.app }
+        // A stage's own name wins for a stage: it is the name the model gave that step (a sub-app, a shortcut),
+        // and the launcher would replace it with the package's app name — the card would name the wrong thing.
+        if (pkg != p.pkg) {
+            p.subtasks.firstOrNull { it.pkg == pkg && it.app.isNotBlank() }?.let { return it.app }
+        }
         val label = runCatching {
-            context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
+            val pm = localized().packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
         }.getOrNull()
-        return label?.takeIf { it.isNotBlank() } ?: pkg
+        if (!label.isNullOrBlank()) return label
+        if (pkg == p.pkg) return appLabelOf(p)
+        return pkg
     }
+
+    /**
+     * The application context in the app's own language.
+     *
+     * `context` here is the application context, whose resources and `PackageManager` labels follow the *system*
+     * locale; the owner picked the app's language separately (Android 13+ app languages). Same rule as
+     * [ResourcesTexts], and the same bug: a zh-CN app on an en system spoke English on the 5560 emulator.
+     */
+    private fun localized(): Context {
+        val locales = runCatching { context.getSystemService(android.app.LocaleManager::class.java)?.applicationLocales }.getOrNull()
+        if (locales == null || locales.isEmpty) return context
+        val tag = locales.toLanguageTags()
+        localizedContext?.let { (t, c) -> if (t == tag) return c }
+        val config = android.content.res.Configuration(context.resources.configuration).apply { setLocales(locales) }
+        return context.createConfigurationContext(config).also { localizedContext = tag to it }
+    }
+
+    /** Cached per language tag: [appLabelFor] runs for every line that names an app. */
+    @Volatile private var localizedContext: Pair<String, Context>? = null
 
     /**
      * The **only** way text reaches the chat as an assistant row (ENGINE-1124 hard rule, tt 11-23).
@@ -1218,13 +1307,6 @@ class EngineSession(
 
     /** A row re-published in place as a reply streams in; its id is the one the UI already holds. */
     private fun streamedAssistantRow(id: Long, text: ModelText): Row.Assistant = Row.Assistant(id, text.value)
-
-    override fun say(text: String) {
-        // Kept as the public entry (the UI calls it until the coordinator's Chat.kt change lands), but it refuses
-        // unless a caller already holds model text: there is no way to pass a rendered resource into it by
-        // accident because the only path is through publishAssistant's type.
-        publishAssistant(ModelTexts.modelText(text))
-    }
 
     // ---- what the app itself says (ENGINE-1124 hard rule) ----
 
@@ -1254,11 +1336,31 @@ class EngineSession(
         val body = text.trim()
         if (body.isEmpty()) return
         if (once && !onceNotices.add(kind)) return
-        noticeFlow.update { list ->
-            val identity = dedupeKey ?: kind.name
-            if (list.any { (it.dedupeKey ?: it.kind.name) == identity }) return@update list
-            (list + SessionNotice(++seq, kind, body, once, action, identity)).takeLast(NOTICES_MAX)
-        }
+        // The rules live in [NoticePanel] so they can be tested as values: no key means no dedupe (a second task's
+        // failure or "result unknown" must not be swallowed), and the cap never evicts an unread RESULT_UNKNOWN.
+        noticeFlow.update { list -> NoticePanel.add(list, SessionNotice(++seq, kind, body, once, action, dedupeKey)) }
+    }
+
+    /**
+     * The same as [notice], returning the id it was given.
+     *
+     * A caller that has to name the notice again (the memory receipt's undo offer, which retracts its own strip
+     * when it expires) cannot mint that id itself: `notice` does, and two ids for one strip is how the offer ends
+     * up pointing at nothing.
+     */
+    private fun noticeWithId(
+        kind: SessionNoticeKind,
+        text: String,
+        once: Boolean = false,
+        action: SessionNoticeAction? = null,
+        dedupeKey: String? = null,
+    ): Long {
+        val body = text.trim()
+        val id = ++seq
+        if (body.isEmpty()) return id
+        if (once && !onceNotices.add(kind)) return id
+        noticeFlow.update { list -> NoticePanel.add(list, SessionNotice(id, kind, body, once, action, dedupeKey)) }
+        return id
     }
 
     /**
@@ -1267,14 +1369,19 @@ class EngineSession(
      * The card is where a refusal belongs: state, the owner's words for why, and the next step from the loop's own
      * vocabulary. A chat line was the same information in a place that read as the model talking.
      */
-    private fun endTaskWithReason(reason: String, suggestion: ModelSuggestion? = null) {
+    private fun endTaskWithReason(
+        reason: String,
+        suggestion: ModelSuggestion? = null,
+        /** [TaskState.Stopped] when the owner themselves said no; a "no" is not a failure (review 9). */
+        state: TaskState = TaskState.Failed,
+    ) {
         mutable.update { ui ->
             ui.copy(
                 thinking = false,
-                mood = Mood.Tripped,
+                mood = if (state == TaskState.Stopped) Mood.Ready else Mood.Tripped,
                 rows = ui.rows.map { row ->
                     if (row is Row.Task && row.id == (ui.rows.lastOrNull { it is Row.Task } as? Row.Task)?.id) {
-                        row.copy(state = TaskState.Failed, reason = reason, suggestion = suggestion, endedAt = clock())
+                        row.copy(state = state, reason = reason, suggestion = suggestion, endedAt = clock())
                     } else {
                         row
                     }
@@ -1332,15 +1439,7 @@ class EngineSession(
      * have gone out. Dropping it because the owner opened another conversation is exactly how a send gets repeated.
      */
     private fun clearNotices() {
-        noticeFlow.update { list -> list.filter { it.kind == SessionNoticeKind.RESULT_UNKNOWN } }
-    }
-
-    override fun answer(text: String, reply: String) {
-        // The owner's line plus the model's reply. `answer` is the pre-hard-rule public entry (the coordinator's
-        // Chat.kt still calls it until its change lands); the reply is model text by contract.
-        mutable.update {
-            it.copy(rows = it.rows + Row.User(++seq, text) + assistantRow(ModelTexts.modelText(reply)))
-        }
+        noticeFlow.update { NoticePanel.keptAcrossConversations(it) }
     }
 
     /**
@@ -1659,13 +1758,17 @@ class EngineSession(
         val mood: Mood
         // ENGINE-1124 review: the kind comes from the *result*, not from comparing the rendered sentence back to
         // other sentences. The copy is for the owner; deriving a type from it made two lookups that could drift.
-        var kind: SessionNoticeKind? = null
+        // Non-null and assigned on every branch: the compiler now proves a settings answer names what it was,
+        // instead of a `?: SETTINGS_FAILED` that quietly reported every success as a failure (review of ebd83e2).
+        val kind: SessionNoticeKind
         var action: SessionNoticeAction? = null
         when (request) {
             is SettingsRequest.Clarify -> {
                 reply = texts.text(TextKey.SettingsUnclear)
                 mood = Mood.Done
-                kind = SessionNoticeKind.SETTINGS_NEEDS_OWNER
+                // "I did not understand that as a setting" is not "you must do this by hand" — the latter is what
+                // SETTINGS_NEEDS_OWNER means everywhere else.
+                kind = SessionNoticeKind.SETTINGS_UNCLEAR
             }
             is SettingsRequest.Get -> {
                 val values = port?.let { runCatching { it.read(request.ids) }.getOrNull() }
@@ -1676,13 +1779,15 @@ class EngineSession(
                 } else {
                     reply = settingsReadLine(request.ids, values)
                     mood = Mood.Done
+                    // The value the owner asked for: a success, and it must read as one.
+                    kind = SessionNoticeKind.SETTINGS_DONE
                 }
             }
             is SettingsRequest.Open -> {
                 val opened = port != null && runCatching { port.open(request.page) }.isSuccess
                 reply = texts.text(if (opened) TextKey.SettingsOpen else TextKey.SettingsFailed)
                 mood = if (opened) Mood.Done else Mood.Tripped
-                if (!opened) kind = SessionNoticeKind.SETTINGS_FAILED
+                kind = if (opened) SessionNoticeKind.SETTINGS_DONE else SessionNoticeKind.SETTINGS_FAILED
             }
             is SettingsRequest.Set -> {
                 if (port == null) {
@@ -1699,6 +1804,7 @@ class EngineSession(
                         is SettingWriteResult.Written -> {
                             reply = settingsWriteLine(request.change, result.value)
                             mood = Mood.Done
+                            kind = SessionNoticeKind.SETTINGS_DONE
                         }
                         is SettingWriteResult.NeedsOwner -> {
                             // Navigation is the whole receipt: nothing was written, and the page is where the
@@ -1716,11 +1822,8 @@ class EngineSession(
                             } else {
                                 SessionNoticeKind.SETTINGS_NEEDS_OWNER
                             }
-                            action = if (result.systemPage != null) {
-                                SessionNoticeAction.OPEN_SETTINGS
-                            } else {
-                                SessionNoticeAction.OPEN_SETTINGS
-                            }
+                            // One action, not two identical branches.
+                            action = SessionNoticeAction.OPEN_SETTINGS
                         }
                         is SettingWriteResult.Failed -> {
                             if (result.problem == SettingProblem.PolicyLocked) {
@@ -1746,7 +1849,7 @@ class EngineSession(
         mutable.update { it.copy(thinking = false, mood = mood, waiting = null) }
         // Two settings results are two events ("I'm 澄闪 now", then "I'll call you 澄闪"): deduped by the sentence,
         // not by the kind, and not `once`. The panel drops only an exact repeat of one still on screen.
-        notice(kind ?: SessionNoticeKind.SETTINGS_FAILED, reply, action = action, dedupeKey = "settings:$reply")
+        notice(kind, reply, action = action, dedupeKey = "settings:$reply")
         // A scheduled run that only produced a settings request did not do its action: the plan page must hear
         // that, not keep a window open forever. For an owner send there is no window and this does nothing.
         reportWindowInterrupted()
@@ -1942,7 +2045,8 @@ class EngineSession(
         }
         mutable.update { it.copy(thinking = false, mood = Mood.Done) }
         // Deduped by the plan's own title (one save per plan), never `once`: saving a second plan must say so.
-        notice(SessionNoticeKind.SCHEDULE_SAVED, line, dedupeKey = "schedule:${planned.title}")
+        // The plan's own id: its title is only a label, and two hand-made plans may share one.
+        notice(SessionNoticeKind.SCHEDULE_SAVED, line, dedupeKey = "schedule:${request.goal}")
     }
 
     /** The sentence fragment for an editor refusal, one key per reason so both languages have it. */
@@ -2136,7 +2240,11 @@ class EngineSession(
         runCatching { routines.runStarted() }
         val service = engine()
         if (service == null) {
-            failDispatch(texts.text(TextKey.EngineUnreachable))
+            failDispatch(
+                texts.text(TextKey.EngineUnreachable),
+                SessionNoticeKind.PLANNER_UNCONFIGURED,
+                action = SessionNoticeAction.OPEN_SETTINGS,
+            )
             return
         }
         val runId = "m1-${UUID.randomUUID().toString().take(8)}"
@@ -2191,7 +2299,9 @@ class EngineSession(
         // Only the UI updates come back to Main — otherwise the approval card cannot be drawn and answered, and
         // the run deadlocks against the person it is waiting for.
         val mode = activeRunMode
-        runAppLabel = appLabelOf(p)
+        // b9: one name per app, in the app's own language. `appLabelOf` here meant the model's name, so the same
+        // task's degrade card said "Settings" in one run and "设置" in the next.
+        runAppLabel = appLabelFor(p.pkg, p)
         // ENGINE-1124 §1: the badge is right before the first screen exists. A Foreground task never wants a
         // hidden one, so its readiness is not a fact about this run.
         publishScreenMode(
@@ -2313,7 +2423,15 @@ class EngineSession(
                     service.newEngine(runId, displayId = displayId, sendGuard = sendGuard, targetPackageOverride = p.pkg)
                 }.getOrNull()
                 if (engineHandle == null) {
-                    scope.launch { if (activeRunId == runId) failDispatch(texts.text(TextKey.EngineUnreachable)) }
+                    scope.launch {
+                        if (activeRunId == runId) {
+                            failDispatch(
+                                texts.text(TextKey.EngineUnreachable),
+                                SessionNoticeKind.TERMINAL_FAILED,
+                                action = SessionNoticeAction.OPEN_SETTINGS,
+                            )
+                        }
+                    }
                     return@launch
                 }
                 // M01b: the display is up and the target has launched; start the real H.264 stream for the live window.
@@ -2613,7 +2731,9 @@ class EngineSession(
             ForegroundFallback.AskFirst -> {
                 publishScreenStatus(ScreenActual.None, readinessFor(cause))
                 if (!askDegrade(runId, cause, appLabel = runAppLabel)) {
-                    return refuseRun(runId, TextKey.VirtualFallbackDeclined, detail = cause.name.lowercase())
+                    // b8-2: the owner's "不继续" stops the run. It is not a failure, and it is not the engine
+                    // being unreachable.
+                    return refuseRun(runId, TextKey.VirtualFallbackDeclined, detail = cause.name.lowercase(), declined = true)
                 }
                 TaskScreen(run = true, fellBackToMain = true)
             }
@@ -2666,13 +2786,6 @@ class EngineSession(
         return didKeep
     }
 
-    /** One line published on Main, or nothing when this run is no longer the live one. */
-    private suspend fun sayNow(runId: String, line: String) {
-        withContext(Dispatchers.Main.immediate) {
-            if (activeRunId == runId) say(line)
-        }
-    }
-
     /**
      * Asks before an Auto run opens the target on the owner's own screen, because there is no hidden one.
      *
@@ -2710,14 +2823,30 @@ class EngineSession(
         return yes
     }
 
-    /** Ends a task before it starts: one line, the row closed, and nothing left running. */
-    private fun refuseRun(runId: String, key: TextKey, detail: String?): TaskScreen {
+    /**
+     * Ends a task before it starts: the card says why, and nothing is left running.
+     *
+     * Review 9: it used to end with `failDispatch(EngineUnreachable)`, so a mode that refused the task ("no hidden
+     * screen in this mode") was reported as "the engine is not responding" — a cause that is both wrong and points
+     * the owner at the wrong settings page. The reason is the refusal itself; the card carries it and the notice
+     * repeats it.
+     */
+    private fun refuseRun(runId: String, key: TextKey, detail: String?, declined: Boolean = false): TaskScreen {
         scope.launch {
             if (activeRunId != runId) return@launch
-            mutable.update { it.copy(mood = Mood.Tripped) }
-            notice(SessionNoticeKind.LAUNCH_REFUSED, texts.text(key))
+            val line = texts.text(key)
+            val state = AgentLogic.refusalOutcome(declined)
+            mutable.update { it.copy(mood = if (state == TaskState.Stopped) Mood.Ready else Mood.Tripped) }
             if (detail != null) Log.w("EngineSession", "task display refused reason=$detail")
-            failDispatch(texts.text(TextKey.EngineUnreachable))
+            // The owner's "no" is not a dispatch failure, and neither is a card about the engine: the kind says
+            // what happened, the state says whether the owner chose it, and the reason on the card is the same
+            // sentence the notice carries, so the two cannot disagree (review 9).
+            failDispatch(
+                line,
+                if (declined) SessionNoticeKind.DECLINED else SessionNoticeKind.LAUNCH_REFUSED,
+                state = state,
+                reason = line,
+            )
         }
         return TaskScreen(run = false)
     }
@@ -2883,13 +3012,15 @@ class EngineSession(
         // either already on the card (`reason`, set above) or a notice.
         publishAssistant(modelWords?.let { ModelTexts.modelText(it) })
         if (result !is dev.pocketagent.agent.display.LoopResult.Done) {
+            // Keyed by the run: two tasks failing the same way are two things that happened (review of ebd83e2).
             notice(
                 SessionNoticeKind.TERMINAL_FAILED,
                 line,
                 action = if (result is dev.pocketagent.agent.display.LoopResult.HandedBack) SessionNoticeAction.OPEN_APP else null,
+                dedupeKey = "terminal:$runId",
             )
         }
-        helperLine?.let { notice(SessionNoticeKind.TERMINAL_FAILED, it) }
+        helperLine?.let { notice(SessionNoticeKind.TERMINAL_FAILED, it, dedupeKey = "terminal:$runId:helper") }
         // The checkpoint learns how it ended before the queue moves on: a run that finished (or failed) on purpose
         // is not something "continue" should offer.
         runCatching {
@@ -2980,10 +3111,13 @@ class EngineSession(
     override suspend fun undoMemory(receiptId: Long): Boolean = withContext(Dispatchers.Main.immediate) {
         val runtime = memoryRuntime() ?: return@withContext false
         val undo = pendingMemoryUndo ?: return@withContext false
-        if (state.value.busy || state.value.memoryUndoRowId != receiptId) return@withContext false
+        // The UI's own value: the notice id this session returned (see `memoryUndoReceiptId`). The old row id is
+        // accepted too while Chat.kt still passes it, so neither call site can silently stop undoing.
+        val current = state.value.memoryUndoReceiptId ?: state.value.memoryUndoRowId
+        if (state.value.busy || current != receiptId) return@withContext false
         val epoch = conversationEpoch
         pendingMemoryUndo = null
-        mutable.update { it.copy(memoryUndoRowId = null) }
+        mutable.update { it.copy(memoryUndoRowId = null, memoryUndoReceiptId = null) }
         val edit = withContext(memoryWork) { runtime.undo(undo) }
         if (epoch != conversationEpoch) return@withContext false
         val key = when (edit) {
@@ -3010,25 +3144,29 @@ class EngineSession(
         // The store is the encrypted file: an answer means a decrypt, an encrypt and an fsync, none of which
         // belongs on the frame the owner is looking at. The reply's row id and position are fixed now, so the line
         // lands where it would have landed had the write been instant (before anything a later send appends).
-        val replyId = ++seq
-        val anchor = state.value.rows.size
+        // Review 8: the receipt is a notice, so its id is its own and no longer a chat row's. The UI passes
+        // `AgentUiState.memoryUndoReceiptId` to `undoMemory(receiptId)`; `memoryUndoRowId` is kept as the same value
+        // for today's Chat.kt and goes when that call site does.
+        val receiptId = ++seq
         val epoch = conversationEpoch
         val token = sendToken
         scope.launch {
             var undo: dev.pocketagent.memory.MemoryUndo? = null
             val reply = withContext(memoryWork) { memoryReply(runtime, command) { undo = it } }
-            // A new conversation or restored history owns the rows now; the answer belongs to neither.
+            // A new conversation or restored history owns the surfaces now; the answer belongs to neither.
             if (epoch != conversationEpoch) return@launch
             if (undo != null) pendingMemoryUndo = undo
+            // One id for both surfaces: the receipt the UI hands back to `undoMemory`. `notice` mints the id, so
+            // the offer below must use *that* id — minting one here and letting `notice` mint another made the
+            // button's id name no notice at all, and its expiry could not retract the strip.
+            val noticeId = noticeWithId(SessionNoticeKind.MEMORY_RESULT, reply, dedupeKey = "memory:$receiptId")
             mutable.update { ui ->
-                // A streamed reply keeps its own id: the row is replaced in place as text arrives, which is why
-                // it does not go through the seq-minting helpers.
-                val row = streamedAssistantRow(replyId, ModelTexts.modelText(reply))
-                val rows = if (anchor <= ui.rows.size) ui.rows.take(anchor) + row + ui.rows.drop(anchor)
-                else ui.rows + row
                 // A later send set its own mood while this write was open: the line still lands, but its
                 // "thinking"/waiting state is that send's, not this answer's to clear.
-                val updated = ui.copy(rows = rows, memoryUndoRowId = if (undo != null) replyId else ui.memoryUndoRowId)
+                val updated = ui.copy(
+                    memoryUndoReceiptId = if (undo != null) noticeId else ui.memoryUndoReceiptId,
+                    memoryUndoRowId = if (undo != null) noticeId else ui.memoryUndoRowId,
+                )
                 if (token != sendToken) updated
                 else updated.copy(mood = Mood.Done, thinking = false, waiting = null)
             }
@@ -3037,7 +3175,8 @@ class EngineSession(
                 kotlinx.coroutines.delay((offered.expiresAtMs - clock()).coerceAtLeast(0L))
                 if (pendingMemoryUndo === offered) {
                     pendingMemoryUndo = null
-                    mutable.update { it.copy(memoryUndoRowId = null) }
+                    mutable.update { it.copy(memoryUndoRowId = null, memoryUndoReceiptId = null) }
+                    noticeFlow.update { list -> list.filterNot { it.id == noticeId } }
                 }
             }
         }
@@ -3288,13 +3427,24 @@ class EngineSession(
      */
     private fun startCrossApp(userText: String, p: AgentPlan, approved: dev.pocketagent.agent.AllowedApps) {
         if (activeRunMode == RunMode.Foreground) {
-            failDispatch(texts.text(TextKey.CrossAppRequiresVirtual))
+            // The mode refused a cross-app plan on the owner's screen. Not "the engine is gone": the plan cannot
+            // run in this mode, and that is what the card says (review 9).
+            failDispatch(
+                texts.text(TextKey.CrossAppRequiresVirtual),
+                SessionNoticeKind.PLAN_REFUSED,
+                state = TaskState.Failed,
+                reason = texts.text(TextKey.CrossAppRequiresVirtual),
+            )
             return
         }
         runCatching { routines.runStarted() }
         val service = engine()
         if (service == null) {
-            failDispatch(texts.text(TextKey.EngineUnreachable))
+            failDispatch(
+                texts.text(TextKey.EngineUnreachable),
+                SessionNoticeKind.PLANNER_UNCONFIGURED,
+                action = SessionNoticeAction.OPEN_SETTINGS,
+            )
             return
         }
         val runId = "m1-${UUID.randomUUID().toString().take(8)}"
@@ -3349,7 +3499,13 @@ class EngineSession(
                 val displayId = service.currentTaskDisplay()
                 if (screen.lease == null || displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
                     withContext(Dispatchers.Main.immediate) {
-                        if (activeRunId == runId) failDispatch(texts.text(TextKey.CrossAppRequiresVirtual))
+                        if (activeRunId == runId) {
+                            failDispatch(
+                                texts.text(TextKey.CrossAppRequiresVirtual),
+                                SessionNoticeKind.PLAN_REFUSED,
+                                reason = texts.text(TextKey.CrossAppRequiresVirtual),
+                            )
+                        }
                     }
                     return@launch
                 }
@@ -3693,7 +3849,7 @@ class EngineSession(
             "agent-approval-auto" -> {
                 val to = payload.optString("to", plan?.to ?: "")
                 mutable.update { it.copy(waiting = null, mood = Mood.Working) }
-                notice(SessionNoticeKind.TERMINAL_FAILED, texts.text(TextKey.AutoApproved, to))
+                notice(SessionNoticeKind.TERMINAL_FAILED, texts.text(TextKey.AutoApproved, to), dedupeKey = "auto:${activeRunId ?: to}")
             }
             "agent-approval" -> {
                 // The engine names the package; the card names the app — the plan's, a stage's, or the launcher's
@@ -3760,9 +3916,16 @@ class EngineSession(
                     is TerminalMessage.Key -> texts.text(message.key)
                 }
                 val terminalKinds = terminalNoticeKind(engineState, status, sendsMessage = plan?.sendsMessage == true)
-                notice(terminalKinds.first, line, action = terminalKinds.second)
+                // Keyed by the run: two tasks ending differently are two facts, and RESULT_UNKNOWN must survive a
+                // second task's notice.
+                notice(terminalKinds.first, line, action = terminalKinds.second, dedupeKey = "terminal:$runId")
                 if (waiting is Waiting.Approve && engineState == "STOPPED" && status == "NOT_DISPATCHED") {
-                    notice(SessionNoticeKind.SEND_NOT_SENT, texts.text(TextKey.NotSent), action = SessionNoticeAction.OPEN_APP)
+                    notice(
+                        SessionNoticeKind.SEND_NOT_SENT,
+                        texts.text(TextKey.NotSent),
+                        action = SessionNoticeAction.OPEN_APP,
+                        dedupeKey = "not-sent:${activeRunId ?: runId}",
+                    )
                 }
                 if (AgentLogic.shouldStopRunService(activeRunId, runId)) {
                     activeRunId = null

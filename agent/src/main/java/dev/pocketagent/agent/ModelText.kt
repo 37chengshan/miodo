@@ -5,15 +5,18 @@ package dev.pocketagent.agent
  *
  * The first version of this rule was a source-line test: "no `Row.Assistant(...)` built from `texts.text(...)`". That
  * missed the obvious hole — `assistantRow(line)` where `line` was rendered from a `TextKey` three lines above — so
- * the guard is a value class now: an assistant row can only be built from a [ModelText], and a `ModelText` can only
- * be made in one of the two places where a model reply is turned into text ([modelText] and [FakeAgentSession]'s
- * demo script). Everything else in the app is copy, and copy goes to [SessionNotice] or [Row.Task].
+ * the guard is a value class now: an assistant row can only be built from a [ModelText], and its constructor is
+ * `internal` so nothing outside this module can mint one either (review of ebd83e2: a public constructor made the
+ * type a formality). Inside the module the two factory functions below are the only mint points.
+ * Everything else in the app is copy, and copy goes to [SessionNotice] or [Row.Task].
  *
  * `AssistantIsModelTextTest` scans this file's declared entry points and the session for a constructor, so the rule
  * is still checked — but the check now asks "is this value a ModelText", not "does this line contain a known name".
  */
 @JvmInline
-value class ModelText(val value: String) {
+value class ModelText internal constructor(
+    val value: String,
+) {
     override fun toString(): String = value
 }
 

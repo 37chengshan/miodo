@@ -50,13 +50,7 @@ class AgentRunService : Service() {
 
     /** Creates the run channel if it is missing. Also used by scheduled-task notices, which share it. */
     fun ensureChannel() {
-        if (Build.VERSION.SDK_INT < 26) return
-        val nm = getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Agent task", NotificationManager.IMPORTANCE_LOW),
-            )
-        }
+        ensureChannel(this)
     }
 
     companion object {
@@ -65,10 +59,27 @@ class AgentRunService : Service() {
             if (Build.VERSION.SDK_INT < 26) return
             val nm = context.getSystemService(NotificationManager::class.java)
             if (nm.getNotificationChannel(CHANNEL) == null) {
+                // b8-4: the channel's name is copy the owner reads, so it follows the app's language, not the
+                // system's — it was the literal "Agent task" on a zh-CN app.
+                val localized = localized(context)
                 nm.createNotificationChannel(
-                    NotificationChannel(CHANNEL, "Agent task", NotificationManager.IMPORTANCE_LOW),
+                    NotificationChannel(CHANNEL, localized.getString(localized.applicationInfo.labelRes), NotificationManager.IMPORTANCE_LOW),
                 )
             }
+        }
+
+        /**
+         * The context in the app's own language.
+         *
+         * The application context's resources follow the *system* locale; the owner picked the app's language
+         * separately (Android 13+ app languages). Notification text built from the former came out English on a
+         * zh-CN app (b8-4).
+         */
+        private fun localized(base: Context): Context {
+            val locales = runCatching { base.getSystemService(android.app.LocaleManager::class.java)?.applicationLocales }.getOrNull()
+            if (locales == null || locales.isEmpty) return base
+            val config = android.content.res.Configuration(base.resources.configuration).apply { setLocales(locales) }
+            return base.createConfigurationContext(config)
         }
 
         const val CHANNEL = "agent_run"

@@ -27,8 +27,8 @@ class ChatsTest {
         override val state: StateFlow<AgentUiState> = mutable.asStateFlow()
         var resets = 0
 
-        override fun say(text: String) = mutable.update { it.copy(rows = it.rows + Row.Assistant(1, text)) }
-        override fun answer(text: String, reply: String) = mutable.update { it.copy(rows = it.rows + Row.User(1, text) + Row.Assistant(2, reply)) }
+        /** A row the session published (there is no `say` any more: assistant rows are model text, ENGINE-1124). */
+        fun publish(vararg rows: Row) = mutable.update { it.copy(rows = it.rows + rows.toList()) }
         override fun send(text: String) = mutable.update { it.copy(rows = it.rows + Row.User(9, text)) }
         override fun stop() {}
         override fun allow() {}
@@ -86,7 +86,7 @@ class ChatsTest {
         val storage = MemoryChatStorage()
         val chats = Chats(storage)
         val session = Session()
-        session.say("嗨，我是喵办 🐱 第一次见面，我该怎么称呼你？")
+        session.publish(Row.Assistant(1, "嗨，我是喵办 🐱 第一次见面，我该怎么称呼你？"))
         chats.startNew(session)
         chats.flushWrites()
         assertEquals(0, chats.list.size)

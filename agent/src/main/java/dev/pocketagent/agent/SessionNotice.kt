@@ -27,6 +27,14 @@ enum class SessionNoticeKind {
 
     /** An app was refused before anything was opened: not installed, no launcher, or on the blocklist. */
     LAUNCH_REFUSED,
+
+    /**
+     * The owner answered a question with "no", and the run stopped there.
+     *
+     * Distinct from [LAUNCH_REFUSED] because it is not a fault: nothing failed and nothing is wrong with the phone.
+     * The same device path used to report it as the engine being unreachable (review 9 / b8-2).
+     */
+    DECLINED,
     BLOCKED_APP,
     UNSUPPORTED_PKG,
 
@@ -40,6 +48,18 @@ enum class SessionNoticeKind {
     PLANNER_AUTH,
     PLANNER_NO_CREDIT,
     PLANNER_RATE_LIMITED,
+
+    /**
+     * A settings answer the owner must read: a value they asked for, a page that opened, a change that was written.
+     *
+     * Distinct from [SETTINGS_FAILED] on purpose (review of ebd83e2): a successful "the preview target is 90 fps"
+     * is not a failure, and defaulting the kind to one made every success read as an error in any UI that styles by
+     * kind. The sentence is still the whole content; this is only what kind of thing it was.
+     */
+    SETTINGS_DONE,
+
+    /** The sentence could not be turned into a settings request — the model's words were not understood. */
+    SETTINGS_UNCLEAR,
 
     /** A settings proposal was refused or needs the owner to do something on the phone. */
     SETTINGS_FAILED,

@@ -48,10 +48,8 @@ class WalkthroughChatGateTest {
     private class Rec(rows: List<Row> = emptyList()) : AgentSession {
         val flow = MutableStateFlow(AgentUiState(rows = rows))
         override val state: StateFlow<AgentUiState> = flow
-        val said = mutableListOf<String>()
         val sent = mutableListOf<String>()
         private var next = 100L
-        override fun say(text: String) { said += text; flow.update { it.copy(rows = it.rows + Row.Assistant(next++, text)) } }
         override fun send(text: String) {
             sent += text
             flow.update { it.copy(rows = it.rows + Row.User(next++, text) + Row.Thought(next++, "", System.currentTimeMillis()), thinking = true) }
@@ -60,7 +58,6 @@ class WalkthroughChatGateTest {
             ui.copy(rows = ui.rows.map { if (it is Row.Thought) it.copy(endedAt = System.currentTimeMillis()) else it } + Row.Assistant(next++, text), thinking = false)
         }
         fun owner(text: String) = flow.update { it.copy(rows = it.rows + Row.User(next++, text)) }
-        override fun answer(text: String, reply: String) {}
         var stops = 0
         val appScopeApprovals = mutableListOf<String>()
         override fun approveCrossApp(requestId: String): CrossAppAnswer {
@@ -89,7 +86,7 @@ class WalkthroughChatGateTest {
         show(s)
         compose.mainClock.advanceTimeBy(500)
         compose.onNodeWithText("怎么称呼你？").assertExists()
-        assertTrue("nothing written into the conversation", s.said.isEmpty() && s.flow.value.rows.isEmpty())
+        assertTrue("nothing written into the conversation", s.flow.value.rows.isEmpty())
         compose.onNode(hasSetTextAction()).performTextInput("打开设置看看连的是哪个 Wi-Fi")
         compose.mainClock.advanceTimeBy(300)
         compose.onNodeWithContentDescription("发送").performClick()
@@ -97,7 +94,8 @@ class WalkthroughChatGateTest {
         assertEquals(listOf("打开设置看看连的是哪个 Wi-Fi"), s.sent)
         s.answer("当前连接 AndroidWifi。")
         compose.mainClock.advanceTimeBy(800)
-        assertTrue("the app said nothing as the model", s.said.isEmpty())
+        // The reply above was published by the test as the model's; the app itself added no second line.
+        assertEquals("the app said nothing of its own", 1, s.flow.value.rows.count { it is Row.Assistant })
         compose.onNodeWithText("怎么称呼你？").assertDoesNotExist()
     }
 

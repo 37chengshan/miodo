@@ -174,6 +174,24 @@ object AgentLogic {
      */
     fun mayRestoreHistory(state: AgentUiState, activeRunId: String?): Boolean = !state.busy && activeRunId == null
 
+    /**
+     * What a refusal to dispatch ends the run as (ENGINE-1124 review 9, b8-2).
+     *
+     * These are two different facts and used to be one: "the owner said no" is a run that stopped on purpose
+     * ([TaskState.Stopped]), while "this dispatch could not happen" is a failure. Both used to arrive as
+     * `EngineUnreachable` on a failed card — the device's own test path (Auto, not paired, the owner declining the
+     * degraded screen) showed a model bubble claiming the engine was down, and a green "in progress" step under it.
+     */
+    fun refusalOutcome(declined: Boolean): TaskState = if (declined) TaskState.Stopped else TaskState.Failed
+
+    /**
+     * Whether a refusal belongs in the chat at all.
+     *
+     * Never: a refusal is a notice and the card's reason (§1 of the audit). This is a named constant rather than a
+     * comment so the "no assistant row" half of b8-2 has something to assert.
+     */
+    const val REFUSAL_IS_NOT_AMODEL_LINE = true
+
     /** A task saved as Running ended when the app did; history never shows it as still going. */
     fun historyTaskState(state: TaskState): TaskState = if (state == TaskState.Running) TaskState.Stopped else state
 
@@ -214,6 +232,11 @@ object AgentLogic {
                 i < done -> StepState.Done
                 waiting && i == done -> StepState.Waiting
                 state == TaskState.Failed && i == done -> StepState.Failed
+                // Review 10: a task that is over leaves nothing "under way". The step it stopped on is shown as
+                // not reached (an owner Stop) or as the failure above, and because the list is cut at `visible`
+                // there is no step left to render as a breathing green dot on an ended card — which is what a
+                // Stopped task with `i == done` as Current did.
+                state == TaskState.Stopped -> StepState.Failed
                 else -> StepState.Current
             })
         }

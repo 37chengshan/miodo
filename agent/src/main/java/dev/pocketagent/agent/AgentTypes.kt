@@ -180,6 +180,13 @@ data class AgentUiState(
     val crossApp: CrossAppPrompt? = null,
     val ownerCompletedTaskId: Long? = null,
     val memoryUndoRowId: Long? = null,
+    /**
+     * The id to pass to [AgentSession.undoMemory], for the undo offer that is showing.
+     *
+     * Its own id since review 8: the receipt is a [SessionNotice] now, so it must not depend on a chat row's id.
+     * (Equal to [memoryUndoRowId] while both exist; that field goes with the Chat.kt change.)
+     */
+    val memoryUndoReceiptId: Long? = null,
 ) {
     val started: Boolean get() = rows.isNotEmpty()
     val busy: Boolean
