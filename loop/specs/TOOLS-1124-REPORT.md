@@ -109,6 +109,37 @@ EXIT=0
 
 `NoHardCodedCopyTest` 抓到我写在注释里的一句中文引文，已改成英文转述——这条守卫是对的。
 
+## 追加批（主控复审后）
+
+复审指出主路径不通，确认属实并已修（见下表）。
+
+| # | 问题 | 修法 | 测试 |
+|---|---|---|---|
+| 1 | `turnToTool` 第二轮传 `answered=null`，`list_apps → open_app` 的第二问落到 Wait | 递归时带上 `answered`/`nodes`，显式 `asks` 计数限 3；超限写进 `pendingReminder`（下一轮请求里说「已问 3 次」，不再发第四次请求） | `list_apps→open_app→动作` 三连；连续 4 次 `list_apps` 停在第 3 次并给出说明 |
+| 2 | `openApp == null` 时仍宣告 `open_app` | 请求的工具列表改成按实例决定（`offered()`），没有 seam 就不宣告；`list_apps` 保留 | 有/无 seam 各一条，读的是**请求里**的工具表 |
+| 3 | `open_app` 依赖 seam 去拦 | planner 里先 `AppBlocklist`，再 `launchable`（已装 + 有 launcher 入口），最后才调 seam；拦截返回固定原因且明说「不可重试」 | 银行/钱包/密码管理器被拒且 seam 未被调用 |
+| 4 | `pressKeyOnDisplay` 主屏分支有 `KEYCODE_HOME` | 删掉，只留 Back（`KeySpec` 里唯一的键） | 编译 |
+| 5 | `open_link`/`share_text`/`clipboard` 没做 | 三个 `SystemIntent` 变体，全部 `OWNER_CARD`（OUTWARD_INTENT）；`open_link` 只收 http/https（`linkScheme` 真解析，不靠前缀）；`clipboard` 只有写、没有读；`IntentCommand` 对三者返回 null（模型文本永不进 shell） | 契约 10 条 + 引擎 6 条：批准卡会弹、取消/危险 scheme/第三方浏览器/空分享**都不 prepare 不 dispatch** |
+| 6 | PlanBook 两处 | `PlanBook.Session`（`open`/`openCopyOf`）把 id 铸在会话开始时，同一会话存两次只有一条；存储失败改成 `Problem.NotSaved`（不再假报「时间不对」），已有 `save(draft, original)` 签名保留 | 同一会话存两次=1 条；复制存两次=2 条且暂停；写失败报 NotSaved |
+
+### 模拟器验证（5554，已 release 并关机）
+
+用仓库自带的 helper（`app_process` + `pa-helper.jar`）在 5554 上真的建了一块虚拟屏（display 2），把
+`com.android.settings` 开在上面，然后用产品代码实际发出的**同一条命令**验证：
+
+| 动作 | 产品路径 | 观察结果 |
+|---|---|---|
+| swipe | `input -d 2 swipe 540 1800 540 700 400` | display 2 截图变化（`3aefbe…` → `e33fec…`）；主屏 before/after 两次截图 **md5 完全相同**（`a8a1f9…`） |
+| press_key (ENTER) | `input -d 2 keyevent 66` | display 2 画面无变化（当时没有输入框，正确）；主屏不变 |
+| press_key (BACK) | `input -d 2 keyevent 4` | display 2 栈从 `.SubSettings` 回到 `.Settings`；主屏焦点仍是 launcher |
+| long_press | `input -d 2 swipe x y x y 900`（同一 hold 形态） | display 2 截图变化（→ `a8a1f9…`）；主屏不变 |
+
+**没有**用 uiautomator dump（按规格）。没验到的：`dispatchSwipeAt`/`pressKeyOnDisplay` 的**真实注入**只在
+「同一条 shell 命令」这一层验过，没有跑整个 APK 的租约流程让 `M0cService` 自己发命令（那需要无线调试配对，
+本轮没做）；`GestureDescription` 的 swipe 与 `input swipe` 在平台内部不是同一个 API，所以「代码里的
+dispatchGesture 真的移动了画面」仍属**推断**。long_press 用的是 shell 的 hold 形态，`dispatchGestureAt`
+的 900 ms hold 未单独验证。
+
 ## 没验证什么
 
 - **没有真机、没有模拟器**。所有设备层路径（`dispatchSwipeAt`、`pressKeyOnDisplay`、`commitSwipe`、
@@ -118,10 +149,8 @@ EXIT=0
 - **`open_app` 的接线没做**（裁决：等 A、B 合并）。现在 `ModelDisplayPlanner.from` 传 `openApp = null`，
   设备上 `open_app` 会回答「unavailable on this host」。要真正可用，B 需要覆写 `TriggerHost.startScheduledFor`
   并给 planner 传 launch seam。
-- **`open_link` / `share_text` / `clipboard` 没做**。它们需要 `SystemIntent` 新变体，而
-  `SystemIntentsAndroid.build`（m0c-lib）是穷尽 `when`，不在我获准修改的文件里。裁决只给了
-  contracts/、SensitivityRules.kt、sysintent/、DeviceBackends.kt —— `sysintent/` 我理解为 m0c-core 那个包，
-  没有动 m0c-lib 的 `SystemIntentsAndroid.kt`。补齐需要一次明确的文件授权。
+- ~~`open_link` / `share_text` / `clipboard` 没做~~ —— 已授权后补齐（`SystemIntentsAndroid.kt`），见「追加批」。
+  仍然没验的是它们在真机上的一次真实派发：三个都只到「引擎不派发」的负向保证 + 编译，正向路径没有设备证据。
 - **D4 未定位**（无线调试状态抖动）。
 - **UI 没接**：`ScheduleEditor`/`PlanBook`/`appPick` 是给主控的接口，`appui/ui` 一行没碰（按规格）。
   `SchedulesPage.kt:63-64` 仍然写着「手动创建/编辑还没有」。

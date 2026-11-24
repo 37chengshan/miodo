@@ -54,6 +54,22 @@ class AppToolsInPlannerTest {
 
     private fun answered() = called("tap", """{"ref":"n0-1"}""")
 
+    /** A client that answers one action, for tests that only read the offered tool list. */
+    private fun disabledClient(): Scripted = Scripted(answered())
+
+    /**
+     * The tool names a request actually offered.
+     *
+     * Read off the recorded [ChatRequest] rather than from `TOOLS`, because whether `open_app` is announced is a
+     * decision the request makes (`ModelDisplayPlanner.offered`): asserting on the static list would test the wrong
+     * thing and pass even when the request still announced it.
+     */
+    private fun offeredNames(client: Scripted, openApp: ((String) -> Boolean)?): List<String> {
+        val planner = ModelDisplayPlanner(client = client, model = "m", language = "zh", openApp = openApp)
+        runBlocking { planner.next("anything", nodes, emptyList()) }
+        return client.requests.first().tools.map { it.name }
+    }
+
     private val nodes = listOf(PlanningNode("n0-1", dev.pocketagent.contracts.ElementRole.BUTTON, "Search"))
 
     private fun planner(
@@ -159,14 +175,113 @@ class AppToolsInPlannerTest {
     }
 
     @Test
-    fun `the model is asked at most twice per turn`() = runBlocking {
-        // A model that keeps asking for the app list must not be able to spend the run's budget in one step.
-        val client = Scripted(called("list_apps", "{}"), called("list_apps", "{}"), called("list_apps", "{}"))
+    fun `list_apps then open_app then an action all happen in one turn`() = runBlocking {
+        // The chain the main path takes: find the package, open the app, act. Before the fix the second ask lost the
+        // request it was building on, so the third call saw no conversation and the turn collapsed to a wait.
+        val client = Scripted(
+            called("list_apps", """{"query":"notion"}"""),
+            called("open_app", """{"package":"notion.id"}"""),
+            answered(),
+        )
 
-        val tool = planner(client).next("what is installed", nodes, emptyList())
+        val tool = planner(client).next("sort the notes", nodes, emptyList())
 
-        assertEquals("one answer, not an endless loop", 2, client.requests.size)
-        assertEquals("the loop gets a wait, which costs a step and is visible", DisplayTool.Wait, tool)
+        assertEquals("three calls: ask, ask, act", 3, client.requests.size)
+        assertTrue("the loop gets the action, not a wait: $tool", tool is DisplayTool.Tap)
+        // Each successive request must grow by the answer it earned, or the model is asked the same question twice.
+        assertTrue(client.requests[1].messages.size > client.requests[0].messages.size)
+        assertTrue(client.requests[2].messages.size > client.requests[1].messages.size)
+    }
+
+    @Test
+    fun `four list_apps calls in a row stop after three and say why`() = runBlocking {
+        // A model that keeps asking must not spend the run's budget in one step, and the last word has to be an
+        // answer rather than silence: "you asked three times" is what makes the next turn different.
+        val client = Scripted(
+            called("list_apps", "{}"), called("list_apps", "{}"),
+            called("list_apps", "{}"), called("list_apps", "{}"), called("list_apps", "{}"),
+        )
+
+        // One planner for both turns: the reminder lives on the instance, which is the one the loop keeps — a fresh
+        // planner per call would be a different object with nothing to remember.
+        val one = planner(client)
+        val tool = one.next("what is installed", nodes, emptyList())
+
+        assertEquals("one answer chain, not an endless loop", 4, client.requests.size)
+        assertEquals("the loop gets a wait after the budget is spent", DisplayTool.Wait, tool)
+        // The refusal travels with the *next* turn, the same channel the reply reminder uses: a request carrying only
+        // a refusal would be the fourth call this cap exists to prevent.
+        val beforeSecond = client.requests.size
+        one.next("what is installed", nodes, emptyList())
+        // The sentence rides in the *first* request of the next turn — the channel `takeReminder` uses — so it is in
+        // that request's text rather than in the answer to whatever the model asks next.
+        val firstOfNextTurn = (client.requests[beforeSecond].messages.last() as dev.pocketagent.llm.Message.User).parts
+            .filterIsInstance<dev.pocketagent.llm.Part.Text>().joinToString("") { it.text }
+        assertTrue(
+            "the model is told the budget is spent: $firstOfNextTurn",
+            firstOfNextTurn.contains("the limit") && firstOfNextTurn.contains("Do not ask again"),
+        )
+    }
+
+    @Test
+    fun `the third ask still gets a real answer`() = runBlocking {
+        // Three answers are the budget: the chain must not stop one call early, or "find, open, act" would need a
+        // fourth turn for the last of the three.
+        val client = Scripted(
+            called("list_apps", """{"query":"notion"}"""),
+            called("open_app", """{"package":"notion.id"}"""),
+            called("list_apps", "{}"),
+            answered(),
+        )
+
+        val tool = planner(client).next("sort the notes", nodes, emptyList())
+
+        assertEquals(4, client.requests.size)
+        assertTrue("the fourth call is the action: $tool", tool is DisplayTool.Tap)
+        val third = (client.requests[3].messages.last() as dev.pocketagent.llm.Message.User).parts
+            .filterIsInstance<dev.pocketagent.llm.Part.Text>().joinToString("") { it.text }
+        assertTrue("the third answer is a real list, not a refusal: $third", third.contains("apps"))
+    }
+
+    @Test
+    fun `open_app is not offered when the host cannot launch`() {
+        // A tool whose only answer is "unavailable here" costs a turn to learn. list_apps stays: reading the list is a
+        // fact even when nothing here can open one.
+        val names = offeredNames(disabledClient(), openApp = null)
+
+        assertTrue("reading the list is still useful: $names", names.contains("list_apps"))
+        assertTrue("announcing an unusable launch is not: $names", !names.contains("open_app"))
+    }
+
+    @Test
+    fun `open_app is offered when the host can launch`() {
+        val names = offeredNames(disabledClient(), openApp = { true })
+
+        assertTrue(names.contains("open_app"))
+    }
+
+    @Test
+    fun `a blocked app is refused before the seam is asked`() = runBlocking {
+        // bank / wallet / password manager. The seam must not even be called: whether it would refuse is another
+        // layer's business, and a refusal that depends on that layer is one refactor away from being lost.
+        listOf(
+            "com.icbc" to "工商银行",
+            "com.eg.android.AlipayGphone" to "支付宝",
+            "com.onepassword.android" to "1Password",
+        ).forEach { (pkg, label) ->
+            val launched = mutableListOf<String>()
+            val client = Scripted(called("open_app", """{"package":"$pkg"}"""), answered())
+            val apps = listOf(AppNameResolver.InstalledApp(pkg, label))
+
+            planner(client, apps = apps, open = { launched += it; true })
+                .next("open it", nodes, emptyList())
+
+            assertTrue("$label must never reach the launch seam", launched.isEmpty())
+            val answer = (client.requests[1].messages.last() as dev.pocketagent.llm.Message.User).parts
+                .filterIsInstance<dev.pocketagent.llm.Part.Text>().joinToString("") { it.text }
+            assertTrue("the refusal is stated as final: $answer", answer.contains("cannot be opened"))
+            assertTrue("and invites no retry: $answer", !answer.contains("try again"))
+        }
     }
 
     @Test

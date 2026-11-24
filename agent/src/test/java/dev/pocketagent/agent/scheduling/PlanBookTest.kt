@@ -203,6 +203,51 @@ class PlanBookTest {
     }
 
     @Test
+    fun twoSavesOfOneOpenEditorStoreOnePlan() {
+        // The page saves on a button press and can save again (an edit after the first). Minting an id per save made
+        // the second one a *second plan* — the owner's list quietly growing duplicates of the same schedule.
+        val (store, book) = book()
+        val session = book.open(book.newDraft().let { it.copy(content = "check the order") })
+
+        val first = book.save(session) as ScheduleEditor.Check.Ready
+        val second = book.save(session.copy(draft = session.draft.copy(content = "check the price")))
+            as ScheduleEditor.Check.Ready
+
+        assertEquals("one editor session is one plan: ${store.plans.keys}", 1, store.plans.size)
+        assertEquals(first.plan.id, second.plan.id)
+        assertEquals("check the price", store.plans.getValue(first.plan.id).goal)
+    }
+
+    @Test
+    fun savingAfterACopyDraftAddsExactlyOnePausedPlan() {
+        // A copy's session already carries its own id, so saving it twice must not mint a third plan — and it must
+        // stay paused, because a duplicate that starts running is a duplicate the owner never agreed to.
+        val (store, book) = book()
+        val original = (book.save(book.open(book.newDraft().copy(content = "check the order")))
+            as ScheduleEditor.Check.Ready).plan
+        val copySession = book.openCopyOf(original)
+
+        val copy = book.save(copySession) as ScheduleEditor.Check.Ready
+        book.save(copySession)
+
+        assertEquals("the original plus exactly one copy: ${store.plans.keys}", 2, store.plans.size)
+        assertFalse(copy.plan.enabled)
+        assertTrue(copy.plan.id != original.id)
+    }
+
+    @Test
+    fun aStoreThatRefusesTheWriteIsReportedAsNotSaved() {
+        // "The time is wrong" is a false reason for a storage failure: the owner would fix a time that was fine and
+        // watch the save fail again.
+        val (store, book) = book()
+        store.failWrites = true
+
+        val result = book.save(book.open(book.newDraft().copy(content = "check the order")))
+
+        assertEquals(ScheduleEditor.Check.Refused(ScheduleEditor.Problem.NotSaved), result)
+    }
+
+    @Test
     fun aStoreThatRefusesTheWriteDoesNotReportSuccess() {
         val (store, book) = book()
         store.failWrites = true

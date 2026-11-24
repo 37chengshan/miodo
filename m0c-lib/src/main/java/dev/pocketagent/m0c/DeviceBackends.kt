@@ -361,6 +361,9 @@ private data class ScrollPreparation(
  * - [commit] is invoked by the gate inside its serialized commit lock and does
  *   exactly one physical injection.
  */
+/** The clipboard entry's own label, as the paste UI shows it. Neutral on purpose: it must not describe the text. */
+private const val CLIP_LABEL = "pocket-agent"
+
 class DeviceInputBackend(private val service: M0cService) : InputBackend {
     override fun prepare(
         request: ActionRequest,
@@ -1022,6 +1025,26 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
      * the platform throws rather than opening anything.
      */
     private fun commitIntent(prep: IntentPreparation): InputCommit {
+        // A clipboard write has no `startActivity` form: it is one platform call, and it is made here — after the
+        // engine approved it, inside the commit, which is the only place an approved action may touch the phone.
+        (prep.intent as? dev.pocketagent.sysintent.SystemIntent.WriteClipboard)?.let { copy ->
+            val ok = runCatching {
+                val clipboard = service.getSystemService(android.content.ClipboardManager::class.java)
+                    ?: return@runCatching false
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(CLIP_LABEL, copy.text))
+                true
+            }.getOrDefault(false)
+            recordIntent(
+                prep,
+                if (ok) dev.pocketagent.sysintent.SystemIntentResult.Started
+                else dev.pocketagent.sysintent.SystemIntentResult.Refused(dev.pocketagent.sysintent.Refusal.LaunchFailed),
+                displayId = dev.pocketagent.contracts.MAIN_DISPLAY_ID,
+            )
+            return ImmediateCommit(
+                if (ok) ActionResult(ActionStatus.COMPLETED, "clipboard")
+                else notDispatched(dev.pocketagent.sysintent.Refusal.LaunchFailed),
+            )
+        }
         val built = runCatching { SystemIntentsAndroid.build(service, prep.intent) }.getOrNull()
         if (built == null) {
             // This kind of intent has no `startActivity` form at all: a routing error, not a phone that cannot do it.

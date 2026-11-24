@@ -1111,17 +1111,13 @@ class M0cService : AccessibilityService() {
     fun pressKeyOnDisplay(keyCode: Int, displayId: Int = MAIN_DISPLAY_ID): Boolean {
         if (displayId == MAIN_DISPLAY_ID) {
             // On the owner's own screen the accessibility service can send a small set of global actions; the rest of
-            // the vocabulary has no service-level form. Rather than pretending, only the two that do are answered —
-            // and a Foreground-mode task is the only caller that can get here, since a task's display is virtual
-            // whenever there is one.
-            val global = when (keyCode) {
-                android.view.KeyEvent.KEYCODE_BACK ->
-                    android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
-                android.view.KeyEvent.KEYCODE_HOME ->
-                    android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME
-                else -> return false
-            }
-            return runCatching { performGlobalAction(global) }.getOrDefault(false)
+            // the vocabulary has no service-level form. Only Back is answered: it is the one key in [KeySpec], and a
+            // branch for a key the vocabulary does not contain is an entry point for the next accidental Home press
+            // (which leaves the app the task is working in).
+            if (keyCode != android.view.KeyEvent.KEYCODE_BACK) return false
+            return runCatching {
+                performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            }.getOrDefault(false)
         }
         val transport = displayLeases[displayId]?.transport ?: return false
         val output = runCatching { transport.exec("input -d $displayId keyevent $keyCode", timeoutMs = 3_000) }

@@ -68,7 +68,9 @@ class ModelDisplayPlannerTest {
                 // TOOLS-1124 §2: a list row's menu is reached by holding it, and the hold is judged by the gate.
                 "long_press",
                 "type", "scroll", "back", "wait", "scroll_to", "wait_until",
-                "set_alarm", "set_timer", "add_calendar_event", "open_settings",
+                "set_alarm", "set_timer", "add_calendar_event",
+                // TOOLS-1124 follow-up §5: each is an OUTWARD_INTENT at the gate, so the owner's card comes first.
+                "open_link", "share_text", "clipboard", "open_settings",
                 // 11-22 (PhoneGo c7c121c): a drawn captcha has no tree text, so the model needs a way to say so.
                 "done", "ask_user", "need_verification",
             ),

@@ -61,6 +61,31 @@ internal object SystemIntentsAndroid {
                 intent.location?.let { putExtra(android.provider.CalendarContract.Events.EVENT_LOCATION, it) }
                 intent.description?.let { putExtra(android.provider.CalendarContract.Events.DESCRIPTION, it) }
             }
+            // http/https only, and the checks upstream made it so: a URI that reached here with another scheme would
+            // be a caller that skipped SystemIntents.invalid, and one is checked again rather than trusted.
+            is SystemIntent.OpenLink -> {
+                if (dev.pocketagent.sysintent.SystemIntents.linkScheme(intent.url) == null) {
+                    return null
+                }
+                base.apply {
+                    action = Intent.ACTION_VIEW
+                    data = android.net.Uri.parse(intent.url.trim())
+                    // A browser, not "whatever registered http on this phone": the owner's card named a web page, and
+                    // a third-party app that answered with its own scheme would be a different thing entirely.
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                }
+            }
+            // The named app's own share sheet. Nothing is sent by this intent: the recipient and the send are the
+            // target app's act, on the owner's screen, after they approved this hand-off.
+            is SystemIntent.ShareText -> base.apply {
+                action = Intent.ACTION_SEND
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, intent.text)
+                setPackage(intent.packageName)
+            }
+            // A clipboard write has no `startActivity` form at all: it is one platform call, made by the layer that
+            // received the approval. Null here means "no intent to build", not "refused".
+            is SystemIntent.WriteClipboard -> null
             is SystemIntent.OpenSettings -> base.apply {
                 when (intent.page) {
                     SettingsPage.WIFI -> action = android.provider.Settings.ACTION_WIFI_SETTINGS
