@@ -107,6 +107,8 @@ fun FloatingLive(
     topInset: androidx.compose.ui.unit.Dp,
     bottomInset: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
+    /** The keyboard is up: there is no room for a picture beside the task card, so only the capsule is shown. */
+    compact: Boolean = false,
 ) {
     val density = LocalDensity.current
     val reduce = rememberReducedMotion()
@@ -184,10 +186,10 @@ fun FloatingLive(
                 },
         ) {
             val anchor = if (rightSide) Alignment.CenterEnd else Alignment.CenterStart
-            AnimatedContent(collapsed, contentAlignment = anchor,
+            AnimatedContent(collapsed || compact, contentAlignment = anchor,
                 transitionSpec = { liveFormMotion(reduce, rightSide) }, label = "liveForm") { small ->
-                val active = size.width > 0 && small == collapsed
-                if (small) LiveCapsule(status, onExpand = { collapsed = false }, enabled = active)
+                val active = size.width > 0 && small == (collapsed || compact)
+                if (small) LiveCapsule(status, onExpand = { if (compact) onOpen() else collapsed = false }, enabled = active)
                 else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true },
                     stream = if (active) stream else null, caption = false, enabled = active)
             }

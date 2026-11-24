@@ -666,7 +666,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         if (liveOn && !viewerOpen && callController == null && liveStatus != null) FloatingLive(
             liveFrame, liveStream, liveStatus, onOpen = { viewerOpen = true },
             topInset = with(density) { (barBottom + if (missing.isEmpty()) 0 else issueH).toDp() } + 4.dp,
-            bottomInset = with(density) { (composerH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT,
+            // The field rides on the keyboard, and the window above it: over the field it covered Send and Stop.
+            bottomInset = with(density) { (composerH + WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density)).toDp() } + FIELD_LIFT,
+            compact = imeUp,
         )
         if (viewerOpen && liveStatus != null && liveTask != null) {
             BackHandler { viewerOpen = false }
