@@ -2093,6 +2093,16 @@ class EngineSession(
                     displayId = displayId,
                     packageName = p.pkg,
                     appName = appLabelOf(p),
+                    // VD-1124 §3: the app leaving this display for the owner's is caught before every read, moved
+                    // back with the same verified command the hand-over path uses, and given up on after two
+                    // attempts. A run on the owner's own screen has no display to escape from.
+                    listTasks = if (screen.lease != null) ({ service.listRootTasks() }) else null,
+                    moveTask = if (screen.lease != null) {
+                        { taskId -> service.moveTask(taskId, displayId) }
+                    } else {
+                        null
+                    },
+                    handedOver = { handedOverTask != null },
                     runId = runId,
                     observer = observer,
                     // The picture path: a page whose tree is withheld (Android 14's accessibilityDataSensitive) is

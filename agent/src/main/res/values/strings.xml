@@ -244,4 +244,5 @@
     <string name="agent_cross_app_requires_virtual">这个任务需要虚拟屏幕。请连接后再试。</string>
     <string name="agent_cross_app_stage_unverified">我没能确认下一个应用或草稿，任务已停止。</string>
     <string name="agent_approval_timed_out">一直没等到你的确认，我什么都没发，先停在这里。</string>
+    <string name="agent_reason_escaped_to_main">%1$s 跳到了你的主屏，我拉不回来——你先接手，或者把它关掉再让我试一次</string>
 </resources>

@@ -72,6 +72,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonModelUnreachable -> R.string.agent_reason_model_unreachable
         TextKey.ReasonModelReply -> R.string.agent_reason_model_reply
         TextKey.ReasonProtectedScreen -> R.string.agent_reason_protected_screen
+        TextKey.ReasonEscapedToMain -> R.string.agent_reason_escaped_to_main
         TextKey.OpenModelAndKey -> R.string.agent_open_model_and_key
         TextKey.CardModelKeyShort -> R.string.agent_card_model_key_short
         TextKey.CardModelCreditShort -> R.string.agent_card_model_credit_short

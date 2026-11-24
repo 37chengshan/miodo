@@ -184,6 +184,8 @@ enum class TextKey {
      * read the screen" without saying why would have them retry a task that cannot succeed.
      */
     ReasonProtectedScreen,
+    /** VD-1124 §3: the app left the agent's display for the owner's and could not be pulled back. */
+    ReasonEscapedToMain,
 
     /** The action on a task card that opens the model page: "Open Model & key". */
     OpenModelAndKey,

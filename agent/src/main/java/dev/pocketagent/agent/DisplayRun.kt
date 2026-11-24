@@ -33,6 +33,16 @@ internal class DisplayRun(
     private val emit: (StepEvent) -> Unit,
     private val budget: LoopBudget = LoopBudget(),
     /**
+     * VD-1124 §3: the shell's own task listing, and the move that brings an escaped task home.
+     *
+     * Both null for a run with no device layer (a replay, a preview, a run on the owner's own screen): the loop then
+     * has nothing to watch and behaves exactly as before.
+     */
+    private val listTasks: (() -> List<dev.pocketagent.m0c.display.TaskMove.RootTask>?)? = null,
+    private val moveTask: ((Int) -> dev.pocketagent.m0c.display.TaskMove.MoveOutcome)? = null,
+    /** True while a hand-over is in progress: the app being on the owner's screen is then intended. */
+    private val handedOver: () -> Boolean = { false },
+    /**
      * Reads the screen from its *picture* when the accessibility tree cannot describe it.
      *
      * Null means no fallback in this build (a test, or a host without the capture path): a screen with no tree is
@@ -97,8 +107,43 @@ internal class DisplayRun(
      */
     suspend fun run(userText: String, afterTurn: () -> Unit = {}): LoopResult {
         var current: Observation = engine.observeForRun()
+        // One watcher per run: its attempt count is the run's, not the process's (PhoneGo 6be6d1f counts per run and
+        // measured that a success does not reset the budget).
+        val escape = if (listTasks != null && moveTask != null) {
+            dev.pocketagent.agent.display.EscapedApp(
+                pkg = packageName,
+                ownDisplay = displayId,
+                handedOver = handedOver,
+                log = { line -> dev.pocketagent.agent.display.logEscape(line) },
+            )
+        } else {
+            null
+        }
         val loop = DisplayAgentLoop(
             observer = observer,
+            // §3: judge before every read, and move the task here so the loop only has to decide what a verdict
+            // means. A move that cannot run (no lease shell any more) is still an attempt — it was made.
+            watchForEscape = escape?.let { watcher ->
+                {
+                    // An unreadable listing is "no evidence", not "no escape": the watcher treats it as Fine.
+                    val verdict = watcher.judge(listTasks!!.invoke().orEmpty())
+                    if (verdict is dev.pocketagent.agent.display.EscapedApp.Verdict.PullBack) {
+                        val outcome = runCatching { moveTask!!.invoke(verdict.taskId) }.getOrNull()
+                        if (outcome == null) watcher.couldNotMove(verdict.taskId, "no_lease_shell")
+                        else watcher.moved(verdict.taskId, outcome)
+                        // A refused or unverified move is not a success, and the caller's loop reads again: the next
+                        // judge call sees the same task and spends the next attempt (or gives up).
+                        if (outcome?.ok == true) {
+                            dev.pocketagent.agent.display.EscapedApp.Verdict.Fine
+                        } else {
+                            // Keep the read from the display the app just left out of this turn.
+                            dev.pocketagent.agent.display.EscapedApp.Verdict.PullBack(verdict.taskId, verdict.attempt)
+                        }
+                    } else {
+                        verdict
+                    }
+                }
+            },
             sendOutcome = sendOutcome,
             actionIdPrefix = actionIdPrefix,
             budget = budget,

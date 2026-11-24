@@ -47,6 +47,8 @@ object FixedTexts : Texts {
         TextKey.ReasonModelServer -> "the model service reported an error on its side. Try again later"
         TextKey.ReasonModelUnreachable -> "I could not reach the model service. Check the connection"
         TextKey.ReasonModelReply -> "the model sent a reply I could not use. Try again"
+        TextKey.ReasonEscapedToMain ->
+            "The app jumped to your own screen and I could not bring it back"
         TextKey.ReasonProtectedScreen ->
             "this page blocks screenshots, so I cannot see it — you take it from here"
         TextKey.OpenModelAndKey -> "Open Model & key"

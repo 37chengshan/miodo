@@ -56,6 +56,8 @@ object LoopOutcome {
         LoopHandback.MODEL_UNREACHABLE -> TextKey.ReasonModelUnreachable
         LoopHandback.MODEL_REPLY -> TextKey.ReasonModelReply
         LoopHandback.PROTECTED_SCREEN -> TextKey.ReasonProtectedScreen
+        // VD-1124 §3: the app left the agent's display for the owner's and could not be pulled back.
+        LoopHandback.ESCAPED_TO_MAIN -> TextKey.ReasonEscapedToMain
     }
 
     /**
@@ -88,7 +90,8 @@ object LoopOutcome {
 
     /** The reason for a handback, reading `pkg` only where the sentence names the app. */
     fun reasonArgs(handback: LoopHandback, app: String): List<String> =
-        if (handback == LoopHandback.NO_VIEW) listOf(app) else emptyList()
+        if (handback == LoopHandback.NO_VIEW || handback == LoopHandback.ESCAPED_TO_MAIN) listOf(app)
+        else emptyList()
 
     /**
      * The line a verified step shows the owner. The loop's own line (`tap:<label>`, `type:<label>`, `scroll:…`,
