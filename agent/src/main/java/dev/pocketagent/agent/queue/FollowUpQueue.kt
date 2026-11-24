@@ -240,6 +240,40 @@ class FollowUpQueue(private val store: FollowUpQueueStore = MemoryFollowUpQueueS
         publish(current.filterNot { it.conversationId == conversationId })
     }
 
+    /**
+     * Startup housekeeping (b11 D4).
+     *
+     * Two kinds of leftovers, two different answers, and the difference is ownership:
+     *  - **Explicit/Fallback** belong to the conversation they were typed in. That conversation is over (its rows are
+     *    gone), so the line can never be shown or run again: it is deleted rather than kept as a row nobody can see
+     *    or cancel. (The coordinator's answer to the earlier question: no entry point for them.)
+     *  - **Scheduled** items belong to a *plan*, not to a chat. A plan still exists after a restart, so its pending
+     *    run must not be thrown away with the chat — but it also must not leave its window hanging. They are moved
+     *    into [intoConversation] (the conversation this process is showing) so the run happens now and the plan's
+     *    window is resolved. Chosen over "report missed to the ledger" because the queue already holds a runnable
+     *    line and TriggerRuntime has no way to re-dispatch one; dropping it would silently lose a plan's run.
+     */
+    @Synchronized
+    fun carryOver(intoConversation: String): List<QueuedFollowUp> {
+        val current = _changes.value
+        val keep = mutableListOf<QueuedFollowUp>()
+        val moved = mutableListOf<QueuedFollowUp>()
+        for (item in current) {
+            when {
+                item.conversationId == intoConversation -> keep += item
+                item.source == QueuedSource.Scheduled -> {
+                    val carried = item.copy(conversationId = intoConversation)
+                    keep += carried
+                    moved += carried
+                }
+                // Explicit/Fallback of a conversation that is over: nothing can ever show or run it again.
+                else -> Unit
+            }
+        }
+        if (keep.size != current.size || moved.isNotEmpty()) publish(keep)
+        return moved
+    }
+
     /** This conversation's items that have not been taken yet, in order. */
     @Synchronized
     fun pendingFor(conversationId: String): List<QueuedFollowUp> =

@@ -154,7 +154,12 @@ class CrossAppSendStageTest {
         assertTrue("a Stop that raced the new engine stops it before the loop", fence in engine until body.indexOf("DisplayRun("))
         assertTrue("and its own package", body.contains("targetPackageOverride = pkg"))
         val subtaskAt = session.indexOf("private suspend fun runCrossAppSubtask(")
-        val subtask = session.substring(subtaskAt, session.indexOf("/** appui is foreground", subtaskAt))
+        // The boundary is the next top-level declaration, however it is documented — a doc-comment anchor made this
+        // test fail on a comment rewrite that changed nothing about the code it asserts. This is the last function in
+        // the file, so the end of the text is the boundary.
+        val nextTopLevel = session.indexOf("\n    private ", subtaskAt + 1)
+            .let { if (it < 0) session.length else it }
+        val subtask = session.substring(subtaskAt, nextTopLevel)
         assertTrue("fill stages keep the refusing guard", subtask.contains("sendGuard = draftStageGuard"))
         // One task id, several loops: each loop's action ids must differ or the journal merges their records.
         assertTrue("each fill stage has its own action ids", subtask.contains("actionIdPrefix = \"vd-s\${input.ordinal}\""))

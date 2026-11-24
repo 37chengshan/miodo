@@ -1,0 +1,38 @@
+package dev.pocketagent.agent
+
+/**
+ * What actually happened when a task's target was asked to come forward.
+ *
+ * b11 D2b: `launchTargetFromForeground` used to return nothing and swallow every failure inside a `runCatching`,
+ * so its caller's `isSuccess` was always true — `open_app` told the model "opened" whether or not anything moved.
+ * Every early return and every refusal is one of these values now, and a caller that needs to know has to look.
+ */
+sealed interface LaunchAttempt {
+    /** Started, and the screen was asked to confirm it. [verified] is false when nothing could be checked. */
+    data class Launched(override val pkg: String, val displayId: Int, val verified: Boolean) : LaunchAttempt
+
+    /** Nothing was started, for this reason. */
+    data class Refused(override val pkg: String, val reason: Cause, val detail: String? = null) : LaunchAttempt
+
+    enum class Cause {
+        /** The app is on the blocklist. */
+        BLOCKED,
+
+        /** Not installed, or it has no launcher entry. */
+        NOT_LAUNCHABLE,
+
+        /** A lease owns the task, but the shell could not open the target on it. */
+        LEASE_REFUSED,
+
+        /** A lease exists and the task did not resolve to a display: opening would move a task that is somewhere. */
+        DISPLAY_UNRESOLVED,
+
+        /** The app itself is in front on the owner's screen: the platform will not move it to a hidden display. */
+        IN_USE_ON_MAIN,
+
+        /** Our own launch mechanism threw. */
+        LAUNCH_FAILED,
+    }
+
+    val pkg: String
+}
