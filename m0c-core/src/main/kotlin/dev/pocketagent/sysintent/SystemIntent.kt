@@ -62,6 +62,37 @@ sealed interface SystemIntent {
      * screen, including pages the owner never sees the name of.
      */
     data class OpenSettings(val page: SettingsPage) : SystemIntent
+
+    /**
+     * Open one web link in the browser (TOOLS-1124 follow-up §5).
+     *
+     * **http and https only.** Not a style choice: `intent:` addresses any component on the phone, `file:` reads the
+     * app's own storage into another app, `content:` pulls a provider's data across, and `javascript:` runs in whatever
+     * loads it. The scheme list is the entire guarantee here, so it is a whitelist and not a blacklist.
+     *
+     * Needs the owner's word (see [SystemIntents.need]): what the browser then shows — a login page, a payment page —
+     * is not this app's screen, and nothing will be able to observe what happens there.
+     */
+    data class OpenLink(val url: String) : SystemIntent
+
+    /**
+     * Hand a piece of text to one named app's share sheet (TOOLS-1124 follow-up §5).
+     *
+     * Deliberately not "share to whatever the chooser offers": the recipient is named, so the owner's card can say who
+     * it is going to, and a chooser that quietly picks something else cannot be the answer. Nothing is sent by the
+     * intent itself — the target app shows its own sheet, and sending is that app's act on the owner's screen.
+     */
+    data class ShareText(val packageName: String, val text: String) : SystemIntent
+
+    /**
+     * Replace the clipboard with [text] (TOOLS-1124 follow-up §5).
+     *
+     * There is no read counterpart, and that is a decision rather than an omission: a read would hand the model whatever
+     * the owner last copied — a password, a one-time code, a message they never meant to share. Writing is the useful
+     * half (a paste target no accessibility tree can type into), and it still needs the owner's word, because whatever
+     * is on the clipboard can be pasted anywhere by anything without being seen again.
+     */
+    data class WriteClipboard(val text: String) : SystemIntent
 }
 
 /**
@@ -242,7 +273,13 @@ object SystemIntents {
      */
     fun need(intent: SystemIntent): ApprovalNeed = when (intent) {
         is SystemIntent.SetAlarm, is SystemIntent.SetTimer, is SystemIntent.OpenSettings -> ApprovalNeed.NONE
-        is SystemIntent.AddEvent -> ApprovalNeed.OWNER_CARD
+        // Anything that leaves this app's own screen, or changes what the whole phone will paste: the owner's word
+        // first, every time. There is deliberately no configuration under which these become hands-off.
+        is SystemIntent.AddEvent,
+        is SystemIntent.OpenLink,
+        is SystemIntent.ShareText,
+        is SystemIntent.WriteClipboard,
+        -> ApprovalNeed.OWNER_CARD
     }
 
     /** The longest countdown we will set: a day, which is the ceiling the platform's own clock app offers. */
@@ -301,7 +338,39 @@ object SystemIntents {
         }
         // A page is a closed enum, so there is nothing for the model to get wrong once it is one.
         is SystemIntent.OpenSettings -> null
+        is SystemIntent.OpenLink -> if (linkScheme(intent.url) == null) Refusal.InvalidExtras else null
+        is SystemIntent.ShareText -> when {
+            intent.text.isBlank() -> Refusal.InvalidExtras
+            !PACKAGE_ID.matches(intent.packageName) -> Refusal.InvalidExtras
+            else -> null
+        }
+        is SystemIntent.WriteClipboard -> if (intent.text.isBlank()) Refusal.InvalidExtras else null
     }
+
+    /**
+     * The scheme of [url] when it is one this app will open, or null.
+     *
+     * Parsed rather than prefix-matched: "httpsomething" starts with "http", and a check that only compared the
+     * beginning of the string would let a scheme through that no browser has ever registered.
+     */
+    fun linkScheme(url: String): String? {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+        val scheme = trimmed.substringBefore(':', missingDelimiterValue = "").lowercase()
+        if (scheme !in LINK_SCHEMES) return null
+        // A scheme with no rest is not a link, and "https://" alone would open a blank page the model then reads as
+        // the wrong app.
+        return scheme.takeIf { trimmed.length > scheme.length + 1 }
+    }
+
+    /** The only schemes [SystemIntent.OpenLink] will carry. See the type's own comment for why it is a whitelist. */
+    val LINK_SCHEMES: Set<String> = setOf("http", "https")
+
+    /**
+     * A package id as the platform accepts it. A share target is a package, never a component string: a class name
+     * here would let the intent name a screen inside an app the owner never agreed to.
+     */
+    private val PACKAGE_ID = Regex("""[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+""")
 
     /** Refused(NoHandler | ThirdPartyHandler | WorkProfile) or null; [IntentHandlerAnswer.Unknown] cannot refuse. */
     fun handlerRefusal(answer: IntentHandlerAnswer): Refusal? = when (answer) {
@@ -335,6 +404,12 @@ object SystemIntents {
      * intent is.
      */
     fun cardFacts(intent: SystemIntent): Pair<String, String>? = when (intent) {
+        // The card names the recipient and shows the exact words: the owner is confirming what will be shared, not
+        // "a share".
+        is SystemIntent.ShareText -> intent.packageName to intent.text
+        // No recipient row: a clipboard write has no one on the other end. The text is the whole fact.
+        is SystemIntent.WriteClipboard -> "" to intent.text
+        is SystemIntent.OpenLink -> intent.url to ""
         is SystemIntent.AddEvent -> intent.title to listOfNotNull(
             formatTime(intent.beginMs, intent.endMs, intent.allDay),
             intent.location?.takeIf { it.isNotBlank() },
@@ -401,7 +476,15 @@ object SystemIntents {
      * model choose *which* control it means. Ending the action is one rule with no state: after this intent the loop
      * reports what happened and stops.
      */
-    fun handsOverAfterSending(intent: SystemIntent): Boolean = intent is SystemIntent.AddEvent
+    fun handsOverAfterSending(intent: SystemIntent): Boolean = when (intent) {
+        // The calendar editor is a screen the owner finishes, so the task's part ends there. A link, a share and a
+        // clipboard write are all sent and then done: the app the task was working in is still in front, and the
+        // task carries on from that screen.
+        is SystemIntent.AddEvent -> true
+        is SystemIntent.OpenLink, is SystemIntent.ShareText, is SystemIntent.WriteClipboard,
+        is SystemIntent.SetAlarm, is SystemIntent.SetTimer, is SystemIntent.OpenSettings,
+        -> false
+    }
 
     /**
      * Which display an intent's UI must appear on.
@@ -423,6 +506,10 @@ object SystemIntents {
     fun targetDisplay(intent: SystemIntent, taskDisplayId: Int): Int = when (intent) {
         // The owner finishes this one, so it must outlive the task's display.
         is SystemIntent.AddEvent -> dev.pocketagent.contracts.MAIN_DISPLAY_ID
+        // What the owner approved is what they see: a link they said yes to opens where they can read it, not on a
+        // hidden screen they cannot see. The same holds for a share sheet and for a clipboard write they asked for.
+        is SystemIntent.OpenLink, is SystemIntent.ShareText, is SystemIntent.WriteClipboard ->
+            dev.pocketagent.contracts.MAIN_DISPLAY_ID
         // An alarm and a timer have no editor to finish (and ask for no UI at all when the clock app honours it).
         is SystemIntent.SetAlarm, is SystemIntent.SetTimer -> taskDisplayId
         // A settings page is the model's workspace, not a message to the owner.
