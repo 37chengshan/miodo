@@ -1241,6 +1241,38 @@ internal class DisplayAgentLoop(
                     settle()
                     afterTurn()
                 }
+                // c14: the search found it. This is the only search outcome that becomes a step of the task — the
+                // swipes are mechanics, and ten of them are not ten completed steps.
+                is DisplayStepResult.ScrollToFound -> {
+                    emit(StepEvent.Appended(runId, result.line))
+                    done += result.line
+                    // A search is a run of swipes, so it counts as one toward the "scrolling in a row" cap: without
+                    // this, alternating `scroll` and `scroll_to` reset the counter and dodged the cap the cap exists
+                    // to enforce (LoopRobustTest measures it).
+                    scrollRun += 1
+                    // One model turn, however many swipes: the budget pays for the decision, not for the gestures.
+                    // The swipes spend the run's clock, and the action's own deadline bounds them.
+                    turns++
+                    chargeTurn()
+                    settle()
+                    afterTurn()
+                }
+                // c14: it looked and it is not there. The model is told which way it ended, so the next turn is a
+                // different move rather than the same search again. No step is appended: nothing was achieved.
+                is DisplayStepResult.ScrollToNotFound -> {
+                    scrollRun += 1
+                    nudge = if (result.reachedEnd) {
+                        "scroll_to: \"${result.text}\" is not on this screen and the list has ended (${result.swipes} " +
+                            "swipes). It may be the other way, on another page, or under another name; do not repeat this search."
+                    } else {
+                        "scroll_to: \"${result.text}\" was not found in ${result.swipes} swipes. The list goes on, but it " +
+                            "may be under another name or on another page; do not repeat this search."
+                    }
+                    turns++
+                    chargeTurn()
+                    settle()
+                    afterTurn()
+                }
                 is DisplayStepResult.Done -> {
                     observer.onDone(result.answer)
                     return LoopResult.Done(result.answer)
