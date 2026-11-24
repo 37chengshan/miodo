@@ -76,4 +76,29 @@ class ActiveWindowChoiceTest {
         )
         assertEquals("com.b", ActiveWindowChoice.choose(captured)?.pkg)
     }
+
+    @Test
+    fun `a tooltip of the same app above the page leaves the page in front`() {
+        val page = window("com.clock", 637, layer = 1, active = true, elements = 41)
+        val tip = window("com.clock", 638, layer = 2, active = false, elements = 2)
+        val chosen = ActiveWindowChoice.choose(listOf(page, tip))
+        assertEquals(page, chosen)
+        val windows = ActiveWindowChoice.chosenInFront(listOf(page, tip), chosen) { it.pkg }
+        assertEquals(listOf(tip, page), windows, "the elements and the foreground window are the same window")
+    }
+
+    @Test
+    fun `another app above the page stays in front`() {
+        val page = window("com.clock", 637, layer = 1, active = true, elements = 41)
+        val tip = window("com.clock", 638, layer = 2, active = false, elements = 2)
+        val other = window("com.other", 9, layer = 3, active = false, elements = 5)
+        val windows = listOf(page, tip, other)
+        assertEquals(windows, ActiveWindowChoice.chosenInFront(windows, page) { it.pkg })
+    }
+
+    @Test
+    fun `nothing chosen changes nothing`() {
+        val windows = listOf(window("com.a", 1, layer = 1, active = false, elements = 0))
+        assertEquals(windows, ActiveWindowChoice.chosenInFront(windows, null) { it.pkg })
+    }
 }

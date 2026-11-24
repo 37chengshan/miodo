@@ -235,7 +235,7 @@ class DeviceObservationBackend(
             generation = generation,
             contentVersion = snapshotContentVersion,
             incarnation = incarnation,
-            windows = captured.map {
+            windows = dev.pocketagent.engine.ActiveWindowChoice.chosenInFront(captured, active) { it.pkg }.map {
                 Window(it.pkg, WindowType.APPLICATION, ownedByUs = false, activity = it.activity, windowId = it.windowId)
             },
             elements = active?.elements.orEmpty(),

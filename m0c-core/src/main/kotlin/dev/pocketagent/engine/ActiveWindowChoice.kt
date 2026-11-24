@@ -44,4 +44,19 @@ object ActiveWindowChoice {
         // not the screen.
         return withContent.last()
     }
+
+    /**
+     * [windows] (by layer, ascending) with the one the observation was read from in front.
+     *
+     * The planning layer takes the last application window as the foreground one and keeps only its elements. A
+     * tooltip of the same app above the page (Clock's first run, 5560, 11-24) was that last window, the elements were
+     * the page's, and the run waited for a screen it could already read. Only windows of the *same* app may be stepped
+     * over: another app's window above the page stays in front, and is refused as before.
+     */
+    fun <T> chosenInFront(windows: List<T>, chosen: T?, pkg: (T) -> String): List<T> {
+        val at = windows.indexOf(chosen)
+        if (chosen == null || at < 0) return windows
+        if (windows.drop(at + 1).any { pkg(it) != pkg(chosen) }) return windows
+        return windows.filterIndexed { i, _ -> i != at } + chosen
+    }
 }
