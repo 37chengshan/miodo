@@ -338,6 +338,63 @@ class OpenAppConnectionTest {
         assertNull("the run goes on in the new app, not $engineEnding: $outcome", engineEnding)
     }
 
+    // ---- a failed swap never submits against the app it could not take over ----------------------------
+
+    @Test
+    fun aFailedSwapSubmitsNothingAgainstTheNewApp() = kotlinx.coroutines.runBlocking {
+        // The rule the c13 placeholder could not test. `open_app` confirmed B in front and the host could not rebuild
+        // the engine; the loop must not then plan an action for B and push it through A's gate (which would name B's
+        // element to an engine bound to A) — and it must not pretend nothing happened either.
+        var pending: String? = b
+        current = Screen().apply { pkg = b; labels = listOf("B home") }
+        val gate = RealGate(a).also { currentGate = it }
+        val submitter = SwappingSubmitter({ gate.engine }, { gateIncarnation() })
+        val loop = DisplayAgentLoop(
+            budget = LoopBudget(maxTurns = 4, maxDurationMs = 60_000L),
+            clock = object : dev.pocketagent.contracts.Clock { override fun now(): Long = 1_000L },
+            route = null,
+            observe = { read() },
+            stamp = { read().stampOf() },
+            settle = { read() },
+            planner = object : DisplayPlanner {
+                override suspend fun next(
+                    userText: String,
+                    nodes: List<PlanningNode>,
+                    done: List<String>,
+                ): DisplayTool {
+                    // Whatever is offered, act on it. On the correct path no view for B is ever built, so this is
+                    // never asked; under the bug it is, and the tap it answers with is the submission the test
+                    // exists to forbid.
+                    val ref = nodes.firstOrNull { it.role == ElementRole.BUTTON }?.ref
+                        ?: return DisplayTool.Done("nothing to tap")
+                    return DisplayTool.Tap(ref)
+                }
+            },
+            submitter = submitter,
+            displayId = display,
+            packageName = a,
+            emit = { },
+            pendingOpen = { pending },
+            // The host cannot build a gate for B.
+            swapEngineFor = { false },
+        )
+
+        loop.run("open b")
+
+        // Both halves matter: nothing is *aimed* at B, and the gate never got as far as preparing an input for it.
+        // A submission aimed at B through A's gate is refused, but a run that got that far has already planned
+        // against a screen it does not own — which is the bug.
+        assertTrue(
+            "nothing may be submitted for the app the run could not take over: " +
+                submitter.submitted.map { it.target.pkg to it.params },
+            submitter.submitted.none { it.target.pkg == b },
+        )
+        assertTrue(
+            "and nothing may even be prepared for it: ${gate.prepared.map { it.target.pkg }}",
+            gate.prepared.none { it.target.pkg == b },
+        )
+    }
+
     // ---- K3: A → B → A must swap the engine back ---------------------------------------------------------
 
     @Test
