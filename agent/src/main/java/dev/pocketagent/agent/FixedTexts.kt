@@ -38,6 +38,14 @@ object FixedTexts : Texts {
         TextKey.ReasonEngine -> "the phone would not carry out the step"
         TextKey.ReasonUncertain -> "I could not tell whether the last step happened, so I did not repeat it"
         TextKey.ReasonNoView -> "I could not read the screen of ${args.getOrNull(0)}"
+        TextKey.OwnerBlockedForeground ->
+            "something else is in front of the app I was acting in"
+        TextKey.OwnerBlockedUnobservable ->
+            "the control I meant to use is no longer visible on the screen"
+        TextKey.OwnerBlockedChanged ->
+            "the screen changed between my reading it and acting on it"
+        TextKey.OwnerBlockedOther ->
+            "this step needs you: the phone would not carry it out on its own"
         TextKey.ReasonOtherApp -> "another app came to the front (${args.getOrNull(0)}), and I am not allowed to act there"
         TextKey.ReasonDeclined -> "you didn’t allow it, so I didn’t do it"
         TextKey.ReasonNoLock -> "this phone has no screen lock, so I can’t check it’s you. Set a PIN and try again"

@@ -157,6 +157,18 @@ enum class TextKey {
      * thing they need to decide what to do.
      */
     ReasonOtherApp,
+
+    /**
+     * TOOLS-1124 c10, requirement 4: what a `Blocked` card says when the gate gave a reason but no human kind.
+     *
+     * The rules that are not a captcha, a payment, a login or a code used to arrive as a null detail, so the card was
+     * a question mark. These name the *class* of stop, never the owner's data: "something in the way of this step"
+     * with the rule underneath is honest, where an empty card is not.
+     */
+    OwnerBlockedForeground,
+    OwnerBlockedUnobservable,
+    OwnerBlockedChanged,
+    OwnerBlockedOther,
     /** "you didn’t allow it, so I didn’t do it" */
     ReasonDeclined,
     /** "this phone has no screen lock, so I can’t check it’s you…" */
