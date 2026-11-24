@@ -70,9 +70,7 @@ class FakeSession(
     private fun add(vararg rows: Row) = mutable.update { it.copy(rows = it.rows + rows) }
 
     /** A line from the assistant on its own, e.g. its first question on first launch. */
-    override fun say(text: String) = add(Row.Assistant(++seq, text))
     /** The owner's reply answered at once, without starting a task. */
-    override fun answer(text: String, reply: String) = add(Row.User(++seq, text), Row.Assistant(++seq, reply))
     override fun send(text: String) {
         add(Row.User(++seq, text))
         // THINK: the gallery gets a real thought row, written in the script's language, so

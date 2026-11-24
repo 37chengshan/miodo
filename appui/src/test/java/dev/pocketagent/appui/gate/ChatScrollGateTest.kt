@@ -75,8 +75,6 @@ class ChatScrollGateTest {
             ui.copy(rows = ui.rows.map { if (it is Row.Thought && it.endedAt == null) it.copy(text = text) else it })
         }
 
-        override fun say(text: String) {}
-        override fun answer(text: String, reply: String) {}
         override fun send(text: String) {}
         override fun stop() {}
         override fun allow() {}

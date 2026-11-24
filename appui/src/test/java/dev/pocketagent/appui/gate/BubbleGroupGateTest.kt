@@ -37,7 +37,7 @@ class BubbleGroupGateTest {
 
     private class Fixed(rows: List<Row>) : AgentSession {
         override val state: StateFlow<AgentUiState> = MutableStateFlow(AgentUiState(rows = rows))
-        override fun say(text: String) {}; override fun answer(text: String, reply: String) {}; override fun send(text: String) {}
+        override fun send(text: String) {}
         override fun stop() {}; override fun allow() {}; override fun deny() {}; override fun dismissHandoff() {}; override fun reset() {}
         override fun restore(rows: List<Row>) = false; override fun close() {}
         override fun quoteLast(quote: dev.pocketagent.agent.Quote) {}

@@ -28,8 +28,6 @@ class RunModeFreezeTest {
             modes += options.resolveMode(preference)
         }
 
-        override fun say(text: String) {}
-        override fun answer(text: String, reply: String) {}
         override fun stop() {}
         override fun allow() {}
         override fun deny() {}

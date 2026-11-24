@@ -25,8 +25,22 @@ import dev.pocketagent.agent.WaitingForOwner
  * The lock screen sees only the app and the state, never the recipient or the message.
  */
 class TaskNotifier(context: Context) {
-    private val ctx = context.applicationContext
+    /**
+     * The notification's own strings come from the **app's** language, not the system's (b8-4).
+     *
+     * With the app set to zh-CN on an en-US phone, every notification was English while the rest of the UI was
+     * Chinese: the application context's resources follow the system locale, and per-app locales (Android 13+) are
+     * a separate setting. Same rule as `ResourcesTexts`, resolved here once.
+     */
+    private val ctx = localized(context.applicationContext)
     private val nm = ctx.getSystemService(NotificationManager::class.java)
+
+    private fun localized(base: Context): Context {
+        val locales = runCatching { base.getSystemService(android.app.LocaleManager::class.java)?.applicationLocales }.getOrNull()
+        if (locales == null || locales.isEmpty) return base
+        val config = android.content.res.Configuration(base.resources.configuration).apply { setLocales(locales) }
+        return base.createConfigurationContext(config)
+    }
     private var shownTask: Long? = null
     private var lastKey: String? = null
     /** The current main notification; the run service shows it when it goes foreground (same id, so updates replace it). */

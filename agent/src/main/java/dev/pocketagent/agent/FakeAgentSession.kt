@@ -37,9 +37,6 @@ class FakeAgentSession(
             }
         }
 
-    override fun say(text: String) = add(Row.Assistant(++seq, text))
-    override fun answer(text: String, reply: String) { add(Row.User(++seq, text)); add(Row.Assistant(++seq, reply)) }
-
     override fun send(text: String) {
         add(Row.User(++seq, text))
         mutable.update { it.copy(thinking = true, mood = Mood.Thinking) }

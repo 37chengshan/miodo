@@ -138,13 +138,23 @@ class MemoryFromChatTest {
         settleUntil("the plan ended") { !session.state.value.thinking }
     }
 
-    /** The answer to a memory command is written off the UI thread: wait for the row, not for a mood. */
-    private fun awaitAnswer(session: EngineSession, from: Int) {
-        settleUntil("the memory answer arrived") { session.state.value.rows.size > from }
+    /**
+     * The answer to a memory command is a notice, not a chat row (review 8: `Row.Assistant` is model text only),
+     * and it is written off the UI thread — so wait for the notice, not for a row count or a mood.
+     */
+    private fun awaitAnswer(session: EngineSession) {
+        settleUntil("the memory receipt arrived") {
+            session.notices.value.any { it.kind == dev.pocketagent.agent.SessionNoticeKind.MEMORY_RESULT }
+        }
     }
 
-    private fun lastAssistant(session: EngineSession): String? =
-        session.state.value.rows.filterIsInstance<Row.Assistant>().lastOrNull()?.text
+    /** The receipt's sentence: the one the app has to say about this command. */
+    private fun lastReceipt(session: EngineSession): String? =
+        session.notices.value.filter { it.kind == dev.pocketagent.agent.SessionNoticeKind.MEMORY_RESULT }
+            .lastOrNull()?.text
+
+    private fun modelText(session: EngineSession): List<String> =
+        session.state.value.rows.filterIsInstance<Row.Assistant>().map { it.text }
 
     private fun sessionWith(planner: Planner, memory: FakeMemory) = EngineSession(
         context, planner, clock = { 1_700_000_000_000L }, memory = memory,
@@ -156,15 +166,15 @@ class MemoryFromChatTest {
         val memory = FakeMemory()
         val session = sessionWith(planner, memory)
 
-        val before = session.state.value.rows.size
         session.send("记住我妈电话是 13812345678")
-        awaitAnswer(session, before)
+        awaitAnswer(session)
 
         assertEquals("no task row for a memory", 0, session.state.value.rows.count { it is Row.Task })
         assertEquals("and the model was not asked", 0, planner.calls)
         assertEquals(listOf("我妈电话是 13812345678"), memory.stored.map { it.content })
-        val reply = assertNotNull(lastAssistant(session))
-        assertTrue("the reply names what was saved: $reply", reply!!.contains("13812345678"))
+        assertEquals("the app did not speak in the model's place", emptyList<String>(), modelText(session))
+        val reply = assertNotNull(lastReceipt(session))
+        assertTrue("the receipt names what was saved: $reply", reply!!.contains("13812345678"))
         // The session here is built without injected copy, so it speaks FixedTexts' English; what matters is that
         // it says the thing *was saved* rather than dropping the news.
         assertTrue("and says it is saved: $reply", reply.contains("Saved"))
@@ -177,14 +187,14 @@ class MemoryFromChatTest {
         val memory = FakeMemory()
         val session = sessionWith(planner, memory)
 
-        val before = session.state.value.rows.size
         session.send("记住我的密码是 hunter2")
-        awaitAnswer(session, before)
+        awaitAnswer(session)
 
         assertTrue("nothing stored", memory.stored.isEmpty())
         assertEquals("and no task", 0, session.state.value.rows.count { it is Row.Task })
         assertEquals("and no model call", 0, planner.calls)
-        val reply = assertNotNull(lastAssistant(session))
+        assertEquals("and nothing in the model's voice", emptyList<String>(), modelText(session))
+        val reply = assertNotNull(lastReceipt(session))
         assertTrue("the reply names the reason: $reply", reply!!.contains("密码") || reply.contains("password"))
         session.close()
     }
@@ -195,12 +205,11 @@ class MemoryFromChatTest {
         memory.remember("我妈电话是 13812345678", "记住我妈电话是 13812345678", null)
         val session = sessionWith(Recorder(), memory)
 
-        val before = session.state.value.rows.size
         session.send("忘掉我妈电话")
-        awaitAnswer(session, before)
+        awaitAnswer(session)
 
         assertTrue(memory.stored.isEmpty())
-        val reply = assertNotNull(lastAssistant(session))
+        val reply = assertNotNull(lastReceipt(session))
         assertTrue("the reply names what was forgotten: $reply", reply!!.contains("13812345678"))
         session.close()
     }
@@ -240,7 +249,7 @@ class MemoryFromChatTest {
         val session = sessionWith(planner, memory)
 
         session.send("记住以后点外卖默认不要辣")
-        awaitAnswer(session, 0)
+        awaitAnswer(session)
         session.send("帮我点一份外卖")
         settle(session)
 
@@ -274,12 +283,11 @@ class MemoryFromChatTest {
         memory.remember("我爸电话是 13912345678", "记住", null)
         val session = sessionWith(Recorder(), memory)
 
-        val before = session.state.value.rows.size
         session.send("忘掉吧")
-        awaitAnswer(session, before)
+        awaitAnswer(session)
 
         assertEquals("nothing may be deleted at random", 2, memory.stored.size)
-        val reply = assertNotNull(lastAssistant(session))
+        val reply = assertNotNull(lastReceipt(session))
         assertFalse("and it does not claim to have forgotten anything: $reply", reply!!.contains("13812345678"))
         session.close()
     }
@@ -291,7 +299,7 @@ class MemoryFromChatTest {
         val session = sessionWith(Recorder(), memory)
 
         session.send("记住我妈电话是 13812345678")
-        awaitAnswer(session, 0)
+        awaitAnswer(session)
 
         assertEquals("the write ran off the UI thread", false, memory.writeOnMain)
         assertTrue("and it still stored", memory.stored.single().content == "我妈电话是 13812345678")
@@ -314,9 +322,10 @@ class MemoryFromChatTest {
     }
 
     @Test
-    fun anAnswerThatLandsLateReadsBeforeALaterSend() {
-        // The owner says two things while the first one's write is still open. Today the answer is instant; written
-        // off the UI thread, it must still read where the instant answer would have read.
+    fun aLateAnswerStillLandsAndDoesNotDisturbTheLaterSend() {
+        // The owner says two things while the first one's write is still open. The receipt is a notice, not a chat
+        // row (review 8), so "where it reads" is no longer a position among rows: what must hold is that it still
+        // lands, and that the sentence said afterwards is untouched by it.
         val memory = FakeMemory()
         val gate = java.util.concurrent.CountDownLatch(1)
         memory.writeGate = gate
@@ -326,16 +335,16 @@ class MemoryFromChatTest {
         session.send("打开设置看看 Wi-Fi")
         settle(session)                       // the second sentence's plan has ended
         gate.countDown()                      // now the first one's answer lands
-        settleUntil("the late answer arrived") {
-            session.state.value.rows.any { it is Row.Assistant && it.text.contains("13812345678") }
+        settleUntil("the late receipt arrived") {
+            session.notices.value.any { it.kind == dev.pocketagent.agent.SessionNoticeKind.MEMORY_RESULT }
         }
 
+        val receipt = checkNotNull(lastReceipt(session))
+        assertTrue("the late receipt names what was saved: $receipt", receipt.contains("13812345678"))
         val rows = session.state.value.rows
-        val answer = rows.filterIsInstance<Row.Assistant>().first()
-        val said = rows.filterIsInstance<Row.User>().first()
-        assertTrue("the answer reads before the later line: ${rows.map { it::class.simpleName }}",
-            rows.indexOf(answer) < rows.indexOf(said))
-        assertEquals("打开设置看看 Wi-Fi", said.text)
+        assertEquals("the app added no line of its own", emptyList<String>(), modelText(session))
+        val said = rows.filterIsInstance<Row.User>().single()
+        assertEquals("and the later sentence is intact", "打开设置看看 Wi-Fi", said.text)
         session.close()
     }
 

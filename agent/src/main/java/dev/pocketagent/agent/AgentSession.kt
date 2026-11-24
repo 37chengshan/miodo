@@ -16,8 +16,6 @@ interface AgentSession {
     val started get() = state.value.started
     val busy get() = state.value.busy
 
-    fun say(text: String)
-    fun answer(text: String, reply: String)
     fun send(text: String)
 
     /**

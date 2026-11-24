@@ -71,8 +71,6 @@ class ChainFix1Test {
         val allows: Int get() = allowsCount.get()
         val denies: Int get() = deniesCount.get()
 
-        override fun say(text: String) = Unit
-        override fun answer(text: String, reply: String) = Unit
         override fun send(text: String) = Unit
         override fun stop() = Unit
         override fun allow() {

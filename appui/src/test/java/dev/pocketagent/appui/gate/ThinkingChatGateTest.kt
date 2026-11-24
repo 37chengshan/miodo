@@ -34,7 +34,7 @@ class ThinkingChatGateTest {
         val flow = MutableStateFlow(AgentUiState(rows = listOf(Row.User(1, "发消息"), Row.Thought(2, "", System.currentTimeMillis())), thinking = true, mood = Mood.Thinking))
         override val state: StateFlow<AgentUiState> = flow
         fun reason(text: String) = flow.update { ui -> ui.copy(rows = ui.rows.map { if (it is Row.Thought) it.copy(text = text) else it }) }
-        override fun say(text: String) {}; override fun answer(text: String, reply: String) {}; override fun send(text: String) {}
+        override fun send(text: String) {}
         override fun stop() {}; override fun allow() {}; override fun deny() {}; override fun dismissHandoff() {}; override fun reset() {}
         override fun restore(rows: List<Row>) = false; override fun close() {}
         override fun quoteLast(quote: dev.pocketagent.agent.Quote) {}
