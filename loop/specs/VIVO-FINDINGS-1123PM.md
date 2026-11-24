@@ -42,3 +42,4 @@
 - F14 16:51:29 frame-refused file_never_appeared polls=10；静音 OriginalUnknown/Unparsable 两次（H2 修复未在手机包里）。
 - F15 人物不动（tt 报告；截图证实同一状态隔 2 s 完全相同）。原因未定：打开解码器失败会被静默吞掉、名额不够不重试、动画缩放为 0 都会表现成停在首帧。已排除：设置页盖住的开关（第二轮界面重建过）。
 - F16 输入框流光也停了：Composer.kt flowingEdge 的 turn/clock 没有 remember，重组后协程写的是旧状态（代码确认，待实机看）。
+- F15 更新：找到一个原因并已修——Done/Tripped 的一次性动作（success/fail）播完停在最后一帧不复位（模拟器 5560 复现：聊天页差值 0.0；修后继续播 idle）。真机「思考中/执行中」这类循环动作也是静止的，这个原因还没定：要在 vivo 上读动画缩放设置和新加的 MascotClip 日志。F16 已修（remember），实机待看。

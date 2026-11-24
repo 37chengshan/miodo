@@ -518,7 +518,10 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             val half = with(density) { big.toPx() / 2f }
             val from = homePlace
             val to = topPlace
-            PocketPicture(pokeFace ?: mood.mascot(), big, onFinished = { pokeFace = null },
+            // A mood's one-shot (success, fail) plays once and then she idles: held, its last frame is a frozen picture.
+            var moodPlayed by remember(mood) { mutableStateOf(false) }
+            val moodFace = mood.mascot().let { if (it.once && moodPlayed) MascotState.Idle else it }
+            PocketPicture(pokeFace ?: moodFace, big, onFinished = { pokeFace = null; moodPlayed = true },
                 modifier = Modifier
                     .offset {
                         val k = flight.value
