@@ -141,6 +141,32 @@ class DisplayPlanningView private constructor(
             .filterNotNull()
     }
 
+    /**
+     * The element a `scroll_to` swipes on (c14).
+     *
+     * The spec's order, in one place so it cannot drift from the test:
+     *  1. a node that says it scrolls, belonging to this run's package, with the **largest area** — a list, a feed, a
+     *     page. Its area is what makes it the one that moves the content the model is looking through;
+     *  2. otherwise the old rule: the first list item, then any named element. The contract's roles are coarse (no
+     *     container role), so on a page whose tree does not mark containers, a row's own ref still scrolls the list it
+     *     belongs to — which is how a real gesture works.
+     *
+     * Null when there is nothing to scroll: swiping a random point would act on an element the model never named.
+     */
+    fun scrollContainer(): String? {
+        val scrollables = targets.entries.filter { (_, element) ->
+            element.scrollable && element.pkg == window.pkg &&
+                element.bounds.right > element.bounds.left && element.bounds.bottom > element.bounds.top
+        }
+        val biggest = scrollables.maxByOrNull { (_, element) ->
+            (element.bounds.right - element.bounds.left).toLong() *
+                (element.bounds.bottom - element.bounds.top)
+        }
+        return biggest?.key
+            ?: nodes.firstOrNull { it.role == ElementRole.LIST_ITEM }?.ref
+            ?: nodes.firstOrNull { it.role == ElementRole.OTHER && it.ref != null }?.ref
+    }
+
     fun target(ref: String): ActionTarget? = targets[ref]?.let { element ->
         ActionTarget(
             ref = element.ref,
