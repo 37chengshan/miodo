@@ -189,7 +189,8 @@ fun FloatingLive(
             AnimatedContent(collapsed || compact, contentAlignment = anchor,
                 transitionSpec = { liveFormMotion(reduce, rightSide) }, label = "liveForm") { small ->
                 val active = size.width > 0 && small == (collapsed || compact)
-                if (small) LiveCapsule(status, onExpand = { if (compact) onOpen() else collapsed = false }, enabled = active)
+                // In the app the task card says the step; the words here only covered it (5560, 11-24).
+                if (small) LiveCapsule(status.copy(step = null), onExpand = { if (compact) onOpen() else collapsed = false }, enabled = active)
                 else LiveMiniWindow(frame, status, onOpen = onOpen, onCollapse = { collapsed = true },
                     stream = if (active) stream else null, caption = false, enabled = active)
             }
@@ -240,6 +241,11 @@ internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Bool
     val t = tint
     val expand = stringResource(R.string.live_expand)
     val needs = stringResource(R.string.live_needs_you)
+    val label = when {
+        status.needsYou -> needs
+        status.holding != null -> stringResource(R.string.live_holding, status.holding)
+        else -> status.step
+    }
     Row(
         Modifier.height(48.dp)
             .shadow(14.dp, CircleShape, ambientColor = Color.Black.copy(alpha = .16f), spotColor = Color.Black.copy(alpha = .16f))
@@ -247,17 +253,12 @@ internal fun LiveCapsule(status: LiveStatus, onExpand: () -> Unit, enabled: Bool
             .border(if (status.needsYou) 1.5.dp else 0.5.dp, if (status.needsYou) t.amber else if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .06f), CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = expand, onClick = onExpand)
             .semantics { contentDescription = expand; if (status.needsYou) stateDescription = needs }
-            .padding(start = 6.dp, end = if (onClose != null) 6.dp else 14.dp),
+            .padding(start = 6.dp, end = if (onClose != null || label == null) 6.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(Modifier.size(36.dp).clip(CircleShape).background(if (status.needsYou) t.amberSoft else t.blueSoft), contentAlignment = Alignment.TopCenter) {
             // Still: this overlay already runs a hardware decoder for the live stream; the mascot must not compete with it.
             MascotBust(if (status.needsYou) MascotState.Waiting else MascotState.PhoneUse, 36.dp, still = true)
-        }
-        val label = when {
-            status.needsYou -> needs
-            status.holding != null -> stringResource(R.string.live_holding, status.holding)
-            else -> status.step
         }
         // What it is doing, not "2/3": the plan is a guess that its own actions replace, so the count ran 1/3, 2/2, 3/3.
         if (label != null) BasicText(label, Modifier.widthIn(max = 168.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = if (status.needsYou) t.amberInk else t.label, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"))
