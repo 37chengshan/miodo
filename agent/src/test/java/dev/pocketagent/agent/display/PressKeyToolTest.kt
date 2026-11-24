@@ -54,7 +54,11 @@ class PressKeyToolTest {
     private fun view() = checkNotNull(DisplayPlanningView.from(observation, 4, pkg))
 
     @Test
-    fun enterIsDeliveredAsAKeyOnTheViewsDisplay() = runBlocking {
+    fun enterIsDeliveredAsAnEditorActionOnTheField() = runBlocking {
+        // c12 5a changed this: a bare ENTER is refused by the gate (`key_submit_needs_field` — a key names no element
+        // to bind), so the step turns the two submit keys into the action the engine already models for "run this
+        // field": an EditorAction on the field the run typed into. The gate and the send guard are unchanged; only the
+        // params and the target differ.
         val v = view()
         val gate = Gate()
         val step = DisplayAgentStep(DisplayPlanner { _, _, _ -> DisplayTool.PressKey(KeySpec.ENTER) }, gate)
@@ -62,11 +66,13 @@ class PressKeyToolTest {
         val result = step.run("run the search", v, "step-1", 2_000, latestStamp = { v.stamp })
 
         val request = gate.submissions.single()
-        val params = request.params as ActionParams.Key
-        assertEquals(KeySpec.ENTER.keyCode, params.keyCode)
-        assertEquals(4, request.target.displayId)
-        assertEquals(pkg, request.target.pkg)
-        assertTrue("a key names no element", request.target.ref.isEmpty())
+        assertTrue(
+            "a submit key is an editor action, not a bare key: ${request.params}",
+            request.params is ActionParams.EditorAction,
+        )
+        assertEquals("enter", (request.params as ActionParams.EditorAction).action)
+        // And it is bound to the field, which is what the gate needs to bind its approval.
+        assertEquals(field.ref, request.target.ref)
         assertTrue(result is DisplayStepResult.Submitted)
     }
 

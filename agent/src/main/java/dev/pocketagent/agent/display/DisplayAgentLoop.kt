@@ -598,6 +598,14 @@ internal class DisplayAgentLoop(
         var popupsClosedThisRun = 0
         /** False until the first screen of this run is readable: that first one may be a cold app start. */
         var firstViewSeen = false
+        /**
+         * The element this run last typed into successfully (c12 5a).
+         *
+         * A submit key names no element, so the step needs this to bind its EditorAction to the field the text actually
+         * went into. Reset whenever the run switches screens by package (the field belonged to the old app) — the
+         * step's own visible-and-EDITTEXT check covers a re-layout on the same screen.
+         */
+        var lastTypedRef: String? = null
         // When the current run of unreadable screens started, in budget time. Null means "the screen is
         // readable"; the first screen after launch gets a much longer allowance than a mid-run transition.
         var blindSince: Long? = null
@@ -701,7 +709,7 @@ internal class DisplayAgentLoop(
             // A screen mid-transition (the page a tap left sliding out, the new one not laid out yet) has nothing
             // visible to act on. That is a moment, not a verdict: let it settle, and hand back only when it stays
             // unreadable. It does not count toward "the screen stopped changing" either.
-            var view = DisplayPlanningView.from(observation, displayId, allowedPackages.current())
+            var view = DisplayPlanningView.from(observation, displayId, allowedPackages.current(), lastTypedRef)
             // The tree could not describe this screen. On Android 14 that is a page whose window hands out no root
             // (accessibilityDataSensitive), and the answer is the picture: Mika's route, which we take. Only a
             // screen with nothing on it at all reaches NO_VIEW now.
@@ -876,12 +884,17 @@ internal class DisplayAgentLoop(
                     val target = view.nodes.firstOrNull {
                         it.ref != null && it.label?.trim() == outcome.label.trim()
                     }?.ref
-                    if (target != null) {
+                    // c12 5b: a Tap needs an element. Falling back to `backTarget()` produced an **empty-ref Tap**,
+                    // which the gate answers `target_unobservable` — a refusal nobody asked for, in a shortcut that
+                    // exists to save a turn. No ref means no shortcut: the model is asked, and it can tap the control
+                    // it can see or press back itself.
+                    val actionTarget = target?.let { view.target(it) }
+                    if (actionTarget != null) {
                         val request = dev.pocketagent.contracts.ActionRequest(
                             actionId = "${actionIdPrefix}-${actionId++}",
                             toolCallId = "popup",
                             observationGeneration = view.stamp.generation,
-                            target = view.target(target) ?: view.backTarget(),
+                            target = actionTarget,
                             params = dev.pocketagent.contracts.ActionParams.Tap,
                             // The *action*'s validity, not the run's budget: an approval must not outlive the screen
                             // it was planned against (c12 requirement 1).
@@ -1086,6 +1099,15 @@ internal class DisplayAgentLoop(
                 }
                 // The model named something it was not offered. Nothing was tapped, and the owner is told.
                 DisplayStepResult.InvalidRef -> return LoopResult.HandedBack(LoopHandback.ENGINE, "invalid_ref")
+                // c12 5a: a submit key with no field. Not a mechanical retry and not a wait: the model is told, in the
+                // next request, to tap the field it means — the one thing that makes the next attempt different.
+                is DisplayStepResult.KeyNeedsField -> {
+                    nudge = "press_key ${result.key.wire} needs a text field: tap the input first, then press the key"
+                    turns++
+                    chargeTurn()
+                    settle()
+                    afterTurn()
+                }
                 is DisplayStepResult.Submitted -> {
                     turns++
                     chargeTurn()
@@ -1115,6 +1137,10 @@ internal class DisplayAgentLoop(
                             if (interruption == null) {
                                 emit(StepEvent.Appended(runId, result.line))
                                 done += result.line
+                            }
+                            // c12 5a: remember the field the text went into, so a later submit key can bind to it.
+                            (result.request?.params as? dev.pocketagent.contracts.ActionParams.SetText)?.let {
+                                lastTypedRef = result.request.target.ref
                             }
                             scrollRun = if (result.request?.params is dev.pocketagent.contracts.ActionParams.Scroll) scrollRun + 1 else 0
                             // Did that actually do anything?

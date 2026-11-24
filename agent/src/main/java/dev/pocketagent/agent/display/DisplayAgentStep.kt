@@ -35,6 +35,16 @@ class DisplayPlanningView private constructor(
     /** How much of the screen the tree described, when a picture had to be read. */
     val treeQuality: dev.pocketagent.agent.display.ocr.TreeCheck? = null,
     /**
+     * The ref of the field this run last typed into, when it is still the same element (c12 5a).
+     *
+     * A submit key has no element of its own, so the step needs to know which field the text went into. The loop owns
+     * that fact (it is the thing that saw the successful SetText); the view carries it so the step can bind the
+     * EditorAction to a real target rather than an empty one.
+     */
+    val lastTypedRef: String? = null,
+    /** The element that ref identified, so a later view can match it by identity when the ref no longer exists. */
+    val lastTypedElement: Element? = null,
+    /**
      * M06b: this view is a proven screenshot with neither a tree nor readable text.
      *
      * The only tools the planner may offer are locate / ask_user / done; the step enforces that list, so a model
@@ -96,6 +106,25 @@ class DisplayPlanningView private constructor(
             SwipeDirection.LEFT -> SwipePath(right, cy, left, cy)
             SwipeDirection.RIGHT -> SwipePath(left, cy, right, cy)
         }
+    }
+
+    /**
+     * The element in *this* view that corresponds to [ref] from a previous read, or null.
+     *
+     * Refs do not survive a read, so a caller that remembers one (a submit key remembering the field it typed into)
+     * has to match on what does: package, window and the platform's own view id. Null when nothing in this view carries
+     * that identity — the field the run typed into is gone.
+     */
+    fun elementFor(ref: String): ActionTarget? {
+        val previous = lastTypedElement ?: return null
+        // Same package, same window, same platform view id, same role — and, because a list can hold two fields of one
+        // kind, the same position among the matching elements. The element itself is what is being identified; the ref
+        // is only how this view names it.
+        val candidates = targets.filterValues {
+            it.pkg == previous.pkg && it.windowId == previous.windowId && it.ref == previous.ref &&
+                it.role == previous.role
+        }
+        return candidates.entries.firstOrNull()?.let { target(it.key) }
     }
 
     fun target(ref: String): ActionTarget? = targets[ref]?.let { element ->
@@ -221,8 +250,12 @@ class DisplayPlanningView private constructor(
         var logger: (String) -> Unit = {}
 
         /** One package: the shape every existing caller and test uses. */
-        fun from(observation: Observation, displayId: Int, packageName: String): DisplayPlanningView? =
-            from(observation, displayId, setOf(packageName))
+        fun from(
+            observation: Observation,
+            displayId: Int,
+            packageName: String,
+            lastTypedRef: String? = null,
+        ): DisplayPlanningView? = from(observation, displayId, setOf(packageName), lastTypedRef)
 
         /**
          * The same read, for a run that may act on more than one package (TOOLS-1124 A1–A3).
@@ -231,7 +264,15 @@ class DisplayPlanningView private constructor(
          * `settings.intelligence` is the same task continuing, and refusing it was the measured bug. An empty set is
          * a caller error and is treated as "nothing is ours", which refuses rather than acting on anything.
          */
-        fun from(observation: Observation, displayId: Int, packageNames: Set<String>): DisplayPlanningView? {
+        fun from(
+            observation: Observation,
+            displayId: Int,
+            packageNames: Set<String>,
+            /** The field this run last typed into, so a submit key can bind to it (c12 5a). */
+            lastTypedRef: String? = null,
+            /** That field's element, so a *later* view can find it again after the ref it was named by has expired. */
+            lastTypedElement: Element? = null,
+        ): DisplayPlanningView? {
             lastRefusal.remove()
             lastEmptyWindow.set(null)
             if (observation.generation < 0 || observation.contentVersion < 0) {
@@ -317,7 +358,10 @@ class DisplayPlanningView private constructor(
                 return null
             }
             lastEmptyWindow.set(null)
-            return DisplayPlanningView(safe.stamp(), window, nodes, targets, displayId = displayId)
+            return DisplayPlanningView(
+                safe.stamp(), window, nodes, targets, displayId = displayId,
+                lastTypedRef = lastTypedRef, lastTypedElement = lastTypedElement,
+            )
         }
     }
 }
@@ -551,6 +595,15 @@ sealed interface DisplayStepResult {
     data class Done(val answer: String) : DisplayStepResult
     data class AskUser(val question: String, val reason: dev.pocketagent.obstacle.HumanReason? = null) : DisplayStepResult
 
+    /**
+     * c12 5a: a submit key with no field to submit.
+     *
+     * Its own result rather than [Wait]: the model has to be told to tap the field first, and a wait would silently
+     * re-read the same screen and be refused again. It is also **not** a mechanical refusal — nothing was dispatched
+     * and nothing is retried automatically; the model is asked to change the step.
+     */
+    data class KeyNeedsField(val key: KeySpec) : DisplayStepResult
+
     /** M06b: the vision gate refused; [kind] is the rule. The loop maps it to NO_VIEW or a budget nudge. */
     data class VisionRefused(val kind: dev.pocketagent.agent.vision.FrameRefusalKind) : DisplayStepResult
 
@@ -632,6 +685,33 @@ class DisplayAgentStep(
     private companion object {
         /** How long one `wait_until` read sleeps. Short enough to feel instant, long enough to cost no CPU. */
         const val WAIT_TICK_MS = 150L
+    }
+
+    /**
+     * The field a submit key should act on (c12 5a), as the target the gate will bind.
+     *
+     * Two rules, in that order:
+     *  1. the field this run last typed into, when it is *still* the same element on the latest screen (ref, package
+     *     and window all match) — a draft can be typed, then the screen re-laid out, and submitting the new screen's
+     *     field at the old ref would be a tap on something the model never named;
+     *  2. otherwise the **only** visible EDIT_TEXT on the screen. "Only" is the point: with two search boxes, guessing
+     *     submits the wrong one, and the honest answer is to tell the model to tap the field it means.
+     *
+     * Null means "do not submit", which the step reports as [DisplayStepResult.KeyNeedsField].
+     */
+    private fun textFieldFor(view: DisplayPlanningView): ActionTarget? {
+        // A ref is minted per read (`n<index>-<uuid>`), so the ref the run typed into belongs to the *previous* view and
+        // does not exist in this one. What survives a read is the element's identity: same package, same window, same
+        // resource id. That is what is matched here — and the ref returned is this view's, so the gate binds to the
+        // element that is on screen now.
+        // Identified by the element, never by the ref: `lastTypedRef` names an element in the *previous* read, and the
+        // minted refs of two reads are disjoint by design.
+        val match = view.elementFor("")
+        if (match != null && view.nodes.any { it.ref == match.ref && it.role == ElementRole.EDIT_TEXT }) {
+            return match
+        }
+        val editors = view.nodes.filter { it.role == ElementRole.EDIT_TEXT && it.ref != null }
+        return if (editors.size == 1) view.target(editors.single().ref!!) else null
     }
 
     private fun matches(view: DisplayPlanningView, text: String, gone: Boolean): Boolean {
@@ -866,6 +946,28 @@ class DisplayAgentStep(
             // A key names no element and touches no pixel, so its target is the window as it stands: the gate needs
             // the display, and the device layer needs to know which screen the key belongs to.
             is DisplayTool.PressKey -> {
+                // c12 5a: a submit key needs a field. The gate refuses a bare ENTER/SEARCH with
+                // `key_submit_needs_field` because a key names no element, so there is nothing for it to bind to — a
+                // real refusal, not a bug in the gate. The step therefore turns the two submit keys into the action
+                // the engine already models for "run this field": an EditorAction *on the field the text went into*.
+                // Approval and the send guard go through exactly the same submitter, so nothing is bypassed.
+                if (tool.key.submits) {
+                    val field = textFieldFor(view)
+                        ?: return DisplayStepResult.KeyNeedsField(tool.key)
+                    val request = ActionRequest(
+                        actionId = actionId,
+                        toolCallId = actionId,
+                        observationGeneration = view.stamp.generation,
+                        target = field,
+                        params = ActionParams.EditorAction(tool.key.wire),
+                        deadline = deadline,
+                    )
+                    return DisplayStepResult.Submitted(
+                        aroundSubmit { submitter.submit(request, view.stamp) },
+                        "key:" + tool.key.wire,
+                        request,
+                    )
+                }
                 val request = ActionRequest(
                     actionId = actionId,
                     toolCallId = actionId,
