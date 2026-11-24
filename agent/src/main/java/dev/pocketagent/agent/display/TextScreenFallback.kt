@@ -143,6 +143,16 @@ class TextScreenFallback(
         val captured = runCatching { captureFrame(packages) }.getOrNull()
         val png = captured?.png
         if (png == null) {
+            // J3: a secure window is a protected page, not an absent one — the same answer the text path gives.
+            if (captureWasProtected()) {
+                protected = true
+                protectedGeneration = observation.generation
+                lastOutcome = PROTECTED_OUTCOME
+                log("ocr-fallback display=$displayId outcome=protected why=screenshot_secure bound")
+                return dev.pocketagent.agent.vision.FrameOutcome.Refused(
+                    dev.pocketagent.agent.vision.FrameRefusalKind.SECURE_CAPTURE,
+                )
+            }
             lastOutcome = "no_capture:${captureRefusal()}"
             log("ocr-fallback display=$displayId outcome=no_capture why=${captureRefusal()} bound")
             return dev.pocketagent.agent.vision.FrameOutcome.Refused(
@@ -156,7 +166,19 @@ class TextScreenFallback(
         // the crop's, which is (0,0) for a whole-display still.
         val width = facts?.width?.takeIf { it > 0 } ?: displayWidth
         val height = facts?.height?.takeIf { it > 0 } ?: displayHeight
-        val window = observation.windows.lastOrNull { it.type == WindowType.APPLICATION }
+        // J6: the window this picture was chosen for has to be the window this observation names. A window screenshot
+        // is of one window; reading it against another one's tree is how a tap lands on a control that was never
+        // photographed. The same package set the text path uses decides which window that is.
+        val window = observation.windows.lastOrNull {
+            it.type == WindowType.APPLICATION && (packages.isEmpty() || it.pkg in packages)
+        } ?: observation.windows.lastOrNull { it.type == WindowType.APPLICATION }
+        if (captured != null && captured.windowId != 0 && window?.windowId != captured.windowId) {
+            lastOutcome = "window_mismatch:${captured.windowId}!=${window?.windowId}"
+            log("ocr-fallback display=$displayId outcome=window_mismatch frame=${captured.windowId} window=${window?.windowId}")
+            return dev.pocketagent.agent.vision.FrameOutcome.Refused(
+                dev.pocketagent.agent.vision.FrameRefusalKind.WINDOW_MISMATCH,
+            )
+        }
         // A black capture with no window is a display that is drawing nothing (the moment after a task was moved),
         // not a secure page: the owner has nothing to take over, and the loop should wait and capture again. A black
         // capture *with* a window is FLAG_SECURE, which is the owner's to solve.
@@ -199,13 +221,16 @@ class TextScreenFallback(
                 leaseId = leaseId,
                 windowId = window?.windowId?.toString(),
                 capturedAtMs = capturedAtMs,
-                geometry = dev.pocketagent.agent.vision.FrameGeometry(
-                    width = width,
-                    height = height,
+                // J1: the scale is the window's size over the picture's, then the origin — one shared rule with OCR.
+                geometry = dev.pocketagent.agent.vision.FrameMapping.geometryOf(
+                    pictureWidth = width,
+                    pictureHeight = height,
                     displayWidth = displayWidth,
                     displayHeight = displayHeight,
                     originX = captured?.originX ?: 0,
                     originY = captured?.originY ?: 0,
+                    windowWidth = captured?.windowWidth ?: 0,
+                    windowHeight = captured?.windowHeight ?: 0,
                 ),
                 refusal = kind,
             ),
@@ -350,21 +375,44 @@ class TextScreenFallback(
             log("ocr-fallback display=$displayId outcome=no_window_for_packages allowed=${packageNames.size}")
             return null
         }
+        // J6: a window screenshot is a picture of ONE window; it must be the window this view will read. The window
+        // chosen here is already the run's, so a frame of a different window means the screen changed between the
+        // capture and this read — its points describe a control that was never photographed.
+        if (frame != null && frame.windowId != 0 && frame.windowId != window.windowId) {
+            lastOutcome = "window_mismatch:${frame.windowId}!=${window.windowId}"
+            log("ocr-fallback display=$displayId outcome=window_mismatch frame=${frame.windowId} window=${window.windowId}")
+            return null
+        }
         val screen = ocrScreenOf(
             elements = observation.elements,
             window = window,
             width = sample.width,
             height = sample.height,
         )
+        // J1/J2: the picture's own size, the window's size and the crop's origin — the same geometry the vision path
+        // builds, so a scaled window picture gives one answer on both routes.
+        val (displayWidth, displayHeight) = size()
+        val geometry = if (frame != null && frame.windowId != 0) {
+            dev.pocketagent.agent.vision.FrameMapping.geometryOf(
+                pictureWidth = lastFacts?.width?.takeIf { it > 0 } ?: sample.width,
+                pictureHeight = lastFacts?.height?.takeIf { it > 0 } ?: sample.height,
+                displayWidth = displayWidth,
+                displayHeight = displayHeight,
+                originX = frame.originX,
+                originY = frame.originY,
+                windowWidth = frame.windowWidth,
+                windowHeight = frame.windowHeight,
+            )
+        } else {
+            null
+        }
         return when (val result = OcrView.build(
             stamp = observation.stampForPlan(),
             window = window,
             screen = screen,
             recognized = lines,
             capturedBlack = false,
-            // A window screenshot is cropped to that window: its pixels are not screen pixels.
-            originX = frame?.originX ?: 0,
-            originY = frame?.originY ?: 0,
+            geometry = geometry,
         )) {
             is OcrView.OcrResult.Readable -> {
                 lastOutcome = "readable lines=${result.lines.size} quality=${result.quality.quality?.wire ?: "unknown"}"

@@ -52,12 +52,16 @@ object OcrView {
         recognized: List<dev.pocketagent.m0c.display.OcrLine>,
         capturedBlack: Boolean = false,
         /**
-         * The window's top-left on screen, when the picture is a crop of one window (VD-1124 E1).
+         * Where the picture's pixels sit on the screen, when it is a crop of one window (VD-1124 E1).
          *
-         * A recognised point is a pixel in the *picture*; a tap is a pixel on the *screen*. With a whole-screen capture
-         * the two were the same number and nothing had to be translated; a window screenshot (a dialog in the middle
-         * of the screen) needs the origin added or every tap lands above-left of where the model pointed.
+         * A recognised point is a pixel in the *picture*; a tap is a pixel on the *screen*. A whole-screen capture
+         * needs nothing; a window screenshot is cropped *and can be scaled*, so the translation is the shared
+         * [dev.pocketagent.agent.vision.FrameGeometry.toScreen] — the same rule the vision path uses, so the two
+         * routes cannot disagree about the same dialog (VD-1124 J2). Null keeps the old whole-screen behaviour for
+         * every replay and test that has no window crop.
          */
+        geometry: dev.pocketagent.agent.vision.FrameGeometry? = null,
+        /** The window's top-left, for callers that have no geometry (a whole-screen capture: 0,0). */
         originX: Int = 0,
         originY: Int = 0,
     ): OcrResult {
@@ -74,7 +78,20 @@ object OcrView {
             // No words and no tree: there is genuinely nothing to show the model.
             return OcrResult.Empty(treeCheck)
         }
-        val lines = kept.map { OcrLineView(it.text, it.centerX + originX, it.centerY + originY) }
+        // One rule for both routes (J2). A line whose point cannot be placed on the screen is dropped rather than
+        // reported at a coordinate the run must not tap.
+        val lines = kept.mapNotNull { line ->
+            val point = if (geometry != null) {
+                geometry.toScreen(line.centerX, line.centerY)
+            } else {
+                line.centerX + originX to line.centerY + originY
+            } ?: return@mapNotNull null
+            OcrLineView(line.text, point.first, point.second)
+        }
+        if (lines.isEmpty()) {
+            // Every recognised word was outside the window it was said to come from: that picture is not this page.
+            return OcrResult.Empty(treeCheck)
+        }
         val links = ScreenMap.links(screen, kept)
         return OcrResult.Readable(
             DisplayPlanningView.fromText(

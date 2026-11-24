@@ -630,7 +630,17 @@ class OcrFallbackTest {
         // caller stamped (0,0), which moved every recognised point by (-60,-800).
         val samples = mutableListOf<dev.pocketagent.contracts.FrameSample>()
         val fallback = TextScreenFallback(
-            captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1, 2, 3), 60, 800, 7) },
+            // The picture is of window 770 — the same window `observation()` names. J6 refuses a mismatch.
+            captureFrame = {
+                dev.pocketagent.m0c.display.CapturedFrame(
+                    png = byteArrayOf(1, 2, 3),
+                    originX = 60,
+                    originY = 800,
+                    windowId = 770,
+                    windowWidth = 960,
+                    windowHeight = 700,
+                )
+            },
             ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
                 override suspend fun read(png: ByteArray): List<OcrLine> =
                     listOf(OcrLine("Allow", listOf(400, 300, 560, 360), 0.9f))
@@ -655,23 +665,36 @@ class OcrFallbackTest {
     }
 
     @Test
-    fun aScaledWindowPictureIsMappedNotTappedRaw() {
-        // H2: the picture is 960x700 but the display is 1080x2400 and the crop starts at (60,800). A located point
-        // at (480,330) in the picture is (600,1100) on the screen, and geometry says so.
-        val geometry = dev.pocketagent.agent.vision.FrameGeometry(
+    fun aScaledWindowPictureMapsByTheWindowsSizeNotTheDisplays() {
+        // J1: the picture is the window (960x700) at (60,800) on a 1080x2400 display. x scales by 960/960 = 1 and
+        // y by 700/700 = 1 — the window is not rescaled, so a point in the picture is simply moved by the origin:
+        // (480,330) -> (540,1130). Scaling by the DISPLAY (the old formula) gave (600,1931), which is below the
+        // dialog's bottom edge (800+700 = 1500): the tap would have landed outside the window entirely.
+        val notScaled = dev.pocketagent.agent.vision.FrameGeometry(
             width = 960, height = 700,
-            displayWidth = 1080, displayHeight = 2400,
+            sourceWidth = 960, sourceHeight = 700,
             originX = 60, originY = 800,
         )
-        val mapped = geometry.toScreen(480, 330)
-        assertEquals(60 + 480 * 1080 / 960, mapped?.first)
-        assertEquals(800 + 330 * 2400 / 700, mapped?.second)
+        assertEquals(540 to 1130, notScaled.toScreen(480, 330))
+        assertTrue("and the result is inside the dialog", notScaled.isInsideSource(540, 1130))
+
+        // A picture captured at half the window's size (a density mismatch): x scales by 960/480 = 2 and y by
+        // 700/350 = 2, so (240,165) in the picture is (60+480, 800+330) = (540,1130) on screen.
+        val halfSize = dev.pocketagent.agent.vision.FrameGeometry(
+            width = 480, height = 350,
+            sourceWidth = 960, sourceHeight = 700,
+            originX = 60, originY = 800,
+        )
+        assertEquals(540 to 1130, halfSize.toScreen(240, 165))
+
         // A whole-display picture maps to itself.
         val whole = dev.pocketagent.agent.vision.FrameGeometry(1080, 2400)
         assertEquals(540 to 1200, whole.toScreen(540, 1200))
-        // A point outside the picture is refused rather than clamped onto some other control.
-        assertNull(whole.toScreen(-1, 10))
-        assertNull(dev.pocketagent.agent.vision.FrameGeometry(0, 0).toScreen(1, 1))
+
+        // J1: the point must be inside the picture, and the result inside the window — not merely "on the display".
+        assertNull("outside the picture", notScaled.toScreen(-1, 10))
+        assertNull("outside the picture", notScaled.toScreen(960, 10))
+        assertNull("no pixels", dev.pocketagent.agent.vision.FrameGeometry(0, 0).toScreen(1, 1))
     }
 
     @Test
@@ -693,5 +716,153 @@ class OcrFallbackTest {
         }
         assertNull("no matching window means no view, not somebody else's", view)
         assertEquals("and the log says why", "no_window_for_packages", fallback.lastOutcome)
+    }
+
+    // ---- VD-1124 a13: J2 / J3 / J4 ---------------------------------------------------------------------------
+
+    /** One fallback over one picture, used by both routes. */
+    private fun oneFrame(
+        originX: Int,
+        originY: Int,
+        windowWidth: Int,
+        windowHeight: Int,
+        pictureWidth: Int,
+        pictureHeight: Int,
+    ): TextScreenFallback = TextScreenFallback(
+        captureFrame = {
+            dev.pocketagent.m0c.display.CapturedFrame(
+                png = byteArrayOf(1, 2, 3),
+                originX = originX,
+                originY = originY,
+                windowId = 770,
+                windowWidth = windowWidth,
+                windowHeight = windowHeight,
+            )
+        },
+        ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+            override suspend fun read(png: ByteArray): List<OcrLine> =
+                listOf(OcrLine("Allow", listOf(400, 300, 560, 360), 0.9f))
+        },
+        frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000, width = pictureWidth, height = pictureHeight) },
+        size = { width to height },
+    )
+
+    @Test
+    fun ocrAndVisionAgreeOnTheSameWindowPicture() {
+        // J2: both routes must give one answer for one picture. Here the window is 960x700 and the picture is the same
+        // size, at (60,800): the OCR line's centre (480,330) and a located point (480,330) are both (540,1130).
+        val fallback = oneFrame(60, 800, 960, 700, 960, 700)
+        val view: DisplayPlanningView? = kotlinx.coroutines.runBlocking {
+            fallback.viewFor(observation(), display, setOf(pkg))
+        }
+        val ocrPoint = view!!.textLines.single()
+        val vision = dev.pocketagent.agent.vision.VisionConfirm.tapFor(
+            dev.pocketagent.agent.vision.VisionFallback.Outcome.Found(
+                point = dev.pocketagent.agent.vision.VisionFallback.Point(480, 330),
+                box = dev.pocketagent.agent.vision.VisionLocator.Box(400, 300, 560, 360),
+                confirmed = true,
+                unverified = false,
+                geometry = dev.pocketagent.agent.vision.FrameMapping.geometryOf(
+                    pictureWidth = 960, pictureHeight = 700,
+                    displayWidth = width, displayHeight = height,
+                    originX = 60, originY = 800,
+                    windowWidth = 960, windowHeight = 700,
+                ),
+            ),
+            dev.pocketagent.agent.vision.FrameMapping.geometryOf(
+                pictureWidth = 960, pictureHeight = 700,
+                displayWidth = width, displayHeight = height,
+                originX = 60, originY = 800,
+                windowWidth = 960, windowHeight = 700,
+            ),
+        )
+        assertEquals("one answer on both routes", dev.pocketagent.contracts.ActionParams.TapAt(ocrPoint.x, ocrPoint.y), vision)
+        assertEquals("and it is the hand-computed point", dev.pocketagent.contracts.ActionParams.TapAt(540, 1130), vision)
+    }
+
+    @Test
+    fun ocrAndVisionAgreeOnAHalfSizePicture() {
+        // The same agreement when the picture is half the window's size: (240,165) maps to (540,1130) on both routes.
+        // The OCR line is inside that smaller picture (its centre is (240,165)); a line outside it is dropped.
+        val fallback = TextScreenFallback(
+            captureFrame = {
+                dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1, 2, 3), 60, 800, 770, 960, 700)
+            },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> =
+                    listOf(OcrLine("Allow", listOf(200, 150, 280, 180), 0.9f))
+            },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000, width = 480, height = 350) },
+            size = { width to height },
+        )
+        val view: DisplayPlanningView? = kotlinx.coroutines.runBlocking {
+            fallback.viewFor(observation(), display, setOf(pkg))
+        }
+        // The OCR line's centre in a 480x350 picture is (240,165); the fallback maps it with the same geometry.
+        val ocrPoint = view!!.textLines.single()
+        val geometry = dev.pocketagent.agent.vision.FrameMapping.geometryOf(
+            pictureWidth = 480, pictureHeight = 350,
+            displayWidth = width, displayHeight = height,
+            originX = 60, originY = 800,
+            windowWidth = 960, windowHeight = 700,
+        )
+        val vision = dev.pocketagent.agent.vision.VisionConfirm.tapFor(
+            dev.pocketagent.agent.vision.VisionFallback.Outcome.Found(
+                point = dev.pocketagent.agent.vision.VisionFallback.Point(240, 165),
+                box = dev.pocketagent.agent.vision.VisionLocator.Box(200, 150, 280, 180),
+                confirmed = true,
+                unverified = false,
+                geometry = geometry,
+            ),
+            geometry,
+        )
+        assertEquals("one answer on both routes", dev.pocketagent.contracts.ActionParams.TapAt(ocrPoint.x, ocrPoint.y), vision)
+        assertEquals("and it is the hand-computed point", dev.pocketagent.contracts.ActionParams.TapAt(540, 1130), vision)
+    }
+
+    @Test
+    fun aSecureWindowInTheVisionPathIsProtectedNotNoCapture() {
+        // J3: bound() answered NO_CAPTURE for a FLAG_SECURE window while sampleFrame answered PROTECTED. The vision
+        // path now reports the same thing.
+        val fallback = TextScreenFallback(
+            captureFrame = { null },
+            captureWasProtected = { true },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> = emptyList()
+            },
+            size = { width to height },
+        )
+        val outcome = kotlinx.coroutines.runBlocking { fallback.bound(observation(), display, "lease", 1_000L) }
+        assertTrue("a refused outcome", outcome is dev.pocketagent.agent.vision.FrameOutcome.Refused)
+        assertEquals(
+            "and it says the screen is protected, not missing",
+            dev.pocketagent.agent.vision.FrameRefusalKind.SECURE_CAPTURE,
+            (outcome as dev.pocketagent.agent.vision.FrameOutcome.Refused).kind,
+        )
+        assertEquals(TextScreenFallback.PROTECTED_OUTCOME, fallback.lastOutcome)
+    }
+
+    @Test
+    fun aWindowPictureOfAnotherWindowIsRefused() {
+        // J6: the frame is window 770 while the observation names 770 — matching. A frame of a different id is not.
+        var frameWindow = 999
+        val fallback = TextScreenFallback(
+            captureFrame = {
+                dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1, 2, 3), 0, 0, frameWindow, 1080, 2400)
+            },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> = listOf(OcrLine("x", listOf(0, 0, 10, 10), 0.9f))
+            },
+            frameFacts = { FrameFacts(false, 1000, 1080, 2400) },
+            size = { width to height },
+        )
+        val mismatched = kotlinx.coroutines.runBlocking { fallback.bound(observation(), display, "lease", 1_000L, setOf(pkg)) }
+        assertEquals(
+            dev.pocketagent.agent.vision.FrameRefusalKind.WINDOW_MISMATCH,
+            (mismatched as dev.pocketagent.agent.vision.FrameOutcome.Refused).kind,
+        )
+        frameWindow = 770
+        val matched = kotlinx.coroutines.runBlocking { fallback.bound(observation(), display, "lease", 1_000L, setOf(pkg)) }
+        assertTrue("the right window is read: $matched", matched is dev.pocketagent.agent.vision.FrameOutcome.Proven)
     }
 }

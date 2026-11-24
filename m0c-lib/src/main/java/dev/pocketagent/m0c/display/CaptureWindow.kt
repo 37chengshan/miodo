@@ -17,8 +17,18 @@ data class CapturedFrame(
     val originY: Int,
     /** The window id the picture came from, so a caller can prove it asked about the window it meant. */
     val windowId: Int,
+    /**
+     * The window's size on screen, when the picture is of one window.
+     *
+     * The picture can be *scaled* relative to the window (the platform reports it at a different density, and a
+     * provider re-encodes it at its own size), so a point inside it is not a screen offset: the factor is
+     * `windowWidth / pictureWidth` (VD-1124 J1). Zero means "not known", which for a whole-display capture is not a
+     * problem (origin 0 and the display's own pixels) but refuses a window capture.
+     */
+    val windowWidth: Int = 0,
+    val windowHeight: Int = 0,
 ) {
-    /** A point inside the picture, in screen pixels. */
+    /** A point inside the picture, in screen pixels — correct only when the picture is not scaled. */
     fun toScreenX(x: Int): Int = x + originX
     fun toScreenY(y: Int): Int = y + originY
 }
@@ -39,12 +49,25 @@ object CaptureWindow {
         val isApplication: Boolean,
         /** Order in the list: later is higher. Both sources print bottom-to-top for windows. */
         val index: Int,
-        /** The window's top-left in screen pixels, or -1 when the platform would not say. */
-        val left: Int = -1,
-        val top: Int = -1,
+        /**
+         * The window's bounds in screen pixels, or null when the platform would not say.
+         *
+         * Null rather than a sentinel: a negative coordinate is a legitimate place (a window partly off the top of the
+         * screen), so `-1` could not mean "unknown" without inventing a value that is sometimes real (VD-1124 J5).
+         */
+        val bounds: Bounds? = null,
     ) {
-        /** Whether this candidate carries the bounds a cropped picture needs. */
-        val hasOrigin: Boolean get() = left >= 0 && top >= 0
+        /** Whether this candidate carries the bounds a cropped picture needs, of a real size. */
+        val hasBounds: Boolean get() = bounds != null && bounds.width > 0 && bounds.height > 0
+    }
+
+    /** A rectangle on screen, in screen pixels. */
+    data class Bounds(val left: Int, val top: Int, val width: Int, val height: Int) {
+        val right: Int get() = left + width
+        val bottom: Int get() = top + height
+
+        /** Whether [x],[y] is inside it. */
+        fun contains(x: Int, y: Int): Boolean = x >= left && x < right && y >= top && y < bottom
     }
 
     /** Why there is no window to capture, when there is not. */

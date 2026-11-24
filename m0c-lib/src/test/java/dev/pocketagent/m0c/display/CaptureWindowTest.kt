@@ -134,14 +134,40 @@ class CaptureWindowTest {
 
     @Test
     fun aCandidateWithoutBoundsCannotBePhotographed() {
-        // G4: the old code asked a *different* list for the origin and fell back to (0,0) when it was missing, which
-        // is a silent tap offset. The bound now travels with the candidate, and its absence is refused.
+        // G4/J5: bounds are nullable, not a sentinel. A negative coordinate is a legitimate place (a window partly off
+        // the top of the screen); "unknown" is null.
         val noBounds = CaptureWindow.Candidate(windowId = 5, pkg = settings, isApplication = true, index = 0)
-        assertEquals("no origin, no picture", false, noBounds.hasOrigin)
-        val withBounds = CaptureWindow.Candidate(5, settings, true, 0, left = 60, top = 400)
-        assertEquals(true, withBounds.hasOrigin)
-        assertEquals(60, withBounds.left)
-        assertEquals(400, withBounds.top)
+        assertEquals("no bounds, no picture", false, noBounds.hasBounds)
+        val withBounds = CaptureWindow.Candidate(
+            5, settings, true, 0,
+            bounds = CaptureWindow.Bounds(left = 60, top = 400, width = 960, height = 700),
+        )
+        assertEquals(true, withBounds.hasBounds)
+        assertEquals(60, withBounds.bounds?.left)
+        assertEquals(400, withBounds.bounds?.top)
+        assertEquals(960, withBounds.bounds?.width)
+        assertEquals(700, withBounds.bounds?.height)
+    }
+
+    @Test
+    fun aWindowPartlyOffTheTopOfTheScreenStillHasBounds() {
+        // J5: top = -40 is a real place. The old sentinel (-1) made it "unknown", so a legitimately off-screen window
+        // was refused; and a real left = -1 could not be expressed at all.
+        val offscreen = CaptureWindow.Candidate(
+            6, settings, true, 0,
+            bounds = CaptureWindow.Bounds(left = -1, top = -40, width = 500, height = 300),
+        )
+        assertEquals("negative coordinates are data, not an error", true, offscreen.hasBounds)
+        assertEquals(-40, offscreen.bounds?.top)
+    }
+
+    @Test
+    fun aZeroSizedWindowIsNotAUsableBound() {
+        val empty = CaptureWindow.Candidate(
+            7, settings, true, 0,
+            bounds = CaptureWindow.Bounds(left = 10, top = 10, width = 0, height = 0),
+        )
+        assertEquals("a picture with no area cannot be mapped", false, empty.hasBounds)
     }
 
     @Test
@@ -150,12 +176,12 @@ class CaptureWindowTest {
         // against the current display's list is how a virtual display's window got (0,0) and a dialog's tap missed.
         val chosen = CaptureWindow.choose(
             listOf(
-                CaptureWindow.Candidate(1, settings, true, 0, left = 0, top = 0),
-                CaptureWindow.Candidate(2, settings, true, 1, left = 60, top = 400),
+                CaptureWindow.Candidate(1, settings, true, 0, CaptureWindow.Bounds(0, 0, 1080, 2400)),
+                CaptureWindow.Candidate(2, settings, true, 1, CaptureWindow.Bounds(60, 400, 960, 700)),
             ),
             allowed = setOf(settings),
         )
         assertEquals(2, chosen?.windowId)
-        assertEquals(400, chosen?.top)
+        assertEquals(400, chosen?.bounds?.top)
     }
 }

@@ -26,8 +26,13 @@
 - 删除 `DisplayAgentLoop.recoverDisplay` 参数与调用点、`DisplayRun.guardDisplay` 透传；
 - 删除 `EngineSession` 三处 `VdEscapeGuard(...)` + `guardDisplay = { escape.check() }`。
 
-真正新增的部分并入既有 `EscapedApp`（保留，未另起一套）：交接进行中 `handedOver` 不拉、已在本屏不算逃逸、
-listing 解析夹具（真实 `cmd activity stack list` 形状）。**总拉回上限只剩一个数**：`EscapedApp.MAX_ATTEMPTS = 2`。
+**更正（a13 复核）**：我上一版写「真正新增的部分并入既有 `EscapedApp`」也不实。`EscapedApp.kt` 对 int 分支
+**零改动**——交接进行中不拉（`handedOver`）、已在本屏不算逃逸（`roots.any { displayId == ownDisplay }`）本来
+就在 base 里，我一条也没加。我新增的只有**测试**（`EscapedAppTest` 三条真实 listing 形状、`EscapedAppTest` 三条
+上限、`EscapePolicyTest` 一条串联、`BlankFrameLoopTest` 一条改挂 `watchForEscape`）。也就是说 a11 的 G1 处理是
+「删掉第二套、保留原来那套、补测试」，不是「把优点搬过去」。
+
+**总拉回上限只有一个数**：`EscapedApp.MAX_ATTEMPTS = 2`。
 
 到上限后每种模式的去向（`EscapePolicy.actionFor`，各有测试 `EscapePolicyTest`）：
 
@@ -67,6 +72,21 @@ listing 解析夹具（真实 `cmd activity stack list` 形状）。**总拉回�
 | origin 缺省也算有（`hasOrigin` 恒 true，即回到 0,0 兜底） | `CaptureWindowTest.aCandidateWithoutBoundsCannotBePhotographed` |
 | allowed 写死（`viewFor` 传 `emptySet()`） | `OcrFallbackTest.thePackagesToPhotographAreTheCallersLiveSet` |
 | 预算翻倍（`MAX_ATTEMPTS = 4`，等价恢复 2+2） | `EscapedAppTest` 三条（`theCapIsLoggedOnce`、`theCapCountsAttemptsNotFailures`、`aRefusedPullIsStillAnAttempt`） |
+
+## a13 复核（窗口缩放与两条路一致）
+
+| 项 | 处理 | 测试 |
+|---|---|---|
+| J1 缩放用错了基数 | `FrameGeometry` 改存 `sourceWidth/sourceHeight`（窗口截图=窗口，整屏静帧=屏幕），`toScreen = origin + x*source/picture`；`CapturedFrame`/`Candidate` 带窗口 bounds 的宽高，拍后复核也比较尺寸；点必须落在图片内且结果落在窗口内 | `OcrFallbackTest.aScaledWindowPictureMapsByTheWindowsSizeNotTheDisplays`、`SightTapTest.aWindowCandidateBecomesAPointInsideItsDialog`（手算常量 540/1130）、`aHalfSizePictureIsScaledUpToTheWindow` |
+| J2 两条路不一致 | OCR 与 vision 共用 `FrameGeometry.toScreen` | `OcrFallbackTest.ocrAndVisionAgreeOnTheSameWindowPicture`、`ocrAndVisionAgreeOnAHalfSizePicture`（同时断言两路相等） |
+| J3 bound 不看 protected | 与 `sampleFrame` 一致，安全页返回 `SECURE_CAPTURE` 并置 protected | `aSecureWindowInTheVisionPathIsProtectedNotNoCapture` |
+| J4 二次 OCR | 有包集版就只用它 | `BlankFrameLoopTest.a fallback that returns no view is not asked twice`（单包版调用 0 次） |
+| J5 负坐标当“没有” | `Candidate.bounds` 改可空；-1 / -40 是合法值 | `CaptureWindowTest.aWindowPartlyOffTheTopOfTheScreenStillHasBounds` |
+| J6 窗口不比对 | `frame.windowId != 0` 必须等于 view/bound 选中的窗口，否则 `WINDOW_MISMATCH` | `aWindowPictureOfAnotherWindowIsRefused` |
+| J7 悬空注释 / 死代码 | 删 `DisplayRun` 那行注释；删无人调用的 `captureMainScreenPng` | 编译 |
+| J8 报告不实 | 见上文更正 | — |
+
+变异（都变红）：换回 display 缩放（J1）、OCR 只加 origin（J2）、bound 忽略 protected（J3）、恢复 `?:` 二次 OCR（J4）、删窗口比对（J6）。
 
 ## 模拟器验收（emulator-5554，API 34；不是真机）
 

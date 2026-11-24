@@ -1533,24 +1533,6 @@ class M0cService : AccessibilityService() {
     /** True when the last capture was answered from the helper's stored still (`capture-refused` then `recapture`). */
     fun lastFrameWasRecapture(): Boolean = lastTaskFrameWasRecapture
 
-    /**
-     * F4: one picture of the owner's own screen, taken by this accessibility service.
-     *
-     * A run in Foreground mode has no virtual display, so its still answered `no_task_device` and the
-     * OCR/vision fallback had nothing to look at (VIVO-FINDINGS-1123PM: "前台模式没有任何画面"). The accessibility
-     * service may take that picture itself once its config declares `canTakeScreenshot` — which it now does — and
-     * this is the one channel a main-screen run can use.
-     *
-     * Mika's route (`ScreenAccessibility.kt:169-212`, Apache-2.0): `takeScreenshot(DEFAULT_DISPLAY)` on the service,
-     * wrap the buffer, and treat the platform's secure-window code as "this page cannot be captured" rather than as
-     * an error to retry. It waits at most a few seconds: a screenshot is not something the next model call should
-     * queue behind.
-     *
-     * The refusal is recorded on the same `lastTaskFrameRefusal` field the virtual path uses, so the fallback's
-     * `outcome=no_capture why=…` line is meaningful for both.
-     */
-    suspend fun captureMainScreenPng(allowed: Set<String>, timeoutMs: Long = 3_000): ByteArray? =
-        captureScreenPng(MAIN_DISPLAY_ID, timeoutMs, allowed)?.png
 
     /**
      * A picture of [displayId] taken by this accessibility service.
@@ -1597,10 +1579,12 @@ class M0cService : AccessibilityService() {
             lastTaskFrameRefusal = refusal.name.lowercase()
             return null
         }
-        // No bounds, no picture: a cropped image whose origin is unknown cannot be tapped on. Defaulting to (0,0) is
-        // exactly the silent offset a dialog would suffer (VD-1124 G4).
-        if (chosen.left < 0 || chosen.top < 0) {
-            lastTaskFrameRefusal = "no_origin"
+        // No bounds, no picture: a cropped image whose origin is unknown cannot be tapped on, and neither can one
+        // whose window size is unknown (the picture may be scaled). Null means "the platform would not say"; a
+        // negative coordinate is a real place and is accepted (VD-1124 J5).
+        val bounds = chosen.bounds
+        if (bounds == null || bounds.width <= 0 || bounds.height <= 0) {
+            lastTaskFrameRefusal = "no_bounds"
             return null
         }
         val shot = windowShot(chosen.windowId, timeoutMs)
@@ -1610,8 +1594,8 @@ class M0cService : AccessibilityService() {
         }
         // The window can move while it is being photographed (a dialog being dismissed, the IME appearing). The bytes
         // are cropped to where it was; if it is not there now, the origin does not describe this picture.
-        val after = liveWindows(displayId).firstOrNull { it.windowId == chosen.windowId }
-        if (after == null || after.left != chosen.left || after.top != chosen.top) {
+        val after = liveWindows(displayId).firstOrNull { it.windowId == chosen.windowId }?.bounds
+        if (after == null || after != bounds) {
             lastTaskFrameRefusal = "window_moved"
             return null
         }
@@ -1625,9 +1609,13 @@ class M0cService : AccessibilityService() {
         lastTaskFrameRefusal = "none"
         return dev.pocketagent.m0c.display.CapturedFrame(
             png = shot,
-            originX = chosen.left,
-            originY = chosen.top,
+            originX = bounds.left,
+            originY = bounds.top,
             windowId = chosen.windowId,
+            // The window's size on screen: the scale from the picture to the screen is this over the picture's own
+            // size (J1). Without it a scaled picture's point cannot be placed.
+            windowWidth = bounds.width,
+            windowHeight = bounds.height,
         )
     }
 
@@ -1657,14 +1645,22 @@ class M0cService : AccessibilityService() {
         }
         windows.mapIndexed { index, window ->
             val rect = android.graphics.Rect()
-            val bounds = if (runCatching { window.getBoundsInScreen(rect) }.isSuccess) rect else null
+            val bounds = if (runCatching { window.getBoundsInScreen(rect) }.isSuccess) {
+                dev.pocketagent.m0c.display.CaptureWindow.Bounds(
+                    left = rect.left,
+                    top = rect.top,
+                    width = rect.width(),
+                    height = rect.height(),
+                )
+            } else {
+                null
+            }
             dev.pocketagent.m0c.display.CaptureWindow.Candidate(
                 windowId = window.id,
                 pkg = runCatching { window.root?.packageName?.toString() }.getOrNull(),
                 isApplication = window.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION,
                 index = index,
-                left = bounds?.left ?: -1,
-                top = bounds?.top ?: -1,
+                bounds = bounds,
             )
         }
     }

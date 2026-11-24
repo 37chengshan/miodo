@@ -232,7 +232,6 @@ internal class DisplayRun(
             runId = runId,
             deviceGate = deviceGate,
             waitForOwner = waitForOwner,
-            // PhoneGo 6be6d1f (MIT): a page that jumped to the owner's screen is pulled back before it is read.
             // PhoneGo 5283a24 (MIT): a frame of a display drawing nothing is waited out, not planned against.
             // The fallback's verdict belongs to the observation generation it captured, so a readable screen is
             // never mistaken for the blank one that came before it.

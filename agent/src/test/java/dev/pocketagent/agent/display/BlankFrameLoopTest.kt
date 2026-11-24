@@ -51,6 +51,18 @@ class BlankFrameLoopTest {
         windows = emptyList(), elements = emptyList(),
     )
 
+    /** One planner that is both a DisplayPlanner and a TextScreenPlanner, as the production adapter is. */
+    private class TextAndTreePlanner(private val next: suspend () -> DisplayTool) :
+        DisplayPlanner, TextScreenPlanner {
+        override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>) = next()
+        override suspend fun nextFromText(
+            userText: String,
+            lines: List<OcrLineView>,
+            quality: dev.pocketagent.agent.display.ocr.TreeCheck?,
+            done: List<String>,
+        ) = next()
+    }
+
     private class Gate : DisplayActionSubmitter {
         override fun submit(request: ActionRequest, plannedAt: ObservationStamp) =
             FlowResult(TaskState.COMPLETED, ActionResult(ActionStatus.COMPLETED, "ok"))
@@ -75,6 +87,8 @@ class BlankFrameLoopTest {
         blankFrame: (Observation) -> Boolean = { it.windows.isEmpty() },
         escape: (() -> EscapedApp.Verdict)? = null,
         turns: Int = 40,
+        ocrFallback: ((Observation) -> DisplayPlanningView?)? = null,
+        ocrFallbackForPackages: (suspend (Observation, Set<String>) -> DisplayPlanningView?)? = null,
     ): DisplayAgentLoop {
         val time = longArrayOf(0L)
         var current = screens.first()
@@ -94,6 +108,8 @@ class BlankFrameLoopTest {
             emit = { },
             blankFrame = blankFrame,
             watchForEscape = escape,
+            ocrFallback = ocrFallback,
+            ocrFallbackForPackages = ocrFallbackForPackages,
         )
     }
 
@@ -207,5 +223,48 @@ class BlankFrameLoopTest {
         val result = runBlocking { loop.run("open the shop") }
         assertTrue("the run finished on the pulled-back screen: $result", result is LoopResult.Done)
         assertEquals("read once before the action, once after the pull", 2, observed)
+    }
+
+    @Test
+    fun `a fallback that returns no view is not asked twice`() {
+        // J4: the package-aware fallback returned null (no readable text), and the loop fell through to the
+        // single-package one — a second capture and a second OCR pass, whose outcome overwrote the first one's reason.
+        var packageCalls = 0
+        var singleCalls = 0
+        val screens = List(6) { generation ->
+            Observation(
+                taskId = "t", epoch = 1, capturedAt = generation * 100L, displayId = display,
+                incarnation = "lease", generation = generation + 1L, contentVersion = generation + 1L,
+                windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 7, displayId = display)),
+                elements = emptyList(),   // a window with no tree: the picture route is what would answer
+            )
+        }
+        var index = 0
+        var current = screens.first()
+        val time = longArrayOf(0L)
+        val result = runBlocking {
+            DisplayAgentLoop(
+                budget = LoopBudget(maxTurns = 6, maxDurationMs = 600_000L),
+                clock = object : Clock { override fun now(): Long = time[0] },
+                route = null,
+                observe = { current = screens.getOrElse(index++) { screens.last() }; current },
+                stamp = { current.stamp() },
+                settle = { time[0] += 750; current },
+                // A planner that is also a TextScreenPlanner: the OCR route is only reachable for one.
+                planner = TextAndTreePlanner { DisplayTool.Done("nothing to do") },
+                submitter = Gate(),
+                displayId = display,
+                packageName = pkg,
+                emit = { },
+                blankFrame = { false },
+                // A page the tree cannot describe and the picture cannot read either.
+                ocrFallbackForPackages = { _, _ -> packageCalls++; null },
+                ocrFallback = { singleCalls++; null },
+            ).run("look")
+        }
+        assertEquals("one capture per read, never two", packageCalls, singleCalls + packageCalls)
+        assertTrue("the package-aware fallback ran at least once", packageCalls > 0)
+        assertEquals("the single-package fallback is never a second pass", 0, singleCalls)
+        assertTrue("and the run still ends honestly: $result", result is LoopResult.Done || result is LoopResult.HandedBack)
     }
 }

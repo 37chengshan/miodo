@@ -761,8 +761,15 @@ internal class DisplayAgentLoop(
                 // M02: the tree could not describe this page, so the picture route is what is being read now.
                 progress.post(RunPhase.ReadingScreen)
                 val packages = allowedPackages.current()
-                view = ocrFallbackForPackages?.invoke(observation, packages)
-                    ?: ocrFallback!!.invoke(observation)
+                // J4: when the package-aware fallback exists it is the ONLY one called. Its null means "this picture
+                // has nothing readable" (no text, protected, no window), and asking a second fallback then took a
+                // second capture and a second OCR pass — and overwrote the first one's outcome, erasing the reason
+                // (`no_window_for_packages`) the log exists to carry.
+                view = if (ocrFallbackForPackages != null) {
+                    ocrFallbackForPackages.invoke(observation, packages)
+                } else {
+                    ocrFallback!!.invoke(observation)
+                }
             }
             // M06b: the tree and OCR both had nothing, but a *proven* picture of this moment exists: the screen
             // may still be read by a vision model. A refused or unproven frame changes nothing — NO_VIEW stays.

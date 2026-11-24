@@ -105,13 +105,13 @@ class SightTapTest {
     }
 
     @Test
-    fun aPointInACroppedScaledPictureBecomesAScreenPoint() {
-        // VD-1124 H2: the candidate is a point in the *picture*. A dialog at (60,800), 960x700, on a 1080x2400
-        // display: the scale is (1080/960, 2400/700) = (1.125, 3.43), so (480,330) in the picture is
-        // (60 + 540, 800 + 1131) = (600, 1931) on the screen.
+    fun aWindowCandidateBecomesAPointInsideItsDialog() {
+        // J1: a dialog at (60,800), 960x700, photographed at its own size. A candidate at its centre (480,330) is at
+        // (540,1130) on screen — inside the dialog's rectangle 60..1020 x 800..1500. The old display-scaled formula
+        // produced (600,1931), which is BELOW the dialog: the tap would have landed on whatever is under it.
         val geometry = FrameGeometry(
             width = 960, height = 700,
-            displayWidth = 1080, displayHeight = 2400,
+            sourceWidth = 960, sourceHeight = 700,
             originX = 60, originY = 800,
         )
         val found = VisionFallback.Outcome.Found(
@@ -122,7 +122,44 @@ class SightTapTest {
             geometry = geometry,
         )
         val tap = VisionConfirm.tapFor(found, found.geometry)
-        assertEquals("the origin and the scale are applied", ActionParams.TapAt(600, 1931), tap)
+        assertEquals("origin applied, no display scaling", ActionParams.TapAt(540, 1130), tap)
+        assertTrue("the tap is inside the dialog", geometry.isInsideSource(540, 1130))
+    }
+
+    @Test
+    fun aHalfSizePictureIsScaledUpToTheWindow() {
+        // A picture at half the window's size: (240,165) must become the same (540,1130).
+        val geometry = FrameGeometry(
+            width = 480, height = 350,
+            sourceWidth = 960, sourceHeight = 700,
+            originX = 60, originY = 800,
+        )
+        val found = VisionFallback.Outcome.Found(
+            point = VisionFallback.Point(240, 165),
+            box = VisionLocator.Box(200, 150, 280, 180),
+            confirmed = true,
+            unverified = false,
+            geometry = geometry,
+        )
+        assertEquals(ActionParams.TapAt(540, 1130), VisionConfirm.tapFor(found, found.geometry))
+    }
+
+    @Test
+    fun aCandidateOutsideThePictureIsNotTapped() {
+        // Only "on the display" was checked before; a point outside the picture was still turned into a tap.
+        val geometry = FrameGeometry(
+            width = 960, height = 700,
+            sourceWidth = 960, sourceHeight = 700,
+            originX = 60, originY = 800,
+        )
+        val outside = VisionFallback.Outcome.Found(
+            point = VisionFallback.Point(960, 330),
+            box = VisionLocator.Box(900, 300, 1000, 360),
+            confirmed = true,
+            unverified = false,
+            geometry = geometry,
+        )
+        assertNull("no tap for a point that is not in the picture", VisionConfirm.tapFor(outside, outside.geometry))
     }
 
     @Test
