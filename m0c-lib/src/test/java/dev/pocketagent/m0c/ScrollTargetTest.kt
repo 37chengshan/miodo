@@ -30,7 +30,7 @@ class ScrollTargetTest {
     fun aScrollableNodeIsUsedAsNamed() {
         val searchBar = node("search_action_bar", scrollable = true)
 
-        assertEquals(Choice.Scroll("search_action_bar", Choice.How.NAMED), ScrollTarget.choose(searchBar, emptyList()))
+        assertEquals(Choice.Scroll("search_action_bar", Choice.How.NAMED, 0), ScrollTarget.choose(searchBar, emptyList()))
     }
 
     @Test
@@ -39,7 +39,7 @@ class ScrollTargetTest {
         val list = node("list", scrollable = true, w = 1000, h = 2000)
         val searchBar = node("search_action_bar", ancestors = listOf(list))
 
-        assertEquals(Choice.Scroll("list", Choice.How.ANCESTOR), ScrollTarget.choose(searchBar, listOf(list, searchBar)))
+        assertEquals(Choice.Scroll("list", Choice.How.ANCESTOR, 0), ScrollTarget.choose(searchBar, listOf(list, searchBar)))
     }
 
     @Test
@@ -49,7 +49,7 @@ class ScrollTargetTest {
         val inner = node("inner", scrollable = true, w = 500, h = 500, ancestors = listOf(outer))
         val cell = node("cell", ancestors = listOf(inner, outer))
 
-        assertEquals(Choice.Scroll("inner", Choice.How.ANCESTOR), ScrollTarget.choose(cell, listOf(outer, inner, cell)))
+        assertEquals(Choice.Scroll("inner", Choice.How.ANCESTOR, 0), ScrollTarget.choose(cell, listOf(outer, inner, cell)))
     }
 
     @Test
@@ -59,9 +59,39 @@ class ScrollTargetTest {
         val searchBar = node("search_action_bar")
 
         assertEquals(
-            Choice.Scroll("list", Choice.How.LARGEST_CONTAINER),
+            Choice.Scroll("list", Choice.How.LARGEST_CONTAINER, 0),
             ScrollTarget.choose(searchBar, listOf(list, searchBar)),
         )
+    }
+
+    @Test
+    fun twoAncestorsSharingAnIdAreToldApartByPosition() {
+        // c13b R3: an id is not unique. The first (unscrollable) ancestor and the second (scrollable) one share
+        // "RecyclerView#7", so a lookup by id would pick the wrong one — the index they were offered at cannot.
+        val outerId = "androidx.recyclerview.widget.RecyclerView#7"
+        val scrolling = node(outerId, scrollable = true, w = 1000, h = 2000)
+        val notScrolling = node(outerId, scrollable = false, w = 1000, h = 2000)
+        val named = node("bar", ancestors = listOf(notScrolling, scrolling))
+
+        val choice = ScrollTarget.choose(named, listOf(notScrolling, scrolling, named)) as Choice.Scroll
+
+        assertEquals("the second ancestor is the scrollable one", 1, choice.index)
+        assertEquals(Choice.How.ANCESTOR, choice.how)
+    }
+
+    @Test
+    fun twoRecyclersSharingAnIdAreToldApartByPosition() {
+        // The same collision in the window list: the first is small, the second is the big one, both named
+        // "RecyclerView#7". The chosen index must be the *second*, and it must index the caller's own list.
+        val shared = "androidx.recyclerview.widget.RecyclerView#7"
+        val small = node(shared, scrollable = true, w = 100, h = 100)
+        val big = node(shared, scrollable = true, w = 1000, h = 2000)
+        val bar = node("bar")
+
+        val choice = ScrollTarget.choose(bar, listOf(small, big, bar)) as Choice.Scroll
+
+        assertEquals("the big one is second in the caller's list", 1, choice.index)
+        assertEquals(Choice.How.LARGEST_CONTAINER, choice.how)
     }
 
     @Test
@@ -70,7 +100,7 @@ class ScrollTargetTest {
         val big = node("big", scrollable = true, w = 1000, h = 2000)
         val bar = node("bar")
 
-        assertEquals(Choice.Scroll("big", Choice.How.LARGEST_CONTAINER), ScrollTarget.choose(bar, listOf(small, big)))
+        assertEquals(Choice.Scroll("big", Choice.How.LARGEST_CONTAINER, 1), ScrollTarget.choose(bar, listOf(small, big)))
     }
 
     @Test
@@ -104,7 +134,7 @@ class ScrollTargetTest {
         val list = node("list", scrollable = true, w = 1000, h = 2000)
         val gone = node("gone", visible = false, ancestors = listOf(list))
 
-        assertEquals(Choice.Scroll("list", Choice.How.ANCESTOR), ScrollTarget.choose(gone, listOf(list)))
+        assertEquals(Choice.Scroll("list", Choice.How.ANCESTOR, 0), ScrollTarget.choose(gone, listOf(list)))
     }
 
     // ---- c12 S1: the fallback never crosses into another app's window -------------------------------------
@@ -129,7 +159,7 @@ class ScrollTargetTest {
         val bar = node("bar", windowId = 7, pkg = "com.android.settings")
 
         assertEquals(
-            Choice.Scroll("our-list", Choice.How.LARGEST_CONTAINER),
+            Choice.Scroll("our-list", Choice.How.LARGEST_CONTAINER, 0),
             ScrollTarget.choose(bar, listOf(ours, bar)),
         )
     }

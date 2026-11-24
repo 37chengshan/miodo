@@ -82,10 +82,10 @@ EXIT=0
 | 模块 | tests | failures | errors |
 |---|---|---|---|
 | m0c-core:test | 668 | 0 | 0 |
-| m0c-lib:testDebugUnitTest | 263 | 0 | 0 |
-| agent:testDebugUnitTest | 1321 | 0 | 0 |
-| appui:testDebugUnitTest | 477 | 0 | 0 |
-| **合计** | **2765** | **0** | **0** |
+| m0c-lib:testDebugUnitTest | 265 | 0 | 0 |
+| agent:testDebugUnitTest | 1327 | 0 | 0 |
+| appui:testDebugUnitTest | 478 | 0 | 0 |
+| **合计** | **2775** | **0** | **0** |
 
 新增测试 72 个：
 
@@ -489,6 +489,25 @@ wait-owner rule=scroll_failed reason=none targetRef=com.android.settings:id/sear
 
 a)~e) 五条**全部未动**：可替换 engine、只在前台确认后 adopt、换后重观察与 digest 重绑、`expectedDisplay` 断言、
 `openAppDuringRun` KDoc 统一。这一批时间内没做，不当作已完成。
+
+## c13b：五处「报告说做了、代码没做」的修正
+
+主控审 c12 时逐条指出，全部属实。一条一条改了，并且每条都有一条会红的测试（这次先写测试再动代码）。
+
+| 编号 | 问题 | 修法 | 测试 |
+|---|---|---|---|
+| **R1** | 5a 规则 1 是死代码：loop 只传 `lastTypedRef`，没人传 `lastTypedElement`；`elementFor("")` 的 previous 恒 null。实际只剩「唯一 EDIT_TEXT」，两个框时模型被反复告知「先点输入框」。而且用 `it.ref == previous.ref` 当身份，和「ref 不跨读存活」自相矛盾。 | 删掉 `lastTypedRef` 与 `elementFor`。loop 在 **SetText 成功** 或 **Tap 到 EDIT_TEXT** 后，从**这次观察**里取出那个 `Element` 记下来；换包 / `open_app` adopt 新包时清空。下一次观察用 `matchingTargets(previous)` 按 **pkg + windowId + 平台 viewId + 角色 + bounds** 匹配，**0 或 ≥2 都算找不到**（abstain，不猜）。 | `aSubmitKeyBindsToTheFieldTheRunTypedInto`：真 loop 驱动两轮——输入第 2 个框、再 `press_key enter`——断言 EditorAction 的 target 是 `f2` 而不是 `f1`。**变异**：loop 不记元素 → 该测试 + 另一条 2 红。 |
+| **R2** | `KeyNeedsField` 没有上限，60 步预算下能空转 60 次。 | 计入同一份 `MechanicalBudget`（同屏 3 / 全 run 6），超限以 `STUCK_MECHANICAL` 收尾，不问人。表里加了 `key_needs_field`（它有对应文案，且被 R4 的测试覆盖）。 | `repeatedSubmitKeysWithNoFieldAreBoundedRatherThanSpinning`：断言**远早于 60 次**就停、且不是要人。 |
+| **R3** | S2 没修：ANCESTOR 用 `indexOfFirst { id == }`、LARGEST 用 `firstOrNull { id == }`，还是字符串回查，同类名祖先会取错（先命中不可滚的那个）。 | `Choice.Scroll` 增加 **`index`**：祖先链里的下标 / caller `window` 列表里的下标；设备层只用下标取句柄，**不再按 id 找**。`refresh()` 改成对**所有** choice 都做（NAMED 也做）。KDoc 里「instance/handle」的说法改到与代码一致。 | `twoAncestorsSharingAnIdAreToldApartByPosition`、`twoRecyclersSharingAnIdAreToldApartByPosition`（同 id、第一个不可滚/更小）。 |
+| **R4** | `observation_wrong_task` / `wrong_epoch` / `wrong_display` 是归属判定却当成机械失败；`observation_own_ui` 引擎里并不存在（真名 `observation_contains_own_ui`），是死键。 | 三个归属判定移出 RETRYABLE；own-UI 用**真名**并写明为何安全（动作在派发前就被拒，下一次读会拿到没有我们窗口的屏，它不是归属判定）。补 `observation_superseded`（真实存在）。 | `noSafetyDecisionIsEverMechanical` + **`everyKeyInTheTableIsAReasonThatActuallyExists`**：表里每个 key 都必须能在 m0c-core/m0c-lib/agent 源码的字面量里找到——这正是能抓住 `observation_own_ui` 那个死键的测试。 |
+| **R5** | `askDegrade`（降级/逃逸问「用我的屏幕？」）期间 meter 没 pause，主人想 10 分钟，续跑只剩 10 分钟。 | run 把 meter 发布到 `activeMeter`，`askDegrade` 在等待前后 `pause()/resume()`，`finishRun` 里清空。 | `BudgetMeterTest.theOwnersThinkingTimeDuringADegradeQuestionIsNotCharged`。 |
+
+四模块：m0c-core 705、m0c-lib 265、agent 1327、appui 478 = **2775 tests, 0 failures**。
+
+### 这五条之外：open_app 真接上（c12 第 3 项）仍未做
+
+c13 的正文要求它，但 c13b 是「先做」的修正。这一批只做了 c13b；open_app 的 a–e 五条状态不变，报告前面那节的
+「没接上」仍然成立。
 
 ## 没验证什么
 

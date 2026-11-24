@@ -106,6 +106,32 @@ class MechanicalRulesTest {
     }
 
     @Test
+    fun everyKeyInTheTableIsAReasonThatActuallyExists() {
+        // c13b R4, the rule that keeps the table honest: a key nobody emits is dead weight, and a *misspelled* key is
+        // worse — it looks like coverage while the real refusal falls through to "ask a person".
+        val sources = java.io.File("..").let { parent ->
+            listOf(
+                java.io.File(parent, "m0c-core/src/main/kotlin"),
+                java.io.File(parent, "m0c-core/src/main/java"),
+                java.io.File(parent, "m0c-lib/src/main/java"),
+                java.io.File("src/main/java/dev/pocketagent/agent/display"),
+            ).filter { it.exists() }
+        }
+        assertTrue("the sources must be readable from the agent module's test working directory", sources.isNotEmpty())
+        val text = sources.flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
+            .joinToString("\n") { it.readText() }
+
+        MechanicalRules.mechanicalReasons().forEach { reason ->
+            // `scroll_failed` and friends are produced in the device layer; `observation_*` in the engine. All are
+            // string literals somewhere under those roots.
+            assertTrue(
+                "\"$reason\" is in the table but no source emits it",
+                text.contains("\"$reason\""),
+            )
+        }
+    }
+
+    @Test
     fun theReasonIsMatchedLoosely() {
         // `ActionResult.reason` is a plain string from several layers; case or padding must not turn a mechanical
         // refusal into a person's.

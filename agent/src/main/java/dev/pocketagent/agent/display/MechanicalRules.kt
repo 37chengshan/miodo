@@ -70,23 +70,34 @@ object MechanicalRules {
         "target_missing_at_rebind" to "the screen changed before the action; read it again",
         "semantic_target_missing_at_rebind" to "the screen changed before the action; read it again",
         "node_target_missing_at_rebind" to "the screen changed before the action; read it again",
+        // A submit key with no field (c12 5a, bounded in c13b R2): the step stopped before the gate, so nothing was
+        // dispatched. The instruction is the one the step's own result carries, repeated here so the budget's reason
+        // names something the table knows.
+        "key_needs_field" to "tap the text field first, then press the key",
         // The screen moved between the model's read and its action. Not a duplicate: nothing was dispatched.
         "stale_plan" to "the screen moved while you were deciding; read it again before acting",
-        // The observation the step was planned against is no longer current.
+        // The observation the step was planned against is no longer *current*: a re-read landed in between, or the
+        // backend moved on. These are about the screen moving under the model, which a re-read fixes.
+        //
+        // Deliberately NOT here (c13b R4): `observation_wrong_task`, `observation_wrong_epoch` and
+        // `observation_wrong_display`. Those are not "the screen moved" — they say the observation belongs to a
+        // different task, epoch or display, which is an ownership/safety verdict like `stale_epoch`. Retrying one of
+        // them asks the model to act on a screen this run does not own.
         "observation_stale" to "the screen was re-read; act on what is in front of you now",
-        "observation_wrong_epoch" to "the screen was re-read; act on what is in front of you now",
         "observation_stale_generation" to "the screen was re-read; act on what is in front of you now",
         "observation_incarnation_changed" to "the screen was re-read; act on what is in front of you now",
-        "observation_wrong_display" to "the screen was re-read; act on what is in front of you now",
-        "observation_wrong_task" to "the screen was re-read; act on what is in front of you now",
-        "observation_not_wholly_on_display" to "the screen was re-read; act on what is in front of you now",
+        "observation_superseded" to "the screen was re-read; act on what is in front of you now",
         "observation_from_future" to "the screen was re-read; act on what is in front of you now",
         // Something else came to the front between the read and the action. The allowed-package rule is unchanged:
         // the loop re-reads, and if the new front is not a package this run may act on, the view refuses it and the
         // run ends as OTHER_APP_IN_FRONT — never as an action taken there.
         "foreground_mismatch" to "another app came to the front; read the screen again before acting",
-        // Our own UI is in front: the agent must not act on itself, and re-reading is what gets it out of the way.
-        "observation_own_ui" to "our own screen is in front; wait for it to close and read again",
+        // Our own UI is in front (the engine's real wire name is `observation_contains_own_ui`; the first version of
+        // this table had an invented `observation_own_ui`, a dead key). Safe to retry because the *action* is refused
+        // before anything is dispatched — this says the observation contains our window, and the next read is taken
+        // after it has gone. It is not an ownership verdict: the screen belongs to the task, it merely also shows our
+        // overlay, and acting on the task's own app underneath is what the gate admits.
+        "observation_contains_own_ui" to "our own screen is in front; wait for it to close and read again",
     )
 
     /**

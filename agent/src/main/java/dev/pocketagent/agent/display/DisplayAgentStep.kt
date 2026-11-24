@@ -35,14 +35,14 @@ class DisplayPlanningView private constructor(
     /** How much of the screen the tree described, when a picture had to be read. */
     val treeQuality: dev.pocketagent.agent.display.ocr.TreeCheck? = null,
     /**
-     * The ref of the field this run last typed into, when it is still the same element (c12 5a).
+     * The element this run last typed into, from the observation it was typed on (c13 R1).
      *
-     * A submit key has no element of its own, so the step needs to know which field the text went into. The loop owns
-     * that fact (it is the thing that saw the successful SetText); the view carries it so the step can bind the
-     * EditorAction to a real target rather than an empty one.
+     * A ref cannot describe it: refs are minted per read and two reads share none. What survives a read is the
+     * element's own identity — package, window, the platform's view id, its role, its position — so the *element* is
+     * what the loop remembers, and a later view matches it by those parts rather than by a name.
+     *
+     * Null means the run has not typed into anything, or the last typed field was forgotten (a package switch).
      */
-    val lastTypedRef: String? = null,
-    /** The element that ref identified, so a later view can match it by identity when the ref no longer exists. */
     val lastTypedElement: Element? = null,
     /**
      * M06b: this view is a proven screenshot with neither a tree nor readable text.
@@ -109,23 +109,23 @@ class DisplayPlanningView private constructor(
     }
 
     /**
-     * The element in *this* view that corresponds to [ref] from a previous read, or null.
+     * The targets in this view that are the same *element* as [previous], from an earlier read.
      *
-     * Refs do not survive a read, so a caller that remembers one (a submit key remembering the field it typed into)
-     * has to match on what does: package, window and the platform's own view id. Null when nothing in this view carries
-     * that identity — the field the run typed into is gone.
+     * Identity is the parts a re-read preserves: package, window, the platform view id, and the role. Bounds are the
+     * tie-breaker for the case the requirement names — two editable fields in one list share all of those except their
+     * position, and their boxes differ. Returned as a list on purpose: more than one match is a fact the caller has to
+     * handle (abstain), not something to resolve by taking the first.
      */
-    fun elementFor(ref: String): ActionTarget? {
-        val previous = lastTypedElement ?: return null
-        // Same package, same window, same platform view id, same role — and, because a list can hold two fields of one
-        // kind, the same position among the matching elements. The element itself is what is being identified; the ref
-        // is only how this view names it.
-        val candidates = targets.filterValues {
-            it.pkg == previous.pkg && it.windowId == previous.windowId && it.ref == previous.ref &&
-                it.role == previous.role
+    fun matchingTargets(previous: Element): List<ActionTarget> = targets.entries
+        .filter { (_, element) ->
+            element.pkg == previous.pkg &&
+                element.windowId == previous.windowId &&
+                element.ref == previous.ref &&
+                element.role == previous.role &&
+                element.bounds == previous.bounds
         }
-        return candidates.entries.firstOrNull()?.let { target(it.key) }
-    }
+        .map { target(it.key) }
+        .filterNotNull()
 
     fun target(ref: String): ActionTarget? = targets[ref]?.let { element ->
         ActionTarget(
@@ -254,8 +254,8 @@ class DisplayPlanningView private constructor(
             observation: Observation,
             displayId: Int,
             packageName: String,
-            lastTypedRef: String? = null,
-        ): DisplayPlanningView? = from(observation, displayId, setOf(packageName), lastTypedRef)
+            lastTypedElement: Element? = null,
+        ): DisplayPlanningView? = from(observation, displayId, setOf(packageName), lastTypedElement)
 
         /**
          * The same read, for a run that may act on more than one package (TOOLS-1124 A1–A3).
@@ -268,9 +268,7 @@ class DisplayPlanningView private constructor(
             observation: Observation,
             displayId: Int,
             packageNames: Set<String>,
-            /** The field this run last typed into, so a submit key can bind to it (c12 5a). */
-            lastTypedRef: String? = null,
-            /** That field's element, so a *later* view can find it again after the ref it was named by has expired. */
+            /** The field this run last typed into, so a submit key can bind to it (c12 5a, fixed in c13 R1). */
             lastTypedElement: Element? = null,
         ): DisplayPlanningView? {
             lastRefusal.remove()
@@ -360,7 +358,7 @@ class DisplayPlanningView private constructor(
             lastEmptyWindow.set(null)
             return DisplayPlanningView(
                 safe.stamp(), window, nodes, targets, displayId = displayId,
-                lastTypedRef = lastTypedRef, lastTypedElement = lastTypedElement,
+                lastTypedElement = lastTypedElement,
             )
         }
     }
@@ -700,16 +698,17 @@ class DisplayAgentStep(
      * Null means "do not submit", which the step reports as [DisplayStepResult.KeyNeedsField].
      */
     private fun textFieldFor(view: DisplayPlanningView): ActionTarget? {
-        // A ref is minted per read (`n<index>-<uuid>`), so the ref the run typed into belongs to the *previous* view and
-        // does not exist in this one. What survives a read is the element's identity: same package, same window, same
-        // resource id. That is what is matched here — and the ref returned is this view's, so the gate binds to the
-        // element that is on screen now.
-        // Identified by the element, never by the ref: `lastTypedRef` names an element in the *previous* read, and the
-        // minted refs of two reads are disjoint by design.
-        val match = view.elementFor("")
-        if (match != null && view.nodes.any { it.ref == match.ref && it.role == ElementRole.EDIT_TEXT }) {
-            return match
+        // Rule 1 (c13 R1): the element the run typed into, matched on the parts that survive a read — package,
+        // window, the platform's view id, its role, and its bounds (two fields of one kind in one list share all of
+        // the first four). Exactly one match or none: two candidates is not a choice to guess.
+        val typed = view.lastTypedElement
+        if (typed != null) {
+            val matches = view.matchingTargets(typed)
+            if (matches.size == 1) return matches.single()
+            // Two or more: the element cannot be told apart from its neighbours, so this rule abstains and rule 2
+            // decides — which is the honest answer rather than picking whichever came first.
         }
+        // Rule 2: the only visible editable field on the screen.
         val editors = view.nodes.filter { it.role == ElementRole.EDIT_TEXT && it.ref != null }
         return if (editors.size == 1) view.target(editors.single().ref!!) else null
     }

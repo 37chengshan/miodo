@@ -563,8 +563,15 @@ class EngineSession(
     private suspend fun askDegrade(runId: String, cause: DegradeCause, appLabel: String): Boolean {
         degradeAnswer.value = null
         degraded.value = DegradeNotice(runId = runId, cause = cause, appLabel = appLabel, asksMain = true)
-        val answer: Boolean? = kotlinx.coroutines.withTimeoutOrNull(DEGRADE_WAIT_MS) {
-            degradeAnswer.filterNotNull().first()
+        // c13b R5: the owner's thinking time is not the task's time. Same rule the loop already applies to every
+        // other wait for a person (`PausableClock`), now on the task's meter.
+        activeMeter?.pause()
+        val answer: Boolean? = try {
+            kotlinx.coroutines.withTimeoutOrNull(DEGRADE_WAIT_MS) {
+                degradeAnswer.filterNotNull().first()
+            }
+        } finally {
+            activeMeter?.resume()
         }
         degraded.value = null
         val allow = answer == true
@@ -674,6 +681,17 @@ class EngineSession(
         dev.pocketagent.resume.FileCheckpointStore(File(context.filesDir, "checkpoints.json")),
         now = clock,
     )
+
+    /**
+     * The meter of the run in flight, if any (c13b R5).
+     *
+     * `askDegrade` is a session method and the meter is created inside the run, so the run publishes it here for its
+     * duration. Without this the *work* is paused for the owner's answer but the task's clock is not: an owner who
+     * thinks for ten minutes about "use my screen?" spends ten of the task's twenty, and the continuation gets the
+     * rest.
+     */
+    @Volatile
+    private var activeMeter: dev.pocketagent.agent.display.BudgetMeter? = null
 
     /** Set while the session is closing, so a queue drain scheduled before it does not start anything after. */
     @Volatile
@@ -2437,6 +2455,8 @@ class EngineSession(
         // is that, and creating it here — before the segment's clock exists — keeps "one task, one clock" true.
         val runMeter = dev.pocketagent.agent.display.BudgetMeter()
         runMeter.begin()
+        // Published for `askDegrade`, which is a session method and cannot see a local (c13b R5).
+        activeMeter = runMeter
         var runBudget = runMeter.budgetForNextSegment()
         loopJob = scope.launch(LoopDispatcher.single) {
             // The task's screen is created *here*, before anything else, and released in the finally below.
@@ -3373,6 +3393,8 @@ class EngineSession(
         helperLine: String? = null,
     ) {
         if (activeRunId != runId) return
+        // c13b R5: the run's meter is no longer anyone's to pause.
+        activeMeter = null
         // M08b: the approval that ends with this run ends with its draft; the guard must never compare a finished
         // run's words against the next run's screen.
         runCatching { sendDrafts.clear() }
