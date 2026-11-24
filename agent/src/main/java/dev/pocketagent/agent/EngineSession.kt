@@ -1095,6 +1095,10 @@ class EngineSession(
         dev.pocketagent.obstacle.HumanReason.PAYMENT -> texts.text(TextKey.OwnerReasonPayment)
         dev.pocketagent.obstacle.HumanReason.LOGIN -> texts.text(TextKey.OwnerReasonLogin)
         dev.pocketagent.obstacle.HumanReason.VERIFICATION_CODE -> texts.text(TextKey.OwnerReasonCode)
+        // c16 F2: a refusal that is not one of the four named kinds still says which class of stop it is. The gate's
+        // own wire name is passed alongside for the log and for BlockedCopy, which is the finer sentence.
+        dev.pocketagent.obstacle.HumanReason.BLOCKED -> texts.text(TextKey.OwnerReasonBlocked)
+        dev.pocketagent.obstacle.HumanReason.CONFIRM -> texts.text(TextKey.OwnerReasonConfirm)
     }
 
     private val receiver = object : BroadcastReceiver() {

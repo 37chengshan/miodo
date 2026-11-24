@@ -162,6 +162,8 @@
     <string name="agent_owner_reason_payment">这一步需要你支付。</string>
     <string name="agent_owner_reason_login">在手机上登录一下，我就接着做。</string>
     <string name="agent_owner_reason_code">我需要验证码。</string>
+    <string name="agent_owner_reason_blocked">这一步需要你处理一下，我才能继续</string>
+    <string name="agent_owner_reason_confirm">这一步需要你确认一下</string>
     <string name="agent_owner_move_failed">没法把 App 挪到你的屏幕上。用实时画面在这里处理，然后点「我处理好了」。</string>
     <string name="agent_owner_finished_answer">你在手机上自己做完了。</string>
     <string name="agent_owner_still_waiting">还在等你：%1$s</string>

@@ -1509,12 +1509,11 @@ internal class DisplayAgentLoop(
                             // card that says nothing can be traced back to the rule that produced it. (On 5560 the
                             // log showed kind=Blocked detail=null five times and no way to tell which rule fired.)
                             DisplayPlanningView.logger(
-                                "wait-owner rule=${engineReason ?: "none"} reason=${reasonFor(engineReason.orEmpty())?.name ?: "none"} " +
-                                    "targetRef=${result.request?.target?.ref ?: "none"} " +
-                                    "role=${result.request?.target?.role?.name ?: "none"} " +
+                                "wait-owner rule=${engineReason ?: "none"} reason=${reasonFor(engineReason.orEmpty()).name} " +
+                                    "action=${toolNameOf(result.request)} " +
                                     "pkg=${result.request?.target?.pkg ?: "none"}",
                             )
-                            val answer = awaitOwner(engineReason?.let(::reasonFor), null, engineReason)
+                            val answer = awaitOwner(reasonFor(engineReason.orEmpty()), null, engineReason)
                                 ?: return LoopResult.HandedBack(LoopHandback.ENGINE, "needs_owner")
                             when (answer) {
                                 OwnerAnswer.FinishedMyself -> return LoopResult.Done(OWNER_FINISHED, ownerFinished = true)
@@ -1641,12 +1640,27 @@ internal class DisplayAgentLoop(
     }
 
     /** The reason a gate refusal is a hand-over, in the owner's terms. */
-    private fun reasonFor(engineReason: String): HumanReason? = when (engineReason.lowercase()) {
+    /**
+     * The structured reason a stopped step is waiting on the owner (c16 F2).
+     *
+     * **Never null.** Every stop that reaches a person has a class, and a card built from a missing one is a card
+     * that says "this step needs you" and nothing else — the measured F2 report. The four named kinds are the
+     * specific ones; everything else is [HumanReason.BLOCKED] (the gate refused and wants a person) or
+     * [HumanReason.CONFIRM] (a confirmation was refused or unanswered), which are also enum values, so their
+     * sentences live in both language files rather than arriving as an English wire name.
+     *
+     * The gate's own wire name is *not* folded in here: it travels separately to the log and to `BlockedCopy`,
+     * which is the finer distinction ("the app in front changed" vs "the element is gone").
+     */
+    private fun reasonFor(engineReason: String): HumanReason = when (engineReason.lowercase()) {
         "captcha", "challenge" -> HumanReason.CAPTCHA
         "payment", "payment_required" -> HumanReason.PAYMENT
         "login", "sign_in" -> HumanReason.LOGIN
         "verification_code" -> HumanReason.VERIFICATION_CODE
-        else -> null
+        // A confirmation step that was refused or timed out: asking again is a different next move from "something
+        // on this screen is in your way", so it keeps its own value.
+        "confirm", "needs_confirm", "user_declined_confirm", "confirm_timeout" -> HumanReason.CONFIRM
+        else -> HumanReason.BLOCKED
     }
     /**
      * What "the screen did not change" means: the foreground window and the visible labels, never the refs —

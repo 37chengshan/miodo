@@ -200,6 +200,8 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.OwnerReasonPayment -> R.string.agent_owner_reason_payment
         TextKey.OwnerReasonLogin -> R.string.agent_owner_reason_login
         TextKey.OwnerReasonCode -> R.string.agent_owner_reason_code
+        TextKey.OwnerReasonBlocked -> R.string.agent_owner_reason_blocked
+        TextKey.OwnerReasonConfirm -> R.string.agent_owner_reason_confirm
         TextKey.OwnerMoveFailed -> R.string.agent_owner_move_failed
         TextKey.OwnerFinishedAnswer -> R.string.agent_owner_finished_answer
         TextKey.OwnerStillWaiting -> R.string.agent_owner_still_waiting
