@@ -79,6 +79,12 @@ class StagedCrossAppRun(
      * which is what a test with no session wants.
      */
     private val ownPackage: String? = null,
+    /** The limit the whole task has reached (TURNS or TIME), or null while it may open another app. */
+    private val spent: () -> LoopHandback? = { null },
+    /** Whether our own chat is in front: screen reads leave our windows out, so they say "nothing" for it. */
+    private val ownInFront: () -> Boolean = { false },
+    /** b17 item 13: the owner's sentence, given to the last stage so its answer can address it. */
+    private val ownerQuestion: String = "",
 ) {
 
     /** One step's prompt input: the verified slots it needs, the missing ones, and the app being read. */
@@ -96,6 +102,21 @@ class StagedCrossAppRun(
         val ordinal: Int = 0,
         /** The display this stage runs on: the run's, as it is now. */
         val displayId: Int = 0,
+        /**
+         * b16 item 5: what this stage already did before its screen went away.
+         *
+         * Non-empty only for a stage resumed after a lost display. The prompt names them so the model looks at the
+         * new screen before deciding instead of starting the stage over — and the send stage still confirms.
+         */
+        val alreadyDone: List<String> = emptyList(),
+        /**
+         * b17 item 13: the owner's own question, when this is the **last** stage and it also reads a value.
+         *
+         * A last stage that also produces a slot used to be told "answer with only the value", so its completion
+         * carried the field value and the owner's question went unanswered. The two are different jobs: the slot is
+         * evidence the state machine verifies, the answer is what the person asked for.
+         */
+        val answerOwner: String? = null,
     )
 
     sealed interface StepOutcome {
@@ -182,9 +203,23 @@ class StagedCrossAppRun(
      * progress) stays. Returns false when there is nothing left to run, so a caller cannot pretend a finished plan
      * was continued.
      */
-    fun resumeOn(newDisplayId: Int): Boolean {
+    /**
+     * b16 item 5: the steps the *next* stage already did before the screen was lost.
+     *
+     * Set by [resumeOn] from the caller, keyed by the stage that will run next. Cleared once that stage is reported,
+     * so a later resume does not inherit another stage's history.
+     */
+    private var resumedSteps: List<String> = emptyList()
+    private var resumedForStage: Subtask? = null
+
+    private fun resumedStepsFor(step: Subtask): List<String> =
+        if (resumedForStage === step || resumedForStage == step) resumedSteps else emptyList()
+
+    fun resumeOn(newDisplayId: Int, alreadyDone: List<String> = emptyList()): Boolean {
         if (state.index >= plan.subtasks.size) return false
         displayId = newDisplayId
+        resumedSteps = alreadyDone
+        resumedForStage = plan.subtasks.getOrNull(state.index)
         currentFront = ""
         log("cross-app resume display=$newDisplayId from=${state.index}")
         return true
@@ -249,6 +284,15 @@ class StagedCrossAppRun(
             // the rule only runs when the run has already driven an app on this display.
             if (displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID && currentFront.isNotBlank()) {
                 val front = runCatching { observe(displayId) }.getOrNull()?.let { ObservationFacts.foregroundPackage(it) }
+                // The read already waited for content: something is there that cannot be read, and it may be the
+                // owner's. It is not opened over.
+                if (front == null && !ownInFront()) {
+                    log("cross-app front-unreadable wanted=${step.pkg} previous=$currentFront")
+                    return Result.Failed(
+                        CrossAppProblem.SlotMissing, state.verified(), reconcile = false, doneStages = state.index,
+                        ended = LoopResult.HandedBack(LoopHandback.NO_VIEW),
+                    )
+                }
                 if (front != null && front.isNotBlank() &&
                     front != step.pkg && front != currentFront && front != ownPackage
                 ) {
@@ -264,7 +308,18 @@ class StagedCrossAppRun(
                     log("cross-app adopted-in-front pkg=$front wanted=${step.pkg}")
                 }
             }
-            if (currentFront != step.pkg && !launch(displayId, step.pkg)) {
+            // Nothing more is opened once the task has spent its allowance.
+            spent()?.let { limit ->
+                log("cross-app budget-exhausted stage=${state.index} limit=$limit")
+                return Result.Failed(
+                    CrossAppProblem.SlotMissing, state.verified(), reconcile = false, doneStages = state.index,
+                    ended = LoopResult.HandedBack(limit),
+                )
+            }
+            // Two stages of one app skip the launch, unless the app the last one adopted is what is in front now.
+            val alreadyThere = currentFront == step.pkg &&
+                runCatching { observe(displayId) }.getOrNull()?.let { ObservationFacts.foregroundPackage(it) } == step.pkg
+            if (!alreadyThere && !launch(displayId, step.pkg)) {
                 return Result.Failed(CrossAppProblem.SlotMissing, state.verified(), false, doneStages = state.index)
             }
             val screen = awaitFront(step.pkg)
@@ -278,7 +333,16 @@ class StagedCrossAppRun(
             state.observeScreen(step.pkg, screen.elements.map { it.ref }.toSet())
             val slots = state.plannerView(now())
             val missing = step.needs.mapNotNull { need -> need.slot.raw.takeIf { state.slot(need.slot, now()) == null } }.toSet()
-            val outcome = runStep(StepInput(step, step.pkg, slots, missing, screen, ordinal = stageRuns++, displayId = displayId))
+            val outcome = runStep(
+                StepInput(
+                    step, step.pkg, slots, missing, screen,
+                    ordinal = stageRuns++, displayId = displayId,
+                    alreadyDone = resumedStepsFor(step),
+                    answerOwner = ownerQuestion.takeIf {
+                        it.isNotBlank() && step.produces != null && state.index == plan.subtasks.lastIndex && !plan.sendsMessage
+                    },
+                ),
+            )
             when (outcome) {
                 StepOutcome.Cancelled -> {
                     cancelled = true
@@ -302,6 +366,24 @@ class StagedCrossAppRun(
                         // but it happened, and without it the slot still cannot be trusted from a replay.
                         dispatched = true,
                     )
+                    // b17 item 10: the evidence must come from this stage's app (or one this run adopted on
+                    // evidence), not from whatever the owner has on screen. On the owner's display a coincidental
+                    // value in their app would otherwise pass for the slot this stage was asked to read.
+                    // Only on the owner's screen: a hidden display only ever shows the task's own apps, so a
+                    // mismatch there has always been the display's business rather than a foreign app's value.
+                    // Only when this step claims to have *read* a value: a step with nothing to produce has no
+                    // evidence to be fooled by, and a refusal there would be a new failure mode for every plan.
+                    val afterPkg = ObservationFacts.foregroundPackage(after)
+                    val claimsAValue = outcome.claimed.isNotEmpty()
+                    if (claimsAValue && displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID &&
+                        afterPkg != null && afterPkg != step.pkg && afterPkg !in outcome.adopted
+                    ) {
+                        log("cross-app evidence-wrong-app pkg=$afterPkg wanted=${step.pkg}")
+                        return Result.Failed(
+                            CrossAppProblem.SlotAltered, state.verified(), reconcile = false,
+                            doneStages = state.index, dispatched = true,
+                        )
+                    }
                     val facts = factsOf(after)
                     when (val handoff = state.advance(
                         StepReport(step, outcome.claimed, outcome.effectConfirmed),

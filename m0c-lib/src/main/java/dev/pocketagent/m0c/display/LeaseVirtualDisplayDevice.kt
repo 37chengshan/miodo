@@ -732,6 +732,10 @@ class LeaseVirtualDisplayDevice(
             // command's `FPS` and reports `port=null` (measured on 5560, 2026-11-24: the live stream was refused
             // 12 ms after the codec started, because the earlier 2 s first-frame capture had left this line behind).
             if (reply is HelperProtocol.Reply.NoFrame) continue
+            // `streamstop` is sent without waiting, and a socket closed under the encoder says so on its own: neither
+            // answers the command that follows (a kept screen's next run stops the old stream, then starts its own).
+            if (reply is HelperProtocol.Reply.Stopped && reply.kind == "STREAMSTOPPED") continue
+            if (reply is HelperProtocol.Reply.Unexpected && reply.line.startsWith("STREAM_ERROR")) continue
             return reply
         }
         return null

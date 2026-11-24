@@ -597,6 +597,25 @@ class M0cService : AccessibilityService() {
      * a display this service is no longer told about — a different failure from "the window has no elements",
      * and the two were indistinguishable in the logs from the device run.
      */
+    /**
+     * b16: whether the platform still has this display at all.
+     *
+     * The one source of truth for "that screen is gone". The old test was "the lease no longer resolves to it", but a
+     * display removed by the system (wireless debugging turned off kills the helper) never unregisters its lease, so
+     * that test answered false forever and the run waited eight seconds per read on a screen that no longer existed.
+     *
+     * `currentTaskDisplay()` keeps its own meaning: this asks the platform, not the lease book.
+     */
+    fun displayExists(displayId: Int): Boolean = try {
+        val dm = getSystemService(android.hardware.display.DisplayManager::class.java)
+        dm?.getDisplay(displayId) != null
+    } catch (t: Throwable) {
+        // A platform that will not answer is not evidence that the display is gone: say "exists" and let the
+        // observation's own empty-read rule decide, which is what it did before this check existed.
+        Log.w(TAG, "displayExists display=$displayId unknown; assuming it exists", t)
+        true
+    }
+
     fun displayInventory(): String {
         val perDisplay: android.util.SparseArray<List<AccessibilityWindowInfo>>? =
             runCatching { windowsOnAllDisplays }.getOrNull()
@@ -2360,10 +2379,36 @@ class M0cService : AccessibilityService() {
     /** Why the last launch did not happen, in the service's own words; null when it did. */
     fun launchRefusal(): String? = lastLaunchRefusal
 
-    fun launchOnTaskDisplay(pkg: String, activity: String): Boolean {
+    /**
+     * The display the task currently resolves to.
+     *
+     * Still used by the self-check, the scripted plan and the single-app fallback path; a *staged* run binds the
+     * display it was given instead (see the overload below), because re-resolving here was how a stage could open on
+     * a different screen from the one it observes.
+     */
+    fun launchOnTaskDisplay(pkg: String, activity: String): Boolean = launchOnTaskDisplay(pkg, activity, taskDisplayId())
+
+    /**
+     * b17 item 5: the same launch on the display the caller was given, not "the smallest registered one".
+     *
+     * A staged run is bound to the display `startTaskDisplay` handed it. Re-resolving `taskDisplayId()` at launch time
+     * meant a run could open its app on a *different* display (a second lease, a stale registration) while every
+     * observation and the engine still pointed at the original one. [expectedLeaseId] makes the binding checkable:
+     * a lease that no longer matches is a refusal, not a silent re-target.
+     */
+    fun launchOnTaskDisplay(
+        pkg: String,
+        activity: String,
+        display: Int,
+        expectedLeaseId: String? = null,
+    ): Boolean {
         lastLaunchRefusal = null
-        val display = taskDisplayId()
         if (display == MAIN_DISPLAY_ID) return false
+        if (expectedLeaseId != null && displayLeases[display]?.leaseId != expectedLeaseId) {
+            lastLaunchRefusal = "lease_changed"
+            Log.w(TAG, "launch-refused display=$display reason=lease_changed")
+            return false
+        }
         val lease = displayLeases[display]
         val (command, refusal) = dev.pocketagent.m0c.display.LeaseLaunch.command(
             displayId = display,

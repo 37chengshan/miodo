@@ -111,6 +111,14 @@ class ReadReplyStaleAnswerTest {
         assertEquals(HelperProtocol.Reply.Streaming(45325, 15), subject.readReply(one, timeoutMs = 1_000))
     }
 
+    @Test
+    fun theLastStreamsStopDoesNotAnswerTheNextStart() {
+        val subject = device()
+        val one = session("STREAM_ERROR java.io.IOException: Broken pipe\n", "STREAMSTOPPED\n", "FPS 15\n", "STREAMING 45325 fps=15\n")
+        assertEquals(HelperProtocol.Reply.FpsChanged(15), subject.readReply(one, timeoutMs = 1_000))
+        assertEquals(HelperProtocol.Reply.Streaming(45325, 15), subject.readReply(one, timeoutMs = 1_000))
+    }
+
     // ---- VD-1124 a15 (2): a "no picture yet" reply ends the wait instead of spending the deadline ----
 
     @Test

@@ -51,8 +51,27 @@ class DisplayObservationBackend(
         stamp = null
     }
 
+    /** b16: the "this display is gone" line is worth saying once, not once per read. */
+    @Volatile private var goneLogged = false
+
     override fun observe(taskId: String, epoch: Long): Observation {
         if (closed) return empty(taskId, epoch)
+        // b16: a display the platform no longer has cannot be read, and waiting the full ceiling for it is the
+        // eight-second stall the device showed four times in a row. This is the *only* early exit: a display that
+        // still exists but has no window yet keeps the old waiting rule untouched (cold starts, transitions).
+        // The rule is [DisplayReads]'s, so the "gone" answer and the "no window yet" wait can be tested as values
+        // rather than argued about from a device log.
+        val displayPresent = service.displayExists(displayId)
+        if (dev.pocketagent.m0c.display.DisplayReads.onEmptyCapture(displayPresent, elapsedMs = 0, ceilingMs = timeoutMillis) ==
+            dev.pocketagent.m0c.display.DisplayReads.ReadAction.ReturnEmpty && !displayPresent
+        ) {
+            if (dev.pocketagent.m0c.display.DisplayReads.shouldLogGone(goneLogged, displayExists = false)) {
+                goneLogged = true
+                android.util.Log.i("M0C", "vd-observe display=$displayId gone")
+            }
+            stamp = null
+            return empty(taskId, epoch)
+        }
 
         // FIX3: an app that has just been opened answers with a window whose root has no elements yet — the
         // layout has not run. Reading it once made the task look unobservable at exactly the moment it was most

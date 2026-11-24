@@ -51,6 +51,8 @@ object LoopOutcome {
         LoopHandback.ENGINE -> TextKey.ReasonEngine
         LoopHandback.UNCERTAIN -> TextKey.ReasonUncertain
         LoopHandback.NO_VIEW -> TextKey.ReasonNoView
+        // b16: the display is gone, which is a dropped connection — not a screen that went unreadable.
+        LoopHandback.DISPLAY_LOST -> TextKey.ReasonDisplayLost
         // Readable, and not ours. Its own key: the 5560 card claimed it could not read a readable screen.
         LoopHandback.OTHER_APP_IN_FRONT -> TextKey.ReasonOtherApp
         // The retry bound ran out on mechanical refusals: the screen would not move, and nobody was asked.

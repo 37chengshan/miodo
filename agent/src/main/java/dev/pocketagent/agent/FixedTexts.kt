@@ -37,6 +37,7 @@ object FixedTexts : Texts {
         TextKey.PopupClosed -> "Closed a popup: ${args.getOrNull(0)}"
         TextKey.ReasonEngine -> "the phone would not carry out the step"
         TextKey.ReasonUncertain -> "I could not tell whether the last step happened, so I did not repeat it"
+        TextKey.ReasonDisplayLost -> "Its screen is gone (${args.getOrNull(0) ?: "the app"}): the connection dropped, so I cannot see it"
         TextKey.ReasonNoView -> "I could not read the screen of ${args.getOrNull(0)}"
         TextKey.OwnerBlockedForeground ->
             "something else is in front of the app I was acting in"

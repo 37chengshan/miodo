@@ -123,6 +123,13 @@ internal class DisplayRun(
      */
     private val actionIdPrefix: String = "vd",
     /**
+     * b16: whether the display this run is on still exists; null for a host with no device layer (tests, replays).
+     *
+     * The loop ends with DISPLAY_LOST the moment this answers false, instead of spending its blind allowance on a
+     * screen the platform has removed.
+     */
+    private val displayExists: (() -> Boolean)? = null,
+    /**
      * The task-wide meter this segment reports into (TOOLS-1124 c12 requirement 2).
      *
      * Defaulted to null, so every existing caller and test — a preview, a replay, a cross-app stage — keeps its own
@@ -150,7 +157,16 @@ internal class DisplayRun(
     var adoptedAfterRun: Set<String> = emptySet()
         private set
 
-    /** Whether this run handed any action to the engine. A staged task must not replay a stage that did. */
+    /**
+     * Whether this run may have had an **effect** on the phone — the fact a staged task must not replay.
+     *
+     * b17 item 1: this used to be "an action was handed to the engine", which counted `NOT_DISPATCHED` (the gate
+     * refused it before it touched anything) and missed `open_app` (which starts an app without going through
+     * `submit` at all). Both are wrong in the dangerous direction: a refusal looked like a side effect, and a real
+     * launch looked like none. The rule is now "could this have changed anything":
+     *  - counted: COMPLETED / DISPATCHED / UNKNOWN, and every launch this run actually asked for;
+     *  - not counted: NOT_DISPATCHED — and any exception counts, fail-closed.
+     */
     @Volatile
     var submittedAny: Boolean = false
         private set
@@ -208,6 +224,7 @@ internal class DisplayRun(
             },
             sendOutcome = sendOutcome,
             actionIdPrefix = actionIdPrefix,
+            displayExists = displayExists ?: { true },
             budgetMeter = budgetMeter,
             // c13 a: the swap happens on the loop's thread, between two of its turns, so the engine this run submits
             // through can change without two threads disagreeing about which one is current.
@@ -254,8 +271,16 @@ internal class DisplayRun(
                         ),
                     )
                 } else {
-                    submittedAny = true
-                    val result = engine.submit(request)
+                    // b17 item 1: only a status that may have had an effect counts. The exception case is
+                    // fail-closed below (a submit that threw may still have reached the input layer).
+                    val result = try {
+                        engine.submit(request)
+                    } catch (t: Throwable) {
+                        submittedAny = true
+                        throw t
+                    }
+                    // The *action's* status is the effect question: NOT_DISPATCHED never touched the phone.
+                    if (mayHaveHadAnEffect(result.action.status)) submittedAny = true
                     // M01c: only a completed action earns the tap ring on the next still.
                     if (result.state == dev.pocketagent.engine.TaskState.COMPLETED) onAction(request)
                     result
@@ -305,7 +330,10 @@ internal class DisplayRun(
             // b14: what this stage's evidence *did* adopt, read before the run is torn down. A staged task's next
             // stage uses this instead of the front-screen snapshot: the model opening another package mid-stage
             // (Settings -> its search app) is the agent's own doing, not the owner leaving.
-            adoptedAfterRun = loop.allowedNow()
+            // b17 item 3: the package that was **confirmed in front when this stage ended**, not the accumulated
+            // table. A → B → A left A's run claiming B was "adopted", so the owner opening B themselves would be
+            // let through as the model's own doing. One package, and only if the loop actually settled on it.
+            adoptedAfterRun = loop.confirmedFrontNow()?.let { setOf(it) } ?: emptySet()
             installAllowed(null)
         }
     }
@@ -345,7 +373,18 @@ internal class DisplayRun(
         return "${window?.pkg}/${window?.windowId}/${observation.blockedApp}/$labels"
     }
 
-    private companion object {
+    internal companion object {
+        /**
+         * b17 item 1: whether an action's status means "this may have changed the phone".
+         *
+         * The two mistakes this replaces, both in the unsafe direction: `NOT_DISPATCHED` counted (the gate refused
+         * the step before it touched anything, so a stage looked unreplayable for free) and a real `open_app` launch
+         * did not count at all (it never goes through `submit`).
+         */
+        fun mayHaveHadAnEffect(status: dev.pocketagent.contracts.ActionStatus): Boolean =
+            status != dev.pocketagent.contracts.ActionStatus.NOT_DISPATCHED
+
+
         /** How long the screen must be unchanged before it counts as settled. */
         const val STABLE_MS = 400L
 

@@ -149,6 +149,9 @@ enum class TextKey {
     /** "I could not read the screen of %1$s." */
     ReasonNoView,
 
+    /** b16: the display the task was on no longer exists (the helper/pairing went away under it). */
+    ReasonDisplayLost,
+
     /**
      * TOOLS-1124 A1–A3: the screen is readable, but the app in front is not one this task may act on.
      *

@@ -4,6 +4,8 @@ import dev.pocketagent.agent.display.LoopHandback
 import dev.pocketagent.agent.display.LoopResult
 import dev.pocketagent.agent.AgentPlan
 import dev.pocketagent.agent.AllowedApps
+import dev.pocketagent.agent.afterValueLine
+import dev.pocketagent.agent.valueLine
 import dev.pocketagent.agent.CrossAppAnswer
 import dev.pocketagent.agent.CrossAppApp
 import dev.pocketagent.agent.CrossAppPrompt
@@ -718,5 +720,194 @@ class CrossAppRunTest {
             ),
         ).ending()
         assertEquals(LoopHandback.UNCERTAIN, (ending as LoopResult.HandedBack).reason)
+    }
+
+    @Test
+    fun aResumedStageIsToldWhatItAlreadyDid() = runBlocking {
+        // b16 item 5: after a lost display the same stage continues on the owner's screen. The prompt must carry what
+        // it already did, so the model looks at the new screen before deciding instead of redoing the stage.
+        val steps = plan(subtask("A", pkgA, produces = SlotName("body")), subtask("B", pkgB))
+        val seen = mutableListOf<List<String>>()
+        var front: Observation? = screen(pkgA, "hello" to "a1")
+        val screens = mapOf(pkgA to screen(pkgA, "hello" to "a1"), pkgB to screen(pkgB))
+        val runner = StagedCrossAppRun(
+            runId = "run-resume",
+            plan = steps,
+            allowed = AllowedApps(setOf(pkgA, pkgB)),
+            displayId = 4,
+            now = { 0L },
+            launch = { d, pkg -> front = screens[pkg]?.copy(displayId = d); true },
+            observe = { _ -> front },
+            runStep = { input ->
+                seen += input.alreadyDone
+                if (input.pkg == pkgA) StagedCrossAppRun.StepOutcome.Completed(claimed = mapOf(SlotName("body") to "hello"))
+                else StagedCrossAppRun.StepOutcome.Completed()
+            },
+            factsOf = { o -> o.elements.mapNotNull { e -> e.label?.let { ObservedFact("run-resume", e.pkg, it, "s", 0L) } } },
+            log = {},
+        )
+
+        assertTrue(runner.resumeOn(0, alreadyDone = listOf("tapped Network", "read the version")))
+        val result = runner.run()
+
+        assertTrue("the plan finished: $result", result is StagedCrossAppRun.Result.Completed)
+        assertEquals("the first stage did it before the move", listOf("tapped Network", "read the version"), seen[0])
+        assertEquals("and the next stage starts clean", emptyList<String>(), seen[1])
+    }
+
+    // ---- b17: the OCR audit's staged findings ------------------------------------------------
+
+    @Test
+    fun anotherAppInFrontBetweenStagesHandsBackInsteadOfOpeningOverIt() = runBlocking {
+        // b17 item 8: when the app never comes forward the run must not start the next one over the owner's screen.
+        val steps = plan(subtask("A", pkgA), subtask("B", pkgB))
+        var front: Observation? = screenOnMain(pkgA)
+        val runner = StagedCrossAppRun(
+            runId = "run-b17-8",
+            plan = steps,
+            allowed = AllowedApps(setOf(pkgA, pkgB)),
+            displayId = 0,
+            now = { 0L },
+            // The launch "succeeds" but the app never actually comes forward.
+            launch = { _, _ -> true },
+            observe = { _ -> front },
+            runStep = { _ ->
+                front = screenOnMain("com.example.owner")
+                StagedCrossAppRun.StepOutcome.Completed()
+            },
+            log = {},
+            ownPackage = "dev.pocket.agent",
+        )
+
+        val result = runner.run()
+        assertTrue("handed back rather than opening B over them: $result", result is StagedCrossAppRun.Result.NeedsOwner)
+    }
+
+    @Test
+    fun evidenceFromTheOwnersOwnAppIsNotASlotValue() = runBlocking {
+        // b17 item 10: on the owner's screen a coincidental value in their app must not verify this stage's slot.
+        val steps = plan(subtask("A", pkgA, produces = SlotName("body")), subtask("B", pkgB))
+        var front: Observation? = screenOnMain(pkgA, "hello" to "a1")
+        val runner = StagedCrossAppRun(
+            runId = "run-b17-10",
+            plan = steps,
+            allowed = AllowedApps(setOf(pkgA, pkgB)),
+            displayId = 0,
+            now = { 0L },
+            launch = { _, pkg -> front = screenOnMain(pkg); true },
+            observe = { _ -> front },
+            runStep = { input ->
+                if (input.ordinal == 0) {
+                    // The owner's own app comes forward and happens to contain the same word.
+                    front = screenOnMain("com.example.owner", "hello" to "o1")
+                    StagedCrossAppRun.StepOutcome.Completed(claimed = mapOf(SlotName("body") to "hello"))
+                } else {
+                    StagedCrossAppRun.StepOutcome.Completed()
+                }
+            },
+            log = {},
+            ownPackage = "dev.pocket.agent",
+        )
+
+        val result = runner.run()
+        assertTrue("the value was not accepted from another app: $result", result is StagedCrossAppRun.Result.Failed)
+        assertEquals(CrossAppProblem.SlotAltered, (result as StagedCrossAppRun.Result.Failed).problem)
+    }
+
+    @Test
+    fun noFurtherStageIsOpenedOnceTheBudgetIsSpent() = runBlocking {
+        // b17 item 11.
+        val steps = plan(subtask("A", pkgA), subtask("B", pkgB))
+        val launches = mutableListOf<String>()
+        var front: Observation? = screenOnMain(pkgA)
+        val runner = StagedCrossAppRun(
+            runId = "run-b17-11",
+            plan = steps,
+            allowed = AllowedApps(setOf(pkgA, pkgB)),
+            displayId = 0,
+            now = { 0L },
+            launch = { _, pkg -> launches += pkg; front = screenOnMain(pkg); true },
+            observe = { _ -> front },
+            runStep = { _ -> StagedCrossAppRun.StepOutcome.Completed() },
+            log = {},
+            ownPackage = "dev.pocket.agent",
+            spent = { LoopHandback.TIME },
+        )
+
+        val result = runner.run()
+        assertTrue("nothing was opened: $launches", launches.isEmpty())
+        assertEquals("and the owner is told which limit", LoopResult.HandedBack(LoopHandback.TIME), (result as StagedCrossAppRun.Result.Failed).ending())
+    }
+
+    /** A main-screen run of two stages; [afterFirst] is what is in front once the first one is done. */
+    private fun mainRun(
+        second: String, launches: MutableList<String>, third: String? = null, ownInFront: Boolean = false, adopted: Set<String> = emptySet(), afterFirst: () -> Observation?,
+    ): StagedCrossAppRun.Result = runBlocking {
+        var front: Observation? = screenOnMain(pkgA)
+        var ran = 0
+        // The stage's own last read still shows its app; what comes to the front after that is [afterFirst].
+        var ended = false
+        StagedCrossAppRun(
+            runId = "run-main", plan = plan(*listOfNotNull(subtask("A", pkgA), subtask("B", second), third?.let { subtask("C", it) }).toTypedArray()), allowed = AllowedApps(setOf(pkgA, pkgB)), displayId = 0, now = { 0L },
+            launch = { _, pkg -> launches += pkg; front = screenOnMain(pkg); true },
+            observe = { _ -> front.also { if (ended) { ended = false; front = afterFirst() } } },
+            runStep = { _ -> if (ran++ == 0) ended = true; StagedCrossAppRun.StepOutcome.Completed(adopted = adopted) },
+            log = {}, ownInFront = { ownInFront },
+        ).run()
+    }
+
+    @Test
+    fun aScreenThatCannotBeReadIsNotOpenedOver() {
+        val launches = mutableListOf<String>()
+        val result = mainRun(pkgB, launches) { null }
+        assertEquals("B was not opened over it", listOf(pkgA), launches)
+        assertEquals(LoopHandback.NO_VIEW, ((result as StagedCrossAppRun.Result.Failed).ending() as LoopResult.HandedBack).reason)
+    }
+
+    @Test
+    fun ourOwnChatInFrontReadsAsNothingAndIsNotSomeoneElses() {
+        val launches = mutableListOf<String>()
+        val result = mainRun(pkgB, launches, ownInFront = true) { null }
+        assertEquals(listOf(pkgA, pkgB), launches)
+        assertTrue("$result", result is StagedCrossAppRun.Result.Completed)
+    }
+
+    @Test
+    fun theSameAppIsOpenedAgainWhenWhatItOpenedIsInFront() {
+        val launches = mutableListOf<String>()
+        val result = mainRun(pkgA, launches, third = pkgB, adopted = setOf(pkgB)) { screenOnMain(pkgB) }
+        assertEquals("A again, B is what is in front", listOf(pkgA, pkgA), launches.take(2))
+        assertTrue("$result", result is StagedCrossAppRun.Result.Completed)
+    }
+
+    @Test
+    fun theValueAndTheOwnersAnswerAreReadApart() {
+        assertEquals("14", "14\n这台手机是安卓 14。".valueLine())
+        assertEquals("这台手机是安卓 14。", "14\n这台手机是安卓 14。".afterValueLine())
+        assertEquals("a value alone is the answer", "14", " 14 ".afterValueLine())
+    }
+
+    @Test
+    fun theLastStageIsGivenTheOwnersQuestion() = runBlocking {
+        // b17 item 13: a last stage that also reads a slot must still answer the person.
+        val steps = plan(subtask("A", pkgA), subtask("B", pkgB, produces = SlotName("body")))
+        val asked = mutableListOf<String?>()
+        var front: Observation? = screenOnMain(pkgA)
+        val runner = StagedCrossAppRun(
+            runId = "run-b17-13",
+            plan = steps,
+            allowed = AllowedApps(setOf(pkgA, pkgB)),
+            displayId = 0,
+            now = { 0L },
+            launch = { _, pkg -> front = screenOnMain(pkg); true },
+            observe = { _ -> front },
+            runStep = { input -> asked += input.answerOwner; StagedCrossAppRun.StepOutcome.Completed() },
+            log = {},
+            ownPackage = "dev.pocket.agent",
+            ownerQuestion = "有没有新消息",
+        )
+
+        runner.run()
+        assertEquals("only the last stage is asked to answer", listOf(null, "有没有新消息"), asked)
     }
 }

@@ -58,6 +58,13 @@ class BudgetMeter(
     /** Whether the task has spent everything, whichever limit came first. */
     fun exhausted(): Boolean = turnsUsed >= limit.maxTurns || elapsedMs() >= limit.maxDurationMs
 
+    /** Which limit the task has reached, or null. */
+    fun spentLimit(): LoopHandback? = when {
+        turnsLeft() == 0 -> LoopHandback.TURNS
+        timeLeftMs() == 0L -> LoopHandback.TIME
+        else -> null
+    }
+
     /** A segment is starting. Called once per segment; the first call starts the task's clock. */
     fun begin() {
         if (startedAt == null) startedAt = clock.now()
