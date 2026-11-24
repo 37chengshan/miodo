@@ -59,7 +59,7 @@ class DisplayObservationBackend(
         // observable, so a window with no content is worth waiting a moment for, up to the same ceiling the
         // backend already uses for its own waits.
         val deadline = System.currentTimeMillis() + timeoutMillis
-        var captured = runCatching { service.captureAppWindowsOn(displayId) }.getOrNull().orEmpty()
+        var captured = service.tryCaptureAppWindowsOn(displayId)
         // The topmost window is the one that counts: mid-transition (a tap that opened a sub-page) the new window
         // is on top but not laid out yet, while the page under it still has content.
         //
@@ -76,7 +76,7 @@ class DisplayObservationBackend(
             // the window set is being rebuilt, or a window is on the display but its `root` has not been handed
             // to the accessibility service yet. `lastCaptureNote` is which one it was.
             Thread.sleep(50)
-            captured = runCatching { service.captureAppWindowsOn(displayId) }.getOrNull().orEmpty()
+            captured = service.tryCaptureAppWindowsOn(displayId)
         }
         // No window at all *after waiting the whole ceiling* means the display is gone, is empty, or the lease
         // died — all "not observable". This is now the only way to reach it.

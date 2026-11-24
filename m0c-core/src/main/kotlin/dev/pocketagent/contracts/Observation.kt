@@ -17,6 +17,16 @@ data class Bounds(
         require(right >= left) { "right < left" }
         require(bottom >= top) { "bottom < top" }
     }
+
+    companion object {
+        /**
+         * Null for a rectangle the platform turned inside out: a row scrolled past its list's edge still says
+         * "visible" and answers with its bottom above its top. One such node threw away the whole screen it was on,
+         * on every read ("I cannot read the screen", 5560, 11-24).
+         */
+        fun orNull(left: Int, top: Int, right: Int, bottom: Int): Bounds? =
+            if (right < left || bottom < top) null else Bounds(left, top, right, bottom)
+    }
 }
 
 /** Semantic role of an [Element]. Never an `AccessibilityNodeInfo`. */

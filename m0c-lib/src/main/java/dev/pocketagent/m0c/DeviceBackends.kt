@@ -575,14 +575,15 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         val role = service.roleOfNode(node)
         val label = service.labelOfNode(node)
         if (label.isNullOrBlank()) return failed("semantic_target_unlabeled")
-        val bounds = service.boundsOf(node)
+        val bounds = service.boundsOf(node).let { Bounds.orNull(it.left, it.top, it.right, it.bottom) }
+            ?: return failed("bounds_unavailable")
         return InputPreparationResult.Ready(
             SemanticPreparation(
                 request = request,
                 sensitive = true,
                 role = role,
                 label = label,
-                preparedBounds = Bounds(bounds.left, bounds.top, bounds.right, bounds.bottom),
+                preparedBounds = bounds,
             ),
         )
     }
