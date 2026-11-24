@@ -755,3 +755,49 @@ call 的 `Turn`）：只说话→`MODEL_NO_ACTION` 且 0 动作；说一句后�
 **文案**：`agent_owner_reason_blocked` / `agent_owner_reason_confirm` 已删除，`values`/`values-en` 都清干净了。没有新增文案。
 
 **没验证**：真机上主人停在喵办里时的实际 `frontPackageOnDisplay` 与 `launchPkgOnMainForStage` 结果（无设备）。
+
+## c17：队列 mode、拉回哪个 app、静默失效的默认值（8354be04 / 638b1ae9 / 6e2cf92d）
+
+### 1 排队的一句丢了它的模式
+
+`send(text, RunOptions(mode))` 在任务进行中会 `enqueue`，而 `QueuedFollowUp` 只存了文字；drain 时 `RunOptions()` → 长按选的模式被当时的偏好顶掉。
+
+| 改动 | 位置 |
+|---|---|
+| `QueuedFollowUp.modeOverride: RunMode? = null`（新字段；旧存档没有它 → null = 旧行为） | `queue/FollowUpQueue.kt` |
+| 按枚举名持久化；未知名字丢成 null（不猜） | 同上 `load`/`save` |
+| `enqueue` 只为 `Explicit` 带上它（定时任务没有主人选择） | `EngineSession.enqueue` |
+| drain 用 `QueueDrain.runOptions(item)`（提取成具名函数，规则可测） | `queue/QueueDrain.kt` |
+
+**合并/编辑语义**：`add` 按 id 幂等替换，替换后的条目**同样带着**后来那次选择（和文字一样），所以一次只改文字的编辑不会把模式弄丢。
+
+**定时任务**：**无**同类丢失。`PlanDispatch`/`TriggerHost.startScheduled` 只带 goal、window、check、targetPkg，**没有 mode 概念**——计划从来没有自己的模式，所以没有可丢的。写在这里而不是新造一个。
+
+### 2 答完把哪个 app 拉回来
+
+`bringBackAfterAnswer` 在构造时捕获了 `p.pkg`，`open_app` 换过 app 之后主人答完会把**旧** app 拉回来。
+
+改法（最小）：`afterAnswer` 改成 `(suspend (pkg: String) -> Unit)`，loop 传 `enginePkg() ?: packageName` —— 它**已经**知道自己采纳到哪个包（c13 的 `enginePackage`），不需要新状态。`EngineSession.bringBackAfterAnswer` 不再在构造时拿包。`launchPkgOnMainForStage` 内的黑名单与已安装检查不变。
+
+### 3 全仓「默认 null、生产没传、功能静默失效」
+
+| 参数 | 类 | 默认 | 生产传了？ | 没传的后果 | 严重度 | 处置 |
+|---|---|---|---|---|---|---|
+| `runModePreference` | EngineSession | null | **是**（EngineHost） | 模式开关永不生效 | 高 | 已由主控修 |
+| `neverAdopted` | DisplayRun | null | **否**（续跑 + 两个跨 app 阶段） | 退回 AOSP 桌面/输入法 id，vivo 上可能采纳桌面 | **高** | **已修** |
+| `deviceGate` | DisplayRun | null | 续跑**否** | 续跑中锁机不拦 | 中 | **未修，列出**：`runCare` 是首轮局部变量，续跑拿不到；要修需要把 gate 提到字段，超出本批 |
+| `textFallback` / `visionBound` | DisplayRun | null | 续跑/跨 app **否** | 这些 run 没有 OCR 回退 | 中 | **未修，列出**：`runFallback` 依赖首轮的 `screen.lease`，同样拿不到 |
+| `takePendingOpen` / `rebuildEngineFor` | DisplayRun | null | 续跑/跨 app **否** | 这些 run 里 `open_app` 不换引擎 | 中 | **未修，列出**：同上，依赖首轮的 lease |
+| `listTasks`/`moveTask` | DisplayRun | null | 续跑**是 null**（有意）、跨 app 否 | 无逃逸看护 | 低 | 有意（主屏续跑无处可逃） |
+| `notificationFactory` | AgentRunService | null | **是**（MainActivity） | 前台服务无自定义通知 | 低 | 无需处置 |
+| `TriggerRuntime.host` | TriggerRuntime | null | **是**（EngineSession） | 定时任务不触发 | 高 | 无需处置 |
+| `queue` | EngineSession | null | 否（用文件队列） | — | 无 | 有意 |
+| `loopPlanner`/`replayPlan`/`recordStore`/`settingsPort` | EngineSession | null | **是**（EngineHost） | — | — | 无需处置 |
+
+**能确定是漏接的只有 `neverAdopted`**，已修并加测试；其余「拿不到上游对象」的四项只列不修（它们不是漏传一个参数，而是要改作用域，属于另一批）。语音模块检查过：没有构造参数默认 null 的情况。
+
+**测试**：`FollowUpQueueTest` 5 条（磁盘往返、旧存档、drain 规则、重新添加取后来的选择、未知名字丢 null）；`EngineHostTest` 1 条（真生产构造，偏好故意与行的选择不同）；`OpenAppConnectionTest.theAnswerHookSeesTheAppTheRunIsOnNow`（真 open_app 换包后答完拿到 B）；`DisplayRunWiringTest` 2 条（每处 `DisplayRun` 都带 `neverAdopted`；主屏构造带 `afterAnswer`）。
+
+**变异**（各红在具名断言）：enqueue 丢 mode / drain 丢 mode / 回退成 `packageName` / 三处 `neverAdopted` 删掉。
+
+**没验证**：真机（无设备）；`deviceGate`/OCR 回退在续跑里的缺失是否真的发生过（只从代码判定）。
