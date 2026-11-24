@@ -287,10 +287,11 @@ class OpenAppConnectionTest {
                     current.pkg = b      // and it really is in front now
                     current.labels = listOf("B home")
                     current.generation++
-                    return DisplayTool.Wait
+                    return DisplayTool.AppOpened("B")
                 }
                 // B is in front. The run's next move is an ordinary action there — which is the point: after the
                 // switch, the loop is working in B, not waiting for a screen it no longer has.
+                assertEquals("the model can see that it opened B", "open_app:B", done.firstOrNull())
                 val row = nodes.firstOrNull { it.role == ElementRole.BUTTON }?.ref
                     ?: return DisplayTool.Done("no row")
                 return DisplayTool.Tap(row)

@@ -116,6 +116,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.StepAddEvent -> R.string.agent_step_add_event
         TextKey.StepOpenSettings -> R.string.agent_step_open_settings
         TextKey.StepTappedText -> R.string.agent_step_tapped_text
+        TextKey.StepOpenedApp -> R.string.agent_step_opened_app
         TextKey.StepScrolledTo -> R.string.agent_step_scrolled_to
         TextKey.StepWaitedFor -> R.string.agent_step_waited_for
         TextKey.StepWaitedGone -> R.string.agent_step_waited_gone

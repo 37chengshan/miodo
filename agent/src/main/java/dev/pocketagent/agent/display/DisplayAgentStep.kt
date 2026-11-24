@@ -435,6 +435,7 @@ internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
         is DisplayTool.Locate -> "locate:" + labelize(tool.wanted)
         DisplayTool.Wait -> "wait"
         is DisplayTool.NoAction -> "no_action"
+        is DisplayTool.AppOpened -> "open_app:" + labelize(tool.name)
         is DisplayTool.Back -> "back"
         is DisplayTool.Done -> "done"
         is DisplayTool.AskUser -> "ask"
@@ -554,6 +555,14 @@ sealed interface DisplayTool {
      * the two together is how three of them became "the screen stopped changing" on 5560 — the screen was fine.
      */
     data class NoAction(val final: Boolean) : DisplayTool
+
+    /**
+     * `open_app` put [name] in front, inside the model's turn.
+     *
+     * Its own value rather than [Wait]: a wait leaves no line in the model's history, and a model that could not see
+     * it had opened the app opened it again, and the one before it, until the run gave up (5560, 11-24).
+     */
+    data class AppOpened(val name: String) : DisplayTool
     data class Done(val answer: String) : DisplayTool
     /** [reason] set: a hand-over (a drawn captcha the owner solves on the phone), not a question. */
     data class AskUser(val question: String, val reason: dev.pocketagent.obstacle.HumanReason? = null) : DisplayTool
@@ -683,6 +692,9 @@ sealed interface DisplayStepResult {
      * as an answer (ordinary prose is a plan, not a result).
      */
     data class NoAction(val final: Boolean) : DisplayStepResult
+
+    /** An app was opened in this turn; [line] is the step it is. The next read is that app. */
+    data class AppOpened(val line: String) : DisplayStepResult
 
     /** M06b: the vision gate refused; [kind] is the rule. The loop maps it to NO_VIEW or a budget nudge. */
     data class VisionRefused(val kind: dev.pocketagent.agent.vision.FrameRefusalKind) : DisplayStepResult
@@ -964,6 +976,8 @@ class DisplayAgentStep(
         val tool = plan(userText, view, done, context)
         // The kind of turn only, never its arguments: those can hold the owner's words.
         DisplayPlanningView.logger("turn tool=${tool.javaClass.simpleName}")
+        // Before the stamp is asked about: opening an app is what moved the screen.
+        if (tool is DisplayTool.AppOpened) return DisplayStepResult.AppOpened(view.stepLine(tool))
         if (stale(latestStamp, view, "after planning")) return DisplayStepResult.Refresh
         // The last turn is for answering: an action started there would have its outcome arrive after the run
         // has already ended, so the owner would never learn what it did.
@@ -976,6 +990,7 @@ class DisplayAgentStep(
             DisplayTool.Wait -> DisplayStepResult.Wait
             // c15: the model made no call. Not a wait: it did not ask for time.
             is DisplayTool.NoAction -> DisplayStepResult.NoAction(tool.final)
+            is DisplayTool.AppOpened -> DisplayStepResult.Wait // returned above
             is DisplayTool.Locate -> {
                 // M06b: a located point becomes a coordinate tap through the same submitter as every action.
                 // There is no second path here: VisionConfirm refuses anything but TapAt, and the gate sees the

@@ -293,6 +293,7 @@ enum class TextKey {
     StepAddEvent,
     StepOpenSettings,
     StepTappedText,
+    StepOpenedApp,
     StepScrolledTo,
     StepWaitedFor,
     StepWaitedGone,

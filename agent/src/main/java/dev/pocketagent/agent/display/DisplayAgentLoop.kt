@@ -1310,6 +1310,14 @@ internal class DisplayAgentLoop(
                     chargeTurn()
                     afterTurn()
                 }
+                is DisplayStepResult.AppOpened -> {
+                    emit(StepEvent.Appended(runId, result.line))
+                    done += result.line
+                    settle()
+                    turns++
+                    chargeTurn()
+                    afterTurn()
+                }
                 DisplayStepResult.Wait -> {
                     settle()
                     turns++

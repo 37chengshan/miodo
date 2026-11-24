@@ -235,6 +235,11 @@ internal class ModelDisplayPlanner(
             // The turn is over. A wait says exactly that: nothing was done to this screen, and the loop's next read
             // is the app that was just opened.
             AppAnswer.Stop -> return DisplayTool.Wait
+            is AppAnswer.Opened -> {
+                // It acted: a reminder from an earlier talking turn is spent.
+                reply.reset()
+                return DisplayTool.AppOpened(answer.name)
+            }
             is AppAnswer.Continue -> {
                 val second = failover?.send(answer.request) { client.start(answer.request).await() }
                     ?: client.start(answer.request).await()
@@ -299,6 +304,7 @@ internal class ModelDisplayPlanner(
     private sealed interface AppAnswer {
         data class Continue(val request: ChatRequest) : AppAnswer
         data object Stop : AppAnswer
+        data class Opened(val name: String) : AppAnswer
     }
 
     private fun appToolAnswer(turn: dev.pocketagent.llm.Turn, answered: ChatRequest?, asks: Int): AppAnswer? {
@@ -319,7 +325,7 @@ internal class ModelDisplayPlanner(
                 // Opened: the turn ends here. The screen the request describes is the one that was just left, so a
                 // second question would be answered against stale nodes — and the model would then act on them
                 // inside this same step. The loop reads the new app instead.
-                OpenOutcome.Opened -> return AppAnswer.Stop
+                is OpenOutcome.Opened -> return AppAnswer.Opened(outcome.name)
                 is OpenOutcome.Refused -> outcome.sentence
             }
         }
@@ -375,7 +381,7 @@ internal class ModelDisplayPlanner(
      */
     private sealed interface OpenOutcome {
         /** The launch happened. The turn ends; the loop's next read is the new app. */
-        data object Opened : OpenOutcome
+        data class Opened(val name: String) : OpenOutcome
 
         /** Not opened, with the sentence to say. The screen has not changed, so the conversation can continue. */
         data class Refused(val sentence: String) : OpenOutcome
@@ -412,7 +418,7 @@ internal class ModelDisplayPlanner(
         // Opened stops the turn: from here the only truthful thing to say about the screen is the next read's, and
         // the request in hand describes the app that was just left.
         return if (ok) {
-            OpenOutcome.Opened
+            OpenOutcome.Opened(read?.invoke()?.firstOrNull { it.pkg == pkg }?.label ?: pkg)
         } else {
             OpenOutcome.Refused(
                 "open_app: $pkg could not be opened here (launch failed). Do not retry it; ask the owner or finish.",

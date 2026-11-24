@@ -119,7 +119,7 @@ class AppToolsInPlannerTest {
         assertEquals(listOf("notion.id"), launched)
         // The model is not told in words: it is told by the next observation, which is the opened app's own screen.
         assertEquals("no second question against the old screen", 1, client.requests.size)
-        assertTrue("and no action from this turn: $tool", tool is DisplayTool.Wait)
+        assertEquals("and no action from this turn", DisplayTool.AppOpened("Notion"), tool)
     }
 
     @Test
@@ -186,7 +186,7 @@ class AppToolsInPlannerTest {
         val tool = planner(client).next("sort the notes", nodes, emptyList())
 
         assertEquals("ask, then open: no third call", 2, client.requests.size)
-        assertTrue("the turn yields a wait, not an action on a stale screen: $tool", tool is DisplayTool.Wait)
+        assertEquals("the turn is the opening, not an action on a stale screen", DisplayTool.AppOpened("Notion"), tool)
         // The first answer still chains: a list_apps result is information about the phone, not about the screen.
         assertTrue(client.requests[1].messages.size > client.requests[0].messages.size)
     }
@@ -268,7 +268,7 @@ class AppToolsInPlannerTest {
 
         assertEquals(listOf("notion.id"), launched)
         assertEquals("one call only: no second question against the old screen", 1, client.requests.size)
-        assertTrue("the turn yields a wait, not the action the model had queued: $tool", tool is DisplayTool.Wait)
+        assertEquals("the turn is the opening, not the action the model had queued", DisplayTool.AppOpened("Notion"), tool)
     }
 
     @Test

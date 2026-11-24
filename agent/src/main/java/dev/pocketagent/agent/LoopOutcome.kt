@@ -138,6 +138,7 @@ object LoopOutcome {
                 else -> texts.text(TextKey.StepOpenSettings)
             }
             "tapText" -> texts.text(TextKey.StepTappedText)
+            "open_app" -> texts.text(TextKey.StepOpenedApp, label)
             "scroll_to" -> texts.text(TextKey.StepScrolledTo, label)
             "wait_until" -> if (line.endsWith(" (gone)")) {
                 texts.text(TextKey.StepWaitedGone, shortLabel(line.substringAfter(':').removeSuffix(" (gone)")))
