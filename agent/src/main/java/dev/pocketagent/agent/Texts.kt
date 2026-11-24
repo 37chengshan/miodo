@@ -148,6 +148,15 @@ enum class TextKey {
     ReasonUncertain,
     /** "I could not read the screen of %1$s." */
     ReasonNoView,
+
+    /**
+     * TOOLS-1124 A1–A3: the screen is readable, but the app in front is not one this task may act on.
+     *
+     * A different sentence from [ReasonNoView] on purpose. The 5560 run told the owner "I could not read the screen of
+     * 设置" about a screen that was perfectly readable; saying which app is actually in front is both true and the
+     * thing they need to decide what to do.
+     */
+    ReasonOtherApp,
     /** "you didn’t allow it, so I didn’t do it" */
     ReasonDeclined,
     /** "this phone has no screen lock, so I can’t check it’s you…" */
@@ -184,6 +193,8 @@ enum class TextKey {
      * read the screen" without saying why would have them retry a task that cannot succeed.
      */
     ReasonProtectedScreen,
+    /** VD-1124 §3: the app left the agent's display for the owner's and could not be pulled back. */
+    ReasonEscapedToMain,
 
     /** The action on a task card that opens the model page: "Open Model & key". */
     OpenModelAndKey,

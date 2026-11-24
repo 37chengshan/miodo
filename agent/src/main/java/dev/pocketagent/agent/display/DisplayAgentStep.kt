@@ -121,7 +121,22 @@ class DisplayPlanningView private constructor(
          * loop may act on yet (mid-load, a list still empty) — waiting is the right answer, and counting it as
          * "I cannot read the screen" is what reported a page that was visibly on screen as unreadable.
          */
-        enum class Refusal { NO_SCREEN, NOTHING_ACTIONABLE }
+        enum class Refusal {
+            /** Nothing readable: the app is not on this display, the window is gone, or the read came back empty. */
+            NO_SCREEN,
+
+            /**
+             * The screen *is* readable, and it belongs to an app this run may not act on (TOOLS-1124 A1–A3).
+             *
+             * Kept apart from [NO_SCREEN] because the two are different facts and the owner got the wrong one: on
+             * 5560 a tap handed the frame to `settings.intelligence`, the loop refused 30 readable reads, and the
+             * card claimed it could not read a screen it had read 30 times. Nothing was unreadable. Mixing the two
+             * again would bring that sentence back.
+             */
+            OTHER_APP_IN_FRONT,
+
+            NOTHING_ACTIONABLE,
+        }
 
         /**
          * Why the window's own nodes were all unusable, when that is *all* it had.
@@ -205,7 +220,18 @@ class DisplayPlanningView private constructor(
          */
         var logger: (String) -> Unit = {}
 
-        fun from(observation: Observation, displayId: Int, packageName: String): DisplayPlanningView? {
+        /** One package: the shape every existing caller and test uses. */
+        fun from(observation: Observation, displayId: Int, packageName: String): DisplayPlanningView? =
+            from(observation, displayId, setOf(packageName))
+
+        /**
+         * The same read, for a run that may act on more than one package (TOOLS-1124 A1–A3).
+         *
+         * [packageNames] is the run's allowed set, not a single target: a tap in Settings that hands the frame to
+         * `settings.intelligence` is the same task continuing, and refusing it was the measured bug. An empty set is
+         * a caller error and is treated as "nothing is ours", which refuses rather than acting on anything.
+         */
+        fun from(observation: Observation, displayId: Int, packageNames: Set<String>): DisplayPlanningView? {
             lastRefusal.remove()
             lastEmptyWindow.set(null)
             if (observation.generation < 0 || observation.contentVersion < 0) {
@@ -229,7 +255,13 @@ class DisplayPlanningView private constructor(
                 lastRefusal.set(Refusal.NO_SCREEN)
                 return null
             }
-            if (window.pkg != packageName || window.windowId <= 0) {
+            if (window.pkg !in packageNames) {
+                // Readable, but not ours to act on. Readable is the point: the loop's caller turns this into
+                // OTHER_APP_IN_FRONT and says so, instead of "I cannot read the screen".
+                lastRefusal.set(Refusal.OTHER_APP_IN_FRONT)
+                return null
+            }
+            if (window.windowId <= 0) {
                 lastRefusal.set(Refusal.NO_SCREEN)
                 return null
             }

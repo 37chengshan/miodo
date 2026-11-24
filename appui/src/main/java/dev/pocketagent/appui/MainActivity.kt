@@ -88,6 +88,7 @@ object SessionHolder {
         }
         // VD: the live window follows the owner out of the app (falls back to the notification above).
         LiveOverlay(app).bind(s, shown)
+        MainScreenBall(app).bind(s, shown)
     }
 }
 

@@ -38,7 +38,17 @@ internal object BlankReadRetry {
      * backend's "not observable"), another app in front, a blocked or sensitive read — is a verdict about
      * *this* screen, not a transient flicker.
      */
-    fun isBlankTree(observation: Observation, packageName: String, displayId: Int): Boolean {
+    /** One package: the shape every existing caller and test uses. */
+    fun isBlankTree(observation: Observation, packageName: String, displayId: Int): Boolean =
+        isBlankTree(observation, setOf(packageName), displayId)
+
+    /**
+     * The same judgement for a run that may act on several packages (TOOLS-1124 A1–A3).
+     *
+     * A blank tree of *any* allowed package is worth the one re-read; a blank tree of an app the run may not act on
+     * is not this case at all (it is OTHER_APP_IN_FRONT, a verdict the loop reports rather than retries).
+     */
+    fun isBlankTree(observation: Observation, packageNames: Set<String>, displayId: Int): Boolean {
         // A backend answering "not observable" says so with a negative generation: that is a state, not a blink.
         if (observation.generation < 0 || observation.contentVersion < 0) return false
         if (!observation.isOnDisplay(displayId)) return false
@@ -46,7 +56,7 @@ internal object BlankReadRetry {
         if (safe.blockedApp) return false
         // No window of the task's app in front: the system (or the backend) reported it gone or unreadable.
         val window = ObservationFacts.foregroundWindow(safe) ?: return false
-        if (window.pkg != packageName) return false
+        if (window.pkg !in packageNames) return false
         val inWindow = safe.elements.filter { it.pkg == window.pkg && it.windowId == window.windowId }
         if (inWindow.isEmpty()) return true
         val named = inWindow.count { !it.label.isNullOrBlank() }
@@ -61,13 +71,22 @@ internal object BlankReadRetry {
      */
     suspend fun read(
         observation: Observation,
-        packageName: String,
+        packageNames: Set<String>,
         displayId: Int,
         pause: suspend (Long) -> Unit,
         reread: () -> Observation,
     ): Observation {
-        if (!isBlankTree(observation, packageName, displayId)) return observation
+        if (!isBlankTree(observation, packageNames, displayId)) return observation
         pause(WAIT_MS)
         return reread()
     }
+
+    /** One package: the shape every existing caller and test uses. */
+    suspend fun read(
+        observation: Observation,
+        packageName: String,
+        displayId: Int,
+        pause: suspend (Long) -> Unit,
+        reread: () -> Observation,
+    ): Observation = read(observation, setOf(packageName), displayId, pause, reread)
 }

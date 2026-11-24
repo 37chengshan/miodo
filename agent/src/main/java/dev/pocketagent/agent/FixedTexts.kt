@@ -38,6 +38,7 @@ object FixedTexts : Texts {
         TextKey.ReasonEngine -> "the phone would not carry out the step"
         TextKey.ReasonUncertain -> "I could not tell whether the last step happened, so I did not repeat it"
         TextKey.ReasonNoView -> "I could not read the screen of ${args.getOrNull(0)}"
+        TextKey.ReasonOtherApp -> "another app came to the front (${args.getOrNull(0)}), and I am not allowed to act there"
         TextKey.ReasonDeclined -> "you didn’t allow it, so I didn’t do it"
         TextKey.ReasonNoLock -> "this phone has no screen lock, so I can’t check it’s you. Set a PIN and try again"
         TextKey.ReasonLocked -> "you did not unlock the phone, so I stopped here. Unlock it and ask me again"
@@ -47,6 +48,11 @@ object FixedTexts : Texts {
         TextKey.ReasonModelServer -> "the model service reported an error on its side. Try again later"
         TextKey.ReasonModelUnreachable -> "I could not reach the model service. Check the connection"
         TextKey.ReasonModelReply -> "the model sent a reply I could not use. Try again"
+        // VD-1124 §3: the app name is what makes this sentence actionable, and both resource files carry %1$s —
+        // a fallback without it desynchronised the two and failed the locale gate.
+        TextKey.ReasonEscapedToMain ->
+            "${args.getOrNull(0)} jumped to your own screen and I could not bring it back — take over, or close " +
+                "it and let me try again"
         TextKey.ReasonProtectedScreen ->
             "this page blocks screenshots, so I cannot see it — you take it from here"
         TextKey.OpenModelAndKey -> "Open Model & key"

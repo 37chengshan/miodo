@@ -379,7 +379,7 @@ class PairingForegroundService : Service() {
             // Every ending clears the prompt; so does a fresh prompt (it replaces it) and progress. One rule for the
             // whole set, in the single entry point the state machine reports through.
             when (notice) {
-                is PairingNotice.Paired, PairingNotice.Forgotten, PairingNotice.Cancelled,
+                is PairingNotice.Paired, PairingNotice.Connected, PairingNotice.Forgotten, PairingNotice.Cancelled,
                 PairingNotice.WaitExpired, is PairingNotice.Failed -> nm.cancel(ID)
                 PairingNotice.Working, is PairingNotice.PortFound -> Unit
             }
@@ -394,6 +394,8 @@ class PairingForegroundService : Service() {
                 PairingNotice.Working -> R.string.vd_pair_working to R.string.vd_pair_working_hint
                 is PairingNotice.PortFound -> R.string.vd_pair_found to R.string.vd_pair_found_hint
                 PairingNotice.Paired -> R.string.vd_pair_ok to R.string.vd_pair_ok_hint
+                // F10: the code was accepted (Paired) and the shell answered (Connected) are two notices now.
+                PairingNotice.Connected -> R.string.vd_pair_connected to R.string.vd_pair_connected_hint
                 PairingNotice.Forgotten -> R.string.vd_pair_forgotten to R.string.vd_pair_forgotten_hint
                 PairingNotice.Cancelled -> R.string.vd_pair_cancelled to R.string.vd_pair_cancelled
                 // Not a failure: nothing was attempted, and the code they never typed is not the problem.
@@ -440,6 +442,7 @@ class PairingForegroundService : Service() {
             PairingNotice.Working -> context.getString(R.string.vd_pair_working)
             is PairingNotice.PortFound -> context.getString(R.string.vd_pair_found)
             PairingNotice.Paired -> context.getString(R.string.vd_pair_ok)
+            PairingNotice.Connected -> context.getString(R.string.vd_pair_connected)
             PairingNotice.Forgotten -> context.getString(R.string.vd_pair_forgotten)
             PairingNotice.Cancelled -> context.getString(R.string.vd_pair_cancelled)
             PairingNotice.WaitExpired -> context.getString(R.string.vd_pair_expired)

@@ -40,6 +40,21 @@ class LeaseVirtualDisplayDevice(
     @Volatile
     private var lease: LeaseLifecycle? = null
 
+    /**
+     * Told every lease this device creates, so the service can answer "which device owns this lease".
+     *
+     * H4: with one remembered device per process, a run that reused an older lease asked the newest device to
+     * start its stream, and the ownership check refused it. The caller keys its registry by lease id from here.
+     */
+    @Volatile
+    var onLeaseCreated: ((VirtualDisplayLease) -> Unit)? = null
+
+    /** Whether [candidate] is the lease this device is serving right now. */
+    fun holds(candidate: VirtualDisplayLease): Boolean {
+        val current = lease ?: return false
+        return current.leaseId == candidate.leaseId && current.displayId == candidate.displayId
+    }
+
     @Volatile
     private var session: ShellSession? = null
 
@@ -121,7 +136,9 @@ class LeaseVirtualDisplayDevice(
         created.markReady()
         lease = created
         watchHelper(created, start)
-        return DisplayCreation.Created(VirtualDisplayLease(ready.displayId, leaseId, connection))
+        val identity = VirtualDisplayLease(ready.displayId, leaseId, connection)
+        runCatching { onLeaseCreated?.invoke(identity) }
+        return DisplayCreation.Created(identity)
     }
 
     override suspend fun launch(lease: VirtualDisplayLease, component: LaunchComponent): DisplayLaunch {
@@ -268,6 +285,45 @@ class LeaseVirtualDisplayDevice(
         lease: VirtualDisplayLease,
         timeoutMs: Long,
     ): ByteArray? = captureThrough(lease, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES, tag = "ocr")
+
+    /**
+     * The newest picture this display has already produced, as PNG; null when it has produced none.
+     *
+     * H3: on vivo a still never appeared while the H.264 stream was perfect — the helper's frame writer shared a
+     * thread with the encoder's upload, and a blocked upload kept every capture from running. The helper keeps its
+     * last still now and answers `recapture` from memory (no display work, nothing queued behind the encoder); this
+     * is that path, and it never waits on the display.
+     */
+    suspend fun recapturePreviewPng(lease: VirtualDisplayLease, timeoutMs: Long = 3_000): ByteArray? {
+        val current = liveLease(lease)
+        if (current == null) {
+            log("frame-refused why=no_live_lease asked=${lease.leaseId} tag=recapture")
+            lastCaptureRefusal = "no_live_lease"
+            return null
+        }
+        if (!current.usable) {
+            log("frame-refused why=not_usable lease=${current.leaseId} tag=recapture")
+            lastCaptureRefusal = "not_usable"
+            return null
+        }
+        val active = session
+        if (active == null) {
+            log("frame-refused why=no_session lease=${current.leaseId} tag=recapture")
+            lastCaptureRefusal = "no_session"
+            return null
+        }
+        val path = "/data/local/tmp/pa-frame-${current.leaseId}.png"
+        runCatching { transport.exec("rm -f $path", 3_000) }
+        val sent = runCatching {
+            sessionLock.lock()
+            try { active.sendLine(HelperProtocol.recaptureCommand(path)) } finally { sessionLock.unlock() }
+        }
+        if (sent.isFailure) {
+            lastCaptureRefusal = "recapture_send_refused"
+            return null
+        }
+        return awaitFrameFile(path, timeoutMs = timeoutMs, minBytes = MIN_FRAME_BYTES)
+    }
 
     /**
      * M01c: a still with a short deadline and no minimum size.

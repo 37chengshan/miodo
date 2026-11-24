@@ -83,9 +83,9 @@ EXIT=0
 |---|---|---|---|
 | m0c-core:test | 668 | 0 | 0 |
 | m0c-lib:testDebugUnitTest | 216 | 0 | 0 |
-| agent:testDebugUnitTest | 1176 | 0 | 0 |
+| agent:testDebugUnitTest | 1205 | 0 | 0 |
 | appui:testDebugUnitTest | 453 | 0 | 0 |
-| **合计** | **2529** | **0** | **0** |
+| **合计** | **2558** | **0** | **0** |
 
 新增测试 72 个：
 
@@ -199,6 +199,96 @@ dispatchGesture 真的移动了画面」仍属**推断**。long_press 用的是 
 成功时追加一个，`DisplayPlanningView.from`、OCR 兜底、`LingeringScreen` 都读这个集合；engine 用
 `runCrossAppSubtask` 的「换包重建」形状，而不是给 `EngineConfig` 加可变状态。这样 A1-A4 是同一处改动，
 B 全都天然成立，C1-C3 各是一行。
+
+## 接缝（c9）：显示层跨包 —— A1–A3 已接
+
+实测证据（5560，自动模式，用户点「用我的屏幕」）：设置里点「Search settings」后前台变成
+`com.google.android.settings.intelligence`（SearchActivity，18 个可读元素），m0c 的 admission 判
+ADMITTED_OTHER_APP，但 `DisplayAgentStep.kt:232` 的 `window.pkg != packageName` 把 30 次可读的读全部拒成
+NO_SCREEN，几秒后告诉用户「我读不到 设置 的屏幕」。这句是假的。
+
+### 改了什么
+
+| 文件 | 改动 |
+|---|---|
+| `AllowedPackages.kt`（新） | run 级的允许包集合。初始 = 目标包；追加来源 a) `open_app` 成功、b) 我们**已派发且 COMPLETED** 的动作之后、**同一 display** 上前台出现的新包。主屏（display 0）另加时间窗口；虚拟屏不加额外宽限（那里没有用户手势），但同样要求证据。永不追加：launcher / SystemUI / 输入法 / 本 app。可读性完全复用 `withoutBlockedApp` + 「窗口里有可见元素」——不另造规则。 |
+| `DisplayAgentStep.kt` | `Refusal` 新增 `OTHER_APP_IN_FRONT`（与 `NO_SCREEN` 分开）；`from()` 增加接受 `Set<String>` 的重载，原单包签名委派过去（所有旧调用和测试不变）。 |
+| `BlankReadRetry.kt` | 同样增加 `Set<String>` 重载，单包签名委派。 |
+| `DisplayAgentLoop.kt` | 持有 `allowedPackages`；读之前先 `adoptable()` 判断并追加（写一行 log，**不进 StepEvent**：卡片行是任务自己的进度，VIVO F9 不允许机制文案变成 AI 的话）；`view==null` 时**第一步**就看 `OTHER_APP_IN_FRONT` 并立即 handback（放在 `emptyWindow`/盲读额度之前——放后面会被当成 NO_VIEW）；新增构造参数 `ownPackage`（默认 null，旧调用不变）；新增 `LoopHandback.OTHER_APP_IN_FRONT`；`Submitted` 且 `COMPLETED` 时用**请求里的 params**（不是模型的话）记证据，`wait`/`done` 不算。 |
+| `LoopOutcome/Texts/FixedTexts/ResourcesTexts/strings` | 新 `ReasonOtherApp` 文案，中英各一条：「前面变成了另一个 app（%1$s），我不能在那里操作」。终态经 `LoopOutcome` 走状态卡，不是 `Row.Assistant`。 |
+
+### 时间窗口的依据
+
+`ADOPT_WINDOW_MS = 2_000`。来自设备 trace 的形状：动作派出后新 activity 在 300–900 ms 内到前台（含 app 自己的
+splash）。2 秒覆盖慢机和冷启动 activity，同时远短于「人自己切了个 app」。第一版写了 5 秒，被自己否掉——5 秒会把
+普通的主屏导航错误地算成我们的。虚拟屏不需要这个窗口（那里只有我们在动手），但仍要求「同 display 的证据」。
+
+### 测试（6 条要求，每条都做了变异验证）
+
+| 要求 | 测试 |
+|---|---|
+| ① 点击后前台切到 pkg2 → 循环继续且能在 pkg2 动作 | `CrossPackageLoopTest.aTapThatHandsTheFrameToAnotherPackageKeepsTheRunGoing` |
+| ② pkg2 在黑名单 → 以 blocked 停 | `aSwitchIntoABlockedPackageStopsAsBlocked` + `AllowedPackagesTest.aBlockedPackageIsNeverAdopted` |
+| ③ 主屏无我方动作而前台变了 → OTHER_APP_IN_FRONT，不动作 | `anOwnerSwitchOnTheMainScreenIsOtherAppInFrontAndNothingHappens` |
+| ④ pkg2 里「提交订单」照样 TERM | `aSubmitControlInTheAdoptedPackageIsStillSensitive`（断言交给 gate 的是普通 Tap + 该 label，且 `SensitivityRules.classify` 对同一事实仍返回 TERM） |
+| ⑤ 超时窗口外不追加 | `AllowedPackagesTest.anOwnerScreenSwitchAfterTheWindowIsNotAdopted`、`theWindowBoundaryItselfIsInside`（边界=含，+1ms 不含）、`CrossPackageLoopTest.aSwitchLongAfterOurActionIsNotAdopted` |
+| ⑥ 回到原包仍允许 | `goingBackToTheOriginalPackageIsStillAllowed` |
+
+变异（把规则删掉，看测试是否变红）：
+
+| 变异 | 变红数 |
+|---|---|
+| M1 去掉 NEVER_ADOPTED（launcher/SystemUI/IME） | 2 |
+| M2 主屏去掉证据要求 | 8 |
+| M4 绕过 admission（`withoutBlockedApp`） | 1 |
+| M5 去掉时间窗口 | 3 |
+| M6 `OTHER_APP_IN_FRONT` 改成 `NO_VIEW` | 3 |
+
+另：我第一版在 `adoptable` 里单独写了 `if (safe.blockedApp) return null`，**变异不红**——因为
+`withoutBlockedApp` 已经把元素删掉、后面的内容判据自然拒。那句是从不决定结果的冗余守卫，已删除；测试改成钉住
+真正生效的那条（admission + 内容），并在注释里写明这是按要求「不另造规则」。
+
+### 135 行实测路径
+
+`DisplayRun` → `DisplayAgentLoop` 的 `observe()` 由 `engine.observeForLoop()` 提供，引擎的
+`ObservationAdmission` 已经放行 ADMITTED_OTHER_APP（这部分不动）。本批只改**循环层**：它现在把「可读但不是我方」
+变成 `OTHER_APP_IN_FRONT` 而不是 `NO_VIEW`。`DisplayRun` 里 `packageName` 仍传给 OCR 兜底
+（`fallback.viewFor(obs, displayId, packageName)`）——这是 A3 的剩余一半，**未改**，因为 `DisplayRun` 会被
+A/B 同时改；见下节接口。
+
+### A4–A6 需要 EngineSession 提供的**最小**接口（由主控安排）
+
+本批刻意没碰 `EngineSession`/`DisplayRun`。接缝接上时要的接口，按「提供」和「读取」分开：
+
+**EngineSession 提供（DisplayRun 构造时注入）**
+
+```kotlin
+// 1. 一个包的可见性判定，供视图/兜底使用（现在 DisplayRun 只拿一个 packageName）
+fun runPackages(): Set<String>            // 目标包 + linger 里那个正在前台开着的包（G6 已有数据）
+
+// 2. 换包时重建 engine 的能力（A4）。现有形状就在 runCrossAppSubtask 里：
+suspend fun rebuildEngineFor(pkg: String): ApprovalEngine?   // 绑定新 targetPackage + 新 recipientRef
+
+// 3. 换包后的标签（C3）
+fun appLabelFor(pkg: String, plan: AgentPlan): String
+```
+
+**EngineSession 读取（循环给你的结果）**
+
+```kotlin
+LoopHandback.OTHER_APP_IN_FRONT  // 新值；detail 是前台包名
+LoopResult.HandedBack.detail     // 已有字段，现在也承载包名
+```
+
+**DisplayRun 需要的一个参数**（不是新接口，是已有参数的用法）：
+
+```kotlin
+DisplayAgentLoop(..., ownPackage = context.packageName)   // 本批已加，默认 null
+```
+
+**还有一处必须由 A/B 一起定**：`DisplayRun` 的 `textFallback.viewFor(observation, displayId, packageName)`
+（`DisplayRun.kt:144`）——OCR 兜底仍是单包。它要改成 `runPackages()`，否则无树的新 app（微信）照样读不到。
+这是 A3 的最后一块，因为文件在 A/B 手上，本批未动。
 
 ## 没验证什么
 

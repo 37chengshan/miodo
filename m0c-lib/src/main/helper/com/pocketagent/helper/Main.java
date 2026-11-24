@@ -161,14 +161,58 @@ public final class Main {
     }
 
     /**
+     * WindowConfiguration.WINDOWING_MODE_FULLSCREEN on one display (Mika `ShellService.kt:1703`, Apache-2.0).
+     *
+     * Only this display is touched; a failure is a log line, never a reason not to run — the app still works, it may
+     * just be laid out as a freeform window with scaled accessibility coordinates.
+     */
+    private static void setFullscreenWindowingMode(int displayId) {
+        applyToWindowManager("setWindowingMode", displayId, 1, null);
+    }
+
+    /**
+     * Calls one method on the window manager through ServiceManager.
+     *
+     * Android 17's `WindowManagerGlobal.getWindowManagerService()` throws "ApplicationSharedMemory not
+     * initialized" in an app_process helper (VIVO-FINDINGS-1123PM), which is why the old fullscreen and IME calls
+     * silently did nothing there. `ServiceManager.getService("window")` + `IWindowManager.Stub.asInterface` is the
+     * route the helper already uses for the IME policy, and it needs no initialisation.
+     */
+    private static void applyToWindowManager(String method, int arg1, int arg2, String fallbackCommand) {
+        try {
+            Class<?> serviceManager = Class.forName("android.os.ServiceManager");
+            android.os.IBinder binder = (android.os.IBinder) serviceManager
+                    .getMethod("getService", String.class).invoke(null, "window");
+            Object wm = Class.forName("android.view.IWindowManager$Stub")
+                    .getMethod("asInterface", android.os.IBinder.class).invoke(null, binder);
+            wm.getClass().getMethod(method, int.class, int.class).invoke(wm, arg1, arg2);
+        } catch (Throwable t) {
+            emit("NOTE wm-" + method + " failed: " + t.getClass().getSimpleName());
+            if (fallbackCommand != null) {
+                try {
+                    Process p = new ProcessBuilder("sh", "-c",
+                            fallbackCommand + " " + arg1 + " " + arg2).redirectErrorStream(true).start();
+                    p.waitFor();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    /**
      * An editor focused on this display (the agent typing into a field) would otherwise bring the soft keyboard up
      * on the phone's own screen: a display without system decorations falls back to the default display for its
-     * IME. HIDE keeps it off both screens; the agent writes text through accessibility and never needs one.
+     * IME. LOCAL is tried first (keyboard on the agent's display, the owner's screen untouched) and HIDE is the
+     * fallback for builds that ignore it.
      *
-     * Silent either way: the app reads this process's first line as its reply, so nothing may be printed before
-     * "OK", and a missing API only means the old behaviour (a keyboard that shows), never a failed display.
+     * Silent on failure by design — the app reads this process's first line as its reply, and a missing API only
+     * means the old behaviour (a keyboard that shows), never a failed display.
      */
     private static void hideImeOn(int displayId) {
+        // Mika (ShellService.kt:1721, measured on Android 14): LOCAL keeps the keyboard on the agent's display and
+        // leaves the owner's screen alone, so it is tried first. HIDE is the old fallback for builds that ignore it.
+        // On vivo LOCAL threw and the product swallowed the exception, so the keyboard popped on the main screen
+        // (VIVO-FINDINGS-1123PM); the second attempt is what makes that failure visible and survivable.
         try {
             Class<?> serviceManager = Class.forName("android.os.ServiceManager");
             android.os.IBinder binder = (android.os.IBinder) serviceManager
@@ -176,7 +220,12 @@ public final class Main {
             Object wm = Class.forName("android.view.IWindowManager$Stub")
                     .getMethod("asInterface", android.os.IBinder.class).invoke(null, binder);
             Method set = wm.getClass().getMethod("setDisplayImePolicy", int.class, int.class);
-            set.invoke(wm, displayId, 2 /* WindowManager.DISPLAY_IME_POLICY_HIDE */);
+            try {
+                set.invoke(wm, displayId, 0 /* DISPLAY_IME_POLICY_LOCAL */);
+            } catch (Throwable localRefused) {
+                emit("NOTE ime-local failed: " + localRefused.getClass().getSimpleName() + ", using hide");
+                set.invoke(wm, displayId, 2 /* DISPLAY_IME_POLICY_HIDE */);
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -235,37 +284,20 @@ public final class Main {
 
         Method setFlags = builderClass.getDeclaredMethod("setFlags", int.class);
         setFlags.setAccessible(true);
-        // PUBLIC puts the display in the default display group, where the home task renders on every
-        // member -- which is why a brand-new "empty" display showed the phone's home screen and
-        // looked like a mirror. VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP isolates it, but on the
-        // devices we tested an own-group display then renders nothing at all, so PUBLIC stays and
-        // the rule is: always launch something on the display.
-        int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC;
-        // The virtual display must not take the input focus away from the phone's own screen: when
-        // it did, the first tap on the app only restored focus instead of pressing the button.
-        try {
-            flags |= DisplayManager.class
-                    .getField("VIRTUAL_DISPLAY_FLAG_STEAL_TOP_FOCUS_DISABLED").getInt(null);
-        } catch (ReflectiveOperationException e) {
-            emit("NOTE steal_top_focus_disabled unavailable: " + e);
-        }
-        // The tasks on this display belong to the task that made it. When the display goes away the
-        // platform's default is to move them back to display 0 — so a task that just finished puts
-        // its app on top of whatever the owner was reading. This flag destroys that content instead,
-        // and it is a hidden one (1 << 8): a shell process may use it, an app may not.
+        // VD-1124 §2: Mika's flag set (ShellService.kt:1846-1898, Apache-2.0), not the old PUBLIC-only one. The two
+        // differences that matter on a device: OWN_DISPLAY_GROUP stops an empty display showing the phone's home
+        // screen, and OWN_FOCUS|STEAL_TOP_FOCUS_DISABLED stop the agent's screen taking the owner's focus.
         //
-        // The flag is reported either way. If a build ignores it, the app's release path still removes
-        // the display's tasks first (see TaskDisplay): two defences, and the log says which one ran.
-        try {
-            java.lang.reflect.Field destroy = DisplayManager.class
-                    .getField("VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL");
-            flags |= destroy.getInt(null);
-            emit("NOTE destroy_content_on_removal=1 flags=" + flags);
-        } catch (ReflectiveOperationException e) {
-            emit("NOTE destroy_content_on_removal unavailable: " + e);
+        // The trusted bits need ADD_TRUSTED_DISPLAY. Where the shell lacks them the platform refuses the whole create
+        // with SecurityException: that refusal is *reported* (and the owner is asked), never retried untrusted —
+        // an untrusted display mirrors the phone on vivo (VIVO-FINDINGS-1123PM).
+        int sdk = android.os.Build.VERSION.SDK_INT;
+        final DisplayFlags.Choice trustedChoice = DisplayFlags.build(sdk, true, DisplayFlags.platform());
+        setFlags.invoke(builder, trustedChoice.flags);
+        emit("NOTE display-flags " + trustedChoice);
+        if (!trustedChoice.missing.isEmpty()) {
+            emit("NOTE display-flags missing=" + trustedChoice.missing);
         }
-        setFlags.invoke(builder, flags);
-
         // canHostTasks is not a setter: DisplayManager derives it from the config. Without a
         // home-capable display, `am start --display N` creates a task that never becomes active,
         // windows stay focused=false/active=false, and an accessibility service gets a null root
@@ -307,6 +339,7 @@ public final class Main {
         Object global = getInstance.invoke(null);
 
         VirtualDisplay display;
+        int usedFlags = trustedChoice.flags;
         try {
             Method create = findCreateVirtualDisplay(globalClass, config.getClass());
             create.setAccessible(true);
@@ -320,14 +353,25 @@ public final class Main {
             callArgs[0] = context;
             callArgs[2] = config;
             display = (VirtualDisplay) create.invoke(global, callArgs);
+            usedFlags = trustedChoice.flags;
         } catch (NoSuchMethodException | IllegalStateException e) {
             emit("ERROR no usable createVirtualDisplay: " + e);
             emit("ERROR candidates: " + describeCreateCandidates(globalClass));
             System.exit(4);
             return;
         } catch (java.lang.reflect.InvocationTargetException e) {
-            emit("ERROR createVirtualDisplay failed: " + e.getCause());
-            System.exit(4);
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            // VD-1124 §2, per the vivo finding (VIVO-FINDINGS-1123PM): an untrusted display is worse than no
+            // display — it mirrored the phone, its frames were black, and a cold Taobao launch escaped to the
+            // main screen. So a refusal of the trusted flags is REPORTED, never silently downgraded: the app turns
+            // this into CREATE_FAILED and asks the owner, which is a state they can act on.
+            if (DisplayFlags.isTrustRefusal(cause)) {
+                emit("ERROR trusted-display-refused " + cause.getClass().getSimpleName()
+                        + " (shell lacks ADD_TRUSTED_DISPLAY); not falling back to an untrusted display");
+            } else {
+                emit("ERROR createVirtualDisplay failed: " + cause);
+            }
+            System.exit(5);
             return;
         }
         if (display == null) {
@@ -335,9 +379,17 @@ public final class Main {
             System.exit(5);
         }
         ownedDisplay = display;
-        hideImeOn(display.getDisplay().getDisplayId());
-        emit("OK display=" + display.getDisplay().getDisplayId()
-                + " size=" + width + "x" + height);
+        // The retry path assigns `display` twice, so the lambdas below (heartbeat, frame listener) need a final
+        // handle to the display that actually exists.
+        final VirtualDisplay live = display;
+        int displayId = live.getDisplay().getDisplayId();
+        // VD-1124 §2 (Mika ShellService.kt:1703-1723): a new display defaults to freeform on some builds, which
+        // shrinks apps into windows and scales accessibility coordinates. Fullscreen is set before anything is
+        // launched, and the IME is kept on this display instead of popping up on the owner's screen.
+        setFullscreenWindowingMode(displayId);
+        hideImeOn(displayId);
+        emit("OK display=" + live.getDisplay().getDisplayId()
+                + " size=" + width + "x" + height + " flags=" + usedFlags);
         if (outputBroken) abandonBecauseOwnerGone("ok-line");
 
         // The display's only consumer is this ImageReader: screencap cannot resolve a display
@@ -346,6 +398,13 @@ public final class Main {
         android.os.HandlerThread frameThread = new android.os.HandlerThread("pa-frames");
         frameThread.start();
         final Bitmap[] latest = new Bitmap[1];
+        // The last still written for this display. A capture whose file went missing (a cleanup, a race with the
+        // app's own `rm`) can be answered from here instead of spending another five seconds compressing.
+        final byte[][] lastStill = new byte[1][];
+        // VD-1124 §2: "an empty display must never emit the phone's screen". The old set mirrored display 0 even
+        // with setWindowManagerMirroringEnabled(false) (VIVO-FINDINGS-1123PM, "空屏镜像主屏"); OWN_DISPLAY_GROUP in
+        // the trusted set is what actually stops it — the vivo probe's trusted rows show "无帧（不镜像）". So the
+        // structural fix is the flag set above, and this reader simply never sees the phone's pixels.
         // One packed frame buffer for the life of the helper. The ImageReader's plane can carry padding at the end
         // of every row (rowStride > width * 4), which copyPixelsFromBuffer does not know about: on vivo that made
         // every frame arrive as diagonal stripes in the live window and the H.264 stream. Each frame is packed row
@@ -358,7 +417,13 @@ public final class Main {
         // The bitmap replaced last time. Recycling waits one more frame because the encoder's hardware
         // canvas may still be uploading it on the render thread after unlockCanvasAndPost returns.
         final Bitmap[] retired = new Bitmap[1];
-        final android.os.Handler frameWrites = new android.os.Handler(frameThread.getLooper());
+        // Still captures get their own looper. They used to share the display listener's thread, and that thread
+        // spends its time inside Encoder.draw (a hardware canvas upload that blocks when the codec has no free
+        // input buffer). A `frame` command queued behind a blocked draw never ran, so on vivo every still capture
+        // timed out with `file_never_appeared` while the H.264 stream looked perfect (2026-11-23).
+        android.os.HandlerThread stillThread = new android.os.HandlerThread("pa-stills");
+        stillThread.start();
+        final android.os.Handler frameWrites = new android.os.Handler(stillThread.getLooper());
         // The display has one surface (the ImageReader). The live stream is fed from the same pictures:
         // every new image is also drawn onto the encoder's input surface, so stills and the stream never
         // fight over the display (2026-11-21, 5560: the encoder surface was never attached, offered=0).
@@ -400,12 +465,16 @@ public final class Main {
                     bitmap.recycle();
                     return;
                 }
+                Bitmap toDraw;
                 synchronized (latest) {
                     if (retired[0] != null) retired[0].recycle();
                     retired[0] = latest[0];
                     latest[0] = bitmap;
-                    encoder.draw(bitmap, false);
+                    toDraw = bitmap;
                 }
+                // Outside the lock: this is the slow call, and holding the lock across it stalled every still
+                // capture behind the encoder's upload (see the still looper above).
+                encoder.draw(toDraw, false);
             } finally {
                 image.close();
             }
@@ -422,7 +491,7 @@ public final class Main {
                 } catch (InterruptedException e) {
                     return;
                 }
-                if (!emit("HB " + display.getDisplay().getDisplayId())) {
+                if (!emit("HB " + live.getDisplay().getDisplayId())) {
                     abandonBecauseOwnerGone("heartbeat");
                     return;
                 }
@@ -474,13 +543,25 @@ public final class Main {
                     synchronized (latest) {
                         Bitmap bitmap = latest[0];
                         if (bitmap != null) {
+                            // Compress to memory first, then write once: a failed write must not leave a truncated
+                            // file that the app's whole-PNG check would poll for.
+                            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream(1 << 17);
+                            try {
+                                bitmap.compress(Bitmap.CompressFormat.PNG, 100, buffer);
+                            } catch (Throwable t) {
+                                emit("ERROR frame-encode " + t.getClass().getSimpleName());
+                                System.out.flush();
+                                return;
+                            }
+                            byte[] png = buffer.toByteArray();
                             try (FileOutputStream out = new FileOutputStream(framePath)) {
-                                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+                                out.write(png);
                             } catch (Throwable t) {
                                 emit("ERROR frame-write " + t.getClass().getSimpleName());
                                 System.out.flush();
                                 return;
                             }
+                            lastStill[0] = png;
                             fw = bitmap.getWidth();
                             fh = bitmap.getHeight();
                             wrote = true;
@@ -491,6 +572,28 @@ public final class Main {
                     } else {
                         emit("FRAME " + framePath + " " + fw + "x" + fh);
                     }
+                    System.out.flush();
+                });
+                continue;
+            }
+            if (line.startsWith("recapture")) {
+                String path = line.length() > 9 ? line.substring(9).trim() : "/data/local/tmp/pa-frame.png";
+                final String stillPath = path;
+                frameWrites.post(() -> {
+                    byte[] png = lastStill[0];
+                    if (png == null) {
+                        emit("NOFRAME");
+                        System.out.flush();
+                        return;
+                    }
+                    try (FileOutputStream out = new FileOutputStream(stillPath)) {
+                        out.write(png);
+                    } catch (Throwable t) {
+                        emit("ERROR frame-write " + t.getClass().getSimpleName());
+                        System.out.flush();
+                        return;
+                    }
+                    emit("FRAME " + stillPath);
                     System.out.flush();
                 });
                 continue;

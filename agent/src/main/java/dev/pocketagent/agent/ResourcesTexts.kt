@@ -62,6 +62,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonEngine -> R.string.agent_reason_engine
         TextKey.ReasonUncertain -> R.string.agent_reason_uncertain
         TextKey.ReasonNoView -> R.string.agent_reason_no_view
+        TextKey.ReasonOtherApp -> R.string.agent_reason_other_app
         TextKey.ReasonDeclined -> R.string.agent_reason_declined
         TextKey.ReasonNoLock -> R.string.agent_reason_no_lock
         TextKey.ReasonLocked -> R.string.agent_reason_locked
@@ -72,6 +73,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonModelUnreachable -> R.string.agent_reason_model_unreachable
         TextKey.ReasonModelReply -> R.string.agent_reason_model_reply
         TextKey.ReasonProtectedScreen -> R.string.agent_reason_protected_screen
+        TextKey.ReasonEscapedToMain -> R.string.agent_reason_escaped_to_main
         TextKey.OpenModelAndKey -> R.string.agent_open_model_and_key
         TextKey.CardModelKeyShort -> R.string.agent_card_model_key_short
         TextKey.CardModelCreditShort -> R.string.agent_card_model_credit_short

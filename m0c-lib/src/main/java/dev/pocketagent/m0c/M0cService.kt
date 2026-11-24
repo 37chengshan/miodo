@@ -63,6 +63,9 @@ class M0cService : AccessibilityService() {
 
     companion object {
         const val TAG = "M0C"
+        private val LET_THROUGH = Any()
+        private const val LET_THROUGH_MS = 4_000L
+        private const val LET_THROUGH_SETTLE_MS = 34L
         const val TARGET_PKG = "dev.pocketagent.m0target"
         const val INBOX_ACTIVITY = ".inbox.InboxActivity"
         /** In the merged Miodo APK the inbox lives in our own package but a separate process/task. */
@@ -72,6 +75,19 @@ class M0cService : AccessibilityService() {
 
         /** Where the helper dex is pushed. A path the shell can read and a task cannot race us on. */
         const val HELPER_JAR_PATH = "/data/local/tmp/pa-helper.jar"
+        /** The same helper dex, pushed for the atms launch path. */
+        const val LAUNCH_ASSET = "pa-helper.jar"
+        /** How long a cold start may take to show up in the platform's own front-window report. */
+        /** The one refusal that is not a failure: the owner has the app in front of them. */
+        const val LAUNCH_IN_USE_ON_MAIN = "in_use_on_main"
+
+        const val LANDING_DEADLINE_MS = 8_000L
+
+        /** One read of the front window costs a dump; 250 ms turns eight of them into a patient wait. */
+        const val LANDING_POLL_MS = 250L
+
+        /** One cheap round trip to ask "is this shell still there". */
+        const val PROBE_TIMEOUT_MS = 3_000
 
         /** The helper dex inside our own assets; built by `:m0c-lib:buildHelperDex`. */
         const val HELPER_ASSET = "pa-helper.jar"
@@ -713,7 +729,7 @@ class M0cService : AccessibilityService() {
             } else {
                 runCatching { windowsOnAllDisplays?.get(displayId) }.getOrNull().orEmpty()
             }
-            val mapped = all.map { window ->
+            val mapped = all.filterNot { ::capsuleUi.isInitialized && capsuleUi.lets(it) }.map { window ->
                 val rect = android.graphics.Rect()
                 val hasBounds = runCatching { window.getBoundsInScreen(rect) }.isSuccess &&
                     !rect.isEmpty
@@ -1236,6 +1252,20 @@ class M0cService : AccessibilityService() {
         return if (sent) gestureId else -1L
     }
 
+    /**
+     * Our own step bubble steps out of the way of a gesture on the owner's screen. The answer puts it back; it is
+     * also put back by the clock, so a caller that never gets there cannot leave Stop untouchable.
+     */
+    fun letGestureThrough(displayId: Int): () -> Unit {
+        if (displayId != MAIN_DISPLAY_ID || !::capsuleUi.isInitialized || !onMain { capsuleUi.letThrough(true) }) return {}
+        val back = Runnable { capsuleUi.letThrough(false) }
+        mainHandler.removeCallbacksAndMessages(LET_THROUGH)
+        mainHandler.postDelayed(back, LET_THROUGH, LET_THROUGH_MS)
+        // The input side learns of a window's flags a frame after the window manager does.
+        Thread.sleep(LET_THROUGH_SETTLE_MS)
+        return { mainHandler.removeCallbacksAndMessages(LET_THROUGH); mainHandler.post(back) }
+    }
+
     fun awaitGesture(kind: String, gestureId: Long): Boolean {
         val completed = gestureCompletion.await(gestureId, 2500)
         Log.i(TAG, "gesture-await kind=$kind completed=$completed")
@@ -1273,6 +1303,21 @@ class M0cService : AccessibilityService() {
     private var taskDevice: dev.pocketagent.m0c.display.LeaseVirtualDisplayDevice? = null
 
     /**
+     * Every device that still owns a lease, by lease id.
+     *
+     * H4: there used to be one `taskDevice` field, overwritten by each new display. A run that reused a lingering
+     * screen — or a second task in the same session — then asked the *newest* device to start a stream for the
+     * *older* lease, and `liveLease` correctly answered "not mine": `live-stream start failed port=null` in about a
+     * second, while the display was perfectly alive. The map is the identity the lease itself carries.
+     */
+    private val devicesByLease =
+        java.util.concurrent.ConcurrentHashMap<String, dev.pocketagent.m0c.display.LeaseVirtualDisplayDevice>()
+
+    /** The device that owns [lease], or null when this process has none for it. */
+    private fun deviceFor(lease: dev.pocketagent.m0c.display.VirtualDisplayLease) =
+        devicesByLease[lease.leaseId] ?: taskDevice?.takeIf { it.holds(lease) }
+
+    /**
      * Why the last [captureTaskFrame] returned nothing, or `none`.
      *
      * Read by the fallback's log line so `outcome=no_capture` names a cause instead of only a failure.
@@ -1282,11 +1327,10 @@ class M0cService : AccessibilityService() {
 
     /** The latest frame of [displayId] as PNG, for the text fallback. Null when no task display owns it. */
     suspend fun captureTaskFrame(displayId: Int): ByteArray? {
-        val device = taskDevice
-        if (device == null) {
-            lastTaskFrameRefusal = "no_task_device"
-            return null
-        }
+        // F4: a run on the owner's own screen has no lease by design, and its picture comes from this service's
+        // own `takeScreenshot` instead. The result is judged exactly like any other frame by the caller (a secure
+        // window or a blocked app is refused there), so the pixels never get a second policy.
+        if (displayId == MAIN_DISPLAY_ID) return captureMainScreenPng()
         val lease = displayLeases[displayId]
         if (lease == null) {
             lastTaskFrameRefusal = "no_lease_for_display"
@@ -1296,16 +1340,159 @@ class M0cService : AccessibilityService() {
             lastTaskFrameRefusal = "stale_lease_binding"
             return null
         }
-        return device.capturePreviewPng(
-            dev.pocketagent.m0c.display.VirtualDisplayLease(
-                displayId = displayId,
-                leaseId = lease.leaseId,
-                connection = dev.pocketagent.m0c.display.DebugConnectionId(lease.leaseId),
-            ),
-        ).also { frame ->
-            lastTaskFrameRefusal = if (frame == null) device.lastCaptureRefusal else "none"
+        val identity = dev.pocketagent.m0c.display.VirtualDisplayLease(
+            displayId = displayId,
+            leaseId = lease.leaseId,
+            connection = dev.pocketagent.m0c.display.DebugConnectionId(lease.leaseId),
+        )
+        val device = deviceFor(identity)
+        if (device == null) {
+            lastTaskFrameRefusal = "no_task_device"
+            return null
         }
+        val frame = device.capturePreviewPng(identity)
+        if (frame != null) {
+            lastTaskFrameRefusal = "none"
+            return frame
+        }
+        // H3: the display never produced a still (on vivo: the helper's frame writer queued behind the encoder).
+        // Ask it to re-write the newest picture it already holds — that path does no display work, so it cannot be
+        // blocked by the stream — before giving up on this turn.
+        lastTaskFrameRefusal = device.lastCaptureRefusal
+        val recaptured = device.recapturePreviewPng(identity)
+        if (recaptured != null) {
+            lastTaskFrameRefusal = "none"
+            lastTaskFrameWasRecapture = true
+            return recaptured
+        }
+        // VD-1124 §4: the display's own still path produced nothing twice. The accessibility service can take a
+        // picture of this display too, and that is an independent path — on vivo the stills timed out while the
+        // screen was plainly drawing. Shareability is still decided by the caller, on these bytes.
+        val screenShot = captureScreenPng(displayId)
+        if (screenShot != null) {
+            lastTaskFrameRefusal = "none"
+            lastTaskFrameWasRecapture = true
+            Log.i(TAG, "frame-ok source=accessibility-screenshot display=$displayId")
+        }
+        return screenShot
     }
+
+    /**
+     * Whether the last successful [captureTaskFrame] came from the helper's stored picture rather than a fresh one.
+     *
+     * The fallback decides the same way either way; the flag exists so the log can say which path answered.
+     */
+    @Volatile
+    private var lastTaskFrameWasRecapture: Boolean = false
+
+    /** True when the last capture was answered from the helper's stored still (`capture-refused` then `recapture`). */
+    fun lastFrameWasRecapture(): Boolean = lastTaskFrameWasRecapture
+
+    /**
+     * F4: one picture of the owner's own screen, taken by this accessibility service.
+     *
+     * A run in Foreground mode has no virtual display, so its `captureTaskFrame` answered `no_task_device` and the
+     * OCR/vision fallback had nothing to look at (VIVO-FINDINGS-1123PM: "前台模式没有任何画面"). The accessibility
+     * service may take that picture itself once its config declares `canTakeScreenshot` — which it now does — and
+     * this is the one channel a main-screen run can use.
+     *
+     * Mika's route (`ScreenAccessibility.kt:169-212`, Apache-2.0): `takeScreenshot(DEFAULT_DISPLAY)` on the service,
+     * wrap the buffer, and treat the platform's secure-window code as "this page cannot be captured" rather than as
+     * an error to retry. It waits at most a few seconds: a screenshot is not something the next model call should
+     * queue behind.
+     *
+     * The refusal is recorded on the same `lastTaskFrameRefusal` field the virtual path uses, so the fallback's
+     * `outcome=no_capture why=…` line is meaningful for both.
+     */
+    suspend fun captureMainScreenPng(timeoutMs: Long = 3_000): ByteArray? = captureScreenPng(MAIN_DISPLAY_ID, timeoutMs)
+
+    /**
+     * A picture of [displayId] taken by this accessibility service.
+     *
+     * VD-1124 §4: the same route is the fallback for a *virtual* display whose still capture failed (`frame` timed
+     * out while the stream was fine). `AccessibilityService.takeScreenshot` can address a display, and the service
+     * is granted that capability by its config, so this is a second, independent image source rather than a second
+     * policy: the bytes still go through the caller's `FrameSample` judgement.
+     */
+    suspend fun captureScreenPng(displayId: Int, timeoutMs: Long = 3_000): ByteArray? {
+        val shot = mainScreenShot(displayId, timeoutMs)
+        if (shot == null) {
+            if (lastTaskFrameRefusal == "none") lastTaskFrameRefusal = "screenshot_unavailable"
+            return null
+        }
+        lastTaskFrameRefusal = "none"
+        return shot
+    }
+
+    /**
+     * The screenshot itself, as PNG bytes.
+     *
+     * `takeScreenshot` is asynchronous and its callbacks arrive on the main executor; this waits on a latch off the
+     * main thread (the caller is the loop's own thread). A secure window, an interval refusal and "no service" are
+     * all reported as null with a reason on `lastTaskFrameRefusal`.
+     */
+    private suspend fun mainScreenShot(displayId: Int, timeoutMs: Long): ByteArray? {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+            lastTaskFrameRefusal = "screenshot_unsupported"
+            return null
+        }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val result = java.util.concurrent.atomic.AtomicReference<ByteArray?>()
+        val reason = java.util.concurrent.atomic.AtomicReference("timeout")
+        // §7 review: the callback arrives on the main executor and may land *after* this wait has timed out. It must
+        // then not write a refusal — or a picture — that belongs to the next capture. Each attempt owns an id, and
+        // only the attempt that is still the current one may publish anything.
+        val attempt = java.util.concurrent.atomic.AtomicLong()
+        val mine = screenshotAttempt.incrementAndGet()
+        attempt.set(mine)
+        val callback = object : TakeScreenshotCallback {
+            override fun onSuccess(result0: ScreenshotResult) {
+                val png = runCatching {
+                    result0.hardwareBuffer.use { buffer ->
+                        val hardware = android.graphics.Bitmap.wrapHardwareBuffer(buffer, result0.colorSpace)
+                            ?: return@runCatching null
+                        val software = hardware.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                        hardware.recycle()
+                        val out = java.io.ByteArrayOutputStream()
+                        software.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                        software.recycle()
+                        out.toByteArray()
+                    }
+                }.getOrNull()
+                if (png == null) reason.set("screenshot_decode_failed") else result.set(png)
+                latch.countDown()
+            }
+
+            override fun onFailure(errorCode: Int) {
+                reason.set(
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                        errorCode == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW
+                    ) {
+                        "screenshot_secure"
+                    } else {
+                        "screenshot_error_$errorCode"
+                    },
+                )
+                latch.countDown()
+            }
+        }
+        runCatching {
+            takeScreenshot(displayId, mainExecutor, callback)
+        }.onFailure { reason.set("screenshot_unavailable") }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+        val png = result.get()
+        // Publish the outcome only for the newest attempt: an older attempt's late failure must not describe a screen
+        // that has already been captured again, and must not clear a newer one's success either.
+        if (screenshotAttempt.get() == mine) {
+            if (png == null) lastTaskFrameRefusal = reason.get()
+        }
+        return png
+    }
+
+    /** The newest screenshot attempt; a late callback from an older one is ignored when it publishes its verdict. */
+    private val screenshotAttempt = java.util.concurrent.atomic.AtomicLong()
 
     /**
      * The reason the last fallback capture had no picture, for the OCR fallback's log line.
@@ -1323,7 +1510,7 @@ class M0cService : AccessibilityService() {
      * exactly what is stale in both cases.
      */
     fun virtualDisplayHealthy(lease: dev.pocketagent.m0c.display.VirtualDisplayLease): Boolean {
-        if (taskDevice == null) return false
+        if (deviceFor(lease) == null) return false
         val current = displayLeases[lease.displayId] ?: return false
         if (current.leaseId != lease.leaseId) return false
         val observation = runCatching { observeStageDisplay(lease.displayId, "health", 0L) }.getOrNull() ?: return false
@@ -1348,17 +1535,15 @@ class M0cService : AccessibilityService() {
      * the helper's capture channel; the run calls it before the loop starts, so it cannot race an OCR step capture.
      */
     suspend fun captureTaskFrameAny(displayId: Int, timeoutMs: Long = 2_000): ByteArray? {
-        val device = taskDevice ?: return null
         val lease = displayLeases[displayId] ?: return null
         if (lease.binding.displayId != displayId) return null
-        return device.captureAnyPng(
-            dev.pocketagent.m0c.display.VirtualDisplayLease(
-                displayId = displayId,
-                leaseId = lease.leaseId,
-                connection = dev.pocketagent.m0c.display.DebugConnectionId(lease.leaseId),
-            ),
-            timeoutMs = timeoutMs,
+        val identity = dev.pocketagent.m0c.display.VirtualDisplayLease(
+            displayId = displayId,
+            leaseId = lease.leaseId,
+            connection = dev.pocketagent.m0c.display.DebugConnectionId(lease.leaseId),
         )
+        val device = deviceFor(identity) ?: return null
+        return device.captureAnyPng(identity, timeoutMs = timeoutMs)
     }
 
     /**
@@ -1370,21 +1555,21 @@ class M0cService : AccessibilityService() {
     suspend fun startTaskStream(
         lease: dev.pocketagent.m0c.display.VirtualDisplayLease?,
         fps: Int,
-    ): Int? = lease?.let { taskDevice?.startStream(it, fps) }
+    ): Int? = lease?.let { deviceFor(it)?.startStream(it, fps) }
 
     /** M01b: the owner changed the frame rate; the helper caps it at the panel and encoder. */
     suspend fun setTaskStreamFps(
         lease: dev.pocketagent.m0c.display.VirtualDisplayLease?,
         fps: Int,
-    ): Int? = lease?.let { taskDevice?.setStreamFps(it, fps) }
+    ): Int? = lease?.let { deviceFor(it)?.setStreamFps(it, fps) }
 
     /** M01b: asks for an immediate key frame after a UI surface attached. */
     suspend fun requestTaskKeyFrame(lease: dev.pocketagent.m0c.display.VirtualDisplayLease?): Boolean =
-        lease?.let { taskDevice?.requestKeyFrame(it) } ?: false
+        lease?.let { deviceFor(it)?.requestKeyFrame(it) } ?: false
 
     /** M01b: tells the encoder to stop; fire-and-forget, the display release closes the helper anyway. */
     fun sendTaskStreamStop(lease: dev.pocketagent.m0c.display.VirtualDisplayLease?) {
-        lease?.let { taskDevice?.sendStreamStop(it) }
+        lease?.let { deviceFor(it)?.sendStreamStop(it) }
     }
 
     /**
@@ -1400,6 +1585,25 @@ class M0cService : AccessibilityService() {
 
     /** The shell this process has, or null when there is no pairing. Read by the care facade. */
     fun shell(): dev.pocketagent.m0c.display.ShellTransport? = shellTransport
+
+    /**
+     * Drops the installed shell because its channel is gone, and publishes that.
+     *
+     * One place for "the transport is not the truth any more": pairing loss, a failed probe, a disconnect and forget
+     * all have to leave the same state, or one of them will keep answering Ready for a dead link (F10).
+     */
+    fun clearShellTransport(why: String) {
+        val had = shellTransport
+        shellTransport = null
+        if (had != null) Log.i(TAG, "shell cleared reason=$why")
+        recorder.record("transport-cleared", mapOf("reason" to why))
+        // The link reports itself, too: the pages and the notifications read the same state.
+        runCatching {
+            dev.pocketagent.m0c.display.VdPairing.current()?.onDisconnected(
+                dev.pocketagent.m0c.display.DebugDisconnectReason.LINK_FAILED,
+            )
+        }
+    }
 
     /** Installs the shell a virtual display may be launched through. Null disarms every later launch. */
     fun setShellTransport(transport: dev.pocketagent.m0c.display.ShellTransport?) {
@@ -1504,8 +1708,22 @@ class M0cService : AccessibilityService() {
             return false
         }
         val now = System.currentTimeMillis()
-        // A shell that is already installed needs no arming at all: this is the answer a second caller wants.
-        if (shellTransport != null) return true
+        // A shell that is already installed is *probed*, not trusted because the object is non-null.
+        //
+        // F10: the owner typed a wrong pairing code, the app said "paired", and the status bar said it was not.
+        // The object outlives the connection it was built on, so "there is a transport" answered "yes" long after
+        // the channel was dead. One cheap command is the only evidence that counts; a failed probe drops the
+        // object and falls through to a fresh attempt, which is the reconnect the review asked for.
+        val installed = shellTransport
+        if (installed != null) {
+            val alive = runCatching { installed.exec("id", timeoutMs = PROBE_TIMEOUT_MS) }
+                .getOrNull()
+                ?.let { dev.pocketagent.m0c.display.ArmPolicy.isShellIdentity(it) } == true
+            if (alive) return true
+            Log.w(TAG, "transport-arm installed shell is dead; dropping it and reconnecting")
+            recorder.record("transport-arm", mapOf("ok" to false, "reason" to "installed_shell_dead"))
+            clearShellTransport("probe_failed")
+        }
         val mine = ArmAttempt(now)
         val existing = synchronized(this) {
             armAttempt ?: mine.also { armAttempt = it }
@@ -1660,7 +1878,11 @@ class M0cService : AccessibilityService() {
                     helperJarProvider = { helperJarBytes() },
                     displaySpec = mainDisplaySpec(),
                     log = { line -> android.util.Log.i("M0C", line) },
-                ).also { taskDevice = it }
+                ).also { device ->
+                    taskDevice = device
+                    // Registered per lease when the display is created; the closure only exposes the instance.
+                    device.onLeaseCreated = { lease -> devicesByLease[lease.leaseId] = device }
+                }
             },
             register = { displayId, leaseId, transport ->
                 registerVirtualDisplay(displayId, leaseId, transport)
@@ -1697,6 +1919,67 @@ class M0cService : AccessibilityService() {
      * than something to work around: the caller gets an exception and the create fails closed.
      */
     fun helperJarBytes(): ByteArray = assets.open(HELPER_ASSET).use { it.readBytes() }
+
+    /**
+     * Pushes the small atms launch helper once per shell.
+     *
+     * The same dex the display helper runs from, copied to its own path so a launch never depends on a display
+     * having been made. A failed push is not fatal: the caller falls back to `am start --display`, and the log says
+     * which route answered.
+     */
+    /** Where an atms launch ended up, as far as this shell can see before its deadline. */
+    private enum class Landing { Visible, OnMain, Unknown }
+
+    /**
+     * Waits for the launched task to appear on [display], up to [LANDING_DEADLINE_MS].
+     *
+     * Reads the platform's own per-display front window. A task that appears on the owner's display is reported as
+     * such — the caller must not relaunch, because a second `am start` is a second launch of the same app (and, on
+     * the phone measured, a second chance to land in front of the owner).
+     */
+    private fun pollLanding(
+        transport: dev.pocketagent.m0c.display.ShellTransport,
+        display: Int,
+        pkg: String,
+    ): Landing {
+        val deadline = System.currentTimeMillis() + LANDING_DEADLINE_MS
+        var sawMain = false
+        while (System.currentTimeMillis() < deadline) {
+            val dump = runCatching { transport.exec("dumpsys activity activities", 8_000) }.getOrNull()
+            if (dump != null) {
+                val here = dev.pocketagent.m0c.display.MainScreenUse.frontOnMain(dump, display)
+                if (here == pkg) return Landing.Visible
+                val owner = dev.pocketagent.m0c.display.MainScreenUse.frontOnMain(dump, MAIN_DISPLAY_ID)
+                if (owner == pkg) sawMain = true
+            }
+            Thread.sleep(LANDING_POLL_MS)
+        }
+        return if (sawMain) Landing.OnMain else Landing.Unknown
+    }
+
+    /**
+     * Makes sure the launch helper for this build is on the shell, and returns its path.
+     *
+     * The path names the content hash: two builds that happen to have the same byte size are still two versions, and
+     * the old size check would have kept the previous dex forever (§2 review). A file that is already there is the
+     * same build by definition, so the push is skipped — but the *name* is what decides that, never a stat of a
+     * fixed path.
+     */
+    private fun ensureLaunchHelper(transport: dev.pocketagent.m0c.display.ShellTransport): String? {
+        val bytes = runCatching { assets.open(LAUNCH_ASSET).use { it.readBytes() } }.getOrNull() ?: return null
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+        val path = dev.pocketagent.m0c.display.LeaseLaunch.probeJarPathFor(hash)
+        val present = runCatching {
+            transport.exec("stat -c %s $path 2>/dev/null", 3_000).trim().toLongOrNull()
+        }.getOrNull()
+        if (present == bytes.size.toLong()) return path
+        return runCatching {
+            transport.pushFile(path, bytes, timeoutMs = 20_000)
+            path
+        }.onFailure { Log.w(TAG, "launch-helper push failed: ${it.javaClass.simpleName}") }.getOrNull()
+    }
 
     /** Where [dev.pocketagent.m0c.display.pairing.Pairing] keeps the key and certificate it must present again. */
     private fun pairingStoreDir(): String =
@@ -1778,7 +2061,21 @@ class M0cService : AccessibilityService() {
      * all return false — the caller hands the task back with `launch_refused`. There is deliberately no fallback to
      * starting on the main display: that is how a task silently ends up observing a screen it never launched on.
      */
+    /**
+     * The reason the last [launchOnTaskDisplay] refused, or null when it launched.
+     *
+     * §2 review: "the owner is using it" kept collapsing into `false`, which every caller read as "could not open".
+     * The service already knows which refusal it made; this is that answer, and the session turns it into the
+     * structured [dev.pocketagent.agent.DegradeCause.IN_USE_ON_MAIN] notice.
+     */
+    @Volatile
+    private var lastLaunchRefusal: String? = null
+
+    /** Why the last launch did not happen, in the service's own words; null when it did. */
+    fun launchRefusal(): String? = lastLaunchRefusal
+
     fun launchOnTaskDisplay(pkg: String, activity: String): Boolean {
+        lastLaunchRefusal = null
         val display = taskDisplayId()
         if (display == MAIN_DISPLAY_ID) return false
         val lease = displayLeases[display]
@@ -1792,11 +2089,71 @@ class M0cService : AccessibilityService() {
             ownPackage = packageName,
         )
         if (refusal != null) {
+            lastLaunchRefusal = refusal.name.lowercase()
             Log.w(TAG, "launch-refused display=$display reason=$refusal")
             recorder.record("launch-refused", mapOf("display" to display, "reason" to refusal.name.lowercase()))
             return false
         }
         val transport = lease!!.transport!!
+        // The owner using this app in front of them is not a launch to interrupt (Mika inUseOnMainScreen).
+        // Asked of the owner's display's focused window — a field that means what it says — rather than of the
+        // order of a task list, which AOSP has printed both ways.
+        val ownerFront = runCatching { transport.exec("dumpsys activity activities", 8_000) }
+            .getOrNull()
+            ?.let { dev.pocketagent.m0c.display.MainScreenUse.frontOnMain(it, MAIN_DISPLAY_ID) }
+        if (dev.pocketagent.m0c.display.MainScreenUse.judge(ownerFront, pkg) ==
+            dev.pocketagent.m0c.display.MainScreenUse.Verdict.IN_USE
+        ) {
+            lastLaunchRefusal = LAUNCH_IN_USE_ON_MAIN
+            Log.i(TAG, "launch-refused display=$display pkg=$pkg reason=in_use_on_main")
+            recorder.record("launch-refused", mapOf("display" to display, "reason" to "in_use_on_main"))
+            return false
+        }
+        // atms first: `am start --display` exits 0 on some builds while printing "Error:", and on vivo a cold
+        // launch through it landed on the owner's screen. The helper prints exactly one LAUNCH line.
+        val helperPath = runCatching { ensureLaunchHelper(transport) }.getOrNull()
+        val viaAtms = if (helperPath == null) null else runCatching {
+            transport.exec(
+                dev.pocketagent.m0c.display.LeaseLaunch.atmsCommand(display, pkg, activity, helperPath),
+                20_000,
+            )
+        }.getOrNull()
+        if (viaAtms != null && viaAtms.contains("LAUNCH result=")) {
+            val code = viaAtms.substringAfter("LAUNCH result=").takeWhile { it.isDigit() || it == '-' }.toIntOrNull()
+            Log.i(TAG, "launch display=$display via=atms code=$code pkg=$pkg")
+            recorder.record("launch", mapOf("display" to display, "via" to "atms", "code" to code))
+            // §2 review: a non-negative atms code is the platform *accepting* the intent, not proof the task landed
+            // here. Only the screen's own front window is proof — the same check the launch verifier already makes
+            // for `am start`. A task that went to display 0 instead is the escape case (§3), not a success.
+            if (code != null && code >= 0) {
+                // §3 review: one 600 ms sample is too short for a cold start (Taobao's welcome page), and the old
+                // fall-through then ran `am start` again — a second launch of the same app. Poll to a deadline
+                // instead. When the platform's own report says the task landed on display 0, that is the escape case
+                // (§3), not a reason to launch again: report it and stop.
+                val landing = pollLanding(transport, display, pkg)
+                recorder.record(
+                    "launch",
+                    mapOf("display" to display, "via" to "atms", "landing" to landing.toString()),
+                )
+                when (landing) {
+                    Landing.Visible -> return true
+                    Landing.OnMain -> {
+                        Log.w(TAG, "launch display=$display atms landed on the owner's screen; not relaunching")
+                        recorder.record("launch-refused", mapOf("display" to display, "reason" to "landed_on_main"))
+                        return false
+                    }
+                    // The deadline passed with nothing to read: never relaunch (the app is probably opening), and
+                    // let the caller's read decide — the escape watcher (§3) is what names a task that went away.
+                    Landing.Unknown -> {
+                        Log.w(TAG, "launch display=$display atms unconfirmed before deadline; not relaunching")
+                        recorder.record("launch", mapOf("display" to display, "via" to "atms", "landing" to "unconfirmed"))
+                        return true
+                    }
+                }
+            }
+        } else {
+            Log.i(TAG, "launch display=$display via=atms unavailable ${viaAtms?.take(120)?.replace('\n', ' ')}")
+        }
         val output = runCatching { transport.exec(command, timeoutMs = 20_000) }.getOrElse {
             Log.w(TAG, "launch-refused display=$display reason=shell_failed", it)
             recorder.record("launch-refused", mapOf("display" to display, "reason" to "shell_failed"))

@@ -79,7 +79,8 @@ object Readiness {
         // A screen lock is what the approval page falls back to; fingerprint is optional on top of it.
         Need.Unlock -> ctx.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
         Need.Notifications -> Build.VERSION.SDK_INT < 33 || ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        Need.Pairing -> VdLink.paired()
+        // Connecting is neither: the row says so itself, and the card must not pop in for the moment it takes.
+        Need.Pairing -> VdLink.link.let { it == VdLink.Link.Up || it == VdLink.Link.Connecting }
         Need.Battery -> ctx.getSystemService(android.os.PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) != false
         Need.Overlay -> Settings.canDrawOverlays(ctx)
     }
@@ -113,6 +114,7 @@ object Readiness {
                 },
             )
         }
+        scope.launch { VdLink.links.collect { refresh() } }
         // The model key is ours, so it reaches us as a preference change rather than a system event.
         ctx.getSharedPreferences("llm", Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener { _, _ -> refresh() }
         runCatching {
@@ -220,10 +222,23 @@ private fun Context.findActivity(): android.app.Activity? {
 }
 
 @Composable
-internal fun needTitle(n: Need) = stringResource(when (n) {
+internal fun needTitle(n: Need, link: VdLink.Link) = stringResource(when (n) {
     Need.Accessibility -> R.string.need_access; Need.Model -> R.string.need_model; Need.Unlock -> R.string.need_unlock; Need.Notifications -> R.string.need_notify; Need.Network -> R.string.need_network
-    Need.Pairing -> R.string.need_pairing; Need.Battery -> R.string.need_battery; Need.Overlay -> R.string.need_overlay
+    Need.Pairing -> when (link) {
+        VdLink.Link.Down -> R.string.need_pairing_down
+        VdLink.Link.Connecting -> R.string.need_pairing_connecting
+        else -> R.string.need_pairing
+    }
+    Need.Battery -> R.string.need_battery; Need.Overlay -> R.string.need_overlay
 })
+
+@Composable
+internal fun vdLink(): VdLink.Link = VdLink.links.collectAsState(VdLink.link).value
+
+/** Ticked means true right now: a pairing that is not connected has no tick. [link] is read by the caller, once and always. */
+internal fun needOk(n: Need, missing: List<Need>, link: VdLink.Link): Boolean = n !in missing && (n != Need.Pairing || link == VdLink.Link.Up)
+
+internal fun needFix(n: Need, link: VdLink.Link): Int = if (n == Need.Pairing && link == VdLink.Link.Down) R.string.mode_reconnect else R.string.need_fix
 
 @Composable
 private fun needWhy(n: Need) = stringResource(when (n) {
@@ -235,15 +250,16 @@ private fun needWhy(n: Need) = stringResource(when (n) {
 @Composable
 fun NeedRows(missing: List<Need>, fix: (Need) -> Unit) {
     val t = tint
+    val link = vdLink()
     checklist.forEachIndexed { i, n ->
-        val ok = n !in missing
-        SettingRow(needTitle(n), sub = needWhy(n), last = i == checklist.lastIndex, chevron = false,
+        val ok = needOk(n, missing, link)
+        SettingRow(needTitle(n, link), sub = needWhy(n), last = i == checklist.lastIndex, chevron = false,
             leading = { StatusMark(ok) },
             trailing = {
-                if (!ok) BasicText(stringResource(R.string.need_fix), Modifier.padding(start = 8.dp).clip(CircleShape).background(t.blueSoft)
+                if (n in missing) BasicText(stringResource(needFix(n, link)), Modifier.padding(start = 8.dp).clip(CircleShape).background(t.blueSoft)
                     .padding(horizontal = 12.dp, vertical = 6.dp), style = TextStyle(color = t.blueText, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
             },
-            onClick = if (ok) null else ({ fix(n) }))
+            onClick = if (n in missing) ({ fix(n) }) else null)
     }
 }
 
@@ -252,8 +268,9 @@ fun NeedRows(missing: List<Need>, fix: (Need) -> Unit) {
 fun SetupPage(onBack: () -> Unit, openModel: () -> Unit, openPairing: (() -> Unit)? = null) {
     val missing = rememberMissing()
     val fix = rememberFixer(openModel, openPairing)
+    val link = vdLink()
     GroupedPage(stringResource(R.string.setup_title), onBack) {
-        Section(footer = stringResource(if (missing.none { it in checklist && it !in optionalNeeds }) R.string.setup_all_ok else R.string.setup_footer)) { NeedRows(missing, fix) }
+        Section(footer = stringResource(if (checklist.all { it in optionalNeeds || needOk(it, missing, link) }) R.string.setup_all_ok else R.string.setup_footer)) { NeedRows(missing, fix) }
     }
 }
 

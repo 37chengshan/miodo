@@ -67,6 +67,16 @@ enum class LoopHandback {
     /** No readable screen for the task's app (closed, or no longer foreground). */
     NO_VIEW,
 
+    /**
+     * The screen is readable and belongs to an app this run may not act on (TOOLS-1124 A1–A3).
+     *
+     * Its own value, not [NO_VIEW], because the two produce different sentences and one of them was a lie: on 5560 a
+     * tap handed the frame to `settings.intelligence`, this loop refused 30 readable reads, and the card told the
+     * owner that it could not read the screen of the app it had just read 30 times. Nothing was unreadable — the
+     * front was somebody else's app.
+     */
+    OTHER_APP_IN_FRONT,
+
     /** Dispatched but unverified: nothing may be retried, because a retry could repeat a real action. */
     UNCERTAIN,
 
@@ -108,6 +118,15 @@ enum class LoopHandback {
      * would leave them retrying a task that cannot work.
      */
     PROTECTED_SCREEN,
+
+    /**
+     * VD-1124 §3: the run's app moved to the owner's own display and could not be brought back.
+     *
+     * Two attempts are made first (PhoneGo 6be6d1f, counted as attempts because a successful pull is undone by the
+     * next keystroke). After that the owner is told which app escaped and takes over — following it onto their
+     * screen would act where they are reading.
+     */
+    ESCAPED_TO_MAIN,
 }
 
 /**
@@ -248,6 +267,17 @@ internal class DisplayAgentLoop(
      * and OCR both produced nothing, and only when its own provider resolution says a picture may be asked about.
      */
     private val vision: dev.pocketagent.agent.vision.VisionFallback? = null,
+    /**
+     * VD-1124 §3: what to do when the run's app is on the owner's display instead of this one.
+     *
+     * Called before every read, with the shell's own task listing. It returns [EscapedApp.Verdict.Fine] when there
+     * is nothing to do, [EscapedApp.Verdict.PullBack] when the caller moved the task home (the read in hand was
+     * taken on a display the app has left, so it is dropped), and [EscapedApp.Verdict.GaveUp] when the attempt
+     * budget is spent — the run is then handed back with the cause instead of following the app.
+     *
+     * Null (the default) is a run with no device layer, a run on the owner's own screen, and every replay.
+     */
+    private val watchForEscape: (() -> EscapedApp.Verdict)? = null,
     /** M06b: the capture bound to the current observation, asked once per turn for a vision-only screen. */
     private val visionBound: (suspend (dev.pocketagent.contracts.Observation) -> dev.pocketagent.agent.vision.FrameOutcome?)? = null,
     /** M06b: the display lease the run holds; the gate refuses a picture without it. */
@@ -315,8 +345,27 @@ internal class DisplayAgentLoop(
      * "vd-0" made a send's DISPATCHED look COMPLETED by the earlier stage's entry. Defaulted for single loops.
      */
     private val actionIdPrefix: String = "vd",
+    /**
+     * This app's own package, so the agent never adopts its own UI (TOOLS-1124 A1–A3).
+     *
+     * Null keeps every existing caller and test unchanged: `AllowedPackages` then skips only that one rule, which is
+     * the pre-existing behaviour for a host that has no window of its own on the task's screen.
+     */
+    private val ownPackage: String? = null,
 ) {
     private val elapsed = PausableClock(clock)
+
+    /**
+     * The packages this run may act on (TOOLS-1124 A1–A3).
+     *
+     * Seeded with the task's target and grown only on evidence — one of our own dispatched actions, then a different
+     * package in front on the same display — so a tap that opens another package's activity is followed and the
+     * owner's own app switch is not. See [AllowedPackages] for the rules and the measured failure they come from.
+     */
+    private val allowedPackages = AllowedPackages(
+        target = packageName,
+        ownPackage = ownPackage,
+    )
 
     /** M06b: the proven frame for the current turn, if this turn is a vision-only screen. */
     private var visionFrame: dev.pocketagent.agent.vision.FrameOutcome? = null
@@ -402,6 +451,26 @@ internal class DisplayAgentLoop(
         readScreen = { observe() },
         clock = clock,
     )
+    /**
+     * The name [AllowedPackages] judges evidence by, taken from the request that was actually dispatched.
+     *
+     * Never from the model's own wording: a request that says "wait" changed nothing on screen, and using it as the
+     * cause of the next foreground change would adopt whatever the owner did in between.
+     */
+    private fun toolNameOf(request: dev.pocketagent.contracts.ActionRequest?): String = when (request?.params) {
+        is dev.pocketagent.contracts.ActionParams.Tap -> "tap"
+        is dev.pocketagent.contracts.ActionParams.TapAt -> "tap_text"
+        dev.pocketagent.contracts.ActionParams.LongPress -> "long_press"
+        is dev.pocketagent.contracts.ActionParams.SetText -> "type"
+        is dev.pocketagent.contracts.ActionParams.EditorAction -> "press_key"
+        is dev.pocketagent.contracts.ActionParams.Scroll -> "scroll"
+        is dev.pocketagent.contracts.ActionParams.Swipe -> "swipe"
+        dev.pocketagent.contracts.ActionParams.Back -> "back"
+        is dev.pocketagent.contracts.ActionParams.Key -> "press_key"
+        is dev.pocketagent.contracts.ActionParams.System -> "system"
+        null -> "none"
+    }
+
     private val startAt = elapsed.budgetNow()
 
     /**
@@ -494,6 +563,29 @@ internal class DisplayAgentLoop(
 
             // A settled screen from the previous turn is reused: the effect verdict already read it, and reading
             // the tree twice for one moment is both slower and a chance for the two reads to disagree.
+            // VD-1124 §3: the app may have left this display between turns (a NEW_TASK page, a deep link, the
+            // platform's own launch decision). The listing is read *before* the screen, because every read taken
+            // while the app is elsewhere describes a display it is no longer on.
+            when (val escape = watchForEscape?.invoke()) {
+                is EscapedApp.Verdict.Moved -> {
+                    // The app is home again, but everything in hand was read from the display it had left. Both the
+                    // pending observation and this turn's read would describe the wrong screen, so the loop starts
+                    // a fresh iteration instead of planning against them.
+                    pendingObservation = null
+                    continue
+                }
+                is EscapedApp.Verdict.PullBack -> {
+                    // The move did not land: this display has no app to read. Reading it and planning against an
+                    // empty screen is how a run acts on nothing; skip the turn and let the next judgement spend the
+                    // remaining attempt (the cap then ends the run with the cause).
+                    pendingObservation = null
+                    continue
+                }
+                EscapedApp.Verdict.GaveUp ->
+                    return LoopResult.HandedBack(LoopHandback.ESCAPED_TO_MAIN, detail = "vd-escape")
+                else -> Unit
+            }
+
             // M02: the loop is looking at the screen now. A reused observation still means "this is what the run
             // is working on", which is what the card says.
             progress.post(RunPhase.ReadingScreen)
@@ -503,7 +595,7 @@ internal class DisplayAgentLoop(
             // repainting, or has not been handed to the accessibility service yet reads empty for a moment, and
             // the picture pass or the "unreadable" wait it would otherwise trigger costs far more (Mika 2fa4e1a3,
             // narrowed by 82b08529: a window the system reports unreadable is not retried).
-            observation = BlankReadRetry.read(observation, packageName, displayId, blankRetryPause) { observe() }
+            observation = BlankReadRetry.read(observation, allowedPackages.current(), displayId, blankRetryPause) { observe() }
             // M06b: the locate re-validates against this very observation; a frame from another turn is refused.
             visionObservation = observation
             visionFrame = null
@@ -528,6 +620,19 @@ internal class DisplayAgentLoop(
             }
 
 
+            // TOOLS-1124 A1–A3: a switch our own action caused makes its package part of this run, so the view below
+            // can be built for it. This is the measured 5560 case — Settings → settings.intelligence after one tap —
+            // and it is deliberately evidence-gated: see AllowedPackages for why the owner's own switch is not ours.
+            // Nothing here relaxes admission or the blocklist; both answer "can this be read" before we ask "may this
+            // run act on it".
+            allowedPackages.adoptable(observation, displayId)?.let { adopted ->
+                allowedPackages.adopt(adopted)
+                // A log line, not a step: the card's rows are the task's own progress and the owner's copy comes
+                // from the copy table. "Followed into X" is a mechanic, and a mechanic written here would be text
+                // the owner never asked to read (VIVO F9).
+                DisplayPlanningView.logger("allow-adopt pkg=$adopted display=$displayId")
+            }
+
             // Something that is not the task's app is drawn over it: reported once, and never counted as one of
             // the route's steps (it is something in the way, not something the task does).
             val interruption = interruptionOver(observation)
@@ -539,7 +644,7 @@ internal class DisplayAgentLoop(
             // A screen mid-transition (the page a tap left sliding out, the new one not laid out yet) has nothing
             // visible to act on. That is a moment, not a verdict: let it settle, and hand back only when it stays
             // unreadable. It does not count toward "the screen stopped changing" either.
-            var view = DisplayPlanningView.from(observation, displayId, packageName)
+            var view = DisplayPlanningView.from(observation, displayId, allowedPackages.current())
             // The tree could not describe this screen. On Android 14 that is a page whose window hands out no root
             // (accessibilityDataSensitive), and the answer is the picture: Mika's route, which we take. Only a
             // screen with nothing on it at all reaches NO_VIEW now.
@@ -583,6 +688,18 @@ internal class DisplayAgentLoop(
                 firstViewSeen = true
             }
             if (view == null) {
+                // Readable, but not ours to act on (TOOLS-1124 A1–A3). Checked before every other view==null reason:
+                // the tree refused for *this* cause and nothing about it is a transient (a picture pass cannot make
+                // the front app ours, and waiting cannot either). Counting it as NO_VIEW is the sentence this value
+                // exists to retire — on 5560 the card said it could not read a screen it had read 30 times.
+                if (!fromText && DisplayPlanningView.refusal() ==
+                    DisplayPlanningView.Companion.Refusal.OTHER_APP_IN_FRONT
+                ) {
+                    return LoopResult.HandedBack(
+                        LoopHandback.OTHER_APP_IN_FRONT,
+                        detail = dev.pocketagent.engine.ObservationFacts.foregroundPackage(observation),
+                    )
+                }
                 // A page that exists and is drawn but has nothing to act on yet is not the same failure as a
                 // screen that cannot be read at all. The first is a list still loading (the device's Wi-Fi page
                 // showed three nodes and then a full list), and waiting is correct; the second is what NO_VIEW
@@ -906,6 +1023,13 @@ internal class DisplayAgentLoop(
                 is DisplayStepResult.Submitted -> {
                     turns++
                     dispatched = true
+                    // TOOLS-1124 A1–A3: the evidence a later hand-off needs. Recorded for a *completed* dispatch
+                    // only — a refused or stale action never touched the phone, and a switch after it would not be
+                    // this run's doing. The tool name is taken from the request's params, so "wait" and "done" (which
+                    // cannot hand the front to anything) never count.
+                    if (result.flow.state == TaskState.COMPLETED) {
+                        allowedPackages.noteDispatched(toolNameOf(result.request), displayId)
+                    }
                     val send = result.request?.let {
                         dev.pocketagent.agent.crossapp.SendEvidence.isSendClass(it, observation)
                     } == true

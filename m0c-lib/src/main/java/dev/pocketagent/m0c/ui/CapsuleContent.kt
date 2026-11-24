@@ -81,7 +81,8 @@ data class Fact(val label: String, val value: String?)
 sealed interface CapsuleState {
     data object Hidden : CapsuleState
     /** A step under way; index/total (1-based) show as "2/4" when total > 0. */
-    data class Working(val step: String, val index: Int = 0, val total: Int = 0) : CapsuleState
+    /** [needsYou]: the task waits for the owner, so the bubble leads to the app instead of stopping it. */
+    data class Working(val step: String, val index: Int = 0, val total: Int = 0, val needsYou: Boolean = false) : CapsuleState
     /** The task ended: ok = done, otherwise failed or stopped. Shown briefly, then the capsule goes. */
     data class Finished(val ok: Boolean, val text: String) : CapsuleState
     /** [send] false: a sensitive tap that sends nothing; the title says "check before tapping". */
@@ -98,6 +99,7 @@ fun Capsule(
     onAllow: () -> Unit,
     onDeny: () -> Unit,
     onStop: () -> Unit,
+    onOpen: () -> Unit = {},
     onButtonPlaced: (CapsuleButton, LayoutCoordinates) -> Unit = { _, _ -> },
     onBallDrag: (Float) -> Unit = {},
     maxCardWidth: androidx.compose.ui.unit.Dp = Size.cardMaxWidth,
@@ -110,7 +112,8 @@ fun Capsule(
     LaunchedEffect(state is CapsuleState.Finished) { if (state is CapsuleState.Finished) capsuleBuzz(ctx, needsYou = false) }
     // The step bubble folds into the ball on a tap of the ball; a card asking for your yes always opens it.
     var folded by remember { mutableStateOf(false) }
-    LaunchedEffect(state is CapsuleState.Review) { if (state is CapsuleState.Review) folded = false }
+    val asksYou = state is CapsuleState.Review || (state as? CapsuleState.Working)?.needsYou == true
+    LaunchedEffect(asksYou) { if (asksYou) folded = false }
     // The card grows out of the ball, which sits at the end edge (right in LTR, left in RTL).
     val origin = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TransformOrigin(0f, 0f) else TransformOrigin(1f, 0f)
     // Transparent margin only for shadows: the whole window rectangle intercepts touches, so keep it minimal.
@@ -131,14 +134,14 @@ fun Capsule(
             exit = fadeOut(tween(Motion.CARD_OUT_MS)) + scaleOut(tween(Motion.CARD_OUT_MS), targetScale = 0.6f, transformOrigin = TransformOrigin(1f, 0.5f)),
         ) {
             when (state) {
-                is CapsuleState.Working -> StepBubble(state, onStop, onButtonPlaced)
+                is CapsuleState.Working -> StepBubble(state, onStop, onOpen, onButtonPlaced)
                 is CapsuleState.Finished -> EndBubble(state)
                 else -> Unit
             }
         }
         Spacer(Modifier.width(Space.s))
         Ball(
-            mode = when (state) { is CapsuleState.Review -> BallMode.Attention; is CapsuleState.Finished -> if (state.ok) BallMode.Done else BallMode.Failed; else -> BallMode.Working },
+            mode = when (state) { is CapsuleState.Review -> BallMode.Attention; is CapsuleState.Finished -> if (state.ok) BallMode.Done else BallMode.Failed; is CapsuleState.Working -> if (state.needsYou) BallMode.Attention else BallMode.Working; else -> BallMode.Working },
             onTap = { if (state !is CapsuleState.Review) folded = !folded },
             onDrag = onBallDrag,
         )
@@ -146,7 +149,7 @@ fun Capsule(
 }
 
 @Composable
-private fun StepBubble(state: CapsuleState.Working, onStop: () -> Unit, onPlaced: (CapsuleButton, LayoutCoordinates) -> Unit) {
+private fun StepBubble(state: CapsuleState.Working, onStop: () -> Unit, onOpen: () -> Unit, onPlaced: (CapsuleButton, LayoutCoordinates) -> Unit) {
     val c = LocalCapsuleColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -177,7 +180,8 @@ private fun StepBubble(state: CapsuleState.Working, onStop: () -> Unit, onPlaced
             Spacer(Modifier.width(Space.s))
             BasicText("${state.index}/${state.total}", style = TextStyle(color = c.sub, fontSize = Type.caption, fontFeatureSettings = "tnum"))
         }
-        PlainButton(stringResource(R.string.capsule_stop), c.danger, onStop,
+        if (state.needsYou) PlainButton(stringResource(R.string.capsule_open), c.ink, onOpen, Modifier)
+        else PlainButton(stringResource(R.string.capsule_stop), c.danger, onStop,
             Modifier.onGloballyPositioned { onPlaced(CapsuleButton.STOP, it) })
     }
 }

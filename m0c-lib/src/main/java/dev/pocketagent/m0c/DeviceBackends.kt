@@ -806,6 +806,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
      * is `NOT_DISPATCHED`: nothing moved, and the loop may plan again against a screen it has re-read.
      */
     private fun commitSwipe(prep: SwipePreparation): InputCommit {
+        val putBack = service.letGestureThrough(prep.request.target.displayId)
         // The same "what is under the finger now" question a tap asks, at the point the gesture begins.
         val hit = hitTestRefusal(
             GesturePreparation(
@@ -816,16 +817,17 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                 kind = "swipe",
             ),
         )
-        hit?.let { return ImmediateCommit(it) }
+        hit?.let { putBack(); return ImmediateCommit(it) }
         val gestureId = service.dispatchSwipeAt(
             prep.fromX, prep.fromY, prep.toX, prep.toY, prep.request.target.displayId, prep.durationMs,
         )
         val sent = gestureId >= 0L
-        if (!sent) return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "swipe_unavailable"))
+        if (!sent) { putBack(); return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "swipe_unavailable")) }
         service.recordPhysicalEvent(prep.request, "swipe", sensitive = false)
         return object : InputCommit {
             override fun awaitResult(): ActionResult {
                 val completed = service.awaitGesture("swipe", gestureId)
+                putBack()
                 // An unacknowledged swipe is unknown, never "nothing happened": the finger may have moved the screen
                 // before the callback was lost, and telling the model it did not would make it swipe again.
                 return if (completed) {
@@ -911,7 +913,8 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         // The last question before the finger moves: what is drawn at this pixel *now*? A tap is
         // delivered by coordinate, so our own approval sheet, a system dialog or another app's
         // window can have arrived since the screen was observed, and the tap would land on it.
-        hitTestRefusal(prep)?.let { return ImmediateCommit(it) }
+        val putBack = service.letGestureThrough(prep.request.target.displayId)
+        hitTestRefusal(prep)?.let { putBack(); return ImmediateCommit(it) }
         // The kind decides how long the finger stays down: a "long_press" gesture that used the tap duration would
         // report a hold it never made.
         val holdMs = if (prep.kind == "long_press") M0cService.LONG_PRESS_MS else M0cService.TAP_MS
@@ -922,6 +925,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
             return object : InputCommit {
                 override fun awaitResult(): ActionResult {
                     val completed = service.awaitGesture(prep.kind, gestureId)
+                    putBack()
                     service.recorder.record(
                         "api-entry",
                         mapOf(
@@ -944,6 +948,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                 }
             }
         }
+        putBack()
         return ImmediateCommit(ActionResult(ActionStatus.NOT_DISPATCHED, "gesture_not_enqueued"))
     }
 

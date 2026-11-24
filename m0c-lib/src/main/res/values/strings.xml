@@ -5,6 +5,7 @@
     <string name="approval_title">Approval required</string>
     <string name="capsule_review_title">发送前核对</string>
     <string name="capsule_stop">停止</string>
+    <string name="capsule_open">去看看</string>
     <string name="capsule_allow">允许</string>
     <string name="capsule_deny">拒绝</string>
     <string name="capsule_fact_app">App</string>
@@ -61,4 +62,6 @@
     <string name="care_mute_title">干活时把被操作的 App 静音</string>
     <string name="care_mute_hint">结束时把声音还回去；被系统杀掉的话，下次打开还会还</string>
     <string name="care_mute_pending">上次有 App 没来得及恢复声音：%1$s</string>
+    <string name="vd_pair_connected">已连上，可以开始用了</string>
+    <string name="vd_pair_connected_hint">无线调试的 shell 已经答过一次探测</string>
 </resources>

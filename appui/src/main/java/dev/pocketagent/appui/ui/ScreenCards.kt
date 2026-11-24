@@ -55,7 +55,6 @@ import dev.pocketagent.agent.DegradeCause
 import dev.pocketagent.agent.DegradeNotice
 import dev.pocketagent.agent.RunMode
 import dev.pocketagent.agent.ScreenActual
-import dev.pocketagent.agent.ScreenReadiness
 import dev.pocketagent.agent.ScreenStatus
 import dev.pocketagent.agent.SessionNotice
 import dev.pocketagent.agent.SessionNoticeAction
@@ -95,22 +94,17 @@ fun ModeChip(status: ScreenStatus, onPair: () -> Unit) {
     LaunchedEffect(status) { mode = RunModePref.get(ctx) }
     var open by remember { mutableStateOf(false) }
     // The link's own state: what the pairing page says is what this says, with or without a task.
-    val link = VdLink.port?.state?.collectAsState()?.value
-    val readiness = when (link) {
-        is dev.pocketagent.m0c.display.DebugConnectionState.Ready -> ScreenReadiness.Ready
-        is dev.pocketagent.m0c.display.DebugConnectionState.Disconnected, dev.pocketagent.m0c.display.DebugConnectionState.Connecting -> ScreenReadiness.Disconnected
-        null, dev.pocketagent.m0c.display.DebugConnectionState.Unpaired, dev.pocketagent.m0c.display.DebugConnectionState.Pairing,
-        dev.pocketagent.m0c.display.DebugConnectionState.AuthorizationRevoked -> ScreenReadiness.NotPaired
-    }
+    val link = vdLink()
     val line = when {
         status.actual == ScreenActual.Virtual -> R.string.mode_now_virtual
         status.actual == ScreenActual.Main -> R.string.mode_now_main
         mode == RunMode.Foreground -> null
-        readiness == ScreenReadiness.NotPaired -> R.string.mode_not_paired
-        readiness == ScreenReadiness.Disconnected -> R.string.mode_disconnected
+        link == VdLink.Link.NotPaired -> R.string.mode_not_paired
+        link == VdLink.Link.Down -> R.string.mode_disconnected
+        link == VdLink.Link.Connecting -> R.string.mode_connecting
         else -> null
     }
-    val warn = mode != RunMode.Foreground && status.actual != ScreenActual.Virtual && readiness != ScreenReadiness.Ready
+    val warn = mode != RunMode.Foreground && status.actual != ScreenActual.Virtual && link != VdLink.Link.Up
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     val edge = with(LocalDensity.current) { COMPOSER_EDGE.roundToPx() }
     Box(Modifier.padding(start = COMPOSER_EDGE, bottom = 4.dp)) {
@@ -139,7 +133,7 @@ fun ModeChip(status: ScreenStatus, onPair: () -> Unit) {
                 }
                 if (warn) {
                     Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp).height(0.5.dp).background(t.line))
-                    BasicText(stringResource(if (readiness == ScreenReadiness.NotPaired) R.string.mode_pair else R.string.mode_reconnect),
+                    BasicText(stringResource(if (link == VdLink.Link.NotPaired) R.string.mode_pair else R.string.mode_reconnect),
                         Modifier.fillMaxWidth().clickable(role = Role.Button) { open = false; onPair() }.padding(horizontal = 18.dp, vertical = 12.dp), style = TextStyle(color = t.blueText, fontSize = IosType.body))
                 }
             }
@@ -183,6 +177,7 @@ private fun degradeTitle(c: DegradeCause) = when (c) {
     DegradeCause.DISCONNECTED -> R.string.degrade_disconnected
     DegradeCause.CREATE_FAILED -> R.string.degrade_create_failed
     DegradeCause.ESCAPED_TO_MAIN -> R.string.degrade_escaped
+    DegradeCause.IN_USE_ON_MAIN -> R.string.degrade_in_use
     DegradeCause.APP_CLOSED_BY_SYSTEM -> R.string.degrade_closed
     DegradeCause.NO_PICTURE -> R.string.degrade_no_picture
 }
@@ -190,6 +185,7 @@ private fun degradeTitle(c: DegradeCause) = when (c) {
 private fun degradeVerdict(c: DegradeCause) = when (c) {
     DegradeCause.NOT_PAIRED, DegradeCause.DISCONNECTED, DegradeCause.CREATE_FAILED -> R.string.degrade_stopped
     DegradeCause.ESCAPED_TO_MAIN -> R.string.degrade_escaped_is
+    DegradeCause.IN_USE_ON_MAIN -> R.string.degrade_in_use_is
     DegradeCause.APP_CLOSED_BY_SYSTEM -> R.string.degrade_closed_is
     DegradeCause.NO_PICTURE -> R.string.degrade_no_picture_is
 }

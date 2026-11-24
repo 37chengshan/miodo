@@ -25,6 +25,7 @@ import dev.pocketagent.appui.ui.Tint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.assert
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -151,6 +152,45 @@ class WalkthroughChatGateTest {
         compose.mainClock.advanceTimeBy(300)
         assertEquals(listOf("scope-1"), s.appScopeApprovals)
         compose.onNodeWithText("允许使用这些应用？").assertDoesNotExist()
+    }
+
+    /** A stored pairing is not a connection: no tick, and the way to reconnect (tt 11-23, the false "paired"). */
+    @Test fun aPairingThatIsNotConnectedHasNoTick() {
+        val port = dev.pocketagent.m0c.display.FakeWirelessDebugging()
+        port.show(dev.pocketagent.m0c.display.DebugConnectionState.Disconnected(dev.pocketagent.m0c.display.DebugDisconnectReason.LINK_FAILED))
+        dev.pocketagent.appui.ui.VdLink.port = port
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        assertEquals(false, dev.pocketagent.appui.ui.Readiness.ok(ctx, Need.Pairing))
+        compose.mainClock.autoAdvance = false
+        show(Rec(), missing = listOf(Need.Pairing))
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText("无线调试断开了", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("去连接", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("虚拟屏断开了", useUnmergedTree = true).assertExists()
+        port.show(dev.pocketagent.m0c.display.DebugConnectionState.Ready(dev.pocketagent.m0c.display.DebugConnectionId("t")))
+        assertEquals(true, dev.pocketagent.appui.ui.Readiness.ok(ctx, Need.Pairing))
+        dev.pocketagent.appui.ui.VdLink.port = null
+    }
+
+    /** A permission granted while the card is up (crashed 8 of 8 on the emulator, 11-24: a conditional composable call). */
+    @Test fun grantingAPermissionWhileTheReadyCardIsUpKeepsThePage() {
+        dev.pocketagent.appui.ui.VdLink.port = dev.pocketagent.m0c.display.FakeWirelessDebugging()
+            .also { it.show(dev.pocketagent.m0c.display.DebugConnectionState.Disconnected(dev.pocketagent.m0c.display.DebugDisconnectReason.LINK_FAILED)) }
+        val missing = MutableStateFlow(dev.pocketagent.appui.ui.vdNeeds)
+        compose.mainClock.autoAdvance = false
+        val s = Rec()
+        compose.setContent {
+            CompositionLocalProvider(LocalTint provides Tint(false), dev.pocketagent.appui.ui.LocalNames provides dev.pocketagent.appui.ui.rememberNames()) {
+                ChatPage(s, "zh", null, missing = missing.collectAsState().value)
+            }
+        }
+        compose.mainClock.advanceTimeBy(500)
+        for (left in listOf(listOf(Need.Pairing, Need.Battery), listOf(Need.Battery), listOf(Need.Accessibility, Need.Pairing), listOf(Need.Pairing))) {
+            missing.value = left
+            compose.mainClock.advanceTimeBy(800)
+            compose.onNodeWithText("准备好就能开始", useUnmergedTree = true).assertExists()
+        }
+        dev.pocketagent.appui.ui.VdLink.port = null
     }
 
     /** The ready card is the empty page's; once the owner has written anything it gives way to the notice. */

@@ -50,6 +50,7 @@
     <string name="agent_reason_engine">手机不肯执行这一步</string>
     <string name="agent_reason_uncertain">我无法确定上一步是否发生，所以没有重复它</string>
     <string name="agent_reason_no_view">我读不到 %1$s 的屏幕</string>
+    <string name="agent_reason_other_app">前面变成了另一个 app（%1$s），我不能在那里操作</string>
     <string name="agent_reason_declined">你没有允许，这一步我就没做</string>
     <string name="agent_reason_no_lock">这台手机没有设锁屏，我没法确认是你本人。设一个锁屏密码再试</string>
     <string name="agent_loop_stopped">已停止。</string>
@@ -244,4 +245,5 @@
     <string name="agent_cross_app_requires_virtual">这个任务需要虚拟屏幕。请连接后再试。</string>
     <string name="agent_cross_app_stage_unverified">我没能确认下一个应用或草稿，任务已停止。</string>
     <string name="agent_approval_timed_out">一直没等到你的确认，我什么都没发，先停在这里。</string>
+    <string name="agent_reason_escaped_to_main">%1$s 跳到了你的主屏，我拉不回来——你先接手，或者把它关掉再让我试一次</string>
 </resources>

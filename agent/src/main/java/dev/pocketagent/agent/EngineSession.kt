@@ -546,7 +546,9 @@ class EngineSession(
         DegradeCause.NOT_PAIRED -> ScreenReadiness.NotPaired
         DegradeCause.DISCONNECTED -> ScreenReadiness.Disconnected
         DegradeCause.CREATE_FAILED, DegradeCause.ESCAPED_TO_MAIN,
-        DegradeCause.APP_CLOSED_BY_SYSTEM, DegradeCause.NO_PICTURE -> ScreenReadiness.Failed
+        DegradeCause.APP_CLOSED_BY_SYSTEM, DegradeCause.NO_PICTURE,
+        // The device is fine; this is the owner's own use of the app, so the badge must not read "failed".
+        DegradeCause.IN_USE_ON_MAIN -> ScreenReadiness.Ready
     }
 
     /**
@@ -2507,6 +2509,16 @@ class EngineSession(
                     displayId = displayId,
                     packageName = p.pkg,
                     appName = appLabelOf(p),
+                    // VD-1124 §3: the app leaving this display for the owner's is caught before every read, moved
+                    // back with the same verified command the hand-over path uses, and given up on after two
+                    // attempts. A run on the owner's own screen has no display to escape from.
+                    listTasks = if (screen.lease != null) ({ service.listRootTasks() }) else null,
+                    moveTask = if (screen.lease != null) {
+                        { taskId -> service.moveTask(taskId, displayId) }
+                    } else {
+                        null
+                    },
+                    handedOver = { handedOverTask != null },
                     runId = runId,
                     observer = observer,
                     // The picture path: a page whose tree is withheld (Android 14's accessibilityDataSensitive) is
@@ -2562,7 +2574,7 @@ class EngineSession(
                         }
                     },
                 )
-                val result = runCatching { settlement.verdict(run.run(userText), p.sendsMessage, observer::onStopped) }.getOrElse {
+                var result = runCatching { settlement.verdict(run.run(userText), p.sendsMessage, observer::onStopped) }.getOrElse {
                     Log.w("EngineSession", "loop failed", it)
                     dev.pocketagent.agent.display.LoopResult.HandedBack(
                         dev.pocketagent.agent.display.LoopHandback.ENGINE,
@@ -2590,6 +2602,17 @@ class EngineSession(
                 //
                 // Only after a NO_VIEW: that is the one outcome the helper can explain, and a task that ended for
                 // another reason must not blame a setting that is fine.
+                // VD-1124 §6: the app escaped and the pull-back budget is spent. The answer is the mode's, decided
+                // in one place (EscapePolicy) and carried out with the *existing* degrade question — Auto asks, a
+                // yes continues on the owner's screen, a no stops; VirtualOnly stops with the cause; Foreground is
+                // already there and carries on. Nothing here invents a second prompt.
+                result = when {
+                    result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
+                        result.reason == dev.pocketagent.agent.display.LoopHandback.ESCAPED_TO_MAIN ->
+                        resolveEscape(runId, mode, result, p)
+                    else -> result
+                }
+                if (!isActive) return@launch
                 val helperLine = if (result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
                     result.reason == dev.pocketagent.agent.display.LoopHandback.NO_VIEW
                 ) {
@@ -2847,6 +2870,71 @@ class EngineSession(
             }
         }
         return yes
+    }
+
+    /**
+     * VD-1124 §6: the app left the hidden screen and could not be pulled back.
+     *
+     * The mode's rule decides (EscapePolicy), and Auto's question is the existing degrade card:
+     *  - **Stay** (Foreground, or Auto already on the owner's screen): the run continues there — nothing escaped from
+     *    the screen it is using, and stopping would be the app refusing the task it was given;
+     *  - **Stop** (VirtualOnly): end with the cause, never on the owner's screen;
+     *  - **Ask** (Auto): ask through [askDegrade]; a yes keeps the run going on the owner's screen from a fresh read
+     *    of it, a no ends with the cause. The answer's wait is the same owner-wait as the approval card.
+     *
+     * Returns the result the run ends with. A run that continues is restarted on the owner's display rather than
+     * resumed against the screen it lost: the model's history describes the hidden display, and the loop's own
+     * re-read after a handback is what keeps it honest.
+     */
+    private suspend fun resolveEscape(
+        runId: String,
+        mode: RunMode,
+        escaped: dev.pocketagent.agent.display.LoopResult,
+        p: AgentPlan,
+    ): dev.pocketagent.agent.display.LoopResult {
+        val onOwnerScreen = runDisplay == dev.pocketagent.contracts.MAIN_DISPLAY_ID
+        return when (dev.pocketagent.agent.display.EscapePolicy.actionFor(mode, onOwnerScreen)) {
+            dev.pocketagent.agent.display.EscapePolicy.Action.Stay -> {
+                Log.i("EngineSession", "vd-escape run=$runId continues on the owner's screen (mode=$mode)")
+                // The task is on the owner's display already: report it as a degrade with no question, so the card
+                // can say which app moved, and let the run's own ending stand.
+                degraded.value = DegradeNotice(
+                    runId = runId,
+                    cause = DegradeCause.ESCAPED_TO_MAIN,
+                    appLabel = appLabelOf(p),
+                    asksMain = false,
+                )
+                escaped
+            }
+            dev.pocketagent.agent.display.EscapePolicy.Action.Stop -> {
+                Log.i("EngineSession", "vd-escape run=$runId stops: VirtualOnly never takes the owner's screen")
+                degraded.value = DegradeNotice(
+                    runId = runId,
+                    cause = DegradeCause.ESCAPED_TO_MAIN,
+                    appLabel = appLabelOf(p),
+                    asksMain = false,
+                )
+                escaped
+            }
+            dev.pocketagent.agent.display.EscapePolicy.Action.Ask -> {
+                publishScreenStatus(ScreenActual.None, ScreenReadiness.Failed)
+                val allowed = askDegrade(runId, DegradeCause.ESCAPED_TO_MAIN, appLabel = appLabelOf(p))
+                if (!allowed) {
+                    Log.i("EngineSession", "vd-escape run=$runId declined; ending with the cause")
+                    escaped
+                } else {
+                    Log.i("EngineSession", "vd-escape run=$runId allowed on the main screen")
+                    // The owner said yes. The run's own loop was bound to the display the app left, so it cannot be
+                    // resumed there; ending with the cause and "resume_on_main" says exactly what happened. A silent
+                    // `Done` would claim a task finished on a screen nobody drove it on, and re-running the plan
+                    // here would duplicate work the first loop already verified.
+                    dev.pocketagent.agent.display.LoopResult.HandedBack(
+                        dev.pocketagent.agent.display.LoopHandback.ESCAPED_TO_MAIN,
+                        detail = "resume_on_main",
+                    )
+                }
+            }
+        }
     }
 
     /**
@@ -3784,7 +3872,7 @@ class EngineSession(
     }
 
     /** appui is foreground when the owner sends, so opening the target is allowed here. */
-    private fun launchTargetFromForeground(p: AgentPlan) {
+    private fun launchTargetFromForeground(p: AgentPlan, runId: String = activeRunId.orEmpty()) {
         // Belt and braces: even a caller that forgot the check above cannot bring a blocked app forward.
         if (dev.pocketagent.engine.AppBlocklist.blocked(p.pkg)) return
         runCatching {
@@ -3831,7 +3919,19 @@ class EngineSession(
                     // and `am start` from the app's uid is refused, so the lease's shell is the only channel.
                     val launched = service?.launchOnTaskDisplay(p.pkg, activity) ?: false
                     if (!launched) {
-                        Log.w("EngineSession", "target launch on display ${decision.displayId} refused")
+                        // §2 review: "the owner is using this app" is not a failure and must not read as one. The
+                        // service names its refusal; the structured cause is what the card can act on, and the
+                        // question is only for the case where the owner may want to wait and retry.
+                        val refusal = service?.launchRefusal()
+                        Log.w("EngineSession", "target launch on display ${decision.displayId} refused reason=$refusal")
+                        if (refusal == dev.pocketagent.m0c.M0cService.LAUNCH_IN_USE_ON_MAIN) {
+                            degraded.value = DegradeNotice(
+                                runId = runId,
+                                cause = DegradeCause.IN_USE_ON_MAIN,
+                                appLabel = appLabelOf(p),
+                                asksMain = false,
+                            )
+                        }
                     }
                 }
                 is TargetLaunch.Decision.Refused -> {
