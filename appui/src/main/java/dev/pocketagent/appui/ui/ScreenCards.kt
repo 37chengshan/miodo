@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -107,14 +108,14 @@ fun ModeChip(status: ScreenStatus, onPair: () -> Unit) {
     val warn = mode != RunMode.Foreground && status.actual != ScreenActual.Virtual && link != VdLink.Link.Up
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     val edge = with(LocalDensity.current) { COMPOSER_EDGE.roundToPx() }
-    Box(Modifier.padding(start = COMPOSER_EDGE, bottom = 4.dp)) {
+    Box(Modifier.padding(start = COMPOSER_EDGE, end = COMPOSER_EDGE, bottom = 4.dp)) {
         Row(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.DropdownList, onClickLabel = stringResource(R.string.run_mode)) { open = true },
             verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.clip(CircleShape).background(t.card).then(if (t.dark) Modifier else Modifier.border(1.dp, t.line, CircleShape)).padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(7.dp).clip(CircleShape).background(if (warn) t.amber else t.green))
                 BasicText(stringResource(runModeName(mode)), Modifier.padding(start = 8.dp), style = TextStyle(color = t.label, fontSize = IosType.footnote, fontWeight = FontWeight.Medium))
-                if (line != null) BasicText(stringResource(line), Modifier.padding(start = 6.dp), maxLines = 1, style = TextStyle(color = if (warn) t.amberInk else t.secondaryLabel, fontSize = IosType.footnote))
+                if (line != null) BasicText(stringResource(line), Modifier.padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = if (warn) t.amberInk else t.secondaryLabel, fontSize = IosType.footnote))
             }
         }
         MenuPopup(visible = open, onDismissRequest = { open = false }, origin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f),
