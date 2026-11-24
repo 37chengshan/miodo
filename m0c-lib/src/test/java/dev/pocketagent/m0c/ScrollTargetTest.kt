@@ -195,4 +195,10 @@ class ScrollTargetTest {
 
         assertTrue("chosen ${(choice as Choice.Scroll).id}", window.any { it.id == choice.id })
     }
+
+    @Test
+    fun backwardGoesBack() {
+        assertEquals(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, ScrollTarget.actionFor("backward"))
+        assertEquals(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, ScrollTarget.actionFor("forward"))
+    }
 }

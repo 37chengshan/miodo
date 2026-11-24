@@ -73,7 +73,7 @@
     <string name="agent_step_add_event">打开了新日程</string>
     <string name="agent_step_open_settings">打开了系统设置页</string>
     <string name="agent_step_tapped_text">点了屏幕上的文字</string>
-    <string name="agent_step_scrolled_to">滑到「%1$s」</string>
+    <string name="agent_step_scrolled_to">找「%1$s」</string>
     <string name="agent_step_waited_for">等「%1$s」出现</string>
     <string name="agent_step_waited_gone">等「%1$s」消失</string>
     <string name="agent_refusal_not_installed">它没有装在这台手机上</string>

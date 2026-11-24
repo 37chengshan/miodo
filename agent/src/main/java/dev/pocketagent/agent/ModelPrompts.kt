@@ -61,7 +61,7 @@ object ModelPrompts {
                 "包名必须来自 list_apps，不要凭记忆写。" +
                 "列表行的菜单用 long_press（长按），不是 tap；" +
                 "scroll 的 ref 给列表容器（列表、信息流、整页），不要给单行或搜索栏；" +
-                "页面用 scroll 滚不动、或者要横滑翻页时用 swipe，direction 写内容要去的方向。" +
+                "页面用 scroll 滚不动、或者要横滑翻页时用 swipe，direction 写想看的内容在哪边（down = 页面更下方）。" +
                 "搜索框输入完要回车或放大镜时用 press_key（enter/search），不要去找那个图标。" +
                 "截图里有人机验证（拖动滑块、拼图、点选图片、「请完成验证」），用 need_verification 交给用户，" +
                 "不要自己去拖，也不要反复尝试。" +
@@ -89,7 +89,7 @@ object ModelPrompts {
                 " A list row's menu is long_press, not tap." +
                 " For scroll, name the list container (a list, a feed, a page), never a single row or a search bar." +
                 " When scroll will not move the page, or the page is horizontal, use swipe; direction is where the" +
-                " content should go. To run a search or confirm a field, press_key enter (or search) instead of" +
+                " content you want is (down = further down the page). To run a search or confirm a field, press_key enter (or search) instead of" +
                 " hunting for the magnifier." +
                 " Upgrade, ad and onboarding sheets are closed for you first; if one still blocks the task, ask_user" +
                 " and name it, and never press install, agree or pay on one." +

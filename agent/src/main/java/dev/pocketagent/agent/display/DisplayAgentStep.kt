@@ -78,33 +78,39 @@ class DisplayPlanningView private constructor(
      * Where a swipe in [direction] travels, computed from the screen the observation actually described.
      *
      * Never from numbers the model wrote: a gesture that starts on the wrong control is not recoverable, so the model
-     * picks a direction and this picks where. The span is the largest visible element's box inset by a tenth on each
-     * side — a swipe that starts or ends on a screen edge is the one the system's own gesture navigation steals
-     * (back, home, the notification shade).
+     * picks a direction and this picks where. The span is the biggest list on the screen, or everything on it when no
+     * node says it scrolls, inset by a fifth on each side — a swipe that starts or ends on a screen edge is the one
+     * the system's own gesture navigation steals (back, home, the notification shade). It used to be the biggest
+     * single element: on a settings page that is one row, and the page moved 185 px a swipe (5560, 2026-11-23).
      *
      * Null when the observation described nothing with a usable box: a page with no tree has no geometry to swipe
      * across, and a fraction of the display would be a guess about a screen nobody read.
      */
     fun swipePath(direction: SwipeDirection): SwipePath? {
-        val area = targets.values
-            .filter { it.bounds.right > it.bounds.left && it.bounds.bottom > it.bounds.top }
-            .maxByOrNull { (it.bounds.right - it.bounds.left).toLong() * (it.bounds.bottom - it.bounds.top) }
-            ?: return null
-        val w = area.bounds.right - area.bounds.left
-        val h = area.bounds.bottom - area.bounds.top
-        val left = area.bounds.left + w / 10
-        val right = area.bounds.right - w / 10
-        val top = area.bounds.top + h / 10
-        val bottom = area.bounds.bottom - h / 10
+        val seen = targets.values.map { it.bounds to it.scrollable }
+            .filter { (b, _) -> b.right > b.left && b.bottom > b.top }
+        if (seen.isEmpty()) return null
+        val area = seen.filter { it.second }.map { it.first }
+            .maxByOrNull { (it.right - it.left).toLong() * (it.bottom - it.top) }
+            ?: dev.pocketagent.contracts.Bounds(
+                seen.minOf { it.first.left }, seen.minOf { it.first.top },
+                seen.maxOf { it.first.right }, seen.maxOf { it.first.bottom },
+            )
+        val w = area.right - area.left
+        val h = area.bottom - area.top
+        val left = area.left + w / 5
+        val right = area.right - w / 5
+        val top = area.top + h / 5
+        val bottom = area.bottom - h / 5
         if (right <= left || bottom <= top) return null
         val cx = (left + right) / 2
         val cy = (top + bottom) / 2
-        // [direction] is where the content goes, so the finger travels the other way (Mika's convention).
+        // [direction] is where the content you want is, so the finger travels the other way (Mika's convention).
         return when (direction) {
-            SwipeDirection.UP -> SwipePath(cx, bottom, cx, top)
-            SwipeDirection.DOWN -> SwipePath(cx, top, cx, bottom)
-            SwipeDirection.LEFT -> SwipePath(right, cy, left, cy)
-            SwipeDirection.RIGHT -> SwipePath(left, cy, right, cy)
+            SwipeDirection.DOWN -> SwipePath(cx, bottom, cx, top)
+            SwipeDirection.UP -> SwipePath(cx, top, cx, bottom)
+            SwipeDirection.RIGHT -> SwipePath(right, cy, left, cy)
+            SwipeDirection.LEFT -> SwipePath(left, cy, right, cy)
         }
     }
 
@@ -502,7 +508,7 @@ sealed interface DisplayTool {
 enum class ScrollDirection(val wire: String) { FORWARD("forward"), BACKWARD("backward") }
 
 /**
- * Which way the *content* should move (TOOLS-1124 §2).
+ * Where the content to be seen is (TOOLS-1124 §2).
  *
  * Named from the reader's point of view, as Mika's `scroll` is: "down" means the content below comes up, so the
  * finger travels up the glass. A gesture vocabulary named after the finger is the one people get backwards.

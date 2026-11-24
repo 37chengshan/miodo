@@ -57,13 +57,13 @@ class SwipeToolTest {
     fun aDirectionalSwipeBecomesACoordinateGestureOnTheObservedScreen() = runBlocking {
         val v = view()
         val gate = Gate()
-        val step = DisplayAgentStep(DisplayPlanner { _, _, _ -> DisplayTool.Swipe(SwipeDirection.UP) }, gate)
+        val step = DisplayAgentStep(DisplayPlanner { _, _, _ -> DisplayTool.Swipe(SwipeDirection.DOWN) }, gate)
 
         val result = step.run("go further down", v, "step-1", 2_000, latestStamp = { v.stamp })
 
         val request = gate.submissions.single()
         val params = request.params as ActionParams.Swipe
-        // The content moves up, so the finger goes from the bottom of the observed box towards its top: the two
+        // What lies further down comes up, so the finger goes from the bottom of the observed box towards its top: the two
         // points are the view's own geometry, not numbers the model wrote.
         assertTrue("the finger travels upwards: $params", params.toY < params.fromY)
         assertEquals(params.fromX, params.toX)
@@ -71,6 +71,27 @@ class SwipeToolTest {
         assertEquals(pkg, request.target.pkg)
         assertTrue("a swipe names no element", request.target.ref.isEmpty())
         assertTrue(result is DisplayStepResult.Submitted)
+    }
+
+    @Test
+    fun everyDirectionMeansWhereTheWantedContentIs() {
+        // The tool says "down = further down the page"; the finger went down too, back towards the top (5560).
+        val v = view()
+        fun path(d: SwipeDirection) = checkNotNull(v.swipePath(d))
+        assertTrue(path(SwipeDirection.DOWN).let { it.toY < it.fromY })
+        assertTrue(path(SwipeDirection.UP).let { it.toY > it.fromY })
+        assertTrue(path(SwipeDirection.RIGHT).let { it.toX < it.fromX })
+        assertTrue(path(SwipeDirection.LEFT).let { it.toX > it.fromX })
+    }
+
+    @Test
+    fun aPageOfRowsIsSwipedAcrossThePageNotAcrossOneRow() {
+        val rows = (0 until 10).map {
+            listRow.copy(ref = "row-$it", label = "Row $it", bounds = Bounds(0, 100 + it * 200, 1000, 280 + it * 200))
+        }
+        val v = checkNotNull(DisplayPlanningView.from(observation.copy(elements = rows), 4, pkg))
+        val path = checkNotNull(v.swipePath(SwipeDirection.DOWN))
+        assertTrue("about half the page: $path", path.fromY - path.toY > 900)
     }
 
     @Test

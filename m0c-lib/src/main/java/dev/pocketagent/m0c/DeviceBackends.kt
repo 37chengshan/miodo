@@ -898,7 +898,8 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                         ActionResult(ActionStatus.NOT_DISPATCHED, "node_missing"),
                     )
                 }
-                val ok = prep.node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                val direction = (prep.request.params as ActionParams.Scroll).direction
+                val ok = prep.node.performAction(dev.pocketagent.m0c.ScrollTarget.actionFor(direction))
                 service.recorder.record(
                     "api-entry",
                     mapOf(

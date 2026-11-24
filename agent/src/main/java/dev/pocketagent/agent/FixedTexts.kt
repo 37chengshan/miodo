@@ -102,7 +102,7 @@ object FixedTexts : Texts {
         TextKey.StepAddEvent -> "Opened a new event"
         TextKey.StepOpenSettings -> "Opened a settings page"
         TextKey.StepTappedText -> "Tapped text on screen"
-        TextKey.StepScrolledTo -> "Scrolled to “${args.getOrNull(0)}”"
+        TextKey.StepScrolledTo -> "Looked for “${args.getOrNull(0)}”"
         TextKey.StepWaitedFor -> "Waited for “${args.getOrNull(0)}”"
         TextKey.StepWaitedGone -> "Waited for “${args.getOrNull(0)}” to go"
         TextKey.RefusalNotInstalled -> "it is not installed on this phone"
