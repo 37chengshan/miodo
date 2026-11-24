@@ -2241,7 +2241,10 @@ class EngineSession(
             dev.pocketagent.trigger.PlanValidation.ConditionTooLong,
             -> texts.text(TextKey.ScheduleTooLong)
         }
-        null -> texts.text(TextKey.ScheduleNotSaved)
+        // b18: no reason to name. The caller wraps this in `agent_schedule_not_saved`, which itself has a slot —
+        // returning the whole sentence here produced "I did not save that plan: I did not save that plan: ." and a
+        // literal %1$s. A bare "it did not save" fragment is what the template expects.
+        null -> texts.text(TextKey.ScheduleUnknownReason)
     }
 
     private fun plannerMessage(t: Throwable): String = when (AgentLogic.plannerFailureKind(t).also {

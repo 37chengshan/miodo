@@ -38,6 +38,14 @@ class ResourcesTexts(private val context: Context) : Texts {
     }
 
     /** A key's resource name is its enum name prefixed `agent_` (see agent/src/main/res/values and values-en). */
+    /**
+     * b18: the resource behind a key, for the placeholder audit.
+     *
+     * The mapping is deliberately exhaustive, so this is also the one place a new key that forgot its resource shows
+     * up as a compile error rather than a blank sentence.
+     */
+    internal fun resourceFor(key: TextKey): Int = resourceId(key)
+
     private fun resourceId(key: TextKey): Int = when (key) {
         TextKey.UnsupportedPkg -> R.string.agent_unsupported_pkg
         TextKey.LoopNotReady -> R.string.agent_loop_not_ready
@@ -186,6 +194,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ScheduleInMinutes -> R.string.agent_schedule_in_minutes
         TextKey.ScheduleInHours -> R.string.agent_schedule_in_hours
         TextKey.ScheduleNotSaved -> R.string.agent_schedule_not_saved
+        TextKey.ScheduleUnknownReason -> R.string.agent_schedule_unknown_reason
         TextKey.ScheduleNeedsTime -> R.string.agent_schedule_needs_time
         TextKey.ScheduleBadTime -> R.string.agent_schedule_bad_time
         TextKey.ScheduleTimePast -> R.string.agent_schedule_time_past

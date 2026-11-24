@@ -178,6 +178,7 @@ object FixedTexts : Texts {
         TextKey.ScheduleTomorrow -> "tomorrow ${args.getOrNull(0)}"
         TextKey.ScheduleInMinutes -> "in ${args.getOrNull(0)}m"
         TextKey.ScheduleInHours -> "in ${args.getOrNull(0)}h"
+        TextKey.ScheduleUnknownReason -> "an unexpected problem"
         TextKey.ScheduleNotSaved -> "I did not save that plan: ${args.getOrNull(0)}."
         TextKey.ScheduleNeedsTime -> "When should I do that? Give me a time, like “tomorrow at 8” or “every day at 8”."
         TextKey.ScheduleBadTime -> "I could not read that time"
