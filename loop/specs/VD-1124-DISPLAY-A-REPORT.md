@@ -95,3 +95,46 @@ tests 1371  fail 0
 
 - §2 的 `in_use_on_main` 目前只 `return false` 且记 `launch-refused reason=in_use_on_main`；结构化的"你正在用"原因需要会话 B 的 `DegradeCause` 契约落地后由 `launchOnTaskDisplay` 的调用方转成 notice。接口建议：新增 `fun launchRefusal(): String?` 或让 `launchOnTaskDisplay` 返回 sealed 结果。
 - `TextKey.ReasonEscapedToMain` 已可被界面直接使用；`LoopHandback.ESCAPED_TO_MAIN` 与 `NO_VIEW` 一样带 app 名参数。
+
+---
+
+## 复核轮（f8ff96f 之后，7f36b0d 基线）
+
+合并 `ui/walk-1120`（`7f36b0d`，含会话 B 的 ScreenContract/DegradeCause）为 `20ed26d`。冲突点：仅 `FixedTexts`/`ScreenContract`
+与我的 `ReasonEscapedToMain` 相邻，无实质冲突；`EngineSession` 的 `failDispatch`/`refuseRun`/`screenStatus` 保持 B 的写法，
+我只在循环结果处理后加了一段 `result = when { ESCAPED_TO_MAIN -> resolveEscape(...) }` 与一个新方法 `resolveEscape`，
+另在 `readinessFor` 里加了一个 `when` 分支。
+
+| # | 复核意见 | 处理 | commit |
+|---|---|---|---|
+| 0 | appui 语言门失败（FixedTexts 与 values-en 不一致） | `ReasonEscapedToMain` 改用 app 名参数 | `9d402b3` |
+| 1 | 拉回成功后用旧画面（严重） | 新增 `Verdict.Moved`；循环丢弃旧观察并跳过本轮读；失败移动也跳过读 | `9d402b3` |
+| 2 | helper 按字节数判版本 | 路径带 SHA-256（`pa-launch-<hash>.jar`） | `1e358a3` |
+| 3 | atms 只等 600 ms 就判 | 250 ms × 8 s 轮询 `LaunchVerify`；落主屏 → 拒绝且不重启；未确认 → 不重启 | `1e358a3` |
+| 4 | 错码假成功：密钥先落盘 | `pair-unproven` + `pair-ok.txt`；`hasPairingKey` 需握手证据；端到端 6 条 | `a844a63` |
+| 5 | forget 后 transport 必须清 | 生产链路传 `clearProof` → `clearShellTransport`；测试 | `a844a63` |
+| 6 | GaveUp 走 askDegrade；in_use 结构化 | `EscapePolicy`（Auto 问 / VirtualOnly 停 / Foreground 留）；`DegradeCause.IN_USE_ON_MAIN` | `2e89566958` |
+| 7 | 旧路径与晚到回调 | 删除无用分支；`captureScreenPng` 按尝试 id 发布结论 | `1e358a3` |
+
+### 四个模块
+
+```
+: m0c-core:test            668 tests 0 fail
+: m0c-lib:testDebugUnitTest 250 tests 0 fail
+: agent:testDebugUnitTest  1163 tests 0 fail
+: appui:testDebugUnitTest   453 tests 0 fail
+```
+
+### 变异验证（都会变红）
+
+| 变异 | 红在哪 |
+|---|---|
+| `Verdict.Moved` 改回不丢观察 | `EscapeReadTest.aVerifiedPullBackIsNotTheScreenTheRunKeeps` |
+| 失败移动仍然读屏 | `EscapeReadTest.aFailedMoveIsNotReadAsAWorkingScreen` |
+| `hasPairingKey` 改回“有 key 即已配对” | `PairingTruthTest.aFreshInstallWithAWrongCodeIsNotPaired`、`anIdentityMintedByAnAttemptNeverCountsAsPaired` |
+
+### 仍未做
+
+- 设备/5556 验证（主控统一排）。
+- `resume_on_main` 的续跑语义：目前是“说明发生了什么”，不假装任务已完成；真正的续跑需要在主屏上重建 loop，未实机验证前不做。
+- `IN_USE_ON_MAIN` 与 `resume_on_main` 的文案、卡片：主控补。
