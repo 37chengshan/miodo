@@ -73,8 +73,40 @@ object ObservationFacts {
                         params.y >= it.bounds.top && params.y < it.bounds.bottom
                 }
 
+            // A swipe names no ref; what it touches is the control under the finger when it lands. The same choice
+            // [SensitivityRules] judges it by (the smallest control there), so an approval is bound to exactly what
+            // was classified, and only within the app and display the request names.
+            is dev.pocketagent.contracts.ActionParams.Swipe -> {
+                val hits = observation.elements.filter {
+                    it.displayId == request.target.displayId &&
+                        it.pkg == request.target.pkg &&
+                        it.visible &&
+                        params.fromX >= it.bounds.left && params.fromX < it.bounds.right &&
+                        params.fromY >= it.bounds.top && params.fromY < it.bounds.bottom
+                }
+                hits.filter { it.actionable }.ifEmpty { hits }.minByOrNull {
+                    (it.bounds.right - it.bounds.left).toLong() * (it.bounds.bottom - it.bounds.top)
+                }
+            }
+
             else -> elementsMatching(request, observation)
         }
+    }
+
+    /**
+     * Whether an action acts on the app in front rather than on one of its elements, so there is none to find.
+     *
+     * Demanding one refused every back and every key press the model made (`target_unobservable`, measured on 5560).
+     * What still holds for these: the display, the epoch, own UI, and that the app named is the one in front. A key
+     * that submits is not one of these: it carries whatever is focused, and nothing here can say what that is.
+     */
+    fun actsOnTheWindow(params: dev.pocketagent.contracts.ActionParams): Boolean = when (params) {
+        is dev.pocketagent.contracts.ActionParams.System,
+        dev.pocketagent.contracts.ActionParams.Back,
+        -> true
+        is dev.pocketagent.contracts.ActionParams.Key ->
+            dev.pocketagent.contracts.KeySpec.of(params.keyCode)?.submits == false
+        else -> false
     }
 
     private fun elementsMatching(

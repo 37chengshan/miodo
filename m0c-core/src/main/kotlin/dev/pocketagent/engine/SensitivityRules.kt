@@ -192,17 +192,40 @@ object SensitivityRules {
             // A swipe is judged where the finger lands, not where it ends or what it "meant": the element under the
             // start point is the one the gesture touches first, and a gesture that begins on 提交订单 is the very
             // thing the approval exists for. Classified with the same point rule, so the two cannot drift.
-            is ActionParams.Swipe -> classifyPointTap(
-                params.fromX,
-                params.fromY,
-                observation,
-                skipObservedSemantics,
-                unknownAsSafe,
-                anyHitLabelMakesSafe,
-            )
+            is ActionParams.Swipe -> {
+                val start = classifyPointTap(
+                    params.fromX,
+                    params.fromY,
+                    observation,
+                    skipObservedSemantics,
+                    unknownAsSafe,
+                    anyHitLabelMakesSafe,
+                )
+                // "Nobody can read this row" is a reason not to tap it. A long vertical drag does not tap what it
+                // starts on, it moves the page — and a settings row keeps its words in a child, so without this every
+                // scroll of such a list asked the owner. Sideways stays asked (swipe to delete, slide to pay), and so
+                // does anything that reads as sensitive (Mika's IrreversibleDetector draws the same line).
+                if (start == SensitivityReason.UNKNOWN && params.scrollsThePage() &&
+                    observation.elements.none {
+                        it.visible && it.bounds.contains(params.fromX, params.fromY) && hasSensitiveSemantics(it)
+                    }
+                ) {
+                    SensitivityReason.NONE
+                } else {
+                    start
+                }
+            }
             else -> SensitivityReason.NONE
         }
     }
+
+    private fun ActionParams.Swipe.scrollsThePage(): Boolean {
+        val dy = kotlin.math.abs(toY - fromY)
+        return dy >= PAGE_SCROLL_MIN_PX && dy >= 2 * kotlin.math.abs(toX - fromX)
+    }
+
+    /** Shorter than this, a drag can still be read as a press on what it started on. */
+    private const val PAGE_SCROLL_MIN_PX = 200
 
     private fun classifyElementTap(
         request: ActionRequest,
