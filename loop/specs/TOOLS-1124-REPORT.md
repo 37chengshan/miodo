@@ -83,8 +83,9 @@ EXIT=0
 |---|---|---|---|
 | m0c-core:test | 668 | 0 | 0 |
 | m0c-lib:testDebugUnitTest | 216 | 0 | 0 |
-| agent:testDebugUnitTest | 1166 | 0 | 0 |
-| **合计** | **2050** | **0** | **0** |
+| agent:testDebugUnitTest | 1176 | 0 | 0 |
+| appui:testDebugUnitTest | 453 | 0 | 0 |
+| **合计** | **2529** | **0** | **0** |
 
 新增测试 72 个：
 
@@ -139,6 +140,65 @@ EXIT=0
 本轮没做）；`GestureDescription` 的 swipe 与 `input swipe` 在平台内部不是同一个 API，所以「代码里的
 dispatchGesture 真的移动了画面」仍属**推断**。long_press 用的是 shell 的 hold 形态，`dispatchGestureAt`
 的 900 ms hold 未单独验证。
+
+## 追加批 2（9d6efd9 复核）：open_app 成功后不再追问老屏幕
+
+复核对了：`open_app` 成功时，答案被追加到**旧观察**构建的请求里再问一次，而那个请求里的节点、stamp、package
+全是打开之前的。模型于是在同一回合里按旧画面挑 tap/type，落在一个已经不在前台的 ref 上。
+
+修法：`openAppAnswer` 现在返回 `OpenOutcome`（`Opened` / `Refused(sentence)`），`appToolAnswer` 返回
+`AppAnswer`（`Continue(request)` / `Stop`）。`Opened` 直接 `return DisplayTool.Wait` —— 本回合不再追问，
+下一轮循环重新观察新 app。**失败/拒绝仍然继续追问**（画面没变，请求仍然准确，模型可以在同一步换一个 app 或
+问主人）。
+
+测试与变异：
+
+| 测试 | 断言 |
+|---|---|
+| `a successful open stops the turn instead of planning against the old screen` | 只有 1 次模型调用；工具是 `Wait`；seam 被调用了 |
+| `a failed open still asks again with the refusal` | 2 次调用；第二回合拿到 `Tap` |
+| `list_apps then open_app ends the turn at the open` | 2 次调用而不是 3 次 |
+| 变异（把 `Opened -> return AppAnswer.Stop` 改成继续追加） | **三条测试变红**，已复原后全绿 |
+
+## open_app 接缝接上时必须同步改的点（先不动那些文件）
+
+结论先说：**打开另一个 app 之后，本次任务整个引擎仍然只认旧包**。`open_app` 只是把新 app 开到同一块屏上，
+`EngineConfig.targetPackage`、`DisplayRun.packageName`、`DisplayAgentLoop.packageName` 三处都还是任务开始时的包，
+所以新 app 的窗口会被当成「不是任务的应用」直接拒绝，模型会停在 `NO_VIEW` 而不是接着干活。
+
+### A. 会立刻挡住新 app 的（必须改，否则 open_app 等于白开）
+
+| # | 位置 | 现在做什么 | 接缝接上时的改法 |
+|---|---|---|---|
+| A1 | `DisplayAgentStep.kt:232` `DisplayPlanningView.from` | `window.pkg != packageName` 就 `NO_SCREEN` | 允许「本回合刚打开的那个包」；最小改法是让 `from` 接收一个 `allowedPackages: Set<String>`（原包 + 本次 open_app 的目标），而不是单个 `packageName` |
+| A2 | `DisplayAgentLoop.kt:218,542` `packageName` | 每轮都用同一个包建视图 | 同上：视图按「允许集合」建；或在 open_app 成功后把 loop 的当前包切到新包（需要 A3 一起做） |
+| A3 | `DisplayRun.kt:28,141` `packageName` | 传给 loop 与 OCR 兜底的 `viewFor(obs, displayId, packageName)` | OCR 兜底同样按集合判断，否则无树页面（微信）开了新 app 也读不到 |
+| A4 | `M0cService.newEngine(targetPackageOverride=…)` | 每个 engine 只绑一个 `targetPackage`（`EngineConfig.targetPackage`） | open_app 成功后重建 engine（照 `runCrossAppSubtask` 的形状），或给 `EngineConfig` 加可变目标集合 |
+| A5 | `EngineConfig.recipientRef = "$stageTarget:id/title"` | 发送守卫的会话标题按**一个**包找 | 换包后必须重算，否则「给小明发消息」会在新 app 里找旧 app 的 title ref |
+| A6 | `EngineSession.kt:2043,3150,3222` `targetPackageOverride` | 只有 cross-app 分阶段路径会按阶段换包 | 单 app 的 open_app 路径要照同样的形状重建 engine；`startScheduledFor`（B 在改）也要能把 plan 的 `targetPkg` 传进来 |
+
+### B. 敏感判断与审批（不改会放宽安全性）
+
+| # | 位置 | 现在 | 风险 | 改法 |
+|---|---|---|---|---|
+| B1 | `SensitivityRules.classify` → `classifyElementTap` | 只看**观测到的元素**（标签、overlap、flagged），不看包 | 换包后规则本身仍然成立（它本来就是按观测判的，不按包），**这条不用改**——但这正是「换包不能绕过敏感判断」的证据，值得在接缝的测试里钉住 | 加一条测试：新 app 里的「提交订单」照样 `TERM` |
+| B2 | `ApprovalEngine` 的 approval ticket | `targetDigest` 绑 `observedTarget`（含 pkg/windowId/ref/role） | 换包后旧 ticket 的 digest 自然对不上，**已经被拒**——但要确认「换包」不会复用旧 approvalId | 接缝处断言：open_app 之后新 app 的敏感动作要重新走卡片 |
+| B3 | `DispatchGate.kt:73-76` own-UI 拒绝 | 只针对 `config.ownPackage` | 换包后我们自己 app 的窗口仍然应该被当成 own-UI，不受影响 | 不用改，但要加回归测试 |
+| B4 | `Observation.withoutBlockedApp` / `blockedApp` | 按**当前观测**里的包判 blocklist | 换包到银行 app 时它自然会被标记 blocked（前提是 open_app 的 blocklist 检查没拦住——两处都拦，是两层） | 不用改 |
+
+### C. 显示 / 生命周期（会让新 app 「跑掉」）
+
+| # | 位置 | 现在 | 改法 |
+|---|---|---|---|
+| C1 | `LingeringScreen` (`keep(pkg=…)`) | 任务结束时记的是任务的包 | 记**前台的那个包**（open_app 之后的），否则下次「接着用它」会指向已经不存在的 app |
+| C2 | 会话 A 正在改的 `EscapedApp` / 主屏逃逸判断 | 按任务包判断 app 是否跑到主屏 | 要按**当前前台包**判断；A 合并时要和 A1-A3 用同一个集合 |
+| C3 | `EngineSession.appLabelFor(pkg, plan)` | 从 plan/subtasks 里找标签，找不到查 PM | open_app 之后标签要跟着实际包走，否则卡片上写的是旧 app 名 |
+| C4 | 跨阶段 `actionIdPrefix` | 已经在按阶段分 | 单 app 内的 open_app 也要换前缀，否则两次 stage 的 actionId 会撞（`DisplayRun` 注释里记过这个 bug） |
+
+**最小接缝方案（建议）**：把「本任务允许操作哪些包」做成一个显式的集合，由 `DisplayRun` 创建、`open_app`
+成功时追加一个，`DisplayPlanningView.from`、OCR 兜底、`LingeringScreen` 都读这个集合；engine 用
+`runCrossAppSubtask` 的「换包重建」形状，而不是给 `EngineConfig` 加可变状态。这样 A1-A4 是同一处改动，
+B 全都天然成立，C1-C3 各是一行。
 
 ## 没验证什么
 

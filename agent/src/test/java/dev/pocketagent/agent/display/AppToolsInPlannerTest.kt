@@ -110,17 +110,16 @@ class AppToolsInPlannerTest {
     }
 
     @Test
-    fun `open_app launches the named package and reports it`() = runBlocking {
+    fun `open_app launches the named package and ends the turn`() = runBlocking {
         val launched = mutableListOf<String>()
         val client = Scripted(called("open_app", """{"package":"notion.id"}"""), answered())
 
         val tool = planner(client, open = { launched += it; true }).next("sort the notes", nodes, emptyList())
 
         assertEquals(listOf("notion.id"), launched)
-        assertTrue(tool is DisplayTool.Tap)
-        val second = (client.requests[1].messages.last() as dev.pocketagent.llm.Message.User).parts
-            .filterIsInstance<dev.pocketagent.llm.Part.Text>().joinToString("") { it.text }
-        assertTrue("the model must be told it opened: $second", second.contains("notion.id"))
+        // The model is not told in words: it is told by the next observation, which is the opened app's own screen.
+        assertEquals("no second question against the old screen", 1, client.requests.size)
+        assertTrue("and no action from this turn: $tool", tool is DisplayTool.Wait)
     }
 
     @Test
@@ -175,9 +174,9 @@ class AppToolsInPlannerTest {
     }
 
     @Test
-    fun `list_apps then open_app then an action all happen in one turn`() = runBlocking {
-        // The chain the main path takes: find the package, open the app, act. Before the fix the second ask lost the
-        // request it was building on, so the third call saw no conversation and the turn collapsed to a wait.
+    fun `list_apps then open_app ends the turn at the open`() = runBlocking {
+        // Find the package, open the app — and stop. The action that follows belongs to the *new* app's screen, which
+        // this step has never read; asking again here would be answered against the old screen's nodes.
         val client = Scripted(
             called("list_apps", """{"query":"notion"}"""),
             called("open_app", """{"package":"notion.id"}"""),
@@ -186,11 +185,10 @@ class AppToolsInPlannerTest {
 
         val tool = planner(client).next("sort the notes", nodes, emptyList())
 
-        assertEquals("three calls: ask, ask, act", 3, client.requests.size)
-        assertTrue("the loop gets the action, not a wait: $tool", tool is DisplayTool.Tap)
-        // Each successive request must grow by the answer it earned, or the model is asked the same question twice.
+        assertEquals("ask, then open: no third call", 2, client.requests.size)
+        assertTrue("the turn yields a wait, not an action on a stale screen: $tool", tool is DisplayTool.Wait)
+        // The first answer still chains: a list_apps result is information about the phone, not about the screen.
         assertTrue(client.requests[1].messages.size > client.requests[0].messages.size)
-        assertTrue(client.requests[2].messages.size > client.requests[1].messages.size)
     }
 
     @Test
@@ -225,19 +223,16 @@ class AppToolsInPlannerTest {
 
     @Test
     fun `the third ask still gets a real answer`() = runBlocking {
-        // Three answers are the budget: the chain must not stop one call early, or "find, open, act" would need a
-        // fourth turn for the last of the three.
+        // Three answers are the budget, and the cap must not be reached one call early. Three list_apps calls earn
+        // three real lists; the fourth question is where the sentence about the limit appears.
         val client = Scripted(
-            called("list_apps", """{"query":"notion"}"""),
-            called("open_app", """{"package":"notion.id"}"""),
-            called("list_apps", "{}"),
-            answered(),
+            called("list_apps", "{}"), called("list_apps", "{}"), called("list_apps", "{}"),
+            called("list_apps", "{}"), called("list_apps", "{}"), answered(),
         )
 
-        val tool = planner(client).next("sort the notes", nodes, emptyList())
+        planner(client).next("what is installed", nodes, emptyList())
 
-        assertEquals(4, client.requests.size)
-        assertTrue("the fourth call is the action: $tool", tool is DisplayTool.Tap)
+        assertEquals("three answers, then the cap: 1 + 3", 4, client.requests.size)
         val third = (client.requests[3].messages.last() as dev.pocketagent.llm.Message.User).parts
             .filterIsInstance<dev.pocketagent.llm.Part.Text>().joinToString("") { it.text }
         assertTrue("the third answer is a real list, not a refusal: $third", third.contains("apps"))
@@ -258,6 +253,34 @@ class AppToolsInPlannerTest {
         val names = offeredNames(disabledClient(), openApp = { true })
 
         assertTrue(names.contains("open_app"))
+    }
+
+    @Test
+    fun `a successful open stops the turn instead of planning against the old screen`() = runBlocking {
+        // The review's finding: after open_app succeeds, the answer was appended to the request built from the OLD
+        // observation, the model was asked again inside the same step, and it would pick a tap on the old screen's
+        // nodes — whose refs, stamp and package all describe the app that is no longer in front. The turn must end
+        // there; the loop's next read is the new app.
+        val client = Scripted(called("open_app", """{"package":"notion.id"}"""), answered())
+        val launched = mutableListOf<String>()
+
+        val tool = planner(client, open = { launched += it; true }).next("sort the notes", nodes, emptyList())
+
+        assertEquals(listOf("notion.id"), launched)
+        assertEquals("one call only: no second question against the old screen", 1, client.requests.size)
+        assertTrue("the turn yields a wait, not the action the model had queued: $tool", tool is DisplayTool.Wait)
+    }
+
+    @Test
+    fun `a failed open still asks again with the refusal`() = runBlocking {
+        // A refusal is information the model needs in the same step: it can pick another app or ask the owner, and
+        // nothing on the screen has changed, so the request it is given is still accurate.
+        val client = Scripted(called("open_app", """{"package":"com.not.installed"}"""), answered())
+
+        val tool = planner(client).next("sort the notes", nodes, emptyList())
+
+        assertEquals("the refusal earns one more question", 2, client.requests.size)
+        assertTrue("and the second turn can act: $tool", tool is DisplayTool.Tap)
     }
 
     @Test

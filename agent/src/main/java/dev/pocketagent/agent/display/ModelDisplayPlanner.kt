@@ -231,10 +231,16 @@ internal class ModelDisplayPlanner(
     ): DisplayTool {
         // The two app tools are questions about the phone, not actions on the screen: they are answered here and the
         // model is asked once more with the answer. One extra call per ask, capped, and the loop still sees one tool.
-        appToolAnswer(turn, answered, asks)?.let { continuation ->
-            val second = failover?.send(continuation) { client.start(continuation).await() }
-                ?: client.start(continuation).await()
-            return turnToTool(second, continuation, nodes, asks + 1)
+        when (val answer = appToolAnswer(turn, answered, asks)) {
+            // The turn is over. A wait says exactly that: nothing was done to this screen, and the loop's next read
+            // is the app that was just opened.
+            AppAnswer.Stop -> return DisplayTool.Wait
+            is AppAnswer.Continue -> {
+                val second = failover?.send(answer.request) { client.start(answer.request).await() }
+                    ?: client.start(answer.request).await()
+                return turnToTool(second, answer.request, nodes, asks + 1)
+            }
+            null -> Unit
         }
         val text = turn.text
         if (turn.toolCalls.isEmpty() && text != null && LeakedToolMarkup.hasLeak(text)) {
@@ -276,7 +282,19 @@ internal class ModelDisplayPlanner(
      * answer), so the model sees it exactly where it expects to read state. The system prefix is untouched, which
      * keeps the provider's prefix cache valid across the pair.
      */
-    private fun appToolAnswer(turn: dev.pocketagent.llm.Turn, answered: ChatRequest?, asks: Int): ChatRequest? {
+    /**
+     * What one app-tool call earns: another request, or the end of this turn.
+     *
+     * [Stop] is its own value rather than a null `ChatRequest`, because null already means "this was not an app
+     * tool" and the caller must then go on to parse the turn normally. Collapsing the two would either drop a real
+     * action or continue the conversation against a screen that no longer exists.
+     */
+    private sealed interface AppAnswer {
+        data class Continue(val request: ChatRequest) : AppAnswer
+        data object Stop : AppAnswer
+    }
+
+    private fun appToolAnswer(turn: dev.pocketagent.llm.Turn, answered: ChatRequest?, asks: Int): AppAnswer? {
         if (answered == null) return null
         val call = turn.toolCalls.firstOrNull() ?: return null
         if (call.name != "list_apps" && call.name != "open_app") return null
@@ -286,14 +304,20 @@ internal class ModelDisplayPlanner(
             // one more request carrying only a refusal, is a fourth call and a loop that never ends.
             pendingReminder = "${call.name}: asked $MAX_APP_ASKS times already in this step, which is the limit. " +
                 "Do not ask again; act on what you have, or use ask_user / done."
-            return null
+            return AppAnswer.Stop
         }
         val section = when (call.name) {
             "list_apps" -> listAppsSection(call.argumentsJson)
-            else -> openAppSection(call.argumentsJson)
+            else -> when (val outcome = openAppSection(call.argumentsJson)) {
+                // Opened: the turn ends here. The screen the request describes is the one that was just left, so a
+                // second question would be answered against stale nodes — and the model would then act on them
+                // inside this same step. The loop reads the new app instead.
+                OpenOutcome.Opened -> return AppAnswer.Stop
+                is OpenOutcome.Refused -> outcome.sentence
+            }
         }
-        return answered.copy(
-            messages = answered.messages + Message.User(listOf(Part.Text(section))),
+        return AppAnswer.Continue(
+            answered.copy(messages = answered.messages + Message.User(listOf(Part.Text(section)))),
         )
     }
 
@@ -325,37 +349,67 @@ internal class ModelDisplayPlanner(
      * Every path says what happened in words: opened, not installed, not openable here, or the launch failed. A model
      * told only "false" retries the same package, and a model told nothing assumes it worked.
      */
-    private fun openAppSection(argumentsJson: String): String {
+    private fun openAppSection(argumentsJson: String): OpenOutcome {
         val pkg = runCatching { JSONObject(argumentsJson).optString("package").trim() }
             .getOrNull().orEmpty()
-        if (pkg.isEmpty()) return "open_app: no package given. Pass the package from list_apps."
+        if (pkg.isEmpty()) {
+            return OpenOutcome.Refused("open_app: no package given. Pass the package from list_apps.")
+        }
         return openAppAnswer(pkg)
     }
 
-    private fun openAppAnswer(pkg: String): String {
+    /**
+     * What `open_app` came to, as the one distinction the turn needs.
+     *
+     * [Opened] is not "the sentence was written" — it is the one case where continuing the conversation in this turn
+     * would be wrong. The request the model was working from describes the screen of the app it just left: every ref,
+     * the stamp, and the package in the prompt are that app's. Asking again with that request made the model pick a
+     * tap on a node that is no longer in front (review finding, 9d6efd9).
+     */
+    private sealed interface OpenOutcome {
+        /** The launch happened. The turn ends; the loop's next read is the new app. */
+        data object Opened : OpenOutcome
+
+        /** Not opened, with the sentence to say. The screen has not changed, so the conversation can continue. */
+        data class Refused(val sentence: String) : OpenOutcome
+    }
+
+    private fun openAppAnswer(pkg: String): OpenOutcome {
         // The blocklist first, and by itself: banks, wallets and password managers are refused whatever the launch
         // seam thinks, because this is the layer that decides what the model may even attempt. The sentence is final
         // and offers no retry — a model told "try another package" after naming a bank would try the next one.
         if (dev.pocketagent.engine.AppBlocklist.blocked(pkg)) {
-            return "open_app: $pkg cannot be opened by this app (it is on the list of apps the agent never drives). " +
-                "This is not retryable; ask the owner or finish."
+            return OpenOutcome.Refused(
+                "open_app: $pkg cannot be opened by this app (it is on the list of apps the agent never drives). " +
+                    "This is not retryable; ask the owner or finish.",
+            )
         }
         // The launcher question, when the host can answer it: an app with no launcher entry cannot be started, and
         // finding that out here is one turn instead of a failed launch nobody can explain.
         launchable?.invoke(pkg)?.let {
-            return "open_app: $pkg cannot be opened here (${it.name.lowercase()}). Use list_apps to find another " +
-                "app, or ask the owner."
+            return OpenOutcome.Refused(
+                "open_app: $pkg cannot be opened here (${it.name.lowercase()}). Use list_apps to find another " +
+                    "app, or ask the owner.",
+            )
         }
         val read = installedApps
         if (read != null && read().none { it.pkg == pkg }) {
-            return "open_app: $pkg is not installed on this phone. Use list_apps to find the right package."
+            return OpenOutcome.Refused(
+                "open_app: $pkg is not installed on this phone. Use list_apps to find the right package.",
+            )
         }
-        val launch = openApp ?: return "open_app: unavailable on this host. Do not assume $pkg is open."
+        val launch = openApp ?: return OpenOutcome.Refused(
+            "open_app: unavailable on this host. Do not assume $pkg is open.",
+        )
         val ok = runCatching { launch(pkg) }.getOrDefault(false)
+        // Opened stops the turn: from here the only truthful thing to say about the screen is the next read's, and
+        // the request in hand describes the app that was just left.
         return if (ok) {
-            "open_app: opened $pkg. The next observation is the app's own screen."
+            OpenOutcome.Opened
         } else {
-            "open_app: $pkg could not be opened here (launch failed). Do not retry it; ask the owner or finish."
+            OpenOutcome.Refused(
+                "open_app: $pkg could not be opened here (launch failed). Do not retry it; ask the owner or finish.",
+            )
         }
     }
 
