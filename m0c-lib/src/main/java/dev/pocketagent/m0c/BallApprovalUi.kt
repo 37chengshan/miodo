@@ -108,6 +108,13 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
     fun hideStep() { stepStop = null; if (review == null && host.state.value is CapsuleState.Working) host.hide() }
 
     fun letThrough(on: Boolean): Boolean = host.letThrough(on)
+
+    /** Hide the ball for one screenshot; always paired with [restoreAfterScreenshot] and a timeout by the caller. */
+    fun hideForScreenshot(): Boolean = host.hideForScreenshot()
+    fun restoreAfterScreenshot() = host.restoreAfterScreenshot()
+
+    /** Whether the card on screen is the approval question — the thing that must never be captured away. */
+    fun showsReviewCard(): Boolean = review != null || host.state.value is CapsuleState.Review
     fun lets(window: android.view.accessibility.AccessibilityWindowInfo): Boolean = host.lets(window)
 
     private fun openApp() {

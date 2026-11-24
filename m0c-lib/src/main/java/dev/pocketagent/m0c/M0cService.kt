@@ -86,6 +86,9 @@ class M0cService : AccessibilityService() {
         /** One read of the front window costs a dump; 250 ms turns eight of them into a patient wait. */
         const val LANDING_POLL_MS = 250L
 
+        /** A hidden ball is restored by the capture itself; this is only for a capture path that never returns. */
+        const val SCREENSHOT_RESTORE_TIMEOUT_MS = 10_000L
+
         /** One cheap round trip to ask "is this shell still there". */
         const val PROBE_TIMEOUT_MS = 3_000
 
@@ -1256,15 +1259,47 @@ class M0cService : AccessibilityService() {
      * Our own step bubble steps out of the way of a gesture on the owner's screen. The answer puts it back; it is
      * also put back by the clock, so a caller that never gets there cannot leave Stop untouchable.
      */
+    /**
+     * Lets one gesture of ours reach the screen under our step bubble, and returns the way to put it back.
+     *
+     * Reference-counted, not a single token. The first version keyed the timeout on one message: a second gesture
+     * arriving before the first finished removed the first one's timeout, and then the first `putBack` ran while the
+     * second gesture was still down — the bubble became touchable mid-gesture and could eat the tap the loop meant for
+     * the page. That is the overlap the review asked about, and it was real.
+     *
+     * Every call holds one count; the bubble is restored when the last holder returns, or when the timeout fires with
+     * no holders left. A `putBack` that is never called (an `awaitResult` a caller skips) cannot leak: the timer's
+     * restore is unconditional once the count is zero.
+     */
     fun letGestureThrough(displayId: Int): () -> Unit {
-        if (displayId != MAIN_DISPLAY_ID || !::capsuleUi.isInitialized || !onMain { capsuleUi.letThrough(true) }) return {}
-        val back = Runnable { capsuleUi.letThrough(false) }
+        if (displayId != MAIN_DISPLAY_ID || !::capsuleUi.isInitialized || !onMain { capsuleUi.letThrough(true) }) {
+            return {}
+        }
+        val token = letThrough.token()
+        letThrough.acquire()
         mainHandler.removeCallbacksAndMessages(LET_THROUGH)
-        mainHandler.postDelayed(back, LET_THROUGH, LET_THROUGH_MS)
+        mainHandler.postDelayed(
+            Runnable {
+                // The timer restores whatever the holders forgot; a holder that does return later belongs to an
+                // older generation and cannot touch the next gesture's bubble.
+                if (letThrough.expire()) capsuleUi.letThrough(false)
+            },
+            LET_THROUGH,
+            LET_THROUGH_MS,
+        )
         // The input side learns of a window's flags a frame after the window manager does.
         Thread.sleep(LET_THROUGH_SETTLE_MS)
-        return { mainHandler.removeCallbacksAndMessages(LET_THROUGH); mainHandler.post(back) }
+        val putBack = Runnable {
+            if (letThrough.release(token)) {
+                mainHandler.removeCallbacksAndMessages(LET_THROUGH)
+                capsuleUi.letThrough(false)
+            }
+        }
+        return { mainHandler.post(putBack) }
     }
+
+    /** Gestures currently holding the bubble out of the way; see [dev.pocketagent.m0c.ui.GesturePassThrough]. */
+    private val letThrough = dev.pocketagent.m0c.ui.GesturePassThrough()
 
     fun awaitGesture(kind: String, gestureId: Long): Boolean {
         val completed = gestureCompletion.await(gestureId, 2500)
@@ -1415,13 +1450,35 @@ class M0cService : AccessibilityService() {
      * policy: the bytes still go through the caller's `FrameSample` judgement.
      */
     suspend fun captureScreenPng(displayId: Int, timeoutMs: Long = 3_000): ByteArray? {
-        val shot = mainScreenShot(displayId, timeoutMs)
-        if (shot == null) {
-            if (lastTaskFrameRefusal == "none") lastTaskFrameRefusal = "screenshot_unavailable"
+        // Ours must not be in the picture. A card in Review is what the owner has to answer, so the ball stays and
+        // the capture is refused instead of shipping a picture with our UI in it. The restore is armed before the
+        // screenshot starts and is idempotent, so no failure of the capture path can leave the ball hidden.
+        val ball = ::capsuleUi.isInitialized
+        val reviewUp = ball && capsuleUi.showsReviewCard()
+        if (!dev.pocketagent.m0c.display.MainScreenCapture.mayCaptureScreenshot(reviewUp, canHideBall = ball)) {
+            lastTaskFrameRefusal = "ball_review_visible"
             return null
         }
-        lastTaskFrameRefusal = "none"
-        return shot
+        val hideBall = ball && capsuleUi.hideForScreenshot()
+        val restore = Runnable {
+            if (::capsuleUi.isInitialized) runCatching { capsuleUi.restoreAfterScreenshot() }
+        }
+        if (hideBall) {
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(restore, SCREENSHOT_RESTORE_TIMEOUT_MS)
+        }
+        try {
+            val shot = mainScreenShot(displayId, timeoutMs)
+            if (shot == null) {
+                if (lastTaskFrameRefusal == "none") lastTaskFrameRefusal = "screenshot_unavailable"
+                return null
+            }
+            lastTaskFrameRefusal = "none"
+            return shot
+        } finally {
+            // Restored the moment the picture is in hand (or has failed): the ball is the owner's, not ours to keep
+            // hidden past the capture.
+            if (hideBall) restore.run()
+        }
     }
 
     /**
