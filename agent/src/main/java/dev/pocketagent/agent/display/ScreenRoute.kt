@@ -86,6 +86,11 @@ class ScreenWatch(private val start: ScreenRoute) {
         plannedRemaining = PLANNED_READS
     }
 
+    /** The gate was rebuilt for another app and [observed] is its first read: that is the run's screen from here. */
+    fun arrivedAt(observed: ScreenRoute) {
+        current = observed
+    }
+
     /** Where the run believes it is, so a caller can log or compare without reaching into the loop. */
     fun route(): ScreenRoute = current
 

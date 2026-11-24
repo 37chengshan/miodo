@@ -22,7 +22,15 @@ import kotlinx.coroutines.delay
  * the loop must not have a path around the gate.
  */
 internal class DisplayRun(
-    private val engine: ApprovalEngine,
+    /**
+     * The gate this run submits through. **A var on purpose** (c13 a).
+     *
+     * `open_app` moves the task to another app, and the engine that gates an action is bound to one `targetPackage`
+     * and one `recipientRef` — an action in the new app must go through a new engine. The first version of this
+     * wiring captured the constructor argument in four lambdas, so a swap could only have changed the field and not
+     * what the lambdas used; every closure below reads this property instead.
+     */
+    @Volatile private var engine: ApprovalEngine,
     private val planner: DisplayPlanner,
     private val displayId: Int,
     private val packageName: String,
@@ -38,6 +46,14 @@ internal class DisplayRun(
      * Both null for a run with no device layer (a replay, a preview, a run on the owner's own screen): the loop then
      * has nothing to watch and behaves exactly as before.
      */
+    /**
+     * c13c K2: the `open_app` the session's launch seam has confirmed in front, for the loop to adopt on its next
+     * read. Read-and-clear, because the confirmation is one-shot. Null (the default: a replay, a test) means nothing
+     * is ever expected.
+     */
+    private val takePendingOpen: (() -> String?)? = null,
+    /** c13c K7: this phone's launcher and IME packages, so the loop never adopts them. */
+    private val neverAdopted: Set<String>? = null,
     private val listTasks: (() -> List<dev.pocketagent.m0c.display.TaskMove.RootTask>?)? = null,
     private val moveTask: ((Int) -> dev.pocketagent.m0c.display.TaskMove.MoveOutcome)? = null,
     /** True while a hand-over is in progress: the app being on the owner's screen is then intended. */
@@ -111,6 +127,14 @@ internal class DisplayRun(
      * fixed budget exactly as before. Only the session's first segment and its continuation share one.
      */
     private val budgetMeter: dev.pocketagent.agent.display.BudgetMeter? = null,
+    /**
+     * Builds the engine for the app `open_app` moved the run to (c13 a), or null when this host cannot (a replay, a
+     * cross-app stage that already owns its own switch).
+     *
+     * The session supplies it: `rebuildEngineFor` knows the blocklist and the leased display, and it also settles any
+     * approval left open on the old engine. False (or null) means the run does **not** pretend to be in the new app.
+     */
+    private val rebuildEngineFor: (suspend (pkg: String) -> ApprovalEngine?)? = null,
 ) {
 
     /**
@@ -166,6 +190,21 @@ internal class DisplayRun(
             sendOutcome = sendOutcome,
             actionIdPrefix = actionIdPrefix,
             budgetMeter = budgetMeter,
+            // c13 a: the swap happens on the loop's thread, between two of its turns, so the engine this run submits
+            // through can change without two threads disagreeing about which one is current.
+            pendingOpen = takePendingOpen,
+            neverAdopted = neverAdopted,
+            swapEngineFor = rebuildEngineFor?.let { rebuild ->
+                { pkg ->
+                    val next = rebuild(pkg)
+                    if (next == null) {
+                        false
+                    } else {
+                        engine = next
+                        true
+                    }
+                }
+            },
             budget = budget,
             clock = clock,
             route = null,

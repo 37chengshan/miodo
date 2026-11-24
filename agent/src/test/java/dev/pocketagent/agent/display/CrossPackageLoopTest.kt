@@ -228,11 +228,15 @@ class CrossPackageLoopTest {
         assertEquals("提交订单", inSearch!!.target.label)
         assertTrue("as an ordinary tap, so the gate judges its label", inSearch.params is ActionParams.Tap)
         // The rule itself, on the same facts, still says sensitive.
+        // The observation must be the one the request was built from: refs are minted per read, so pairing the
+        // request with another frame is a test bug (and a misleading one — it reported UNKNOWN, which reads like the
+        // rule failing rather than the wrong screen). Name it by the request's own generation.
+        val plannedOn = frames.first { it.generation == inSearch.observationGeneration }
         assertEquals(
             dev.pocketagent.engine.SensitivityReason.TERM,
             dev.pocketagent.engine.SensitivityRules.classify(
                 inSearch,
-                observation = frames[2],
+                observation = plannedOn,
             ),
         )
     }

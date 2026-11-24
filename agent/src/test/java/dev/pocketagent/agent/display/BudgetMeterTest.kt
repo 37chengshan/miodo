@@ -187,6 +187,28 @@ class BudgetMeterTest {
     }
 
     @Test
+    fun theOwnersThinkingTimeDuringADegradeQuestionIsNotCharged() {
+        // c13b R5: `askDegrade` is a session method, so the run publishes its meter for the duration. The pause is the
+        // same one the loop uses for every other wait for a person; what this pins is that a degrade question pauses
+        // it. (The wiring is `activeMeter?.pause()` around the wait in EngineSession; here the meter's own arithmetic
+        // is what is asserted, since `withTimeoutOrNull` is not something a unit test can advance.)
+        val meter = meter()
+        meter.begin()
+        clock.now += 60_000
+
+        meter.pause()
+        clock.now += 10 * 60_000        // the owner deciding whether the agent may use their screen
+        meter.resume()
+
+        assertEquals("the ten minutes are not the task's", 60_000L, meter.elapsedMs())
+        assertEquals(
+            "so the continuation still has nearly the whole task",
+            20 * 60_000L - 60_000L,
+            meter.timeLeftMs(),
+        )
+    }
+
+    @Test
     fun nothingIsExhaustedBeforeItBegins() {
         val meter = meter()
 

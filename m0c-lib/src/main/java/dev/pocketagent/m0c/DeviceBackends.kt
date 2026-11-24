@@ -357,7 +357,7 @@ private data class ScrollPreparation(
      * ancestor, or the window's largest scrollable container. The journal gets it, so "why did the page move when I
      * tapped the search bar" is answerable afterwards.
      */
-    val chosen: ScrollTarget.Choice = ScrollTarget.Choice.Scroll("", ScrollTarget.Choice.How.NAMED),
+    val chosen: ScrollTarget.Choice = ScrollTarget.Choice.Scroll("", ScrollTarget.Choice.How.NAMED, 0),
 ) : AndroidPreparation() {
     override val description: String = "scroll:${request.actionId}:${chosen}"
 }
@@ -672,16 +672,15 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
         return when (chosen) {
             is ScrollTarget.Choice.Nothing -> failed("nothing_to_scroll")
             is ScrollTarget.Choice.Scroll -> {
+                // c13b R3: by **index**, never by id. An id is not unique (two same-class recyclers share one), and
+                // resolving it again is how the first version could scroll the wrong node.
                 val node = when (chosen.how) {
                     ScrollTarget.Choice.How.NAMED -> named
-                    // The ancestor the walk found. Matched by *position* in the chain that was described, so two
-                    // same-class ancestors cannot be confused; the handle was never re-resolved from a string.
-                    ScrollTarget.Choice.How.ANCESTOR -> {
-                        val index = namedNode.ancestors.indexOfFirst { it.id == chosen.id }
-                        ancestors.getOrNull(index)?.second
-                    }
-                    // Same-window, same-package only (S1). Matched on the handle the scan produced, once.
-                    ScrollTarget.Choice.How.LARGEST_CONTAINER -> window.firstOrNull { it.first.id == chosen.id }?.second
+                    // `chosen.index` is the position in `namedNode.ancestors`, which is the same order the handles were
+                    // collected in.
+                    ScrollTarget.Choice.How.ANCESTOR -> ancestors.getOrNull(chosen.index)?.second
+                    // `chosen.index` is the position in the caller's `window` list — the very list handed to `choose`.
+                    ScrollTarget.Choice.How.LARGEST_CONTAINER -> window.getOrNull(chosen.index)?.second
                 } ?: return failed("nothing_to_scroll")
                 InputPreparationResult.Ready(ScrollPreparation(request, node, chosen))
             }
@@ -890,8 +889,10 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                 // was recycled). Refreshing once and checking the result is the cheap version of the same guarantee a
                 // rebind gives — and a node that will not refresh is `node_missing`, which the loop treats as a
                 // mechanical refusal, not something a person must fix.
-                if (prep.chosen.let { it is dev.pocketagent.m0c.ScrollTarget.Choice.Scroll && it.how !=
-                        dev.pocketagent.m0c.ScrollTarget.Choice.How.NAMED }) {
+                // Every choice is refreshed, the named node included (c13b R3): a handle can go stale between prepare
+                // and commit regardless of how it was chosen, and a node that will not refresh is `node_missing` — a
+                // mechanical refusal the loop retries, not something a person must fix.
+                run {
                     val refreshed = runCatching { prep.node.refresh() }.getOrDefault(false)
                     if (!refreshed) return ImmediateCommit(
                         ActionResult(ActionStatus.NOT_DISPATCHED, "node_missing"),

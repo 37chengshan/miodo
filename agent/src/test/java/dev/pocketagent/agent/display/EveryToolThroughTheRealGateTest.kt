@@ -87,10 +87,10 @@ class EveryToolThroughTheRealGateTest {
         val world = world(name)
         val observation = screen(elements)
         val probe = checkNotNull(DisplayPlanningView.from(observation, display, setOf(pkg)))
-        val typedRef = lastTypedRefLabel?.let { label ->
-            probe.nodes.firstOrNull { it.label == label && it.ref != null }?.ref
+        val typedElement = lastTypedRefLabel?.let { label ->
+            observation.elements.firstOrNull { it.label == label && it.role == ElementRole.EDIT_TEXT }
         }
-        val view = checkNotNull(DisplayPlanningView.from(observation, display, setOf(pkg), typedRef))
+        val view = checkNotNull(DisplayPlanningView.from(observation, display, setOf(pkg), typedElement))
         val tool = rewriteRef(tool, view, labelAt)
         val step = DisplayAgentStep(
             planner = DisplayPlanner { _, _, _ -> tool },
@@ -239,24 +239,96 @@ class EveryToolThroughTheRealGateTest {
     }
 
     /**
-     * NOT PASSING — the harness, not the product.
+     * c13 R1: the loop remembers the **element** it typed into, and a later submit binds to that field.
      *
-     * The step looks for the typed field by comparing the previous read's `Element` against this view's `targets`,
-     * whose keys are refs minted for *this* read. In production the loop hands the view a ref it kept from the same
-     * observation the view was built from (one read, one target map), so the comparison succeeds; this test builds two
-     * views from one observation to obtain a ref, and the second view's target map is keyed differently.
-     *
-     * Left as a failing marker rather than deleted or weakened: the behaviour it wants (submit binds to the field the
-     * run typed into, not to a guess) is real and is what `textFieldFor` implements, and the three neighbouring tests
-     * cover the decision itself (one field, two fields, field gone). What is missing is a way to drive *one* view
-     * through the sequence "type, then submit", which needs a planner script rather than one tool per test — recorded
-     * in the report as not-done.
+     * The first version of rule 1 could never fire: the loop passed a ref, refs do not survive a read, and the step
+     * compared a ref against elements. This drives a real loop across two turns — type into the second of two fields,
+     * then press ENTER — and asserts the EditorAction lands on the second, not on the first and not on "no field".
      */
     @Test
-    @org.junit.Ignore("harness cannot reuse one view across a type-then-submit sequence; see the KDoc")
     fun aSubmitKeyBindsToTheFieldTheRunTypedInto() {
-        // Intentionally empty: see the KDoc above. The decision this would cover is asserted by the three tests
-        // around it; what is missing is a harness that drives one view through type-then-submit.
+        val world = world("g-key-typed")
+        val twoFields = listOf(
+            element("blank", ElementRole.TEXT, "title"),
+            element("f1", ElementRole.EDIT_TEXT, "First").let { it.copy(bounds = Bounds(0, 100, 500, 200), value = "a") },
+            element("f2", ElementRole.EDIT_TEXT, "Second").let { it.copy(bounds = Bounds(0, 300, 500, 400), value = "b") },
+        )
+        val observation = screen(twoFields)
+        world.current = observation
+
+        // The planner types into the *second* field (by index among the editable nodes), then submits.
+        var turn = 0
+        val planner = object : DisplayPlanner {
+            override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool {
+                turn++
+                val editors = nodes.filter { it.role == ElementRole.EDIT_TEXT && it.ref != null }
+                return when (turn) {
+                    1 -> editors.getOrNull(1)?.ref?.let { DisplayTool.Type(it, "coffee") } ?: DisplayTool.Done("no field")
+                    2 -> DisplayTool.PressKey(KeySpec.ENTER)
+                    else -> DisplayTool.Done("done")
+                }
+            }
+        }
+        val loop = DisplayAgentLoop(
+            budget = LoopBudget(maxTurns = 6, maxDurationMs = 600_000L),
+            clock = object : dev.pocketagent.contracts.Clock { override fun now(): Long = 1_000L },
+            route = null,
+            observe = { world.current ?: observation },
+            stamp = { (world.current ?: observation).let { dev.pocketagent.contracts.ObservationStamp(
+                it.taskId, it.epoch, it.displayId, it.incarnation, it.generation, it.contentVersion,
+            ) } },
+            settle = { world.current ?: observation },
+            planner = planner,
+            submitter = submitterFor(world),
+            displayId = display,
+            packageName = pkg,
+            emit = { },
+        )
+
+        kotlinx.coroutines.runBlocking { loop.run("fill the second field and submit") }
+
+        // The submit reached the engine as an editor action on the *second* field.
+        val editorActions = world.prepared.filter {
+            (it.params as? dev.pocketagent.contracts.ActionParams.EditorAction) != null
+        }
+        assertTrue("the submit must reach the gate: ${world.prepared.map { it.params }}", editorActions.isNotEmpty())
+        val submitted = editorActions.last()
+        assertEquals(
+            "the editor action must name the field the run typed into, not the first",
+            "f2",
+            submitted.target.ref,
+        )
+    }
+
+    @Test
+    fun twoFieldsSharingOneViewIdAreNeitherActionableSoNeitherIsSubmitted() {
+        // A list of identical rows: both fields carry the same platform ref, so the view gives neither a minted ref
+        // (two elements that share one cannot be told apart — the rule that already exists for taps). The honest
+        // consequence for a submit key is "no field to bind", not "guess": the step reports KeyNeedsField and nothing
+        // is dispatched.
+        //
+        // This is also why `matchingTargets` compares bounds: at the *element* level two such fields differ only by
+        // their box, and that is what a future view would have to use. Today they are simply not actionable.
+        val world = world("g-key-sameid")
+        val sameId = listOf(
+            element("blank", ElementRole.TEXT, "title"),
+            element("field", ElementRole.EDIT_TEXT, "First").copy(bounds = Bounds(0, 100, 500, 200), value = "a"),
+            element("field", ElementRole.EDIT_TEXT, "Second").copy(bounds = Bounds(0, 300, 500, 400), value = "b"),
+        )
+        val observation = screen(sameId)
+        world.current = observation
+        val view = checkNotNull(DisplayPlanningView.from(observation, display, setOf(pkg), sameId[2]))
+        val step = DisplayAgentStep(
+            planner = DisplayPlanner { _, _, _ -> DisplayTool.PressKey(KeySpec.ENTER) },
+            submitter = submitterFor(world),
+        )
+
+        val result = kotlinx.coroutines.runBlocking {
+            step.run("submit", view, "s", 4_000_000_000_000L, latestStamp = { observation.stampForToolTest() })
+        }
+
+        assertTrue("no field can be named, so nothing is submitted: $result", result is DisplayStepResult.KeyNeedsField)
+        assertTrue("and nothing reached the gate: ${world.prepared}", world.prepared.isEmpty())
     }
 
     @Test
@@ -266,7 +338,9 @@ class EveryToolThroughTheRealGateTest {
         val world = world("g-key-gone")
         // set below, next to the observation
         val observation = screen(listOf(element("other", ElementRole.EDIT_TEXT, "New field")))
-        val view = checkNotNull(DisplayPlanningView.from(observation, display, setOf(pkg), lastTypedRef = "f2"))
+        // The field it typed into is gone from this screen; the single remaining editor is the fallback.
+        val typedElement = element("f2", ElementRole.EDIT_TEXT, "Second").copy(bounds = Bounds(0, 300, 500, 400))
+        val view = checkNotNull(DisplayPlanningView.from(observation, display, setOf(pkg), typedElement))
         world.current = observation
         val step = DisplayAgentStep(
             planner = DisplayPlanner { _, _, _ -> DisplayTool.PressKey(KeySpec.ENTER) },

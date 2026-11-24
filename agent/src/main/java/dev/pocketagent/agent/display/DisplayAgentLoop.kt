@@ -4,6 +4,8 @@ import dev.pocketagent.agent.StepEvent
 import dev.pocketagent.obstacle.HumanReason
 import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.contracts.Clock
+import dev.pocketagent.contracts.Element
+import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.engine.ObservationFacts
 import dev.pocketagent.engine.TaskState
@@ -418,6 +420,38 @@ internal class DisplayAgentLoop(
     private val ownPackage: String? = null,
     /** The task-wide meter this segment reports into; null for a standalone loop (c12 requirement 2). */
     private val budgetMeter: BudgetMeter? = null,
+    /**
+     * Swaps the gate to the app `open_app` just opened (c13 a), or null when this host cannot (c12 item 3).
+     *
+     * Called **after** the new app is confirmed in front and **before** the next action, so nothing is ever planned
+     * against the old engine's `targetPackage`. False means the swap did not happen: the loop then tells the model
+     * plainly and does not act on the new screen through an engine that still believes it is in the old app.
+     *
+     * A suspend function because the host rebuilds an engine; null keeps every existing caller and test unchanged.
+     */
+    private val swapEngineFor: (suspend (pkg: String) -> Boolean)? = null,
+    /**
+     * A package `open_app` has just succeeded with, waiting for the next read to confirm it (c13c K2).
+     *
+     * The planner cannot record it: it is built before this loop exists. The session's `open_app` path leaves the
+     * package here, and the loop hands it to the adoption rule on its next read — once, and still subject to seeing
+     * the package in front with content. Null (the default) is every existing caller and test.
+     */
+    private val pendingOpen: (() -> String?)? = null,
+    /**
+     * The packages this phone must never act on: its actual HOME handlers and enabled IMEs (c13c K7).
+     *
+     * Null (the default) falls back to the AOSP ids, which is right for a test and wrong for a vivo phone.
+     */
+    private val neverAdopted: Set<String>? = null,
+    /**
+     * The package the current engine is bound to (c13c K3).
+     *
+     * Defaults to this loop's own [packageName]: the run starts bound to the app the task is about. A swap updates
+     * it, which is what lets A → B → A come back — the allowed set cannot answer this, because it says what may be
+     * *acted on*, not what the gate is currently *looking at*.
+     */
+    private var enginePackage: String? = packageName,
 ) {
     private val elapsed = PausableClock(clock)
 
@@ -449,6 +483,9 @@ internal class DisplayAgentLoop(
     private val allowedPackages = AllowedPackages(
         target = packageName,
         ownPackage = ownPackage,
+        // c13c K7: the phone's own launcher and enabled IMEs, when the session could ask. Null keeps the AOSP
+        // fallback for every caller that has no package manager (tests, replays).
+        never = neverAdopted,
     )
 
     /**
@@ -636,13 +673,17 @@ internal class DisplayAgentLoop(
         /** False until the first screen of this run is readable: that first one may be a cold app start. */
         var firstViewSeen = false
         /**
-         * The element this run last typed into successfully (c12 5a).
+         * The **element** this run last typed into, from the observation it was typed on (c13 R1).
          *
-         * A submit key names no element, so the step needs this to bind its EditorAction to the field the text actually
-         * went into. Reset whenever the run switches screens by package (the field belonged to the old app) — the
-         * step's own visible-and-EDITTEXT check covers a re-layout on the same screen.
+         * The first version kept a ref, which cannot work: refs are minted per read and two reads share none, so the
+         * step could never find the field again and every submit fell back to "the only editable field" (and, with two
+         * of them, to telling the model to tap the input — forever). An element's identity survives a re-read.
+         *
+         * Cleared on a package switch (the field belonged to the old app) and when `open_app` moves the run.
          */
-        var lastTypedRef: String? = null
+        var lastTypedElement: Element? = null
+        // What the engine is bound to right now; a swap inside the loop reassigns it (c13c K3).
+        fun enginePkg(): String? = enginePackage
         // When the current run of unreadable screens started, in budget time. Null means "the screen is
         // readable"; the first screen after launch gets a much longer allowance than a mid-run transition.
         var blindSince: Long? = null
@@ -715,6 +756,13 @@ internal class DisplayAgentLoop(
             // here". A planned switch therefore clears both — the reads a launch takes must not count as the model
             // failing to make progress, or a legitimate cross-app run would end STALLED.
             val watch = screenWatch ?: ScreenWatch(ScreenRoute.of(observation)).also { screenWatch = it }
+            pendingOpen?.invoke()?.let { wanted ->
+                allowedPackages.expect(wanted, displayId)
+                // The launch arrived: this read is the arrival. The watch is told *before* it classifies, because a
+                // rebuilt backend is a new incarnation and would otherwise read as "the run lost its screen"
+                // (c13c K2 — the reason the first `open_app` looked like it never connected).
+                watch.planSwitch()
+            }
             when (watch.classify(ScreenRoute.of(observation))) {
                 ScreenChange.Lost -> return LoopResult.HandedBack(LoopHandback.NO_VIEW)
                 ScreenChange.Planned -> {
@@ -731,12 +779,60 @@ internal class DisplayAgentLoop(
             // and it is deliberately evidence-gated: see AllowedPackages for why the owner's own switch is not ours.
             // Nothing here relaxes admission or the blocklist; both answer "can this be read" before we ask "may this
             // run act on it".
-            allowedPackages.adoptable(observation, displayId)?.let { adopted ->
-                allowedPackages.adopt(adopted)
-                // A log line, not a step: the card's rows are the task's own progress and the owner's copy comes
-                // from the copy table. "Followed into X" is a mechanic, and a mechanic written here would be text
-                // the owner never asked to read (VIVO F9).
-                DisplayPlanningView.logger("allow-adopt pkg=$adopted display=$displayId")
+            // c13c K2: the session's `open_app` succeeded and named a package. Hand it to the adoption rule now, on
+            // the read that is about to be checked — the rule still has to see the package in front with content.
+            // **Not** consumed here: `open_app` returns once the app is in front, but the read the loop takes next
+            // can still race a first frame. The expectation stays until the package is actually seen (below), so a
+            // read that arrives early does not throw the confirmation away — that race is exactly how the original
+            // version never adopted anything.
+            var swappedThisIteration = false
+            allowedPackages.needsSwitchTo(observation, displayId, enginePkg())?.let { adopted ->
+                // The order matters (c13 a): adopt only once the new package is *confirmed in front*, which is what
+                // `adoptable` proves, and swap the gate **before** the next action so nothing is planned against the
+                // old engine's `targetPackage`.
+                val swap = swapEngineFor
+                // Same package: the engine is already bound to it, so there is nothing to rebuild (c13c K3). This is
+                // also what keeps a repeated `open_app` confirmation from tearing down a healthy engine.
+                val swapped = if (swap == null || adopted == enginePkg()) {
+                    true
+                } else {
+                    runCatching { swap(adopted) }.getOrDefault(false)
+                }
+                if (!swapped) {
+                    // Not adopted: acting here would go through an engine that still believes it is in the old app.
+                    // The model is told, and the loop's own refusal path (the view will not build for a package the
+                    // run may not act on) ends the run honestly rather than acting on a screen nothing gates.
+                    nudge = "opened $adopted, but I could not take over that app's screen; ask the owner or finish"
+                    DisplayPlanningView.logger("allow-adopt refused pkg=$adopted display=$displayId")
+                    allowedPackages.clearExpected()
+                } else {
+                    allowedPackages.adopt(adopted)
+                    allowedPackages.clearExpected()
+                    swappedThisIteration = true
+                    enginePackage = adopted
+                    // The field belonged to the app this run just left; its identity can never match the new app's
+                    // tree. Same for the observation the next turn must re-take.
+                    lastTypedElement = null
+                    // A log line, not a step: the card's rows are the task's own progress and the owner's copy comes
+                    // from the copy table. "Followed into X" is a mechanic, and a mechanic written here would be text
+                    // the owner never asked to read (VIVO F9).
+                    DisplayPlanningView.logger("allow-adopt pkg=$adopted display=$displayId")
+                }
+            }
+
+            // c13c K4: the swap just replaced the engine, and `observation` was read through the *old* one. Building
+            // the view from it would plan against a tree the new engine never saw — and submitting it would send an
+            // action whose target ref does not exist for the engine that now holds the gate. Read again, now that the
+            // engine is bound to the new package, and use that.
+            if (swappedThisIteration) {
+                val fresh = settle()
+                if (fresh == null) {
+                    return LoopResult.HandedBack(LoopHandback.ENGINE, "observation_unreadable_after_switch")
+                }
+                observation = fresh
+                // On the owner's screen a rebuilt gate reads through a new backend, with a new incarnation: without
+                // this the next read is "the run lost its screen" and the task ends on the app it just followed.
+                watch.arrivedAt(ScreenRoute.of(fresh))
             }
 
             // Something that is not the task's app is drawn over it: reported once, and never counted as one of
@@ -750,7 +846,7 @@ internal class DisplayAgentLoop(
             // A screen mid-transition (the page a tap left sliding out, the new one not laid out yet) has nothing
             // visible to act on. That is a moment, not a verdict: let it settle, and hand back only when it stays
             // unreadable. It does not count toward "the screen stopped changing" either.
-            var view = DisplayPlanningView.from(observation, displayId, allowedPackages.current(), lastTypedRef)
+            var view = DisplayPlanningView.from(observation, displayId, allowedPackages.current(), lastTypedElement)
             // The tree could not describe this screen. On Android 14 that is a page whose window hands out no root
             // (accessibilityDataSensitive), and the answer is the picture: Mika's route, which we take. Only a
             // screen with nothing on it at all reaches NO_VIEW now.
@@ -1182,11 +1278,27 @@ internal class DisplayAgentLoop(
                 // c12 5a: a submit key with no field. Not a mechanical retry and not a wait: the model is told, in the
                 // next request, to tap the field it means — the one thing that makes the next attempt different.
                 is DisplayStepResult.KeyNeedsField -> {
-                    nudge = "press_key ${result.key.wire} needs a text field: tap the input first, then press the key"
-                    turns++
-                    chargeTurn()
-                    settle()
-                    afterTurn()
+                    // c13b R2: bounded. Under a 60-turn budget a model that keeps pressing a key with no field would
+                    // otherwise spend every one of them on the same sentence. It shares the mechanical budget (three
+                    // on one screen, six in the run) because it *is* the same situation — the phone cannot carry out
+                    // the step, and nothing was dispatched — and the bound ends the run as STUCK_MECHANICAL rather
+                    // than asking a person about a keyboard.
+                    val signature = signatureOf(observation)
+                    when (val verdict = mechanicalRefusals.record(
+                        "key_needs_field", signature, runId, turns,
+                    )) {
+                        is MechanicalBudget.Verdict.Stuck -> return LoopResult.HandedBack(
+                            LoopHandback.STUCK_MECHANICAL,
+                            verdict.reason,
+                        )
+                        MechanicalBudget.Verdict.Continue -> {
+                            nudge = "press_key ${result.key.wire} needs a text field: tap the input first, then press the key"
+                            turns++
+                            chargeTurn()
+                            settle()
+                            afterTurn()
+                        }
+                    }
                 }
                 is DisplayStepResult.Submitted -> {
                     turns++
@@ -1218,10 +1330,10 @@ internal class DisplayAgentLoop(
                                 emit(StepEvent.Appended(runId, result.line))
                                 done += result.line
                             }
-                            // c12 5a: remember the field the text went into, so a later submit key can bind to it.
-                            (result.request?.params as? dev.pocketagent.contracts.ActionParams.SetText)?.let {
-                                lastTypedRef = result.request.target.ref
-                            }
+                            // c12 5a / c13 R1: remember the *element* the text went into (and the one a tap focused,
+                            // which is how a field gets focus for a keyboard-driven form). Taken from the observation
+                            // this action was planned against, because that is the read the request was built from.
+                            rememberTypedElement(result.request, observation)?.let { lastTypedElement = it }
                             scrollRun = if (result.request?.params is dev.pocketagent.contracts.ActionParams.Scroll) scrollRun + 1 else 0
                             // Did that actually do anything?
                             //
@@ -1413,6 +1525,31 @@ internal class DisplayAgentLoop(
      * Null means there is nowhere to wait (no host, or the run ended): the caller then falls back to the old
      * behaviour of handing back. A cancellation (Stop) propagates out of the wait and out of the run unchanged.
      */
+    /**
+     * The element a completed action typed into or focused, from the observation it was planned against (c13 R1).
+     *
+     * A `SetText` names the field it wrote; a `Tap` on an editable field is how a form's field is focused before a
+     * keyboard-driven submit. Anything else returns null, which *keeps* whatever was remembered before — a tap on a
+     * button must not erase the field the run just typed into.
+     *
+     * The element comes from the observation, not from the request's target: the target carries the ref, and the ref
+     * is what cannot be used later. The observation is where the element's own identity (bounds, role, view id) lives.
+     */
+    private fun rememberTypedElement(request: dev.pocketagent.contracts.ActionRequest?, observation: Observation): Element? {
+        val params = request?.params ?: return null
+        val ref = request.target.ref
+        if (ref.isBlank()) return null
+        val element = observation.elements.firstOrNull {
+            it.ref == ref && it.pkg == request.target.pkg &&
+                (request.target.windowId <= 0 || it.windowId == request.target.windowId)
+        } ?: return null
+        return when {
+            params is dev.pocketagent.contracts.ActionParams.SetText -> element
+            params is dev.pocketagent.contracts.ActionParams.Tap && element.role == ElementRole.EDIT_TEXT -> element
+            else -> null
+        }
+    }
+
     /**
      * Charges one turn to the task's meter (c12 requirement 2).
      *

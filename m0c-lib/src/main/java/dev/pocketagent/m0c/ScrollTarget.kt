@@ -60,12 +60,19 @@ object ScrollTarget {
     /** What to scroll, or why nothing can be. */
     sealed interface Choice {
         /**
-         * The node to scroll.
+         * The node to scroll, identified **by position, not by name** (c13b R3).
          *
-         * [id] is for the log and the tests; the caller uses the *instance* from the tree it walked. Naming an id and
-         * looking it up again is how S2's wrong-node bug happened — two same-class recyclers in one window share an id.
+         * [index] is the position of the chosen node in the list the caller passed: the named node's ancestor chain
+         * for [How.ANCESTOR], or the caller's `window` list for [How.LARGEST_CONTAINER]. The caller takes the handle
+         * at that index.
+         *
+         * This is the fix for S2's bug, and it is not cosmetic. An id like "viewId or className#windowId" is not
+         * unique — two same-class recyclers in one window share it — so resolving the choice by string could pick the
+         * *other* one, and the first version of this code did exactly that. An index cannot collide.
+         *
+         * [id] stays for the log and for readable test assertions; nothing resolves it.
          */
-        data class Scroll(val id: String, val how: How) : Choice
+        data class Scroll(val id: String, val how: How, val index: Int) : Choice
 
         /** Nothing in this window can scroll: the model should swipe, or stop. */
         data object Nothing : Choice
@@ -80,10 +87,14 @@ object ScrollTarget {
      * largest-container fallback. An empty [window] still allows the first two rules.
      */
     fun choose(named: Node, window: List<Node>): Choice {
-        if (named.visible && named.scrollable) return Choice.Scroll(named.id, Choice.How.NAMED)
-        // The nearest ancestor that can scroll: a text field inside a scrolling form is the ordinary case.
-        named.ancestors.firstOrNull { it.visible && it.scrollable }?.let {
-            return Choice.Scroll(it.id, Choice.How.ANCESTOR)
+        // NAMED: the node itself, so index 0 — there is only one caller handle for it.
+        if (named.visible && named.scrollable) return Choice.Scroll(named.id, Choice.How.NAMED, 0)
+        // The nearest ancestor that can scroll: a text field inside a scrolling form is the ordinary case. The index is
+        // the ancestor's position in `named.ancestors`, so the caller takes that handle and cannot be fooled by two
+        // ancestors that happen to share an id.
+        val ancestorIndex = named.ancestors.indexOfFirst { it.visible && it.scrollable }
+        if (ancestorIndex >= 0) {
+            return Choice.Scroll(named.ancestors[ancestorIndex].id, Choice.How.ANCESTOR, ancestorIndex)
         }
         // Nothing above the named node can scroll — the bar at the top of Settings is exactly this. The page still
         // scrolls, so fall back to its largest scrollable container, which is the list the user would drag.
@@ -92,17 +103,15 @@ object ScrollTarget {
         // split screen, picture-in-picture, a dialog's own window — and the largest scrollable thing on the display may
         // belong to another app. Scrolling that would move a screen this task may not touch at all, so a named node
         // without a usable window identity gets no fallback: the first two rules are all it has.
-        val scoped = if (named.windowId != 0 && named.pkg.isNotEmpty()) {
-            window.filter { it.sameWindowAs(named) }
-        } else {
-            emptyList()
+        // The index is the position in the caller's `window` list, not in `scoped`: the caller indexes the list it
+        // passed, so a filtered view's position would point at the wrong entry.
+        val candidateIndices = window.indices.filter { i ->
+            val node = window[i]
+            (named.windowId == 0 || named.pkg.isEmpty() || node.sameWindowAs(named)) &&
+                node.visible && node.scrollable && node.area > 0
         }
-        val largest = scoped.filter { it.visible && it.scrollable && it.area > 0 }
-            .maxByOrNull { it.area }
-            ?: return Choice.Nothing
-        // The node the model named is itself in the window; if it is the largest scrollable one, the first rule would
-        // have caught it. Reaching here with the same id would mean the two disagree, and returning it again is the
-        // honest answer (it is scrollable, it is the biggest).
-        return Choice.Scroll(largest.id, Choice.How.LARGEST_CONTAINER)
+        if (named.windowId == 0 || named.pkg.isEmpty()) return Choice.Nothing
+        val largestIndex = candidateIndices.maxByOrNull { window[it].area } ?: return Choice.Nothing
+        return Choice.Scroll(window[largestIndex].id, Choice.How.LARGEST_CONTAINER, largestIndex)
     }
 }

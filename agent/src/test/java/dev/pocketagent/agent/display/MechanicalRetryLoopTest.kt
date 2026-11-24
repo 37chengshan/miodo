@@ -203,6 +203,51 @@ class MechanicalRetryLoopTest {
         assertTrue("an UNKNOWN outcome must go to the owner, not be retried mechanically", waits >= 1)
     }
 
+    @Test
+    fun repeatedSubmitKeysWithNoFieldAreBoundedRatherThanSpinning() = runBlocking {
+        // c13b R2: a model that keeps pressing ENTER with no field on screen would otherwise spend every one of the
+        // 60 turns on the same sentence. It shares the mechanical budget.
+        var calls = 0
+        val gate = Gate { refused("nothing_to_scroll") }
+        val frames = (1..10L).map { screen(it) }
+        var capture = 0
+        var current = frames.first()
+        val planner = object : DisplayPlanner {
+            override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool {
+                calls++
+                return DisplayTool.PressKey(dev.pocketagent.contracts.KeySpec.ENTER)
+            }
+        }
+        val loop = DisplayAgentLoop(
+            budget = LoopBudget(maxTurns = 60, maxDurationMs = 600_000L),
+            clock = object : dev.pocketagent.contracts.Clock { override fun now(): Long = now },
+            route = null,
+            observe = { current = frames.getOrElse(capture++) { frames.last() }; now += 400; current },
+            stamp = { current.stamp() },
+            settle = { current = frames.getOrElse(capture++) { frames.last() }; now += 400; current },
+            planner = planner,
+            submitter = gate,
+            displayId = 4,
+            packageName = pkg,
+            emit = { },
+            // A screen with no editable field at all, so every attempt answers KeyNeedsField.
+            waitForOwner = dev.pocketagent.agent.display.WaitForOwner { _, _, _ -> waits++; OwnerAnswer.Handled },
+        )
+
+        val result = loop.run("submit")
+
+        // The requirement is "bounded, and not by asking a person". *Which* brake fires first is a detail of the
+        // screen: an identical-screen run trips the stall detector before the mechanical budget reaches three, and
+        // that is a correct stop too. What must never happen is 60 turns, or a card for the owner.
+        assertTrue("it must stop well before 60 turns: $calls", calls <= 4)
+        val handback = result as LoopResult.HandedBack
+        assertTrue(
+            "it stops as a bound, not by asking the owner: ${handback.reason}",
+            handback.reason in setOf(LoopHandback.STUCK_MECHANICAL, LoopHandback.STRANDED, LoopHandback.STALLED),
+        )
+        assertEquals(0, waits)
+    }
+
     // ---- ③ the bound ----
 
     @Test
