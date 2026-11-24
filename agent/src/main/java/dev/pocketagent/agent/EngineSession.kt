@@ -4241,23 +4241,48 @@ class EngineSession(
                     ownerAgreed = screen.fellBackToMain,
                     foregroundMode = startMode == RunMode.Foreground,
                 )
-                val displayId = dev.pocketagent.agent.crossapp.CrossAppDisplay.displayFor(where, virtualDisplay)
+                // b19 item 1: a display lost **at the start** is the same event as one lost mid-stage and gets the
+                // same answer. Auto asks once through the one degrade card; a yes runs the stages on the owner's
+                // screen from stage 0 (nothing has been done yet, so nothing can be replayed); VirtualOnly stops and
+                // says the hidden screen is gone. The ask happens before any engine, observer or app launch exists, so
+                // a refusal leaves nothing to clean up.
+                if (where == dev.pocketagent.agent.crossapp.CrossAppDisplay.Where.Lost) {
+                    val action = dev.pocketagent.agent.crossapp.StartDisplayLoss.decide(startMode)
+                    val answer = if (action is dev.pocketagent.agent.crossapp.StartDisplayLoss.Action.Ask) {
+                        publishScreenStatus(ScreenActual.None, ScreenReadiness.Disconnected)
+                        askDegrade(runId, DegradeCause.DISCONNECTED, appLabel = stageAppLabel(p, 0))
+                    } else {
+                        null
+                    }
+                    val continueOnMainStart =
+                        dev.pocketagent.agent.crossapp.StartDisplayLoss.continueOnMainInStart(startMode, answer)
+                    if (!continueOnMainStart) {
+                        val ending = dev.pocketagent.agent.display.LoopResult.HandedBack(
+                            dev.pocketagent.agent.display.LoopHandback.DISPLAY_LOST,
+                        )
+                        withContext(Dispatchers.Main.immediate) {
+                            if (activeRunId == runId) finishRun(runId, ending, p)
+                        }
+                        return@launch
+                    }
+                    // Agreed: the same staged run, moved to the owner's screen before its first stage.
+                    releaseDisplayRegardlessOfCancellation(release) { line -> Log.w("EngineSession", line) }
+                    release = null
+                    runDisplay = dev.pocketagent.contracts.MAIN_DISPLAY_ID
+                    publishScreenStatus(ScreenActual.Main)
+                    Log.i("EngineSession", "cross-app start lost its display; continuing on main run=$runId")
+                }
+                // A loss that got this far was agreed to: the stages run on the owner's screen.
+                val resolvedWhere = if (where == dev.pocketagent.agent.crossapp.CrossAppDisplay.Where.Lost) {
+                    dev.pocketagent.agent.crossapp.CrossAppDisplay.Where.Main
+                } else {
+                    where
+                }
+                val displayId = dev.pocketagent.agent.crossapp.CrossAppDisplay.displayFor(resolvedWhere, virtualDisplay)
                     ?: run {
                         withContext(Dispatchers.Main.immediate) {
                             if (activeRunId == runId) {
-                                if (where == dev.pocketagent.agent.crossapp.CrossAppDisplay.Where.Lost) {
-                                    // The same ending a single-app task uses for it (b16): a lost display is a
-                                    // DISPLAY_LOST, and asking is the Auto answer.
-                                    finishRun(
-                                        runId,
-                                        dev.pocketagent.agent.display.LoopResult.HandedBack(
-                                            dev.pocketagent.agent.display.LoopHandback.DISPLAY_LOST,
-                                        ),
-                                        p,
-                                    )
-                                } else {
-                                    refuseRun(runId, TextKey.CrossAppRequiresVirtual, detail = "no_display")
-                                }
+                                refuseRun(runId, TextKey.CrossAppRequiresVirtual, detail = "no_display")
                             }
                         }
                         return@launch
@@ -4265,7 +4290,9 @@ class EngineSession(
                 val onMain = displayId == dev.pocketagent.contracts.MAIN_DISPLAY_ID
                 // As a one-app task does: the mode pill, the live window and the floating ball all read it.
                 publishScreenStatus(if (onMain) ScreenActual.Main else ScreenActual.Virtual)
-                if (screen.lease != null) startLiveStream(runId, screen.lease, service)
+                // A lease whose display was lost at the start is not this run's: its picture and its id stay out of it.
+                val lease = screen.lease.takeUnless { onMain }
+                if (lease != null) startLiveStream(runId, lease, service)
                 val observer = dev.pocketagent.agent.display.RunObserver(
                     store = recordStore,
                     runId = runId,
@@ -4295,7 +4322,7 @@ class EngineSession(
                         if (display == dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
                             launchPkgOnMainForStage(service, pkg, runId, stillRunning = { activeRunId == runId })
                         } else {
-                            launchPkgOnTaskDisplay(service, pkg, display, screen.lease?.leaseId)
+                            launchPkgOnTaskDisplay(service, pkg, display, lease?.leaseId)
                         }
                     },
                     // M07b: the verification read is the *display's* front, not one engine's fixed target.
@@ -4305,7 +4332,7 @@ class EngineSession(
                         runCrossAppSubtask(
                             service, input.displayId, p, input, runId, observer, wallClock, stagedMeter,
                             goal = userText,
-                            leaseId = screen.lease?.leaseId,
+                            leaseId = lease?.leaseId,
                             care = stagedCare,
                         )
                     },
@@ -4325,7 +4352,7 @@ class EngineSession(
                         if (!p.sendsMessage) dev.pocketagent.agent.display.LoopResult.Done(result.answer)
                         else runCrossAppSend(
                             service, displayId, p, runId, observer, wallClock, stagedMeter,
-                            care = stagedCare, leaseId = screen.lease?.leaseId,
+                            care = stagedCare, leaseId = lease?.leaseId,
                         )
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.NeedsOwner -> stageNeedsOwner(result)
                     is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.Failed -> {
@@ -4606,6 +4633,7 @@ class EngineSession(
                 if (!plan.sendsMessage) dev.pocketagent.agent.display.LoopResult.Done(result.answer)
                 else runCrossAppSend(
                     service, dev.pocketagent.contracts.MAIN_DISPLAY_ID, plan, runId, observer, clock, meter = meter,
+                    care = care,
                 )
             is dev.pocketagent.agent.crossapp.StagedCrossAppRun.Result.NeedsOwner -> stageNeedsOwner(result)
             // One ask per run: a second degrade during the continuation ends it.
