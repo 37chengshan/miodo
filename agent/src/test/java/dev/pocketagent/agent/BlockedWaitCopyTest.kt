@@ -149,4 +149,16 @@ class BlockedWaitCopyTest {
 
     private fun <T> runBlockingResult(block: suspend () -> T): T =
         kotlinx.coroutines.runBlocking { block() }
+
+    @Test
+    fun theSessionsBlockedWaitAlwaysCarriesADetail() {
+        // The wiring, not the table: a session-level `WaitForOwner` that receives a gate reason must put a sentence
+        // on the card. Before c10 the card said "this step needs you" with no detail at all, which on 5560 made a
+        // misclassified settings row indistinguishable from a real captcha.
+        val session = java.io.File("src/main/java/dev/pocketagent/agent/EngineSession.kt").readText()
+        assertTrue("the four-argument overload is implemented", "detail: String?" in session)
+        val blocked = session.substringAfter("if (kind == WaitingForOwner.Kind.Blocked)")
+        assertTrue("and a Blocked falls back to the copy table", "BlockedCopy.key(gateDetail)" in blocked.take(300))
+        assertTrue("so it is never null", "texts.text(BlockedCopy.key" in session)
+    }
 }

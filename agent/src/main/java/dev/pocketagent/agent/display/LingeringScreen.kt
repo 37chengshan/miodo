@@ -118,6 +118,14 @@ class LingeringScreen(
     }
 
     /**
+     * The screen kept for the next sentence, without taking it (A4's "which apps may be in front").
+     *
+     * [take] is the only way to *use* one; this is a read, so a run asking what it may be looking at cannot steal
+     * the screen another sentence is about to open on.
+     */
+    fun peek(): Held? = synchronized(lock) { mutable.value }
+
+    /**
      * Hands the lingering screen to a new run, or returns null.
      *
      * Reuse runs the same health check as keeping: a helper that died while the phone sat idle must not be handed

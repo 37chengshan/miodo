@@ -123,16 +123,20 @@ class SessionQueueTest {
             await { planner.asked.contains("first task") }
             session.send("second task")
 
-            // The line is kept, visible to the UI, and the owner is told it will run rather than told to stop.
+            // b10 item 5: the strip *is* the answer for a line the owner typed — no bubble, no notice. It used to
+            // appear three times (bubble, strip, "queued" notice); the bubble now waits until the line actually runs.
             val waiting = session.queued.value.single()
             assertEquals("second task", waiting.text)
             assertEquals(QueuedSource.Explicit, waiting.source)
             assertFalse(waiting.claimed)
-            // ENGINE-1124: "queued" is the app talking, so it is a notice. The queue itself is the assertion above;
-            // this pins that the owner is told, once, and not with a model row.
+            assertEquals(
+                "no bubble until it runs",
+                0,
+                session.state.value.rows.count { it is Row.User && it.text == "second task" },
+            )
             assertTrue(
-                "the queue sentence is said",
-                session.notices.value.any { it.kind == dev.pocketagent.agent.SessionNoticeKind.TRIGGER_QUEUED },
+                "and no queued notice: the strip already says it",
+                session.notices.value.none { it.kind == dev.pocketagent.agent.SessionNoticeKind.TRIGGER_QUEUED },
             )
             assertEquals(listOf("first task"), planner.asked)
         } finally {
@@ -344,8 +348,14 @@ class SessionQueueTest {
     }
 
     @Test
-    fun aLineFromAPreviousProcessIsStillInTheQueue() {
-        // Durability is the queue's job: what the owner asked for before a restart is still waiting after it.
+    fun aLineFromAPreviousProcessBelongsToTheConversationItWasTypedIn() {
+        // b10 item 6, from the device (5560): the queue file kept a line under the constant conversation id "main",
+        // so the *next* process picked it up as if it belonged to the brand-new conversation — the strip said
+        // "1 queued" on a blank page, and once that page's own message finished, the old line ran and its answer
+        // appeared with no user bubble for it.
+        //
+        // The line is still on disk (nothing is silently deleted), but a conversation is now its own id, so this
+        // process neither shows it nor runs it.
         val file = java.io.File(context.filesDir, "followups.json")
         file.parentFile?.mkdirs()
         file.writeText(
@@ -353,7 +363,8 @@ class SessionQueueTest {
         )
         val session = session(ImmediatePlanner())
         try {
-            assertEquals(listOf("survive the restart"), session.queued.value.map { it.text })
+            assertEquals("another conversation's line is not shown here", emptyList<String>(), session.queued.value.map { it.text })
+            assertEquals("and never runs here", 0, session.state.value.rows.count { it is Row.User && it.text == "survive the restart" })
         } finally {
             session.close()
             file.delete()
