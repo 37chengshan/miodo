@@ -623,7 +623,7 @@ class LeaseVirtualDisplayDevice(
      * answer a `stop` with one and then wait out the full timeout for a `RELEASED` that had already
      * gone by.
      */
-    private fun readReply(session: ShellSession, timeoutMs: Int): HelperProtocol.Reply? {
+    internal fun readReply(session: ShellSession, timeoutMs: Int): HelperProtocol.Reply? {
         val deadline = clock() + timeoutMs
         while (clock() < deadline) {
             val line = runCatching { session.readLine(250) }.getOrNull() ?: continue
@@ -640,6 +640,12 @@ class LeaseVirtualDisplayDevice(
             // file rather than this line. If a capture happened while a stream command was waiting, that
             // stale answer is not the reply to the command.
             if (reply is HelperProtocol.Reply.Frame) continue
+            // A `NOFRAME` is the answer to a `frame`/`recapture` command *of a different command*: still captures
+            // wait on the PNG in the file system and never read their reply, so it stays in the buffer. Returning it
+            // here answers a `fps` with "there is no picture", and the `stream` after it then reads the previous
+            // command's `FPS` and reports `port=null` (measured on 5560, 2026-11-24: the live stream was refused
+            // 12 ms after the codec started, because the earlier 2 s first-frame capture had left this line behind).
+            if (reply is HelperProtocol.Reply.NoFrame) continue
             return reply
         }
         return null

@@ -43,7 +43,7 @@ class EngineDisplayOrderTest {
         // Port/queue-triggers moved the body into sendInternal (the queue drains a line through the same path
         // without adding a second user row), so the anchor is that function — the rule it pins is unchanged: one
         // resolution per send, and the loop then uses the frozen value.
-        val send = session.substringAfter("private fun sendInternal(").take(600)
+        val send = session.substringAfter("private fun sendInternal(").substringBefore("val thoughtId")
         assertTrue("the mode is resolved once per send", "activeRunMode = options.resolveMode(preferredRunMode())" in send)
         assertTrue(
             "and the loop uses that frozen value, not a fresh read",

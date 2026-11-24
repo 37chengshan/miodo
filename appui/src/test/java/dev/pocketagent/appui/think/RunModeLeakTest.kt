@@ -64,6 +64,8 @@ class RunModeLeakTest {
             session.send("first", RunOptions(RunMode.Foreground))
             assertEquals("the long-pressed choice is the one this task runs in", RunMode.Foreground, session.activeRunMode)
             preference = RunMode.Auto // unchanged storage: the override was for one task only
+            // The first task is over: a line sent while it runs is queued, and resolves when it starts.
+            session.stop()
             session.send("second")
 
             // One resolution per task, and the second is the stored preference again — both what was read
@@ -83,7 +85,9 @@ class RunModeLeakTest {
         val session = session(RunMode.VirtualOnly, reads)
         try {
             session.send("a")
+            session.stop()
             session.send("b", RunOptions(RunMode.Foreground))
+            session.stop()
             session.send("c")
             assertEquals("three tasks, three resolutions", 3, reads.size)
             assertEquals("the plain send used the stored preference", RunMode.VirtualOnly, session.activeRunMode)

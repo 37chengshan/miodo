@@ -364,6 +364,11 @@ internal class DisplayAgentLoop(
      * Null (the default) is a run with no device layer, a run on the owner's own screen, and every replay.
      */
     private val watchForEscape: (() -> EscapedApp.Verdict)? = null,
+    /**
+     * Called once when the owner has answered and the run goes on (c16): the host puts the task's app back in front
+     * if our own chat is. Never called from a blind read — a cold start is blind too. Null: nothing to do.
+     */
+    private val afterAnswer: (suspend () -> Unit)? = null,
     /** M06b: the capture bound to the current observation, asked once per turn for a vision-only screen. */
     private val visionBound: (suspend (dev.pocketagent.contracts.Observation) -> dev.pocketagent.agent.vision.FrameOutcome?)? = null,
     /** M06b: the display lease the run holds; the gate refuses a picture without it. */
@@ -509,6 +514,15 @@ internal class DisplayAgentLoop(
      * task's allowance.
      */
     private val mechanicalRefusals = MechanicalBudget()
+
+    /**
+     * How many times "the owner handled it, and the screen did not change" this run may be told to the model (c16 F3).
+     *
+     * Its own budget rather than [mechanicalRefusals] because the two are different events: that one counts the
+     * phone refusing a step, this one counts a *person's* answer that changed nothing. Sharing would make an owner
+     * who pressed "handled it" twice spend the whole run's mechanical allowance.
+     */
+    private val ownerHandledUnchanged = MechanicalBudget()
 
     private val allowedPackages = AllowedPackages(
         target = packageName,
@@ -1359,6 +1373,7 @@ internal class DisplayAgentLoop(
                         answer is OwnerAnswer.Skipped && result.reason != null -> result.question to OWNER_SKIPPED_CHECK
                         else -> result.question to OWNER_HANDLED
                     }
+                    afterAnswer?.invoke()
                     // W1d+W2a: answering may have involved unlocking the phone, so the next read is taken after
                     // the gate says it is usable — never planned against the screen that went dark while the owner
                     // was being asked. A refused answer ends the run the same way an ordinary lock does.
@@ -1565,8 +1580,9 @@ internal class DisplayAgentLoop(
                             // card that says nothing can be traced back to the rule that produced it. (On 5560 the
                             // log showed kind=Blocked detail=null five times and no way to tell which rule fired.)
                             DisplayPlanningView.logger(
-                                "wait-owner rule=${engineReason ?: "none"} reason=${reasonFor(engineReason.orEmpty())?.name ?: "none"} " +
-                                    "targetRef=${result.request?.target?.ref ?: "none"} " +
+                                "wait-owner rule=${engineReason ?: "none"} " +
+                                    "reason=${reasonFor(engineReason.orEmpty())?.name ?: "none"} " +
+                                    "action=${toolNameOf(result.request)} " +
                                     "role=${result.request?.target?.role?.name ?: "none"} " +
                                     "pkg=${result.request?.target?.pkg ?: "none"}",
                             )
@@ -1582,10 +1598,37 @@ internal class DisplayAgentLoop(
                                     // an unlock), then let the model look again. Nothing is re-dispatched here.
                                     turns++
                                     chargeTurn()
+                                    afterAnswer?.invoke()
+                                    val before = signatureOf(observation)
                                     when (checkDevice()) {
                                         DeviceGateAnswer.Blocked -> return LoopResult.HandedBack(LoopHandback.LOCKED)
+                                        // Usable again: the screen in hand predates the unlock, so this turn is spent
+                                        // re-reading rather than planning against a screen nobody could see.
                                         DeviceGateAnswer.Waited -> continue
-                                        DeviceGateAnswer.Ready -> settle()
+                                        DeviceGateAnswer.Ready -> Unit
+                                    }
+                                    val after = settle()
+                                    // c16 F3: the owner said they handled it. If the screen is the *same* one the step
+                                    // was refused on, nothing about the situation changed — and the measured report
+                                    // is a card reappearing with the same rejected action behind it. Tell the model
+                                    // so, once per unchanged screen; a second identical refusal ends the run.
+                                    if (answer !is OwnerAnswer.Said && signatureOf(after) == before) {
+                                        val verdict = ownerHandledUnchanged.record(
+                                            "owner_handled_unchanged", before, runId, turns,
+                                        )
+                                        if (verdict is MechanicalBudget.Verdict.Stuck) {
+                                            return LoopResult.HandedBack(
+                                                LoopHandback.STUCK_MECHANICAL,
+                                                verdict.reason,
+                                            )
+                                        }
+                                        nudge = "the owner says they handled it, but the screen has not changed: " +
+                                            "the same step will be refused again. Do something else, ask the " +
+                                            "owner, or finish with done."
+                                        DisplayPlanningView.logger(
+                                            "owner-handled unchanged pkg=${result.request?.target?.pkg ?: "none"} " +
+                                                "action=${toolNameOf(result.request)} run=${ownerHandledUnchanged.runTotal()}",
+                                        )
                                     }
                                     afterTurn()
                                 }
@@ -1701,7 +1744,17 @@ internal class DisplayAgentLoop(
         }
     }
 
-    /** The reason a gate refusal is a hand-over, in the owner's terms. */
+    /**
+     * The structured reason a stopped step is waiting on the owner, when the gate named one of the human kinds.
+     *
+     * **Null is the normal answer** for every other refusal, and that is deliberate: `EngineSession.awaitOwner` builds
+     * the card's detail as `question ?: reason?.let(reasonText) ?: BlockedCopy.key(gateDetail)`, so a null reason is
+     * what lets [dev.pocketagent.agent.BlockedCopy] say *which* class of stop it is ("the app in front changed", "the
+     * element is gone"). Making this total once meant every one of those specific sentences was replaced by one vague
+     * "this needs you", which is a regression, not a fix (c16b).
+     *
+     * The four named kinds stay because a captcha and a login open a different card (take-over, not a reply box).
+     */
     private fun reasonFor(engineReason: String): HumanReason? = when (engineReason.lowercase()) {
         "captcha", "challenge" -> HumanReason.CAPTCHA
         "payment", "payment_required" -> HumanReason.PAYMENT
