@@ -70,6 +70,14 @@ enum class SessionNoticeKind {
     /** A plan was rejected by a runtime rule (a refusal sentence, not a task). */
     PLAN_REFUSED,
 
+    /**
+     * A reminder that came due, and the text it was for.
+     *
+     * Not an assistant row (b10 item 3): a reminder's sentence is the owner's own plan text or something the app
+     * composed, never a model output — `Row.Assistant` is reserved for what the model actually wrote.
+     */
+    REMINDER,
+
     /** A reminder/schedule was saved, or was not. */
     SCHEDULE_SAVED,
     SCHEDULE_NOT_SAVED,

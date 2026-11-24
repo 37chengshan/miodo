@@ -30,17 +30,28 @@ class TaskNotifier(context: Context) {
      *
      * With the app set to zh-CN on an en-US phone, every notification was English while the rest of the UI was
      * Chinese: the application context's resources follow the system locale, and per-app locales (Android 13+) are
-     * a separate setting. Same rule as `ResourcesTexts`, resolved here once.
+     * a separate setting. Same rule as `ResourcesTexts`.
+     *
+     * Resolved on **every read** (b10 item 4): the owner can change the app language while a task runs, and a
+     * context captured in the constructor kept the old one for the life of the process. The cache is keyed by the
+     * language tag, so a change costs one `createConfigurationContext` and every other read is free.
      */
-    private val ctx = localized(context.applicationContext)
-    private val nm = ctx.getSystemService(NotificationManager::class.java)
+    private val baseContext = context.applicationContext
+    @Volatile private var localizedCache: Pair<String, Context>? = null
 
-    private fun localized(base: Context): Context {
-        val locales = runCatching { base.getSystemService(android.app.LocaleManager::class.java)?.applicationLocales }.getOrNull()
-        if (locales == null || locales.isEmpty) return base
-        val config = android.content.res.Configuration(base.resources.configuration).apply { setLocales(locales) }
-        return base.createConfigurationContext(config)
-    }
+    private val ctx: Context
+        get() {
+            val locales = runCatching {
+                baseContext.getSystemService(android.app.LocaleManager::class.java)?.applicationLocales
+            }.getOrNull()
+            if (locales == null || locales.isEmpty) return baseContext
+            val tag = locales.toLanguageTags()
+            localizedCache?.let { (cachedTag, cached) -> if (cachedTag == tag) return cached }
+            val config = android.content.res.Configuration(baseContext.resources.configuration).apply { setLocales(locales) }
+            return baseContext.createConfigurationContext(config).also { localizedCache = tag to it }
+        }
+
+    private val nm = baseContext.getSystemService(NotificationManager::class.java)
     private var shownTask: Long? = null
     private var lastKey: String? = null
     /** The current main notification; the run service shows it when it goes foreground (same id, so updates replace it). */
@@ -51,14 +62,32 @@ class TaskNotifier(context: Context) {
         .setContentTitle(ctx.getString(R.string.app_name)).setContentText(ctx.getString(R.string.notif_channel_progress))
         .setOngoing(true).setOnlyAlertOnce(true).build())
 
-    init {
+    /** The language the channels were last named in; a change re-creates them so their names follow too. */
+    private var channelsTag: String? = null
+
+    /**
+     * Names the two channels, re-creating them when the app language changed (b10 item 4).
+     *
+     * The platform keeps the importance the owner chose and takes the new name, so this is how a channel follows a
+     * language change; creating them once at construction left "任务进行中" behind for a process that lived on.
+     */
+    private fun ensureChannels() {
+        val tag = ctx.resources.configuration.locales.toLanguageTags()
+        if (tag == channelsTag) return
+        channelsTag = tag
         nm.createNotificationChannels(listOf(
             NotificationChannel(PROGRESS, ctx.getString(R.string.notif_channel_progress), NotificationManager.IMPORTANCE_LOW),
             NotificationChannel(ATTENTION, ctx.getString(R.string.notif_channel_attention), NotificationManager.IMPORTANCE_HIGH),
         ))
     }
 
+    init {
+        ensureChannels()
+    }
+
     fun update(ui: AgentUiState, foreground: Boolean, owner: WaitingForOwner? = null) {
+        // The channels' names follow the app language, and every update is a cheap chance to notice a change.
+        ensureChannels()
         val scope = ui.crossApp?.takeIf { it.state == CrossAppPrompt.State.AwaitingOwner }
         if (scope != null) {
             val key = "cross-app:${scope.requestId}:$foreground"

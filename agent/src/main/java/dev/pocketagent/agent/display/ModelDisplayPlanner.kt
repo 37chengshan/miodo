@@ -575,6 +575,14 @@ internal class ModelDisplayPlanner(
             context: android.content.Context,
             /** The app this loop will drive; its bundled guide is resolved once here, not per turn. */
             pkg: String? = null,
+            /**
+             * A4: the session's launch seam for `open_app` in the middle of a task.
+             *
+             * Null on a host that owns no display (a replay, a preview): the loop then answers "unavailable on this
+             * host" instead of pretending. The session passes its own, because it is the only owner of the lease the
+             * new app has to be started on — and of the engine that has to be rebuilt for the new package.
+             */
+            openApp: ((pkg: String) -> Boolean)? = null,
         ): ModelDisplayPlanner {
             val config = dev.pocketagent.model.ModelStorage.config(context)
             val secrets = dev.pocketagent.model.ModelStorage.secrets(context)
@@ -599,7 +607,7 @@ internal class ModelDisplayPlanner(
                 },
                 // The launch seam is the session's: on a device the session owns the display lease the app has to be
                 // started on, and this host has no business starting anything on the owner's own screen.
-                openApp = null,
+                openApp = openApp,
                 // What CAN be opened is answerable here (installed, launcher entry, blocklist), and that answer must
                 // not wait on the seam: it is what decides whether the model is told "no" at all.
                 launchable = { pkg ->

@@ -106,4 +106,15 @@ class AssistantIsModelTextTest {
         }
         assertTrue("the queued trigger says so every time", "once = true" !in session.substringAfter("SessionNoticeKind.TRIGGER_QUEUED"))
     }
+
+    @Test
+    fun aReminderIsANoticeNotTheModelsLine() {
+        // b10 item 3: the reminder body is the owner's own plan text or something the app composed. It used to be
+        // published with `publishAssistant(ModelTexts.modelText(text))`, i.e. wrapped into model text by hand — the
+        // exact hole the type cannot close on its own, because the wrap happens on a String the caller had.
+        val reminder = session.substringAfter("override fun deliverReminder(").substringBefore("}\n    }")
+        assertTrue("the reminder reaches the owner as a notice", "SessionNoticeKind.REMINDER" in reminder)
+        assertFalse("and never as an assistant row", "publishAssistant" in reminder)
+        assertFalse("nor by wrapping its text as model text", "ModelTexts.modelText" in reminder)
+    }
 }
