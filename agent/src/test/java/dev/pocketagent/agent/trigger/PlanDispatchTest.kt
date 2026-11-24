@@ -19,20 +19,19 @@ class PlanDispatchTest {
     ) : TriggerHost {
         val calls = mutableListOf<Triple<String, String?, String?>>()
         override fun isIdle() = true
-        override fun startScheduled(goal: String, windowKey: String, checkGoal: String?): Boolean {
+        override fun startScheduled(goal: String, windowKey: String, checkGoal: String?, targetPkg: String?): Boolean {
             calls += Triple(goal, windowKey, checkGoal)
             return answer
         }
         override fun deliverReminder(text: String, windowKey: String) = Unit
     }
 
-    /** A host that can put the app on its own display: this is what EngineSession will become. */
+    /** A host that takes the app: this is what EngineSession is now. */
     private class AppAwareHost(private val answer: Boolean = true) : TriggerHost {
         data class Call(val goal: String, val windowKey: String, val checkGoal: String?, val targetPkg: String?)
         val calls = mutableListOf<Call>()
         override fun isIdle() = true
-        override fun startScheduled(goal: String, windowKey: String, checkGoal: String?) = false
-        override fun startScheduledFor(goal: String, windowKey: String, checkGoal: String?, targetPkg: String?): Boolean {
+        override fun startScheduled(goal: String, windowKey: String, checkGoal: String?, targetPkg: String?): Boolean {
             calls += Call(goal, windowKey, checkGoal, targetPkg)
             return answer
         }

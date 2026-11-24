@@ -25,7 +25,9 @@ import org.junit.Test
 
 /** A session stand-in that records what the trigger layer asked it to run, in order. */
 private class RecordingHost(private var busy: Boolean = false) : TriggerHost {
-    var started = mutableListOf<Triple<String, String, String?>>()
+    /** goal, window, check, and the app the plan named. */
+    data class Started(val goal: String, val windowKey: String, val checkGoal: String?, val targetPkg: String?)
+    var started = mutableListOf<Started>()
     var reminders = mutableListOf<Pair<String, String>>()
 
     /** What [startScheduled] answers; false is "this session cannot take a run at all". */
@@ -37,9 +39,9 @@ private class RecordingHost(private var busy: Boolean = false) : TriggerHost {
 
     override fun isIdle(): Boolean = !busy
 
-    override fun startScheduled(goal: String, windowKey: String, checkGoal: String?): Boolean {
+    override fun startScheduled(goal: String, windowKey: String, checkGoal: String?, targetPkg: String?): Boolean {
         if (!canStart) return false
-        started += Triple(goal, windowKey, checkGoal)
+        started += Started(goal, windowKey, checkGoal, targetPkg)
         return true
     }
 
@@ -101,8 +103,11 @@ class ScheduledLandingTest {
         // the run's goal, and the window key is how the answer gets back to the plan.
         val host = RecordingHost()
         assertTrue(host.startScheduled("check the price", "plan:1000", "below 620"))
-        assertEquals(Triple("check the price", "plan:1000", "below 620"), host.started.single())
-        assertNotNull(host.started.single().third)
+        assertEquals(
+            RecordingHost.Started("check the price", "plan:1000", "below 620", null),
+            host.started.single(),
+        )
+        assertNotNull(host.started.single().checkGoal)
     }
 
     @Test
@@ -121,5 +126,33 @@ class ScheduledLandingTest {
         host.canStart = false
         assertFalse(host.startScheduled("do it", "plan:1000", null))
         assertTrue(host.started.isEmpty())
+    }
+
+    @Test
+    fun aQueuedScheduledLineKeepsThePlansApp() {
+        // b5: the app travels with the window and the check, through the queue. A queued plan that lost it would be
+        // re-resolved from its wording whenever the queue drained — the "it did the thing in the wrong app" bug.
+        val queue = FollowUpQueue()
+        queue.add(
+            QueuedFollowUp(
+                FollowUpQueue.newId(), "main", "check the price", 0L, QueuedSource.Scheduled,
+                windowKey = "plan:1000", checkGoal = "below 620", targetPkg = "notion.id",
+            ),
+        )
+
+        val next = queue.claimNext({ true }).single()
+
+        assertEquals("notion.id", next.targetPkg)
+        assertEquals("plan:1000", next.windowKey)
+        assertEquals("below 620", next.checkGoal)
+    }
+
+    @Test
+    fun anOwnersLineNeverCarriesAPlansApp() {
+        // Only a scheduled line has a plan behind it; the owner's own sentence must not inherit one.
+        val queue = FollowUpQueue()
+        queue.add(QueuedFollowUp("a1", "main", "send mum a message", 0L))
+
+        assertNull(queue.claimNext({ true }).single().targetPkg)
     }
 }

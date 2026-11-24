@@ -157,12 +157,14 @@ class FollowUpQueueTest {
             FollowUpQueue(FileFollowUpQueueStore(file)).add(
                 QueuedFollowUp(
                     "c1", "main", "goal", 1L, QueuedSource.Scheduled,
-                    windowKey = "plan:1000", checkGoal = "the condition",
+                    windowKey = "plan:1000", checkGoal = "the condition", targetPkg = "notion.id",
                 ),
             )
             val restored = FollowUpQueue(FileFollowUpQueueStore(file)).changes.value.single()
             assertEquals("plan:1000", restored.windowKey)
             assertEquals("the condition", restored.checkGoal)
+            // b5: the plan's app is part of the run's identity, so it has to survive the same restart the window does.
+            assertEquals("notion.id", restored.targetPkg)
         } finally {
             dir.deleteRecursively()
         }
