@@ -1238,8 +1238,18 @@ class M0cService : AccessibilityService() {
         if (recaptured != null) {
             lastTaskFrameRefusal = "none"
             lastTaskFrameWasRecapture = true
+            return recaptured
         }
-        return recaptured
+        // VD-1124 §4: the display's own still path produced nothing twice. The accessibility service can take a
+        // picture of this display too, and that is an independent path — on vivo the stills timed out while the
+        // screen was plainly drawing. Shareability is still decided by the caller, on these bytes.
+        val screenShot = captureScreenPng(displayId)
+        if (screenShot != null) {
+            lastTaskFrameRefusal = "none"
+            lastTaskFrameWasRecapture = true
+            Log.i(TAG, "frame-ok source=accessibility-screenshot display=$displayId")
+        }
+        return screenShot
     }
 
     /**
@@ -1269,8 +1279,18 @@ class M0cService : AccessibilityService() {
      * The refusal is recorded on the same `lastTaskFrameRefusal` field the virtual path uses, so the fallback's
      * `outcome=no_capture why=…` line is meaningful for both.
      */
-    suspend fun captureMainScreenPng(timeoutMs: Long = 3_000): ByteArray? {
-        val shot = mainScreenShot(timeoutMs)
+    suspend fun captureMainScreenPng(timeoutMs: Long = 3_000): ByteArray? = captureScreenPng(MAIN_DISPLAY_ID, timeoutMs)
+
+    /**
+     * A picture of [displayId] taken by this accessibility service.
+     *
+     * VD-1124 §4: the same route is the fallback for a *virtual* display whose still capture failed (`frame` timed
+     * out while the stream was fine). `AccessibilityService.takeScreenshot` can address a display, and the service
+     * is granted that capability by its config, so this is a second, independent image source rather than a second
+     * policy: the bytes still go through the caller's `FrameSample` judgement.
+     */
+    suspend fun captureScreenPng(displayId: Int, timeoutMs: Long = 3_000): ByteArray? {
+        val shot = mainScreenShot(displayId, timeoutMs)
         if (shot == null) {
             if (lastTaskFrameRefusal == "none") lastTaskFrameRefusal = "screenshot_unavailable"
             return null
@@ -1286,7 +1306,7 @@ class M0cService : AccessibilityService() {
      * main thread (the caller is the loop's own thread). A secure window, an interval refusal and "no service" are
      * all reported as null with a reason on `lastTaskFrameRefusal`.
      */
-    private suspend fun mainScreenShot(timeoutMs: Long): ByteArray? {
+    private suspend fun mainScreenShot(displayId: Int, timeoutMs: Long): ByteArray? {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
             lastTaskFrameRefusal = "screenshot_unsupported"
             return null
@@ -1326,7 +1346,7 @@ class M0cService : AccessibilityService() {
             }
         }
         runCatching {
-            takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, callback)
+            takeScreenshot(displayId, mainExecutor, callback)
         }.onFailure { reason.set("screenshot_unavailable") }
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
