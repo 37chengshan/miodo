@@ -839,6 +839,7 @@ class M0cService : AccessibilityService() {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
                 val ref = viewId ?: "path:$windowId:$path"
+                val state = if (credential) ControlState.NONE else ControlState.of(LiveState(node))
                 // Off its list's edge: nothing is drawn there to act on. Its children are still walked.
                 val area = Bounds.orNull(bounds.left, bounds.top, bounds.right, bounds.bottom)
                 if (area != null) out += Element(
@@ -860,6 +861,12 @@ class M0cService : AccessibilityService() {
                     // TOOLS-1124 c11: let the model see which nodes are lists. Informational only — the device layer
                     // still finds a scrollable ancestor when the named node cannot scroll.
                     scrollable = runCatching { node.isScrollable }.getOrDefault(false),
+                    checkable = state.checkable,
+                    checked = state.checked,
+                    selected = state.selected,
+                    enabled = node.isEnabled,
+                    focused = node.isFocused,
+                    stateDescription = state.description,
                 )
             }
             for (index in node.childCount - 1 downTo 0) {
@@ -888,6 +895,25 @@ class M0cService : AccessibilityService() {
             resourceId = node.viewIdResourceName,
             inputType = runCatching { node.inputType }.getOrNull(),
         )
+    }
+
+    /** A live node as [ControlState] reads it. */
+    private inner class LiveState(private val node: AccessibilityNodeInfo) : StateNode {
+        override val checkable get() = node.isCheckable
+        override val checked: Boolean? get() = if (android.os.Build.VERSION.SDK_INT >= 36) {
+            when (node.checked) {
+                AccessibilityNodeInfo.CHECKED_STATE_TRUE -> true
+                AccessibilityNodeInfo.CHECKED_STATE_PARTIAL -> null
+                else -> false
+            }
+        } else {
+            @Suppress("DEPRECATION") node.isChecked
+        }
+        override val selected get() = node.isSelected
+        override val description get() = node.stateDescription?.toString()
+        override val actionable get() = node.isClickable || node.isEditable
+        override val credential get() = isCredentialNode(node)
+        override fun children() = (0 until node.childCount).asSequence().mapNotNull { node.getChild(it) }.map(::LiveState)
     }
 
     /** Aggregates descendant text/description onto an unlabeled clickable parent. */

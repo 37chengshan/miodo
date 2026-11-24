@@ -16,7 +16,19 @@ import dev.pocketagent.engine.FlowResult
 import dev.pocketagent.engine.ObservationFacts
 import java.util.UUID
 
-data class PlanningNode(val ref: String?, val role: ElementRole, val label: String?)
+/**
+ * One line of the screen the model reads.
+ *
+ * b20: [state] is the control's state (`on`/`off`/`partial`/`selected`/`focused`/`disabled`, plus the app's own short
+ * sentence), null when there is nothing to say. It never enters [ref]: a ref is an identity the gate checks, and a
+ * state that changes between two reads must not look like a different control.
+ */
+data class PlanningNode(
+    val ref: String?,
+    val role: ElementRole,
+    val label: String?,
+    val state: String? = null,
+)
 
 class DisplayPlanningView private constructor(
     val stamp: ObservationStamp,
@@ -366,7 +378,20 @@ class DisplayPlanningView private constructor(
                         element.actionable && element.ref.isNotBlank() && occurrences[element.ref] == 1
                     }
                     if (ref != null) targets[ref] = element
-                    PlanningNode(ref, element.role, element.label)
+                    PlanningNode(
+                        ref = ref,
+                        role = element.role,
+                        label = element.label,
+                        state = StateLine.of(
+                            checkable = element.checkable,
+                            checked = element.checked,
+                            selected = element.selected,
+                            enabled = element.enabled,
+                            focused = element.focused,
+                            stateDescription = element.stateDescription,
+                            secret = element.sensitiveField || element.sensitive,
+                        ),
+                    )
                 }
                 .toList()
             if (nodes.isEmpty()) {
