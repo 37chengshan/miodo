@@ -1364,6 +1364,10 @@ class EngineSession(
     /** A blocked app is named by the display name the plan carries, falling back to the package id. */
     private fun appLabelOf(p: AgentPlan): String = p.app.ifBlank { p.pkg }
 
+    /** The app a multi-app task opens at [stage], by the name the owner knows it by. */
+    private fun stageAppLabel(p: AgentPlan, stage: Int): String =
+        p.subtasks.getOrNull(stage)?.pkg?.takeIf { it.isNotBlank() }?.let { appLabelFor(it, p) } ?: p.app
+
     /**
      * The app's name for a package, for a line the owner reads.
      *
@@ -4019,6 +4023,8 @@ class EngineSession(
         val dest = p.subtasks.lastOrNull { it.pkg.isNotBlank() }
         val rowApp = dest?.app?.ifBlank { null } ?: p.app
         val rowPkg = dest?.pkg ?: p.pkg
+        // Asked about by name if the screen falls through: without this it was empty, or the last task's app.
+        runAppLabel = stageAppLabel(p, 0)
         mutable.update { ui ->
             ui.copy(
                 thinking = false,
@@ -4135,7 +4141,7 @@ class EngineSession(
                             onMain || startMode == RunMode.VirtualOnly || degraded == null -> result.ending()
                             else -> {
                                 publishScreenStatus(ScreenActual.None, ScreenReadiness.Failed)
-                                val allowedMain = askDegrade(runId, degraded, appLabel = runAppLabel)
+                                val allowedMain = askDegrade(runId, degraded, appLabel = stageAppLabel(p, result.doneStages))
                                 if (!allowedMain) {
                                     dev.pocketagent.agent.display.LoopResult.HandedBack(
                                         dev.pocketagent.agent.display.LoopHandback.DECLINED,
