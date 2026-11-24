@@ -104,11 +104,11 @@ class SwipeToolTest {
     }
 
     @Test
-    fun anUnknownDirectionIsAWaitRatherThanAGuess() = runBlocking {
+    fun anUnknownDirectionIsRefusedRatherThanAGuess() = runBlocking {
         // "diagonal" is not a gesture this vocabulary has. Acting on the nearest one would move the screen somewhere
         // the model did not ask for.
         val planner = plannerSaying("""{"direction":"diagonal"}""")
-        assertEquals(DisplayTool.Wait, planner.next("go down", emptyList(), emptyList()))
+        assertEquals(DisplayTool.Malformed("swipe"), planner.next("go down", emptyList(), emptyList()))
     }
 
     @Test

@@ -493,6 +493,7 @@ internal fun DisplayPlanningView.stepLine(tool: DisplayTool): String {
         is DisplayTool.TapText -> "tapText:#${tool.index}"
         is DisplayTool.Locate -> "locate:" + labelize(tool.wanted)
         DisplayTool.Wait -> "wait"
+        is DisplayTool.Malformed -> "malformed:" + tool.name
         is DisplayTool.NoAction -> "no_action"
         is DisplayTool.AppOpened -> "open_app:" + labelize(tool.name)
         is DisplayTool.Back -> "back"
@@ -613,6 +614,19 @@ sealed interface DisplayTool {
      * the loop treats it as a deliberate look at the screen. A talking turn is the model doing nothing, and folding
      * the two together is how three of them became "the screen stopped changing" on 5560 — the screen was fine.
      */
+    /**
+     * The model called something, but the call could not be carried out as written: an unknown tool name, an
+     * argument of the wrong shape, or a required argument missing.
+     *
+     * Its own value rather than [Wait] (VD-1124 a21 item 7). A `wait` is the model deliberately asking for time, and
+     * the loop treats it as a look; folding a broken call into it told the model nothing, cleared the reminder
+     * counter (the turn "had a call"), and answered "the screen did not change" for a screen nobody touched.
+     *
+     * [name] is the tool the model named, already reduced to letters/underscore for a log line — never the arguments,
+     * which can hold the owner's words.
+     */
+    data class Malformed(val name: String) : DisplayTool
+
     data class NoAction(val final: Boolean) : DisplayTool
 
     /**
@@ -685,6 +699,23 @@ fun interface DisplayActionSubmitter {
 sealed interface DisplayStepResult {
     data object Refresh : DisplayStepResult
     data object InvalidRef : DisplayStepResult
+
+    /**
+     * The display went away while the model was thinking (VD-1124 a22).
+     *
+     * The in-flight request was cancelled and the run has nothing left to read. Its own result rather than
+     * [Refresh]: there is no new screen coming, and re-reading would spend the rest of the budget on a display the
+     * platform has removed.
+     */
+    data object DisplayGone : DisplayStepResult
+
+    /**
+     * The model's call could not be parsed (an unknown tool, a missing or malformed argument).
+     *
+     * Distinct from [Wait] and from [InvalidRef]: it is the model's own output that was unusable, so the loop tells it
+     * what was wrong and gives it another turn under the mechanical budget, and the reminder counter is not cleared.
+     */
+    data class Malformed(val name: String) : DisplayStepResult
     data object Wait : DisplayStepResult
 
     /**
@@ -1083,7 +1114,14 @@ class DisplayAgentStep(
         if (stale(latestStamp, view, "before planning")) return DisplayStepResult.Refresh
         // A view built from a picture has no nodes to name: the planner must be asked in the vocabulary that view
         // supports, or it would answer with refs that cannot resolve.
-        val tool = plan(userText, view, done, context)
+        // a22: the display can go away while the request is in flight. Its own result, because there is no screen to
+        // re-read and no model answer to act on.
+        val tool = try {
+            plan(userText, view, done, context)
+        } catch (gone: dev.pocketagent.agent.display.ModelDisplayPlanner.DisplayGoneWhileWaiting) {
+            DisplayPlanningView.logger("model-wait display-gone")
+            return DisplayStepResult.DisplayGone
+        }
         // The kind of turn only, never its arguments: those can hold the owner's words.
         DisplayPlanningView.logger("turn tool=${tool.javaClass.simpleName}")
         // Before the stamp is asked about: opening an app is what moved the screen.
@@ -1098,6 +1136,8 @@ class DisplayAgentStep(
         if (stale(latestStamp, view, "before submitting")) return DisplayStepResult.Refresh
         return when (tool) {
             DisplayTool.Wait -> DisplayStepResult.Wait
+            // a21 item 7: a call that could not be parsed is not a wait and not a broken screen.
+            is DisplayTool.Malformed -> DisplayStepResult.Malformed(tool.name)
             // c15: the model made no call. Not a wait: it did not ask for time.
             is DisplayTool.NoAction -> DisplayStepResult.NoAction(tool.final)
             is DisplayTool.AppOpened -> DisplayStepResult.Wait // returned above
@@ -1403,7 +1443,13 @@ data class TurnContext(
      * The last turn is for answering only. A tap there would start something whose result never reaches the
      * owner: the run ends, and the answer was written before the screen moved.
      */
-    fun allows(tool: DisplayTool): Boolean = !isLast || tool is DisplayTool.Done || tool is DisplayTool.AskUser
+    fun allows(tool: DisplayTool): Boolean = !isLast ||
+        tool is DisplayTool.Done ||
+        tool is DisplayTool.AskUser ||
+        // a21 item 1: "the model made no call" is not an action, so answer-only does not apply to it. Refusing it
+        // here sent the step to FinalTurnRefused and the loop to `TURNS`, reporting a spent budget for a model that
+        // would not act — the loop's own NoAction branch is where MODEL_NO_ACTION belongs.
+        tool is DisplayTool.NoAction
 
     companion object {
         /** Below this many turns a "halfway there" notice says nothing useful. PhoneGo: 10. */

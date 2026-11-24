@@ -256,7 +256,15 @@ internal class DisplayRun(
             // FIX1 P1-3: settle must mean "the screen stopped changing", not "capture again". A slow app was
             // being reported as STRANDED because three identical captures arrived while it was still loading.
             settle = { current = settleStable(); current },
-            planner = planner,
+            planner = planner.apply {
+                // a22: a model request can outlast the display. While it is in flight the loop's own "does this
+                // display still exist" answer is asked, and a confirmed absence cancels the request instead of
+                // waiting out a screen the run will never read. A main-screen run is never watched: its display is
+                // the owner's and does not go away.
+                if (this is dev.pocketagent.agent.display.ModelDisplayPlanner) {
+                    whileWaiting = displayExists?.takeIf { displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID }?.let { exists -> { !exists() } }
+                }
+            },
             submitter = DisplayActionSubmitter { request, plannedAt ->
                 // A real comparison: `plannedAt` is the stamp the view was built from, and this asks the backend
                 // what it holds *now*. A screen that moved while the model was thinking is refused here rather

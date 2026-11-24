@@ -1273,7 +1273,17 @@ internal class DisplayAgentLoop(
             if (result != DisplayStepResult.Refresh) {
                 refreshes = 0
                 // A turn without a call is not a look either: the model asked for nothing, not for time.
-                if (lookSignature != null && result !is DisplayStepResult.NoAction) {
+                //
+                // a21 item 2: neither is a refused ref. The screen did not change because nothing ran — the model
+                // named an element that is not there — and counting it as "the model failed to change this screen"
+                // reached STRANDED after two of them, before the mechanical budget's three-on-one-screen could say
+                // what actually happened. The mechanical budget owns that judgement; this counter is for screens
+                // that were acted on and did not move.
+                if (lookSignature != null &&
+                    result !is DisplayStepResult.NoAction &&
+                    result !is DisplayStepResult.InvalidRef &&
+                    result !is DisplayStepResult.Malformed
+                ) {
                     identical = lookRepeats
                     previous = lookSignature
                 }
@@ -1454,6 +1464,30 @@ internal class DisplayAgentLoop(
                 // The model named something it was not offered. Nothing was tapped, so it is the same situation as
                 // an element that has gone ("node_missing"): the model is told once and reads again, under the bound.
                 // One wrong number used to end the whole task (5560, 11-23, right after an app switch).
+                // a22: the display went away while the model was thinking. The request was cancelled; the run ends on
+                // the existing display-loss path rather than reading a screen the platform has removed.
+                DisplayStepResult.DisplayGone -> return LoopResult.HandedBack(
+                    if (displayExists()) LoopHandback.NO_VIEW else LoopHandback.DISPLAY_LOST,
+                )
+                // a21 item 7: the model's own call could not be parsed. Bounded like a refused ref (the phone could
+                // not carry out what was written, and nothing was dispatched), and the next request says what was
+                // wrong instead of "the screen did not change".
+                is DisplayStepResult.Malformed -> {
+                    when (val verdict = mechanicalRefusals.record("malformed_call", signatureOf(observation), runId, turns)) {
+                        is MechanicalBudget.Verdict.Stuck -> return LoopResult.HandedBack(
+                            LoopHandback.STUCK_MECHANICAL,
+                            verdict.reason,
+                        )
+                        MechanicalBudget.Verdict.Continue -> {
+                            nudge = "the tool call for '${result.name}' was not usable: use only the tools listed, " +
+                                "with their required arguments, and nothing invented"
+                            turns++
+                            chargeTurn()
+                            settle()
+                            afterTurn()
+                        }
+                    }
+                }
                 DisplayStepResult.InvalidRef -> {
                     when (val verdict = mechanicalRefusals.record("invalid_ref", signatureOf(observation), runId, turns)) {
                         is MechanicalBudget.Verdict.Stuck -> return LoopResult.HandedBack(

@@ -85,11 +85,11 @@ class PressKeyToolTest {
     }
 
     @Test
-    fun anUnknownKeyNameIsAWaitRatherThanTheNearestKey() = runBlocking {
+    fun anUnknownKeyNameIsRefusedRatherThanTheNearestKey() = runBlocking {
         val planner = plannerSaying("""{"key":"home"}""")
         // Home would leave the app the task is working in; "the nearest allowed key" would be back, which is a
         // different instruction entirely.
-        assertEquals(DisplayTool.Wait, planner.next("press home", emptyList(), emptyList()))
+        assertEquals(DisplayTool.Malformed("press_key"), planner.next("press home", emptyList(), emptyList()))
     }
 
     @Test
