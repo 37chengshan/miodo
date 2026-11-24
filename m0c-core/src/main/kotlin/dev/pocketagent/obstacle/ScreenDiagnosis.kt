@@ -47,27 +47,6 @@ enum class HumanReason(val wire: String) {
     PAYMENT("payment"),
     LOGIN("login"),
     VERIFICATION_CODE("verification_code"),
-
-    /**
-     * The gate refused a step and wants a person, for a reason that is not one of the four named kinds (c16 F2).
-     *
-     * Its own value rather than null, which is what it used to be: `reasonFor` recognised only the four, so every
-     * other refusal reached the card as "no reason at all" — `WaitingForOwner.kindFor` fell through to
-     * [dev.pocketagent.agent.WaitingForOwner.Kind.Blocked] and the detail line was built from the same missing
-     * reason. A card that says "this step needs you" with no class of stop is a card the owner cannot act on, and
-     * the measured F2 report is exactly that. The gate's wire name still travels separately, for the log and for
-     * [dev.pocketagent.agent.BlockedCopy], which turns it into a sentence about the *class* of stop.
-     */
-    BLOCKED("blocked"),
-
-    /**
-     * A step that had to be confirmed by a person and was refused or left unanswered (c16 F2).
-     *
-     * Separate from [BLOCKED] because the next step differs: a confirmation can simply be asked again, while a
-     * blocked screen needs the owner to change something. Also an enum rather than prose, so both languages have a
-     * sentence and a new wire name cannot reach the owner as English.
-     */
-    CONFIRM("confirm"),
 }
 
 /**

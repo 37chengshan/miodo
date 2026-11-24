@@ -193,8 +193,6 @@ object FixedTexts : Texts {
         TextKey.OwnerReasonPayment -> "This needs your payment."
         TextKey.OwnerReasonLogin -> "Sign in on the phone and I will carry on."
         TextKey.OwnerReasonCode -> "I need the verification code."
-        TextKey.OwnerReasonBlocked -> "This step needs you before I can go on"
-        TextKey.OwnerReasonConfirm -> "I need you to confirm this step"
         TextKey.OwnerMoveFailed -> "I could not move the app to your screen. Use the live view here, then tap Handled."
         TextKey.OwnerFinishedAnswer -> "You finished it on the phone."
         TextKey.OwnerStillWaiting -> "Still waiting on you: ${args.getOrNull(0)}"

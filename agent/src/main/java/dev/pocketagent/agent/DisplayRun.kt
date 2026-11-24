@@ -62,7 +62,7 @@ internal class DisplayRun(
      * The shell and the lease live with the caller, which is why this is a hook rather than a call here. Null means
      * the host cannot move a task, and the loop then waits for the owner explicitly.
      */
-    private val pullTargetToFront: (suspend () -> dev.pocketagent.agent.display.TargetPull)? = null,
+    private val bringTargetBackAfterAnswer: (suspend () -> Boolean)? = null,
     /** True while a hand-over is in progress: the app being on the owner's screen is then intended. */
     private val handedOver: () -> Boolean = { false },
     /**
@@ -184,7 +184,7 @@ internal class DisplayRun(
             observer = observer,
             // §3: judge before every read, and move the task here so the loop only has to decide what a verdict
             // means. A move that cannot run (no lease shell any more) is still an attempt — it was made.
-            pullTargetToFront = pullTargetToFront,
+            bringTargetBackAfterAnswer = bringTargetBackAfterAnswer,
             watchForEscape = escape?.let { watcher ->
                 {
                     // An unreadable listing is "no evidence", not "no escape": the watcher treats it as Fine.

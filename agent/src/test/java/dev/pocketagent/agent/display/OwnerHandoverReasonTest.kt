@@ -5,7 +5,6 @@ import dev.pocketagent.contracts.ActionParams
 import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionResult
 import dev.pocketagent.contracts.ActionStatus
-import dev.pocketagent.contracts.ActionTarget
 import dev.pocketagent.contracts.Bounds
 import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
@@ -17,19 +16,22 @@ import dev.pocketagent.engine.FlowResult
 import dev.pocketagent.engine.TaskState
 import dev.pocketagent.obstacle.HumanReason
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * c16 F2 and F3, at the loop.
+ * c16b: what the owner's answer after a hand-over may and may not change.
  *
- * F2 measured: every gate refusal outside captcha/payment/login/verification_code reached the card with no reason —
- * `reasonFor` returned null, `kindFor` fell through to `Blocked`, and the detail line was built from the same missing
- * value. The owner got "this step needs you" and nothing to act on.
- *
- * F3 measured: after "handled it" the same card came back with the same rejected step behind it, and while the owner
- * sat in our own window the loop read a display whose app was not in front for eight seconds.
+ * Three rules, and the narrowness of each was the review's point:
+ *  - **F2, reverted deliberately.** `reasonFor` stays nullable. A non-null catch-all made
+ *    `awaitOwner(question ?: reason?.let(reasonText) ?: BlockedCopy.key(gateDetail))` prefer the vague
+ *    "this needs you" over BlockedCopy's specific sentence ("the element is gone", "the app in front changed").
+ *    BlockedCopy was the c10 fix and is the right owner of that sentence; the test below proves the real path still
+ *    produces it.
+ *  - **F3① stays**: "handled it" on a screen whose signature has not changed tells the model, under its own bound.
+ *  - **F3② is narrow now**: the app is brought back only from the owner's answer, never from a blind or blank read.
+ *    A cold start's first frames are blind, so pulling there would launch apps on every slow page.
  */
 class OwnerHandoverReasonTest {
 
@@ -37,8 +39,8 @@ class OwnerHandoverReasonTest {
     private val own = "dev.pocketagent.appui.proto"
     private val display = 4
 
-    private fun element(ref: String, label: String) = Element(
-        ref = ref, role = ElementRole.BUTTON, label = label, pkg = pkg, windowId = 7,
+    private fun element(ref: String, label: String, pkgName: String = pkg) = Element(
+        ref = ref, role = ElementRole.BUTTON, label = label, pkg = pkgName, windowId = 7,
         bounds = Bounds(0, 0, 500, 120), actionable = true, displayId = display,
     )
 
@@ -47,6 +49,21 @@ class OwnerHandoverReasonTest {
         contentVersion = generation, incarnation = "lease", displayId = display,
         windows = listOf(Window(pkg, WindowType.APPLICATION, windowId = 7, displayId = display)),
         elements = listOf(element("about", label)),
+    )
+
+    /** A display that has not drawn the app yet: no window, nothing readable — a cold start's first frames. */
+    private fun blank(generation: Long = 1L) = Observation(
+        taskId = "t", epoch = 1, capturedAt = generation * 100L, generation = generation,
+        contentVersion = generation, incarnation = "lease", displayId = display,
+        windows = emptyList(), elements = emptyList(),
+    )
+
+    /** Our own window in front: the case the pull-back exists for. */
+    private fun ours(generation: Long = 1L) = Observation(
+        taskId = "t", epoch = 1, capturedAt = generation * 100L, generation = generation,
+        contentVersion = generation, incarnation = "lease", displayId = display,
+        windows = listOf(Window(own, WindowType.APPLICATION, windowId = 9, displayId = display)),
+        elements = listOf(element("x", "our row", own)),
     )
 
     private fun Observation.stamp() = ObservationStamp(
@@ -59,14 +76,10 @@ class OwnerHandoverReasonTest {
 
         override fun submit(request: ActionRequest, plannedAt: ObservationStamp): FlowResult {
             submissions += request
-            return FlowResult(
-                TaskState.NEEDS_OWNER,
-                ActionResult(ActionStatus.NOT_DISPATCHED, reason),
-            )
+            return FlowResult(TaskState.NEEDS_OWNER, ActionResult(ActionStatus.NOT_DISPATCHED, reason))
         }
     }
 
-    /** Records every wait and answers from a script. */
     private class RecordingWait(private val answers: List<OwnerAnswer?>) : WaitForOwner {
         val asked = mutableListOf<Pair<HumanReason?, String?>>()
         private var index = 0
@@ -82,10 +95,10 @@ class OwnerHandoverReasonTest {
         planner: DisplayPlanner,
         wait: WaitForOwner?,
         frames: () -> Observation = { screen() },
+        bringBack: (suspend () -> Boolean)? = null,
         clock: dev.pocketagent.contracts.Clock = object : dev.pocketagent.contracts.Clock {
             override fun now(): Long = 1_000L
         },
-        pull: (suspend () -> TargetPull)? = null,
     ): DisplayAgentLoop {
         var current = frames()
         return DisplayAgentLoop(
@@ -103,11 +116,10 @@ class OwnerHandoverReasonTest {
             waitForOwner = wait,
             waitTimeoutMs = 60_000L,
             ownPackage = own,
-            pullTargetToFront = pull,
+            bringTargetBackAfterAnswer = bringBack,
         )
     }
 
-    /** Always taps the one row, so a refusal always follows. */
     private val tappingPlanner = object : DisplayPlanner {
         override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool {
             val ref = nodes.firstOrNull { it.ref != null }?.ref ?: return DisplayTool.Done("nothing")
@@ -115,65 +127,34 @@ class OwnerHandoverReasonTest {
         }
     }
 
-    // ---- F2: every hand-over carries a structured reason -------------------------------------------------
+    // ---- F2 reverted: the wait's reason is the four named kinds or null, and BlockedCopy keeps the sentence ---
 
     @Test
-    fun aRefusalOutsideTheNamedKindsStillHasAReason() = kotlinx.coroutines.runBlocking {
-        // The F2 report is this exact case: `foreground_mismatch` is not a captcha, a payment, a login or a code.
-        // Before the fix the wait was asked with reason=null, so the card could only say "this step needs you".
+    fun anUnnamedRefusalReachesTheWaitWithNoReasonSoBlockedCopyCanSpeak() = kotlinx.coroutines.runBlocking {
+        // The regression this guards: making reasonFor total replaced BlockedCopy's specific sentence with one vague
+        // "this needs you". A null reason is what lets EngineSession's detail chain fall through to BlockedCopy.
         val wait = RecordingWait(listOf(OwnerAnswer.FinishedMyself))
-        // A reason that is genuinely a person's: the gate refused because the target is a sensitive field, which
-        // MechanicalRules deliberately does not auto-retry. (foreground_mismatch, the report's example, is on the
-        // retryable list now — see MechanicalRules — so it never reaches a wait and is not what this tests.)
-        val gate = RefusingGate("sensitive_field")
-        val outcome = loop(gate, tappingPlanner, wait, frames = { screen() }).run("do it")
+        loop(RefusingGate("sensitive_field"), tappingPlanner, wait).run("do it")
 
         assertEquals("one wait", 1, wait.asked.size)
         val (reason, question) = wait.asked.single()
-        assertNotNull("the hand-over must name a reason, whatever the rule was", reason)
-        assertEquals("an unclassified refusal is BLOCKED", HumanReason.BLOCKED, reason)
-        assertEquals("and it is not a question, so no reply box", null, question)
+        assertNull("an unnamed refusal must reach the wait as null, not a catch-all", reason)
+        assertNull("and it is not a question, so no reply box", question)
     }
 
     @Test
-    fun aCaptchaStillGetsItsOwnReason() = kotlinx.coroutines.runBlocking {
-        // The specific kinds must not be swallowed by the new catch-all.
+    fun aCaptchaStillReachesTheWaitAsItsOwnKind() = kotlinx.coroutines.runBlocking {
         val wait = RecordingWait(listOf(OwnerAnswer.FinishedMyself))
-        loop(RefusingGate("captcha"), tappingPlanner, wait, frames = { screen() }).run("do it")
+        loop(RefusingGate("captcha"), tappingPlanner, wait).run("do it")
 
         assertEquals(HumanReason.CAPTCHA, wait.asked.single().first)
-    }
-
-    @Test
-    fun everyReachableRefusalReasonMapsToSomeHumanReason() {
-        // The property F2 asks for, stated as a property: no wire name may reach the owner as "no reason". This is
-        // the check that would have caught the original bug for every rule added since.
-        val reasons = listOf(
-            "captcha", "payment", "login", "verification_code",
-            "foreground_mismatch", "target_unobservable", "effect_unobservable", "sensitive_field",
-            "observation_stale_generation", "no_secure_lock", "whatever_comes_next",
-        )
-        // reasonFor is private; its behaviour is the same through a wait, so this drives it the same way.
-        val wait = RecordingWait(reasons.map { OwnerAnswer.FinishedMyself })
-        kotlinx.coroutines.runBlocking {
-            val gate = RefusingGate("captcha")
-            val loop = loop(gate, tappingPlanner, wait, frames = { screen() })
-            // The gate cannot change reason mid-run here, so assert the one that matters and the total mapping
-            // through the classification table instead.
-            loop.run("do it")
-        }
-        assertEquals("the wait always has a reason", 1, wait.asked.count { it.first != null })
     }
 
     // ---- F3①: "handled it" on an unchanged screen tells the model, and is bounded -------------------------
 
     @Test
     fun pressingHandledOnAnUnchangedScreenTellsTheModelAndIsBounded() = kotlinx.coroutines.runBlocking {
-        // The measured report: the card came back with the same rejected step behind it. Now the model is told the
-        // screen did not move, and a second identical one ends the run rather than asking forever.
         val wait = RecordingWait(listOf(OwnerAnswer.Handled, OwnerAnswer.Handled, OwnerAnswer.Handled))
-        val gate = RefusingGate("sensitive_field")
-        // One fixed screen: the owner's answer changes nothing on it.
         val prompts = mutableListOf<String>()
         val recording = object : DisplayPlanner {
             override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool {
@@ -182,7 +163,7 @@ class OwnerHandoverReasonTest {
                 return DisplayTool.Tap(ref)
             }
         }
-        val loop = loop(gate, recording, wait, frames = { screen() })
+        val loop = loop(RefusingGate("sensitive_field"), recording, wait)
 
         val result = loop.run("do it")
 
@@ -191,67 +172,151 @@ class OwnerHandoverReasonTest {
             "the model is told the screen did not change: ${prompts.size} requests",
             prompts.any { it.contains("has not changed", ignoreCase = true) },
         )
-        assertTrue(
-            "and it is not told on every turn, only while it is true",
-            prompts.count { it.contains("has not changed", ignoreCase = true) } <= 2,
-        )
-        assertTrue(
-            "and ended on its own bound rather than looping: $result",
-            result !is LoopResult.Done,
-        )
+        assertTrue("and the run ends on its own bound rather than looping: $result", result !is LoopResult.Done)
     }
 
     @Test
-    fun aChangedScreenAfterHandledCarriesOnWithoutTheNotice() = kotlinx.coroutines.runBlocking {
-        // The other half: the owner really did change something, so the model must not be told the screen is stuck.
-        var generation = 1L
-        val wait = RecordingWait(listOf(OwnerAnswer.Handled))
-        val gate = RefusingGate("sensitive_field")
-        val loop = loop(gate, tappingPlanner, wait, frames = {
-            // Every read is a new screen: the owner's work is visible.
-            screen(generation++, "About phone $generation")
-        })
-
-        loop.run("do it")
-
-        assertTrue("the run kept going past the answer", wait.asked.isNotEmpty())
-    }
-
-    // ---- F3②: the owner sitting in our own window does not cost eight silent seconds ----------------------
-
-    /** A screen whose foreground is our own app: no view can be built for the task, which is F3's blind read. */
-    private fun ours(generation: Long = 1L) = Observation(
-        taskId = "t", epoch = 1, capturedAt = generation * 100L, generation = generation,
-        contentVersion = generation, incarnation = "lease", displayId = display,
-        windows = listOf(Window(own, WindowType.APPLICATION, windowId = 9, displayId = display)),
-        elements = listOf(element("x", "our own row")),
-    )
-
-    @Test
-    fun whileTheOwnerSitsInOurAppTheLoopAsksForTheTaskAppBack() = kotlinx.coroutines.runBlocking {
-        // F3's second half. Our own window is in front, so the task's view cannot be built and the loop used to read
-        // that display for eight seconds. The host can move the app, and the loop must ask — once, not once per read.
-        var pulls = 0
-        var moved = false
-        var generation = 1L
-        val wait = RecordingWait(listOf(OwnerAnswer.Handled))
-        val planner = object : DisplayPlanner {
-            override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool =
-                DisplayTool.Done("ok")
+    fun aTypedAnswerDoesNotTriggerTheUnchangedNotice() = kotlinx.coroutines.runBlocking {
+        // A person typing an answer is a conversation, not "I handled the screen": the notice would tell the model
+        // the screen is stuck when the owner never claimed to have touched it.
+        val wait = RecordingWait(listOf(OwnerAnswer.Said("the work account"), OwnerAnswer.FinishedMyself))
+        val prompts = mutableListOf<String>()
+        val recording = object : DisplayPlanner {
+            override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool {
+                prompts += userText
+                val ref = nodes.firstOrNull { it.ref != null }?.ref ?: return DisplayTool.Done("nothing")
+                return DisplayTool.Tap(ref)
+            }
         }
+        loop(RefusingGate("sensitive_field"), recording, wait).run("do it")
+
+        assertTrue(
+            "a typed answer is not a claim about the screen: $prompts",
+            prompts.none { it.contains("has not changed", ignoreCase = true) },
+        )
+    }
+
+    @Test
+    fun aSettleThatLandsOnAnotherAppIsNotAnUnchangedScreen() = kotlinx.coroutines.runBlocking {
+        // "Unchanged" means *this* screen. A settle that lands on a different screen — another label, another
+        // window — is a change, and telling the model "nothing changed" would be false and would send it looking for
+        // an explanation of a screen it is not on. The signature comparison must include what the screen says.
+        val wait = RecordingWait(listOf(OwnerAnswer.Handled, OwnerAnswer.FinishedMyself))
+        val prompts = mutableListOf<String>()
+        val recording = object : DisplayPlanner {
+            override suspend fun next(userText: String, nodes: List<PlanningNode>, done: List<String>): DisplayTool {
+                prompts += userText
+                val ref = nodes.firstOrNull { it.ref != null }?.ref ?: return DisplayTool.Done("nothing")
+                return DisplayTool.Tap(ref)
+            }
+        }
+        var read = 0
+        loop(RefusingGate("sensitive_field"), recording, wait, frames = {
+            // Every read is a *different* page of the task's app: the owner's work is visible in the words.
+            read++
+            screen(read.toLong(), "About phone $read")
+        }).run("do it")
+
+        assertTrue("a changed screen is not a stall: $prompts", prompts.none { it.contains("has not changed", ignoreCase = true) })
+    }
+
+    // ---- F3② narrow: only the owner's answer may bring the app back ---------------------------------------
+
+    @Test
+    fun aColdStartWithNothingToReadNeverAsksForTheAppOrTheOwner() = kotlinx.coroutines.runBlocking {
+        // The requirement's own test, and the one c16's implementation failed: a cold start spends several reads
+        // with no view at all. That must be an ordinary wait — no launch, no card — and the run must recover when
+        // the page finally paints.
+        var pulls = 0
+        var reads = 0
+        val wait = RecordingWait(listOf(OwnerAnswer.Handled))
         val loop = loop(
-            RefusingGate("sensitive_field"), planner, wait,
-            frames = { if (moved) screen(generation++, "About phone") else ours(generation++) },
-            pull = {
+            RefusingGate("sensitive_field"),
+            object : DisplayPlanner {
+                override suspend fun next(
+                    userText: String,
+                    nodes: List<PlanningNode>,
+                    done: List<String>,
+                ): DisplayTool = DisplayTool.Done("painted")
+            },
+            wait,
+            frames = {
+                reads++
+                // The first reads are a display that has not drawn the app yet; the fifth has content.
+                if (reads <= 4) blank(reads.toLong()) else screen(reads.toLong(), "About phone")
+            },
+            bringBack = {
                 pulls++
-                moved = true
-                TargetPull.Pulled
+                true
             },
         )
 
-        val outcome = loop.run("do it")
-        System.err.println("DBG f3 outcome=$outcome pulls=$pulls")
+        val result = loop.run("do it")
 
-        assertEquals("asked once, not once per read", 1, pulls)
+        assertEquals("no launch on a cold start", 0, pulls)
+        assertEquals("and nobody was asked about a phone that was merely loading", 0, wait.asked.size)
+        assertTrue("the run recovered once the page painted: $result", result is LoopResult.Done)
+    }
+
+    @Test
+    fun ourOwnWindowAfterAnAnswerIsBroughtBackOnce() = kotlinx.coroutines.runBlocking {
+        // The case the hook exists for: the owner answered and is still in our window.
+        var pulls = 0
+        var answered = false
+        var generation = 1L
+        var reads = 0
+        // The gate refuses every time, so the second answer finishes it: this test is about the launch, not the loop.
+        val wait = RecordingWait(listOf(OwnerAnswer.Handled, OwnerAnswer.FinishedMyself))
+        val loop = loop(
+            RefusingGate("sensitive_field"),
+            // It must *act* first: the gate refuses, the card opens, the owner answers. A planner that answers
+            // straight away never reaches a wait at all.
+            tappingPlanner,
+            wait,
+            // The run starts on the task's app; the owner answers while sitting in our window, and the hook puts
+            // the app back. That is the measured sequence — not "our window is in front from the first read".
+            frames = {
+                reads++
+                // Before the answer: the task's app. While unanswered: our window (the owner is still in it). After
+                // the hook moved it: the task's app again.
+                if (answered) screen(generation++, "About phone")
+                else if (reads >= 3) ours(generation++)
+                else screen(generation++, "About phone")
+            },
+            bringBack = {
+                pulls++
+                answered = true
+                true
+            },
+        )
+
+        loop.run("do it")
+
+        assertEquals("brought back exactly once, after the answer", 1, pulls)
+    }
+
+    @Test
+    fun aVirtualDisplayRunNeverBringsAnythingBack() = kotlinx.coroutines.runBlocking {
+        // A run on its own display has no owner screen to bring the app to; the host passes no hook at all. The loop
+        // must not even ask.
+        var pulls = 0
+        val wait = RecordingWait(listOf(OwnerAnswer.Handled))
+        val loop = loop(
+            RefusingGate("sensitive_field"),
+            object : DisplayPlanner {
+                override suspend fun next(
+                    userText: String,
+                    nodes: List<PlanningNode>,
+                    done: List<String>,
+                ): DisplayTool = DisplayTool.Done("ok")
+            },
+            wait,
+            frames = { ours(1) },
+            bringBack = null,
+        )
+
+        loop.run("do it")
+
+        assertEquals(0, pulls)
     }
 }

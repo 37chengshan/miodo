@@ -448,11 +448,6 @@ enum class TextKey {
     /** "I need the verification code." */
     OwnerReasonCode,
 
-    /** "This step needs you before I can go on." — a stop with no more specific kind (c16 F2). */
-    OwnerReasonBlocked,
-
-    /** "I need you to confirm this step." — a confirmation that was refused or left unanswered (c16 F2). */
-    OwnerReasonConfirm,
 
     /** "I couldn't move the app to your screen. Use the live view to do it here, then tap Handled." */
     OwnerMoveFailed,

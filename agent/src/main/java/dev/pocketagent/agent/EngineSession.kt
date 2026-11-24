@@ -1087,10 +1087,6 @@ class EngineSession(
         dev.pocketagent.obstacle.HumanReason.PAYMENT -> texts.text(TextKey.OwnerReasonPayment)
         dev.pocketagent.obstacle.HumanReason.LOGIN -> texts.text(TextKey.OwnerReasonLogin)
         dev.pocketagent.obstacle.HumanReason.VERIFICATION_CODE -> texts.text(TextKey.OwnerReasonCode)
-        // c16 F2: a refusal that is not one of the four named kinds still says which class of stop it is. The gate's
-        // own wire name is passed alongside for the log and for BlockedCopy, which is the finer sentence.
-        dev.pocketagent.obstacle.HumanReason.BLOCKED -> texts.text(TextKey.OwnerReasonBlocked)
-        dev.pocketagent.obstacle.HumanReason.CONFIRM -> texts.text(TextKey.OwnerReasonConfirm)
     }
 
     private val receiver = object : BroadcastReceiver() {
@@ -2634,36 +2630,29 @@ class EngineSession(
                     rebuildEngineFor = { target ->
                         rebuildEngineFor(target, service, displayId, runId)
                     },
-                    // c16 F3: the owner may be sitting in our own window while the task's app waits behind it. Ask
-                    // for it back instead of reading a display whose app is not in front for eight seconds. The
-                    // move is the same verified command the escape path uses, and a failure is reported rather than
-                    // retried so the loop waits for the owner instead of spinning.
-                    pullTargetToFront = {
-                        val front = runCatching { service.frontPackageOnDisplay(displayId) }.getOrNull()
-                        if (front == p.pkg) {
-                            dev.pocketagent.agent.display.TargetPull.Pulled
-                        } else {
-                            val task = runCatching { service.listRootTasks() }
-                                .getOrNull()
-                                ?.lastOrNull { it.displayId == displayId && it.pkg == p.pkg }
-                                ?: runCatching { service.listRootTasks() }.getOrNull()
-                                    ?.lastOrNull { it.displayId == displayId }
-                            val outcome = task?.let {
-                                runCatching { service.moveTask(it.id, displayId) }.getOrNull()
+                    // c16b F3: only after the owner has answered, only on the owner's own screen, and only when the
+                    // window in front is ours. Everything else is the ordinary read path, untouched.
+                    bringTargetBackAfterAnswer = if (runDisplay == dev.pocketagent.contracts.MAIN_DISPLAY_ID) {
+                        {
+                            val front = runCatching {
+                                service.frontPackageOnDisplay(dev.pocketagent.contracts.MAIN_DISPLAY_ID)
+                            }.getOrNull()
+                            if (front != context.packageName) {
+                                true   // not us in front: nothing to bring back, and the read will say so
+                            } else {
+                                launchPkgOnMainForStage(
+                                    service = service,
+                                    pkg = p.pkg,
+                                    runId = runId,
+                                    stillRunning = { activeRunId == runId },
+                                ).also { moved ->
+                                    Log.i("EngineSession", "owner-answered pkg=${p.pkg} broughtBack=$moved front=$front")
+                                }
                             }
-                            val now = runCatching { service.frontPackageOnDisplay(displayId) }.getOrNull()
-                            Log.i(
-                                "EngineSession",
-                                "blind-owner pkg=${p.pkg} display=$displayId task=${task?.id ?: -1} " +
-                                    "outcome=${outcome?.ok ?: false} front=$now",
-                            )
-                            if (now == p.pkg) dev.pocketagent.agent.display.TargetPull.Pulled
-                            else dev.pocketagent.agent.display.TargetPull.Cannot
                         }
+                    } else {
+                        null
                     },
-                    // c13c K2: what `open_app` just confirmed in front, for the loop's next read to adopt.
-                    takePendingOpen = { takePendingOpen() },
-                    neverAdopted = neverAdopted,
                     sendOutcome = settlement.wrap(::finishSend),
                     planner = plannerForLoop,
                     displayId = displayId,
