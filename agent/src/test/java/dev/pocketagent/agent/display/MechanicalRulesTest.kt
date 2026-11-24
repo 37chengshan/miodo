@@ -24,6 +24,18 @@ class MechanicalRulesTest {
         assertTrue("the model is told what to do differently", verdict.hint.isNotBlank())
     }
 
+    /** A search page that opened while the model was thinking: the model looks again, the owner is not asked. */
+    @Test
+    fun aTargetThatLeftTheScreenIsRetryableButNotAfterADispatch() {
+        assertTrue(
+            MechanicalRules.classify("target_unobservable", ActionStatus.NOT_DISPATCHED, dispatched = false)
+                is MechanicalRefusal.Retryable,
+        )
+        // The commit-time form is UNKNOWN: something may have happened, so a person decides.
+        assertNull(MechanicalRules.classify("target_unobservable_at_commit", ActionStatus.UNKNOWN, dispatched = false))
+        assertNull(MechanicalRules.classify("target_unobservable", ActionStatus.UNKNOWN, dispatched = false))
+    }
+
     @Test
     fun everyRetryableReasonCarriesAnInstruction() {
         // A nudge without an instruction is a wasted turn: the model would retry the same thing.

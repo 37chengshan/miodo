@@ -1605,7 +1605,6 @@ class EngineSession(
         if (text.isBlank()) return
         // A run frozen on a question takes the next line as its answer: it is the reply the card asked for, not a new
         // task to queue behind the run that is waiting for it (which would wait forever). Checked before the queue.
-        activeRunMode = options.resolveMode(preferredRunMode())
         if (addUserRow && waitingFlow.value?.actions?.contains(WaitingForOwner.Action.Answer) == true) {
             mutable.update { it.copy(rows = it.rows + Row.User(++seq, text)) }
             answerOwner(text)
@@ -1619,6 +1618,8 @@ class EngineSession(
             enqueue(text, QueuedSource.Explicit)
             return
         }
+        // Only a line that starts something: an answer or a queued line must not move the run that is planning.
+        activeRunMode = options.resolveMode(preferredRunMode())
         // W4a: "记住…" and "忘掉…" are answered here, before the model is asked. They are not tasks — nothing is
         // opened and no screen is read — and asking the planner first would cost a call and then have to undo
         // whatever the model invented. A sentence this does not recognise falls through exactly as before.

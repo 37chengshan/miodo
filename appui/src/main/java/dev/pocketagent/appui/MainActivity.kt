@@ -230,19 +230,12 @@ class MainActivity : ComponentActivity() {
         }
         val session = SessionHolder.get(applicationContext) {
             if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language), later = { ms, step -> android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(step, ms) }, frames = true).also { s -> repeat(steps) { s.next() }; if (intent.getBooleanExtra("handoff", false)) s.handoff() }
-            else EngineSession(
+            else engineSession(
                 applicationContext,
-                // Run records (W3b): one file per run, newest 50 kept, in the app's own storage.
-                recordStore = dev.pocketagent.agent.display.RunRecordStore(java.io.File(filesDir, "runs")),
                 planner = if (fixedPlanner) dev.pocketagent.agent.FixedPlanner(fixedPlan, dev.pocketagent.agent.ResourcesTexts(applicationContext))
                 else PrefsPlanner(applicationContext),
                 loopPlanner = replay?.let { spec -> dev.pocketagent.agent.ReplayDisplayPlanner.parse(spec) },
                 replayPlan = replayPlan,
-                // M04: one settings port for the process. The host wires navigation later by setting its
-                // `openPage`; until then an open request fails honestly instead of pretending.
-                settingsPort = dev.pocketagent.appui.settings.AppSettings.port
-                    ?: dev.pocketagent.appui.settings.AppSettingsPort(applicationContext)
-                        .also { dev.pocketagent.appui.settings.AppSettings.port = it },
             )
         }
         val gallery = session is FakeSession && intent.getBooleanExtra("gallery", true)
