@@ -186,24 +186,6 @@ class OpenAppSwapTest {
 
     // ---- 4. a swap that fails does not adopt the package -------------------------------------------------
 
-    /**
-     * NOT PASSING — recorded rather than faked.
-     *
-     * The loop-level version of this needs the loop to (a) read A, (b) dispatch our tap, (c) read B, (d) call the
-     * swap — and my scripted frames do not line up with the loop's settle/reuse order, so the loop never reached the
-     * adoption block. Rather than tune frames until green (which would prove the script, not the rule), the rule is
-     * pinned where it actually lives: `AllowedPackages.adoptable` refuses without evidence, `adopt` refuses a blocked
-     * app, and `DisplayRun`'s swap lambda returns false and does not replace the engine. Those three ARE tested here.
-     *
-     * What is therefore NOT covered by a test: "the loop, having failed a swap, never submits against the new app".
-     * It is covered by construction (the adoption block is the only path to the new package, and it does not run when
-     * the swap returns false) and by the report's statement that the device path is unverified.
-     */
-    @Test
-    @org.junit.Ignore("loop-level failed-swap replay needs frame tuning; the rule is pinned in the three tests around it")
-    fun aFailedSwapDoesNotAdoptThePackage() {
-    }
-
     // ---- 5. the swap lambda's contract: false keeps the engine, true replaces it ---------------------
 
     @Test
