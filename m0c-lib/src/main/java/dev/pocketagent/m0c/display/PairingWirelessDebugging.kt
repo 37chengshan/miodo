@@ -336,6 +336,21 @@ class PairingWirelessDebugging(
     }
 
     /**
+     * A shell was built and proved itself outside [armAndPublish]: at start, or by a task that needed a screen.
+     *
+     * The service arms on those paths itself, and the state here never heard of it: the owner was told "disconnected"
+     * over a working connection (5560, 11-24). No notice: nobody asked for a connection just now.
+     */
+    fun onShellInstalled() {
+        when (state.value) {
+            is DebugConnectionState.Ready, DebugConnectionState.Connecting, DebugConnectionState.Pairing -> return
+            else -> if (hasPairingKey()) {
+                mutableState.value = DebugConnectionState.Ready(DebugConnectionId(UUID.randomUUID().toString()))
+            }
+        }
+    }
+
+    /**
      * Starts watching for the two events that should bring a paired link back by themselves.
      *
      * This is what the pairing page's sentence promises — "turn wireless debugging on and it connects" — and

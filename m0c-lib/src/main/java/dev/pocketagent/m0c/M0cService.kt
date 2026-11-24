@@ -2079,6 +2079,7 @@ class M0cService : AccessibilityService() {
         }
         shellTransport = transport
         Log.i(TAG, "transport-arm ok port=$port")
+        dev.pocketagent.m0c.display.VdPairing.current()?.onShellInstalled()
         recorder.record("transport-arm", mapOf("ok" to true, "port" to port))
         return true
     }
