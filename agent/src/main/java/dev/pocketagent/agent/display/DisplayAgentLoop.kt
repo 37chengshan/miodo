@@ -359,7 +359,14 @@ internal class DisplayAgentLoop(
      * Called once when the owner has answered and the run goes on (c16): the host puts the task's app back in front
      * if our own chat is. Never called from a blind read — a cold start is blind too. Null: nothing to do.
      */
-    private val afterAnswer: (suspend () -> Unit)? = null,
+    /**
+     * After the owner's answer, with **the package this run is on now** (c17 item 2).
+     *
+     * It used to be a no-argument callback captured with the plan's own package, so a run that `open_app` had moved to
+     * another app brought the *old* app back to the owner's screen after they answered. The loop knows the current
+     * package (it is the one it adopted, `enginePkg()`), so it passes it rather than letting the host guess.
+     */
+    private val afterAnswer: (suspend (pkg: String) -> Unit)? = null,
     /** M06b: the capture bound to the current observation, asked once per turn for a vision-only screen. */
     private val visionBound: (suspend (dev.pocketagent.contracts.Observation) -> dev.pocketagent.agent.vision.FrameOutcome?)? = null,
     /** M06b: the display lease the run holds; the gate refuses a picture without it. */
@@ -1343,7 +1350,7 @@ internal class DisplayAgentLoop(
                         answer is OwnerAnswer.Skipped && result.reason != null -> result.question to OWNER_SKIPPED_CHECK
                         else -> result.question to OWNER_HANDLED
                     }
-                    afterAnswer?.invoke()
+                    afterAnswer?.invoke(enginePkg() ?: packageName)
                     // W1d+W2a: answering may have involved unlocking the phone, so the next read is taken after
                     // the gate says it is usable — never planned against the screen that went dark while the owner
                     // was being asked. A refused answer ends the run the same way an ordinary lock does.
@@ -1558,7 +1565,7 @@ internal class DisplayAgentLoop(
                                     // an unlock), then let the model look again. Nothing is re-dispatched here.
                                     turns++
                                     chargeTurn()
-                                    afterAnswer?.invoke()
+                                    afterAnswer?.invoke(enginePkg() ?: packageName)
                                     val before = signatureOf(observation)
                                     when (checkDevice()) {
                                         DeviceGateAnswer.Blocked -> return LoopResult.HandedBack(LoopHandback.LOCKED)

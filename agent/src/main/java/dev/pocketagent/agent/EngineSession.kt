@@ -2643,7 +2643,7 @@ class EngineSession(
                     // c13c K2: what `open_app` just confirmed in front, for the loop's next read to adopt.
                     takePendingOpen = { takePendingOpen() },
                     neverAdopted = neverAdopted,
-                    afterAnswer = bringBackAfterAnswer(service, displayId, p.pkg, runId),
+                    afterAnswer = bringBackAfterAnswer(service, displayId, runId),
                     sendOutcome = settlement.wrap(::finishSend),
                     planner = plannerForLoop,
                     displayId = displayId,
@@ -3269,7 +3269,7 @@ class EngineSession(
             listTasks = null,
             moveTask = null,
             handedOver = { handedOverTask != null },
-            afterAnswer = bringBackAfterAnswer(service, displayId, plan.pkg, runId),
+            afterAnswer = bringBackAfterAnswer(service, displayId, runId),
             runId = runId,
             observer = observer,
             budget = remainingBudget,
@@ -4382,11 +4382,13 @@ class EngineSession(
     private fun bringBackAfterAnswer(
         service: dev.pocketagent.m0c.M0cService,
         displayId: Int,
-        pkg: String,
         runId: String,
-    ): (suspend () -> Unit)? {
+    ): (suspend (pkg: String) -> Unit)? {
         if (displayId != dev.pocketagent.contracts.MAIN_DISPLAY_ID) return null
-        return {
+        return { pkg ->
+            // c17 item 2: the package the loop is on *now*, which is the one it hands over. A run that `open_app`
+            // moved must not bring the app it left back to the owner's screen. The blocklist and the installed check
+            // stay inside launchPkgOnMainForStage.
             if (chatVisible()) {
                 val back = launchPkgOnMainForStage(service, pkg, runId, stillRunning = { activeRunId == runId })
                 Log.i("EngineSession", "owner-answered pkg=$pkg broughtBack=$back")
@@ -4529,7 +4531,7 @@ class EngineSession(
             budget = meter.budgetForNextSegment(),
             budgetMeter = meter,
             actionIdPrefix = "vd-s${input.ordinal}",
-            afterAnswer = bringBackAfterAnswer(service, displayId, input.pkg, runId),
+            afterAnswer = bringBackAfterAnswer(service, displayId, runId),
         )
         return when (val result = run.run(prompt)) {
             is dev.pocketagent.agent.display.LoopResult.Done -> {

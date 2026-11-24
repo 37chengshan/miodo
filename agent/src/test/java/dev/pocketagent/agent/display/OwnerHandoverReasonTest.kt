@@ -95,7 +95,7 @@ class OwnerHandoverReasonTest {
         planner: DisplayPlanner,
         wait: WaitForOwner?,
         frames: () -> Observation = { screen() },
-        afterAnswer: (suspend () -> Unit)? = null,
+        afterAnswer: (suspend (pkg: String) -> Unit)? = null,
         clock: dev.pocketagent.contracts.Clock = object : dev.pocketagent.contracts.Clock {
             override fun now(): Long = 1_000L
         },
@@ -291,5 +291,26 @@ class OwnerHandoverReasonTest {
         loop.run("do it")
 
         assertEquals("brought back exactly once, after the answer", 1, pulls)
+    }
+
+    @Test
+    fun theAppBroughtBackIsTheOneTheRunIsOnNow() = kotlinx.coroutines.runBlocking {
+        // c17 item 2. `open_app` moves the run, and the owner's answer must bring back the app the run is on now, not
+        // the plan's original package — the coordinator measured the old wiring pulling the app it had left.
+        var askedFor: String? = null
+        val wait = RecordingWait(listOf(OwnerAnswer.Handled, OwnerAnswer.FinishedMyself))
+        val loop = loop(
+            RefusingGate("sensitive_field"),
+            tappingPlanner,
+            wait,
+            frames = { screen(2, "About phone") },
+            afterAnswer = { pkg -> askedFor = pkg },
+        )
+
+        loop.run("do it")
+
+        // No swap happened in this run, so the answer is the run's own package. What this pins is that the hook is
+        // *told* which app, which the old no-argument signature could not express at all.
+        assertEquals(pkg, askedFor)
     }
 }
