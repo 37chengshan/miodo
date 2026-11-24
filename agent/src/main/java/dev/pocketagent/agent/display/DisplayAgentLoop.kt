@@ -438,8 +438,6 @@ internal class DisplayAgentLoop(
      * the package in front with content. Null (the default) is every existing caller and test.
      */
     private val pendingOpen: (() -> String?)? = null,
-    /** Clears the pending launch once it has been handed over or given up on (c13c K2). */
-    private val clearPendingOpen: (() -> Unit)? = null,
     /**
      * The packages this phone must never act on: its actual HOME handlers and enabled IMEs (c13c K7).
      *
@@ -810,19 +808,8 @@ internal class DisplayAgentLoop(
                 } else {
                     allowedPackages.adopt(adopted)
                     allowedPackages.clearExpected()
-                    clearPendingOpen?.invoke()
                     swappedThisIteration = true
                     enginePackage = adopted
-                    // A switch this run adopted is a switch it made — whether it asked for it (`open_app`) or caused
-                    // it (a tap that opened another activity). The route watch must be told that the *next* read is
-                    // an arrival rather than a loss.
-                    //
-                    // Only when the watch is already settled on an older route: telling it again on a route it
-                    // already accepted would spend a fresh two-read grace period on every adoption and hide a real
-                    // stall (CrossPackageLoopTest catches exactly that).
-                    if (screenWatch?.route()?.sameScreenAs(ScreenRoute.of(observation)) != true) {
-                        screenWatch?.planSwitch()
-                    }
                     // The field belonged to the app this run just left; its identity can never match the new app's
                     // tree. Same for the observation the next turn must re-take.
                     lastTypedElement = null
@@ -843,6 +830,9 @@ internal class DisplayAgentLoop(
                     return LoopResult.HandedBack(LoopHandback.ENGINE, "observation_unreadable_after_switch")
                 }
                 observation = fresh
+                // On the owner's screen a rebuilt gate reads through a new backend, with a new incarnation: without
+                // this the next read is "the run lost its screen" and the task ends on the app it just followed.
+                watch.arrivedAt(ScreenRoute.of(fresh))
             }
 
             // Something that is not the task's app is drawn over it: reported once, and never counted as one of

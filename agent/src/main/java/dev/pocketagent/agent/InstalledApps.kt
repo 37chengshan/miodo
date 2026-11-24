@@ -39,6 +39,9 @@ class InstalledApps(private val context: Context) {
     fun homeHandlers(): Set<String> = runCatching {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         context.packageManager.queryIntentActivities(intent, 0)
+            // Settings answers HOME too (FallbackHome, priority -1000: the screen before the phone is unlocked). It
+            // is an app a task drives, and a negative priority is how the platform marks "only when there is no launcher".
+            .filter { it.priority >= 0 }
             .mapNotNull { it.activityInfo?.packageName }
             .toSet()
     }.getOrDefault(emptySet())

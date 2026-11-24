@@ -118,7 +118,11 @@ class AllowedPackages(
             val seen = attainable(observation, displayId, p.pkg) ?: return null
             // Already bound to it: the launch confirmed where the engine already is. A rebuild would build the same
             // engine again — and, worse, discard the pending approval and the recipient ref for no reason.
-            return seen.takeIf { it != activePkg }
+            if (seen == activePkg) {
+                pending = null
+                return null
+            }
+            return seen
         }
         val front = readableForeground(observation, displayId) ?: return null
         if (front == activePkg) return null

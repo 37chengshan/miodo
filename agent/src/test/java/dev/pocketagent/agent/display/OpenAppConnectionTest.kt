@@ -179,7 +179,6 @@ class OpenAppConnectionTest {
         startPkg: String,
         tools: MutableList<DisplayTool>,
         pending: () -> String? = { null },
-        clearPending: () -> Unit = { },
         swapSucceeds: (String) -> Boolean = { true },
         reads: () -> Int = { 0 },
         onRead: () -> Unit = { },
@@ -217,7 +216,6 @@ class OpenAppConnectionTest {
             packageName = startPkg,
             emit = { },
             pendingOpen = pending,
-            clearPendingOpen = clearPending,
             swapEngineFor = { pkg ->
                 swaps++
                 if (swapSucceeds(pkg)) {
@@ -316,8 +314,7 @@ class OpenAppConnectionTest {
             displayId = display,
             packageName = a,
             emit = { },
-            pendingOpen = { pending },
-            clearPendingOpen = { pending = null },
+            pendingOpen = { pending.also { pending = null } },
             swapEngineFor = { pkg ->
                 swaps++
                 enginePkg = pkg
@@ -387,6 +384,15 @@ class OpenAppConnectionTest {
         )
     }
 
+    @Test
+    fun aLaunchOfTheAppAlreadyInFrontDoesNotHoldUpTheNextSwitch() {
+        val allowed = AllowedPackages(target = a, ownPackage = own, clock = { 1_000L })
+        allowed.expect(a, display)
+        assertNull(allowed.needsSwitchTo(observation(Screen().apply { pkg = a }), display, activePkg = a))
+        allowed.adopt(b)
+        assertEquals(b, allowed.needsSwitchTo(observation(Screen().apply { pkg = b }), display, activePkg = a))
+    }
+
     // ---- K4: the pre-swap observation is never used to plan ----------------------------------------------
 
     @Test
@@ -448,14 +454,19 @@ class OpenAppConnectionTest {
             },
         )
 
-        loop.run("go")
+        val outcome = loop.run("go")
 
+        // The run survives the new gate's incarnation, which the loop has to be told is its own screen.
+        val reason = (outcome as? LoopResult.HandedBack)?.reason
+        assertTrue("not ended by its own switch: $outcome", reason != LoopHandback.NO_VIEW && reason != LoopHandback.ENGINE)
         // The switch happened, and from then on the loop cannot submit against the observation it held when the
         // engine was A's: the rebuilt engine has a different incarnation, so the stamp is refused rather than used
         // to aim an A ref through a B gate. That refusal *is* the protection; a second, correctly aimed tap is what
         // a subsequent turn would produce, and this loop's budget ends before it.
         val taps = submitter.submitted.filter { it.params is ActionParams.Tap }
         assertEquals("the tap that switched is A's", a, taps.first().target.pkg)
+        assertTrue("and it goes on tapping in B: " + taps.map { it.target.pkg }, taps.size >= 3)
+        assertTrue("no plan was made on the old gate's read: " + submitter.stale, submitter.stale.isEmpty())
         assertTrue(
             "after the switch, the taps are aimed at B — the new engine's app: " +
                 taps.map { it.target.pkg },

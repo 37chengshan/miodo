@@ -2457,6 +2457,8 @@ class EngineSession(
         runMeter.begin()
         // Published for `askDegrade`, which is a session method and cannot see a local (c13b R5).
         activeMeter = runMeter
+        // A launch the last run never followed is not this run's.
+        pendingOpenPkg = null
         var runBudget = runMeter.budgetForNextSegment()
         loopJob = scope.launch(LoopDispatcher.single) {
             // The task's screen is created *here*, before anything else, and released in the finally below.
@@ -3396,30 +3398,6 @@ class EngineSession(
         )
 
     /**
-     * A4/D2: the model asked for another app while this task is running.
-     *
-     * Success means **the app is actually in front on this run's display**, not "the launch call returned". The old
-     * version checked `runCatching { launchTargetFromForeground(...) }.isSuccess`, and that function swallowed every
-     * refusal inside itself — so it answered "opened" whether anything moved or not (b11 D2b).
-     *
-     * What is *not* done here, and is said plainly: the running `DisplayRun` keeps the engine it was built with, so a
-     * later action in the new app still goes through the old `targetPackage`/`recipientRef` until the loop itself can
-     * swap engines. That swap is `rebuildEngineFor`, and it has no caller in the loop yet (b11 D2a). Until it does,
-     * this returns false on a switch the loop cannot follow, rather than pretending the model is now in the new app.
-     */
-    /**
-     * `open_app` mid-run (c13 / c13c K2, K5).
-     *
-     * Returns true only once [pkg] is really in front on this run's display. The launch is asynchronous — a cold
-     * start has a process to start and a first window to draw — so a single read right after `launch` reports "not
-     * there yet" for an app that is about to open, and the old code turned that into a permanent refusal ("Do not
-     * retry"). It polls instead, with a bound, and stops polling when the owner presses Stop.
-     *
-     * K2: a true answer also tells the allowed set to *expect* this package, because the loop's own adoption rule
-     * asks for evidence of a switch caused by a physical action, and this is not one (it is a tool call inside a
-     * model turn, and the evidence window is two seconds).
-     */
-    /**
      * The packages this session may never act on, read from the phone once (c13c K7).
      *
      * A lazy read rather than a field set at construction: the enabled IME list changes when the owner switches
@@ -3439,6 +3417,18 @@ class EngineSession(
     /** Read-and-clear for the loop's adoption rule: the package is handed over exactly once (c13c K2). */
     internal fun takePendingOpen(): String? = pendingOpenPkg.also { pendingOpenPkg = null }
 
+    /**
+     * `open_app` mid-run (c13 / c13c K2, K5).
+     *
+     * Returns true only once [pkg] is really in front on this run's display. The launch is asynchronous — a cold
+     * start has a process to start and a first window to draw — so a single read right after `launch` reports "not
+     * there yet" for an app that is about to open, and the old code turned that into a permanent refusal ("Do not
+     * retry"). It polls instead, with a bound, and stops polling when the owner presses Stop.
+     *
+     * K2: a true answer also tells the allowed set to *expect* this package, because the loop's own adoption rule
+     * asks for evidence of a switch caused by a physical action, and this is not one (it is a tool call inside a
+     * model turn, and the evidence window is two seconds).
+     */
     private fun openAppDuringRun(pkg: String): Boolean {
         if (pkg.isBlank()) return false
         val plan = plan ?: return false
@@ -3468,8 +3458,6 @@ class EngineSession(
         Log.i("EngineSession", "open_app pkg=$pkg display=$display front=$front inFront=false waited=${OPEN_APP_WAIT_MS}ms")
         return false
     }
-
-
 
     /** One line for how the run ended, from [LoopOutcome] so both languages have it. */
     private fun finishRun(
