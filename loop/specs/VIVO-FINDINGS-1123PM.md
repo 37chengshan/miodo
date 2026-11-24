@@ -32,3 +32,13 @@
 ## 硬规则（tt 11-23）
 - F9 助手消息只能是模型写的。停止会发一条消息：EngineSession.kt:3599 say(LoopStopped)。停止/报错/降级/提醒等全部改到任务卡结局、ScreenStatus、WaitingForOwner、SessionNotice；界面由主控做。
 - 同类还有：开场白 agent_plan_ready_app（固定文案）、结束语、记忆指令回执；appui Chat.kt 216/224 起名、240/248/249 语音报错、275/287 彩蛋、336 起名回执（主控改）。
+
+## 16:48–16:55 第二轮（tt 开无线调试；16:54 手机被拿走，WLAN 已关）
+- F10 假「配对成功」。日志：16:48:13 旧密钥自动连上（transport-arm ok）；16:48:22.971 错码 ok=false AEADBadTagException；16:48:37 adbd 侧 host-21 连接被重置；16:49:12 重配 ok=true。代码确认：
+  a) M0cService.armPairingTransport 开头 shellTransport!=null 就 return true，不探活，且全仓没有任何地方把它清掉 → 通道断了仍会被发布成 Ready；b) PairingWirelessDebugging.onDisconnected 零调用方；c) pair-key.pem 在握手前就落盘（resolvedIdentity），错码后 hasPairingKey() 仍为真，页面按「已配对」处理；d) classify 只认 auth/SPAKE/pairing 字样，AEADBadTagException 落到 OTHER，不报「配对码错」；e) finishPairing 成功先 announce(Paired) 再 arm，「配对成功，已经连上」可能早于真连上；f) forget 不清 shellTransport。错码当时页面实际走的是哪条路径，无法从日志还原（journal 读不到，推断为 a）。
+- F11 虚拟屏这次真开了：16:51:26 display=19，设置落在 d19，主屏一直是喵办，没跳前台、没抢焦点；悬浮画面有图（还没点开看，重叠未复测）。设置是系统 app 温启动，不能代表淘宝冷启动。
+- F12 同一任务两轮（d19 与主屏）都在第一步后约 4.5 s 以「手机不肯执行这一步」结束（LoopHandback.ENGINE），logcat 没有 reason，正式包读不到 journal → 必须把 action+reason 打进日志。
+- F13 16:54 WLAN 已关 → create failed reason=DISCONNECTED → 没问就开到主屏；新契约里 NO_TRANSPORT 一律映射成 NOT_PAIRED，会把「断开」说成「没配对」。
+- F14 16:51:29 frame-refused file_never_appeared polls=10；静音 OriginalUnknown/Unparsable 两次（H2 修复未在手机包里）。
+- F15 人物不动（tt 报告；截图证实同一状态隔 2 s 完全相同）。原因未定：打开解码器失败会被静默吞掉、名额不够不重试、动画缩放为 0 都会表现成停在首帧。已排除：设置页盖住的开关（第二轮界面重建过）。
+- F16 输入框流光也停了：Composer.kt flowingEdge 的 turn/clock 没有 remember，重组后协程写的是旧状态（代码确认，待实机看）。
