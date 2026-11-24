@@ -2639,6 +2639,10 @@ class EngineSession(
                             displayId = displayId,
                             leaseId = screen.lease?.leaseId.orEmpty(),
                             capturedAtMs = loopClock.now(),
+                            // H2: the run's live package set — installed by DisplayRun for the run's lifetime — so
+                            // a window screenshot has something to choose from, and the text path and the vision
+                            // path photograph the same window.
+                            packages = service.currentAllowedForCapture(),
                         )
                     },
                     visionLease = { screen.lease?.leaseId },

@@ -1420,7 +1420,7 @@ class M0cService : AccessibilityService() {
         devicesByLease[lease.leaseId] ?: taskDevice?.takeIf { it.holds(lease) }
 
     /**
-     * Why the last [captureTaskFrame] returned nothing, or `none`.
+     * Why the last capture returned nothing, or `none`.
      *
      * Read by the fallback's log line so `outcome=no_capture` names a cause instead of only a failure.
      */
@@ -1458,23 +1458,31 @@ class M0cService : AccessibilityService() {
         allowed: Set<String>,
     ): dev.pocketagent.m0c.display.CapturedFrame? {
         if (displayId == MAIN_DISPLAY_ID) return captureScreenPng(displayId, allowed = allowed)
-        // The virtual display's own still, whole-screen. Bytes, because the helper photographs the display itself and
-        // has no window to attribute: the origin is the display's, which is (0,0) inside a capture of it.
-        val still = captureTaskFrame(displayId, allowed)
+        // The virtual display's own still, whole-screen.
+        val still = captureDisplayStill(displayId)
         if (still != null) {
             return dev.pocketagent.m0c.display.CapturedFrame(png = still, originX = 0, originY = 0, windowId = 0)
         }
+        // The window screenshot is the *only* other source, and it goes through captureScreenPng so its origin and
+        // window id travel with it. H1: this used to call captureTaskFrame, whose tail fell back to a window shot and
+        // returned bare bytes — which then got stamped origin (0,0) / windowId 0, i.e. a cropped dialog picture
+        // described as a whole screen.
         return captureScreenPng(displayId, allowed = allowed)
     }
 
-    suspend fun captureTaskFrame(
-        displayId: Int,
-        allowed: Set<String> = emptySet(),
-    ): ByteArray? {
-        // F4: a run on the owner's own screen has no lease by design, and its picture comes from this service's
-        // own `takeScreenshot` instead. The result is judged exactly like any other frame by the caller (a secure
-        // window or a blocked app is refused there), so the pixels never get a second policy.
-        if (displayId == MAIN_DISPLAY_ID) return captureMainScreenPng(allowed)
+    /**
+     * The lease's own still of [displayId] as bare bytes: whole display, origin (0,0), no window attribution.
+     *
+     * H1: this is *only* the helper's still and its stored recapture. It deliberately has no window-screenshot
+     * fallback: a window shot is a crop, and a caller that receives bare bytes has nowhere to put its origin — so it
+     * would be shown as if it were the whole screen. The crop path is [captureScreenFrame], which returns a
+     * [dev.pocketagent.m0c.display.CapturedFrame] with its origin attached.
+     *
+     * A run on the owner's own screen has no lease by design, and its picture comes from this service's own
+     * `takeScreenshot` instead (F4), so there is nothing here to answer for it: the window path does.
+     */
+    private suspend fun captureDisplayStill(displayId: Int): ByteArray? {
+        if (displayId == MAIN_DISPLAY_ID) return null
         val lease = displayLeases[displayId]
         if (lease == null) {
             lastTaskFrameRefusal = "no_lease_for_display"
@@ -1509,21 +1517,13 @@ class M0cService : AccessibilityService() {
             lastTaskFrameWasRecapture = true
             return recaptured
         }
-        // VD-1124 §4: the display's own still path produced nothing twice. The accessibility service can take a
-        // picture of this display too, and that is an independent path — on vivo the stills timed out while the
-        // screen was plainly drawing. Shareability is still decided by the caller, on these bytes.
-        // E1: a window screenshot; its origin is kept for the OCR coordinates (see captureScreenFrame).
-        val screenShot = captureScreenPng(displayId, allowed = allowed.ifEmpty { currentAllowedForCapture() })
-        if (screenShot != null) {
-            lastTaskFrameRefusal = "none"
-            lastTaskFrameWasRecapture = true
-            Log.i(TAG, "frame-ok source=accessibility-screenshot display=$displayId window=${screenShot.windowId}")
-        }
-        return screenShot?.png
+        // No window fallback here: a cropped picture returned as bare bytes loses the origin that makes its points
+        // tappable. The caller that wants a window shot asks captureScreenFrame, which carries it (H1).
+        return null
     }
 
     /**
-     * Whether the last successful [captureTaskFrame] came from the helper's stored picture rather than a fresh one.
+     * Whether the last successful still came from the helper's stored picture rather than a fresh one.
      *
      * The fallback decides the same way either way; the flag exists so the log can say which path answered.
      */
@@ -1536,7 +1536,7 @@ class M0cService : AccessibilityService() {
     /**
      * F4: one picture of the owner's own screen, taken by this accessibility service.
      *
-     * A run in Foreground mode has no virtual display, so its `captureTaskFrame` answered `no_task_device` and the
+     * A run in Foreground mode has no virtual display, so its still answered `no_task_device` and the
      * OCR/vision fallback had nothing to look at (VIVO-FINDINGS-1123PM: "前台模式没有任何画面"). The accessibility
      * service may take that picture itself once its config declares `canTakeScreenshot` — which it now does — and
      * this is the one channel a main-screen run can use.
@@ -1613,6 +1613,13 @@ class M0cService : AccessibilityService() {
         val after = liveWindows(displayId).firstOrNull { it.windowId == chosen.windowId }
         if (after == null || after.left != chosen.left || after.top != chosen.top) {
             lastTaskFrameRefusal = "window_moved"
+            return null
+        }
+        // H5: the approval card is read once more, *after* the shot. Read only at the start, a card that came up
+        // during the capture would be in the picture — the owner's own question, cropped to the target window, given
+        // to the model as the page.
+        if (ball && capsuleUi.reviewCardVisible()) {
+            lastTaskFrameRefusal = "card_visible"
             return null
         }
         lastTaskFrameRefusal = "none"

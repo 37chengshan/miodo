@@ -50,7 +50,18 @@ object BlankFrame {
  * Both facts come from one decoded frame and one sampling pass: decoding is the expensive half, and two passes
  * over the same bitmap is the second decode this class exists to avoid.
  */
-data class FrameFacts(val singleColour: Boolean, val nonBlackPermille: Int) {
+data class FrameFacts(
+    val singleColour: Boolean,
+    val nonBlackPermille: Int,
+    /**
+     * The picture's own pixel size, measured on the same decode.
+     *
+     * A window screenshot is cropped and can be scaled, so this is not the display's size; a caller turning a point
+     * inside the picture into a screen point needs it (VD-1124 H2). Zero means "not measured".
+     */
+    val width: Int = 0,
+    val height: Int = 0,
+) {
 
     /** A display that is drawing nothing (PhoneGo's <1% rule). */
     val blank: Boolean get() = BlankFrame.isBlank(nonBlackPermille)
@@ -90,6 +101,8 @@ data class FrameFacts(val singleColour: Boolean, val nonBlackPermille: Int) {
             return FrameFacts(
                 singleColour = seen.size <= 2,
                 nonBlackPermille = if (total == 0) 0 else nonBlack * 1000 / total,
+                width = width,
+                height = height,
             )
         }
     }

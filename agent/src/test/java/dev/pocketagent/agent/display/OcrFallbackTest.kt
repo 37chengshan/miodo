@@ -620,4 +620,78 @@ class OcrFallbackTest {
         }
         assertEquals(setOf("com.android.settings", "com.google.android.settings.intelligence"), seen)
     }
+
+    // ---- VD-1124 a12: H1 / H2 / H3 ---------------------------------------------------------------------------
+
+    @Test
+    fun aWindowFallbackCarriesItsOriginAndNeverFeedsTheLiveStill() {
+        // H1: the still failed, so the capture fell back to a window screenshot at (60,800). That picture must come
+        // back as a CapturedFrame with *its* origin — the old code returned bare bytes from the still path and the
+        // caller stamped (0,0), which moved every recognised point by (-60,-800).
+        val samples = mutableListOf<dev.pocketagent.contracts.FrameSample>()
+        val fallback = TextScreenFallback(
+            captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1, 2, 3), 60, 800, 7) },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> =
+                    listOf(OcrLine("Allow", listOf(400, 300, 560, 360), 0.9f))
+            },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000, width = 960, height = 700) },
+            size = { width to height },
+            onSample = { samples += it },
+        )
+        val pair: Pair<dev.pocketagent.contracts.FrameSample, dev.pocketagent.m0c.display.CapturedFrame?>? =
+            kotlinx.coroutines.runBlocking { fallback.sampleFrame(observation(), display) }
+        val frame = pair?.second
+        assertEquals("the origin is the window's", 60, frame?.originX)
+        assertEquals(800, frame?.originY)
+        assertEquals("a cropped window picture is never the live still", 0, samples.size)
+        // And the OCR point, moved back, is inside the dialog.
+        val view: DisplayPlanningView? = kotlinx.coroutines.runBlocking {
+            fallback.viewFor(observation(), display, setOf(pkg))
+        }
+        val point = view!!.textLines.single()
+        assertEquals("picture x 480 + origin 60", 540, point.x)
+        assertEquals("picture y 330 + origin 800", 1130, point.y)
+    }
+
+    @Test
+    fun aScaledWindowPictureIsMappedNotTappedRaw() {
+        // H2: the picture is 960x700 but the display is 1080x2400 and the crop starts at (60,800). A located point
+        // at (480,330) in the picture is (600,1100) on the screen, and geometry says so.
+        val geometry = dev.pocketagent.agent.vision.FrameGeometry(
+            width = 960, height = 700,
+            displayWidth = 1080, displayHeight = 2400,
+            originX = 60, originY = 800,
+        )
+        val mapped = geometry.toScreen(480, 330)
+        assertEquals(60 + 480 * 1080 / 960, mapped?.first)
+        assertEquals(800 + 330 * 2400 / 700, mapped?.second)
+        // A whole-display picture maps to itself.
+        val whole = dev.pocketagent.agent.vision.FrameGeometry(1080, 2400)
+        assertEquals(540 to 1200, whole.toScreen(540, 1200))
+        // A point outside the picture is refused rather than clamped onto some other control.
+        assertNull(whole.toScreen(-1, 10))
+        assertNull(dev.pocketagent.agent.vision.FrameGeometry(0, 0).toScreen(1, 1))
+    }
+
+    @Test
+    fun aPictureOfAnotherAppsWindowIsNotReadAsTheRunsPage() {
+        // H3: the allowed set names no window on screen. The old code fell back to "the last application window
+        // anyway", which hung a foreign app's text on the run's page.
+        val fallback = TextScreenFallback(
+            captureFrame = { dev.pocketagent.m0c.display.CapturedFrame(byteArrayOf(1, 2, 3), 0, 0, 0) },
+            ocr = object : dev.pocketagent.m0c.display.ScreenOcr {
+                override suspend fun read(png: ByteArray): List<OcrLine> =
+                    listOf(OcrLine("Something", listOf(0, 100, 400, 160), 0.9f))
+            },
+            frameFacts = { FrameFacts(singleColour = false, nonBlackPermille = 1000) },
+            size = { width to height },
+        )
+        // The window on screen belongs to `pkg`; the run's allowed set names a different app.
+        val view: DisplayPlanningView? = kotlinx.coroutines.runBlocking {
+            fallback.viewFor(observation(), display, setOf("com.example.not.on.screen"))
+        }
+        assertNull("no matching window means no view, not somebody else's", view)
+        assertEquals("and the log says why", "no_window_for_packages", fallback.lastOutcome)
+    }
 }

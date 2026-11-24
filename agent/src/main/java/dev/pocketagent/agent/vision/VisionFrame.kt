@@ -71,8 +71,38 @@ enum class FrameRefusalKind {
     CANCELLED,
 }
 
-/** The display's pixel size, as the capture saw it. */
-data class FrameGeometry(val width: Int, val height: Int)
+/**
+ * Where a picture's pixels sit, and how big its own picture is.
+ *
+ * [width]/[height] are the *picture's* pixels; [originX]/[originY] are where its top-left sits on the display; and
+ * [displayWidth]/[displayHeight] are the display's. A whole-display capture has origin (0,0) and picture == display,
+ * so a point needs no change. A window screenshot is cropped (a dialog in the middle) and sometimes scaled, and a
+ * provider may answer in its own pixel space — either way a located point is in the picture, and a tap is on the
+ * screen (VD-1124 H2: without this a dialog's tap landed above-left of where the model pointed).
+ */
+data class FrameGeometry(
+    val width: Int,
+    val height: Int,
+    val displayWidth: Int = width,
+    val displayHeight: Int = height,
+    val originX: Int = 0,
+    val originY: Int = 0,
+) {
+    /** True when a picture point can be turned into a screen point at all. */
+    val canMapToScreen: Boolean
+        get() = width > 0 && height > 0 && displayWidth > 0 && displayHeight > 0
+
+    /** A point inside the picture, in screen pixels, or null when the picture cannot be mapped. */
+    fun toScreen(x: Int, y: Int): Pair<Int, Int>? {
+        if (!canMapToScreen) return null
+        val sx = originX + x * displayWidth / width
+        val sy = originY + y * displayHeight / height
+        // A point outside the picture is not a location on this screen; refusing it is honest, clamping would tap
+        // something the model did not name.
+        if (sx !in 0 until displayWidth || sy !in 0 until displayHeight) return null
+        return sx to sy
+    }
+}
 
 /**
  * A captured picture with the proof that it belongs to [stamp] and [windowId].

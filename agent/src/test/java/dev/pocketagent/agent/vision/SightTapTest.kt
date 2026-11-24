@@ -11,6 +11,7 @@ import dev.pocketagent.contracts.WindowType
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -101,5 +102,39 @@ class SightTapTest {
             null,
             VisionConfirm.tapFor(candidate.copy(confirmed = false)),
         )
+    }
+
+    @Test
+    fun aPointInACroppedScaledPictureBecomesAScreenPoint() {
+        // VD-1124 H2: the candidate is a point in the *picture*. A dialog at (60,800), 960x700, on a 1080x2400
+        // display: the scale is (1080/960, 2400/700) = (1.125, 3.43), so (480,330) in the picture is
+        // (60 + 540, 800 + 1131) = (600, 1931) on the screen.
+        val geometry = FrameGeometry(
+            width = 960, height = 700,
+            displayWidth = 1080, displayHeight = 2400,
+            originX = 60, originY = 800,
+        )
+        val found = VisionFallback.Outcome.Found(
+            point = VisionFallback.Point(480, 330),
+            box = VisionLocator.Box(400, 300, 560, 360),
+            confirmed = true,
+            unverified = false,
+            geometry = geometry,
+        )
+        val tap = VisionConfirm.tapFor(found, found.geometry)
+        assertEquals("the origin and the scale are applied", ActionParams.TapAt(600, 1931), tap)
+    }
+
+    @Test
+    fun aPictureThatCannotBeMappedProducesNoTap() {
+        // A geometry with no pixels is not "the screen": guessing would tap wherever the raw point happened to be.
+        val found = VisionFallback.Outcome.Found(
+            point = VisionFallback.Point(480, 330),
+            box = VisionLocator.Box(400, 300, 560, 360),
+            confirmed = true,
+            unverified = false,
+            geometry = FrameGeometry(0, 0),
+        )
+        assertNull("no mapping, no tap", VisionConfirm.tapFor(found, found.geometry))
     }
 }

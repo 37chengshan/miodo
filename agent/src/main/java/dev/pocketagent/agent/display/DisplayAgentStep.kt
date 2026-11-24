@@ -793,7 +793,8 @@ class DisplayAgentStep(
                 val locate = visionLocate ?: return DisplayStepResult.VisionMissed("no_vision")
                 when (val outcome = locate(view, tool)) {
                     is dev.pocketagent.agent.vision.VisionFallback.Outcome.Found -> {
-                        val tap = dev.pocketagent.agent.vision.VisionConfirm.tapFor(outcome)
+                        // H2: the candidate's own picture, so a cropped/scaled frame's point becomes a screen point.
+                        val tap = dev.pocketagent.agent.vision.VisionConfirm.tapFor(outcome, outcome.geometry)
                             ?: return DisplayStepResult.VisionMissed("unconfirmed")
                         if (!dev.pocketagent.agent.vision.VisionConfirm.mayAuthorise(tap)) {
                             return DisplayStepResult.VisionMissed("not_a_tap")

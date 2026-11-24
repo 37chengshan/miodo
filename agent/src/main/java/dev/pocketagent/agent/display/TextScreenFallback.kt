@@ -136,8 +136,11 @@ class TextScreenFallback(
         displayId: Int,
         leaseId: String,
         capturedAtMs: Long,
+        packages: Set<String> = emptySet(),
     ): dev.pocketagent.agent.vision.FrameOutcome {
-        val captured = runCatching { captureFrame(emptySet()) }.getOrNull()
+        // H2: the same live package set the text path uses. `emptySet()` here meant a window screenshot had nothing
+        // to choose from, so a vision-only screen on a virtual display photographed nothing at all.
+        val captured = runCatching { captureFrame(packages) }.getOrNull()
         val png = captured?.png
         if (png == null) {
             lastOutcome = "no_capture:${captureRefusal()}"
@@ -146,9 +149,13 @@ class TextScreenFallback(
                 dev.pocketagent.agent.vision.FrameRefusalKind.NO_CAPTURE,
             )
         }
-        val (width, height) = size()
+        val (displayWidth, displayHeight) = size()
         val facts = runCatching { frameFacts(png) }.getOrNull()
         lastFacts = facts
+        // The picture's own size when it was measured; the display's when the frame was not decoded. The origin is
+        // the crop's, which is (0,0) for a whole-display still.
+        val width = facts?.width?.takeIf { it > 0 } ?: displayWidth
+        val height = facts?.height?.takeIf { it > 0 } ?: displayHeight
         val window = observation.windows.lastOrNull { it.type == WindowType.APPLICATION }
         // A black capture with no window is a display that is drawing nothing (the moment after a task was moved),
         // not a secure page: the owner has nothing to take over, and the loop should wait and capture again. A black
@@ -192,7 +199,14 @@ class TextScreenFallback(
                 leaseId = leaseId,
                 windowId = window?.windowId?.toString(),
                 capturedAtMs = capturedAtMs,
-                geometry = dev.pocketagent.agent.vision.FrameGeometry(width, height),
+                geometry = dev.pocketagent.agent.vision.FrameGeometry(
+                    width = width,
+                    height = height,
+                    displayWidth = displayWidth,
+                    displayHeight = displayHeight,
+                    originX = captured?.originX ?: 0,
+                    originY = captured?.originY ?: 0,
+                ),
                 refusal = kind,
             ),
         )
@@ -324,9 +338,18 @@ class TextScreenFallback(
         // window adopted whatever was drawn over the page — an IME, a system dialog, the owner's other app — and a
         // page that handed over to another package of the run (Settings' intelligence search) was read against the
         // wrong window or refused. The run's allowed set is the only identity this view needs.
+        //
+        // H3: there is no "any application window" fallback. When nothing on screen belongs to the run's packages,
+        // the honest answer is that this picture is not the run's page — returning the topmost foreign window would
+        // hang the recognised text on an app the run may not act on, and the model would then be told its taps are
+        // on a page it can reach.
         val window = observation.windows.lastOrNull {
             it.type == WindowType.APPLICATION && it.pkg in packageNames
-        } ?: observation.windows.lastOrNull { it.type == WindowType.APPLICATION }
+        } ?: run {
+            lastOutcome = "no_window_for_packages"
+            log("ocr-fallback display=$displayId outcome=no_window_for_packages allowed=${packageNames.size}")
+            return null
+        }
         val screen = ocrScreenOf(
             elements = observation.elements,
             window = window,
