@@ -2638,6 +2638,33 @@ class EngineSession(
                     rebuildEngineFor = { target ->
                         rebuildEngineFor(target, service, displayId, runId)
                     },
+                    // c16 F3: the owner may be sitting in our own window while the task's app waits behind it. Ask
+                    // for it back instead of reading a display whose app is not in front for eight seconds. The
+                    // move is the same verified command the escape path uses, and a failure is reported rather than
+                    // retried so the loop waits for the owner instead of spinning.
+                    pullTargetToFront = {
+                        val front = runCatching { service.frontPackageOnDisplay(displayId) }.getOrNull()
+                        if (front == p.pkg) {
+                            dev.pocketagent.agent.display.TargetPull.Pulled
+                        } else {
+                            val task = runCatching { service.listRootTasks() }
+                                .getOrNull()
+                                ?.lastOrNull { it.displayId == displayId && it.pkg == p.pkg }
+                                ?: runCatching { service.listRootTasks() }.getOrNull()
+                                    ?.lastOrNull { it.displayId == displayId }
+                            val outcome = task?.let {
+                                runCatching { service.moveTask(it.id, displayId) }.getOrNull()
+                            }
+                            val now = runCatching { service.frontPackageOnDisplay(displayId) }.getOrNull()
+                            Log.i(
+                                "EngineSession",
+                                "blind-owner pkg=${p.pkg} display=$displayId task=${task?.id ?: -1} " +
+                                    "outcome=${outcome?.ok ?: false} front=$now",
+                            )
+                            if (now == p.pkg) dev.pocketagent.agent.display.TargetPull.Pulled
+                            else dev.pocketagent.agent.display.TargetPull.Cannot
+                        }
+                    },
                     // c13c K2: what `open_app` just confirmed in front, for the loop's next read to adopt.
                     takePendingOpen = { takePendingOpen() },
                     neverAdopted = neverAdopted,

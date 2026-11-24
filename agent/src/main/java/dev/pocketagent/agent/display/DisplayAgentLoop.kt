@@ -71,6 +71,20 @@ data class LoopBudget(
     }
 }
 
+/**
+ * What asking for the task's app to come back to the front came to (c16 F3).
+ *
+ * Three values rather than a boolean because "already there" and "moved it" are the same story for the caller
+ * (carry on) but different stories for the log, and "cannot" is the owner's turn, not a retry.
+ */
+enum class TargetPull {
+    /** The app is in front now (moved, or it was never away). */
+    Pulled,
+
+    /** The host cannot move tasks, or the move did not land: this is the owner's turn, and waiting is honest. */
+    Cannot,
+}
+
 /** Why the loop stopped without an answer. Each one is something the owner can be told. */
 enum class LoopHandback {
     /** The turn budget ran out. */
@@ -355,6 +369,15 @@ internal class DisplayAgentLoop(
      * Null (the default) is a run with no device layer, a run on the owner's own screen, and every replay.
      */
     private val watchForEscape: (() -> EscapedApp.Verdict)? = null,
+    /**
+     * Brings the task's app back to the front when the owner is sitting in our own app (c16 F3).
+     *
+     * The measured report: the owner pressed "handled it" while still in the agent's own window, and the loop spent
+     * eight seconds reading a display whose app was not in front. The host owns the shell (and the lease), so it owns
+     * the move. Null (the default) means "this host cannot move a task", and the loop then waits for the owner
+     * explicitly instead of spinning.
+     */
+    private val pullTargetToFront: (suspend () -> TargetPull)? = null,
     /** M06b: the capture bound to the current observation, asked once per turn for a vision-only screen. */
     private val visionBound: (suspend (dev.pocketagent.contracts.Observation) -> dev.pocketagent.agent.vision.FrameOutcome?)? = null,
     /** M06b: the display lease the run holds; the gate refuses a picture without it. */
@@ -490,6 +513,15 @@ internal class DisplayAgentLoop(
      * task's allowance.
      */
     private val mechanicalRefusals = MechanicalBudget()
+
+    /**
+     * How many times "the owner handled it, and the screen did not change" this run may be told to the model (c16 F3).
+     *
+     * Its own budget rather than [mechanicalRefusals] because the two are different events: that one counts the
+     * phone refusing a step, this one counts a *person's* answer that changed nothing. Sharing would make an owner
+     * who pressed "handled it" twice spend the whole run's mechanical allowance.
+     */
+    private val ownerHandledUnchanged = MechanicalBudget()
 
     private val allowedPackages = AllowedPackages(
         target = packageName,
@@ -698,6 +730,8 @@ internal class DisplayAgentLoop(
         // When the current run of unreadable screens started, in budget time. Null means "the screen is
         // readable"; the first screen after launch gets a much longer allowance than a mid-run transition.
         var blindSince: Long? = null
+        /** One attempt per blind stretch to bring the task's app back in front (c16 F3). */
+        var blindPullBackTried = false
         /** Reads spent on the current unreadable stretch; the backstop for a clock that does not move. */
         var blindReads = 0
         /** When the current "page is there but has nothing actionable" stretch started, in budget time. */
@@ -917,9 +951,38 @@ internal class DisplayAgentLoop(
                 if (!fromText && DisplayPlanningView.refusal() ==
                     DisplayPlanningView.Companion.Refusal.OTHER_APP_IN_FRONT
                 ) {
+                    val front = dev.pocketagent.engine.ObservationFacts.foregroundPackage(observation)
+                    // c16 F3: when the window in front is **ours**, the owner is in the agent's own screen and the
+                    // task's app is behind it. That is not "this screen belongs to someone we may not act on" — it
+                    // is the owner having answered a card and stayed put. Ask for the app back once; only if that
+                    // fails is this somebody else's app.
+                    if (front != null && front == ownPackage && !blindPullBackTried && pullTargetToFront != null) {
+                        blindPullBackTried = true
+                        DisplayPlanningView.logger("blind-owner pkg=$packageName front=$front action=move")
+                        if (pullTargetToFront.invoke() == TargetPull.Pulled) {
+                            blindSince = null
+                            blindReads = 0
+                            blankSince = null
+                            blankReads = 0
+                            settle()
+                            continue
+                        }
+                        // Could not bring it back: waiting for the owner is honest, and costs no budget.
+                        progress.post(RunPhase.AwaitingOwner)
+                        val answer = awaitOwner(HumanReason.BLOCKED, null, "target_not_front")
+                            ?: return LoopResult.HandedBack(LoopHandback.OTHER_APP_IN_FRONT, detail = front)
+                        when (answer) {
+                            OwnerAnswer.FinishedMyself -> return LoopResult.Done(OWNER_FINISHED, ownerFinished = true)
+                            OwnerAnswer.Skipped, OwnerAnswer.Handled, is OwnerAnswer.Said -> {
+                                blindPullBackTried = false
+                                settle()
+                                continue
+                            }
+                        }
+                    }
                     return LoopResult.HandedBack(
                         LoopHandback.OTHER_APP_IN_FRONT,
-                        detail = dev.pocketagent.engine.ObservationFacts.foregroundPackage(observation),
+                        detail = front,
                     )
                 }
                 // A page that exists and is drawn but has nothing to act on yet is not the same failure as a
@@ -1023,6 +1086,41 @@ internal class DisplayAgentLoop(
                 // are a poor unit for the *allowance* — that is what the bug was about — but they are an
                 // adequate backstop for "this will never end".
                 blindReads++
+                // c16 F3: the owner is sitting in our own app while the task's app is still on its display. Waiting
+                // eight more seconds tells nobody anything, so ask for the app to be brought to the front — once per
+                // blind stretch, and only when the host can do it. If it cannot, this is the owner's turn: wait
+                // explicitly rather than spend the budget on reads of a screen that is not ours.
+                // Only when the host can ask, and only once per blind stretch: a host with no shell has nothing to
+                // say here, and a wait for the owner would fire on every ordinary slow page.
+                if (!blindPullBackTried && pullTargetToFront != null) {
+                    blindPullBackTried = true
+                    val pulled = pullTargetToFront.invoke()
+                    if (pulled == TargetPull.Pulled) {
+                        // The app is front again: re-read and carry on with the same turn's work.
+                        blindSince = null
+                        blindReads = 0
+                        settle()
+                        continue
+                    }
+                    if (pulled == TargetPull.Cannot) {
+                        DisplayPlanningView.logger(
+                            "blind-owner pkg=$packageName reason=target_not_front action=none",
+                        )
+                        progress.post(RunPhase.AwaitingOwner)
+                        val answer = awaitOwner(HumanReason.BLOCKED, null, "target_not_front")
+                            ?: return LoopResult.HandedBack(LoopHandback.NO_VIEW)
+                        when (answer) {
+                            OwnerAnswer.FinishedMyself -> return LoopResult.Done(OWNER_FINISHED, ownerFinished = true)
+                            OwnerAnswer.Skipped, OwnerAnswer.Handled, is OwnerAnswer.Said -> {
+                                blindSince = null
+                                blindReads = 0
+                                blindPullBackTried = false
+                                settle()
+                                continue
+                            }
+                        }
+                    }
+                }
                 if (now - since >= allowance || blindReads > MAX_BLIND_READS_CEILING) {
                     // A screen that could not be captured either is not a blind read that ran out of time: nothing
                     // here can read it, and the owner has to take over.
@@ -1033,6 +1131,7 @@ internal class DisplayAgentLoop(
             }
             blindSince = null
             blindReads = 0
+            blindPullBackTried = false
             pageSeenSince = null
             emptyPageReads = 0
             blankSince = null
@@ -1522,10 +1621,36 @@ internal class DisplayAgentLoop(
                                     // an unlock), then let the model look again. Nothing is re-dispatched here.
                                     turns++
                                     chargeTurn()
+                                    val before = signatureOf(observation)
                                     when (checkDevice()) {
                                         DeviceGateAnswer.Blocked -> return LoopResult.HandedBack(LoopHandback.LOCKED)
+                                        // Usable again: the screen in hand predates the unlock, so this turn is spent
+                                        // re-reading rather than planning against a screen nobody could see.
                                         DeviceGateAnswer.Waited -> continue
-                                        DeviceGateAnswer.Ready -> settle()
+                                        DeviceGateAnswer.Ready -> Unit
+                                    }
+                                    val after = settle()
+                                    // c16 F3: the owner said they handled it. If the screen is the *same* one the step
+                                    // was refused on, nothing about the situation changed — and the measured report
+                                    // is a card reappearing with the same rejected action behind it. Tell the model
+                                    // so, once per unchanged screen; a second identical refusal ends the run.
+                                    if (answer !is OwnerAnswer.Said && signatureOf(after) == before) {
+                                        val verdict = ownerHandledUnchanged.record(
+                                            "owner_handled_unchanged", before, runId, turns,
+                                        )
+                                        if (verdict is MechanicalBudget.Verdict.Stuck) {
+                                            return LoopResult.HandedBack(
+                                                LoopHandback.STUCK_MECHANICAL,
+                                                verdict.reason,
+                                            )
+                                        }
+                                        nudge = "the owner says they handled it, but the screen has not changed: " +
+                                            "the same step will be refused again. Do something else, ask the " +
+                                            "owner, or finish with done."
+                                        DisplayPlanningView.logger(
+                                            "owner-handled unchanged pkg=${result.request?.target?.pkg ?: "none"} " +
+                                                "action=${toolNameOf(result.request)} run=${ownerHandledUnchanged.runTotal()}",
+                                        )
                                     }
                                     afterTurn()
                                 }
