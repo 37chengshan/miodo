@@ -305,6 +305,21 @@ class MainActivity : ComponentActivity() {
             val t = Tint(dark).let { base ->
                 base.copy(blue = androidx.compose.ui.graphics.Color(if (dark) look.accent.dark else look.accent.light))
             }
+            // H1: the window under Compose is the page colour, and the system keeps the owner's choice for the next
+            // cold start's starting window. uiMode is handled here (manifest), so changing the theme recreates nothing.
+            LaunchedEffect(look.mode) {
+                getSystemService(android.app.UiModeManager::class.java).setApplicationNightMode(when (look.mode) {
+                    dev.pocketagent.appui.ui.ThemeMode.System -> android.app.UiModeManager.MODE_NIGHT_AUTO
+                    dev.pocketagent.appui.ui.ThemeMode.Light -> android.app.UiModeManager.MODE_NIGHT_NO
+                    dev.pocketagent.appui.ui.ThemeMode.Dark -> android.app.UiModeManager.MODE_NIGHT_YES
+                })
+            }
+            LaunchedEffect(dark) {
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(if (dark) 0xFF05070D.toInt() else 0xFFF5F8FC.toInt()))
+                // Nothing is recreated on a theme change any more, so the bar icons follow it here.
+                val bars = androidx.activity.SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }
+                enableEdgeToEdge(bars, bars)
+            }
             val names = rememberNames()
             CompositionLocalProvider(
                 LocalTint provides t,
