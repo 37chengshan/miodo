@@ -217,7 +217,7 @@ class RefreshAccountingTest {
     fun `a null peek writes one line saying the backend could not answer`() = runBlocking {
         val view = checkNotNull(DisplayPlanningView.from(settings(), display, pkg))
         val lines = mutableListOf<String>()
-        DisplayPlanningView.logger = { lines += it }
+        DisplayPlanningView.logger = { if (it.startsWith("step-refresh")) lines += it }
         try {
             val step = DisplayAgentStep(DisplayPlanner { _, _, _ -> DisplayTool.Wait }, NoSubmitter())
 
@@ -237,7 +237,7 @@ class RefreshAccountingTest {
     fun `a screen that moved while the model thought is reported as that, not as a stale view`() = runBlocking {
         val view = checkNotNull(DisplayPlanningView.from(settings(), display, pkg))
         val lines = mutableListOf<String>()
-        DisplayPlanningView.logger = { lines += it }
+        DisplayPlanningView.logger = { if (it.startsWith("step-refresh")) lines += it }
         var peeked = 0
         try {
             // The first check matches (the view is current); the second one finds a newer capture.
@@ -265,7 +265,7 @@ class RefreshAccountingTest {
     fun `a current view writes nothing`() = runBlocking {
         val view = checkNotNull(DisplayPlanningView.from(settings(), display, pkg))
         val lines = mutableListOf<String>()
-        DisplayPlanningView.logger = { lines += it }
+        DisplayPlanningView.logger = { if (it.startsWith("step-refresh")) lines += it }
         try {
             val step = DisplayAgentStep(DisplayPlanner { _, _, _ -> DisplayTool.Wait }, NoSubmitter())
 

@@ -759,6 +759,9 @@ class DisplayAgentStep(
         /** How long one `wait_until` read sleeps. Short enough to feel instant, long enough to cost no CPU. */
         const val WAIT_TICK_MS = 150L
 
+        /** The refusals that mean "this did not scroll", as opposed to "this may not be touched". */
+        val CANNOT_SCROLL = setOf("scroll_failed", "nothing_to_scroll")
+
         /** Reads that must all show the same screen before a swipe is taken to have moved nothing. */
         const val END_READS = 4
     }
@@ -789,6 +792,9 @@ class DisplayAgentStep(
         val read = readScreen ?: return ScrollToResult.RefreshOnly
         var current = view
         var swipes = 0
+        // Set once the list refuses the accessibility scroll. Settings' home page answers the first one and refuses
+        // the second with half the list still below it (5560, 11-23): a finger would have moved it, so a finger does.
+        var byFinger = false
         while (true) {
             // Read before deciding: the text may already be here, and after a swipe this is the *new* screen.
             if (contains(current, text)) {
@@ -800,18 +806,35 @@ class DisplayAgentStep(
             if (swipes >= maxSwipes) return ScrollToResult.OutOfSwipes(swipes)
             val container = current.scrollContainer() ?: return ScrollToResult.NothingToScroll
             val target = current.target(container) ?: return ScrollToResult.NothingToScroll
+            val path = if (byFinger) {
+                current.swipePath(if (direction == ScrollDirection.BACKWARD) SwipeDirection.UP else SwipeDirection.DOWN)
+                    ?: return ScrollToResult.NothingToScroll
+            } else null
+            val id = "$actionId-s$swipes" + if (byFinger) "f" else ""
             val request = ActionRequest(
-                actionId = "$actionId-s$swipes",
-                toolCallId = "$actionId-s$swipes",
+                actionId = id,
+                toolCallId = id,
                 observationGeneration = current.stamp.generation,
-                target = target,
-                params = ActionParams.Scroll(direction.wire),
+                target = if (path == null) target else current.backTarget(),
+                params = path?.let { ActionParams.Swipe(it.fromX, it.fromY, it.toX, it.toY) }
+                    ?: ActionParams.Scroll(direction.wire),
                 deadline = deadline,
             )
             val flow = aroundSubmit { submitter.submit(request, current.stamp) }
             if (flow.state != dev.pocketagent.engine.TaskState.COMPLETED) {
-                // A list that has already moved and will not move again is at its end; the platform says it this way.
-                if (swipes > 0 && flow.action.reason == "scroll_failed") return ScrollToResult.ReachedEnd(swipes)
+                if (!byFinger && flow.action.status == dev.pocketagent.contracts.ActionStatus.NOT_DISPATCHED &&
+                    flow.action.reason in CANNOT_SCROLL
+                ) {
+                    byFinger = true
+                    // Nothing moved, but time passed: what is swiped next is the screen as it is now.
+                    tick()
+                    val now = read()
+                    if (!blankRead(now)) {
+                        current = DisplayPlanningView.from(now, current.displayId, current.packageName)
+                            ?: return ScrollToResult.Interrupted
+                    }
+                    continue
+                }
                 return ScrollToResult.Refused(flow, request)
             }
             swipes++
@@ -922,6 +945,8 @@ class DisplayAgentStep(
         // A view built from a picture has no nodes to name: the planner must be asked in the vocabulary that view
         // supports, or it would answer with refs that cannot resolve.
         val tool = plan(userText, view, done, context)
+        // The kind of turn only, never its arguments: those can hold the owner's words.
+        DisplayPlanningView.logger("turn tool=${tool.javaClass.simpleName}")
         if (stale(latestStamp, view, "after planning")) return DisplayStepResult.Refresh
         // The last turn is for answering: an action started there would have its outcome arrive after the run
         // has already ended, so the owner would never learn what it did.

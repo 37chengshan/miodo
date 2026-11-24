@@ -253,10 +253,18 @@ internal class ModelDisplayPlanner(
             }
         }
         val call = turn.toolCalls.firstOrNull()
-        return when (reply.judge(text, hasToolCall = call != null)) {
+        val verdict = reply.judge(text, hasToolCall = call != null)
+        if (call == null) DisplayPlanningView.logger("turn without a call verdict=${verdict.javaClass.simpleName}")
+        return when (verdict) {
             ReplyVerdict.Fine -> {
                 reply.reset()
-                call?.let { parse(it) } ?: DisplayTool.Wait
+                call?.let { asked ->
+                    parse(asked).also {
+                        if (it == DisplayTool.Wait && asked.name != "wait") {
+                            DisplayPlanningView.logger("turn call unusable name=" + asked.name.filter { c -> c.isLetter() || c == '_' }.take(32))
+                        }
+                    }
+                } ?: DisplayTool.Wait
             }
             // One reminder, carried in the *next request* (see [takeReminder]). The tool answer for this turn is
             // still a wait — there is nothing else to do with it — but the model is told, which is what makes the

@@ -80,10 +80,13 @@ class ScrollSearchLoopTest {
         /** From this submission on, the gate refuses with this reason. */
         var refuseFrom: Pair<Int, String>? = null
 
+        /** Only the accessibility scroll is refused; a finger still moves the page. */
+        var scrollOnly = false
+
         override fun submit(request: ActionRequest, plannedAt: ObservationStamp): FlowResult {
             submissions += request
             refuseFrom?.let { (from, reason) ->
-                if (submissions.size >= from) {
+                if (submissions.size >= from && (!scrollOnly || request.params is ActionParams.Scroll)) {
                     return FlowResult(TaskState.HANDOFF, ActionResult(ActionStatus.NOT_DISPATCHED, reason))
                 }
             }
@@ -349,12 +352,27 @@ class ScrollSearchLoopTest {
     }
 
     @Test
-    fun aListThatMovedAndThenWillNotIsAtItsEnd() = kotlinx.coroutines.runBlocking {
-        val gate = Gate().apply { refuseFrom = 3 to "scroll_failed" }
-        val run = search((1..8L).map { screen(it, listOf("row$it")) }, gate = gate)
+    fun aListThatRefusesTheScrollIsMovedByFinger() = kotlinx.coroutines.runBlocking {
+        val gate = Gate().apply { refuseFrom = 2 to "scroll_failed"; scrollOnly = true }
+        val frames = (1..4L).map { screen(it, listOf("row$it")) } + screen(5, listOf("Needle"))
+        val run = search(frames, gate = gate)
+        run.loop.run("find the needle")
+        assertEquals("found: " + run.steps, 1, run.steps.size)
+        val kinds = gate.submissions.map { it.params::class.simpleName }
+        assertEquals("a refused scroll is not asked for again", listOf("Scroll", "Scroll"), kinds.filter { it == "Scroll" })
+        assertTrue("the finger goes on: $kinds", kinds.last() == "Swipe")
+        val down = gate.submissions.last().params as ActionParams.Swipe
+        assertTrue("further down the page: $down", down.fromY > down.toY)
+    }
+
+    @Test
+    fun aFingerThatMovesNothingIsTheEndOfTheList() = kotlinx.coroutines.runBlocking {
+        val gate = Gate().apply { refuseFrom = 2 to "scroll_failed"; scrollOnly = true }
+        val frames = listOf(screen(1, listOf("Alpha"))) + (2..40L).map { screen(it, listOf("Last")) }
+        val run = search(frames, gate = gate)
         val result = run.loop.run("find the needle")
-        assertEquals(3, gate.submissions.size)
         assertTrue("not handed to the owner: $result", result is LoopResult.Done)
         assertTrue("the model is told the list ended: " + run.told.last(), run.told.last().contains("the list has ended"))
+        assertEquals("one finger swipe was enough to know", 1, gate.submissions.count { it.params is ActionParams.Swipe })
     }
 }
