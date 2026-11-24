@@ -350,8 +350,16 @@ private data class TextPreparation(
 private data class ScrollPreparation(
     val request: ActionRequest,
     val node: AccessibilityNodeInfo,
+    /**
+     * Which node was actually prepared, and how it was reached (TOOLS-1124 c11).
+     *
+     * The model may have named a bar that cannot scroll; this says whether the commit will move the named node, its
+     * ancestor, or the window's largest scrollable container. The journal gets it, so "why did the page move when I
+     * tapped the search bar" is answerable afterwards.
+     */
+    val chosen: ScrollTarget.Choice = ScrollTarget.Choice.Scroll("", ScrollTarget.Choice.How.NAMED),
 ) : AndroidPreparation() {
-    override val description: String = "scroll:${request.actionId}"
+    override val description: String = "scroll:${request.actionId}:${chosen}"
 }
 
 /**
@@ -419,11 +427,14 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                             InputPreparationResult.Ready(IntentPreparation(request, params.intent))
                     }
                 }
-                is ActionParams.Scroll -> {
-                    val node = service.resolveNode(request.target)
-                        ?: return failed("node_missing")
-                    InputPreparationResult.Ready(ScrollPreparation(request, node))
-                }
+                // TOOLS-1124 c11: a node the model can see is not necessarily a node that scrolls. Naming the search
+                // bar of a settings page (measured on 5560) produced `scroll_failed`, which the loop turned into a
+                // card asking the owner to fix a gesture. The ancestor/container fallback lives here because only this
+                // layer has the real AccessibilityNodeInfo tree; the *decision* is [ScrollTarget], which is pure and
+                // tested. Nothing about the gate is bypassed: the request is unchanged, and the target it names is
+                // still the one the gate admitted — only the physical node this layer scrolls may be a different,
+                // scrollable one in the same window.
+                is ActionParams.Scroll -> prepareScroll(request)
                 is ActionParams.Swipe -> prepareSwipe(request, params, cancelled)
                 is ActionParams.Key -> {
                     // The closed set is checked again at the layer that would inject: a caller that skipped the
@@ -639,6 +650,97 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
     }
 
     /**
+     * Resolves the node to scroll for a request whose named target may not scroll.
+     *
+     * Walks the real tree once: the named node (if it scrolls), its nearest scrolling ancestor, then the window's
+     * largest scrollable container. [ScrollTarget] makes the choice from a plain description of the same tree, so the
+     * rule is testable without an Android runtime; this function only supplies the facts and the node handles.
+     *
+     * `nothing_to_scroll` when the window has nothing to move: a code the model can act on (swipe instead of scroll)
+     * rather than a failure the owner is asked to fix.
+     */
+    private fun prepareScroll(request: ActionRequest): InputPreparationResult {
+        val named = service.resolveNode(request.target) ?: return failed("node_missing")
+        // The ancestors are walked from the *named node itself*, so each one arrives with its own live handle. That is
+        // the answer to c12 S2: an id like "class#windowId" collides for two same-class recyclers in one window, and a
+        // lookup by that string can return the other one. Nothing here looks a node up again.
+        val (namedNode, ancestors) = describedNamed(named)
+        val window = runCatching {
+            service.scrollableNodesOn(named, request.target.displayId)
+        }.getOrDefault(emptyList())
+        val chosen = ScrollTarget.choose(namedNode, window.map { it.first })
+        return when (chosen) {
+            is ScrollTarget.Choice.Nothing -> failed("nothing_to_scroll")
+            is ScrollTarget.Choice.Scroll -> {
+                val node = when (chosen.how) {
+                    ScrollTarget.Choice.How.NAMED -> named
+                    // The ancestor the walk found. Matched by *position* in the chain that was described, so two
+                    // same-class ancestors cannot be confused; the handle was never re-resolved from a string.
+                    ScrollTarget.Choice.How.ANCESTOR -> {
+                        val index = namedNode.ancestors.indexOfFirst { it.id == chosen.id }
+                        ancestors.getOrNull(index)?.second
+                    }
+                    // Same-window, same-package only (S1). Matched on the handle the scan produced, once.
+                    ScrollTarget.Choice.How.LARGEST_CONTAINER -> window.firstOrNull { it.first.id == chosen.id }?.second
+                } ?: return failed("nothing_to_scroll")
+                InputPreparationResult.Ready(ScrollPreparation(request, node, chosen))
+            }
+        }
+    }
+
+    /**
+     * The facts [ScrollTarget] needs for a live node, **paired with the handles they describe**.
+     *
+     * Returning the handles is c12 S2: the decision names a node by a display string, and resolving that string again
+     * could pick a different node with the same class and window. Here the ancestor chain is built from the parents
+     * the platform handed out, so the handle that is scrolled is the one that was judged.
+     *
+     * The window id and package ride along too (c12 S1), which is what stops the fallback from crossing into another
+     * app's window on the same display.
+     */
+    private fun describedNamed(node: AccessibilityNodeInfo): Pair<ScrollTarget.Node, List<Pair<ScrollTarget.Node, AccessibilityNodeInfo>>> {
+        val bounds = android.graphics.Rect().also { node.getBoundsInScreen(it) }
+        val pkg = node.packageName?.toString().orEmpty()
+        val windowId = node.windowId
+        val ancestors = mutableListOf<Pair<ScrollTarget.Node, AccessibilityNodeInfo>>()
+        var parent = node.parent
+        var guard = 0
+        while (parent != null && guard++ < ANCESTOR_LIMIT) {
+            val rect = android.graphics.Rect().also { parent.getBoundsInScreen(it) }
+            val described = ScrollTarget.Node(
+                id = "${parent.viewIdResourceName ?: parent.className}#${parent.windowId}",
+                scrollable = runCatching { parent.isScrollable }.getOrDefault(false),
+                visible = parent.isVisibleToUser,
+                width = rect.width(),
+                height = rect.height(),
+                windowId = parent.windowId,
+                pkg = parent.packageName?.toString().orEmpty(),
+            )
+            ancestors += described to parent
+            parent = parent.parent
+        }
+        return ScrollTarget.Node(
+            id = requestRef(node),
+            scrollable = runCatching { node.isScrollable }.getOrDefault(false),
+            visible = node.isVisibleToUser,
+            width = bounds.width(),
+            height = bounds.height(),
+            ancestors = ancestors.map { it.first },
+            windowId = windowId,
+            pkg = pkg,
+        ) to ancestors
+    }
+
+    /** A stable identity for a live node, matching what [M0cService.scrollableNodesOn] reports for the same node. */
+    private fun requestRef(node: AccessibilityNodeInfo): String =
+        "${node.viewIdResourceName ?: node.className}#${node.windowId}"
+
+    private companion object {
+        /** How far up a node's ancestry is worth walking: deeper than any real form or list nesting. */
+        const val ANCESTOR_LIMIT = 12
+    }
+
+    /**
      * A swipe, with the start point checked against what is actually drawn there.
      *
      * The occlusion check is the same one a coordinate tap gets, and for the same reason: our own approval sheet or a
@@ -780,7 +882,23 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
 
             is ScrollPreparation -> {
                 val apiEntry = android.os.SystemClock.elapsedRealtimeNanos()
-                val ok = prep.node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                service.recorder.record(
+                    "scroll-target",
+                    mapOf("actionId" to prep.request.actionId, "chosen" to prep.chosen.toString()),
+                )
+                // c12 S2: a node handle can go stale between prepare and commit (the list re-laid itself out, the row
+                // was recycled). Refreshing once and checking the result is the cheap version of the same guarantee a
+                // rebind gives — and a node that will not refresh is `node_missing`, which the loop treats as a
+                // mechanical refusal, not something a person must fix.
+                if (prep.chosen.let { it is dev.pocketagent.m0c.ScrollTarget.Choice.Scroll && it.how !=
+                        dev.pocketagent.m0c.ScrollTarget.Choice.How.NAMED }) {
+                    val refreshed = runCatching { prep.node.refresh() }.getOrDefault(false)
+                    if (!refreshed) return ImmediateCommit(
+                        ActionResult(ActionStatus.NOT_DISPATCHED, "node_missing"),
+                    )
+                }
+                val direction = (prep.request.params as ActionParams.Scroll).direction
+                val ok = prep.node.performAction(dev.pocketagent.m0c.ScrollTarget.actionFor(direction))
                 service.recorder.record(
                     "api-entry",
                     mapOf(

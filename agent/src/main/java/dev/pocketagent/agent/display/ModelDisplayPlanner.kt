@@ -575,6 +575,14 @@ internal class ModelDisplayPlanner(
             context: android.content.Context,
             /** The app this loop will drive; its bundled guide is resolved once here, not per turn. */
             pkg: String? = null,
+            /**
+             * A4: the session's launch seam for `open_app` in the middle of a task.
+             *
+             * Null on a host that owns no display (a replay, a preview): the loop then answers "unavailable on this
+             * host" instead of pretending. The session passes its own, because it is the only owner of the lease the
+             * new app has to be started on — and of the engine that has to be rebuilt for the new package.
+             */
+            openApp: ((pkg: String) -> Boolean)? = null,
         ): ModelDisplayPlanner {
             val config = dev.pocketagent.model.ModelStorage.config(context)
             val secrets = dev.pocketagent.model.ModelStorage.secrets(context)
@@ -599,7 +607,7 @@ internal class ModelDisplayPlanner(
                 },
                 // The launch seam is the session's: on a device the session owns the display lease the app has to be
                 // started on, and this host has no business starting anything on the owner's own screen.
-                openApp = null,
+                openApp = openApp,
                 // What CAN be opened is answerable here (installed, launcher entry, blocklist), and that answer must
                 // not wait on the seam: it is what decides whether the model is told "no" at all.
                 launchable = { pkg ->
@@ -688,7 +696,7 @@ internal class ModelDisplayPlanner(
             ToolSpec(
                 "swipe",
                 "Swipe the screen in a direction, for a page whose list ignores scroll or for a horizontal page. " +
-                    "direction is where the content goes: down means further down the page. The points are this " +
+                    "direction is where the content you want is: down = further down the page, up = further up. The points are this " +
                     "screen's own, never yours.",
                 """{"type":"object","properties":{"direction":{"type":"string","enum":["up","down","left","right"]}},"required":["direction"]}""",
             ),
@@ -698,7 +706,16 @@ internal class ModelDisplayPlanner(
                 """{"type":"object","properties":{"ref":{"type":"string"}},"required":["ref"]}""",
             ),
             ToolSpec("type", "Replace the text of the field with this ref.", """{"type":"object","properties":{"ref":{"type":"string"},"text":{"type":"string"}},"required":["ref","text"]}"""),
-            ToolSpec("scroll", "Scroll the element with this ref.", """{"type":"object","properties":{"ref":{"type":"string"},"direction":{"type":"string","enum":["forward","backward"]}},"required":["ref","direction"]}"""),
+            ToolSpec(
+                "scroll",
+                // TOOLS-1124 c11 requirement 4: the tool has to say which node is the scroll target, because the
+                // measured failure was a model scrolling a search bar. Naming any node still works (the device layer
+                // falls back to a scrollable ancestor or container), but the model should aim at the list.
+                "Scroll a list or container. Give the ref of the scrollable container (a list, a feed, a page), not a " +
+                    "single row or a search bar; forward = further down or right, backward = back up or left. If the node cannot scroll, an " +
+                    "ancestor is used, and if nothing can scroll you get nothing_to_scroll — use swipe instead.",
+                """{"type":"object","properties":{"ref":{"type":"string"},"direction":{"type":"string","enum":["forward","backward"]}},"required":["ref","direction"]}""",
+            ),
             ToolSpec("back", "Press the system back key.", """{"type":"object","properties":{}}"""),
             ToolSpec("wait", "Wait for the screen to change.", """{"type":"object","properties":{}}"""),
             ToolSpec(

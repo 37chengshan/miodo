@@ -30,8 +30,10 @@ internal fun ballMove(task: Row.Task?, actual: ScreenActual, inApp: Boolean, up:
         active && actual == ScreenActual.Main && !inApp -> {
             val needsYou = waiting || task!!.state != TaskState.Running
             val all = task!!.steps.size + task.upcoming.size
-            val now = task!!.steps.lastOrNull { it.state != StepState.Done } ?: task.steps.lastOrNull()
-            BallMove.Show(if (needsYou) null else now?.text ?: task!!.title, now?.let { task.steps.indexOf(it) + 1 } ?: 0, if (needsYou || now == null) 0 else all, needsYou)
+            // By place, not by content: the same line twice ("scrolled") would count back to its first time.
+            val at = task!!.steps.indexOfLast { it.state != StepState.Done }.let { if (it < 0) task.steps.lastIndex else it }
+            val now = task.steps.getOrNull(at)
+            BallMove.Show(if (needsYou) null else now?.text ?: task!!.title, at + 1, if (needsYou || now == null) 0 else all, needsYou)
         }
         !up -> BallMove.Keep
         inApp || actual == ScreenActual.Virtual || task == null -> BallMove.Hide

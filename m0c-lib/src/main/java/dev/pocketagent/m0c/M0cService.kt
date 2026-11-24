@@ -122,6 +122,9 @@ class M0cService : AccessibilityService() {
          * [SWIPE_MAX_MS] the app under the finger sees a long press instead of a move. Both would silently be a
          * different gesture from the one the model asked for, which is exactly what a clamp should prevent.
          */
+        /** How many nodes one scroll-fallback scan may visit: a page, not a pathological tree. */
+        private const val SCROLL_SCAN_LIMIT = 4_000
+
         private const val SWIPE_MIN_MS = 120L
         private const val SWIPE_MAX_MS = 3_000L
 
@@ -820,6 +823,9 @@ class M0cService : AccessibilityService() {
                     chatEvidence = if (trustedChat && pkg == rootPkg && !credential && !node.isPassword) {
                         TrustedChatEvidence.read(node.extras)
                     } else null,
+                    // TOOLS-1124 c11: let the model see which nodes are lists. Informational only — the device layer
+                    // still finds a scrollable ancestor when the named node cannot scroll.
+                    scrollable = runCatching { node.isScrollable }.getOrDefault(false),
                 )
             }
             for (index in node.childCount - 1 downTo 0) {
@@ -890,6 +896,63 @@ class M0cService : AccessibilityService() {
             else -> ElementRole.OTHER
         }
     }
+
+    /**
+     * Every scrollable node on [displayId], as (description, live node) (TOOLS-1124 c11).
+     *
+     * Used only by the scroll preparation's fallback: the node the model named cannot scroll, and this is what the
+     * page actually offers. The description is the same shape `prepareScroll` gives the named node, so the pure
+     * [dev.pocketagent.m0c.ScrollTarget] choice and the handle lookup cannot disagree about identity.
+     */
+    fun scrollableNodesOn(
+        named: AccessibilityNodeInfo,
+        displayId: Int,
+    ): List<Pair<dev.pocketagent.m0c.ScrollTarget.Node, AccessibilityNodeInfo>> =
+        onMain {
+            // c12 S1: **only the named node's own window, in its own app.** The first version scanned every
+            // APPLICATION window on the display and called it "the window"; on a split screen, in picture-in-picture or
+            // under a dialog's own window, the largest scrollable container on that display can belong to another app
+            // — and scrolling it would move a screen this task may not touch. A named node that cannot tell us its
+            // window gets no fallback at all (the caller then only has the named node and its ancestors).
+            val namedPkg = runCatching { named.packageName?.toString().orEmpty() }.getOrDefault("")
+            val namedWindowId = runCatching { named.windowId }.getOrDefault(0)
+            if (namedWindowId == 0 || namedPkg.isEmpty()) return@onMain emptyList()
+            val out = mutableListOf<Pair<dev.pocketagent.m0c.ScrollTarget.Node, AccessibilityNodeInfo>>()
+            windowsForDisplay(displayId).forEach { window ->
+                if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) return@forEach
+                if (window.id != namedWindowId) return@forEach
+                val root = runCatching { window.root }.getOrNull() ?: return@forEach
+                if (runCatching { root.packageName?.toString() }.getOrNull() != namedPkg) return@forEach
+                val stack = ArrayDeque<androidx.core.view.accessibility.AccessibilityNodeInfoCompat?>().also {
+                    it.addLast(androidx.core.view.accessibility.AccessibilityNodeInfoCompat.wrap(root))
+                }
+                var visited = 0
+                while (stack.isNotEmpty() && visited++ < SCROLL_SCAN_LIMIT) {
+                    val wrapped = stack.removeLast() ?: continue
+                    val node = wrapped.unwrap()
+                    if (node.isScrollable && node.isVisibleToUser) {
+                        val rect = Rect().also { node.getBoundsInScreen(it) }
+                        out += dev.pocketagent.m0c.ScrollTarget.Node(
+                            id = "${node.viewIdResourceName ?: node.className}#${node.windowId}",
+                            scrollable = true,
+                            visible = true,
+                            width = rect.width(),
+                            height = rect.height(),
+                            // Same window and package as the named node by construction; carried so the decision can
+                            // re-check it rather than trust the scan.
+                            windowId = node.windowId,
+                            pkg = runCatching { node.packageName?.toString().orEmpty() }.getOrDefault(""),
+                        ) to node
+                    }
+                    for (index in node.childCount - 1 downTo 0) {
+                        node.getChild(index)?.let {
+                            stack.addLast(androidx.core.view.accessibility.AccessibilityNodeInfoCompat.wrap(it))
+                        }
+                    }
+                }
+            }
+            out
+        }
 
     fun resolveNode(target: dev.pocketagent.contracts.ActionTarget): AccessibilityNodeInfo? =
         onMain {

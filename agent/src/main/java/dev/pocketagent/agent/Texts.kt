@@ -159,6 +159,14 @@ enum class TextKey {
     ReasonOtherApp,
 
     /**
+     * TOOLS-1124 c11: the phone kept refusing steps mechanically and the retry bound ran out.
+     *
+     * Not the engine's sentence: nothing was refused that the owner could fix, and every attempt provably did nothing.
+     * What they need to know is that the screen would not move, not which rule counted.
+     */
+    ReasonStuckMechanical,
+
+    /**
      * TOOLS-1124 c10, requirement 4: what a `Blocked` card says when the gate gave a reason but no human kind.
      *
      * The rules that are not a captcha, a payment, a login or a code used to arrive as a null detail, so the card was
@@ -265,6 +273,11 @@ enum class TextKey {
     StepTyped,
     StepScrolled,
     StepWentBack,
+    StepTappedSpot,
+    StepTypedText,
+    StepHeld,
+    StepHeldSpot,
+    StepPressedKey,
     StepSetAlarm,
     StepSetTimer,
     StepAddEvent,

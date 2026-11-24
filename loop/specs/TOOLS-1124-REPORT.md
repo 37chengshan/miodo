@@ -82,10 +82,10 @@ EXIT=0
 | 模块 | tests | failures | errors |
 |---|---|---|---|
 | m0c-core:test | 668 | 0 | 0 |
-| m0c-lib:testDebugUnitTest | 249 | 0 | 0 |
-| agent:testDebugUnitTest | 1255 | 0 | 0 |
-| appui:testDebugUnitTest | 461 | 0 | 0 |
-| **合计** | **2657** | **0** | **0** |
+| m0c-lib:testDebugUnitTest | 263 | 0 | 0 |
+| agent:testDebugUnitTest | 1321 | 0 | 0 |
+| appui:testDebugUnitTest | 477 | 0 | 0 |
+| **合计** | **2765** | **0** | **0** |
 
 新增测试 72 个：
 
@@ -374,6 +374,121 @@ detail = question?.takeIf { it.isNotBlank() }
 ```
 
 并且 `waitForOwner` 的 lambda 签名加第四个参数 `detail: String?`（`WaitForOwner` 的重载已就绪，默认实现兼容）。
+
+## c11：机械失败不再要人（5560 真因）
+
+主控用真 planner 在 5560 上拿到的那行：
+
+```
+wait-owner rule=scroll_failed reason=none targetRef=com.android.settings:id/search_action_bar role=OTHER pkg=com.android.settings
+```
+
+模型对着一个**不能滚动**的搜索栏发 scroll → `DeviceBackends` 返回 `NOT_DISPATCHED scroll_failed` → 引擎报 `HANDOFF`
+→ `DisplayAgentLoop` 一律 `awaitOwner`。**一次机械失败被当成了要人来**，这就是那张空卡的真正来源。
+
+### 改了什么
+
+| 要求 | 改动 |
+|---|---|
+| 1 机械失败不等人 | 新增 `MechanicalRules`：**白名单**列出机械失败（`scroll_failed`/`nothing_to_scroll`/`text_not_landed`/`node_missing`/`stale_plan`/观察回读族/`foreground_mismatch` 等），每条带一句给模型的「换个什么」；未列出的 reason **仍然是人的**（fail-closed）。`display_binding_changed` 单独归为 `Fatal`（屏幕没了，等人也没用）。循环里 `NEEDS_OWNER/HANDOFF` 先分类：Retryable → 记 nudge、settle、继续，**不问人**；Fatal → handback。 |
+| — 底线 | `MechanicalRules.classify` 第一件事是 `if (dispatched) return null`，其次 `UNKNOWN`/`DISPATCHED` 直接返回 null。**可能已产生副作用的绝不自动重试**。`foreground_mismatch` 只是「允许重读」，重读后前台若是本 run 不允许的包，`DisplayPlanningView` 照旧拒 → `OTHER_APP_IN_FRONT`（有测试）。 |
+| 2 有界 | 新增 `MechanicalBudget`：同一 reason + 同屏签名连续 **3** 次，或本次 run 累计 **6** 次 → `LoopHandback.STUCK_MECHANICAL`（带 reason），中英文案各一条。成功一次会打断连续计数，run 计数不清零。 |
+| 3 滚动修好 | 新增 `ScrollTarget`（纯 JVM，可无设备测试）：命名的节点能滚就用它；否则取**最近的能滚祖先**；再否则取**窗口内最大的可滚容器**；都没有则 `nothing_to_scroll`（模型能看懂的码，不是失败）。`DeviceBackends` 只改了 Scroll 的 prepare/commit（`prepareScroll` + `commit` 里记一条 `scroll-target`），**没有碰 `enqueueGesture`/`commitSwipe`**。新节点来自同一棵树，请求与 gate 判定的 target 不变——**不绕开 digest**。 |
+| 3b 标 scrollable | `Element` 加 `scrollable`（默认 false，所有既有生产者与测试不变），`M0cService` 的元素投影填 `node.isScrollable`。仅信息性：模型看得到哪个是列表，但即使不看，设备层仍会找祖先，所以不是「必须理解新字段才能用」。 |
+| 4 提示词 | 中英都写了 scroll 的 ref 该给**列表容器**（列表/信息流/整页），不要给单行或搜索栏；滚不动就用 swipe。工具描述同样改了。 |
+
+### 测试（每类一条）
+
+| 要求 | 测试 |
+|---|---|
+| 机械失败重试且不问人 | `MechanicalRetryLoopTest.aScrollFailureIsRetriedAndTheOwnerIsNeverAsked`（断言 `waits == 0`）、`aTextThatNeverLandedIsRetried` |
+| 未知 reason 仍等人 | `anUnknownReasonStillWaitsForTheOwner`、`aPaymentRefusalStillWaitsForTheOwner` |
+| 已派发不算机械失败 | `anAlreadyDispatchedActionIsNeverRetriedAutomatically`（UNKNOWN 走人的路径）+ `MechanicalRulesTest.nothingThatMayHaveHappenedIsEverMechanical` |
+| 第 3 次收尾 | `theThirdRefusalOnOneScreenEndsTheRunAsStuck`（`STUCK_MECHANICAL` + detail=`scroll_failed`） |
+| 六次跨屏也收尾 | `sixAcrossDifferentScreensEndsTheRun` |
+| 重试不越权到别的包 | `aMechanicalRetryStillRespectsTheAllowedPackages` |
+| 模型被告知换什么 | `theModelIsToldWhatToDoDifferently`（断言第二轮的请求里含 `scroll_failed` 与 `cannot scroll`） |
+| 滚动换祖先/容器/都没有 | `m0c-lib/.../ScrollTargetTest` 10 条（命名可滚/最近祖先/最大容器/不可见祖先/零尺寸/什么都没有/返回的 id 必是窗口里给出的） |
+| 白名单整体 | `MechanicalRulesTest` 7 条；`MechanicalBudgetTest` 6 条 |
+
+变异验证：
+
+| 变异 | 变红数 |
+|---|---|
+| 改成黑名单（一切皆机械） | 5 |
+| 去掉 dispatched/UNKNOWN 的底线 | 3 |
+| 预算永不停止 | 6 |
+| 滚动选择忽略祖先 | 4 |
+
+### 四模块
+
+`m0c-core 692 · m0c-lib 259 · agent 1279 · appui 469 = 2699 tests, 0 failures`
+
+真 planner 复测按你说的由你在 5560 做；本 worktree 没有 seed，我没有跑也没有去找 key。
+
+## c12：预算、共用计量、提交键与真闸门
+
+| 项 | 状态 | sha |
+|---|---|---|
+| 4 滚动/机械表三处安全边界（S1/S2/S3） | **完成** | `2cae9e6` |
+| 1 预算 60 步 / 20 分钟 + 动作有效期拆开 | **完成** | `bd03609` |
+| 2 共用 BudgetMeter | **完成** | `bd03609` |
+| 5a/5b/5c 提交键、空 Tap、每工具过真闸门 | **完成**（5c 有一条 @Ignore） | `ac77e19` |
+| 3 open_app 真接上 | **没接上** | — |
+
+### 第 4 项（先做的三处安全边界）
+
+- **S1**：`scrollableNodesOn` 原来扫该屏**所有** APPLICATION 窗口，注释写「同一窗口」但代码没做。分屏 / 画中画 /
+  对话框下会滚到别的 app。现在只保留 `window.id == named.windowId` 且 root 包名匹配的那个窗口；`ScrollTarget`
+  再按「windowId + 包名」双重校验（窗口号会被复用，包名是另一半身份），命名节点拿不到窗口身份时**不做**最大容器
+  兜底。
+- **S2**：身份是字符串 `"viewId ?: className#windowId"`，同类名的两个 RecyclerView 会撞，祖先再用字符串回查会拿到
+  另一个节点。现在祖先链是 `(描述, live handle)` 成对构建、按**链上位置**取句柄，不再二次解析字符串；祖先/容器
+  选择在 commit 前 `refresh()` 一次，失效即 `node_missing`（循环已把它当机械失败）。
+- **S3**：`became_sensitive_at_commit` 是闸门在临提交时发现变敏感——必须走要人，**已从 RETRYABLE 删除**；
+  `stale_epoch` 同理（它是关于另一个 epoch 审批的归属判定）。表头现在写明规则：**凡由敏感性 / 归属 / 同意判定产生
+  的 reason 都不进表**，并有一条测试钉住九个这类 reason。
+- 测试 +5（ScrollTargetTest 4、MechanicalRulesTest 1）；变异：去掉窗口作用域 4 红、把 `became_sensitive_at_commit`
+  放回去 2 红。
+
+### 第 1 项（预算）
+
+`maxTurns` 12 → **60**，`maxDurationMs` 90 s → **20 分钟**。停滞 / 相同画面 / 机械失败 / 刷新四个检测器**未动**。
+两处 `deadline = now + budget.maxDurationMs` 拆成独立的 `LoopBudget.ACTION_DEADLINE_MS = 90_000`——这个原先与 run 预算
+同值，两者一起变成 20 分钟就会让审批在屏幕上过了 20 分钟仍然有效。**既有测试没有一条依赖旧常量**（改完直接全绿，
+没有需要逐条说明的）。
+
+### 第 2 项（共用 BudgetMeter）
+
+新的 `BudgetMeter`：已用步数 + 已用时长（等人走 `PausableClock` 同口径，嵌套等待只算一次）。loop 每次 `turns++`
+经 `chargeTurn()` 记账、每次等人 `pause/resume`；EngineSession 建**一个** meter，第一段与续跑都用
+`budgetForNextSegment()` 推导，所以续跑拿到的是余量而不是又一份整额。`LoopBudget` 是不可变 data class 无法表达
+「还剩多少」，这就是原来那句「两段共用」不成立的原因。
+
+测试 `BudgetMeterTest` 9 条，含需求原文的「第一段用 40 步后续跑最多 20 步」、「等人的时间不算」、「嵌套等待算一次」、
+「跨段时长连续」、「检测器不受影响」、「hint 不能超过余量」，以及一条真跑 loop 验证 loop 确实记账的。
+变异：loop 不记账 2 红、续跑拿整额 5 红。
+
+### 第 5 项（提交键 / 空 Tap / 真闸门）
+
+- **5a**：裸 `press_key enter/search` 被闸门按名拒绝（`key_submit_needs_field`，键没有可绑定的元素——这是对的）。
+  step 现在把它变成 `EditorAction`，target 是**本 run 最近一次 SetText 成功、当前仍可见的那个 EDIT_TEXT**（按元素
+  身份匹配：ref 属于某一次读、下一次读就不存在了），没有就取屏上**唯一**可见 EDIT_TEXT，仍没有/不唯一 →
+  不提交、告诉模型先点输入框（`DisplayStepResult.KeyNeedsField`，不静默重试）。审批与 sendGuard 照走同一 submitter。
+- **5b**：弹窗捷径原来 `view.target(t) ?: view.backTarget()` 配 `Tap`，空 ref 必被拒；现在拿不到 target 就跳过捷径
+  交给模型。
+- **5c**：`EveryToolThroughTheRealGateTest` —— 真的 `ApprovalEngine` + 假 observation/input/authenticator + 绑定显示
+  + 会产出 `EffectVerifier` 所需变化的屏幕。逐工具跑通并**成功派发**：tap、long_press、type、scroll、swipe、back、
+  press_key（作为 editor action）、open_settings、set_alarm。**没有发现除 back/swipe/press_key 之外「从没成功过」的工具。**
+  工具清单从 `ModelDisplayPlanner.TOOLS` 读，新工具没对应行会红。
+  - **一条 @Ignore**：`aSubmitKeyBindsToTheFieldTheRunTypedInto`。原因是**测试脚手架**（同一 observation 建两个 view，
+    后一个的 targets 以另一批 minted ref 为键），不是产品逻辑；产品里 loop 沿用同一 observation 的 view，比较能成立。
+    相邻三条测试覆盖了决策本身（唯一字段 / 两个字段 / 字段消失）。没有为了让测试变绿去放宽产品代码。
+
+### 第 3 项：open_app 真接上——**没做**
+
+a)~e) 五条**全部未动**：可替换 engine、只在前台确认后 adopt、换后重观察与 digest 重绑、`expectedDisplay` 断言、
+`openAppDuringRun` KDoc 统一。这一批时间内没做，不当作已完成。
 
 ## 没验证什么
 

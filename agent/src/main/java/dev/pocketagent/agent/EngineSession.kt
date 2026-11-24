@@ -154,6 +154,8 @@ class EngineSession(
      * about *what the session does with* a refusal, not about reading a package list.
      */
     private val apps: (String) -> InstalledApps.Result = { pkg -> InstalledApps(context).resolve(pkg) },
+    /** The queue of lines waiting behind a run; null means this app's own file. A seam for the conversation-scope tests. */
+    private val queue: dev.pocketagent.agent.queue.FollowUpQueue? = null,
     /**
      * The loop's planner.
      *
@@ -591,15 +593,56 @@ class EngineSession(
      * removed items stay visible to the UI with [QueuedFollowUp.claimed] set, so a line never disappears before its
      * run does.
      */
-    private val followUps = FollowUpQueue(FileFollowUpQueueStore(File(context.filesDir, "followups.json")))
-
-    override val queued: StateFlow<List<QueuedFollowUp>> = followUps.changes
+    /**
+     * Where a line spoken during a run waits.
+     *
+     * A seam so a test can hand in an in-memory store and read exactly what this session would show and claim; the
+     * production value is the app's own file.
+     */
+    private val followUps = queue ?: FollowUpQueue(FileFollowUpQueueStore(File(context.filesDir, "followups.json")))
 
     /**
-     * The one conversation this session owns. There is no conversation table yet, so the id is per process: it
-     * scopes the queue (one item per conversation, as Mika does) without pretending there are several.
+     * The id of the conversation this session is showing.
+     *
+     * Readable for tests and for a caller that has to write a line into *this* conversation (a plan due while the
+     * app was closed). It changes on [reset].
      */
-    private val conversationId: String = "main"
+    val currentConversationId: String get() = conversationId
+
+    /** A fresh conversation id: per process and per reset, so queued lines never leak across conversations. */
+    private fun newConversationId(): String =
+        "c-" + java.util.UUID.randomUUID().toString().take(8)
+
+    /**
+     * The conversation this session is showing.
+     *
+     * b10 item 6: this used to be the constant `"main"`, so a queued line written into the queue file was picked up
+     * by the *next* process as if it belonged to the conversation the owner opened after a force-stop — the strip
+     * showed "1 queued" on a blank home page, and once that page's own message finished, the old line ran and its
+     * answer appeared with no user bubble for it.
+     *
+     * A conversation is now a fresh id per process and per reset. Items left under another id stay on disk under
+     * that id (nothing is silently deleted) and are neither shown nor run in this one.
+     */
+    private var conversationId: String = newConversationId()
+
+    /**
+     * The lines waiting behind this conversation's task — and only this conversation's (b10 item 6).
+     *
+     * The queue file holds every conversation's items; exposing the raw list made a line from a conversation that
+     * ended (or a process that was killed) appear as "1 queued" on a blank page. [conversationId] changes per process
+     * and per reset, so those items simply do not belong here any more.
+     */
+    override val queued: StateFlow<List<QueuedFollowUp>> = kotlinx.coroutines.flow.MutableStateFlow(
+        followUps.changes.value.filter { it.conversationId == conversationId },
+    ).also { shown ->
+        // One collector mirrors the queue; the strip never needs a second source of truth.
+        scope.launch {
+            followUps.changes.collect { all ->
+                shown.value = all.filter { it.conversationId == conversationId }
+            }
+        }
+    }
 
     /** The plans page's data; a session without a device store still answers (empty) rather than crashing. */
     override val scheduled: ScheduledTasks = LocalScheduledTasks(context)
@@ -768,9 +811,10 @@ class EngineSession(
         }
 
         override fun deliverReminder(text: String, windowKey: String) {
-            // The reminder body is the task's own output (the model's or the plan's text), not app copy: it is the
-            // one thing this session may publish without a model turn behind it (ENGINE-1124 §1).
-            publishAssistant(ModelTexts.modelText(text))
+            // b10 item 3: a reminder is the owner's plan text or the app's own sentence, never a model output, so it
+            // is not an assistant row. It goes where every other app-spoken line goes — a notice — and the system
+            // notification (TriggerRuntime's own) is what actually reaches them when the app is in the background.
+            notice(SessionNoticeKind.REMINDER, text, dedupeKey = "reminder:$windowKey")
         }
     }
 
@@ -793,7 +837,32 @@ class EngineSession(
      * wait returns the answer, null on timeout, or throws `CancellationException` on Stop — the run's own
      * cancellation, unchanged, which is what makes Stop work while the owner is being asked.
      */
-    private val waitForOwner = dev.pocketagent.agent.display.WaitForOwner { reason, question, timeoutMs ->
+    /**
+     * The owner wait the loop calls.
+     *
+     * An object rather than a lambda because of the four-argument overload: a `fun interface` lambda can only fill the
+     * abstract one, and the gate's own reason ([detail]) is what makes a `Blocked` card name its class instead of
+     * saying "this step needs you" and nothing else (TOOLS-1124 c10 / b11 item 5).
+     */
+    private val waitForOwner = object : dev.pocketagent.agent.display.WaitForOwner {
+        override suspend fun await(reason: dev.pocketagent.obstacle.HumanReason?, question: String?, timeoutMs: Long): OwnerAnswer? =
+            await(reason, question, timeoutMs, detail = null)
+
+        override suspend fun await(
+            reason: dev.pocketagent.obstacle.HumanReason?,
+            question: String?,
+            timeoutMs: Long,
+            detail: String?,
+        ): OwnerAnswer? = awaitOwner(reason, question, timeoutMs, detail)
+    }
+
+    /** The one wait implementation, with the gate's reason available to name a `Blocked`. */
+    private suspend fun awaitOwner(
+        reason: dev.pocketagent.obstacle.HumanReason?,
+        question: String?,
+        timeoutMs: Long,
+        gateDetail: String?,
+    ): OwnerAnswer? {
         val key: Int
         val pending: kotlinx.coroutines.CompletableDeferred<OwnerAnswer?>
         synchronized(waitLock) {
@@ -806,7 +875,11 @@ class EngineSession(
         waitingFlow.value = WaitingForOwner(
             waitKey = key,
             kind = kind,
-            detail = question?.takeIf { it.isNotBlank() } ?: reason?.let { reasonText(it) },
+            // A Blocked wait never has a null detail: the gate's own reason names its class, and an unclassified one
+            // still gets the generic sentence rather than an empty card.
+            detail = question?.takeIf { it.isNotBlank() }
+                ?: reason?.let { reasonText(it) }
+                ?: (if (kind == WaitingForOwner.Kind.Blocked) texts.text(BlockedCopy.key(gateDetail)) else null),
             actions = WaitingForOwner.actionsFor(kind),
             startedAtMs = clock(),
         )
@@ -824,7 +897,7 @@ class EngineSession(
                 Log.i("EngineSession", "still waiting on the owner key=$key question=${question != null}")
             }
         }
-        try {
+        return try {
             kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { pending.await() }
         } finally {
             remindJob.cancel()
@@ -1023,6 +1096,18 @@ class EngineSession(
         // open starts, and re-arming on the way in is what picks up a plan that came due while it was closed.
         TriggerRuntime.host = triggerHost
         runCatching { TriggerRuntime.rearm(context) }
+        // b11 D4: a previous process's leftovers. A typed line whose chat is gone is deleted (nothing could ever
+        // show or run it); a scheduled line belongs to a plan that still exists, so it moves into this conversation
+        // and runs here — which also resolves the plan's window instead of leaving it hanging.
+        val carried = runCatching { followUps.carryOver(conversationId) }.getOrDefault(emptyList())
+        // The mirror above is a collector (asynchronous); a caller reading immediately after construction would see
+        // the pre-carry-over list. Refresh once, now, so the strip is right from the first frame.
+        (queued as? kotlinx.coroutines.flow.MutableStateFlow)?.value =
+            followUps.changes.value.filter { it.conversationId == conversationId }
+        if (carried.isNotEmpty()) {
+            Log.i("EngineSession", "queue carry-over moved=${carried.size} into=$conversationId")
+            scope.launch { drainQueue() }
+        }
         // Review 11: the badge is right before any task exists, not only once one starts.
         watchReadiness()
         // A checkpoint with no ending is a process that died mid-run. Marking it here — before anything can resume —
@@ -1085,15 +1170,17 @@ class EngineSession(
             targetPkg = activePlanPkg.takeIf { source == QueuedSource.Scheduled },
         )
         if (followUps.add(item)) {
-            mutable.update { it.copy(rows = it.rows + Row.User(++seq, text)) }
-            // Deduped by the queued item, not `once` and not the text: a second queued plan is a second run and must
-            // say so, even when it says the same sentence (review of ebd83e2).
-            notice(
-                SessionNoticeKind.TRIGGER_QUEUED,
-                texts.text(TextKey.TriggerQueued),
-                // The queued item's own id: unique per queue slot, so two plans with one sentence are two notices.
-                dedupeKey = "queued:${item.id}",
-            )
+            // b10 item 5: a line the owner typed while a task was running says what it is in **one** place — the
+            // queue strip — and reaches the chat when it actually starts (drainQueue's own send adds the row then).
+            // Adding it here made the same sentence appear three times: a bubble, the strip, and a notice. A
+            // *scheduled* line keeps its notice: nothing else tells the owner a plan has been put behind a run.
+            if (source == QueuedSource.Scheduled) {
+                notice(
+                    SessionNoticeKind.TRIGGER_QUEUED,
+                    texts.text(TextKey.TriggerQueued),
+                    dedupeKey = "queued:${item.id}",
+                )
+            }
         } else {
             notice(
                 SessionNoticeKind.COMMAND_NOT_DELIVERED,
@@ -1124,7 +1211,9 @@ class EngineSession(
         if (next.windowKey != null) {
             beginScheduled(next.text, next.windowKey, next.checkGoal, next.targetPkg)
         } else {
-            sendInternal(next.text, RunOptions(), addUserRow = false, origin = OwnerInputOrigin.Queue)
+            // The row appears now, once: this is the moment the sentence stops being "queued" and becomes the thing
+            // being worked on. A cancelled item never reaches here, so it leaves no trace in the chat.
+            sendInternal(next.text, RunOptions(), addUserRow = true, origin = OwnerInputOrigin.Queue)
         }
     }
 
@@ -1486,9 +1575,11 @@ class EngineSession(
     /**
      * The one send implementation.
      *
-     * [addUserRow] is false for a line drained from the queue: it was already shown when the owner queued it, and a
-     * second copy would read as two messages. [plannerInput] is what the planner is asked to do; it differs from
-     * [text] only for a condition check, whose row names the plan while its instruction is the check's own.
+     * [addUserRow] is true even for a line drained from the queue (b10 items 5/6): a queued line is shown only in the
+     * queue strip while it waits, so *this* is the moment its bubble appears — exactly once, never on a line the owner
+     * cancelled. It is false only for a caller that has already written the row itself.
+     * [plannerInput] is what the planner is asked to do; it differs from [text] only for a condition check, whose row
+     * names the plan while its instruction is the check's own.
      */
     private fun sendInternal(
         text: String,
@@ -2336,6 +2427,17 @@ class EngineSession(
             mode,
             if (mode == RunMode.Foreground) ScreenReadiness.Ready else deviceReadiness(),
         )
+        // b11 D1 / c12 requirement 2: one budget for the whole task, and it has to be a *meter*, not a value.
+        //
+        // The previous version shared this LoopBudget between the first segment and its continuation, which reads as
+        // one budget and is not: both received the whole allowance, so an escaped task got sixty turns and twenty
+        // minutes twice. The meter is the one mutable place both report into; each segment's budget is derived from
+        // what is left.
+        // The same wall clock the loop is given below (`loopClock` wraps System.currentTimeMillis): the meter's default
+        // is that, and creating it here — before the segment's clock exists — keeps "one task, one clock" true.
+        val runMeter = dev.pocketagent.agent.display.BudgetMeter()
+        runMeter.begin()
+        var runBudget = runMeter.budgetForNextSegment()
         loopJob = scope.launch(LoopDispatcher.single) {
             // The task's screen is created *here*, before anything else, and released in the finally below.
             // Order matters both ways: a launch before the display exists lands on the owner's screen (and the
@@ -2544,6 +2646,10 @@ class EngineSession(
                     // deadline is compared with it, so the run must measure time the same way. `elapsedRealtime` is a
                     // different epoch entirely: a deadline built from it is always in the past for the gate.
                     clock = loopClock,
+                    budget = runBudget,
+                    // c12 requirement 2: the first segment reports its turns and pauses into the task's meter, so the
+                    // continuation's budget is a remainder and not a second full allowance.
+                    budgetMeter = runMeter,
                     waitForOwner = waitForOwner,
                     // M01c: a completed coordinate tap rings on the next still. Node taps carry no coordinate.
                     onAction = { request ->
@@ -2577,11 +2683,17 @@ class EngineSession(
                         }
                     },
                 )
-                var result = runCatching { settlement.verdict(run.run(userText), p.sendsMessage, observer::onStopped) }.getOrElse {
-                    Log.w("EngineSession", "loop failed", it)
+                // d3: a cancellation is the owner's Stop, not a loop failure. Wrapping it here turned a stop into
+                // `HandedBack(ENGINE)` — the card said the engine broke while the run was simply cancelled.
+                var result = try {
+                    settlement.verdict(run.run(userText), p.sendsMessage, observer::onStopped)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.w("EngineSession", "loop failed", e)
                     dev.pocketagent.agent.display.LoopResult.HandedBack(
                         dev.pocketagent.agent.display.LoopHandback.ENGINE,
-                        it.javaClass.simpleName,
+                        e.javaClass.simpleName,
                     )
                 }
                 // Stopped by the owner: stop() has already said so and ended the row. The loop only comes back here
@@ -2609,11 +2721,36 @@ class EngineSession(
                 // in one place (EscapePolicy) and carried out with the *existing* degrade question — Auto asks, a
                 // yes continues on the owner's screen, a no stops; VirtualOnly stops with the cause; Foreground is
                 // already there and carries on. Nothing here invents a second prompt.
-                result = when {
-                    result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
-                        result.reason == dev.pocketagent.agent.display.LoopHandback.ESCAPED_TO_MAIN ->
-                        resolveEscape(runId, mode, result, p)
-                    else -> result
+                if (result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
+                    result.reason == dev.pocketagent.agent.display.LoopHandback.ESCAPED_TO_MAIN
+                ) {
+                    when (val escape = resolveEscape(runId, mode, result, p)) {
+                        dev.pocketagent.agent.display.EscapeOutcome.ContinueOnMain -> {
+                            // b10: the owner agreed, so the rest of the task runs on their screen. A second loop is
+                            // built against MAIN with its own engine handle and observer (the old ones describe a
+                            // display the app left); the record of verified steps and the send ledger are carried
+                            // over, so nothing already done is replayed and nothing already sent is sent twice.
+                            // The old display's lease is released here and the closure is dropped, so the run's
+                            // own finally does not release a second time (it is idempotent, but the ordering in
+                            // EscapeContinuation is what makes the launch land on MAIN).
+                            val leaseToRelease = release
+                            release = null
+                            val continued = continueOnMain(
+                                runId = runId,
+                                plan = p,
+                                service = service,
+                                goal = userText,
+                                continuation = RunContinuation.of(result, record = checkpoints.get(runId)?.done.orEmpty()),
+                                settlement = settlement,
+                                releaseLease = { leaseToRelease?.invoke() },
+                                // What the first loop had left — derived from the meter, so the continuation cannot
+                                // double the allowance and the first segment's waits are not charged to either.
+                                remainingBudget = runMeter.budgetForNextSegment(),
+                            )
+                            result = continued ?: result
+                        }
+                        else -> result = result
+                    }
                 }
                 if (!isActive) return@launch
                 val helperLine = if (result is dev.pocketagent.agent.display.LoopResult.HandedBack &&
@@ -2894,49 +3031,208 @@ class EngineSession(
         mode: RunMode,
         escaped: dev.pocketagent.agent.display.LoopResult,
         p: AgentPlan,
-    ): dev.pocketagent.agent.display.LoopResult {
-        val onOwnerScreen = runDisplay == dev.pocketagent.contracts.MAIN_DISPLAY_ID
-        return when (dev.pocketagent.agent.display.EscapePolicy.actionFor(mode, onOwnerScreen)) {
-            dev.pocketagent.agent.display.EscapePolicy.Action.Stay -> {
-                Log.i("EngineSession", "vd-escape run=$runId continues on the owner's screen (mode=$mode)")
-                // The task is on the owner's display already: report it as a degrade with no question, so the card
-                // can say which app moved, and let the run's own ending stand.
-                degraded.value = DegradeNotice(
-                    runId = runId,
-                    cause = DegradeCause.ESCAPED_TO_MAIN,
-                    appLabel = appLabelOf(p),
-                    asksMain = false,
-                )
-                escaped
-            }
-            dev.pocketagent.agent.display.EscapePolicy.Action.Stop -> {
-                Log.i("EngineSession", "vd-escape run=$runId stops: VirtualOnly never takes the owner's screen")
-                degraded.value = DegradeNotice(
-                    runId = runId,
-                    cause = DegradeCause.ESCAPED_TO_MAIN,
-                    appLabel = appLabelOf(p),
-                    asksMain = false,
-                )
-                escaped
-            }
+        onOwnerScreen: Boolean = runDisplay == dev.pocketagent.contracts.MAIN_DISPLAY_ID,
+    ): dev.pocketagent.agent.display.EscapeOutcome {
+        val answer = when (dev.pocketagent.agent.display.EscapePolicy.actionFor(mode, onOwnerScreen)) {
             dev.pocketagent.agent.display.EscapePolicy.Action.Ask -> {
                 publishScreenStatus(ScreenActual.None, ScreenReadiness.Failed)
-                val allowed = askDegrade(runId, DegradeCause.ESCAPED_TO_MAIN, appLabel = appLabelOf(p))
-                if (!allowed) {
-                    Log.i("EngineSession", "vd-escape run=$runId declined; ending with the cause")
-                    escaped
-                } else {
-                    Log.i("EngineSession", "vd-escape run=$runId allowed on the main screen")
-                    // The owner said yes. The run's own loop was bound to the display the app left, so it cannot be
-                    // resumed there; ending with the cause and "resume_on_main" says exactly what happened. A silent
-                    // `Done` would claim a task finished on a screen nobody drove it on, and re-running the plan
-                    // here would duplicate work the first loop already verified.
-                    dev.pocketagent.agent.display.LoopResult.HandedBack(
-                        dev.pocketagent.agent.display.LoopHandback.ESCAPED_TO_MAIN,
-                        detail = "resume_on_main",
-                    )
-                }
+                askDegrade(runId, DegradeCause.ESCAPED_TO_MAIN, appLabel = runAppLabel)
             }
+            else -> null
+        }
+        return when (val outcome = dev.pocketagent.agent.display.EscapeOutcome.resolve(mode, onOwnerScreen, answer)) {
+            dev.pocketagent.agent.display.EscapeOutcome.CarryOn -> {
+                Log.i("EngineSession", "vd-escape run=$runId carries on where it is (mode=$mode ownerScreen=$onOwnerScreen)")
+                degraded.value = DegradeNotice(runId, DegradeCause.ESCAPED_TO_MAIN, runAppLabel, asksMain = false)
+                outcome
+            }
+            is dev.pocketagent.agent.display.EscapeOutcome.Stop -> {
+                Log.i("EngineSession", "vd-escape run=$runId stops (mode=$mode declined=${outcome.declined})")
+                degraded.value = DegradeNotice(runId, DegradeCause.ESCAPED_TO_MAIN, runAppLabel, asksMain = false)
+                outcome
+            }
+            dev.pocketagent.agent.display.EscapeOutcome.ContinueOnMain -> {
+                // b10: the owner said yes, so the task finishes on their screen. The run that was bound to the
+                // vanished display cannot be reused; the caller rebuilds one on MAIN from a fresh read, carrying
+                // what was already done and keeping the send ledger, so nothing verified is replayed or re-sent.
+                Log.i("EngineSession", "vd-escape run=$runId continues on the owner's screen")
+                publishScreenStatus(ScreenActual.Main)
+                outcome
+            }
+        }
+    }
+
+    // ---- A4-A6 (TOOLS-1124 §A): the packages a run may be looking at, and switching to one of them ------------
+
+    /**
+     * Every package this run may legitimately see in front (A4).
+     *
+     * The loop's own app plus anything a kept screen (G6) left open: a task that opened Notion and then a Settings
+     * page has two honest answers to "which app is this screen", and a single package name reported the second as
+     * `OTHER_APP_IN_FRONT` and ended the run.
+     */
+    fun runPackages(): Set<String> {
+        val out = LinkedHashSet<String>()
+        activePlanPkg?.let { out += it }
+        plan?.pkg?.takeIf { it.isNotBlank() }?.let { out += it }
+        lingering.peek()?.pkg?.takeIf { it.isNotBlank() }?.let { out += it }
+        return out
+    }
+
+    /**
+     * Rebuilds this run's engine bound to [pkg] (A4/A5), for an `open_app` in the middle of a task.
+     *
+     * The same shape the cross-app stages use — a new engine per package, created *after* the app is known to be in
+     * front — because an engine carries its `targetPackage` and its conversation's `recipientRef`. Reusing the old
+     * one is exactly how "send a message to Mum" ends up looking for the old app's title ref in the new app
+     * (A5). The new engine goes through the same `sendGuard`, so a send in it is still gated and still carries its
+     * approval digest; the blocklist and sensitivity rules are unchanged by design (B1: they judge the observed
+     * screen, not the package).
+     *
+     * Null when the engine is gone or the switch is refused; the caller then treats the switch as unavailable
+     * rather than continuing against a display it cannot observe.
+     */
+    suspend fun rebuildEngineFor(
+        pkg: String,
+        service: dev.pocketagent.m0c.M0cService,
+        displayId: Int,
+        runId: String,
+    ): dev.pocketagent.engine.ApprovalEngine? {
+        if (pkg.isBlank()) return null
+        // The same facts about the phone that gate a normal launch: a new package does not get to skip the blocklist
+        // or "is it installed".
+        if (dev.pocketagent.engine.AppBlocklist.blocked(pkg)) {
+            Log.w("EngineSession", "package switch refused: $pkg is on the blocklist")
+            return null
+        }
+        if (apps(pkg) is InstalledApps.Result.Refused) {
+            Log.w("EngineSession", "package switch refused: $pkg is not launchable here")
+            return null
+        }
+        return runCatching {
+            service.newEngine(
+                taskId = runId,
+                displayId = displayId,
+                sendGuard = sendGuard,
+                targetPackageOverride = pkg,
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * Finishes an escaped task on the owner's screen.
+     *
+     * The order lives in [dev.pocketagent.agent.display.EscapeContinuation] because it *is* the bug (b11 D1): the
+     * lease must be gone before anything is opened, or the launch routes back to the hidden display while the new
+     * loop observes MAIN. This function only supplies the device-side pieces.
+     *
+     * Returns the second loop's result, or null when the continuation could not start; the caller then keeps the
+     * escape ending, which is honest — the task really did not finish.
+     */
+    private suspend fun continueOnMain(
+        runId: String,
+        plan: AgentPlan,
+        service: dev.pocketagent.m0c.M0cService,
+        goal: String,
+        continuation: RunContinuation,
+        settlement: SendSettled,
+        releaseLease: suspend () -> Unit,
+        remainingBudget: dev.pocketagent.agent.display.LoopBudget,
+    ): dev.pocketagent.agent.display.LoopResult? {
+        val escape = dev.pocketagent.agent.display.EscapeContinuation(
+            stopStream = {
+                stopLiveStream(runId)
+                liveFrames.end(runId)
+            },
+            releaseLease = releaseLease,
+            setRunDisplay = { display -> runDisplay = display },
+            launch = { display ->
+                launchTargetFromForeground(plan, runId = runId, expectedDisplay = display)
+            },
+            frontOn = { display -> runCatching { service.frontPackageOnDisplay(display) }.getOrNull() },
+            startSecondLoop = { display, _, cont, settle ->
+                runSecondLoopOnMain(runId, plan, service, display, goal, cont, settle, remainingBudget)
+            },
+        )
+        return when (val outcome = escape.run(continuation, settlement)) {
+            is dev.pocketagent.agent.display.EscapeContinuation.Outcome.Ran -> outcome.result
+            is dev.pocketagent.agent.display.EscapeContinuation.Outcome.CouldNotStart -> {
+                Log.w("EngineSession", "vd-escape continuation could not start: ${outcome.why}")
+                null
+            }
+        }
+    }
+
+    /**
+     * The second loop itself: a new engine and observer bound to the owner's display, reading it from scratch.
+     *
+     * [remainingBudget] is what the first loop had left, so a continuation cannot double a task's allowance.
+     */
+    private suspend fun runSecondLoopOnMain(
+        runId: String,
+        plan: AgentPlan,
+        service: dev.pocketagent.m0c.M0cService,
+        displayId: Int,
+        goal: String,
+        continuation: RunContinuation,
+        settlement: SendSettled,
+        remainingBudget: dev.pocketagent.agent.display.LoopBudget,
+    ): dev.pocketagent.agent.display.LoopResult {
+        val handle = runCatching {
+            service.newEngine(runId, displayId = displayId, sendGuard = sendGuard, targetPackageOverride = plan.pkg)
+        }.getOrNull() ?: return dev.pocketagent.agent.display.LoopResult.HandedBack(
+            dev.pocketagent.agent.display.LoopHandback.ENGINE, "continuation_engine",
+        )
+        val plannerForContinuation = runCatching { modelDisplayPlanner(plan.pkg) }.getOrNull()
+            ?: return dev.pocketagent.agent.display.LoopResult.HandedBack(
+                dev.pocketagent.agent.display.LoopHandback.ENGINE, "continuation_planner",
+            )
+        publishProgress(RunProgress(runId, RunPhase.OpeningTarget, app = runAppLabel, sinceMs = clock()))
+        val observer = dev.pocketagent.agent.display.RunObserver(
+            store = recordStore,
+            runId = runId,
+            onVerdict = { verified -> verdictForRun = verified },
+            progressSink = { progress -> publishProgress(progress) },
+        )
+        runObserver = observer
+        val loopClock = object : dev.pocketagent.contracts.Clock {
+            override fun now(): Long = System.currentTimeMillis()
+        }
+        val loop = DisplayRun(
+            engine = handle,
+            sendOutcome = settlement.wrap(::finishSend),
+            planner = plannerForContinuation,
+            displayId = displayId,
+            packageName = plan.pkg,
+            appName = runAppLabel,
+            // No escape watcher: this run is on the owner's screen, so there is nowhere to escape to.
+            listTasks = null,
+            moveTask = null,
+            handedOver = { handedOverTask != null },
+            runId = runId,
+            observer = observer,
+            budget = remainingBudget,
+            vision = visionFor(loopClock),
+            clock = loopClock,
+            waitForOwner = waitForOwner,
+            emit = { event -> scope.launch { applyStep(event) } },
+            // Its own prefix: the first loop's journal entries must not make this loop's first action look done.
+            actionIdPrefix = "vd2",
+        )
+        val text = continuation.goalFor(
+            goal,
+            texts.text(TextKey.ResumeAlreadyDone, continuation.done.size, continuation.done.joinToString("\n") { "- $it" }),
+        )
+        // d3: a Stop during the continuation is a cancellation, never ENGINE.
+        return try {
+            settlement.verdict(loop.run(text), plan.sendsMessage, observer::onStopped)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Log.w("EngineSession", "vd-escape continuation loop failed", e)
+            dev.pocketagent.agent.display.LoopResult.HandedBack(
+                dev.pocketagent.agent.display.LoopHandback.ENGINE, e.javaClass.simpleName,
+            )
         }
     }
 
@@ -3039,7 +3335,42 @@ class EngineSession(
      * loop is not looking at, which is worse than no guide at all.
      */
     private fun modelDisplayPlanner(pkg: String?): dev.pocketagent.agent.display.DisplayPlanner =
-        loopPlanner ?: dev.pocketagent.agent.display.ModelDisplayPlanner.from(context, pkg)
+        loopPlanner ?: dev.pocketagent.agent.display.ModelDisplayPlanner.from(
+            context,
+            pkg,
+            // A4: `open_app` mid-task. The launch is the session's (it owns the lease the app starts on) and so is
+            // the engine rebuild that has to follow it; see [rebuildEngineFor]. The return value says whether the
+            // app is now in front, which is what the model is told.
+            openApp = { target -> openAppDuringRun(target) },
+        )
+
+    /**
+     * A4/D2: the model asked for another app while this task is running.
+     *
+     * Success means **the app is actually in front on this run's display**, not "the launch call returned". The old
+     * version checked `runCatching { launchTargetFromForeground(...) }.isSuccess`, and that function swallowed every
+     * refusal inside itself — so it answered "opened" whether anything moved or not (b11 D2b).
+     *
+     * What is *not* done here, and is said plainly: the running `DisplayRun` keeps the engine it was built with, so a
+     * later action in the new app still goes through the old `targetPackage`/`recipientRef` until the loop itself can
+     * swap engines. That swap is `rebuildEngineFor`, and it has no caller in the loop yet (b11 D2a). Until it does,
+     * this returns false on a switch the loop cannot follow, rather than pretending the model is now in the new app.
+     */
+    private fun openAppDuringRun(pkg: String): Boolean {
+        if (pkg.isBlank()) return false
+        val plan = plan ?: return false
+        val display = runDisplay
+        val attempt = launchTargetFromForeground(plan.copy(pkg = pkg), expectedDisplay = display)
+        if (attempt is dev.pocketagent.agent.LaunchAttempt.Refused) {
+            Log.w("EngineSession", "open_app refused pkg=$pkg cause=${attempt.reason} detail=${attempt.detail}")
+            return false
+        }
+        // The proof, read from the device: the app the model named is the one in front on this run's display.
+        val front = runCatching { engine()?.frontPackageOnDisplay(display) }.getOrNull()
+        val inFront = front == pkg
+        Log.i("EngineSession", "open_app pkg=$pkg display=$display front=$front inFront=$inFront")
+        return inFront
+    }
 
     /** One line for how the run ended, from [LoopOutcome] so both languages have it. */
     private fun finishRun(
@@ -3885,57 +4216,56 @@ class EngineSession(
         }
     }
 
-    /** appui is foreground when the owner sends, so opening the target is allowed here. */
-    private fun launchTargetFromForeground(p: AgentPlan, runId: String = activeRunId.orEmpty()) {
-        // Belt and braces: even a caller that forgot the check above cannot bring a blocked app forward.
-        if (dev.pocketagent.engine.AppBlocklist.blocked(p.pkg)) return
-        runCatching {
-            // The launcher activity comes from the package manager, never from the package id: an app's entry
-            // activity often has a different name, and this app's id and namespace differ.
+    /**
+     * appui is foreground when the owner sends, so opening the target is allowed here.
+     *
+     * Brings the target forward, where [TargetLaunch] says it belongs.
+     *
+     * b11 D2b: this used to return Unit and swallow everything, so a caller could not tell a launch from a refusal —
+     * `open_app` reported success no matter what. It returns [LaunchAttempt] now; [expectedDisplay] is where the
+     * caller believes the app should land, and a launch is only "verified" when the screen agrees.
+     */
+    private fun launchTargetFromForeground(
+        p: AgentPlan,
+        runId: String = activeRunId.orEmpty(),
+        /** The display the caller wants the app on; null asks the device where the task is. */
+        expectedDisplay: Int? = null,
+        /** Skip the pre-launch sleep and the confirmation read: a caller that will verify itself. */
+        confirm: Boolean = true,
+    ): LaunchAttempt {
+        if (dev.pocketagent.engine.AppBlocklist.blocked(p.pkg)) {
+            return LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.BLOCKED)
+        }
+        return try {
             val resolved = when (val r = apps(p.pkg)) {
                 is InstalledApps.Result.Ready -> r.target
-                is InstalledApps.Result.Refused -> return
+                is InstalledApps.Result.Refused ->
+                    return LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.NOT_LAUNCHABLE, r.reason.name)
             }
             val component = AgentLogic.LaunchComponent(resolved.pkg, resolved.activity)
-            // The inbox's class name is resolved from the installed package, never built by appending to the
-            // application id: this app id is `...appui.proto` while the code namespace is `...appui`, so a
-            // `"$pkg.inbox.InboxActivity"` is a class that does not exist and every launch fails with
-            // `Error type 3` — which the caller then reports as an observation failure.
-            // Our own package as a target means the bundled inbox, never the launcher entry: the launcher activity
-            // is the chat itself, and opening it on the task's display moved the owner's whole app off their screen.
             val ownPackage = resolved.pkg == context.packageName
-            val activity = (if (ownPackage) engine()?.inboxActivityClass() else component.activity) ?: run {
-                Log.w("EngineSession", "inbox activity is not resolvable; refusing the launch")
-                return
-            }
+            val activity = (if (ownPackage) engine()?.inboxActivityClass() else component.activity)
+                ?: return LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.NOT_LAUNCHABLE, "no_activity")
             val intent = Intent(Intent.ACTION_MAIN)
                 .setClassName(p.pkg, activity)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            // VD-MB-S3 r2: a task bound to a virtual display must be opened *there*. Starting it on the default
-            // display is what pulled the inbox back to display 0 after it had been placed on the virtual one, and
-            // the observation then reported `target_unobservable` for the display the plan targets.
             val service = engine()
-            val display = service?.currentTaskDisplay() ?: 0
+            val display = expectedDisplay ?: service?.currentTaskDisplay() ?: 0
             Log.i(
                 "EngineSession",
                 "target-launch-decision service=${service != null} display=$display anyVd=${service?.hasAnyVirtualDisplay()} pkg=${p.pkg}",
             )
-            // One launch source, decided in TargetLaunch: a bound display is opened only through its lease
-            // shell, and a lease that did not resolve is a refusal rather than a fallback to the owner's
-            // screen. Both halves are regressions that shipped twice (see TargetLaunchTest).
-            when (val decision = TargetLaunch.decide(display, service?.hasAnyVirtualDisplay() == true)) {
+            val attempt = when (val decision = TargetLaunch.decide(display, service?.hasAnyVirtualDisplay() == true)) {
                 TargetLaunch.Decision.Foreground -> {
                     Log.w("EngineSession", "launch-main-display-path pkg=${p.pkg} activity=$activity")
                     launcher(intent)
+                    LaunchAttempt.Launched(p.pkg, displayId = 0, verified = false)
                 }
                 is TargetLaunch.Decision.OnLeaseDisplay -> {
-                    // Starting an activity on another display is a privileged operation: the app cannot do it,
-                    // and `am start` from the app's uid is refused, so the lease's shell is the only channel.
                     val launched = service?.launchOnTaskDisplay(p.pkg, activity) ?: false
-                    if (!launched) {
-                        // §2 review: "the owner is using this app" is not a failure and must not read as one. The
-                        // service names its refusal; the structured cause is what the card can act on, and the
-                        // question is only for the case where the owner may want to wait and retry.
+                    if (launched) {
+                        LaunchAttempt.Launched(p.pkg, decision.displayId, verified = false)
+                    } else {
                         val refusal = service?.launchRefusal()
                         Log.w("EngineSession", "target launch on display ${decision.displayId} refused reason=$refusal")
                         if (refusal == dev.pocketagent.m0c.M0cService.LAUNCH_IN_USE_ON_MAIN) {
@@ -3945,15 +4275,33 @@ class EngineSession(
                                 appLabel = appLabelOf(p),
                                 asksMain = false,
                             )
+                            LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.IN_USE_ON_MAIN, refusal)
+                        } else {
+                            LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.LEASE_REFUSED, refusal)
                         }
                     }
                 }
                 is TargetLaunch.Decision.Refused -> {
                     Log.w("EngineSession", "target launch refused reason=${decision.reason}")
+                    LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.DISPLAY_UNRESOLVED, decision.reason.name)
                 }
             }
-        }.onFailure { Log.w("EngineSession", "target launch failed", it) }
-        Thread.sleep(600)
+            if (confirm) {
+                Thread.sleep(600)
+                // The proof: the app is in front on the display the caller expected.
+                val front = runCatching { engine()?.frontPackageOnDisplay(display) }.getOrNull()
+                if (attempt is LaunchAttempt.Launched && front != null) {
+                    attempt.copy(verified = front == p.pkg)
+                } else {
+                    attempt
+                }
+            } else {
+                attempt
+            }
+        } catch (e: Throwable) {
+            Log.w("EngineSession", "target launch failed", e)
+            LaunchAttempt.Refused(p.pkg, LaunchAttempt.Cause.LAUNCH_FAILED, e.javaClass.simpleName)
+        }
     }
 
     private fun onEngineEvent(event: String, payload: JSONObject) {
@@ -4302,8 +4650,22 @@ class EngineSession(
         crossAppGate.cancel()
         mutable.update { it.copy(crossApp = crossAppGate.prompt) }
         pendingMemoryUndo = null
-        // A new conversation starts empty: the old one's waiting lines belong to it, not to this blank page.
-        followUps.dropConversation(conversationId)
+        // A new conversation starts empty: the old one's waiting lines belong to it, not to this blank page. The id
+        // changes too, so a line that was mid-flight in the old conversation can never be claimed by this one
+        // (b10 item 6: the constant `"main"` let a line outlive the conversation it was typed in).
+        //
+        // A *scheduled* line is not the conversation's: it belongs to a plan that still exists, and a new chat must
+        // not throw it away (b11 D4). It moves along with the id, exactly as a restart moves it.
+        // Order matters: the plan's line has to be moved *before* the old conversation's rows are dropped, or it
+        // would be deleted with them. carryOver already drops everything that is neither this conversation's nor a
+        // plan's, so it does the dropping too.
+        val previousConversation = conversationId
+        conversationId = newConversationId()
+        val carriedOnReset = runCatching { followUps.carryOver(conversationId) }.getOrDefault(emptyList())
+        (queued as? kotlinx.coroutines.flow.MutableStateFlow)?.value =
+            followUps.changes.value.filter { it.conversationId == conversationId }
+        // A plan's pending run is not the chat's, so it goes on running here (which is what resolves its window).
+        if (carriedOnReset.isNotEmpty()) scope.launch { drainQueue() }
         sendToken++
         // The rows go away, but the old buffer must stop accumulating: a callback already in flight
         // would otherwise keep appending to a thought nobody will ever read.

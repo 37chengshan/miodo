@@ -105,12 +105,12 @@ internal class DisplayRun(
      */
     private val actionIdPrefix: String = "vd",
     /**
-     * Pulls the task back onto this run's display when it jumped to the owner's screen (PhoneGo 6be6d1f, MIT).
+     * The task-wide meter this segment reports into (TOOLS-1124 c12 requirement 2).
      *
-     * Called before every read the model is asked about. The attempt budget belongs to the caller: one guard per
-     * run, so "two attempts for this run" is the caller's object, not this loop's state. Null keeps the old
-     * behaviour for every host and test without a device layer.
+     * Defaulted to null, so every existing caller and test — a preview, a replay, a cross-app stage — keeps its own
+     * fixed budget exactly as before. Only the session's first segment and its continuation share one.
      */
+    private val budgetMeter: dev.pocketagent.agent.display.BudgetMeter? = null,
 ) {
 
     /**
@@ -165,6 +165,7 @@ internal class DisplayRun(
             },
             sendOutcome = sendOutcome,
             actionIdPrefix = actionIdPrefix,
+            budgetMeter = budgetMeter,
             budget = budget,
             clock = clock,
             route = null,

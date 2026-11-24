@@ -60,6 +60,16 @@ data class Element(
     val displayId: Int = MAIN_DISPLAY_ID,
     /** A stable conversation or message marker from a trusted chat integration, separate from the node ref. */
     val chatEvidence: String? = null,
+    /**
+     * Whether the platform says this node accepts a scroll (TOOLS-1124 c11 requirement 3).
+     *
+     * The model was scrolling `search_action_bar` — a bar — because nothing in the node list told it which rows were
+     * lists. This is that fact, and it changes no rule: the device layer still picks a scrollable ancestor when the
+     * named node cannot scroll, so a model that ignores this flag still works.
+     *
+     * Defaulted to false, so every existing producer and test is unchanged.
+     */
+    val scrollable: Boolean = false,
 )
 
 /** Kind of window an [Observation] can see. */

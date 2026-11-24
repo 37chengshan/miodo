@@ -63,6 +63,7 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonUncertain -> R.string.agent_reason_uncertain
         TextKey.ReasonNoView -> R.string.agent_reason_no_view
         TextKey.ReasonOtherApp -> R.string.agent_reason_other_app
+        TextKey.ReasonStuckMechanical -> R.string.agent_reason_stuck_mechanical
         TextKey.OwnerBlockedForeground -> R.string.agent_owner_blocked_foreground
         TextKey.OwnerBlockedUnobservable -> R.string.agent_owner_blocked_unobservable
         TextKey.OwnerBlockedChanged -> R.string.agent_owner_blocked_changed
@@ -102,6 +103,11 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.StepTyped -> R.string.agent_step_typed
         TextKey.StepScrolled -> R.string.agent_step_scrolled
         TextKey.StepWentBack -> R.string.agent_step_went_back
+        TextKey.StepTappedSpot -> R.string.agent_step_tapped_spot
+        TextKey.StepTypedText -> R.string.agent_step_typed_text
+        TextKey.StepHeld -> R.string.agent_step_held
+        TextKey.StepHeldSpot -> R.string.agent_step_held_spot
+        TextKey.StepPressedKey -> R.string.agent_step_pressed_key
         TextKey.StepSetAlarm -> R.string.agent_step_set_alarm
         TextKey.StepSetTimer -> R.string.agent_step_set_timer
         TextKey.StepAddEvent -> R.string.agent_step_add_event
