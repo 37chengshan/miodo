@@ -724,3 +724,34 @@ call 的 `Turn`）：只说话→`MODEL_NO_ACTION` 且 0 动作；说一句后�
 - `agent_owner_reason_confirm` — zh `这一步需要你确认一下` / en `I need you to confirm this step`
 
 **没验证**：真机上「主人停在喵办里」的实际 `frontPackageOnDisplay` 返回值与 `moveTask` 结果（无设备）；`STUCK_MECHANICAL` 在卡片上的措辞（UI 归主控）。
+
+### c16b：c16 的两处回退（56158975）
+
+主控判 c16 不合，两条前提不成立；照办，只留 F3①。
+
+| c16 做了什么 | c16b |
+|---|---|
+| 加 `HumanReason.BLOCKED`/`CONFIRM`，`reasonFor` 变全函数 | **全删**。`awaitOwner` 的 detail 是 `question ?: reason?.let(reasonText) ?: BlockedCopy.key(gateDetail)` —— reason 非空会**盖掉** BlockedCopy 的具体句子（「元素不在了」→「需要你处理一下」），是倒退。`reasonFor` 退回可空 |
+| F3②：任何空读都 pull，拉不回就问主人 | **全删重写**。冷启动第一帧也是空读，普通慢页面必中；`lastOrNull { displayId == displayId }` 会搬动那块屏上任意 task |
+| F3①：签名没变就 nudge + 独立上界 | **保留**，补两条约束：settle 落到别的屏不算「没变」（签名含页面文字）；`Said` 不触发 |
+
+**F3② 的新规则**（窄到报告量到的那个场景）：只在 `NEEDS_OWNER` 和 `AskUser` 两处 `awaitOwner` 返回之后；只在 run 在主屏（虚拟屏宿主压根不传 hook）；只在主屏最前面**是我们自己的包**时，调一次 hook；hook 用现成的 `launchPkgOnMainForStage`（有界、可取消、查黑名单）。调之前先重读（手上的屏幕是答之前读的）。拉不回 → 走原有空读规则，**不新增弹卡**。
+
+**测试**（7 个，真 `DisplayAgentLoop`），含要求点名的那条：冷启动连续 4 次空读然后有内容 → hook **0 次**、主人 **0 次**被问、run 正常完成。
+
+**变异**（每条红在具名断言）：
+
+| 变异 | 红 |
+|---|---|
+| 把 c16 的「空读就 pull」放回去 | `aColdStartWithNothingToReadNeverAsksForTheAppOrTheOwner`（**这条先写、先证明它对 c16 是红的**） |
+| `reasonFor` 又变全函数 | `anUnnamedRefusalReachesTheWaitWithNoReasonSoBlockedCopyCanSpeak` |
+| 去掉「屏幕没变」提示 | `pressingHandledOnAnUnchangedScreenTellsTheModelAndIsBounded` |
+| `Said` 也触发提示 | `aTypedAnswerDoesNotTriggerTheUnchangedNotice` |
+| 拉回前台从不执行 | `ourOwnWindowAfterAnAnswerIsBroughtBackOnce` |
+| 签名不含页面文字 | `aSettleThatLandsOnAnotherAppIsNotAnUnchangedScreen` |
+
+**新增测试**：`BlockedWaitCopyTest.aWaitWithNoReasonFallsBackToBlockedCopyForTheGateDetail` —— 直接断言 detail 链在 `reason=null, gateDetail=target_unobservable` 时给出 `OwnerBlockedUnobservable`，即 c16b 要的那个证明。
+
+**文案**：`agent_owner_reason_blocked` / `agent_owner_reason_confirm` 已删除，`values`/`values-en` 都清干净了。没有新增文案。
+
+**没验证**：真机上主人停在喵办里时的实际 `frontPackageOnDisplay` 与 `launchPkgOnMainForStage` 结果（无设备）。
