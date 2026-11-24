@@ -175,16 +175,43 @@ public final class Main {
      * never a reason not to run — the app still works, it may just be laid out as a window.
      */
     private static void setFullscreenWindowingMode(int displayId) {
+        applyToWindowManager("setWindowingMode", displayId, 1, null);
+    }
+
+    /**
+     * Calls one method on the window manager through ServiceManager.
+     *
+     * Android 17's `WindowManagerGlobal.getWindowManagerService()` throws "ApplicationSharedMemory not
+     * initialized" in an app_process helper (VIVO-FINDINGS-1123PM), which is why the old fullscreen and IME calls
+     * silently did nothing there. `ServiceManager.getService("window")` + `IWindowManager.Stub.asInterface` is the
+     * route the helper already uses for the IME policy, and it needs no initialisation.
+     */
+    private static void applyToWindowManager(String method, int arg1, int arg2, String fallbackCommand) {
         try {
-            Class<?> wmGlobal = Class.forName("android.view.WindowManagerGlobal");
-            Object wm = wmGlobal.getMethod("getWindowManagerService").invoke(null);
-            wm.getClass().getMethod("setWindowingMode", int.class, int.class).invoke(wm, displayId, 1);
+            Class<?> serviceManager = Class.forName("android.os.ServiceManager");
+            android.os.IBinder binder = (android.os.IBinder) serviceManager
+                    .getMethod("getService", String.class).invoke(null, "window");
+            Object wm = Class.forName("android.view.IWindowManager$Stub")
+                    .getMethod("asInterface", android.os.IBinder.class).invoke(null, binder);
+            wm.getClass().getMethod(method, int.class, int.class).invoke(wm, arg1, arg2);
         } catch (Throwable t) {
-            emit("NOTE fullscreen-windowing failed: " + t.getClass().getSimpleName());
+            emit("NOTE wm-" + method + " failed: " + t.getClass().getSimpleName());
+            if (fallbackCommand != null) {
+                try {
+                    Process p = new ProcessBuilder("sh", "-c",
+                            fallbackCommand + " " + arg1 + " " + arg2).redirectErrorStream(true).start();
+                    p.waitFor();
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 
     private static void hideImeOn(int displayId) {
+        // Mika (ShellService.kt:1721, measured on Android 14): LOCAL keeps the keyboard on the agent's display and
+        // leaves the owner's screen alone, so it is tried first. HIDE is the old fallback for builds that ignore it.
+        // On vivo LOCAL threw and the product swallowed the exception, so the keyboard popped on the main screen
+        // (VIVO-FINDINGS-1123PM); the second attempt is what makes that failure visible and survivable.
         try {
             Class<?> serviceManager = Class.forName("android.os.ServiceManager");
             android.os.IBinder binder = (android.os.IBinder) serviceManager
@@ -192,12 +219,10 @@ public final class Main {
             Object wm = Class.forName("android.view.IWindowManager$Stub")
                     .getMethod("asInterface", android.os.IBinder.class).invoke(null, binder);
             Method set = wm.getClass().getMethod("setDisplayImePolicy", int.class, int.class);
-            // Mika (ShellService.kt:1721, measured on Android 14): LOCAL keeps the keyboard on the agent's display
-            // and leaves the owner's screen alone, so it is tried first; HIDE is the old fallback for builds where
-            // LOCAL is ignored.
             try {
                 set.invoke(wm, displayId, 0 /* DISPLAY_IME_POLICY_LOCAL */);
             } catch (Throwable localRefused) {
+                emit("NOTE ime-local failed: " + localRefused.getClass().getSimpleName() + ", using hide");
                 set.invoke(wm, displayId, 2 /* DISPLAY_IME_POLICY_HIDE */);
             }
         } catch (Throwable ignored) {
