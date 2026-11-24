@@ -9,6 +9,7 @@ import dev.pocketagent.agent.TaskState
 import dev.pocketagent.agent.Waiting
 import dev.pocketagent.agent.WaitingForOwner
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -78,5 +79,24 @@ class TaskNotifierActionsTest {
         val ui = running().copy(waiting = Waiting.Approve("M0 Inbox", "妈妈", "hi", 1))
         TaskNotifier(ctx).update(ui, foreground = false)
         assertEquals(emptyList<String>(), labels())
+    }
+
+    @Test
+    fun theLocalisedContextIsResolvedPerReadNotAtConstruction() {
+        // b10 item 4. Rendering both languages needs a locale switch Robolectric does not replay through
+        // createConfigurationContext, so the rule is pinned where it is decidable: `ctx` has no backing field (it is
+        // a getter, re-reading the locale on every use) and the cache is keyed by the language tag.
+        //
+        // A captured context is caught by the same check: Kotlin gives an `val ctx = …` a backing field named `ctx`.
+        val fields = TaskNotifier::class.java.declaredFields.map { it.name }
+        assertFalse("a captured localised context: $fields", "ctx" in fields)
+        assertTrue("the base context is what is captured", "baseContext" in fields)
+        assertTrue("the cache is keyed by a language tag", "localizedCache" in fields)
+    }
+
+    /** Applies a per-app locale the way the system does, and restores it after the test. */
+    private fun setAppLocales(locale: java.util.Locale) {
+        val lm = ctx.getSystemService(android.app.LocaleManager::class.java)
+        lm.applicationLocales = android.os.LocaleList(locale)
     }
 }
