@@ -51,4 +51,22 @@ fun interface WaitForOwner {
      * @return the owner's answer, or null when the wait ended without one (timeout or cancellation).
      */
     suspend fun await(reason: HumanReason?, question: String?, timeoutMs: Long): OwnerAnswer?
+
+    /**
+     * The same wait, with the gate's own words for what stopped the step (TOOLS-1124 c10, requirement 4).
+     *
+     * A hand-over used to carry only a [HumanReason] or a question, and an engine reason outside those four kinds
+     * (`foreground_mismatch`, `target_unobservable`, …) arrived as **null**: the card said "this step needs you" and
+     * named nothing, which on 5560 made a misclassified settings row indistinguishable from a real captcha. [detail]
+     * is the rule's own wire name — a fact, not a sentence — and the session renders it through its copy table.
+     *
+     * Defaulted to the two-argument call, so a host (and every test) that predates this still compiles and behaves
+     * exactly as before: a host that cannot name the rule is no worse than one that never could.
+     */
+    suspend fun await(
+        reason: HumanReason?,
+        question: String?,
+        timeoutMs: Long,
+        detail: String?,
+    ): OwnerAnswer? = await(reason, question, timeoutMs)
 }

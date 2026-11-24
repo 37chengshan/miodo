@@ -51,6 +51,10 @@
     <string name="agent_reason_uncertain">I could not tell whether the last step happened, so I did not repeat it</string>
     <string name="agent_reason_no_view">I could not read the screen of %1$s</string>
     <string name="agent_reason_other_app">another app came to the front (%1$s), and I am not allowed to act there</string>
+    <string name="agent_owner_blocked_foreground">something else is in front of the app I was acting in</string>
+    <string name="agent_owner_blocked_unobservable">the control I meant to use is no longer visible on the screen</string>
+    <string name="agent_owner_blocked_changed">the screen changed between my reading it and acting on it</string>
+    <string name="agent_owner_blocked_other">this step needs you: the phone would not carry it out on its own</string>
     <string name="agent_reason_declined">you didn’t allow it, so I didn’t do it</string>
     <string name="agent_reason_no_lock">this phone has no screen lock, so I can’t check it’s you. Set a PIN and try again</string>
     <string name="agent_loop_stopped">Stopped.</string>

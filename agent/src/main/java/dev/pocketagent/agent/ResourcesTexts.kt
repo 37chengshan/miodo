@@ -63,6 +63,10 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.ReasonUncertain -> R.string.agent_reason_uncertain
         TextKey.ReasonNoView -> R.string.agent_reason_no_view
         TextKey.ReasonOtherApp -> R.string.agent_reason_other_app
+        TextKey.OwnerBlockedForeground -> R.string.agent_owner_blocked_foreground
+        TextKey.OwnerBlockedUnobservable -> R.string.agent_owner_blocked_unobservable
+        TextKey.OwnerBlockedChanged -> R.string.agent_owner_blocked_changed
+        TextKey.OwnerBlockedOther -> R.string.agent_owner_blocked_other
         TextKey.ReasonDeclined -> R.string.agent_reason_declined
         TextKey.ReasonNoLock -> R.string.agent_reason_no_lock
         TextKey.ReasonLocked -> R.string.agent_reason_locked
