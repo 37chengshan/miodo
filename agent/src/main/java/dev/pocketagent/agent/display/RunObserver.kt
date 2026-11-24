@@ -50,6 +50,17 @@ class RunObserver(
     }
 
     /**
+     * A blank frame is a read that produced no screen (PhoneGo 5283a24, MIT).
+     *
+     * It goes into the timeline — the owner reading a slow run should see that the display was not drawing — and
+     * deliberately *not* into the ledger: adding empty text would let a later answer "verify" against a screen
+     * nobody could read.
+     */
+    override fun onBlank(step: Int) {
+        record.step(index = step, action = "blank")
+    }
+
+    /**
      * M02: forwarded as-is. The record is about what the run *did* (screens and steps) and is read afterwards; the
      * card is about what it is doing right now, so progress is not written into the record.
      */

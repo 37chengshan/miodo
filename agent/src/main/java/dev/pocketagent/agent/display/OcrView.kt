@@ -51,12 +51,39 @@ object OcrView {
         screen: OcrScreen,
         recognized: List<dev.pocketagent.m0c.display.OcrLine>,
         capturedBlack: Boolean = false,
+        /**
+         * Where the picture's pixels sit on the screen, when it is a crop of one window (VD-1124 E1).
+         *
+         * A recognised point is a pixel in the *picture*; a tap is a pixel on the *screen*. A whole-screen capture
+         * needs nothing; a window screenshot is cropped *and can be scaled*, so the translation is the shared
+         * [dev.pocketagent.agent.vision.FrameGeometry.toScreen] — the same rule the vision path uses, so the two
+         * routes cannot disagree about the same dialog (VD-1124 J2). Null keeps the old whole-screen behaviour for
+         * every replay and test that has no window crop.
+         */
+        geometry: dev.pocketagent.agent.vision.FrameGeometry? = null,
+        /** The window's top-left, for callers that have no geometry (a whole-screen capture: 0,0). */
+        originX: Int = 0,
+        originY: Int = 0,
     ): OcrResult {
         // A screen that cannot be captured has nothing to read either: that is the protected case, and it is the
         // owner's to take over rather than something to keep retrying.
         if (capturedBlack) return OcrResult.Protected
 
-        val legible = VisibleText.legible(recognized.map { VisibleTextLine(it.text, it.bounds, it.confidence) })
+        // The picture's lines are moved onto the screen *before* any rule looks at them. The nodes they are compared with
+        // (a password field, a label the tree already has) are in screen pixels; compared in picture pixels, a dialog's
+        // text misses the secret field it sits on and goes to the model.
+        val placed = recognized.mapNotNull { line ->
+            val bounds = when {
+                line.bounds.size != 4 -> null
+                geometry != null -> geometry.boundsOnScreen(line.bounds)
+                else -> listOf(
+                    line.bounds[0] + originX, line.bounds[1] + originY,
+                    line.bounds[2] + originX, line.bounds[3] + originY,
+                )
+            }
+            bounds?.let { VisibleTextLine(line.text, it, line.confidence) }
+        }
+        val legible = VisibleText.legible(placed)
         // `missing` is also what orders the lines: top to bottom, then left to right. Reading order matters
         // because the model picks a line by index, and an unordered list reads as a bag of words.
         val kept = VisibleText.missing(screen, legible)

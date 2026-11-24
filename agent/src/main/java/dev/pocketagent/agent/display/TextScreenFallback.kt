@@ -26,8 +26,21 @@ import dev.pocketagent.m0c.display.OcrLine
  * is blank, whether the words are legible, when to stop asking — are the testable part and live here.
  */
 class TextScreenFallback(
-    /** The display's latest frame as PNG, or null when the capture path cannot provide one. */
-    private val capture: suspend () -> ByteArray?,
+    /**
+     * The display's latest frame, with its origin on screen, or null when the capture path cannot provide one.
+     *
+     * E1: a main-screen capture is a picture of **one window**, so its pixels are not screen pixels; the origin is what
+     * turns a recognised point back into a place to tap. A whole-screen capture reports (0, 0).
+     */
+    private val captureFrame: suspend (Set<String>) -> dev.pocketagent.m0c.display.CapturedFrame?,
+    /**
+     * Whether the capture path's last failure was the platform refusing to photograph the window (FLAG_SECURE).
+     *
+     * A protected page is not an absent one: the owner has a screen to fix, and the loop's existing PROTECTED handback
+     * is the honest answer. Without this, `screenshot_secure` arrived as `no_capture` and the run said "I could not
+     * look" about a page it was never allowed to look at (VD-1124 G5).
+     */
+    private val captureWasProtected: () -> Boolean = { false },
     /**
      * Why [capture] returned nothing, when the caller can say.
      *
@@ -42,12 +55,12 @@ class TextScreenFallback(
     /** How long OCR may take before the loop is better off with "no view" than another second of waiting. */
     private val budget: OcrBudget = OcrBudget(),
     /**
-     * Whether the picture is one flat colour — FLAG_SECURE's signature.
+     * Whether the picture is one flat colour — FLAG_SECURE's signature — and how much of it is not black.
      *
      * Injected because decoding a PNG needs Android's BitmapFactory, which a host unit test does not have; the
-     * rule that *uses* this verdict is what the tests are about.
+     * rule that *uses* these facts is what the tests are about.
      */
-    private val blankPicture: (ByteArray) -> Boolean = ::bitmapIsSingleColour,
+    private val frameFacts: (ByteArray) -> FrameFacts? = ::bitmapFrameFacts,
     private val log: (String) -> Unit = {},
     /**
      * M01c: the judged frame, for the live window's still picture.
@@ -64,15 +77,50 @@ class TextScreenFallback(
         private set
 
     /**
+     * The observation generation [lastOutcome] belongs to.
+     *
+     * The loop asks "was the frame I just read blank?" after the fallback has run, and an older answer must not
+     * describe a newer screen: a blank read one turn ago says nothing about a page that is readable now.
+     */
+    @Volatile
+    var lastJudgedGeneration: Long = -1L
+        private set
+
+    /** The facts of the last captured frame: flat colour and non-black share, measured once per capture. */
+    @Volatile
+    private var lastFacts: FrameFacts? = null
+
+    /**
+     * Whether [observation]'s frame was a display that is drawing nothing.
+     *
+     * True only for the observation the last fallback run actually captured: a blank frame means the run waits and
+     * captures again rather than handing it to the planner as a page.
+     */
+    fun blankFor(observation: Observation): Boolean =
+        lastOutcome == BLANK_OUTCOME &&
+            lastJudgedGeneration == observation.generation &&
+            !protectedFor(observation.generation)
+
+    /**
      * The view for [observation], or null when the picture had nothing readable.
      *
      * A secure page is reported through [OcrView.OcrResult.Protected] rather than as an empty screen: the owner
      * has to take over, and saying "I cannot read it" is the honest answer.
      */
-    suspend fun viewFor(observation: Observation, displayId: Int, packageName: String): DisplayPlanningView? =
-        sample(observation, displayId).let { sample ->
-            sample?.let { viewFrom(it, observation, displayId) }
+    suspend fun viewFor(observation: Observation, displayId: Int, packageNames: Set<String>): DisplayPlanningView? {
+        val view = sampleFrame(observation, displayId, packageNames).let { pair ->
+            pair?.let { (sample, frame) -> viewFrom(sample, observation, displayId, packageNames, frame) }
         }
+        // The verdict belongs to the observation it was captured for; the loop reads it to tell a blank display
+        // from a blank page. E1 changed only where the pixels come from (one window, with an origin); the verdict
+        // is still recorded here, for exactly the observation that asked.
+        lastJudgedGeneration = observation.generation
+        return view
+    }
+
+    /** One package, for callers and tests that drive a single-app run. */
+    suspend fun viewFor(observation: Observation, displayId: Int, packageName: String): DisplayPlanningView? =
+        viewFor(observation, displayId, setOf(packageName))
 
     /**
      * M06a: the frame bound to this observation, with proof of the screen it came from.
@@ -88,25 +136,63 @@ class TextScreenFallback(
         displayId: Int,
         leaseId: String,
         capturedAtMs: Long,
+        packages: Set<String> = emptySet(),
     ): dev.pocketagent.agent.vision.FrameOutcome {
-        val png = runCatching { capture() }.getOrNull()
+        // H2: the same live package set the text path uses. `emptySet()` here meant a window screenshot had nothing
+        // to choose from, so a vision-only screen on a virtual display photographed nothing at all.
+        val captured = runCatching { captureFrame(packages) }.getOrNull()
+        val png = captured?.png
         if (png == null) {
+            // J3: a secure window is a protected page, not an absent one — the same answer the text path gives.
+            if (captureWasProtected()) {
+                protected = true
+                protectedGeneration = observation.generation
+                lastOutcome = PROTECTED_OUTCOME
+                log("ocr-fallback display=$displayId outcome=protected why=screenshot_secure bound")
+                return dev.pocketagent.agent.vision.FrameOutcome.Refused(
+                    dev.pocketagent.agent.vision.FrameRefusalKind.SECURE_CAPTURE,
+                )
+            }
             lastOutcome = "no_capture:${captureRefusal()}"
             log("ocr-fallback display=$displayId outcome=no_capture why=${captureRefusal()} bound")
             return dev.pocketagent.agent.vision.FrameOutcome.Refused(
                 dev.pocketagent.agent.vision.FrameRefusalKind.NO_CAPTURE,
             )
         }
-        val (width, height) = size()
-        val window = observation.windows.lastOrNull { it.type == WindowType.APPLICATION }
+        val (displayWidth, displayHeight) = size()
+        val facts = runCatching { frameFacts(png) }.getOrNull()
+        lastFacts = facts
+        // The picture's own size when it was measured; the display's when the frame was not decoded. The origin is
+        // the crop's, which is (0,0) for a whole-display still.
+        val width = facts?.width?.takeIf { it > 0 } ?: displayWidth
+        val height = facts?.height?.takeIf { it > 0 } ?: displayHeight
+        // J6: the window this picture was chosen for has to be the window this observation names. A window screenshot
+        // is of one window; reading it against another one's tree is how a tap lands on a control that was never
+        // photographed. The same package set the text path uses decides which window that is.
+        val window = observation.windows.lastOrNull {
+            it.type == WindowType.APPLICATION && (packages.isEmpty() || it.pkg in packages)
+        }
+        if (captured != null && captured.windowId != 0 && window?.windowId != captured.windowId) {
+            lastOutcome = "window_mismatch:${captured.windowId}!=${window?.windowId}"
+            log("ocr-fallback display=$displayId outcome=window_mismatch frame=${captured.windowId} window=${window?.windowId}")
+            return dev.pocketagent.agent.vision.FrameOutcome.Refused(
+                dev.pocketagent.agent.vision.FrameRefusalKind.WINDOW_MISMATCH,
+            )
+        }
+        // A black capture with no window is a display that is drawing nothing (the moment after a task was moved),
+        // not a secure page: the owner has nothing to take over, and the loop should wait and capture again. A black
+        // capture *with* a window is FLAG_SECURE, which is the owner's to solve.
+        val blankDisplay = facts?.blank == true && observation.windows.none { it.type == WindowType.APPLICATION }
         val kind = when {
             observation.blockedApp -> dev.pocketagent.agent.vision.FrameRefusalKind.BLOCKED_APP
             observation.elements.any { it.sensitiveField || it.sensitive } ->
                 dev.pocketagent.agent.vision.FrameRefusalKind.SENSITIVE_FIELD
-            isBlank(png) -> dev.pocketagent.agent.vision.FrameRefusalKind.SECURE_CAPTURE
+            facts?.singleColour == true -> dev.pocketagent.agent.vision.FrameRefusalKind.SECURE_CAPTURE
+            // Every window, not only the run's: a whole-display still shows whatever is drawn over it.
+            observation.windows.any {
+                it.type == WindowType.APPLICATION && dev.pocketagent.engine.AppBlocklist.blocked(it.pkg)
+            } -> dev.pocketagent.agent.vision.FrameRefusalKind.BLOCKED_APP
             window == null -> dev.pocketagent.agent.vision.FrameRefusalKind.NO_APPLICATION_WINDOW
-            dev.pocketagent.engine.AppBlocklist.blocked(window.pkg) ->
-                dev.pocketagent.agent.vision.FrameRefusalKind.BLOCKED_APP
             else -> null
         }
         val reason = kind?.let { dev.pocketagent.contracts.FrameSample.FrameRefusal(it.name.lowercase()) }
@@ -118,10 +204,17 @@ class TextScreenFallback(
             reason = reason,
         )
         lastFrame = judged
-        onSample?.invoke(judged)
-        if (kind != null) {
+        // A live still is the display; a one-window picture would be shown at the display's geometry (see sampleFrame).
+        if (captured?.windowId == 0) onSample?.invoke(judged)
+        lastJudgedGeneration = observation.generation
+        if (blankDisplay) {
+            lastOutcome = BLANK_OUTCOME
+            log("ocr-fallback display=$displayId outcome=blank bound permille=${facts?.nonBlackPermille}")
+        } else if (kind != null) {
             lastOutcome = "frame_refused:${reason?.wire}"
             log("ocr-fallback display=$displayId outcome=frame_refused reason=${reason?.wire}")
+        } else {
+            lastOutcome = "proven"
         }
         return dev.pocketagent.agent.vision.FrameOutcome.Proven(
             dev.pocketagent.agent.vision.BoundFrame(
@@ -130,7 +223,17 @@ class TextScreenFallback(
                 leaseId = leaseId,
                 windowId = window?.windowId?.toString(),
                 capturedAtMs = capturedAtMs,
-                geometry = dev.pocketagent.agent.vision.FrameGeometry(width, height),
+                // J1: the scale is the window's size over the picture's, then the origin — one shared rule with OCR.
+                geometry = dev.pocketagent.agent.vision.FrameMapping.geometryOf(
+                    pictureWidth = width,
+                    pictureHeight = height,
+                    displayWidth = displayWidth,
+                    displayHeight = displayHeight,
+                    originX = captured?.originX ?: 0,
+                    originY = captured?.originY ?: 0,
+                    windowWidth = captured?.windowWidth ?: 0,
+                    windowHeight = captured?.windowHeight ?: 0,
+                ),
                 refusal = kind,
             ),
         )
@@ -144,15 +247,38 @@ class TextScreenFallback(
      * Null means the capture path itself failed. A *refused* frame is still returned — with `shareable = false`
      * and a reason — because the local OCR may still read it even though it must not be uploaded.
      */
-    suspend fun sample(observation: Observation, displayId: Int): dev.pocketagent.contracts.FrameSample? {
-        val png = runCatching { capture() }.getOrNull()
-        if (png == null) {
+    suspend fun sample(observation: Observation, displayId: Int): dev.pocketagent.contracts.FrameSample? =
+        sampleFrame(observation, displayId)?.first
+
+    /**
+     * The judged frame and where its pixels sit on the screen.
+     *
+     * The origin is part of the answer, not a second capture: asking twice would let the picture and the origin
+     * describe different moments.
+     */
+    suspend fun sampleFrame(
+        observation: Observation,
+        displayId: Int,
+        packages: Set<String> = emptySet(),
+    ): Pair<dev.pocketagent.contracts.FrameSample, dev.pocketagent.m0c.display.CapturedFrame?>? {
+        val frame = runCatching { captureFrame(packages) }.getOrNull()
+        if (frame == null) {
+            if (captureWasProtected()) {
+                protected = true
+                protectedGeneration = observation.generation
+                lastOutcome = PROTECTED_OUTCOME
+                log("ocr-fallback display=$displayId outcome=protected why=screenshot_secure")
+                return null
+            }
             lastOutcome = "no_capture:${captureRefusal()}"
             log("ocr-fallback display=$displayId outcome=no_capture why=${captureRefusal()}")
             return null
         }
+        val png = frame.png
         val (width, height) = size()
-        val refusal = frameRefusal(observation, png)
+        val facts = runCatching { frameFacts(png) }.getOrNull()
+        lastFacts = facts
+        val refusal = frameRefusal(observation, facts)
         val judged = dev.pocketagent.contracts.FrameSample(
             png = png,
             width = width,
@@ -163,12 +289,19 @@ class TextScreenFallback(
         lastFrame = judged
         // M01c: the live window's still comes from this same capture; a refused frame reaches the publisher too, as
         // a clear instruction rather than a picture.
-        onSample?.invoke(judged)
+        //
+        // Not when the picture is ONE WINDOW (`frame.windowId != 0`): the live window shows the display, and a cropped
+        // picture would be shown at the display's geometry — a dialog would be stretched across the screen, and every
+        // point the owner taps would be off. A window picture is for OCR, which knows its origin.
+        if (frame.windowId == 0) onSample?.invoke(judged)
         if (refusal != null) {
             lastOutcome = "frame_refused:${refusal.wire}"
             log("ocr-fallback display=$displayId outcome=frame_refused reason=${refusal.wire}")
+        } else {
+            protected = false
+            lastOutcome = "proven"
         }
-        return judged
+        return judged to frame
     }
 
     /** The last frame judged, for the caller that wants it and for the log line about a refused one. */
@@ -183,10 +316,13 @@ class TextScreenFallback(
      * page, and a capture that came back black — the last of which is FLAG_SECURE's signature. Each is a refusal
      * to *share*, not to read: the local recogniser may still read a frame that must never be uploaded.
      */
-    private fun frameRefusal(observation: Observation, png: ByteArray): dev.pocketagent.contracts.FrameSample.FrameRefusal? {
+    private fun frameRefusal(
+        observation: Observation,
+        facts: FrameFacts?,
+    ): dev.pocketagent.contracts.FrameSample.FrameRefusal? {
         if (observation.blockedApp) return REFUSED_BLOCKED_APP
         if (observation.elements.any { it.sensitiveField || it.sensitive }) return REFUSED_SENSITIVE
-        if (isBlank(png)) return REFUSED_SECURE_CAPTURE
+        if (facts?.singleColour == true) return REFUSED_SECURE_CAPTURE
         val pkg = observation.windows.lastOrNull { it.type == WindowType.APPLICATION }?.pkg
         if (pkg != null && dev.pocketagent.engine.AppBlocklist.blocked(pkg)) return REFUSED_BLOCKED_APP
         return null
@@ -196,11 +332,22 @@ class TextScreenFallback(
         sample: dev.pocketagent.contracts.FrameSample,
         observation: Observation,
         displayId: Int,
+        packageNames: Set<String>,
+        frame: dev.pocketagent.m0c.display.CapturedFrame?,
     ): DisplayPlanningView? {
         val png = sample.png
         // A screen that is entirely one colour is what FLAG_SECURE gives a capturer: nothing was drawn for us, and
         // no local recogniser can help either. The owner takes over.
+        //
+        // Unless the capture is black *and* no application window exists: that is the moment after a task was moved
+        // between displays, when the display is drawing nothing at all. There is nothing for the owner to solve,
+        // and the loop waits and captures again instead of reporting a protected screen (PhoneGo 5283a24, MIT).
         if (sample.reason == REFUSED_SECURE_CAPTURE) {
+            if (lastFacts?.blank == true && observation.windows.none { it.type == WindowType.APPLICATION }) {
+                lastOutcome = BLANK_OUTCOME
+                log("ocr-fallback display=$displayId outcome=blank permille=${lastFacts?.nonBlackPermille}")
+                return null
+            }
             lastOutcome = "protected"
             log("ocr-fallback display=$displayId outcome=protected bytes=${png.size}")
             protected = true
@@ -214,19 +361,60 @@ class TextScreenFallback(
             log("ocr-fallback display=$displayId outcome=ocr_failed cause=${t.message?.take(80)}")
             return null
         }
-        val window = observation.windows.lastOrNull { it.type == WindowType.APPLICATION }
+        // TOOLS-1124 A3 (session A's half): the same run-wide set the tree view uses. Picking the last APPLICATION
+        // window adopted whatever was drawn over the page — an IME, a system dialog, the owner's other app — and a
+        // page that handed over to another package of the run (Settings' intelligence search) was read against the
+        // wrong window or refused. The run's allowed set is the only identity this view needs.
+        //
+        // H3: there is no "any application window" fallback. When nothing on screen belongs to the run's packages,
+        // the honest answer is that this picture is not the run's page — returning the topmost foreign window would
+        // hang the recognised text on an app the run may not act on, and the model would then be told its taps are
+        // on a page it can reach.
+        val window = observation.windows.lastOrNull {
+            it.type == WindowType.APPLICATION && it.pkg in packageNames
+        } ?: run {
+            lastOutcome = "no_window_for_packages"
+            log("ocr-fallback display=$displayId outcome=no_window_for_packages allowed=${packageNames.size}")
+            return null
+        }
+        // J6: a window screenshot is a picture of ONE window; it must be the window this view will read. The window
+        // chosen here is already the run's, so a frame of a different window means the screen changed between the
+        // capture and this read — its points describe a control that was never photographed.
+        if (frame != null && frame.windowId != 0 && frame.windowId != window.windowId) {
+            lastOutcome = "window_mismatch:${frame.windowId}!=${window.windowId}"
+            log("ocr-fallback display=$displayId outcome=window_mismatch frame=${frame.windowId} window=${window.windowId}")
+            return null
+        }
         val screen = ocrScreenOf(
             elements = observation.elements,
             window = window,
             width = sample.width,
             height = sample.height,
         )
+        // J1/J2: the picture's own size, the window's size and the crop's origin — the same geometry the vision path
+        // builds, so a scaled window picture gives one answer on both routes.
+        val (displayWidth, displayHeight) = size()
+        val geometry = if (frame != null) {
+            dev.pocketagent.agent.vision.FrameMapping.geometryOf(
+                pictureWidth = lastFacts?.width?.takeIf { it > 0 } ?: sample.width,
+                pictureHeight = lastFacts?.height?.takeIf { it > 0 } ?: sample.height,
+                displayWidth = displayWidth,
+                displayHeight = displayHeight,
+                originX = frame.originX,
+                originY = frame.originY,
+                windowWidth = frame.windowWidth,
+                windowHeight = frame.windowHeight,
+            )
+        } else {
+            null
+        }
         return when (val result = OcrView.build(
             stamp = observation.stampForPlan(),
             window = window,
             screen = screen,
             recognized = lines,
             capturedBlack = false,
+            geometry = geometry,
         )) {
             is OcrView.OcrResult.Readable -> {
                 lastOutcome = "readable lines=${result.lines.size} quality=${result.quality.quality?.wire ?: "unknown"}"
@@ -257,21 +445,34 @@ class TextScreenFallback(
         val REFUSED_BLOCKED_APP = dev.pocketagent.contracts.FrameSample.FrameRefusal("blocked_app")
         val REFUSED_SENSITIVE = dev.pocketagent.contracts.FrameSample.FrameRefusal("sensitive_field")
         val REFUSED_SECURE_CAPTURE = dev.pocketagent.contracts.FrameSample.FrameRefusal("secure_capture")
+
+        /**
+         * The outcome of a frame that showed a display drawing nothing.
+         *
+         * Its own word rather than `protected`: the owner has nothing to solve on a blank display, and the loop's
+         * reaction is to wait and capture again (PhoneGo 5283a24, MIT).
+         */
+        const val BLANK_OUTCOME = "blank"
+
+        /** The platform refused to photograph the window (FLAG_SECURE); the owner has to take over. */
+        const val PROTECTED_OUTCOME = "protected"
     }
 
-    /** True when the last failure was a screen that cannot be captured, which the owner must take over. */
+    /**
+     * True when the failure for *this* observation was a screen that cannot be captured.
+     *
+     * Per generation, not a latch: a secure page once seen must not make every later read look protected (VD-1124
+     * G6). `blankFor` and the loop's handback both ask about the observation in hand.
+     */
     @Volatile
+    private var protectedGeneration: Long = Long.MIN_VALUE
+
+    /** Whether the observation [generation] was refused because the window cannot be captured. */
+    fun protectedFor(generation: Long): Boolean = protectedGeneration == generation
+
+    /** The compatibility spelling for callers with no observation: true only while the last read said protected. */
     var protected: Boolean = false
         private set
-
-    /**
-     * True when the picture has no detail at all.
-     *
-     * A secure window captures as one flat colour — and so does a display that has not drawn yet, which is the
-     * case this must not confuse with it. The caller distinguishes them by whether a window exists at all; here
-     * only "every pixel is identical" is asserted, which is what FLAG_SECURE produces.
-     */
-    private fun isBlank(png: ByteArray): Boolean = blankPicture(png)
 }
 
 /** How long OCR may take, and when it is worth doing at all. */
@@ -280,42 +481,21 @@ data class OcrBudget(
     val waitMs: Long = 5_000L,
 )
 
-/** True when every sampled pixel of the picture is the same colour; false when it cannot even be decoded. */
-internal fun bitmapIsSingleColour(png: ByteArray): Boolean {
+/**
+ * Measures the frame once, on the bitmap the capture path just wrote.
+ *
+ * Null when the PNG cannot be decoded: an unreadable capture is neither flat nor blank, and guessing either way
+ * would refuse a page the owner can see. One decode answers both questions (flat colour for FLAG_SECURE, non-black
+ * share for a display that is drawing nothing) — the second decode is what this seam exists to avoid.
+ */
+internal fun bitmapFrameFacts(png: ByteArray): FrameFacts? {
     val bitmap = runCatching {
         android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size)
-    }.getOrNull() ?: return false
-    return runCatching { bitmap.isSingleColour() }.getOrDefault(false).also { bitmap.recycle() }
+    }.getOrNull() ?: return null
+    return runCatching {
+        FrameFacts.sample(bitmap.width, bitmap.height) { x, y -> bitmap.getPixel(x, y) }
+    }.getOrNull().also { bitmap.recycle() }
 }
-
-/**
- * True when the picture has no detail at all — what FLAG_SECURE gives a capturer.
- *
- * The first rule here was "every sampled pixel is identical", and it was wrong in a way a device found
- * immediately: a drawn settings page sampled on a 8x12 grid hit only its white background and its faint
- * divider shade, so a perfectly readable screen was refused as secure (2026-11-19, 5560). A secure capture is
- * *one* colour; a real page has tens, even when most of it is white. So the test is "almost nothing varies",
- * over many more points: a flat frame has one or two distinct values, and a page with a single line of text
- * has far more.
- */
-private fun android.graphics.Bitmap.isSingleColour(): Boolean {
-    if (width <= 0 || height <= 0) return true
-    val seen = HashSet<Int>()
-    // 40 x 60 = 2400 points: enough that a page's text and icons are hit, cheap enough for a 1080x2400 frame.
-    for (xi in 0 until 40) {
-        val x = xi * (width - 1) / 39
-        for (yi in 0 until 60) {
-            val y = yi * (height - 1) / 59
-            seen += quantise(getPixel(x, y))
-            // Three distinct shades is already a drawn screen; stop as soon as that is proven.
-            if (seen.size > 2) return false
-        }
-    }
-    return true
-}
-
-/** Drops the low bits: a gradient is one colour to the eye and must not count as detail. */
-private fun quantise(colour: Int): Int = colour and 0xF8F8F8
 
 
 /** The stamp a plan is built against, from the observation itself. */

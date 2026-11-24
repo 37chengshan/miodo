@@ -187,15 +187,58 @@ class OverlayHost(
         return on
     }
 
-    /** Whether [window] is this capsule and is letting touches through right now: same name, same rectangle. */
+    /**
+     * Whether [window] is this capsule and is letting touches through right now.
+     *
+     * A window title is not an identity: any accessibility service can add an overlay titled like ours, and the
+     * omission would then exclude *its* window from the hit test while leaving ours counted — a way to make the loop
+     * act on a screen it cannot see. So the owner is checked too: the window's own package must be this app. The
+     * rectangle stays as the last check, because it is what the exclusion actually needs to match.
+     */
     fun lets(window: android.view.accessibility.AccessibilityWindowInfo): Boolean {
         val v = view ?: return false
         if (params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0) return false
-        if (window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY || window.title?.toString() != TITLE) return false
+        if (window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return false
+        if (window.title?.toString() != TITLE) return false
+        // Identity, not a name. The package is read from the window's root, and on some platforms/older paths our
+        // own accessibility overlay's root is null — the earlier check then said "not ours", and a tap under the ball
+        // was refused as occluded. The window id our view reports is the durable fact: it is the platform's own id
+        // for this window, and it cannot be forged by another service the way a title or a rectangle can.
+        //
+        // `View#getAccessibilityWindowId` is hidden, so it is read reflectively; the public fallback is
+        // `createAccessibilityNodeInfo().windowId`, which the platform fills with the same id. The package is only a
+        // second opinion when an id is unavailable.
+        if (viewWindowId() != window.id) {
+            val pkg = runCatching { window.root?.packageName?.toString() }.getOrNull()
+            if (pkg != context.packageName) return false
+        }
         val loc = IntArray(2).also { v.getLocationOnScreen(it) }
         val at = android.graphics.Rect().also(window::getBoundsInScreen)
         return at == android.graphics.Rect(loc[0], loc[1], loc[0] + v.width, loc[1] + v.height)
     }
+
+    /**
+     * The accessibility window id of our own view, or -1 when this build cannot say.
+     *
+     * Two sources, both the platform's own answer: the hidden `getAccessibilityWindowId` (exact, no allocation) and
+     * the public `createAccessibilityNodeInfo().windowId` (allocates one node, always available since API 14). The
+     * reflection result is cached: the id changes only when the window is recreated.
+     */
+    private fun viewWindowId(): Int {
+        cachedWindowId?.let { return it }
+        val current = view ?: return -1
+        val fromHidden = runCatching {
+            android.view.View::class.java.getMethod("getAccessibilityWindowId").invoke(current) as Int
+        }.getOrNull()
+        val id = fromHidden ?: runCatching {
+            current.createAccessibilityNodeInfo()?.windowId ?: -1
+        }.getOrDefault(-1)
+        if (id > 0) cachedWindowId = id
+        return id
+    }
+
+    @Volatile
+    private var cachedWindowId: Int? = null
 
     private companion object {
         const val TITLE = "M0cCapsule"

@@ -108,6 +108,15 @@ class BallApprovalUi(private val service: M0cService) : ApprovalUi {
     fun hideStep() { stepStop = null; if (review == null && host.state.value is CapsuleState.Working) host.hide() }
 
     fun letThrough(on: Boolean): Boolean = host.letThrough(on)
+
+    /**
+     * Whether the approval question is on screen right now.
+     *
+     * A window screenshot never contains our card, but the card *covers* the page: a picture of the target window
+     * taken behind it would be the card's rectangle and the owner's unanswered question, so the capture is refused
+     * while this is true (VD-1124 E1). Nothing is hidden any more.
+     */
+    fun reviewCardVisible(): Boolean = review != null || host.state.value is CapsuleState.Review
     fun lets(window: android.view.accessibility.AccessibilityWindowInfo): Boolean = host.lets(window)
 
     private fun openApp() {

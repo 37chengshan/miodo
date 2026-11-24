@@ -2604,6 +2604,7 @@ class EngineSession(
                 }
                 val runFallback = textFallbackFor(
                     displayId,
+                    p.pkg,
                     // M01c: every capture the OCR path already takes also feeds the live still. A main-screen
                     // run gets no sink, so it can never mirror the owner's display.
                     onSample = if (screen.lease != null) {
@@ -2649,6 +2650,8 @@ class EngineSession(
                         null
                     },
                     handedOver = { handedOverTask != null },
+                    // A3: the capture path photographs the windows of the packages this run may act on, read live.
+                    installAllowed = { reader -> service.allowedForCapture = reader },
                     runId = runId,
                     observer = observer,
                     // The picture path: a page whose tree is withheld (Android 14's accessibilityDataSensitive) is
@@ -2664,6 +2667,10 @@ class EngineSession(
                             displayId = displayId,
                             leaseId = screen.lease?.leaseId.orEmpty(),
                             capturedAtMs = loopClock.now(),
+                            // H2: the run's live package set — installed by DisplayRun for the run's lifetime — so
+                            // a window screenshot has something to choose from, and the text path and the vision
+                            // path photograph the same window.
+                            packages = service.currentAllowedForCapture(),
                         )
                     },
                     visionLease = { screen.lease?.leaseId },
@@ -3343,12 +3350,23 @@ class EngineSession(
      */
     private fun textFallbackFor(
         displayId: Int,
+        pkg: String,
         onSample: ((dev.pocketagent.contracts.FrameSample) -> Unit)? = null,
     ): dev.pocketagent.agent.display.TextScreenFallback? {
         val service = engine() ?: return null
         return runCatching {
             dev.pocketagent.agent.display.TextScreenFallback(
-                capture = { service.captureTaskFrame(displayId) },
+                // E1: the frame carries the window its pixels came from. A main-screen capture is one window, so the
+                // OCR points must be moved by its origin before they can be tapped.
+                // A3: the packages the run may drive, read *now* — the set grows as evidence arrives, and a set taken
+                // once here would keep photographing the window of the app the run left.
+                captureFrame = { packages ->
+                    // The loop passes its live set; a caller that passes none (the vision path) still photographs the
+                    // run's own packet rather than every window on the display.
+                    service.captureScreenFrame(displayId, packages.ifEmpty { service.currentAllowedForCapture() })
+                },
+                // A secure window is a protected page, not an absent one: the loop hands it to the owner.
+                captureWasProtected = { service.lastCaptureWasProtected() },
                 // M02: "no picture" has a cause, and the log line that used to say only `no_capture` now names it.
                 captureRefusal = { service.taskFrameRefusal() },
                 ocr = dev.pocketagent.m0c.display.MlKitOcr(),

@@ -146,4 +146,46 @@ class EscapedAppTest {
         assertTrue("and which attempt it was: $moved", moved.contains("attempt=1"))
         assertNull("no failure is invented", logs.firstOrNull { it.contains("outcome=error") })
     }
+
+    // ---- the listing shapes a real device prints, and what happens at the cap ------------------------------
+
+    /** The exact rows `cmd activity stack list` printed on emulator-5554 (API 34), package on the child row. */
+    private val realListing = """
+        RootTask id=147 bounds=[0,0][1080,1920] displayId=0 userId=0
+          taskId=147: com.taobao.taobao/com.taobao.taobao.Main bounds=[0,0][1080,2400] userId=0 visible=true
+        RootTask id=1 bounds=[0,0][1080,2400] displayId=0 userId=0
+          taskId=146: com.google.android.apps.nexuslauncher/NexusLauncherActivity bounds=[0,0][1080,2400]
+        RootTask id=2 bounds=[0,0][1080,2400] displayId=0 userId=0
+          taskId=3: unknown bounds=[0,0][1080,2400] userId=0 visible=false
+    """.trimIndent()
+
+    @Test
+    fun theRealListingIsReadByPackageNotByChildId() {
+        // The parser has to attribute the child row's package to its root even though the numbers match here — and
+        // must still leave the home container (root 1 / child 146) and `unknown` tasks unattributed.
+        val roots = dev.pocketagent.m0c.display.TaskMove.rootTasks(realListing)
+        assertEquals(listOf(147, 1, 2), roots.map { it.id })
+        assertEquals("com.taobao.taobao", roots.single { it.id == 147 }.pkg)
+        assertNull("the home container is not attributed", roots.single { it.id == 1 }.pkg)
+        assertNull("nor an `unknown` task", roots.single { it.id == 2 }.pkg)
+    }
+
+    @Test
+    fun theRealEscapedListingIsPulledBackOnce() {
+        val subject = watcher()
+        val verdict = subject.judge(realListing)
+        assertEquals(EscapedApp.Verdict.PullBack(147, 1), verdict)
+        assertTrue("the attempt is logged with the package", logs.single().startsWith("vd-escape pkg=com.taobao.taobao attempt=1"))
+    }
+
+    @Test
+    fun theCapIsOneNumberForTheRunAndGaveUpIsWhatTheLoopSees() {
+        val subject = watcher()
+        repeat(EscapedApp.MAX_ATTEMPTS) { assertEquals(EscapedApp.Verdict.PullBack::class, subject.judge(realListing)::class) }
+        // Every mode ends the same way: GaveUp, which the caller turns into its existing handback. There is no second
+        // mechanism with a budget of its own.
+        assertEquals(EscapedApp.Verdict.GaveUp, subject.judge(realListing))
+        assertEquals("one capped line, not one per read", 1, logs.count { it.contains("outcome=capped") })
+        assertEquals("the attempt count is the cap, never above it", EscapedApp.MAX_ATTEMPTS, subject.attempts)
+    }
 }

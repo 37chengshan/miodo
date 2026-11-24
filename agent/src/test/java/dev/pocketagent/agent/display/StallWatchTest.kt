@@ -99,6 +99,23 @@ class StallWatchTest {
         assertEquals(StallVerdict.Stalled(StallKind.SAME_CALL), watch.record(call = "tap n0-1", screen = "settings/home"))
     }
 
+    @Test
+    fun `a blank screen is not a stall, however often it repeats`() {
+        // PhoneGo 5283a24 (MIT): a display drawing nothing (the moment after a task was moved) is not a screen the
+        // model failed to change. Counting it would end a run that was about to continue on a working screen.
+        val watch = StallWatch()
+        var verdict: StallVerdict = StallVerdict.Continue
+        repeat(12) { verdict = watch.record(call = "tap n0-1", screen = "blank", blank = true) }
+        assertEquals(StallVerdict.Continue, verdict)
+
+        // It also clears what came before: a blank screen interrupts the pattern rather than extending it.
+        repeat(5) { watch.record(call = "tap n0-1", screen = "settings/home") }
+        watch.record(call = "tap n0-1", screen = "blank", blank = true)
+        var after: StallVerdict = StallVerdict.Continue
+        repeat(5) { after = watch.record(call = "tap n0-1", screen = "settings/home") }
+        assertEquals("the five before the blank screen do not count after it", StallVerdict.Continue, after)
+    }
+
     // ---- what the loop does about it ------------------------------------------------------------------------
 
     @Test
