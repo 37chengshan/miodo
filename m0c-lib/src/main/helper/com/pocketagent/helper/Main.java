@@ -168,6 +168,22 @@ public final class Main {
      * Silent either way: the app reads this process's first line as its reply, so nothing may be printed before
      * "OK", and a missing API only means the old behaviour (a keyboard that shows), never a failed display.
      */
+    /**
+     * WindowConfiguration.WINDOWING_MODE_FULLSCREEN on one display.
+     *
+     * Ported from Mika `ShellService.kt:1703` (Apache-2.0). Only this display is touched; a failure is a log line,
+     * never a reason not to run — the app still works, it may just be laid out as a window.
+     */
+    private static void setFullscreenWindowingMode(int displayId) {
+        try {
+            Class<?> wmGlobal = Class.forName("android.view.WindowManagerGlobal");
+            Object wm = wmGlobal.getMethod("getWindowManagerService").invoke(null);
+            wm.getClass().getMethod("setWindowingMode", int.class, int.class).invoke(wm, displayId, 1);
+        } catch (Throwable t) {
+            emit("NOTE fullscreen-windowing failed: " + t.getClass().getSimpleName());
+        }
+    }
+
     private static void hideImeOn(int displayId) {
         try {
             Class<?> serviceManager = Class.forName("android.os.ServiceManager");
@@ -176,7 +192,14 @@ public final class Main {
             Object wm = Class.forName("android.view.IWindowManager$Stub")
                     .getMethod("asInterface", android.os.IBinder.class).invoke(null, binder);
             Method set = wm.getClass().getMethod("setDisplayImePolicy", int.class, int.class);
-            set.invoke(wm, displayId, 2 /* WindowManager.DISPLAY_IME_POLICY_HIDE */);
+            // Mika (ShellService.kt:1721, measured on Android 14): LOCAL keeps the keyboard on the agent's display
+            // and leaves the owner's screen alone, so it is tried first; HIDE is the old fallback for builds where
+            // LOCAL is ignored.
+            try {
+                set.invoke(wm, displayId, 0 /* DISPLAY_IME_POLICY_LOCAL */);
+            } catch (Throwable localRefused) {
+                set.invoke(wm, displayId, 2 /* DISPLAY_IME_POLICY_HIDE */);
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -235,37 +258,21 @@ public final class Main {
 
         Method setFlags = builderClass.getDeclaredMethod("setFlags", int.class);
         setFlags.setAccessible(true);
-        // PUBLIC puts the display in the default display group, where the home task renders on every
-        // member -- which is why a brand-new "empty" display showed the phone's home screen and
-        // looked like a mirror. VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP isolates it, but on the
-        // devices we tested an own-group display then renders nothing at all, so PUBLIC stays and
-        // the rule is: always launch something on the display.
-        int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC;
-        // The virtual display must not take the input focus away from the phone's own screen: when
-        // it did, the first tap on the app only restored focus instead of pressing the button.
-        try {
-            flags |= DisplayManager.class
-                    .getField("VIRTUAL_DISPLAY_FLAG_STEAL_TOP_FOCUS_DISABLED").getInt(null);
-        } catch (ReflectiveOperationException e) {
-            emit("NOTE steal_top_focus_disabled unavailable: " + e);
-        }
-        // The tasks on this display belong to the task that made it. When the display goes away the
-        // platform's default is to move them back to display 0 — so a task that just finished puts
-        // its app on top of whatever the owner was reading. This flag destroys that content instead,
-        // and it is a hidden one (1 << 8): a shell process may use it, an app may not.
+        // VD-1124 §2: Mika's flag set (ShellService.kt:1846-1898, Apache-2.0), not the old PUBLIC-only one. The two
+        // differences that matter on a device: OWN_DISPLAY_GROUP stops an empty display showing the phone's home
+        // screen, and OWN_FOCUS|STEAL_TOP_FOCUS_DISABLED stop the agent's screen taking the owner's focus.
         //
-        // The flag is reported either way. If a build ignores it, the app's release path still removes
-        // the display's tasks first (see TaskDisplay): two defences, and the log says which one ran.
-        try {
-            java.lang.reflect.Field destroy = DisplayManager.class
-                    .getField("VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL");
-            flags |= destroy.getInt(null);
-            emit("NOTE destroy_content_on_removal=1 flags=" + flags);
-        } catch (ReflectiveOperationException e) {
-            emit("NOTE destroy_content_on_removal unavailable: " + e);
+        // The trusted bits need ADD_TRUSTED_DISPLAY. Where the shell lacks it the platform refuses the whole create
+        // with SecurityException, so that exact refusal is retried untrusted (Mika retryWithoutTrust); every other
+        // failure is reported, never retried into a second half-made display.
+        int sdk = android.os.Build.VERSION.SDK_INT;
+        final DisplayFlags.Choice trustedChoice = DisplayFlags.build(sdk, true, DisplayFlags.platform());
+        final DisplayFlags.Choice untrustedChoice = DisplayFlags.build(sdk, false, DisplayFlags.platform());
+        setFlags.invoke(builder, trustedChoice.flags);
+        emit("NOTE display-flags " + trustedChoice);
+        if (!trustedChoice.missing.isEmpty()) {
+            emit("NOTE display-flags missing=" + trustedChoice.missing);
         }
-        setFlags.invoke(builder, flags);
-
         // canHostTasks is not a setter: DisplayManager derives it from the config. Without a
         // home-capable display, `am start --display N` creates a task that never becomes active,
         // windows stay focused=false/active=false, and an accessibility service gets a null root
@@ -300,6 +307,9 @@ public final class Main {
         Method build = builderClass.getDeclaredMethod("build");
         build.setAccessible(true);
         Object config = build.invoke(builder);
+        // Kept so the untrusted retry can be built from the same body (setFlags is the only difference).
+        final Object trustedConfig = config;
+        Object untrustedConfig = null;
 
         Class<?> globalClass = Class.forName("android.hardware.display.DisplayManagerGlobal");
         Method getInstance = globalClass.getDeclaredMethod("getInstance");
@@ -307,6 +317,7 @@ public final class Main {
         Object global = getInstance.invoke(null);
 
         VirtualDisplay display;
+        int usedFlags = trustedChoice.flags;
         try {
             Method create = findCreateVirtualDisplay(globalClass, config.getClass());
             create.setAccessible(true);
@@ -320,24 +331,61 @@ public final class Main {
             callArgs[0] = context;
             callArgs[2] = config;
             display = (VirtualDisplay) create.invoke(global, callArgs);
+            usedFlags = trustedChoice.flags;
         } catch (NoSuchMethodException | IllegalStateException e) {
             emit("ERROR no usable createVirtualDisplay: " + e);
             emit("ERROR candidates: " + describeCreateCandidates(globalClass));
             System.exit(4);
             return;
         } catch (java.lang.reflect.InvocationTargetException e) {
-            emit("ERROR createVirtualDisplay failed: " + e.getCause());
-            System.exit(4);
-            return;
+            // The trusted flag set was refused. Mika's rule: only a *permission* refusal is worth retrying without
+            // the trusted bits; anything else would fail the same way and must be reported.
+            if (DisplayFlags.retryWithoutTrust(e.getCause()) && untrustedChoice.flags != trustedChoice.flags) {
+                emit("NOTE display-flags trusted refused (" + e.getCause().getClass().getSimpleName()
+                        + "), retrying untrusted " + untrustedChoice);
+                setFlags.invoke(builder, untrustedChoice.flags);
+                untrustedConfig = build.invoke(builder);
+                try {
+                    Method create = findCreateVirtualDisplay(globalClass, untrustedConfig.getClass());
+                    create.setAccessible(true);
+                    Object[] callArgs = new Object[create.getParameterCount()];
+                    Class<?>[] paramTypes = create.getParameterTypes();
+                    for (int i = 0; i < paramTypes.length; i++) {
+                        if (paramTypes[i] == Context.class) callArgs[i] = context;
+                    }
+                    callArgs[0] = context;
+                    callArgs[2] = untrustedConfig;
+                    display = (VirtualDisplay) create.invoke(global, callArgs);
+                    usedFlags = untrustedChoice.flags;
+                } catch (Throwable second) {
+                    Throwable cause = second instanceof java.lang.reflect.InvocationTargetException && second.getCause() != null
+                            ? second.getCause() : second;
+                    emit("ERROR createVirtualDisplay failed untrusted: " + cause);
+                    System.exit(4);
+                    return;
+                }
+            } else {
+                emit("ERROR createVirtualDisplay failed: " + e.getCause());
+                System.exit(4);
+                return;
+            }
         }
         if (display == null) {
             emit("ERROR createVirtualDisplay returned null");
             System.exit(5);
         }
         ownedDisplay = display;
-        hideImeOn(display.getDisplay().getDisplayId());
-        emit("OK display=" + display.getDisplay().getDisplayId()
-                + " size=" + width + "x" + height);
+        // The retry path assigns `display` twice, so the lambdas below (heartbeat, frame listener) need a final
+        // handle to the display that actually exists.
+        final VirtualDisplay live = display;
+        int displayId = live.getDisplay().getDisplayId();
+        // VD-1124 §2 (Mika ShellService.kt:1703-1723): a new display defaults to freeform on some builds, which
+        // shrinks apps into windows and scales accessibility coordinates. Fullscreen is set before anything is
+        // launched, and the IME is kept on this display instead of popping up on the owner's screen.
+        setFullscreenWindowingMode(displayId);
+        hideImeOn(displayId);
+        emit("OK display=" + live.getDisplay().getDisplayId()
+                + " size=" + width + "x" + height + " flags=" + usedFlags);
         if (outputBroken) abandonBecauseOwnerGone("ok-line");
 
         // The display's only consumer is this ImageReader: screencap cannot resolve a display
@@ -435,7 +483,7 @@ public final class Main {
                 } catch (InterruptedException e) {
                     return;
                 }
-                if (!emit("HB " + display.getDisplay().getDisplayId())) {
+                if (!emit("HB " + live.getDisplay().getDisplayId())) {
                     abandonBecauseOwnerGone("heartbeat");
                     return;
                 }
