@@ -206,12 +206,11 @@ enum class TextKey {
     ReasonModelReply,
 
     /**
-     * "the model kept answering with words but never took an action".
+     * The model kept answering with words but never took an action (c15).
      *
-     * Candidate copy (approve or replace; it is not in a chat bubble yet):
-     *   en — "The model kept describing what it would do without doing anything, so I stopped it. Nothing was
-     *         changed on the phone."
-     *   zh — "模型一直只说要做什​么，却始终没有真正操作，所以我停下了。手机上什么都没变。"
+     * Candidate copy is in the c15 section of loop/specs/TOOLS-1124-REPORT.md rather than here: a Chinese literal
+     * in this file would be hard-coded user-facing text, which NoHardCodedCopyTest refuses — correctly, because the
+     * real sentences live in res/values and res/values-en.
      */
     ReasonModelNoAction,
 

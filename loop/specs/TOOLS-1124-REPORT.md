@@ -640,3 +640,47 @@ c13 的正文要求它，但 c13b 是「先做」的修正。这一批只做了 
   `SchedulesPage.kt:63-64` 仍然写着「手动创建/编辑还没有」。
 - 矩阵里 P1/P2 的未做项：`open_app` 的接线、`scroll_to` 的停止原因、`type` 失败的拼音建议、
   AppJumpPrompt 的结构化 hand-back（现在只是 deny-list + 矩阵记录）。
+
+## c15：模型只说话、不调工具（de0a15ee）
+
+**先读了参考再决定搬什么**：对照表在 `REF-MATRIX-1124.md` 第 11 节，含 `file:line` 与三份参考各自的规则。
+一句话结论：搬 PhoneGo 的「数一次 + 提醒一次 + 第二次以自己的原因收尾」（`phoneagent/core/agent.py:1612-1622`、
+`prompts.py:529`），加上 Mika 的「收尾原因是模型类失败、不是 stall」（`AgentLoop.kt:606-611`、`StopRules.kt:36`）；
+Poki 没有等价物（它把这件事交给外层 pi），已在矩阵里写明没查到可搬的。
+
+**改前**：`ReplyVerdict.GiveUp -> DisplayTool.Wait`。`Wait` 在 loop 里是「模型主动要求等一下」，会被算成一次对同一屏的
+**注视**；三次触顶 → `STRANDED`（"屏幕不再变化了"）。5560 的 run10 就是这样：0 动作、两次看屏、STRANDED，屏幕完好。
+
+**改后**（四个值一路到底，每一层都有自己的类型，不再靠注释区分）：
+
+| 层 | 值 |
+|---|---|
+| 规划 | `DisplayTool.NoAction`（`TalkOnly/Empty` 提醒一次、进下一次请求；`GiveUp` 出这个） |
+| 步骤 | `DisplayStepResult.NoAction`（不是 `Wait`，所以不进 `identical` 计数；也不再是 `Refresh`） |
+| 收尾 | `LoopHandback.MODEL_NO_ACTION`（不是 `STRANDED`、不是 `ENGINE`） |
+| 文案 | `TextKey.ReasonModelNoAction` + `CardModelNoActionShort`，`res/values`（zh）与 `res/values-en`（en）各一条；卡片还给了 `ModelSuggestion.ModelAndKey`（换模型是同一条出路） |
+
+**测试**（`TalkOnlyTurnTest`，6 个，真 `DisplayAgentLoop` + 真 `ModelDisplayPlanner` + 假 `ChatClient` 按脚本返回无 tool
+call 的 `Turn`）：只说话→`MODEL_NO_ACTION` 且 0 动作；说一句后动手→继续跑并 `Done`；提醒进下一次请求且只有一次；只说话
+**不**累积成 STRANDED；普通文字**绝不**当答案（`Done`/`Ask` 都不是）；`wait` 语义不变；无尽说话者在 budget 之前就被自己的界收掉。
+
+**变异**（每条都红）：
+
+| 变异 | 红 |
+|---|---|
+| `GiveUp` 退回 `DisplayTool.Wait`（原始 bug） | 4 |
+| `MODEL_NO_ACTION` 收尾改回 `STRANDED` | 4 |
+| 提醒从不写进 pending（`theReminderIsInTheNextRequestAndOnlyOnce`） | 1 |
+| 去掉「提醒过就放弃」的上界（无尽说话跑到 budget） | 2 |
+
+写测试时踩到的两个**假件的错**（不是代码的错，都改在假件里）：脚本里的固定 ref 永远解析不到（refs 每次读新铸），
+以及假屏幕固定 label 会触发被测的那条 stall 规则——后者正是 `wait` 那条测试要页面变动的原因。
+
+**候选文案**（主控要的，不进聊天气泡；已写进资源，可替换）：
+
+- **zh**：`模型一直只说要做什​么，却始终没有真正操作，所以我停下了。手机上什么都没变`
+  卡片短句：`模型没有动手`
+- **en**：`the model kept describing what it would do without doing anything, so I stopped it. Nothing was changed on the phone`
+  卡片短句：`The model did not act`
+
+**没验证**：真模型上「多次只说话」的复现（没有 key，按规格不碰）；5560 上没有重跑。
