@@ -2631,6 +2631,9 @@ class EngineSession(
                     rebuildEngineFor = { target ->
                         rebuildEngineFor(target, service, displayId, runId)
                     },
+                    // c13c K2: what `open_app` just confirmed in front, for the loop's next read to adopt.
+                    takePendingOpen = { takePendingOpen() },
+                    neverAdopted = neverAdopted,
                     sendOutcome = settlement.wrap(::finishSend),
                     planner = plannerForLoop,
                     displayId = displayId,
@@ -3127,8 +3130,16 @@ class EngineSession(
             Log.w("EngineSession", "package switch refused: $pkg is on the blocklist")
             return null
         }
-        if (apps(pkg) is InstalledApps.Result.Refused) {
-            Log.w("EngineSession", "package switch refused: $pkg is not launchable here")
+        // c13c K1: **not** `apps(pkg)` (InstalledApps.resolve). That answers "can this be started from the launcher",
+        // and a settings sub-activity — `com.google.android.settings.intelligence` and friends — has no launcher
+        // icon. Requiring one refused the swap for exactly the package A1–A3 was written for, which brought the
+        // original bug back: the screen was readable and the run ended anyway.
+        //
+        // The launcher question belongs to `open_app`'s *launch*, which still asks it. All that matters here is
+        // whether this package may be acted on at all: not blocked, not the launcher/IME/our own UI. The loop's
+        // AllowedPackages applies the same rules before it ever asks for a swap.
+        if (dev.pocketagent.agent.display.AllowedPackages.refuses(pkg, context.packageName, neverAdopted)) {
+            Log.w("EngineSession", "package switch refused: $pkg is never a task's app")
             return null
         }
         // c13: nothing pending on the old engine may be left hanging. A wait for an approval on the app being left is
@@ -3378,21 +3389,69 @@ class EngineSession(
      * swap engines. That swap is `rebuildEngineFor`, and it has no caller in the loop yet (b11 D2a). Until it does,
      * this returns false on a switch the loop cannot follow, rather than pretending the model is now in the new app.
      */
+    /**
+     * `open_app` mid-run (c13 / c13c K2, K5).
+     *
+     * Returns true only once [pkg] is really in front on this run's display. The launch is asynchronous — a cold
+     * start has a process to start and a first window to draw — so a single read right after `launch` reports "not
+     * there yet" for an app that is about to open, and the old code turned that into a permanent refusal ("Do not
+     * retry"). It polls instead, with a bound, and stops polling when the owner presses Stop.
+     *
+     * K2: a true answer also tells the allowed set to *expect* this package, because the loop's own adoption rule
+     * asks for evidence of a switch caused by a physical action, and this is not one (it is a tool call inside a
+     * model turn, and the evidence window is two seconds).
+     */
+    /**
+     * The packages this session may never act on, read from the phone once (c13c K7).
+     *
+     * A lazy read rather than a field set at construction: the enabled IME list changes when the owner switches
+     * keyboards, and a value captured at startup would go stale on the one phone whose IME matters.
+     */
+    private val neverAdopted: Set<String> by lazy {
+        dev.pocketagent.agent.display.AllowedPackages.neverAdopted(
+            own = context.packageName,
+            homeHandlers = InstalledApps(context).homeHandlers(),
+            imePackages = InstalledApps(context).enabledInputMethods(),
+        )
+    }
+
+    /** The `open_app` the loop's next read still has to confirm (c13c K2). */
+    @Volatile private var pendingOpenPkg: String? = null
+
+    /** Read-and-clear for the loop's adoption rule: the package is handed over exactly once (c13c K2). */
+    internal fun takePendingOpen(): String? = pendingOpenPkg.also { pendingOpenPkg = null }
+
     private fun openAppDuringRun(pkg: String): Boolean {
         if (pkg.isBlank()) return false
         val plan = plan ?: return false
         val display = runDisplay
-        val attempt = launchTargetFromForeground(plan.copy(pkg = pkg), expectedDisplay = display)
+        val attempt = launchTargetFromForeground(plan.copy(pkg = pkg), expectedDisplay = display, confirm = false)
         if (attempt is dev.pocketagent.agent.LaunchAttempt.Refused) {
             Log.w("EngineSession", "open_app refused pkg=$pkg cause=${attempt.reason} detail=${attempt.detail}")
             return false
         }
-        // The proof, read from the device: the app the model named is the one in front on this run's display.
-        val front = runCatching { engine()?.frontPackageOnDisplay(display) }.getOrNull()
-        val inFront = front == pkg
-        Log.i("EngineSession", "open_app pkg=$pkg display=$display front=$front inFront=$inFront")
-        return inFront
+        // The proof, polled: the app the model named is the one in front on this run's display.
+        val deadline = clock() + OPEN_APP_WAIT_MS
+        var front: String? = null
+        while (clock() < deadline) {
+            // Stop is the owner's veto and applies to a launch in progress as much as to an action.
+            if (!busy) {
+                Log.i("EngineSession", "open_app pkg=$pkg display=$display stopped while waiting for the launch")
+                return false
+            }
+            front = runCatching { engine()?.frontPackageOnDisplay(display) }.getOrNull()
+            if (front == pkg) {
+                pendingOpenPkg = pkg
+                Log.i("EngineSession", "open_app pkg=$pkg display=$display inFront=true")
+                return true
+            }
+            Thread.sleep(OPEN_APP_POLL_MS)
+        }
+        Log.i("EngineSession", "open_app pkg=$pkg display=$display front=$front inFront=false waited=${OPEN_APP_WAIT_MS}ms")
+        return false
     }
+
+
 
     /** One line for how the run ended, from [LoopOutcome] so both languages have it. */
     private fun finishRun(
@@ -4738,6 +4797,10 @@ class EngineSession(
     }
 
     companion object {
+        /** How long an `open_app` may take to reach the front before the model is told it did not (c13c K5). */
+        private const val OPEN_APP_WAIT_MS = 6_000L
+        private const val OPEN_APP_POLL_MS = 200L
+
         const val ACTION_AGENT_EVENT = "dev.pocketagent.m0c.AGENT_EVENT"
 
         /** M08b: where the send outcomes live, next to the rest of the app's own prefs files. */

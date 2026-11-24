@@ -30,6 +30,30 @@ class InstalledApps(private val context: Context) {
     }
 
     /**
+     * The phone's **actual** launcher packages (c13c K7).
+     *
+     * `NEVER_ADOPTED` hard-codes the AOSP ids, which is right on the emulator and wrong on the phone: vivo's HOME
+     * handler is not `com.android.launcher3`, and adopting the owner's home screen means acting on the phone rather
+     * than on a task's app. The session asks here instead of guessing.
+     */
+    fun homeHandlers(): Set<String> = runCatching {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        context.packageManager.queryIntentActivities(intent, 0)
+            .mapNotNull { it.activityInfo?.packageName }
+            .toSet()
+    }.getOrDefault(emptySet())
+
+    /**
+     * The enabled input methods (c13c K7), for the same reason as [homeHandlers]: an IME is drawn over the task and
+     * a hard-coded Latin keyboard id is not the one a Chinese phone uses.
+     */
+    fun enabledInputMethods(): Set<String> = runCatching {
+        val manager = context.getSystemService(Context.INPUT_METHOD_SERVICE)
+            as? android.view.inputmethod.InputMethodManager
+        manager?.enabledInputMethodList?.map { it.packageName }?.toSet().orEmpty()
+    }.getOrDefault(emptySet())
+
+    /**
      * The package for the app the owner named, replacing the plan's guess.
      *
      * This is Poki's `find_app` rebuilt for Android (INV-POKI #9). The planner used to write `pkg` itself, and a

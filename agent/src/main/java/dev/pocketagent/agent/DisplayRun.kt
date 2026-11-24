@@ -46,6 +46,14 @@ internal class DisplayRun(
      * Both null for a run with no device layer (a replay, a preview, a run on the owner's own screen): the loop then
      * has nothing to watch and behaves exactly as before.
      */
+    /**
+     * c13c K2: the `open_app` the session's launch seam has confirmed in front, for the loop to adopt on its next
+     * read. Read-and-clear, because the confirmation is one-shot. Null (the default: a replay, a test) means nothing
+     * is ever expected.
+     */
+    private val takePendingOpen: (() -> String?)? = null,
+    /** c13c K7: this phone's launcher and IME packages, so the loop never adopts them. */
+    private val neverAdopted: Set<String>? = null,
     private val listTasks: (() -> List<dev.pocketagent.m0c.display.TaskMove.RootTask>?)? = null,
     private val moveTask: ((Int) -> dev.pocketagent.m0c.display.TaskMove.MoveOutcome)? = null,
     /** True while a hand-over is in progress: the app being on the owner's screen is then intended. */
@@ -177,6 +185,8 @@ internal class DisplayRun(
             budgetMeter = budgetMeter,
             // c13 a: the swap happens on the loop's thread, between two of its turns, so the engine this run submits
             // through can change without two threads disagreeing about which one is current.
+            pendingOpen = takePendingOpen,
+            neverAdopted = neverAdopted,
             swapEngineFor = rebuildEngineFor?.let { rebuild ->
                 { pkg ->
                     val next = rebuild(pkg)

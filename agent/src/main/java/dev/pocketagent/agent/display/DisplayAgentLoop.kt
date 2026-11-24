@@ -403,6 +403,30 @@ internal class DisplayAgentLoop(
      * A suspend function because the host rebuilds an engine; null keeps every existing caller and test unchanged.
      */
     private val swapEngineFor: (suspend (pkg: String) -> Boolean)? = null,
+    /**
+     * A package `open_app` has just succeeded with, waiting for the next read to confirm it (c13c K2).
+     *
+     * The planner cannot record it: it is built before this loop exists. The session's `open_app` path leaves the
+     * package here, and the loop hands it to the adoption rule on its next read — once, and still subject to seeing
+     * the package in front with content. Null (the default) is every existing caller and test.
+     */
+    private val pendingOpen: (() -> String?)? = null,
+    /** Clears the pending launch once it has been handed over or given up on (c13c K2). */
+    private val clearPendingOpen: (() -> Unit)? = null,
+    /**
+     * The packages this phone must never act on: its actual HOME handlers and enabled IMEs (c13c K7).
+     *
+     * Null (the default) falls back to the AOSP ids, which is right for a test and wrong for a vivo phone.
+     */
+    private val neverAdopted: Set<String>? = null,
+    /**
+     * The package the current engine is bound to (c13c K3).
+     *
+     * Defaults to this loop's own [packageName]: the run starts bound to the app the task is about. A swap updates
+     * it, which is what lets A → B → A come back — the allowed set cannot answer this, because it says what may be
+     * *acted on*, not what the gate is currently *looking at*.
+     */
+    private var enginePackage: String? = packageName,
 ) {
     private val elapsed = PausableClock(clock)
 
@@ -434,6 +458,9 @@ internal class DisplayAgentLoop(
     private val allowedPackages = AllowedPackages(
         target = packageName,
         ownPackage = ownPackage,
+        // c13c K7: the phone's own launcher and enabled IMEs, when the session could ask. Null keeps the AOSP
+        // fallback for every caller that has no package manager (tests, replays).
+        never = neverAdopted,
     )
 
     /** M06b: the proven frame for the current turn, if this turn is a vision-only screen. */
@@ -620,6 +647,8 @@ internal class DisplayAgentLoop(
          * Cleared on a package switch (the field belonged to the old app) and when `open_app` moves the run.
          */
         var lastTypedElement: Element? = null
+        // What the engine is bound to right now; a swap inside the loop reassigns it (c13c K3).
+        fun enginePkg(): String? = enginePackage
         // When the current run of unreadable screens started, in budget time. Null means "the screen is
         // readable"; the first screen after launch gets a much longer allowance than a mid-run transition.
         var blindSince: Long? = null
@@ -688,6 +717,13 @@ internal class DisplayAgentLoop(
             // here". A planned switch therefore clears both — the reads a launch takes must not count as the model
             // failing to make progress, or a legitimate cross-app run would end STALLED.
             val watch = screenWatch ?: ScreenWatch(ScreenRoute.of(observation)).also { screenWatch = it }
+            pendingOpen?.invoke()?.let { wanted ->
+                allowedPackages.expect(wanted, displayId)
+                // The launch arrived: this read is the arrival. The watch is told *before* it classifies, because a
+                // rebuilt backend is a new incarnation and would otherwise read as "the run lost its screen"
+                // (c13c K2 — the reason the first `open_app` looked like it never connected).
+                watch.planSwitch()
+            }
             when (watch.classify(ScreenRoute.of(observation))) {
                 ScreenChange.Lost -> return LoopResult.HandedBack(LoopHandback.NO_VIEW)
                 ScreenChange.Planned -> {
@@ -704,20 +740,48 @@ internal class DisplayAgentLoop(
             // and it is deliberately evidence-gated: see AllowedPackages for why the owner's own switch is not ours.
             // Nothing here relaxes admission or the blocklist; both answer "can this be read" before we ask "may this
             // run act on it".
-            allowedPackages.adoptable(observation, displayId)?.let { adopted ->
+            // c13c K2: the session's `open_app` succeeded and named a package. Hand it to the adoption rule now, on
+            // the read that is about to be checked — the rule still has to see the package in front with content.
+            // **Not** consumed here: `open_app` returns once the app is in front, but the read the loop takes next
+            // can still race a first frame. The expectation stays until the package is actually seen (below), so a
+            // read that arrives early does not throw the confirmation away — that race is exactly how the original
+            // version never adopted anything.
+            var swappedThisIteration = false
+            allowedPackages.needsSwitchTo(observation, displayId, enginePkg())?.let { adopted ->
                 // The order matters (c13 a): adopt only once the new package is *confirmed in front*, which is what
                 // `adoptable` proves, and swap the gate **before** the next action so nothing is planned against the
                 // old engine's `targetPackage`.
                 val swap = swapEngineFor
-                val swapped = if (swap == null) true else runCatching { swap(adopted) }.getOrDefault(false)
+                // Same package: the engine is already bound to it, so there is nothing to rebuild (c13c K3). This is
+                // also what keeps a repeated `open_app` confirmation from tearing down a healthy engine.
+                val swapped = if (swap == null || adopted == enginePkg()) {
+                    true
+                } else {
+                    runCatching { swap(adopted) }.getOrDefault(false)
+                }
                 if (!swapped) {
                     // Not adopted: acting here would go through an engine that still believes it is in the old app.
                     // The model is told, and the loop's own refusal path (the view will not build for a package the
                     // run may not act on) ends the run honestly rather than acting on a screen nothing gates.
                     nudge = "opened $adopted, but I could not take over that app's screen; ask the owner or finish"
                     DisplayPlanningView.logger("allow-adopt refused pkg=$adopted display=$displayId")
+                    allowedPackages.clearExpected()
                 } else {
                     allowedPackages.adopt(adopted)
+                    allowedPackages.clearExpected()
+                    clearPendingOpen?.invoke()
+                    swappedThisIteration = true
+                    enginePackage = adopted
+                    // A switch this run adopted is a switch it made — whether it asked for it (`open_app`) or caused
+                    // it (a tap that opened another activity). The route watch must be told that the *next* read is
+                    // an arrival rather than a loss.
+                    //
+                    // Only when the watch is already settled on an older route: telling it again on a route it
+                    // already accepted would spend a fresh two-read grace period on every adoption and hide a real
+                    // stall (CrossPackageLoopTest catches exactly that).
+                    if (screenWatch?.route()?.sameScreenAs(ScreenRoute.of(observation)) != true) {
+                        screenWatch?.planSwitch()
+                    }
                     // The field belonged to the app this run just left; its identity can never match the new app's
                     // tree. Same for the observation the next turn must re-take.
                     lastTypedElement = null
@@ -726,6 +790,18 @@ internal class DisplayAgentLoop(
                     // the owner never asked to read (VIVO F9).
                     DisplayPlanningView.logger("allow-adopt pkg=$adopted display=$displayId")
                 }
+            }
+
+            // c13c K4: the swap just replaced the engine, and `observation` was read through the *old* one. Building
+            // the view from it would plan against a tree the new engine never saw — and submitting it would send an
+            // action whose target ref does not exist for the engine that now holds the gate. Read again, now that the
+            // engine is bound to the new package, and use that.
+            if (swappedThisIteration) {
+                val fresh = settle()
+                if (fresh == null) {
+                    return LoopResult.HandedBack(LoopHandback.ENGINE, "observation_unreadable_after_switch")
+                }
+                observation = fresh
             }
 
             // Something that is not the task's app is drawn over it: reported once, and never counted as one of

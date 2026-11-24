@@ -35,13 +35,28 @@ class AllowedPackages(
     target: String,
     private val ownPackage: String? = null,
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * The packages this run may never act on (c13c K7).
+     *
+     * Defaults to the hard-coded set — the AOSP launcher and keyboards, SystemUI, our own app — which is right on the
+     * emulator. A session that can ask the platform passes the phone's **actual** HOME handlers and enabled IMEs
+     * through [neverAdopted]; vivo's launcher is not `com.android.launcher3`, and a hard-coded list would let the
+     * agent adopt the owner's home screen on the one phone this is built for.
+     */
+    never: Set<String>? = null,
 ) {
+    /** The one rule every adoption path consults: never this, never a blocked app. */
+    private val neverAdopted: Set<String> = never ?: hardRefused(ownPackage)
+
     private val allowed = linkedSetOf<String>().also { if (target.isNotBlank()) it += target }
 
     /** The action evidence one switch may use: when our last physical action was dispatched, and on which display. */
     private data class Evidence(val atMs: Long, val displayId: Int)
 
     private var evidence: Evidence? = null
+
+    /** Whether [pkg] may never be a task's app, whatever the evidence (c13c K1: banks included, by one rule). */
+    fun refuses(pkg: String): Boolean = pkg in neverAdopted || dev.pocketagent.engine.AppBlocklist.blocked(pkg)
 
     /** Every package this run may currently act on, in adoption order. */
     fun current(): Set<String> = allowed.toSet()
@@ -59,6 +74,85 @@ class AllowedPackages(
     fun noteDispatched(toolName: String, displayId: Int) {
         if (toolName !in HANDOVER_TOOLS) return
         evidence = Evidence(clock(), displayId)
+    }
+
+    /**
+     * A package `open_app` has just opened, waiting for the next read to confirm it is in front (c13c K2).
+     *
+     * Why this exists: `adoptable` asks for evidence that one of *our physical actions* caused a switch, and the
+     * evidence window is two seconds. `open_app` is not a physical action — it is a tool call the planner makes inside
+     * a model turn, which takes six to eight seconds — so on the owner's screen the evidence had always expired, and
+     * a first-turn `open_app` had none at all. The package therefore never got adopted and every cross-app task died
+     * at the view. The loop is told the package directly instead; the next read still has to confirm it.
+     *
+     * One-shot, with a deadline: a launch that never came to the front must not leave the run authorised to follow
+     * that package hours later.
+     */
+    private data class Pending(val pkg: String, val displayId: Int, val atMs: Long)
+    private var pending: Pending? = null
+
+    /** Record that the run asked for [pkg] and it is expected on [displayId]. */
+    fun expect(pkg: String, displayId: Int) {
+        if (pkg.isBlank()) return
+        pending = Pending(pkg, displayId, clock())
+    }
+
+    /**
+     * The adoption decision for this read, given [activePkg] — the package the current engine is bound to (c13c K3).
+     *
+     * Three rules, in this order:
+     *  1. **A pending `open_app`**: adopt only that package, only on that display, only while it is fresh, and only
+     *     once it is really in front with content.
+     *  2. **The front is not the engine's package**: an app the run already knows (A → B → A) needs the engine moved
+     *     back, so "already allowed" must not mean "no swap needed". The allowed set says what may be acted on; the
+     *     engine says what it is currently bound to, and those are different questions.
+     *  3. **Anything else**: the old evidence rule.
+     */
+    fun needsSwitchTo(observation: Observation, displayId: Int, activePkg: String?): String? {
+        pending?.let { p ->
+            if (clock() - p.atMs > PENDING_WINDOW_MS) {
+                pending = null
+                return null
+            }
+            if (p.displayId != displayId) return null
+            val seen = attainable(observation, displayId, p.pkg) ?: return null
+            // Already bound to it: the launch confirmed where the engine already is. A rebuild would build the same
+            // engine again — and, worse, discard the pending approval and the recipient ref for no reason.
+            return seen.takeIf { it != activePkg }
+        }
+        val front = readableForeground(observation, displayId) ?: return null
+        if (front == activePkg) return null
+        // Rule 2: it is in front and it is not what the engine is bound to. If it is one this run may act on, the
+        // engine has to move; if it is new, the evidence rule below decides whether it may join.
+        if (front in allowed) return front
+        return adoptable(observation, displayId)
+    }
+
+    /**
+     * Whether [observation] shows [pkg] in front, readable, on [displayId] — the launch's own proof (c13c K2).
+     */
+    fun attainable(observation: Observation, displayId: Int, pkg: String): String? {
+        val front = readableForeground(observation, displayId) ?: return null
+        if (front != pkg) return null
+        if (refuses(pkg)) return null
+        return pkg
+    }
+
+    /** The foreground application package when it is readable on [displayId], else null. */
+    private fun readableForeground(observation: Observation, displayId: Int): String? {
+        if (observation.displayId != displayId) return null
+        val safe = observation.withoutBlockedApp()
+        val window = ObservationFacts.foregroundWindow(safe) ?: return null
+        if (window.type != WindowType.APPLICATION) return null
+        val pkg = window.pkg
+        if (pkg.isBlank()) return null
+        val inWindow = safe.elements.count { it.pkg == pkg && it.windowId == window.windowId && it.visible }
+        return pkg.takeIf { inWindow > 0 }
+    }
+
+    /** Clears the pending launch once it has been acted on (or given up on). */
+    fun clearExpected() {
+        pending = null
     }
 
     /**
@@ -86,8 +180,7 @@ class AllowedPackages(
         // planning against an empty tree. Content decides; a package name only ranks.
         val inWindow = safe.elements.count { it.pkg == pkg && it.windowId == window.windowId && it.visible }
         if (inWindow == 0) return null
-        if (pkg == ownPackage) return null
-        if (pkg in NEVER_ADOPTED) return null
+        if (refuses(pkg)) return null
         // On a virtual display the owner cannot be tapping, so our own action's display is the whole rule: the same
         // display proves the gesture went there and not to the owner's screen.
         if (displayId != OWNER_DISPLAY) {
@@ -111,12 +204,42 @@ class AllowedPackages(
      */
     fun adopt(pkg: String): Boolean {
         val id = pkg.trim()
-        if (id.isEmpty() || id in NEVER_ADOPTED || id == ownPackage) return false
-        if (dev.pocketagent.engine.AppBlocklist.blocked(id)) return false
+        if (id.isEmpty() || refuses(id)) return false
         return allowed.add(id)
     }
 
     companion object {
+        /**
+         * The packages a task may **never** act on, whatever is in front (c13c K1/K7).
+         *
+         * [own] is this app's own package. The rest is: the phone rather than an app (the launcher, SystemUI), an IME
+         * drawn over the task, and — in the default set below — the AOSP launcher and keyboard ids, which a OEM
+         * build may not use. A session that knows the real HOME handler and the enabled IMEs passes them through
+         * [neverAdopted]; this function is the fallback for a host that has no package manager.
+         */
+        fun hardRefused(own: String?, extra: Set<String> = emptySet()): Set<String> =
+            NEVER_ADOPTED + extra + listOfNotNull(own?.takeIf { it.isNotBlank() })
+
+        /**
+         * Whether [pkg] may never be a task's app, from any caller (c13c K1).
+         *
+         * The blocklist belongs here beside the launcher/IME/own rules: the session's swap check and the loop's
+         * adoption rule have to reach the same verdict, and two copies of "is this refusable" is how a bank got
+         * adopted once already.
+         */
+        fun refuses(pkg: String, own: String?, never: Set<String>? = null): Boolean =
+            pkg in (never ?: hardRefused(own)) || dev.pocketagent.engine.AppBlocklist.blocked(pkg)
+
+        /**
+         * The set for a device: the defaults, plus the phone's actual launcher and IMEs (c13c K7).
+         *
+         * The AOSP ids are not the vivo ones, and a hard-coded list of "desktop and keyboard packages" is the kind of
+         * thing that is right on the emulator and wrong on the phone. The session answers these two questions from
+         * the platform and passes the answer here.
+         */
+        fun neverAdopted(own: String?, homeHandlers: Collection<String>, imePackages: Collection<String>): Set<String> =
+            hardRefused(own, (homeHandlers + imePackages).filter { it.isNotBlank() }.toSet())
+
         /** The owner's own screen: the only display where someone else is also acting. */
         const val OWNER_DISPLAY = 0
 
@@ -144,6 +267,9 @@ class AllowedPackages(
          * than an app; an IME is drawn over the task; and our own package is the one the gate's own-UI rules exist to
          * keep the agent away from.
          */
+        /** How long an `open_app`'s confirmation may take. A cold start plus a first frame is seconds, not minutes. */
+        internal const val PENDING_WINDOW_MS = 20_000L
+
         internal val NEVER_ADOPTED = setOf(
             "com.android.systemui",
             "com.google.android.apps.nexuslauncher",

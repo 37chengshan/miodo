@@ -122,16 +122,24 @@ class DisplayPlanningView private constructor(
      * position, and their boxes differ. Returned as a list on purpose: more than one match is a fact the caller has to
      * handle (abstain), not something to resolve by taking the first.
      */
-    fun matchingTargets(previous: Element): List<ActionTarget> = targets.entries
-        .filter { (_, element) ->
+    fun matchingTargets(previous: Element): List<ActionTarget> {
+        // c13c K6: bounds are a **tie-breaker**, not a condition. They used to be required, and the keyboard opening
+        // after a SetText moves the whole page up — so on the very next read the field that was just typed into had
+        // zero matches and the loop abstained (KeyNeedsField) on the field it had itself just filled. The parts a
+        // re-read preserves are package, window, view id and role; when that set still has more than one member (two
+        // editable rows sharing all four), position is what separates them. More than one even then means abstain.
+        val byIdentity = targets.entries.filter { (_, element) ->
             element.pkg == previous.pkg &&
                 element.windowId == previous.windowId &&
                 element.ref == previous.ref &&
-                element.role == previous.role &&
-                element.bounds == previous.bounds
+                element.role == previous.role
         }
-        .map { target(it.key) }
-        .filterNotNull()
+        if (byIdentity.size <= 1) return byIdentity.map { target(it.key) }.filterNotNull()
+        return byIdentity
+            .filter { (_, element) -> element.bounds == previous.bounds }
+            .map { target(it.key) }
+            .filterNotNull()
+    }
 
     fun target(ref: String): ActionTarget? = targets[ref]?.let { element ->
         ActionTarget(
@@ -488,7 +496,17 @@ sealed interface DisplayTool {
      * A separate tool rather than `scroll` repeated by the model: the loop is read → swipe → read, and a model
      * doing it by hand spends a turn per swipe and can act on a screen it has not read since the move.
      */
-    data class ScrollTo(val text: String, val maxSwipes: Int = 12) : DisplayTool
+    /**
+     * Scroll until [text] is on screen (c14), in [direction], for at most [maxSwipes] swipes.
+     *
+     * [direction] is where the *content* goes, the same convention as `scroll` — "down" (FORWARD) means look further
+     * down the page. A model that needs to look up passes BACKWARD.
+     */
+    data class ScrollTo(
+        val text: String,
+        val maxSwipes: Int = 12,
+        val direction: ScrollDirection = ScrollDirection.FORWARD,
+    ) : DisplayTool
 
     /**
      * Wait until the text is on screen, or gone from it.

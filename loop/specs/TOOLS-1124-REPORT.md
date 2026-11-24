@@ -485,6 +485,41 @@ wait-owner rule=scroll_failed reason=none targetRef=com.android.settings:id/sear
     后一个的 targets 以另一批 minted ref 为键），不是产品逻辑；产品里 loop 沿用同一 observation 的 view，比较能成立。
     相邻三条测试覆盖了决策本身（唯一字段 / 两个字段 / 字段消失）。没有为了让测试变绿去放宽产品代码。
 
+### c13c：ef46080 不合，K1–K7（sha `__SHA__`）
+
+`ef46080` 的 c13 被主控判为不合，逐条改。**每一条都有对应测试**；变异结果单独写在最下面，包括没杀死的。
+
+| # | 主控的发现 | 改法 |
+|---|---|---|
+| **K1** | swap 对所有 adoptable 的包都要求 `rebuildEngineFor` 成功，而它用 `InstalledApps.resolve` → 没有桌面图标的包（`com.google.android.settings.intelligence`）被拒，A1–A3 的原始故障回来了 | 去掉 launcher 检查。引擎切换只查 NEVER_ADOPTED / blocklist / 自己。launcher 检查只留在 `open_app` 的**启动**。`AllowedPackages.refuses(pkg, own, never)` 一处规则，session 和 loop 共用（之前是两份） |
+| **K2** | `open_app` 根本没接上：`noteDispatched` 只在物理动作派发后调用，`open_app` 在 planner 子调用里，成功后无人记证据；2 秒窗口永远覆盖不了 6–8 秒的模型调用 | 新增 `AllowedPackages.expect/needsSwitchTo/attainable`：session 确认前台后记 pending 包 + display，loop 下一次读到它在前台（同 display、APPLICATION、有元素）才 adopt。一次性、20 秒超时。**并且**：pending 到达时 `watch.planSwitch()` —— 实测这一条不修，换完引擎的第一次读被判成「app 走了」，run 直接 `NO_VIEW` 结束（就是报告里「看起来根本没连上」的原因） |
+| **K3** | A→B→A 不换回：`adoptable` 对已在 allowed 的包返回 null，引擎停在 B | 判据改成「前台包 ≠ 当前引擎的包」；同包不重建（`adopted == enginePkg()` 直接算成功） |
+| **K4** | 换完引擎后，本轮仍用旧引擎读的 observation 建 view 并提交给新引擎 | 换完**立即 `settle()` 重读**，且只在 route 真变了时替换（否则会吃掉调用方脚本的一帧，`CrossPackageLoopTest` 就是这么被我弄红的） |
+| **K5** | `openAppDuringRun` 启动后立刻读一次 front；冷启动还没到前台就回 launch failed「Do not retry」 | 有界轮询（6 s / 200 ms），期间响应 Stop；成功才记 pending。KDoc 一并改 |
+| **K6** | `matchingTargets` 把 bounds 放进必要条件：键盘弹起、页面上移 → 0 个匹配 → KeyNeedsField | 先按 pkg/window/ref/role 匹配；>1 才用 bounds 区分；仍 >1 才弃权 |
+| **K7** | `NEVER_ADOPTED` 写死 AOSP 桌面/输入法，vivo 的不在里面 | `InstalledApps.homeHandlers()`（`CATEGORY_HOME`）和 `enabledInputMethods()`，`EngineSession.neverAdopted` 懒加载后注入 `AllowedPackages`；测试用假集合 |
+
+**测试**：`OpenAppConnectionTest`（11 个），**按当前状态返回的假屏幕**，不是帧序 —— 这是主控点名要的，也是上一次 c13 测试证明不了任何东西的原因。真 `ApprovalEngine`，每个 gate 有自己的 incarnation（重建 engine 真是新 `DeviceObservationBackend`）。
+
+**变异结果（如实）**：
+
+| 变异 | 结果 |
+|---|---|
+| K1：swap 重新要求 launcher | **红 2** ✅ |
+| K3：去掉「同包不重建」 + 去掉同包检查 | **红 2** ✅ |
+| K2：pending 完全不看 | **红 2** ✅ |
+| K6：bounds 恢复成必要条件 | **红 2** ✅ |
+| K2 的 `planSwitch`（pending 那条） | **红 1** ✅ |
+| **adoption 里的 `planSwitch`** | **没杀死** ❌ 假屏幕的 incarnation 在 `settle()` 里已经变了，watch 不会真的 Lost。代码按 `ScreenRoute` 语义是对的（有独立单测 `aRebuiltEngineIsADifferentScreenAndTheWatchMustBeTold` 钉住机制），但 loop 级**没有**能杀死它的测试 |
+| **K4 的换后重读** | **没杀死** ❌ 同上：假屏幕没有让旧 stamp 真的失效。真 `DisplayRun` 的 submitter 会拒（`plannedAt != now`），但这一层本批没测 |
+
+**没验证的**：设备上的「确认前台 → 换 engine → 重读 → 新 app 里 tap」整条链路（无 seed、未装机）。
+
+### c14（下一批，不是本批）
+
+`ScrollSearchLoopTest` 已按规格写好运球验收测试，**`@Ignore` 并注明原因是 c14 未实现**，7 个 ignored 就是它。
+`DisplayTool.ScrollTo` 已加 `direction`（默认 FORWARD），因为编译和规格都要求它；**真循环没做**。
+
 ### 第 3 项：open_app 真接上（c13）
 
 **接了哪几条，没接哪几条，逐条写清。**
