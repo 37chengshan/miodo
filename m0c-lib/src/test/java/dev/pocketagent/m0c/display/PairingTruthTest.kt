@@ -141,6 +141,8 @@ class PairingTruthTest {
         subject.submitCode(41234, "123456".toCharArray())
         assertTrue("the code was accepted", notices.contains(PairingNotice.Paired))
         assertFalse("but nothing answered", notices.contains(PairingNotice.Connected))
+        assertTrue("and that is said last, so the code's success does not stand as the end",
+            notices.indexOf(PairingNotice.NotConnected) > notices.indexOf(PairingNotice.Paired))
         assertTrue(subject.state.value is DebugConnectionState.Disconnected)
     }
 

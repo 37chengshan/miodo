@@ -24,8 +24,8 @@
     <string name="vd_pair_hint_label">Pairing code</string>
     <string name="vd_pair_working">Pairing…</string>
     <string name="vd_pair_working_hint">Leave the dialog in settings open</string>
-    <string name="vd_pair_ok">Paired</string>
-    <string name="vd_pair_ok_hint">Connected to this phone\'s own debugging channel</string>
+    <string name="vd_pair_ok">The code is right</string>
+    <string name="vd_pair_ok_hint">Connecting to this phone…</string>
     <string name="vd_pair_code_wrong">That code is not right</string>
     <string name="vd_pair_code_wrong_hint">Check the 6-digit code in settings and enter it again</string>
     <string name="vd_pair_no_port">No pairing port found</string>
@@ -59,6 +59,8 @@
     <string name="care_mute_title">Mute the app I am working in</string>
     <string name="care_mute_hint">Sound comes back when the task ends; if I get killed, the next launch gives it back</string>
     <string name="care_mute_pending">Some apps did not get their sound back last time: %1$s</string>
+    <string name="vd_pair_not_connected">The code is right, but not connected yet</string>
+    <string name="vd_pair_not_connected_hint">Open Miodo’s wireless debugging page and tap Reconnect</string>
     <string name="vd_pair_connected">Connected and ready</string>
-    <string name="vd_pair_connected_hint">Wireless debugging answered a probe</string>
+    <string name="vd_pair_connected_hint">The virtual screen is ready</string>
 </resources>
