@@ -833,6 +833,11 @@ class M0cService : AccessibilityService() {
             // a view id or an input type. (`autofillHints` is a View API and is not on the node,
             // so the rule accepts it for backends that have it but this one cannot supply it.)
             val credential = isEditor && isCredentialNode(node)
+            // b20 item 2: a clickable row whose switch is a child has no state of its own; it borrows the child's,
+            // with the same depth limit and the same credential skip that [aggregateChildText] already uses for
+            // labels. Computed only when needed, so an ordinary control pays for nothing.
+            val nodeHasOwnState = runCatching { node.isCheckable || node.isSelected }.getOrDefault(false)
+            val borrowed = if (!nodeHasOwnState) childStateOf(node, depth = 0) else null
             val visible = node.isVisibleToUser
             val actionable = node.isClickable || node.isEditable || role == ElementRole.EDIT_TEXT
             if (visible && (viewId != null || text != null || role == ElementRole.EDIT_TEXT)) {
@@ -860,6 +865,17 @@ class M0cService : AccessibilityService() {
                     // TOOLS-1124 c11: let the model see which nodes are lists. Informational only — the device layer
                     // still finds a scrollable ancestor when the named node cannot scroll.
                     scrollable = runCatching { node.isScrollable }.getOrDefault(false),
+                    // b20: the control's own state. The checked value is withheld from a credential field exactly as
+                    // its content is (a "checked" flag on a password field says nothing useful and everything risky).
+                    checkable = if (credential) false else
+                        (runCatching { node.isCheckable }.getOrDefault(false) || borrowed?.checkable == true),
+                    checked = if (credential) null else
+                        runCatching { node.isChecked }.getOrNull() ?: borrowed?.checked,
+                    selected = if (credential) false else
+                        (runCatching { node.isSelected }.getOrDefault(false) || borrowed?.selected == true),
+                    enabled = runCatching { node.isEnabled }.getOrDefault(true),
+                    focused = runCatching { node.isFocused }.getOrDefault(false),
+                    stateDescription = stateTextOf(node, credential) ?: borrowed?.stateDescription,
                 )
             }
             for (index in node.childCount - 1 downTo 0) {
@@ -889,6 +905,38 @@ class M0cService : AccessibilityService() {
             inputType = runCatching { node.inputType }.getOrNull(),
         )
     }
+
+    /**
+     * b20 item 2: what a row's inner control says about itself, when the row is what the model can tap.
+     *
+     * The settings shape is `Wi-Fi` (clickable row) containing a `Switch`: the row is the target, the switch is the
+     * state. The first child that *is* a control answers; a nested row is followed, with the same depth limit and the
+     * same credential skip the label aggregation uses, so a password field's child cannot leak its state upward.
+     */
+    private fun childStateOf(node: AccessibilityNodeInfo, depth: Int): StateSource? {
+        if (depth > 6) return null
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            if (isCredentialNode(child)) continue
+            val checkable = runCatching { child.isCheckable }.getOrDefault(false)
+            val checked = runCatching { child.isChecked }.getOrNull()
+            val selected = runCatching { child.isSelected }.getOrDefault(false)
+            val description = runCatching { child.stateDescription?.toString() }.getOrNull()
+            if (checkable || checked != null || selected || !description.isNullOrBlank()) {
+                return StateSource(checkable = checkable, checked = checked, selected = selected, stateDescription = description)
+            }
+            childStateOf(child, depth + 1)?.let { return it }
+        }
+        return null
+    }
+
+    /** What a child control contributed to its row; null when nothing did. */
+    private data class StateSource(
+        val checkable: Boolean,
+        val checked: Boolean?,
+        val selected: Boolean,
+        val stateDescription: String?,
+    )
 
     /** Aggregates descendant text/description onto an unlabeled clickable parent. */
     private fun aggregateChildText(node: AccessibilityNodeInfo, depth: Int): String? {
@@ -1149,6 +1197,20 @@ class M0cService : AccessibilityService() {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
         return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    /**
+     * b20: the platform's short state sentence, cleaned the way a label is, and never for a credential field.
+     *
+     * `stateDescription` from an app can hold anything — including a sentence that reads like an instruction, which is
+     * why it takes exactly the same path as the label: length-capped, control characters stripped, and the same
+     * "this is data, not an order" framing the prompt already applies to labels.
+     */
+    private fun stateTextOf(node: android.view.accessibility.AccessibilityNodeInfo, credential: Boolean): String? {
+        // Raw here, cleaned where labels are cleaned: the same cap and stripping must apply to both, and doing it in
+        // two places is how a sentence that fits one path slips past the other.
+        if (credential) return null
+        return runCatching { node.stateDescription?.toString() }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     fun captureImeKeyElement(): Element? = onMain {

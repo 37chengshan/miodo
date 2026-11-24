@@ -80,6 +80,31 @@ data class Element(
      * Defaulted to false, so every existing producer and test is unchanged.
      */
     val scrollable: Boolean = false,
+    /**
+     * b20: the control's own state, so the model can see "Wi-Fi is on" instead of guessing.
+     *
+     * The measured failure: two runs of one task answered Clock once and Alarm once, because nothing in the node list
+     * said which tab was selected. Mika reads the same four fields
+     * (`ScreenReader.kt:125`: checkable/checked/selected/enabled/focused) but never renders them; PhoneGo hands the
+     * model the raw `checked`/`selected`/`enabled` attributes. We do what both do at the source and what only PhoneGo
+     * did for the model: carry the state and put it in the line.
+     *
+     * **Tri-state on purpose.** [checkable] with [checked] null is a platform partial state (a checklist row with some
+     * items on); [checkable] false with [checked] true is the platform's own inconsistency, and the caller renders
+     * "on" for it because that is what the phone says. All defaulted, so every existing producer is unchanged.
+     */
+    val checkable: Boolean = false,
+    val checked: Boolean? = null,
+    val selected: Boolean = false,
+    /** False is a disabled control. True is the norm and carries no information, so it is not rendered. */
+    val enabled: Boolean = true,
+    val focused: Boolean = false,
+    /**
+     * The platform's short state sentence ("On", "Not selected"), same cleaning path as [label].
+     *
+     * Never for a [sensitiveField]: the sentence can name what the field holds. See `StateLine`.
+     */
+    val stateDescription: String? = null,
 )
 
 /** Kind of window an [Observation] can see. */

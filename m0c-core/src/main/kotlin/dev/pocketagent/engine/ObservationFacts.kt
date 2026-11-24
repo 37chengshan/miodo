@@ -13,6 +13,26 @@ import dev.pocketagent.contracts.WindowType
  * title is app-specific ([recipientRef]); "first TextView" is never used.
  */
 object ObservationFacts {
+
+    /**
+     * What "the same screen" means for the loop's stall and identical-read detectors (b20 item 5).
+     *
+     * The labels and the window were the whole story, so flipping a switch changed nothing: the same rows with the
+     * same text looked like a screen that had not moved, and the loop called it "no change" right after the tap that
+     * changed it. State is now part of the signature — and only state, never refs or bounds, which are re-minted per
+     * capture and would make every read look different.
+     *
+     * Shared by `DisplayAgentLoop` and `DisplayRun` on purpose: two copies of this rule would drift, and the one that
+     * drifted would be the one deciding whether the phone is stuck.
+     */
+    fun screenSignature(observation: dev.pocketagent.contracts.Observation): String {
+        val window = foregroundWindow(observation)
+        val parts = observation.elements.filter { it.visible }.joinToString("\u0001") { el ->
+            "${el.role}:${el.label}:${el.checked}:${el.selected}:${el.enabled}:${el.focused}:${el.stateDescription}"
+        }
+        return "${window?.pkg}/${window?.windowId}/${observation.blockedApp}/$parts"
+    }
+
     fun foregroundWindow(observation: Observation): Window? =
         observation.windows.lastOrNull {
             it.type == WindowType.APPLICATION && !it.ownedByUs

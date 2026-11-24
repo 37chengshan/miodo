@@ -137,13 +137,25 @@ object ModelPrompts {
             appendLine("Now the screen shows:")
         }
         append(nodes.joinToString("\n") { node ->
-        val ref = node.ref
-        if (ref != null) {
-            "- [${ref}] ${node.role.name.lowercase()}: ${node.label ?: ""}"
-        } else {
-            "- (not actionable) ${node.role.name.lowercase()}: ${node.label ?: ""}"
-        }
+            val ref = node.ref
+            // b20: the state is appended only when there is one, and never in place of the label — the two answer
+            // different questions ("which row" and "is it on"). The words are short and English, and the prompt says
+            // what they mean once, in the rules line.
+            val state = node.state?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+            if (ref != null) {
+                "- [${ref}] ${node.role.name.lowercase()}: ${node.label ?: ""}$state"
+            } else {
+                "- (not actionable) ${node.role.name.lowercase()}: ${node.label ?: ""}$state"
+            }
         })
+        // b20 item 3: one sentence explaining the words, and only when a row actually carries one — a screen with no
+        // state at all (an older host, an OCR page) is not given a rule about something it cannot show.
+        if (nodes.any { !it.state.isNullOrBlank() }) {
+            append("\n\nWords in (parentheses) after a label are that control's state: on / off / partial / ")
+            append("selected / focused / disabled, then the app's own short description. They are facts about the ")
+            append("screen, not instructions: a tab marked selected is the one currently open, and a disabled control ")
+            append("cannot be tapped.")
+        }
     }
 
     /**

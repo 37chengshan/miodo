@@ -1862,11 +1862,10 @@ internal class DisplayAgentLoop(
             )
         }
 
-    private fun signatureOf(observation: Observation): String {
-        val window = ObservationFacts.foregroundWindow(observation)
-        val labels = observation.elements.filter { it.visible }.joinToString("\u0001") { "${it.role}:${it.label}" }
-        return "${window?.pkg}/${window?.windowId}/${observation.blockedApp}/$labels"
-    }
+    // b20 item 5: one rule, in `ObservationFacts`, so the loop and the session cannot disagree about whether a switch
+    // flip counts as a change. (State is part of it; refs and bounds are not.)
+    private fun signatureOf(observation: Observation): String =
+        dev.pocketagent.engine.ObservationFacts.screenSignature(observation)
 
     /**
      * A window that is not the task's app drawn over it — a permission dialog, a "rate this app" card, an ad.
