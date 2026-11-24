@@ -2114,6 +2114,12 @@ class M0cService : AccessibilityService() {
         shellTransport = transport
         Log.i(TAG, "transport-arm ok port=$port")
         dev.pocketagent.m0c.display.VdPairing.current()?.onShellInstalled()
+        // b19 item 2: a display whose release timed out (the 3 s ceiling in the session) survives a dropped
+        // connection, and when the shell comes back it is an orphan holding an app nobody can name. Reaping is safe
+        // here and only here: **no lease is live** at a reconnect — `displayLeases` is empty, because a lease is
+        // cleared when its helper exits — so "kill our leftover helpers" cannot touch a screen some run still owns.
+        // It is skipped when anything is registered, which is the case this rule must never break.
+        reapOrphansAfterReconnect(transport)
         recorder.record("transport-arm", mapOf("ok" to true, "port" to port))
         return true
     }
@@ -2216,6 +2222,27 @@ class M0cService : AccessibilityService() {
                 recorder.record("helper-reap", mapOf("remaining" to left))
             },
         )
+
+    /**
+     * b19 item 2: clean up after a dropped connection.
+     *
+     * Only when nothing is registered: a live lease means a run still owns its screen, and the reaper's match
+     * (helper entry point) cannot tell one helper from another. The lease book can, and it is empty here by
+     * construction — a display whose helper exited is removed from it. So this runs exactly in the window the
+     * orphan exists, and never while a task is running.
+     */
+    private fun reapOrphansAfterReconnect(transport: dev.pocketagent.m0c.display.ShellTransport) {
+        if (displayLeases.isNotEmpty()) {
+            Log.i(TAG, "helper-reap skipped reason=leases_live count=${displayLeases.size}")
+            recorder.record("helper-reap", mapOf("skipped" to "leases_live"))
+            return
+        }
+        val left = runCatching {
+            dev.pocketagent.m0c.display.OrphanReaper.reap { command -> transport.exec(command, 5_000) }
+        }.getOrNull()
+        Log.i(TAG, "helper-reap after-reconnect remaining=$left")
+        recorder.record("helper-reap", mapOf("reason" to "reconnect", "remaining" to (left ?: -1)))
+    }
 
     /**
      * The helper dex, straight out of our own assets.

@@ -4129,23 +4129,51 @@ class EngineSession(
                     ownerAgreed = screen.fellBackToMain,
                     foregroundMode = startMode == RunMode.Foreground,
                 )
-                val displayId = dev.pocketagent.agent.crossapp.CrossAppDisplay.displayFor(where, virtualDisplay)
+                // b19 item 1: a display lost **at the start** is the same event as one lost mid-stage and gets the
+                // same answer. Auto asks once through the one degrade card; a yes runs the stages on the owner's
+                // screen from stage 0 (nothing has been done yet, so nothing can be replayed); VirtualOnly stops and
+                // says the hidden screen is gone. The ask happens before any engine, observer or app launch exists, so
+                // a refusal leaves nothing to clean up.
+                if (where == dev.pocketagent.agent.crossapp.CrossAppDisplay.Where.Lost) {
+                    val action = dev.pocketagent.agent.crossapp.StartDisplayLoss.decide(startMode)
+                    val answer = if (action is dev.pocketagent.agent.crossapp.StartDisplayLoss.Action.Ask) {
+                        publishScreenStatus(ScreenActual.None, ScreenReadiness.Disconnected)
+                        askDegrade(runId, DegradeCause.DISCONNECTED, appLabel = stageAppLabel(p, 0))
+                    } else {
+                        null
+                    }
+                    val continueOnMainStart =
+                        dev.pocketagent.agent.crossapp.StartDisplayLoss.continueOnMainInStart(startMode, answer)
+                    if (!continueOnMainStart) {
+                        val ending = dev.pocketagent.agent.display.LoopResult.HandedBack(
+                            dev.pocketagent.agent.display.LoopHandback.DISPLAY_LOST,
+                        )
+                        withContext(Dispatchers.Main.immediate) {
+                            if (activeRunId == runId) finishRun(runId, ending, p)
+                        }
+                        return@launch
+                    }
+                    // Agreed: the same staged run, moved to the owner's screen before its first stage.
+                    releaseDisplayRegardlessOfCancellation(release) { line -> Log.w("EngineSession", line) }
+                    release = null
+                    runDisplay = dev.pocketagent.contracts.MAIN_DISPLAY_ID
+                    publishScreenStatus(ScreenActual.Main)
+                    Log.i("EngineSession", "cross-app start lost its display; continuing on main run=$runId")
+                }
+                // After an agreed start-phase loss the stages run on the owner's screen; `where` still says Lost
+                // (that is what happened), so the display comes from the answer rather than from `displayFor`.
+                val resolvedWhere = if (runDisplay == dev.pocketagent.contracts.MAIN_DISPLAY_ID &&
+                    where == dev.pocketagent.agent.crossapp.CrossAppDisplay.Where.Lost
+                ) {
+                    dev.pocketagent.agent.crossapp.CrossAppDisplay.Where.Main
+                } else {
+                    where
+                }
+                val displayId = dev.pocketagent.agent.crossapp.CrossAppDisplay.displayFor(resolvedWhere, virtualDisplay)
                     ?: run {
                         withContext(Dispatchers.Main.immediate) {
                             if (activeRunId == runId) {
-                                if (where == dev.pocketagent.agent.crossapp.CrossAppDisplay.Where.Lost) {
-                                    // The same ending a single-app task uses for it (b16): a lost display is a
-                                    // DISPLAY_LOST, and asking is the Auto answer.
-                                    finishRun(
-                                        runId,
-                                        dev.pocketagent.agent.display.LoopResult.HandedBack(
-                                            dev.pocketagent.agent.display.LoopHandback.DISPLAY_LOST,
-                                        ),
-                                        p,
-                                    )
-                                } else {
-                                    refuseRun(runId, TextKey.CrossAppRequiresVirtual, detail = "no_display")
-                                }
+                                refuseRun(runId, TextKey.CrossAppRequiresVirtual, detail = "no_display")
                             }
                         }
                         return@launch

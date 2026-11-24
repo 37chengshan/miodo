@@ -55,4 +55,26 @@ object OrphanReaper {
 
     /** True when [displayName] is a display our helper made (and therefore one we may clean up). */
     fun isOurDisplay(displayName: String): Boolean = displayName.startsWith(LEASE_PREFIX, ignoreCase = true)
+
+    /**
+     * b19 item 2: the displays to clean up after a **reconnect**, given what is on the phone and what we still own.
+     *
+     * The 3-second release ceiling means a display can survive a dropped connection: the release timed out, the app
+     * moved on, and when the shell comes back the display and the app inside it are still there — an orphan nobody
+     * can name or close. This picks exactly the ones that are ours and unowned:
+     *
+     *  - **ours**: the helper names its displays `pa-lease-<id>`, and the id is one this app minted;
+     *  - **unowned**: not in [live] (the leases this process still holds) and not in [kept] (the screens the session
+     *    is holding for the next sentence).
+     *
+     * Anything else is somebody else's display and is never returned. A display we cannot name is never returned
+     * either: "unknown" is not "ours".
+     */
+    fun orphansAfterReconnect(
+        present: List<Pair<Int, String>>,
+        live: Set<Int>,
+        kept: Set<Int>,
+    ): List<Int> = present.filter { (id, name) ->
+        id != 0 && isOurDisplay(name) && id !in live && id !in kept
+    }.map { it.first }
 }
