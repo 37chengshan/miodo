@@ -346,6 +346,9 @@ public final class Main {
         android.os.HandlerThread frameThread = new android.os.HandlerThread("pa-frames");
         frameThread.start();
         final Bitmap[] latest = new Bitmap[1];
+        // The last still written for this display. A capture whose file went missing (a cleanup, a race with the
+        // app's own `rm`) can be answered from here instead of spending another five seconds compressing.
+        final byte[][] lastStill = new byte[1][];
         // One packed frame buffer for the life of the helper. The ImageReader's plane can carry padding at the end
         // of every row (rowStride > width * 4), which copyPixelsFromBuffer does not know about: on vivo that made
         // every frame arrive as diagonal stripes in the live window and the H.264 stream. Each frame is packed row
@@ -358,7 +361,13 @@ public final class Main {
         // The bitmap replaced last time. Recycling waits one more frame because the encoder's hardware
         // canvas may still be uploading it on the render thread after unlockCanvasAndPost returns.
         final Bitmap[] retired = new Bitmap[1];
-        final android.os.Handler frameWrites = new android.os.Handler(frameThread.getLooper());
+        // Still captures get their own looper. They used to share the display listener's thread, and that thread
+        // spends its time inside Encoder.draw (a hardware canvas upload that blocks when the codec has no free
+        // input buffer). A `frame` command queued behind a blocked draw never ran, so on vivo every still capture
+        // timed out with `file_never_appeared` while the H.264 stream looked perfect (2026-11-23).
+        android.os.HandlerThread stillThread = new android.os.HandlerThread("pa-stills");
+        stillThread.start();
+        final android.os.Handler frameWrites = new android.os.Handler(stillThread.getLooper());
         // The display has one surface (the ImageReader). The live stream is fed from the same pictures:
         // every new image is also drawn onto the encoder's input surface, so stills and the stream never
         // fight over the display (2026-11-21, 5560: the encoder surface was never attached, offered=0).
@@ -400,12 +409,16 @@ public final class Main {
                     bitmap.recycle();
                     return;
                 }
+                Bitmap toDraw;
                 synchronized (latest) {
                     if (retired[0] != null) retired[0].recycle();
                     retired[0] = latest[0];
                     latest[0] = bitmap;
-                    encoder.draw(bitmap, false);
+                    toDraw = bitmap;
                 }
+                // Outside the lock: this is the slow call, and holding the lock across it stalled every still
+                // capture behind the encoder's upload (see the still looper above).
+                encoder.draw(toDraw, false);
             } finally {
                 image.close();
             }
@@ -474,13 +487,25 @@ public final class Main {
                     synchronized (latest) {
                         Bitmap bitmap = latest[0];
                         if (bitmap != null) {
+                            // Compress to memory first, then write once: a failed write must not leave a truncated
+                            // file that the app's whole-PNG check would poll for.
+                            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream(1 << 17);
+                            try {
+                                bitmap.compress(Bitmap.CompressFormat.PNG, 100, buffer);
+                            } catch (Throwable t) {
+                                emit("ERROR frame-encode " + t.getClass().getSimpleName());
+                                System.out.flush();
+                                return;
+                            }
+                            byte[] png = buffer.toByteArray();
                             try (FileOutputStream out = new FileOutputStream(framePath)) {
-                                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+                                out.write(png);
                             } catch (Throwable t) {
                                 emit("ERROR frame-write " + t.getClass().getSimpleName());
                                 System.out.flush();
                                 return;
                             }
+                            lastStill[0] = png;
                             fw = bitmap.getWidth();
                             fh = bitmap.getHeight();
                             wrote = true;
@@ -491,6 +516,28 @@ public final class Main {
                     } else {
                         emit("FRAME " + framePath + " " + fw + "x" + fh);
                     }
+                    System.out.flush();
+                });
+                continue;
+            }
+            if (line.startsWith("recapture")) {
+                String path = line.length() > 9 ? line.substring(9).trim() : "/data/local/tmp/pa-frame.png";
+                final String stillPath = path;
+                frameWrites.post(() -> {
+                    byte[] png = lastStill[0];
+                    if (png == null) {
+                        emit("NOFRAME");
+                        System.out.flush();
+                        return;
+                    }
+                    try (FileOutputStream out = new FileOutputStream(stillPath)) {
+                        out.write(png);
+                    } catch (Throwable t) {
+                        emit("ERROR frame-write " + t.getClass().getSimpleName());
+                        System.out.flush();
+                        return;
+                    }
+                    emit("FRAME " + stillPath);
                     System.out.flush();
                 });
                 continue;

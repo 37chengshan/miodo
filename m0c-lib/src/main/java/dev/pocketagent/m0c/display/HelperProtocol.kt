@@ -130,6 +130,15 @@ object HelperProtocol {
     /** The commands the app may send. Anything else must be refused before it leaves the app. */
     fun frameCommand(path: String): String = "frame $path"
 
+    /**
+     * `recapture <path>` — write the newest picture this helper already holds, without waiting for the display.
+     *
+     * The fallback's second attempt after a still never appeared. A helper whose ImageReader has produced nothing
+     * yet answers `NOFRAME`; one that has a picture answers without touching the display, so it cannot queue behind
+     * the encoder's upload.
+     */
+    fun recaptureCommand(path: String): String = "recapture $path"
+
     fun streamCommand(port: Int = 0): String = if (port > 0) "stream $port" else "stream"
 
     fun fpsCommand(fps: Int): String = "fps $fps"

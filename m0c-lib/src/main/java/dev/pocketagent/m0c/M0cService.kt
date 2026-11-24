@@ -1176,6 +1176,21 @@ class M0cService : AccessibilityService() {
     private var taskDevice: dev.pocketagent.m0c.display.LeaseVirtualDisplayDevice? = null
 
     /**
+     * Every device that still owns a lease, by lease id.
+     *
+     * H4: there used to be one `taskDevice` field, overwritten by each new display. A run that reused a lingering
+     * screen — or a second task in the same session — then asked the *newest* device to start a stream for the
+     * *older* lease, and `liveLease` correctly answered "not mine": `live-stream start failed port=null` in about a
+     * second, while the display was perfectly alive. The map is the identity the lease itself carries.
+     */
+    private val devicesByLease =
+        java.util.concurrent.ConcurrentHashMap<String, dev.pocketagent.m0c.display.LeaseVirtualDisplayDevice>()
+
+    /** The device that owns [lease], or null when this process has none for it. */
+    private fun deviceFor(lease: dev.pocketagent.m0c.display.VirtualDisplayLease) =
+        devicesByLease[lease.leaseId] ?: taskDevice?.takeIf { it.holds(lease) }
+
+    /**
      * Why the last [captureTaskFrame] returned nothing, or `none`.
      *
      * Read by the fallback's log line so `outcome=no_capture` names a cause instead of only a failure.
@@ -1185,11 +1200,6 @@ class M0cService : AccessibilityService() {
 
     /** The latest frame of [displayId] as PNG, for the text fallback. Null when no task display owns it. */
     suspend fun captureTaskFrame(displayId: Int): ByteArray? {
-        val device = taskDevice
-        if (device == null) {
-            lastTaskFrameRefusal = "no_task_device"
-            return null
-        }
         val lease = displayLeases[displayId]
         if (lease == null) {
             lastTaskFrameRefusal = "no_lease_for_display"
@@ -1199,16 +1209,43 @@ class M0cService : AccessibilityService() {
             lastTaskFrameRefusal = "stale_lease_binding"
             return null
         }
-        return device.capturePreviewPng(
-            dev.pocketagent.m0c.display.VirtualDisplayLease(
-                displayId = displayId,
-                leaseId = lease.leaseId,
-                connection = dev.pocketagent.m0c.display.DebugConnectionId(lease.leaseId),
-            ),
-        ).also { frame ->
-            lastTaskFrameRefusal = if (frame == null) device.lastCaptureRefusal else "none"
+        val identity = dev.pocketagent.m0c.display.VirtualDisplayLease(
+            displayId = displayId,
+            leaseId = lease.leaseId,
+            connection = dev.pocketagent.m0c.display.DebugConnectionId(lease.leaseId),
+        )
+        val device = deviceFor(identity)
+        if (device == null) {
+            lastTaskFrameRefusal = "no_task_device"
+            return null
         }
+        val frame = device.capturePreviewPng(identity)
+        if (frame != null) {
+            lastTaskFrameRefusal = "none"
+            return frame
+        }
+        // H3: the display never produced a still (on vivo: the helper's frame writer queued behind the encoder).
+        // Ask it to re-write the newest picture it already holds — that path does no display work, so it cannot be
+        // blocked by the stream — before giving up on this turn.
+        lastTaskFrameRefusal = device.lastCaptureRefusal
+        val recaptured = device.recapturePreviewPng(identity)
+        if (recaptured != null) {
+            lastTaskFrameRefusal = "none"
+            lastTaskFrameWasRecapture = true
+        }
+        return recaptured
     }
+
+    /**
+     * Whether the last successful [captureTaskFrame] came from the helper's stored picture rather than a fresh one.
+     *
+     * The fallback decides the same way either way; the flag exists so the log can say which path answered.
+     */
+    @Volatile
+    private var lastTaskFrameWasRecapture: Boolean = false
+
+    /** True when the last capture was answered from the helper's stored still (`capture-refused` then `recapture`). */
+    fun lastFrameWasRecapture(): Boolean = lastTaskFrameWasRecapture
 
     /**
      * The reason the last fallback capture had no picture, for the OCR fallback's log line.
@@ -1226,7 +1263,7 @@ class M0cService : AccessibilityService() {
      * exactly what is stale in both cases.
      */
     fun virtualDisplayHealthy(lease: dev.pocketagent.m0c.display.VirtualDisplayLease): Boolean {
-        if (taskDevice == null) return false
+        if (deviceFor(lease) == null) return false
         val current = displayLeases[lease.displayId] ?: return false
         if (current.leaseId != lease.leaseId) return false
         val observation = runCatching { observeStageDisplay(lease.displayId, "health", 0L) }.getOrNull() ?: return false
@@ -1251,17 +1288,15 @@ class M0cService : AccessibilityService() {
      * the helper's capture channel; the run calls it before the loop starts, so it cannot race an OCR step capture.
      */
     suspend fun captureTaskFrameAny(displayId: Int, timeoutMs: Long = 2_000): ByteArray? {
-        val device = taskDevice ?: return null
         val lease = displayLeases[displayId] ?: return null
         if (lease.binding.displayId != displayId) return null
-        return device.captureAnyPng(
-            dev.pocketagent.m0c.display.VirtualDisplayLease(
-                displayId = displayId,
-                leaseId = lease.leaseId,
-                connection = dev.pocketagent.m0c.display.DebugConnectionId(lease.leaseId),
-            ),
-            timeoutMs = timeoutMs,
+        val identity = dev.pocketagent.m0c.display.VirtualDisplayLease(
+            displayId = displayId,
+            leaseId = lease.leaseId,
+            connection = dev.pocketagent.m0c.display.DebugConnectionId(lease.leaseId),
         )
+        val device = deviceFor(identity) ?: return null
+        return device.captureAnyPng(identity, timeoutMs = timeoutMs)
     }
 
     /**
@@ -1273,21 +1308,21 @@ class M0cService : AccessibilityService() {
     suspend fun startTaskStream(
         lease: dev.pocketagent.m0c.display.VirtualDisplayLease?,
         fps: Int,
-    ): Int? = lease?.let { taskDevice?.startStream(it, fps) }
+    ): Int? = lease?.let { deviceFor(it)?.startStream(it, fps) }
 
     /** M01b: the owner changed the frame rate; the helper caps it at the panel and encoder. */
     suspend fun setTaskStreamFps(
         lease: dev.pocketagent.m0c.display.VirtualDisplayLease?,
         fps: Int,
-    ): Int? = lease?.let { taskDevice?.setStreamFps(it, fps) }
+    ): Int? = lease?.let { deviceFor(it)?.setStreamFps(it, fps) }
 
     /** M01b: asks for an immediate key frame after a UI surface attached. */
     suspend fun requestTaskKeyFrame(lease: dev.pocketagent.m0c.display.VirtualDisplayLease?): Boolean =
-        lease?.let { taskDevice?.requestKeyFrame(it) } ?: false
+        lease?.let { deviceFor(it)?.requestKeyFrame(it) } ?: false
 
     /** M01b: tells the encoder to stop; fire-and-forget, the display release closes the helper anyway. */
     fun sendTaskStreamStop(lease: dev.pocketagent.m0c.display.VirtualDisplayLease?) {
-        lease?.let { taskDevice?.sendStreamStop(it) }
+        lease?.let { deviceFor(it)?.sendStreamStop(it) }
     }
 
     /**
@@ -1563,7 +1598,11 @@ class M0cService : AccessibilityService() {
                     helperJarProvider = { helperJarBytes() },
                     displaySpec = mainDisplaySpec(),
                     log = { line -> android.util.Log.i("M0C", line) },
-                ).also { taskDevice = it }
+                ).also { device ->
+                    taskDevice = device
+                    // Registered per lease when the display is created; the closure only exposes the instance.
+                    device.onLeaseCreated = { lease -> devicesByLease[lease.leaseId] = device }
+                }
             },
             register = { displayId, leaseId, transport ->
                 registerVirtualDisplay(displayId, leaseId, transport)
