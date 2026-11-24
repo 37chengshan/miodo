@@ -51,7 +51,7 @@ class AllowedPackages(
     private val allowed = linkedSetOf<String>().also { if (target.isNotBlank()) it += target }
 
     /** The action evidence one switch may use: when our last physical action was dispatched, and on which display. */
-    private data class Evidence(val atMs: Long, val displayId: Int)
+    private data class Evidence(val atMs: Long, val displayId: Int, val looked: Boolean = false)
 
     private var evidence: Evidence? = null
 
@@ -125,7 +125,11 @@ class AllowedPackages(
             return seen
         }
         val front = readableForeground(observation, displayId) ?: return null
-        if (front == activePkg) return null
+        if (front == activePkg) {
+            // Still the app we acted in: that was the first look, and a later switch has only the window.
+            evidence = evidence?.copy(looked = true)
+            return null
+        }
         // Rule 2: it is in front and it is not what the engine is bound to. If it is one this run may act on, the
         // engine has to move; if it is new, the evidence rule below decides whether it may join.
         if (front in allowed) return front
@@ -195,7 +199,12 @@ class AllowedPackages(
         // and recently enough that the switch is plausibly its effect.
         val cause = evidence ?: return null
         if (cause.displayId != displayId) return null
-        return pkg.takeIf { clock() - cause.atMs <= ADOPT_WINDOW_MS }
+        evidence = cause.copy(looked = true)
+        val elapsed = clock() - cause.atMs
+        // The first look after our own action is about that action however long the phone took to settle: measured on
+        // 5560, the tap that opened Settings' search was read back 2.1 s later, the window had closed 0.1 s before, and
+        // the run stared at a readable page until it gave up. Only that one look, and not without a limit.
+        return pkg.takeIf { elapsed <= ADOPT_WINDOW_MS || (!cause.looked && elapsed <= FIRST_LOOK_MS) }
     }
 
     /**
@@ -256,6 +265,9 @@ class AllowedPackages(
          * five seconds was the first draft and was rejected because it attributed ordinary owner navigation to us.
          */
         internal const val ADOPT_WINDOW_MS = 2_000L
+
+        /** How late the first look after an action may still be: a gesture, the page settling and one read. */
+        internal const val FIRST_LOOK_MS = 8_000L
 
         /** Tools whose dispatch can hand the front to another app. `wait`/`done`/`ask_user` cannot. */
         internal val HANDOVER_TOOLS = setOf(

@@ -99,9 +99,27 @@ class AllowedPackagesTest {
         val set = allowed()
 
         set.noteDispatched("tap", displayId = 0)
+        // The first look still showed the app we tapped in, so the tap opened nothing.
+        assertNull(set.needsSwitchTo(observation(target, displayId = 0), 0, activePkg = target))
         now += AllowedPackages.ADOPT_WINDOW_MS + 1
 
-        assertNull(set.adoptable(observation("com.owner.picked", displayId = 0), displayId = 0))
+        assertNull(set.needsSwitchTo(observation("com.owner.picked", displayId = 0), 0, activePkg = target))
+    }
+
+    @Test
+    fun theFirstLookAfterOurTapIsAboutOurTapHoweverLongThePhoneSettled() {
+        // 5560: the tap that opened Settings' search was read back 2.1 s later, 0.1 s after the window had closed.
+        val set = allowed()
+        set.noteDispatched("tap", displayId = 0)
+        now += 2_100
+        assertEquals("com.search", set.needsSwitchTo(observation("com.search", displayId = 0), 0, activePkg = target))
+        // One look, not a standing permission.
+        assertNull(set.needsSwitchTo(observation("com.other", displayId = 0), 0, activePkg = target))
+        // Nor an unlimited one.
+        val late = allowed()
+        late.noteDispatched("tap", displayId = 0)
+        now += AllowedPackages.FIRST_LOOK_MS + 1
+        assertNull(late.needsSwitchTo(observation("com.search", displayId = 0), 0, activePkg = target))
     }
 
     @Test

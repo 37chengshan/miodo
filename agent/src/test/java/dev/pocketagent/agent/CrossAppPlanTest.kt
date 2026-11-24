@@ -147,9 +147,9 @@ class CrossAppPlanTest {
     }
 
     @Test
-    fun `the first subtask must be the app the plan names`() {
-        // The plan's own `pkg` is what the announcement and the first launch use; if the first subtask disagrees,
-        // one of the two is a lie and there is no way to tell which.
+    fun `the plan starts where its first subtask starts`() {
+        // "open Clock, then Settings" came back naming Settings at the top (5560, 11-23) and the owner was told the
+        // reply could not be understood. The order of the stages is the plain part.
         val json = """
             {"title":"t","app":"天气","pkg":"com.example.weather","steps":["s1","s2"],
              "subtasks":[
@@ -157,7 +157,10 @@ class CrossAppPlanTest {
                {"title":"s2","app":"天气","pkg":"com.example.weather"}
              ]}
         """.trimIndent()
-        assertThrows(PlannerUnavailable::class.java) { parse(json) }
+        val plan = parse(json)
+        assertEquals("com.tencent.mm", plan.pkg)
+        assertEquals("微信", plan.app)
+        assertEquals(listOf("com.tencent.mm", "com.example.weather"), plan.subtasks.map { it.pkg })
     }
 
     @Test

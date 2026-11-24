@@ -478,8 +478,7 @@ object PlannerJson {
         // planner call every such plan unreadable, and the owner got "the model's reply was unusable" for a
         // perfectly good reminder (device run, 5560, 2026-11-19).
         val schedule = scheduleOrNull(json)
-        val planPkg = (json.opt("pkg") as? String)?.trim().orEmpty()
-        val subtasks = subtasksOrEmpty(json, planPkg)
+        val subtasks = subtasksOrEmpty(json)
         // M10a: the relaxation is for a *pure reminder* — it is delivered as text and opens nothing. A scheduled
         // task (goal without a reminder) still names the app it will drive at the time; letting it omit app/pkg
         // would silently turn a missing app into a reminder that never runs the goal.
@@ -487,8 +486,10 @@ object PlannerJson {
         fun requiredUnlessReminder(name: String): String = if (reminderOnly) optional(name) else required(name)
         return AgentPlan(
             title = required("title"),
-            app = requiredUnlessReminder("app"),
-            pkg = requiredUnlessReminder("pkg"),
+            // With stages, the first one is what is announced and launched. A model that writes the last app at the top
+            // ("open Clock, then Settings" naming Settings) has still said plainly where it starts.
+            app = subtasks.firstOrNull()?.app?.takeIf { it.isNotBlank() } ?: requiredUnlessReminder("app"),
+            pkg = subtasks.firstOrNull()?.pkg ?: requiredUnlessReminder("pkg"),
             // 11-22: a staged send leaves body empty on purpose — the prompt says so, the words come from an earlier
             // app's screen — so the rule above would clear the recipient and the run would finish without sending.
             // The exception is narrow: the last stage consumes a slot an earlier one produced. A recipient on any
@@ -510,14 +511,12 @@ object PlannerJson {
      *  - a **slot produced twice** — the later step silently overwrites the earlier value, and the message gets
      *    the wrong app's contents;
      *  - a **slot needed before it is produced** (including one nothing produces) — "use the name you will find";
-     *  - a **first subtask that is not [planPkg]** — the announcement and the first launch use the plan's own
-     *    package, so one of the two would be a lie with no way to tell which;
      *  - a **slot whose name is not an identifier** — it travels into a prompt and into the gate's refusal text.
      *
      * What is *not* checked here: whether each package is one the owner confirmed. The parser does not know what
      * was confirmed; the session checks that when a subtask is entered.
      */
-    private fun subtasksOrEmpty(json: JSONObject, planPkg: String): List<Subtask> {
+    private fun subtasksOrEmpty(json: JSONObject): List<Subtask> {
         val array = json.optJSONArray("subtasks") ?: return emptyList()
         if (array.length() == 0) return emptyList()
         val produced = LinkedHashSet<SlotName>()
@@ -553,11 +552,6 @@ object PlannerJson {
                 slot
             }
 
-            if (i == 0 && planPkg.isNotBlank() && pkg != planPkg) {
-                throw PlannerUnavailable(
-                    "the first subtask opens \"$pkg\" but the plan names \"$planPkg\"",
-                )
-            }
             out += Subtask(title = LoopOutcome.shortStep(title), app = app, pkg = pkg, needs = needs, produces = produces)
         }
         return out
