@@ -59,6 +59,14 @@ public class DisplayFlagsTest {
         assertEquals("the trusted set is Mika's, bit for bit", expected, flags);
     }
 
+    /**
+     * The vivo result that changed this rule: an untrusted display is not a degraded product path.
+     *
+     * VIVO-FINDINGS-1123PM, the "Mika untrusted" row: an empty display had no frame, a cold launch stayed on the
+     * main display and the display was black. So the flag set still exists (Mika builds it, and a future platform
+     * may keep `ADD_TRUSTED_DISPLAY` for a untrusted shell), but the helper does NOT quietly use it: it reports
+     * `trusted-display-refused` and exits, and the session degrades with CREATE_FAILED.
+     */
     @Test
     public void theUntrustedRetryDropsExactlyTheTrustGatedBits() {
         int trusted = choose(34, true).flags;

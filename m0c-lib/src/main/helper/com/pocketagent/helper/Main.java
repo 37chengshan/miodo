@@ -267,7 +267,6 @@ public final class Main {
         // failure is reported, never retried into a second half-made display.
         int sdk = android.os.Build.VERSION.SDK_INT;
         final DisplayFlags.Choice trustedChoice = DisplayFlags.build(sdk, true, DisplayFlags.platform());
-        final DisplayFlags.Choice untrustedChoice = DisplayFlags.build(sdk, false, DisplayFlags.platform());
         setFlags.invoke(builder, trustedChoice.flags);
         emit("NOTE display-flags " + trustedChoice);
         if (!trustedChoice.missing.isEmpty()) {
@@ -307,9 +306,6 @@ public final class Main {
         Method build = builderClass.getDeclaredMethod("build");
         build.setAccessible(true);
         Object config = build.invoke(builder);
-        // Kept so the untrusted retry can be built from the same body (setFlags is the only difference).
-        final Object trustedConfig = config;
-        Object untrustedConfig = null;
 
         Class<?> globalClass = Class.forName("android.hardware.display.DisplayManagerGlobal");
         Method getInstance = globalClass.getDeclaredMethod("getInstance");
@@ -338,37 +334,19 @@ public final class Main {
             System.exit(4);
             return;
         } catch (java.lang.reflect.InvocationTargetException e) {
-            // The trusted flag set was refused. Mika's rule: only a *permission* refusal is worth retrying without
-            // the trusted bits; anything else would fail the same way and must be reported.
-            if (DisplayFlags.retryWithoutTrust(e.getCause()) && untrustedChoice.flags != trustedChoice.flags) {
-                emit("NOTE display-flags trusted refused (" + e.getCause().getClass().getSimpleName()
-                        + "), retrying untrusted " + untrustedChoice);
-                setFlags.invoke(builder, untrustedChoice.flags);
-                untrustedConfig = build.invoke(builder);
-                try {
-                    Method create = findCreateVirtualDisplay(globalClass, untrustedConfig.getClass());
-                    create.setAccessible(true);
-                    Object[] callArgs = new Object[create.getParameterCount()];
-                    Class<?>[] paramTypes = create.getParameterTypes();
-                    for (int i = 0; i < paramTypes.length; i++) {
-                        if (paramTypes[i] == Context.class) callArgs[i] = context;
-                    }
-                    callArgs[0] = context;
-                    callArgs[2] = untrustedConfig;
-                    display = (VirtualDisplay) create.invoke(global, callArgs);
-                    usedFlags = untrustedChoice.flags;
-                } catch (Throwable second) {
-                    Throwable cause = second instanceof java.lang.reflect.InvocationTargetException && second.getCause() != null
-                            ? second.getCause() : second;
-                    emit("ERROR createVirtualDisplay failed untrusted: " + cause);
-                    System.exit(4);
-                    return;
-                }
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            // VD-1124 §2, per the vivo finding (VIVO-FINDINGS-1123PM): an untrusted display is worse than no
+            // display — it mirrored the phone, its frames were black, and a cold Taobao launch escaped to the
+            // main screen. So a refusal of the trusted flags is REPORTED, never silently downgraded: the app turns
+            // this into CREATE_FAILED and asks the owner, which is a state they can act on.
+            if (DisplayFlags.retryWithoutTrust(cause)) {
+                emit("ERROR trusted-display-refused " + cause.getClass().getSimpleName()
+                        + " (shell lacks ADD_TRUSTED_DISPLAY); not falling back to an untrusted display");
             } else {
-                emit("ERROR createVirtualDisplay failed: " + e.getCause());
-                System.exit(4);
-                return;
+                emit("ERROR createVirtualDisplay failed: " + cause);
             }
+            System.exit(5);
+            return;
         }
         if (display == null) {
             emit("ERROR createVirtualDisplay returned null");
@@ -397,6 +375,10 @@ public final class Main {
         // The last still written for this display. A capture whose file went missing (a cleanup, a race with the
         // app's own `rm`) can be answered from here instead of spending another five seconds compressing.
         final byte[][] lastStill = new byte[1][];
+        // VD-1124 §2: "an empty display must never emit the phone's screen". The old set mirrored display 0 even
+        // with setWindowManagerMirroringEnabled(false) (VIVO-FINDINGS-1123PM, "空屏镜像主屏"); OWN_DISPLAY_GROUP in
+        // the trusted set is what actually stops it — the vivo probe's trusted rows show "无帧（不镜像）". So the
+        // structural fix is the flag set above, and this reader simply never sees the phone's pixels.
         // One packed frame buffer for the life of the helper. The ImageReader's plane can carry padding at the end
         // of every row (rowStride > width * 4), which copyPixelsFromBuffer does not know about: on vivo that made
         // every frame arrive as diagonal stripes in the live window and the H.264 stream. Each frame is packed row
