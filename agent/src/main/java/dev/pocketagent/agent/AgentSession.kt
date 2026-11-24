@@ -179,6 +179,21 @@ interface AgentSession {
      * main display and clears the notice.
      */
     fun answerDegrade(allowMain: Boolean) {}
+
+    // ---- what the app itself says (ENGINE-1124 hard rule) ----
+
+    /**
+     * Everything the app has to tell the owner **as itself**: a command that never arrived, a mute that failed, a
+     * planner that could not be asked, a schedule that did not save.
+     *
+     * Never conversation. The hard rule (tt 11-23) is that an assistant row carries only text the model wrote, and
+     * these are exactly the lines that used to violate it. The UI may group by [SessionNotice.kind] or just show
+     * [SessionNotice.text].
+     */
+    val notices: StateFlow<List<SessionNotice>> get() = NO_NOTICES
+
+    /** The owner has read one; it disappears. Unknown ids are ignored. */
+    fun dismissNotice(id: Long) {}
 }
 
 private val NO_QUEUE: StateFlow<List<QueuedFollowUp>> = MutableStateFlow(emptyList<QueuedFollowUp>()).asStateFlow()
@@ -186,6 +201,7 @@ private val NO_QUEUE: StateFlow<List<QueuedFollowUp>> = MutableStateFlow(emptyLi
 private val UNKNOWN_SCREEN: StateFlow<ScreenStatus> =
     MutableStateFlow(ScreenStatus(RunMode.Auto, ScreenReadiness.Ready, ScreenActual.None)).asStateFlow()
 private val NO_DEGRADE: StateFlow<DegradeNotice?> = MutableStateFlow<DegradeNotice?>(null).asStateFlow()
+private val NO_NOTICES: StateFlow<List<SessionNotice>> = MutableStateFlow(emptyList<SessionNotice>()).asStateFlow()
 private val NO_AGENT_SCREEN: StateFlow<AgentScreen?> = MutableStateFlow<AgentScreen?>(null).asStateFlow()
 
 /**
