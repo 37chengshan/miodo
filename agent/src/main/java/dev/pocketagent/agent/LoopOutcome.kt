@@ -108,9 +108,14 @@ object LoopOutcome {
     fun stepText(line: String, texts: Texts): String {
         val label = shortLabel(line.substringAfter(':', ""))
         return when (line.substringBefore(':')) {
-            "tap" -> texts.text(TextKey.StepTapped, label)
-            "type" -> texts.text(TextKey.StepTyped, label)
-            "scroll" -> texts.text(TextKey.StepScrolled)
+            "tap" -> if (isUnnamed(label)) texts.text(TextKey.StepTappedSpot) else texts.text(TextKey.StepTapped, label)
+            "type" -> if (isUnnamed(label)) texts.text(TextKey.StepTypedText) else texts.text(TextKey.StepTyped, label)
+            "long_press" ->
+                if (isUnnamed(label)) texts.text(TextKey.StepHeldSpot) else texts.text(TextKey.StepHeld, label)
+            // The model described what it wanted and the picture found it.
+            "locate" -> texts.text(TextKey.StepTapped, label)
+            "scroll", "swipe" -> texts.text(TextKey.StepScrolled)
+            "key" -> texts.text(if (label == "back") TextKey.StepWentBack else TextKey.StepPressedKey)
             "back" -> texts.text(TextKey.StepWentBack)
             // The rest used to reach the card raw ("system:OpenSettings", 5560 2026-11-21).
             "system" -> when (line.substringAfter(':')) {
@@ -129,6 +134,10 @@ object LoopOutcome {
             else -> line
         }
     }
+
+    /** A node with no words of its own is named after its role ("other"), which means nothing to the owner. */
+    private fun isUnnamed(label: String): Boolean = label.isBlank() || label == "node" || label == "field" ||
+        dev.pocketagent.contracts.ElementRole.entries.any { it.name.lowercase() == label }
 
     /**
      * A row's label as the card shows it. Accessibility merges a row's title and summary into one label

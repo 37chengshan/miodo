@@ -63,6 +63,11 @@
     <string name="agent_step_typed">Typed into “%1$s”</string>
     <string name="agent_step_scrolled">Scrolled</string>
     <string name="agent_step_went_back">Went back</string>
+    <string name="agent_step_tapped_spot">Tapped the screen</string>
+    <string name="agent_step_typed_text">Typed text</string>
+    <string name="agent_step_held">Held “%1$s”</string>
+    <string name="agent_step_held_spot">Pressed and held</string>
+    <string name="agent_step_pressed_key">Pressed a key</string>
     <string name="agent_step_set_alarm">Set an alarm</string>
     <string name="agent_step_set_timer">Set a timer</string>
     <string name="agent_step_add_event">Opened a new event</string>

@@ -63,6 +63,11 @@
     <string name="agent_step_typed">在「%1$s」里输入</string>
     <string name="agent_step_scrolled">滑动了一下</string>
     <string name="agent_step_went_back">返回上一页</string>
+    <string name="agent_step_tapped_spot">点了一下屏幕</string>
+    <string name="agent_step_typed_text">输入了文字</string>
+    <string name="agent_step_held">长按了「%1$s」</string>
+    <string name="agent_step_held_spot">长按了一下</string>
+    <string name="agent_step_pressed_key">按了一下按键</string>
     <string name="agent_step_set_alarm">设好了闹钟</string>
     <string name="agent_step_set_timer">设好了计时器</string>
     <string name="agent_step_add_event">打开了新日程</string>
