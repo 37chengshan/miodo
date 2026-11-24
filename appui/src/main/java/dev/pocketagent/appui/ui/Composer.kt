@@ -350,8 +350,8 @@ fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolea
     // One clock for both lights, ticked 30 times a second instead of once per frame: the arc turns 60° a second,
     // the flicker's clock runs a second a second, each continuing from where it stopped. An unlit edge asks for
     // no frames at all.
-    var turn by androidx.compose.runtime.mutableFloatStateOf(0f)
-    var clock by androidx.compose.runtime.mutableFloatStateOf(0f)
+    var turn by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var clock by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     androidx.compose.runtime.LaunchedEffect(spinning, flickering, reduce) {
         if (reduce || (!spinning && !flickering)) return@LaunchedEffect
         var last = 0L
