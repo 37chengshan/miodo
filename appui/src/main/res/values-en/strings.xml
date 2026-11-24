@@ -376,6 +376,8 @@
     <string name="degrade_escaped">It moved to your screen</string>
     <string name="degrade_closed">The system closed that app</string>
     <string name="degrade_no_picture">No picture from its screen</string>
+    <string name="degrade_in_use">You’re using that app</string>
+    <string name="degrade_in_use_is">It’s open on your screen, so it wasn’t taken. Ask again when you’re done.</string>
     <string name="degrade_stopped">The task stopped. Your screen wasn’t touched.</string>
     <string name="degrade_escaped_is">It left its own screen and is on yours now.</string>
     <string name="degrade_closed_is">The task can’t go on.</string>

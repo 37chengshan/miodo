@@ -177,6 +177,7 @@ private fun degradeTitle(c: DegradeCause) = when (c) {
     DegradeCause.DISCONNECTED -> R.string.degrade_disconnected
     DegradeCause.CREATE_FAILED -> R.string.degrade_create_failed
     DegradeCause.ESCAPED_TO_MAIN -> R.string.degrade_escaped
+    DegradeCause.IN_USE_ON_MAIN -> R.string.degrade_in_use
     DegradeCause.APP_CLOSED_BY_SYSTEM -> R.string.degrade_closed
     DegradeCause.NO_PICTURE -> R.string.degrade_no_picture
 }
@@ -184,6 +185,7 @@ private fun degradeTitle(c: DegradeCause) = when (c) {
 private fun degradeVerdict(c: DegradeCause) = when (c) {
     DegradeCause.NOT_PAIRED, DegradeCause.DISCONNECTED, DegradeCause.CREATE_FAILED -> R.string.degrade_stopped
     DegradeCause.ESCAPED_TO_MAIN -> R.string.degrade_escaped_is
+    DegradeCause.IN_USE_ON_MAIN -> R.string.degrade_in_use_is
     DegradeCause.APP_CLOSED_BY_SYSTEM -> R.string.degrade_closed_is
     DegradeCause.NO_PICTURE -> R.string.degrade_no_picture_is
 }

@@ -82,12 +82,26 @@ class PairingWirelessDebugging(
      * one answer for all of them and a sixth ending cannot forget to say why. Every prompt, progress line and a
      * successful pairing clear it: only "[the attempt is over and did not pair]" is something to explain.
      */
+    /**
+     * The notice stream, for a test and for any host that wants to observe every step.
+     *
+     * The production wiring hands [notice] to the foreground service at construction; this is the same stream, with
+     * several listeners, so "paired then connected" can be asserted in order.
+     */
+    private val noticeListeners = java.util.concurrent.CopyOnWriteArrayList<(PairingNotice) -> Unit>()
+
+    fun observeNotices(listener: (PairingNotice) -> Unit) {
+        noticeListeners += listener
+    }
+
     private fun announce(step: PairingNotice) {
+        noticeListeners.forEach { runCatching { it(step) } }
         mutableEnding.value = when (step) {
             PairingNotice.WaitExpired, PairingNotice.Cancelled -> step
             is PairingNotice.Failed -> step
             // Not an ending: a prompt, progress, a successful pairing, or the owner's own forget.
-            PairingNotice.Working, is PairingNotice.PortFound, PairingNotice.Paired, PairingNotice.Forgotten -> null
+            PairingNotice.Working, is PairingNotice.PortFound, PairingNotice.Paired,
+            PairingNotice.Connected, PairingNotice.Forgotten -> null
         }
         notice(step)
     }
@@ -115,11 +129,49 @@ class PairingWirelessDebugging(
     private fun lastLinkedState(): DebugConnectionState =
         DebugConnectionState.Disconnected(DebugDisconnectReason.LINK_FAILED)
 
-    /** A pairing key on disk means this phone was paired, even if the link is down right now. */
+    /**
+     * Whether this phone was **paired**, not merely whether an identity key exists.
+     *
+     * F10: the key on disk is the TLS identity the handshake *uses*, and `Pairing` mints it before the handshake so a
+     * later arm reads the same key. That made `hasPairingKey()` true after any attempt — including a wrong code —
+     * which is how a fresh install showed "paired" for a pairing adbd had refused.
+     *
+     * The proof is the marker written only after the SPAKE2 exchange succeeds ([PAIRED_MARK]). An install from before
+     * the marker existed has a key and no marker; it is migrated by the first successful arm, so an owner who paired
+     * with an older build is never asked to pair again.
+     */
     fun hasPairingKey(): Boolean = runCatching {
-        val file = pairingKeyFile() ?: return@runCatching false
-        file.isFile && file.length() > 0
+        val dir = pairingDir() ?: return@runCatching false
+        // The key's own directory is where the markers live: `pairingKeyFile` is the injected handle a test and the
+        // production wiring both use, and the marks are written beside the key by construction.
+        val key = pairingKeyFile() ?: return@runCatching false
+        val marksDir = key.parentFile ?: File(dir)
+        // The credential comes first: a marker without its key is a stale proof (the owner deleted the key, or a
+        // forget half-finished), and answering "paired" would let the app build a shell it has no credential for.
+        if (!key.isFile || key.length() <= 0) return@runCatching false
+        val mark = File(marksDir, PAIRED_MARK)
+        if (mark.isFile && mark.length() > 0) return@runCatching true
+        // No proof yet. A key this app minted for an attempt that never proved itself is not a pairing:
+        // `pair-unproven` is removed only when SPAKE2 succeeds.
+        if (File(marksDir, dev.pocketagent.m0c.display.pairing.Pairing.UNPROVEN_MARK).isFile) return@runCatching false
+        // A legacy install (paired before the proofs existed) has a real key and no marker of any kind; the next
+        // successful arm writes the proof, so a working owner is never asked to pair again.
+        true
     }.getOrDefault(false)
+
+    /**
+     * Records that the handshake succeeded, which is the only thing "paired" may be based on.
+     *
+     * Written by [finishPairing] on success, and by a successful arm for an install that predates the marker.
+     */
+    private fun markPaired() {
+        val dir = pairingKeyFile()?.parentFile ?: pairingDir()?.let(::File) ?: return
+        runCatching {
+            dir.mkdirs()
+            File(dir, PAIRED_MARK).writeText("pa-spake2-ok\n" + System.currentTimeMillis())
+            File(dir, dev.pocketagent.m0c.display.pairing.Pairing.UNPROVEN_MARK).delete()
+        }
+    }
 
     override fun beginPairing() {
         if (pairing) return
@@ -237,6 +289,9 @@ class PairingWirelessDebugging(
         // result notice takes its place. (On vivo stopForeground alone left it spinning next to 4712.)
         stopPairingService()
         cancelPrompt()
+        // F10: the handshake succeeded, so this is a pairing — recorded before anything claims it (the key alone is
+        // not evidence: it exists from before the attempt).
+        markPaired()
         announce(PairingNotice.Paired)
         armAndPublish()
     }
@@ -254,7 +309,14 @@ class PairingWirelessDebugging(
         background {
             try {
                 val ok = runCatching { arm() }.getOrDefault(false)
+                // An install from before PAIRED_MARK existed proves itself here, by arming. A successful arm is the
+                // same evidence as a completed handshake, so an owner who paired with an older build never has to
+                // pair again.
+                if (ok) runCatching { markPaired() }
                 mutableState.value = if (ok) {
+                    // F10: "connected" is said only here — after the shell was armed, which includes the probe
+                    // that proves it answers. A SPAKE2 success alone is [PairingNotice.Paired], not this.
+                    announce(PairingNotice.Connected)
                     DebugConnectionState.Ready(DebugConnectionId(UUID.randomUUID().toString()))
                 } else {
                     // Not a timeout: the pairing stands, this app just could not build its shell.
@@ -376,6 +438,11 @@ class PairingWirelessDebugging(
         // The pairing key is the credential; the proof is only how a connection is judged, so both go.
         runCatching { pairingKeyFile()?.delete() }
         runCatching { File(pairingDir() ?: "", PAIRED_CERT).delete() }
+        // The proofs go with the key: a forgotten pairing must not be resurrected by a stale marker.
+        runCatching { File(pairingDir() ?: "", PAIRED_MARK).delete() }
+        runCatching {
+            File(pairingDir() ?: "", dev.pocketagent.m0c.display.pairing.Pairing.UNPROVEN_MARK).delete()
+        }
         runCatching { clearProof() }
         mutableState.value = DebugConnectionState.Unpaired
         announce(PairingNotice.Forgotten)
@@ -386,22 +453,63 @@ class PairingWirelessDebugging(
         mutableState.value = DebugConnectionState.AuthorizationRevoked
     }
 
-    /** Wireless debugging was turned off, the network dropped, or the link timed out. */
+    /**
+     * Wireless debugging was turned off, the network dropped, or the link timed out.
+     *
+     * F10: this used to move the state only when it was already Ready, so a Connecting state could stay "connecting"
+     * after the network was gone. The rule now follows what actually happened:
+     *  - a link that was up, or an arm in flight, has lost something: say [reason];
+     *  - a link that was never up has lost nothing, and saying "the network dropped" would invent a transition that
+     *    never happened — it stays "paired, not linked" (the honesty rule [PairingStateHonestyTest] pins);
+     *  - an active pairing attempt owns its own sentence.
+     */
     fun onDisconnected(reason: DebugDisconnectReason) {
-        if (state.value is DebugConnectionState.Ready) {
-            mutableState.value = DebugConnectionState.Disconnected(reason)
+        when (state.value) {
+            DebugConnectionState.Pairing -> return
+            is DebugConnectionState.Ready, DebugConnectionState.Connecting ->
+                mutableState.value = DebugConnectionState.Disconnected(reason)
+            else -> if (hasPairingKey()) mutableState.value = lastLinkedState()
         }
     }
 
-    private fun classify(result: Pairing.Result): PairingFailure {
-        // `Pairing` reports a wrong code as a SPAKE2 failure and an unreachable port as a socket error, so the
-        // distinction is made on the text it already produces rather than on a new exception type there.
+    /**
+     * Why one attempt failed, decided on the exception's *type* wherever it can be.
+     *
+     * F14: the rule used to match words in the detail string, so a failure whose exception carried a different
+     * message was classified as "wrong code" or not by luck. A wrong pairing code is a message-authentication
+     * failure — `AEADBadTagException` from the encrypted peer-info step, or a SPAKE2 disagreement — and the port
+     * being gone is a socket error. Both are unambiguous by type.
+     *
+     * The text fallback stays for the parts of the handshake that report a reason as a string (`Result(false, "…")`):
+     * those have no exception to look at, and dropping the fallback would turn a real wrong-code reply into OTHER.
+     */
+    internal fun classify(result: Pairing.Result): PairingFailure {
+        val failure = result.failure
+        if (failure != null) {
+            // The cause chain, because a wrapper's class name says nothing about what went wrong inside it.
+            var t: Throwable? = failure
+            while (t != null) {
+                when {
+                    t is javax.crypto.AEADBadTagException -> return PairingFailure.WRONG_CODE
+                    t is java.net.ConnectException -> return PairingFailure.NO_PORT
+                    t is java.net.SocketTimeoutException ||
+                        t is java.net.UnknownHostException -> return PairingFailure.NO_PORT
+                    else -> t = t.cause
+                }
+            }
+        }
         val detail = result.detail
         return when {
-            detail.contains("ConnectException", ignoreCase = true) -> PairingFailure.NO_PORT
-            detail.contains("auth", ignoreCase = true) ||
+            detail.contains("ConnectException", ignoreCase = true) ||
+                detail.contains("SocketTimeout", ignoreCase = true) -> PairingFailure.NO_PORT
+            // The handshake's own string reasons, in both languages it writes them in: "配对码被拒绝" is a wrong
+            // code, and a rule that only knew English words would report it as OTHER and offer no next step.
+            detail.contains("AEADBadTag", ignoreCase = true) ||
+                detail.contains("auth", ignoreCase = true) ||
                 detail.contains("SPAKE", ignoreCase = true) ||
-                detail.contains("pairing", ignoreCase = true) -> PairingFailure.WRONG_CODE
+                detail.contains("pairing", ignoreCase = true) ||
+                detail.contains("配对码") ||
+                detail.contains("配对失败") -> PairingFailure.WRONG_CODE
             else -> PairingFailure.OTHER
         }
     }
@@ -414,6 +522,8 @@ class PairingWirelessDebugging(
          * a differently-named file would leave the pairing intact while reporting it gone.
          */
         private const val PAIRED_KEY = "pair-key.pem"
+        /** Written only after a successful SPAKE2 exchange: the evidence that a pairing really happened. */
+        private const val PAIRED_MARK = "pair-ok.txt"
         private const val PAIRED_CERT = "pair-cert.pem"
     }
 }
@@ -445,7 +555,17 @@ interface PairingEnvironment {
 sealed interface PairingNotice {
     data object Working : PairingNotice
     data class PortFound(val port: Int) : PairingNotice
+    /**
+     * The SPAKE2 handshake succeeded: the code was accepted and the key is on disk.
+     *
+     * Not the same thing as a working connection (F10): the shell still has to be armed and probed, and a wrong
+     * code that *looks* paired is exactly what this distinction exists to prevent. [Connected] is the notice that
+     * means the link answered.
+     */
     data object Paired : PairingNotice
+
+    /** The shell was armed and answered a probe: the pairing is real and usable. */
+    data object Connected : PairingNotice
     data object Forgotten : PairingNotice
 
     /**

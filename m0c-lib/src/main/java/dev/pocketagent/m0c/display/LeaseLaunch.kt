@@ -32,6 +32,14 @@ object LeaseLaunch {
 
         /** The shell ran the command but reported a failure. */
         SHELL_REFUSED,
+
+        /**
+         * The owner is using this app on their own screen right now.
+         *
+         * Launching would move or interrupt the screen they are looking at (Mika `inUseOnMainScreen`,
+         * ShellService.kt:667). It is a *refusal to act*, not a failure of the app: the caller tells the owner.
+         */
+        IN_USE_ON_MAIN,
     }
 
     /**
@@ -72,8 +80,42 @@ object LeaseLaunch {
         if (!isLaunchable(pkg) || !isSafePart(activity)) return "" to Refusal.COMPONENT_NOT_ALLOWED
         // Nothing from the model reaches this string: every part was checked above, and the display
         // comes from our own lease.
+        //
+        // `am start --display` is the fallback, not the preferred route: it reports "Error:" and exits 0 on some
+        // builds, and on vivo a cold launch through it landed on the owner's display. The caller tries
+        // `IActivityTaskManager.startActivityAsUser` + `setLaunchDisplayId` first (Mika ShellService.kt:247-283,
+        // the route the vivo probe kept on the display) and only uses this command when that API is unavailable.
         return "am start --display $displayId --activity-clear-task -n $pkg/$activity" to null
     }
+
+    /**
+     * The atms launch of one activity onto a display, as one shell command.
+     *
+     * Mika calls the binder from inside its own process (ShellService.kt:271). Our shell runs arbitrary commands,
+     * so the same call is scripted through the app_process helper — one line, and the display and component are
+     * already shape-checked by [command] above. The helper answers `LAUNCH result=<n>`; anything else is a refusal
+     * the caller falls back from.
+     */
+    fun atmsCommand(displayId: Int, pkg: String, activity: String, jarPath: String = probeJarPathFor("")): String {
+        require(displayId > 0 && isSafePart(pkg) && isSafePart(activity)) { "unsafe launch component" }
+        require(isSafePart(jarPath.substringAfterLast('/'))) { "unsafe helper path" }
+        return "CLASSPATH=$jarPath app_process / com.pocketagent.helper.Launch $displayId $pkg/$activity"
+    }
+
+    /**
+     * Where the launch helper for this build lives, named by a hash of its own bytes.
+     *
+     * §2 review: the push used to be skipped when a file of the same *size* was already there, and two builds can
+     * produce equal sizes — the app would then keep running the previous dex, which is the bug that survives every
+     * test and every reinstall. A content hash in the name cannot collide without colliding in content.
+     */
+    fun probeJarPathFor(sha256Hex: String): String {
+        val tag = sha256Hex.take(12).ifBlank { "unhashed" }
+        return "/data/local/tmp/pa-launch-$tag.jar"
+    }
+
+    /** The directory the helper lives in; the same one the display helper uses. */
+    const val ATMS_PROBE_DIR = "/data/local/tmp"
 
     /** A package or class name, restricted to what may travel through a shell unquoted. */
     fun isSafePart(value: String): Boolean =

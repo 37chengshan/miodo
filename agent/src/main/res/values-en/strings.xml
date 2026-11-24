@@ -245,4 +245,5 @@
     <string name="agent_cross_app_requires_virtual">This task needs a virtual screen. Connect it before trying again.</string>
     <string name="agent_cross_app_stage_unverified">I stopped because I couldn’t verify the next app or draft.</string>
     <string name="agent_approval_timed_out">No answer came, so I sent nothing and stopped here.</string>
+    <string name="agent_reason_escaped_to_main">%1$s jumped to your own screen and I could not bring it back — take over, or close it and let me try again</string>
 </resources>

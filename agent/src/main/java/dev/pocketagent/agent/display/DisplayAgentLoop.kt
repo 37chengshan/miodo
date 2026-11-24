@@ -118,6 +118,15 @@ enum class LoopHandback {
      * would leave them retrying a task that cannot work.
      */
     PROTECTED_SCREEN,
+
+    /**
+     * VD-1124 §3: the run's app moved to the owner's own display and could not be brought back.
+     *
+     * Two attempts are made first (PhoneGo 6be6d1f, counted as attempts because a successful pull is undone by the
+     * next keystroke). After that the owner is told which app escaped and takes over — following it onto their
+     * screen would act where they are reading.
+     */
+    ESCAPED_TO_MAIN,
 }
 
 /**
@@ -258,6 +267,17 @@ internal class DisplayAgentLoop(
      * and OCR both produced nothing, and only when its own provider resolution says a picture may be asked about.
      */
     private val vision: dev.pocketagent.agent.vision.VisionFallback? = null,
+    /**
+     * VD-1124 §3: what to do when the run's app is on the owner's display instead of this one.
+     *
+     * Called before every read, with the shell's own task listing. It returns [EscapedApp.Verdict.Fine] when there
+     * is nothing to do, [EscapedApp.Verdict.PullBack] when the caller moved the task home (the read in hand was
+     * taken on a display the app has left, so it is dropped), and [EscapedApp.Verdict.GaveUp] when the attempt
+     * budget is spent — the run is then handed back with the cause instead of following the app.
+     *
+     * Null (the default) is a run with no device layer, a run on the owner's own screen, and every replay.
+     */
+    private val watchForEscape: (() -> EscapedApp.Verdict)? = null,
     /** M06b: the capture bound to the current observation, asked once per turn for a vision-only screen. */
     private val visionBound: (suspend (dev.pocketagent.contracts.Observation) -> dev.pocketagent.agent.vision.FrameOutcome?)? = null,
     /** M06b: the display lease the run holds; the gate refuses a picture without it. */
@@ -543,6 +563,29 @@ internal class DisplayAgentLoop(
 
             // A settled screen from the previous turn is reused: the effect verdict already read it, and reading
             // the tree twice for one moment is both slower and a chance for the two reads to disagree.
+            // VD-1124 §3: the app may have left this display between turns (a NEW_TASK page, a deep link, the
+            // platform's own launch decision). The listing is read *before* the screen, because every read taken
+            // while the app is elsewhere describes a display it is no longer on.
+            when (val escape = watchForEscape?.invoke()) {
+                is EscapedApp.Verdict.Moved -> {
+                    // The app is home again, but everything in hand was read from the display it had left. Both the
+                    // pending observation and this turn's read would describe the wrong screen, so the loop starts
+                    // a fresh iteration instead of planning against them.
+                    pendingObservation = null
+                    continue
+                }
+                is EscapedApp.Verdict.PullBack -> {
+                    // The move did not land: this display has no app to read. Reading it and planning against an
+                    // empty screen is how a run acts on nothing; skip the turn and let the next judgement spend the
+                    // remaining attempt (the cap then ends the run with the cause).
+                    pendingObservation = null
+                    continue
+                }
+                EscapedApp.Verdict.GaveUp ->
+                    return LoopResult.HandedBack(LoopHandback.ESCAPED_TO_MAIN, detail = "vd-escape")
+                else -> Unit
+            }
+
             // M02: the loop is looking at the screen now. A reused observation still means "this is what the run
             // is working on", which is what the card says.
             progress.post(RunPhase.ReadingScreen)

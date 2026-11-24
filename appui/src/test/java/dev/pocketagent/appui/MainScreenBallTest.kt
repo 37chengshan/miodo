@@ -29,6 +29,9 @@ class MainScreenBallTest {
         assertTrue((move(TaskState.YourTurn) as BallMove.Show).needsYou)
     }
 
+    @Test fun aRunThatWaitsForTheOwnerSaysSoWhileItsTaskStillRuns() =
+        assertTrue((ballMove(task(TaskState.Running), ScreenActual.Main, inApp = false, up = true, waiting = true) as BallMove.Show).needsYou)
+
     @Test fun onlyADoneTaskGetsTheTick() {
         assertEquals(BallMove.Finish(true, R.string.ball_done), move(TaskState.Done, ScreenActual.None))
         assertEquals(BallMove.Finish(false, R.string.ball_failed), move(TaskState.Failed, ScreenActual.None))

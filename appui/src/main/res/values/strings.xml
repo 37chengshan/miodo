@@ -377,6 +377,8 @@
     <string name="degrade_escaped">它跑到你的屏幕上了</string>
     <string name="degrade_closed">系统关掉了那个 app</string>
     <string name="degrade_no_picture">虚拟屏没有画面</string>
+    <string name="degrade_in_use">你正在用这个 app</string>
+    <string name="degrade_in_use_is">它在你的屏幕上开着，所以没有去抢。用完再说一声。</string>
     <string name="degrade_stopped">任务停下了，没有动你的屏幕。</string>
     <string name="degrade_escaped_is">它离开了虚拟屏，现在在你的屏幕上。</string>
     <string name="degrade_closed_is">任务没法接着做。</string>

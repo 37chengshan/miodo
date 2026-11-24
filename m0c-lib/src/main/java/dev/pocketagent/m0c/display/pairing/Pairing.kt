@@ -49,7 +49,17 @@ import javax.security.auth.x500.X500Principal
  */
 object Pairing {
 
-    data class Result(val ok: Boolean, val detail: String)
+    /**
+     * One pairing attempt's outcome.
+     *
+     * [failure] is the exception type, when a throw produced this result. The detail string already names the class,
+     * but a *type* is what a rule can be written on: `AEADBadTagException` is a wrong code whatever its message says,
+     * and matching on text made the classification depend on a phrase nobody promised (F14).
+     */
+    data class Result(val ok: Boolean, val detail: String, val failure: Throwable? = null)
+
+    /** Written when an identity is minted for an attempt; "paired" needs the app's proof, not this. */
+    const val UNPROVEN_MARK = "pair-unproven"
 
     /** Minimal DER writer for the self-signed certificate. */
     private object Der {
@@ -166,6 +176,10 @@ object Pairing {
         // Before returning, not after: a crash between "generated" and "written" must not leave a key that
         // exists only in this process.
         persistIdentity(storeDir, keys, cert)
+        // F10: this identity was minted *by an attempt*, before its handshake ran. Mark it so "a key exists" can
+        // never be read as "a pairing happened": the app writes the proof only after SPAKE2 succeeds, and removes
+        // this marker with it. An identity from an older build has no marker and keeps counting as paired.
+        runCatching { java.io.File(storeDir ?: return@runCatching, UNPROVEN_MARK).writeText("1") }
         return Identity(keys, cert)
     }
 
@@ -433,7 +447,7 @@ object Pairing {
             ssl.close()
             Result(true, "配对成功，type=$type 设备信息=${data.take(60)}")
         } catch (t: Throwable) {
-            Result(false, "${t.javaClass.simpleName}: ${t.message}")
+            Result(false, "${t.javaClass.simpleName}: ${t.message}", t)
         }
     }
 }

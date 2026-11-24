@@ -56,6 +56,13 @@ class OverlayHost(
 ) {
     val state = mutableStateOf<CapsuleState>(CapsuleState.Hidden)
     private var view: ComposeView? = null
+    /** The language and light the window was built with; it is built again when either changes. */
+    private var look: String? = null
+    private fun lookNow(): Pair<Context, String> {
+        val ctx = dev.pocketagent.m0c.AppLocale.context(context)
+        val c = ctx.resources.configuration
+        return ctx to c.locales.toLanguageTags() + (c.uiMode and Configuration.UI_MODE_NIGHT_MASK)
+    }
     private var owner: OverlayOwner? = null
     private val coords = mutableMapOf<CapsuleButton, LayoutCoordinates>()
     private val params = WindowManager.LayoutParams(
@@ -74,6 +81,7 @@ class OverlayHost(
 
     fun show(next: CapsuleState) {
         coords.clear()
+        if (view != null && state.value is CapsuleState.Hidden && lookNow().second != look) destroy()
         if (next is CapsuleState.Review) liftForCard()
         state.value = next
         if (view == null) attach()
@@ -104,7 +112,9 @@ class OverlayHost(
         val o = OverlayOwner().also { it.start() }
         val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val screenW = context.resources.displayMetrics.widthPixels
-        val v = ComposeView(context).apply {
+        val (words, now) = lookNow()
+        look = now
+        val v = ComposeView(words).apply {
             // Our own accessibility service must never observe (or query) its own capsule: querying our own
             // window from the service's main thread self-deadlocks with Compose answering on that same thread.
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

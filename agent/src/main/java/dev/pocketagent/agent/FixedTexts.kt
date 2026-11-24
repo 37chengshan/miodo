@@ -48,6 +48,11 @@ object FixedTexts : Texts {
         TextKey.ReasonModelServer -> "the model service reported an error on its side. Try again later"
         TextKey.ReasonModelUnreachable -> "I could not reach the model service. Check the connection"
         TextKey.ReasonModelReply -> "the model sent a reply I could not use. Try again"
+        // VD-1124 §3: the app name is what makes this sentence actionable, and both resource files carry %1$s —
+        // a fallback without it desynchronised the two and failed the locale gate.
+        TextKey.ReasonEscapedToMain ->
+            "${args.getOrNull(0)} jumped to your own screen and I could not bring it back — take over, or close " +
+                "it and let me try again"
         TextKey.ReasonProtectedScreen ->
             "this page blocks screenshots, so I cannot see it — you take it from here"
         TextKey.OpenModelAndKey -> "Open Model & key"
