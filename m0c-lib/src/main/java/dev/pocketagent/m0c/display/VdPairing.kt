@@ -50,6 +50,15 @@ object VdPairing {
         armIfPaired()
     }
 
+    /**
+     * The connection state, for a caller that needs to tell "never paired" from "paired but not connected".
+     *
+     * ENGINE-1124 F12: `shell() == null` used to mean both, so a task on a paired-but-disconnected phone said "not
+     * paired" and sent the owner to set up pairing they had already done. `null` here means the link was never
+     * installed (no pairing feature at all); otherwise it is the one state the page shows.
+     */
+    fun connectionState(): DebugConnectionState? = link?.state?.value
+
     fun install(context: Context): PairingWirelessDebugging {
         link?.let { return it }
         return synchronized(this) {

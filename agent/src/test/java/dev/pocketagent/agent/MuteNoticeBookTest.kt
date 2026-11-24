@@ -1,52 +1,53 @@
 package dev.pocketagent.agent
 
+import dev.pocketagent.secrets.KeyValueStore
 import dev.pocketagent.secrets.MemoryKeyValueStore
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * G4 (tt 2026-11-23): a mute failure is told to the owner **once per app**, not on every task.
+ * H2 (tt 2026-11-23): a mute failure is told to the owner **once for the whole app**, not once per app.
  *
- * The vivo run posted "暂时没法把「微信」静音，它可能会出声" under every task that touched WeChat, because the device
- * layer's read failed each time. The sentence is about the app's plumbing rather than anything the owner did, so it
- * is worth saying when it is new and is noise afterwards — and the device log keeps every attempt either way.
+ * The vivo run posted the sentence under every task, and the first port (once per app) still posted it once for
+ * every app the channel failed on. What the owner asked is whether muting works on this phone at all, and that
+ * answer does not change between apps.
  */
 class MuteNoticeBookTest {
 
     private fun book(store: MemoryKeyValueStore = MemoryKeyValueStore()) = MuteNoticeBook(store)
 
     @Test
-    fun theFirstFailureForAnAppIsWorthASentenceAndTheSecondIsNot() {
+    fun theFirstFailureIsWorthASentenceAndEveryLaterOneIsNot() {
         val b = book()
-        assertTrue("the first time is news", b.firstTime("com.tencent.mm"))
-        assertFalse("the second task is not", b.firstTime("com.tencent.mm"))
-        assertFalse("and not the third either", b.firstTime("com.tencent.mm"))
+        assertTrue("the first time is news", b.firstTime())
+        assertFalse("the second task is not", b.firstTime())
+        assertFalse("and not the third", b.firstTime())
     }
 
     @Test
-    fun eachAppIsItsOwnFirstTime() {
+    fun aSecondAppDoesNotGetItsOwnSentence() {
+        // The point of H2: the book has no per-package state at all, so nothing about a second app can make it
+        // answer true again. Two runs in a row, in the order a person would open apps.
         val b = book()
-        assertTrue(b.firstTime("com.tencent.mm"))
-        assertTrue("a different app has not been reported", b.firstTime("com.taobao.taobao"))
-        assertEquals(setOf("com.tencent.mm", "com.taobao.taobao"), b.reported())
+        assertTrue(b.firstTime())
+        assertFalse("another app's failure is not news", b.firstTime())
     }
 
     @Test
     fun onceMeansOnceAcrossRestarts() {
-        // "Once" that resets with the process would say it again on the next launch, which is the noise tt asked
-        // to remove. The store is the memory that survives.
+        // "Once" that resets with the process would say it again on the next launch.
         val store = MemoryKeyValueStore()
-        assertTrue(book(store).firstTime("com.tencent.mm"))
-        assertFalse("a fresh instance reads the same record", book(store).firstTime("com.tencent.mm"))
+        assertTrue(book(store).firstTime())
+        assertFalse("a fresh instance reads the same record", book(store).firstTime())
+        assertTrue("and the flag is what it read", book(store).told())
     }
 
     @Test
     fun aStoreThatCannotWriteDoesNotTurnIntoRepeats() {
-        // An unwritable store must fail closed: saying nothing is better than the every-task promise the book
-        // exists to end, and the device log still has the attempt.
-        val unwritable = object : dev.pocketagent.secrets.KeyValueStore {
+        // Fail closed: saying nothing is better than the every-task promise the book exists to end, and the device
+        // log still has the attempt.
+        val unwritable = object : KeyValueStore {
             override fun get(key: String): String? = null
             override fun put(key: String, value: String): Boolean = false
             override fun putAll(values: Map<String, String>): Boolean = false
@@ -54,21 +55,16 @@ class MuteNoticeBookTest {
             override fun clear(): Boolean = false
         }
         val b = MuteNoticeBook(unwritable)
-        assertFalse("nothing was recorded, so nothing is claimed", b.firstTime("com.tencent.mm"))
-        assertFalse(b.firstTime("com.tencent.mm"))
+        assertFalse("nothing was recorded, so nothing is claimed", b.firstTime())
+        assertFalse(b.firstTime())
     }
 
     @Test
-    fun aBlankPackageIsNeverReported() {
-        assertFalse(book().firstTime(""))
-        assertTrue(book().reported().isEmpty())
-    }
-
-    @Test
-    fun forgettingAnAppMakesItsNextFailureNewsAgain() {
+    fun forgettingMakesTheNextFailureNewsAgain() {
         val b = book()
-        assertTrue(b.firstTime("com.tencent.mm"))
-        b.forget("com.tencent.mm")
-        assertTrue("after a re-pair the owner is told again", b.firstTime("com.tencent.mm"))
+        assertTrue(b.firstTime())
+        b.forget()
+        assertFalse("not told, so it is news", b.told())
+        assertTrue("after a re-pair the owner is told again", b.firstTime())
     }
 }

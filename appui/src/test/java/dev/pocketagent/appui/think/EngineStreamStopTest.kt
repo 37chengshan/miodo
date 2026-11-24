@@ -165,10 +165,17 @@ class EngineStreamStopTest {
         val session = EngineSession(context, planner(server.baseUrl), clock = { 1_000L }).also { probe = it }
         try {
             session.send("给妈妈发消息")
-            awaitRows { session.state.value.rows.any { it is Row.Assistant } }
-            val assistant = session.state.value.rows.filterIsInstance<Row.Assistant>().single()
-            assertFalse("the provider text reached the row: ${assistant.text}", assistant.text.contains("SECRET-REASONING"))
-            assertTrue("the failure is still reported", assistant.text.isNotEmpty())
+            // The failure is the app speaking, so it is a notice (ENGINE-1124), not an assistant row. What this test
+            // protects is unchanged and now stricter: **nowhere** the provider's text could land may carry it — not
+            // the chat, not the notices, not the history file.
+            awaitRows { session.notices.value.isNotEmpty() }
+            assertTrue("the failure is still reported", session.notices.value.any { it.text.isNotBlank() })
+            val spoken = session.state.value.rows.filterIsInstance<Row.Assistant>().map { it.text } +
+                session.notices.value.map { it.text }
+            assertTrue(
+                "the provider text reached a surface: $spoken",
+                spoken.none { it.contains("SECRET-REASONING") },
+            )
 
             val history = ChatCodec.encode(
                 listOf(StoredChat(1, "t", 1, session.state.value.rows)),
