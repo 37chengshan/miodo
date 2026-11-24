@@ -104,6 +104,15 @@ class TargetlessActionTest {
     }
 
     @Test
+    fun aDiagonalSwipeThatIsMostlySidewaysStillAsks() {
+        val w = world()
+        w.onAuth = { AuthResult.CANCEL }
+        w.run(ActionParams.Swipe(700, 950, 100, 700))
+        assertEquals(1, w.authenticator.approvals.size)
+        assertEquals(0, w.inputBackend.physicalInjections)
+    }
+
+    @Test
     fun aShortVerticalDragOverARowWithoutWordsStillAsks() {
         val w = world()
         w.onAuth = { AuthResult.CANCEL }
