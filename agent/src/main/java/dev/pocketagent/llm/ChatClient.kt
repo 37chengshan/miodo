@@ -31,6 +31,18 @@ data class ChatRequest(
     val stream: Boolean,
     /** Whole-call deadline measured from start() (request serialization included) covering ALL attempts, retry back-offs included (connect + headers + full body). If the remaining time cannot cover the next back-off, fail with Timeout instead of sleeping. */
     val timeoutMs: Long = 60_000,
+    /**
+     * Whether this turn must call a tool rather than answer in prose (`tool_choice: "required"`).
+     *
+     * VD-1124 a20. Only the screen loop sets it: every step of that loop is supposed to be an action, and a provider
+     * that answers with text anyway spends four to six seconds and the turn, and three such answers end the run as
+     * MODEL_NO_ACTION (measured on 5560: `turn tool=NoAction` in a five-step task). Chat, plan, writing, vision
+     * description and memory calls leave it false: for them a prose answer *is* the answer, and requiring a call
+     * would be a behaviour change dressed as a protocol detail.
+     *
+     * A request with no tools cannot carry the key at all, so this is only meaningful together with [tools].
+     */
+    val requireToolUse: Boolean = false,
 )
 
 sealed interface StopReason {

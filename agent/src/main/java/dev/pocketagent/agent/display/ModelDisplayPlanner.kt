@@ -115,6 +115,9 @@ internal class ModelDisplayPlanner(
             tools = offered(context),
             stream = false,
             timeoutMs = timeoutMs,
+            // a20: this loop's whole job is to act. A prose answer here spends four to six seconds and the turn,
+            // and three in a row end the run as MODEL_NO_ACTION (measured on 5560, `turn tool=NoAction`).
+            requireToolUse = true,
         )
         val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
         return turnToTool(turn, answered = request, nodes = nodes)
@@ -142,6 +145,9 @@ internal class ModelDisplayPlanner(
             tools = offered(),
             stream = false,
             timeoutMs = timeoutMs,
+            // a20: this loop's whole job is to act. A prose answer here spends four to six seconds and the turn,
+            // and three in a row end the run as MODEL_NO_ACTION (measured on 5560, `turn tool=NoAction`).
+            requireToolUse = true,
         )
         val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
         // A page read from its picture can still ask which apps exist: the answer travels as text and the next turn
@@ -177,6 +183,9 @@ internal class ModelDisplayPlanner(
             tools = VISION_TOOLS,
             stream = false,
             timeoutMs = timeoutMs,
+            // a20: this loop's whole job is to act. A prose answer here spends four to six seconds and the turn,
+            // and three in a row end the run as MODEL_NO_ACTION (measured on 5560, `turn tool=NoAction`).
+            requireToolUse = true,
         )
         val turn = failover?.send(request) { client.start(request).await() } ?: client.start(request).await()
         return turnToTool(turn)
