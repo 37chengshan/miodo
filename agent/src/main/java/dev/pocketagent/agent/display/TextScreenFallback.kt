@@ -69,10 +69,14 @@ class TextScreenFallback(
      * A secure page is reported through [OcrView.OcrResult.Protected] rather than as an empty screen: the owner
      * has to take over, and saying "I cannot read it" is the honest answer.
      */
-    suspend fun viewFor(observation: Observation, displayId: Int, packageName: String): DisplayPlanningView? =
+    suspend fun viewFor(observation: Observation, displayId: Int, packageNames: Set<String>): DisplayPlanningView? =
         sample(observation, displayId).let { sample ->
-            sample?.let { viewFrom(it, observation, displayId) }
+            sample?.let { viewFrom(it, observation, displayId, packageNames) }
         }
+
+    /** One package, for callers and tests that drive a single-app run. */
+    suspend fun viewFor(observation: Observation, displayId: Int, packageName: String): DisplayPlanningView? =
+        viewFor(observation, displayId, setOf(packageName))
 
     /**
      * M06a: the frame bound to this observation, with proof of the screen it came from.
@@ -196,6 +200,7 @@ class TextScreenFallback(
         sample: dev.pocketagent.contracts.FrameSample,
         observation: Observation,
         displayId: Int,
+        packageNames: Set<String>,
     ): DisplayPlanningView? {
         val png = sample.png
         // A screen that is entirely one colour is what FLAG_SECURE gives a capturer: nothing was drawn for us, and
@@ -214,7 +219,13 @@ class TextScreenFallback(
             log("ocr-fallback display=$displayId outcome=ocr_failed cause=${t.message?.take(80)}")
             return null
         }
-        val window = observation.windows.lastOrNull { it.type == WindowType.APPLICATION }
+        // TOOLS-1124 A3 (session A's half): the same run-wide set the tree view uses. Picking the last APPLICATION
+        // window adopted whatever was drawn over the page — an IME, a system dialog, the owner's other app — and a
+        // page that handed over to another package of the run (Settings' intelligence search) was read against the
+        // wrong window or refused. The run's allowed set is the only identity this view needs.
+        val window = observation.windows.lastOrNull {
+            it.type == WindowType.APPLICATION && it.pkg in packageNames
+        } ?: observation.windows.lastOrNull { it.type == WindowType.APPLICATION }
         val screen = ocrScreenOf(
             elements = observation.elements,
             window = window,

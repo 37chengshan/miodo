@@ -193,6 +193,13 @@ internal class DisplayRun(
             ocrFallback = textFallback?.let { fallback ->
                 { observation -> fallback.viewFor(observation, displayId, packageName) }
             },
+            // A3 (session A's half): the OCR fallback must judge the picture against the same packages the tree
+            // view does. It is built per read from the loop's current set, because that set grows on evidence
+            // (Settings -> settings.intelligence after one tap) and a set captured at wiring time would still
+            // read the old package's window.
+            ocrFallbackForPackages = textFallback?.let { fallback ->
+                { observation, packages -> fallback.viewFor(observation, displayId, packages) }
+            },
             // M02: why a fallback gave nothing (no capture, protected, empty), for the progress line.
             fallbackOutcome = { textFallback?.lastOutcome },
             vision = vision,

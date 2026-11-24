@@ -251,6 +251,14 @@ internal class DisplayAgentLoop(
      * genuinely has nothing to offer.
      */
     private val ocrFallback: (suspend (Observation) -> DisplayPlanningView?)? = null,
+    /**
+     * TOOLS-1124 A3: the same fallback, told which packages this run may act on.
+     *
+     * The single-argument [ocrFallback] binds the target package at wiring time, and the allowed set grows while the
+     * run goes (a tap in Settings hands the frame to its search package). This form is asked with the set as it is
+     * *now*, so the picture is read against the windows the tree view would accept.
+     */
+    private val ocrFallbackForPackages: (suspend (Observation, Set<String>) -> DisplayPlanningView?)? = null,
     /** Why the fallback had nothing, when it had nothing: a protected screen is the owner's, not a retry. */
     private val fallbackRefusal: () -> LoopHandback? = { null },
     /**
@@ -654,7 +662,9 @@ internal class DisplayAgentLoop(
             if (fromText) {
                 // M02: the tree could not describe this page, so the picture route is what is being read now.
                 progress.post(RunPhase.ReadingScreen)
-                view = ocrFallback!!.invoke(observation)
+                val packages = allowedPackages.current()
+                view = ocrFallbackForPackages?.invoke(observation, packages)
+                    ?: ocrFallback!!.invoke(observation)
             }
             // M06b: the tree and OCR both had nothing, but a *proven* picture of this moment exists: the screen
             // may still be read by a vision model. A refused or unproven frame changes nothing — NO_VIEW stays.
