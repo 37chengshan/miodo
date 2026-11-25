@@ -7,6 +7,7 @@ import dev.pocketagent.llm.Message
 import dev.pocketagent.llm.Part
 import dev.pocketagent.llm.ProviderClients
 import dev.pocketagent.llm.StopReason
+import dev.pocketagent.llm.LlmError
 import dev.pocketagent.llm.TurnListener
 import dev.pocketagent.model.ModelConfigStore
 import dev.pocketagent.model.ModelPair
@@ -109,10 +110,13 @@ class LlmPlanner(
 
     companion object {
         /**
-         * Streaming budget: 15 s to the first byte, 15 s of silence after that, and 60 s in total
-         * (spec clause 4). A reasoning model can think for a while before its first JSON byte.
+         * Streaming budget: 15 s to the first byte, 15 s of silence after that, and 120 s in total. A reply still being
+         * written is not a dead one: 13 000 characters of thought took 40 s on 5560, and 60 s cut such a run off.
          */
-        const val STREAM_TIMEOUT_MS = 60_000L
+        const val STREAM_TIMEOUT_MS = 120_000L
+
+        /** A provider that answers in one piece has no silence to notice, so the total stays shorter. */
+        const val WHOLE_TIMEOUT_MS = 60_000L
 
         /**
          * The model's instructions, in one place and deliberately not a string resource: see [ModelPrompts].
@@ -185,16 +189,25 @@ class LlmPlanner(
             // Streaming: the reasoning arrives while the answer is being written, so the thought row
             // can show it live. A provider that sends no reasoning simply never calls the listener.
             stream = streaming,
-            timeoutMs = STREAM_TIMEOUT_MS,
         )
         var deliveredLive = false
+        val pace = ReplyPace()
         val listener = object : TurnListener {
             override fun onReasoning(piece: String) {
                 deliveredLive = true
+                pace.thought(piece)
                 context.reasoning(piece)
             }
+
+            override fun onText(piece: String) = pace.wrote(piece)
         }
-        val turn = planWithFailover(list, settings, client, request, listener, streaming)
+        val turn = try {
+            planWithFailover(list, settings, client, request, listener, streaming)
+        } catch (e: LlmError) {
+            dev.pocketagent.agent.display.DisplayPlanningView.logger("plan-failed kind=${e.javaClass.simpleName} ${pace.line()}")
+            throw e
+        }
+        dev.pocketagent.agent.display.DisplayPlanningView.logger("plan-ok ${pace.line()}")
         // A provider with no live pieces gets its row filled from the finished Turn, so an Anthropic
         // or Gemini plan still shows what the model thought. A streaming provider that delivered
         // nothing (a proxy that dropped them) is filled the same way; a streaming one that did
@@ -292,7 +305,11 @@ class LlmPlanner(
         request: ChatRequest,
         listener: TurnListener,
     ): dev.pocketagent.llm.Turn =
-        if (request.stream) client.start(request, listener).await() else client.start(request).await()
+        if (request.stream) {
+            client.start(request.copy(timeoutMs = STREAM_TIMEOUT_MS), listener).await()
+        } else {
+            client.start(request.copy(timeoutMs = WHOLE_TIMEOUT_MS)).await()
+        }
 
     /** The request aimed at [settings]' model: the messages and tools are the caller's, only the model changes. */
     private fun withModel(request: ChatRequest, settings: ModelSettings): ChatRequest =

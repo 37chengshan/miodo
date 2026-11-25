@@ -62,7 +62,7 @@ class LlmPlannerStreamingTest {
 
         val request = requests.single()
         assertTrue("the planner asks for a stream so reasoning arrives live", request.stream)
-        assertEquals(60_000L, request.timeoutMs)
+        assertEquals(120_000L, request.timeoutMs)
         assertEquals(listOf("先看", "任务"), seen)
     }
 
