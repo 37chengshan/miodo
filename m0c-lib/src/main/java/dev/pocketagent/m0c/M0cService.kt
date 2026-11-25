@@ -64,7 +64,7 @@ class M0cService : AccessibilityService() {
     companion object {
         const val TAG = "M0C"
         private val LET_THROUGH = Any()
-        private const val LET_THROUGH_MS = 4_000L
+        private const val LET_THROUGH_MS = 6_500L
 
         /** A lost answer ends the run, so a slow phone gets time to give it: 2.5 s was not enough on a busy 5560. */
         private const val GESTURE_ACK_MS = 5_000L
