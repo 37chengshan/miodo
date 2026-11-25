@@ -24,8 +24,10 @@ class BadReplyRetryTest {
     private class Fails(private val errors: List<LlmError>, private val onFail: () -> Unit = {}) : ChatClient {
         var calls = 0
         val waits = mutableListOf<Long>()
+        val streamed = mutableListOf<Boolean>()
         override fun start(request: ChatRequest): PendingTurn {
             waits += request.timeoutMs
+            streamed += request.stream
             val error = errors.getOrNull(calls++)
             return object : PendingTurn {
                 override fun await(): Turn {
@@ -56,6 +58,17 @@ class BadReplyRetryTest {
         val client = Fails(listOf(LlmError.Timeout()))
         next(client)
         assertEquals(listOf(30_000L, 60_000L), client.waits)
+    }
+
+    @Test
+    fun aStreamedReplyIsLeftToFinish() {
+        val client = Fails(listOf(LlmError.Timeout()))
+        runBlocking {
+            ModelDisplayPlanner(client = client, model = "m", language = "en", streams = true)
+                .next("x", listOf(PlanningNode("n0-1", ElementRole.BUTTON, "Internet")), emptyList())
+        }
+        assertEquals(listOf(120_000L, 120_000L), client.waits)
+        assertEquals(listOf(true, true), client.streamed)
     }
 
     @Test

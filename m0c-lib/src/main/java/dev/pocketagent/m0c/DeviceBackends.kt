@@ -1126,7 +1126,7 @@ class DeviceInputBackend(private val service: M0cService) : InputBackend {
                 )
                 ActionResult(
                     status = ActionStatus.NOT_DISPATCHED,
-                    reason = verdict.reason,
+                    reason = dev.pocketagent.engine.HitTest.refusal(verdict, prep.request.target.pkg, prep.sensitive),
                     // The journal gets the window's kind and package, never its title or text.
                     evidence = dev.pocketagent.contracts.Evidence(
                         note = "${verdict.windowType.name}/${verdict.pkg}",

@@ -126,6 +126,14 @@ object HitTest {
     /** The reason string a refusal records. Matches the journal's snake_case reasons. */
     const val OCCLUDED: String = "occluded_by_window"
 
+    /** The app's own next window took the target's place: the screen moved, nothing was put over it. */
+    const val REPLACED: String = "window_replaced"
+
+    /** The reason the covered tap is refused with. Only the target app's own page counts as the screen having moved. */
+    fun refusal(occluded: HitTestResult.Occluded, targetPkg: String, sensitive: Boolean): String =
+        if (!sensitive && occluded.windowType == WindowType.APPLICATION && occluded.pkg == targetPkg) REPLACED
+        else occluded.reason
+
     /** The reason when the point is outside every window, or no windows were captured. */
     const val OFF_SCREEN: String = "point_off_screen"
 

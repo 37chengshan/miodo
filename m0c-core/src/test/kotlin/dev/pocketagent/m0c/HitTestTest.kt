@@ -176,4 +176,17 @@ class HitTestTest {
         assertFalse(left.contains(540, 1200), "the right edge is exclusive")
         assertTrue(right.contains(540, 1200), "the left edge is inclusive")
     }
+
+    @Test
+    fun `only the target app's own page, on an ordinary action, counts as the screen having moved`() {
+        fun covered(type: WindowType, pkg: String) =
+            HitTestResult.Occluded(HitTest.OCCLUDED, type, pkg, layer = 0)
+        val own = covered(WindowType.APPLICATION, TARGET_PKG)
+        assertEquals(HitTest.REPLACED, HitTest.refusal(own, TARGET_PKG, sensitive = false))
+        assertEquals(HitTest.OCCLUDED, HitTest.refusal(own, TARGET_PKG, sensitive = true))
+        assertEquals(HitTest.OCCLUDED, HitTest.refusal(covered(WindowType.APPLICATION, "other.app"), TARGET_PKG, sensitive = false))
+        for (type in WindowType.entries.filter { it != WindowType.APPLICATION }) {
+            assertEquals(HitTest.OCCLUDED, HitTest.refusal(covered(type, TARGET_PKG), TARGET_PKG, sensitive = false))
+        }
+    }
 }

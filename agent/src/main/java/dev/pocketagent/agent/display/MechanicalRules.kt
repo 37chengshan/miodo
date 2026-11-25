@@ -69,6 +69,8 @@ object MechanicalRules {
         // The gate's own check, before anything is dispatched: the screen moved on while the model was thinking (a
         // search page still opening). It asked the owner about a control nobody needed (5560, 11-24).
         "target_unobservable" to "that element is no longer on the screen; read it again and pick the one you mean",
+        // The app's own next page came up while the model was thinking. Anything else on top stays a person's answer.
+        "window_replaced" to "the app moved to another page; read the screen again before acting",
         "bounds_unavailable" to "that element has no usable bounds; read the screen again",
         "target_missing_at_rebind" to "the screen changed before the action; read it again",
         "semantic_target_missing_at_rebind" to "the screen changed before the action; read it again",

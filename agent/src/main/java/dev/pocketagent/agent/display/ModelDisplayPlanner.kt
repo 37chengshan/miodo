@@ -35,6 +35,8 @@ internal class ModelDisplayPlanner(
     private val model: String,
     private val language: String,
     private val timeoutMs: Long = 60_000,
+    /** The provider streams, so a call that went silent is noticed at once and one still thinking is left to finish. */
+    private val streams: Boolean = false,
     /**
      * W5c: the other providers to try when this one cannot answer right now.
      *
@@ -386,8 +388,8 @@ internal class ModelDisplayPlanner(
         gone: AtomicBoolean,
         send: (ChatRequest) -> Turn,
     ): Turn = try {
-        // Half its time: a call that hangs is asked again while the owner still waits.
-        send(request.copy(timeoutMs = request.timeoutMs / 2))
+        // Without a stream a hang looks like a long thought: half the time, so it is asked again while the owner waits.
+        send(if (streams) streamed(request) else request.copy(timeoutMs = request.timeoutMs / 2))
     } catch (e: LlmError) {
         // The kind and the rule it broke, up to the first thing quoted: what follows can be what the provider sent.
         DisplayPlanningView.logger(
@@ -398,8 +400,11 @@ internal class ModelDisplayPlanner(
         if (e !is LlmError.Malformed && e !is LlmError.Empty && e !is LlmError.Truncated && e !is LlmError.Timeout) throw e
         if (gone.get()) throw e
         run.ensureActive()
-        send(request)
+        send(if (streams) streamed(request) else request)
     }
+
+    private fun streamed(request: ChatRequest) =
+        request.copy(stream = true, timeoutMs = dev.pocketagent.agent.LlmPlanner.STREAM_TIMEOUT_MS)
 
     /** The display went away while the model was thinking: the run cannot read it any more (VD-1124 a22). */
     class DisplayGoneWhileWaiting : Exception("display gone while waiting for the model")
@@ -748,6 +753,7 @@ internal class ModelDisplayPlanner(
             return ModelDisplayPlanner(
                 client = dev.pocketagent.llm.ProviderClients.create(pair.settings, pair.key),
                 model = pair.settings.model,
+                streams = dev.pocketagent.llm.ProviderClients.supportsStreaming(pair.settings),
                 language = dev.pocketagent.agent.ModelPrompts.reasoningLanguage(
                     context.resources.configuration.locales[0].language,
                 ),
