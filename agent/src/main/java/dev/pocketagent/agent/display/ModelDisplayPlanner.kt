@@ -393,7 +393,7 @@ internal class ModelDisplayPlanner(
         DisplayPlanningView.logger(
             "model-failed kind=${e.javaClass.simpleName}" +
                 ((e as? LlmError.Http)?.let { " code=${it.code}" } ?: "") +
-                ((e as? LlmError.Malformed)?.let { " rule=" + it.detail.takeWhile { c -> c.isLetterOrDigit() || c in " .[]_-" }.take(60) } ?: ""),
+                ((e as? LlmError.Malformed)?.let { " rule=" + brokenRule(it.detail) } ?: ""),
         )
         if (e !is LlmError.Malformed && e !is LlmError.Empty && e !is LlmError.Truncated && e !is LlmError.Timeout) throw e
         if (gone.get()) throw e
@@ -703,6 +703,14 @@ internal class ModelDisplayPlanner(
     }
 
     internal companion object {
+        private val TOOL_ARGUMENTS = Regex("^tool call \\S+ arguments: ")
+
+        /** For the log: the rule's own fixed words, never what the provider sent. A tool call's broken arguments say how. */
+        internal fun brokenRule(detail: String): String = detail
+            .replace(TOOL_ARGUMENTS, "tool arguments - ")
+            .takeWhile { c -> c.isLetterOrDigit() || c in " .[]_-" }
+            .take(60)
+
         /**
          * How often [whileWaiting] is asked while a request is in flight.
          *
