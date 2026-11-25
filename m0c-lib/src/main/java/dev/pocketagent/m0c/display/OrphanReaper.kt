@@ -40,7 +40,7 @@ object OrphanReaper {
     )
 
     /**
-     * Kills leftover helpers and returns how many were still running afterwards.
+     * Kills leftover helpers and returns how many were still running afterwards, or -1 when that could not be read.
      *
      * [run] executes one command and returns its stdout; it is the shell's own `exec`, so the caller
      * keeps the one channel it already proved. Zero is the only good answer.
@@ -50,7 +50,7 @@ object OrphanReaper {
         val left = commands().last().let { command ->
             runCatching { run(command) }.getOrNull()?.trim()?.toIntOrNull()
         }
-        return left ?: 0
+        return left ?: -1
     }
 
     /** True when [displayName] is a display our helper made (and therefore one we may clean up). */

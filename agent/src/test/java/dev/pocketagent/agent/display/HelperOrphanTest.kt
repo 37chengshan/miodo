@@ -91,7 +91,7 @@ class HelperOrphanTest {
     @Test
     fun aShellThatCannotAnswerIsNotACrash() {
         val reaped = OrphanReaper.reap { throw IllegalStateException("shell closed") }
-        assertEquals("an unmeasurable cleanup reports zero left, and never throws", 0, reaped)
+        assertEquals("an unmeasurable cleanup is not reported clean, and never throws", -1, reaped)
     }
 
     @Test

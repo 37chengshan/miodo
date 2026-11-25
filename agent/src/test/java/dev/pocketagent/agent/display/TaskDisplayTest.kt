@@ -185,6 +185,56 @@ class TaskDisplayTest {
         assertEquals("a lease nobody can use is closed", 1, h.device.closed.size)
     }
 
+    /** A display whose create fails with [failures] in turn, then works; [tookMs] is how long each try takes. */
+    private class FlakyStart(failures: List<DisplayFailure>, tookMs: Long = 300, reap: ((ShellTransport) -> Unit)?) {
+        var now = 0L
+        val order = mutableListOf<String>()
+        private val left = ArrayDeque(failures)
+        private val display = TaskDisplay(
+            mode = DisplayMode.Auto,
+            armTransport = { true },
+            currentTransport = { FakeTransport() },
+            newDevice = { order += "device"; now += tookMs; FakeDevice(left.removeFirstOrNull()) },
+            register = { _, _, _ -> true },
+            unregister = { _, _ -> },
+            spec = DisplaySpec(1080, 2400, 420),
+            reap = reap?.let { step -> { t -> order += "reap"; step(t) } },
+            clock = { now },
+        )
+
+        fun start(): TaskDisplayStart = runBlocking { display.start() }
+    }
+
+    @Test
+    fun aCreateAdbdHungUpOnIsAskedAgainOnceTheLeftoversAreGone() {
+        val h = FlakyStart(listOf(DisplayFailure.DISCONNECTED)) {}
+        assertTrue(h.start() is TaskDisplayStart.OnVirtual)
+        assertEquals(listOf("reap", "device", "reap", "device"), h.order)
+    }
+
+    @Test
+    fun aCreateIsNotAskedAgainForever() {
+        val h = FlakyStart(List(9) { DisplayFailure.DISCONNECTED }) {}
+        assertTrue(h.start() is TaskDisplayStart.FellBackToMain)
+        assertEquals(3, h.order.count { it == "device" })
+    }
+
+    @Test
+    fun aCreateIsNotAskedAgainWhenLeftoversMayRemain() {
+        val h = FlakyStart(listOf(DisplayFailure.DISCONNECTED)) { error("helpers left: 1") }
+        assertTrue(h.start() is TaskDisplayStart.FellBackToMain)
+        val unknown = FlakyStart(listOf(DisplayFailure.DISCONNECTED), reap = null)
+        assertTrue(unknown.start() is TaskDisplayStart.FellBackToMain)
+    }
+
+    @Test
+    fun aSilentLinkOrAHelperThatRefusedIsNotAskedAgain() {
+        val silent = FlakyStart(listOf(DisplayFailure.DISCONNECTED), tookMs = 20_000) {}
+        assertTrue(silent.start() is TaskDisplayStart.FellBackToMain)
+        val refused = FlakyStart(listOf(DisplayFailure.HELPER_UNSUPPORTED)) {}
+        assertTrue(refused.start() is TaskDisplayStart.FellBackToMain)
+    }
+
     @Test
     fun createIsAttemptedWithTheMainScreensSpec() = runBlocking {
         val h = Harness(DisplayMode.Auto)

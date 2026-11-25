@@ -2240,6 +2240,7 @@ class M0cService : AccessibilityService() {
                 val left = dev.pocketagent.m0c.display.OrphanReaper.reap { command -> transport.exec(command, 5_000) }
                 Log.i(TAG, "helper-reap killed=${left == 0} remaining=$left")
                 recorder.record("helper-reap", mapOf("remaining" to left))
+                check(left == 0) { "helpers left: $left" }
             },
         )
 

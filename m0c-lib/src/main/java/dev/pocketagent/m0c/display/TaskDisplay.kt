@@ -1,5 +1,7 @@
 package dev.pocketagent.m0c.display
 
+import kotlinx.coroutines.delay
+
 /**
  * Which screen a task is allowed to use.
  *
@@ -69,8 +71,9 @@ sealed interface TaskDisplayStart {
  *    wrong screen. It is decided before any shell work, so it costs nothing.
  *  - **No transport is not an error, it is a mode decision.** Auto says one line and runs on the main
  *    screen; VirtualOnly hands the task back. Nothing silently moves a task between screens.
- *  - **Creation is attempted once per task.** A second attempt after a half-created display is how two
- *    helpers end up owning two displays and the task ends up observing neither.
+ *  - **Creation is attempted again only when adbd hung up at once and the leftovers are proven gone.** A second
+ *    attempt after a half-created display is how two helpers end up owning two displays and the task ends up
+ *    observing neither.
  *  - **Release is idempotent and runs on every path** — done, ask, handback, stop, exception — because
  *    a lease that outlives its task keeps a shell process and a display alive with nothing driving it.
  *
@@ -114,6 +117,7 @@ class TaskDisplay(
      * and its shell are both still alive.
      */
     private val removeTasks: ((displayId: Int, transport: ShellTransport) -> Unit)? = null,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
 
     /**
@@ -139,8 +143,7 @@ class TaskDisplay(
                 .onFailure { log("task-display reap failed ${it.javaClass.simpleName}") }
         }
 
-        val device = newDevice(transport)
-        val created = device.create(connection, spec)
+        val (device, created) = createDisplay(transport)
         if (created !is DisplayCreation.Created) {
             log("task-display create failed reason=${(created as DisplayCreation.Unavailable).reason}")
             return unavailable(TaskDisplayRefusal.DISPLAY_FAILED)
@@ -169,6 +172,24 @@ class TaskDisplay(
                 log("task-display released display=${lease.displayId}")
             }
         }
+    }
+
+    /** adbd resets new connections for a moment while it is settling: a create cut off that way is asked again. */
+    private suspend fun createDisplay(transport: ShellTransport): Pair<VirtualDisplayDevice, DisplayCreation> {
+        for (pause in HANG_UP_PAUSES_MS) {
+            val started = clock()
+            val device = newDevice(transport)
+            val created = device.create(connection, spec)
+            val hungUp = created is DisplayCreation.Unavailable && created.reason == DisplayFailure.DISCONNECTED &&
+                clock() - started < HANG_UP_MS
+            val clear = reap
+            if (!hungUp || clear == null) return device to created
+            delay(pause)
+            if (runCatching { clear(transport) }.isFailure) return device to created
+            log("task-display create again")
+        }
+        val device = newDevice(transport)
+        return device to device.create(connection, spec)
     }
 
     /**
@@ -202,4 +223,11 @@ class TaskDisplay(
     /** Auto keeps the task alive on the owner's screen; VirtualOnly refuses to run where it was not asked to. */
     private fun unavailable(reason: TaskDisplayRefusal): TaskDisplayStart =
         TaskDisplayStart.unavailable(mode, reason)
+
+    private companion object {
+        val HANG_UP_PAUSES_MS = listOf(400L, 1_200L)
+
+        /** A hang-up answers at once; a link that stays silent is not waited out again. */
+        const val HANG_UP_MS = 5_000L
+    }
 }

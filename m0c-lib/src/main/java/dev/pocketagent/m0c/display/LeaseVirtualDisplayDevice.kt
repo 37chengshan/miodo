@@ -120,15 +120,21 @@ class LeaseVirtualDisplayDevice(
         val pushed = runCatching {
             transport.pushFile(helperJarPath, helperJarProvider(), timeoutMs = 20_000)
         }
-        if (pushed.isFailure) return DisplayCreation.Unavailable(DisplayFailure.DISCONNECTED)
-        val start = runCatching { transport.open(helperCommand(leaseId, spec)) }.getOrNull()
-            ?: return DisplayCreation.Unavailable(DisplayFailure.DISCONNECTED)
+        pushed.onFailure {
+            log("create cut off at=push ${it.javaClass.simpleName}")
+            return DisplayCreation.Unavailable(DisplayFailure.DISCONNECTED)
+        }
+        val start = runCatching { transport.open(helperCommand(leaseId, spec)) }.getOrElse {
+            log("create cut off at=open ${it.javaClass.simpleName}")
+            return DisplayCreation.Unavailable(DisplayFailure.DISCONNECTED)
+        }
         session = start
 
         val reply = readReply(start, timeoutMs = 20_000)
         val ready = reply as? HelperProtocol.Reply.Ready
             ?: run {
                 // A helper that spoke but did not create a display must be cleaned up, not reused.
+                if (reply == null) log("create cut off at=reply")
                 runCatching { start.sendLine(HelperProtocol.STOP_COMMAND) }
                 runCatching { start.close() }
                 session = null
