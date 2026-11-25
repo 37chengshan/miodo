@@ -65,6 +65,9 @@ class M0cService : AccessibilityService() {
         const val TAG = "M0C"
         private val LET_THROUGH = Any()
         private const val LET_THROUGH_MS = 4_000L
+
+        /** A lost answer ends the run, so a slow phone gets time to give it: 2.5 s was not enough on a busy 5560. */
+        private const val GESTURE_ACK_MS = 5_000L
         private const val LET_THROUGH_SETTLE_MS = 34L
 
         /**
@@ -1429,7 +1432,7 @@ class M0cService : AccessibilityService() {
 
 
     fun awaitGesture(kind: String, gestureId: Long): Boolean {
-        val completed = gestureCompletion.await(gestureId, 2500)
+        val completed = gestureCompletion.await(gestureId, GESTURE_ACK_MS)
         Log.i(TAG, "gesture-await kind=$kind completed=$completed")
         return completed
     }

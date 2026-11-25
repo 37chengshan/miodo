@@ -118,6 +118,9 @@ class LlmPlanner(
         /** A provider that answers in one piece has no silence to notice, so the total stays shorter. */
         const val WHOLE_TIMEOUT_MS = 60_000L
 
+        /** A plan that failed later than this is not asked again: the owner has waited long enough to be told. */
+        private const val ASK_AGAIN_WITHIN_MS = 30_000L
+
         /**
          * The model's instructions, in one place and deliberately not a string resource: see [ModelPrompts].
          * Kept as delegating members so the planner's own code reads as it did.
@@ -201,11 +204,21 @@ class LlmPlanner(
 
             override fun onText(piece: String) = pace.wrote(piece)
         }
+        val ask = {
+            try {
+                planWithFailover(list, settings, client, request, listener, streaming)
+            } catch (e: LlmError) {
+                dev.pocketagent.agent.display.DisplayPlanningView.logger("plan-failed kind=${e.javaClass.simpleName} ${pace.line()}")
+                throw e
+            }
+        }
+        // A reply that never came, or came unusable, is asked for once more, unless the owner has waited long already.
         val turn = try {
-            planWithFailover(list, settings, client, request, listener, streaming)
+            ask()
         } catch (e: LlmError) {
-            dev.pocketagent.agent.display.DisplayPlanningView.logger("plan-failed kind=${e.javaClass.simpleName} ${pace.line()}")
-            throw e
+            val mayAsk = e is LlmError.Timeout || e is LlmError.Empty || e is LlmError.Malformed || e is LlmError.Truncated
+            if (!mayAsk || pace.elapsed() >= ASK_AGAIN_WITHIN_MS) throw e
+            ask()
         }
         dev.pocketagent.agent.display.DisplayPlanningView.logger("plan-ok ${pace.line()}")
         // A provider with no live pieces gets its row filled from the finished Turn, so an Anthropic

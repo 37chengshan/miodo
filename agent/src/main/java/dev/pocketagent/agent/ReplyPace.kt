@@ -33,6 +33,8 @@ internal class ReplyPace(private val clock: () -> Long = { System.nanoTime() / 1
         }
     }
 
+    fun elapsed(): Long = clock() - started
+
     @Synchronized
     fun line(): String {
         val now = clock()

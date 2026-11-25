@@ -2,6 +2,7 @@ package dev.pocketagent.agent
 
 import dev.pocketagent.llm.ChatClient
 import dev.pocketagent.llm.ChatRequest
+import dev.pocketagent.llm.LlmError
 import dev.pocketagent.llm.PendingTurn
 import dev.pocketagent.llm.StopReason
 import dev.pocketagent.llm.Turn
@@ -25,6 +26,7 @@ class LlmPlannerStreamingTest {
     private val requests = ArrayList<ChatRequest>()
     private val listeners = ArrayList<TurnListener?>()
     private var reasoningPieces: List<String> = emptyList()
+    private val failures = ArrayDeque<LlmError>()
 
     private val planJson = """
         {"title":"发消息","app":"M0 Inbox","pkg":"dev.pocketagent.m0target","to":"测试收件人",
@@ -43,6 +45,7 @@ class LlmPlannerStreamingTest {
                     listeners.add(listener)
                     return object : PendingTurn {
                         override fun await(): Turn {
+                            failures.removeFirstOrNull()?.let { throw it }
                             reasoningPieces.forEach { listener.onReasoning(it) }
                             return Turn(planJson, reasoningPieces.joinToString(""), emptyList(), StopReason.EndTurn, Usage(1, 1, 0, 0), 1)
                         }
@@ -64,6 +67,31 @@ class LlmPlannerStreamingTest {
         assertTrue("the planner asks for a stream so reasoning arrives live", request.stream)
         assertEquals(120_000L, request.timeoutMs)
         assertEquals(listOf("先看", "任务"), seen)
+    }
+
+    @Test
+    fun aPlanThatNeverCameIsAskedForOnceMore() {
+        for (error in listOf(LlmError.Timeout(), LlmError.Empty(), LlmError.Malformed("x"), LlmError.Truncated("x"))) {
+            requests.clear()
+            failures += error
+            planner().plan("x", PlanContext(language = "zh"))
+            assertEquals("$error", 2, requests.size)
+        }
+    }
+
+    @Test
+    fun aPlanIsAskedForAtMostTwiceAndAProviderThatSaidNoOnce() {
+        for ((errors, asked) in listOf(
+            List(2) { LlmError.Timeout() } to 2,
+            listOf(LlmError.Http(401, "", 1)) to 1,
+            listOf(LlmError.Cancelled()) to 1,
+        )) {
+            requests.clear()
+            failures += errors
+            val thrown = runCatching { planner().plan("x", PlanContext(language = "zh")) }.exceptionOrNull()
+            assertTrue("$thrown", thrown is LlmError)
+            assertEquals("$errors", asked, requests.size)
+        }
     }
 
     @Test
