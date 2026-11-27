@@ -278,7 +278,7 @@ private fun NamesPage(onBack: () -> Unit) {
     var user by remember { mutableStateOf(names.user) }
     GroupedPage(stringResource(R.string.names_title), onBack) {
         Section(footer = stringResource(R.string.names_footer)) {
-            FieldRow(stringResource(R.string.names_agent), agent, { agent = it.take(MAX_NAME) }, hint = stringResource(R.string.agent_name))
+            FieldRow(stringResource(R.string.names_agent), agent, { agent = it.take(MAX_NAME) }, hint = dev.pocketagent.appui.mascot.MascotLook.character.name)
             FieldRow(stringResource(R.string.names_user), user, { user = it.take(MAX_NAME) }, hint = stringResource(R.string.names_user_hint), last = true)
         }
         Spacer(Modifier.height(24.dp))

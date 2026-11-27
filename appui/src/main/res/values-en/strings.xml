@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Miodo</string>
     <string name="service_description">Miodo uses accessibility to run tasks you ask for</string>
-    <string name="agent_name">Miodo</string>
+    <string name="agent_name">Momo</string>
     <!-- M13a: the cat's little answers. Their ids are also the DelightText enum's resources. -->
     <string name="delight_meow">Meow~</string>
     <string name="delight_purr">Did you hear me purr?</string>
@@ -29,7 +29,7 @@
     <string name="composer_hint">Message %1$s</string>
     <string name="cd_conversations">Conversations</string>
     <string name="new_chat">New conversation</string>
-    <string name="cd_mascot">Miodo</string>
+    <string name="cd_mascot">Momo</string>
     <string name="needs_you">Needs you</string>
     <string name="task_done_in">Done in ⁦%1$s⁩</string>
     <string name="task_failed">%1$s, didn’t finish</string>

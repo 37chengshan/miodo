@@ -134,11 +134,13 @@ internal fun VoiceCallContent(
                 val r = size.minDimension / 2f * (0.78f + 0.2f * k + breathe)
                 drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = if (listening || speaking) 0.22f else 0.08f), glow.copy(alpha = 0f)), center, r * 1.15f), r * 1.15f)
             }, contentAlignment = Alignment.Center) {
-                Mascot(mascotFor(state), Modifier.size(catSize), description = stringResource(R.string.call_mascot))
+                val companionName = dev.pocketagent.appui.mascot.MascotLook.character.name
+                Mascot(mascotFor(state), Modifier.size(catSize), description = stringResource(R.string.call_mascot, companionName))
             }
             Spacer(Modifier.height(Space.xl))
             // One status word; TalkBack reads changes, not the waveform.
-            val label = stringResource(statusOf(state, muted))
+            val companionName = dev.pocketagent.appui.mascot.MascotLook.character.name
+            val label = if (state is CallUi.Speaking) stringResource(R.string.call_speaking, companionName) else stringResource(statusOf(state, muted))
             BasicText(label, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 style = TextStyle(color = if (state is CallUi.Problem) t.red else t.secondaryLabel, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
             // What you said, kept above the answer (after Mika 8bd0d661's live captions): once the cat is thinking or
@@ -193,13 +195,17 @@ internal fun VoiceCallContent(
           }
             Bars(active = (listening || speaking) && !reduce, color = if (speaking) t.blue else t.label.copy(alpha = 0.55f), level = level)
             Spacer(Modifier.height(Space.xl))
-            Row(Modifier.fillMaxWidth().padding(bottom = Space.xl), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            val hasRetry = state is CallUi.Problem && state.retry
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = Space.xl),
+                horizontalArrangement = Arrangement.spacedBy(if (hasRetry) Space.xxl else Space.x3, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 val muteLabel = stringResource(R.string.call_mute)
                 RoundAction(if (muted) Glyph.MicOff else Glyph.Mic, muteLabel, if (muted) t.solid else t.tertiaryFill, if (muted) t.onSolid else t.label, 60.dp,
                     Modifier.semantics { stateDescription = if (muted) "on" else "off" }, onMute)
                 RoundAction(Glyph.Cross, stringResource(R.string.call_end), t.red, Color.White, 72.dp, Modifier, onEnd)
-                if (state is CallUi.Problem && state.retry) RoundAction(Glyph.Retry, stringResource(R.string.call_retry), t.tertiaryFill, t.label, 60.dp, Modifier, onRetry)
-                else Spacer(Modifier.size(60.dp))
+                if (hasRetry) RoundAction(Glyph.Retry, stringResource(R.string.call_retry), t.tertiaryFill, t.label, 60.dp, Modifier, onRetry)
             }
         }
     }

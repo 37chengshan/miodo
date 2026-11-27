@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">喵办</string>
     <string name="service_description">喵办用无障碍服务执行你交代的任务</string>
-    <string name="agent_name">喵办</string>
+    <string name="agent_name">Momo</string>
     <!-- M13a: the cat's little answers. Their ids are also the DelightText enum's resources. -->
     <string name="delight_meow">喵～</string>
     <string name="delight_purr">你听见我呼噜了吗？</string>
@@ -30,7 +30,7 @@
     <string name="composer_hint">给%1$s发消息</string>
     <string name="cd_conversations">对话</string>
     <string name="new_chat">新对话</string>
-    <string name="cd_mascot">喵办</string>
+    <string name="cd_mascot">Momo</string>
     <string name="needs_you">需要你</string>
     <string name="task_done_in">用时 ⁦%1$s⁩</string>
     <string name="task_failed">%1$s，没完成</string>
@@ -322,10 +322,10 @@
     <string name="look_avatar">头像大小</string>
     <string name="look_character">形象</string>
     <string name="call_you_said">“%1$s”</string>
-    <string name="character_miodo">桃桃</string>
-    <string name="character_usagi">莓莓</string>
-    <string name="character_kitsu">阿枫</string>
-    <string name="character_kuma">可可</string>
+    <string name="character_miodo">Momo</string>
+    <string name="character_usagi">Berry</string>
+    <string name="character_kitsu">Maple</string>
+    <string name="character_kuma">Cocoa</string>
     <string name="look_avatar_footer">首页和对话页顶部的头像大小。</string>
     <string name="look_avatar_small">小</string>
     <string name="look_avatar_regular">标准</string>
