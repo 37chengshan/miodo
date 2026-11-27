@@ -1,0 +1,3 @@
+agent: classes=210 tests=1658 failures=0 skipped=1
+mika-loop-core: classes=153 tests=1561 failures=0 skipped=0
+dev.pocketagent.agent.mika.*: tests=45 failures=0

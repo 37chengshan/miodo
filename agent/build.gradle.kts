@@ -24,6 +24,10 @@ dependencies {
     // scheduling contract the app's plans page implements names core types (TriggerDefinition, TriggerSnapshot),
     // so a host must see them to implement or read it.
     api(project(":m0c-core"))
+    // F3: the Mika loop's model/record/observation types the adapter bridges to (see agent/.../mika/).
+    // `api`: the adapter's public surface names Mika's Message/Part/ModelReply, so a host building a fake
+    // model for a replay test needs those types too, exactly as it needs the scheduling contract above.
+    api(project(":mika-loop-core"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.1")
     compileOnly("org.json:json:20250517")

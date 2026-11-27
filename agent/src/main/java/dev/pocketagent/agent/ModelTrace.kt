@@ -75,17 +75,62 @@ class ModelTrace internal constructor(private val file: File, val runId: String)
                     put("firstTokenMs", tokenTime ?: JSONObject.NULL)
                     if (failure != null) put("error", failure.javaClass.simpleName)
                 }.toString() + "\n"
-                synchronized(fileLock) {
-                    file.parentFile?.mkdirs()
-                    val bytes = line.toByteArray(Charsets.UTF_8)
-                    if (file.length() > 0L && file.length() + bytes.size > MAX_BYTES) {
-                        val previous = File(file.parentFile, "${file.name}.1")
-                        if (previous.exists()) previous.delete()
-                        if (!file.renameTo(previous)) file.writeText("")
-                    }
-                    file.appendBytes(bytes)
-                }
+                append(line)
             }
+        }
+    }
+
+    /**
+     * F3: one row written by the Mika adapter.
+     *
+     * A separate writer rather than a reuse of [Attempt]: the loop's attempt tracker measures from outside the
+     * transport, while the adapter knows which piece of output actually arrived first (a keepalive is not one). Both
+     * land in the same `model-trace.jsonl` and both carry `runId`/`turn`/`attempt`, so the file's existing reader —
+     * and `adb exec-out run-as … cat files/model-trace.jsonl` in the evidence flow — keeps working unchanged.
+     */
+    internal fun mika(phase: String, event: dev.pocketagent.agent.mika.MikaTraceEvent) {
+        runCatching {
+            val line = JSONObject().apply {
+                put("runId", scrub(event.runId.ifEmpty { runId }))
+                put("phase", scrub(event.phase.ifEmpty { phase }))
+                put("turn", event.turn)
+                put("attempt", event.attempt)
+                put("model", scrub(event.model))
+                put("firstTokenMs", event.firstTokenMs ?: JSONObject.NULL)
+                put("durationMs", event.durationMs)
+                put("reasoning", scrub(event.reasoning.orEmpty()))
+                put("reply", scrub(event.reply.orEmpty()))
+                put("toolCalls", JSONArray(event.toolCalls.map { call ->
+                    JSONObject().put("id", scrub(call.id)).put("name", scrub(call.name))
+                        .put("arguments", scrub(call.argumentsJson))
+                }))
+                put("callIds", JSONArray(event.callIds.map { scrub(it) }))
+                event.usage?.let { usage ->
+                    put("usage", JSONObject().apply {
+                        put("inputTokens", usage.inputTokens)
+                        put("outputTokens", usage.outputTokens)
+                        put("cachedInputTokens", usage.cachedInputTokens)
+                        put("reasoningTokens", usage.reasoningTokens)
+                    })
+                }
+                if (event.error != null) put("error", scrub(event.error))
+                put("httpAttempts", event.httpAttempts)
+            }.toString() + "\n"
+            append(line)
+        }
+    }
+
+    /** One line into the run's file, rotating it once at [MAX_BYTES] exactly as the pre-F3 writer did. */
+    private fun append(line: String) {
+        synchronized(fileLock) {
+            file.parentFile?.mkdirs()
+            val bytes = line.toByteArray(Charsets.UTF_8)
+            if (file.length() > 0L && file.length() + bytes.size > MAX_BYTES) {
+                val previous = File(file.parentFile, "${file.name}.1")
+                if (previous.exists()) previous.delete()
+                if (!file.renameTo(previous)) file.writeText("")
+            }
+            file.appendBytes(bytes)
         }
     }
 
