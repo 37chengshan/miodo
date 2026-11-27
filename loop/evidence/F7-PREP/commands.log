@@ -1,0 +1,27 @@
+# F7-PREP 命令记录
+# ANDROID_HOME=/Users/cc/Library/Android/sdk；按任务要求**不加** --offline（Gradle 缓存被清空）
+
+## 编译 / 测试
+:mika-loop-core:test --tests Time01FaultMatrixTest        BUILD SUCCESSFUL  15 tests, 0 failures
+:agent:testDebugUnitTest --tests Time01SseBytesTest        BUILD SUCCESSFUL   3 tests, 0 failures
+:mika-loop-core:test :agent:testDebugUnitTest              BUILD SUCCESSFUL in 2m 44s
+  mika-loop-core: 1576 tests, 0 failures, 0 skipped
+  agent:          1820 tests, 0 failures, 1 skipped（既有 skip，非本次）
+
+## 脚本自测
+loop/f7/run-case.test.sh                                   18 passed, 0 failed
+
+## 模拟器实测（旧的 proto，无 F2 trace）
+run-case.sh flow01 main emulator-5554                      verdict BLOCKED  7s
+  → plan-failed kind=UNCONFIGURED cause=PlannerUnavailable why=LLM not configured
+run-case.sh time01 main emulator-5554                      verdict FAIL    （replay 路径在旧 APK 上失败）
+
+## EVAL01
+python3 loop/f7/eval-check.py /Users/cc/code/esp32/refs/mika/eval/tasks
+  tasks: 128 / mappable: 72 (tune 48, holdout 24) / blocked: 49 / delayed: 7 / holdout 41/128 → ok
+
+## 变异（细节见 mutation.md）
+1 失败调用记录尝试次数     → 1 红
+2 keepalive 不算首字        → 1 红
+3 超时可重试                → 3 红
+4 断流可重试                → 3 红

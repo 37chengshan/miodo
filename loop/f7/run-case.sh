@@ -1,0 +1,393 @@
+#!/usr/bin/env bash
+# F7: one device case, one evidence directory, and a hard BLOCKED when an artifact is missing.
+#
+# The device runs themselves stay with the main agent (FULL-PLAN §6: D5/D7 are tt's phone). This script is the part
+# that makes each of those runs fast and its evidence complete: it starts a run through the debug entry that already
+# exists, pulls every artifact TEST-FLOW.md names, writes a manifest, and refuses to call anything a pass.
+#
+# Usage:
+#   loop/f7/run-case.sh <CASE> <mode> [serial]
+#
+#   CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01  (the TEST-FLOW catalogue, plus flow01 = any other run)
+#   mode   auto | full-vd | main   (the display mode the run uses; recorded, never inferred)
+#   serial the adb serial; defaults to the only connected device, or $ANDROID_SERIAL
+#
+# Environment:
+#   F7_ROOT        evidence root; default loop/evidence/F7
+#   F7_PKG         app id; default dev.pocketagent.appui.proto (the debug build)
+#   F7_WAIT_MS     how long one run may take before the script gives up waiting; default 300000
+#   F7_SKIP_START  set to 1 to pull artifacts for a run someone else started (a re-pull of a lost directory)
+#
+# Exit codes, which is what the caller records:
+#   0  PASS       every required artifact was pulled and nothing is missing
+#   2  BLOCKED    something the case requires was not collected (a missing artifact is never a pass)
+#   3  NO-DEVICE  no unambiguous serial
+#   4  USAGE      bad arguments or an unknown case
+#   5  START-FAILED the debug entry did not begin a run
+#
+# The script never installs anything, never reads a key file, and never talks to a model provider: it drives an APK
+# that is already on the phone and copies its app-private files out through `run-as`.
+set -uo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+
+CASE=${1:-}
+MODE=${2:-}
+SERIAL=${3:-${ANDROID_SERIAL:-}}
+
+usage() {
+  cat <<'TXT'
+usage: loop/f7/run-case.sh <CASE> <mode> [serial]
+  CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01
+  mode   auto | full-vd | main
+TXT
+}
+
+case "$CASE" in
+  jd01|vd01|ask01|time01|ui01|flow01) ;;
+  ""|-h|--help) usage; exit 4 ;;
+  *) echo "unknown case: $CASE" >&2; usage; exit 4 ;;
+esac
+case "$MODE" in
+  auto|full-vd|main) ;;
+  *) echo "unknown mode: $MODE" >&2; usage; exit 4 ;;
+esac
+
+F7_ROOT=${F7_ROOT:-"$repo/loop/evidence/F7"}
+F7_PKG=${F7_PKG:-dev.pocketagent.appui.proto}
+F7_WAIT_MS=${F7_WAIT_MS:-300000}
+F7_SKIP_START=${F7_SKIP_START:-0}
+
+# ------------------------------------------------------------------ device
+
+pick_serial() {
+  if [ -n "$SERIAL" ]; then
+    echo "$SERIAL"
+    return 0
+  fi
+  local devices
+  devices=$(adb devices | awk 'NR > 1 && $2 == "device" { print $1 }')
+  local count
+  count=$(printf '%s\n' "$devices" | grep -c . || true)
+  if [ "$count" != "1" ]; then
+    echo "expected exactly one connected device, found ${count:-0}:" >&2
+    printf '%s\n' "$devices" >&2
+    return 1
+  fi
+  echo "$devices"
+}
+
+SERIAL=$(pick_serial) || exit 3
+A="adb -s $SERIAL shell"
+
+echo "case=$CASE mode=$MODE serial=$SERIAL"
+
+# ------------------------------------------------------------------ the run
+
+# The debug entry this repo already has (MainActivity's intent surface): a real engine run of one sentence, with the
+# welcome and the gallery out of the way. Nothing here is new product behaviour - it is the same `--es draft` path the
+# BCD reports drive. A case that needs the replay planner (a run with no model key) sets it, because the device leg of
+# TIME01 must not depend on a provider being reachable.
+#
+# The whole `am start` is one string handed to the device's shell. `adb shell` joins its arguments with spaces and the
+# phone's shell parses the result again, so a value containing `|` (a replay spec's step separator) was being read as a
+# pipe and the launch failed with `done:wifi: inaccessible or not found`. Quoting the value for that second parse is
+# the fix; building the string once keeps a value with a space or a quote from splitting into two flags.
+start_run() {
+  local draft=$1
+  local extra=$2
+  $A am force-stop "$F7_PKG"
+  local quoted_draft
+  quoted_draft=$(printf "%s" "$draft" | sed "s/'/'\\''/g")
+  local cmd="am start -S -W -n $F7_PKG/dev.pocketagent.appui.MainActivity --ez skipWelcome true --ez autoSend true --es draft '$quoted_draft'"
+  [ -n "$extra" ] && cmd="$cmd $extra"
+  adb -s "$SERIAL" shell "$cmd" >/dev/null 2>&1
+}
+
+# Per-case launch and the sentence the run is about. A case's own words are part of the evidence: the manifest records
+# the exact text, so a pull can be tied to what the model was asked.
+case_draft() {
+  case "$CASE" in
+    jd01) echo "在京东查一下价格:" ;;
+    vd01) echo "去设置看 Android 版本" ;;
+    ask01) echo "帮我挑一个" ;;
+    time01) echo "打开设置看看 Android 版本" ;;
+    ui01) echo "+ 菜单和设置走一遍" ;;
+    flow01) echo "${F7_DRAFT:-看看当前屏幕}" ;;
+  esac
+}
+
+# Cases that need the replay planner (no model key on the device) get one; the others use the configured model.
+case_extra() {
+  case "$CASE" in
+    time01) echo "--es replayPlanner 'tap:Network|done:wifi' --es replayApp com.android.settings" ;;
+    vd01) echo "--es replayPlanner 'tap:About|done:version' --es replayApp com.android.settings" ;;
+    *) echo "" ;;
+  esac
+}
+
+STAMP=$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S)
+COMMIT=$(git -C "$repo" rev-parse HEAD 2>/dev/null || echo "unknown")
+OUT="$F7_ROOT/$CASE/$STAMP"
+mkdir -p "$OUT"
+
+DRAFT=$(case_draft)
+EXTRA=$(case_extra)
+
+if [ "$F7_SKIP_START" != "1" ]; then
+  # The old trace lengths, so this run cannot be confused with what was already in the file (TEST-FLOW's "record the
+  # old file offset before a new case").
+  OLD_TRACE_BYTES=$($A run-as "$F7_PKG" stat -c %s files/model-trace.jsonl 2>/dev/null || echo 0)
+  OLD_OBS_BYTES=$($A run-as "$F7_PKG" stat -c %s files/observe-trace.jsonl 2>/dev/null || echo 0)
+  OLD_JOURNAL_BYTES=$($A run-as "$F7_PKG" stat -c %s files/journal.jsonl 2>/dev/null || echo 0)
+  echo "$OLD_TRACE_BYTES" > "$OUT/.old-model-trace-bytes"
+  echo "$OLD_OBS_BYTES" > "$OUT/.old-observe-trace-bytes"
+  echo "$OLD_JOURNAL_BYTES" > "$OUT/.old-journal-bytes"
+
+  LOGCAT_FROM=$($A date +%s%3N 2>/dev/null || date +%s000)
+  echo "$LOGCAT_FROM" > "$OUT/.logcat-from"
+  # An empty buffer first: `adb logcat` starts with the device's retained history, and a `plan-failed` from the last
+  # case would be read as this one's (a run that never began then looks like a run that did). Clearing is the only way
+  # to know that every line in the slice belongs to this case.
+  adb -s "$SERIAL" logcat -c 2>/dev/null
+  # The run's own slice is collected from here on; a crash before the start is visible in it.
+  adb -s "$SERIAL" logcat -v time > "$OUT/.logcat-raw.txt" 2>/dev/null &
+  LOGCAT_PID=$!
+  echo "$LOGCAT_PID" > "$OUT/.logcat-pid"
+
+  start_run "$DRAFT" "$EXTRA" || { echo "start failed" >&2; kill "$LOGCAT_PID" 2>/dev/null; exit 5; }
+
+  # Wait for the run to end: probe.txt is written by the debug entry with the task's state, and a terminal state means
+  # the run this start began is over. A run that never terminates is the script's own timeout, not a pass.
+  deadline=$(( $(date +%s) * 1000 + F7_WAIT_MS ))
+  state=""
+  start_failure=""
+  while [ "$(date +%s)" -lt $(( deadline / 1000 )) ]; do
+    state=$($A run-as "$F7_PKG" cat files/probe.txt 2>/dev/null | sed -n 's/^STATE=//p' | head -1)
+    case "$state" in
+      Succeeded|Failed|Cancelled) break ;;
+    esac
+    # A run that never began is not a run that is still going: the debug entry logs `plan-failed` when the model is
+    # not configured, and waiting five minutes for a state that can never arrive wastes the case's slot.
+    if [ -f "$OUT/.logcat-raw.txt" ] && grep -q "plan-failed" "$OUT/.logcat-raw.txt" 2>/dev/null; then
+      start_failure=$(grep "plan-failed" "$OUT/.logcat-raw.txt" | tail -1)
+      break
+    fi
+    sleep 2
+  done
+  echo "$state" > "$OUT/.final-state"
+  [ -n "$start_failure" ] && echo "$start_failure" > "$OUT/.start-failure"
+else
+  echo "skip-start: pulling artifacts of a run already made" >&2
+fi
+
+# ------------------------------------------------------------------ artifacts
+
+# Every artifact below is named by TEST-FLOW.md. `need` records whether the case cannot pass without it; the manifest
+# carries the answer either way, and a missing required one is BLOCKED.
+declare -a HAVE=() MISSING=()
+copy_runas() {
+  local remote=$1 target=$2 required=$3
+  if $A run-as "$F7_PKG" cat "$remote" > "$target.part" 2>/dev/null && [ -s "$target.part" ]; then
+    mv "$target.part" "$target"
+    HAVE+=("$target")
+    return 0
+  fi
+  rm -f "$target.part"
+  MISSING+=("$target:$required")
+  return 1
+}
+
+# 1. the model trace, from the old offset so this case's rows are the ones read later
+if copy_runas files/model-trace.jsonl "$OUT/model-trace.jsonl" required; then
+  OLD=$(cat "$OUT/.old-model-trace-bytes" 2>/dev/null || echo 0)
+  tail -c "+$((OLD + 1))" "$OUT/model-trace.jsonl" > "$OUT/model-trace.slice.jsonl"
+  # F2's rotation: the previous file may hold the run's first half.
+  copy_runas files/model-trace.jsonl.1 "$OUT/model-trace.jsonl.1" optional
+fi
+
+# 2. F2's raw -> filtered -> prompt alignment, sliced the same way
+if copy_runas files/observe-trace.jsonl "$OUT/observe-trace.jsonl" required; then
+  OLD=$(cat "$OUT/.old-observe-trace-bytes" 2>/dev/null || echo 0)
+  tail -c "+$((OLD + 1))" "$OUT/observe-trace.jsonl" > "$OUT/observe-trace.slice.jsonl"
+  copy_runas files/observe-trace.jsonl.1 "$OUT/observe-trace.jsonl.1" optional
+fi
+
+# 3. the engine journal: admission, refusals and effect, the action-side evidence
+copy_runas files/journal.jsonl "$OUT/journal.jsonl" required
+
+# 4. the debug entry's own state after the run
+copy_runas files/probe.txt "$OUT/probe.txt" required
+
+# 5. the run record, when the build wrote one (W3a: one file per session)
+RECORDS=$($A run-as "$F7_PKG" ls files/runs 2>/dev/null | tr -d '\r')
+if [ -n "$RECORDS" ]; then
+  mkdir -p "$OUT/runs"
+  while IFS= read -r record; do
+    [ -z "$record" ] && continue
+    $A run-as "$F7_PKG" cat "files/runs/$record" > "$OUT/runs/$record" 2>/dev/null || true
+  done <<< "$RECORDS"
+  HAVE+=("$OUT/runs")
+else
+  MISSING+=("$OUT/runs:optional")
+fi
+
+# 6. the logcat slice for this case, filtered to the lines TEST-FLOW names
+kill "$(cat "$OUT/.logcat-pid" 2>/dev/null || echo 0)" 2>/dev/null
+if [ -s "$OUT/.logcat-raw.txt" ]; then
+  # EngineSession / M0C / task-service lines plus every fatal: the slice TEST-FLOW describes.
+  grep -E 'EngineSession|M0C|M0cService|TaskService|FATAL|AndroidRuntime|observe-trace|no-target' \
+    "$OUT/.logcat-raw.txt" > "$OUT/logcat.txt" 2>/dev/null || true
+  [ -s "$OUT/logcat.txt" ] && HAVE+=("$OUT/logcat.txt") || MISSING+=("$OUT/logcat.txt:required")
+  mv "$OUT/.logcat-raw.txt" "$OUT/logcat.full.txt"
+else
+  MISSING+=("$OUT/logcat.txt:required")
+fi
+
+# 7. screenshots: before, the ask/result, and after. Taken from the device, never from a model.
+shot() {
+  local name=$1
+  if adb -s "$SERIAL" exec-out screencap -p > "$OUT/$name.part" 2>/dev/null && [ -s "$OUT/$name.part" ]; then
+    mv "$OUT/$name.part" "$OUT/$name"
+    HAVE+=("$OUT/$name")
+  else
+    rm -f "$OUT/$name.part"
+    MISSING+=("$OUT/$name:required")
+  fi
+}
+shot 01-before.png
+shot 03-result.png
+
+# 8. the screen tree, for the "was the node even there" question TREE01/OBS01 asks
+if $A uiautomator dump /sdcard/f7-tree.xml >/dev/null 2>&1; then
+  adb -s "$SERIAL" pull /sdcard/f7-tree.xml "$OUT/screen-tree.xml" >/dev/null 2>&1 \
+    && HAVE+=("$OUT/screen-tree.xml") || MISSING+=("$OUT/screen-tree.xml:required")
+else
+  MISSING+=("$OUT/screen-tree.xml:required")
+fi
+
+# ------------------------------------------------------------------ timings and manifest
+
+# A line count for a file that may not exist. `wc -l < missing` prints a shell error and then the manifest carries an
+# empty string; a diagnostic that is loud about its own housekeeping hides the real finding.
+lines_of() {
+  if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi
+}
+
+# The manifest's verdict needs the reason a run could not start, when there is one.
+# `.start-failure` holds the whole log line (`… plan-failed kind=… why=…`); what a reader needs is the part after the
+# name, unescaped into the manifest. A file that is absent (a run that did start) gives an empty string.
+START_FAILURE=""
+if [ -s "$OUT/.start-failure" ]; then
+  START_FAILURE=$(sed -n 's/.*plan-failed //p' "$OUT/.start-failure" | head -1)
+fi
+FINAL_STATE=$(cat "$OUT/.final-state" 2>/dev/null || echo "unknown")
+# A run that reached no terminal state and did not log a refusal is also unexplained; the manifest and results both say
+# so rather than leaving a blank line where the reason belongs.
+if [ -z "$START_FAILURE" ] && { [ -z "$FINAL_STATE" ] || [ "$FINAL_STATE" = "none" ]; }; then
+  START_FAILURE="no run reached a terminal state (the debug entry never reported one)"
+fi
+
+# The phases the manifest records, measured from the trace rows rather than guessed: the first row's latency, the whole
+# run's wall time from the probe's file mtime, and the retry wait the loop itself reported.
+load_first=$(sed -n '1,8p' "$OUT/model-trace.slice.jsonl" 2>/dev/null | sed -n 's/.*"firstTokenMs":\([0-9null-]*\).*/\1/p' | head -1)
+total_ms=0
+if [ -f "$OUT/.logcat-from" ]; then
+  started=$(cat "$OUT/.logcat-from")
+  ended=$($A date +%s%3N 2>/dev/null || date +%s000)
+  total_ms=$(( ended - started ))
+fi
+
+device_model=$($A getprop ro.product.model 2>/dev/null | tr -d '\r')
+device_release=$($A getprop ro.build.version.release 2>/dev/null | tr -d '\r')
+apk_version=$($A dumpsys package "$F7_PKG" 2>/dev/null | sed -n 's/.*versionName=\([^ ]*\).*/\1/p' | head -1)
+
+MISSING_JSON=$(printf '%s\n' "${MISSING[@]+"${MISSING[@]}"}" | grep -v '^$' | python3 -c '
+import json,sys
+rows=[l.strip() for l in sys.stdin if l.strip()]
+print(json.dumps([{"path": r.split(":",1)[0], "requirement": r.rsplit(":",1)[-1]} for r in rows]))
+')
+HAVE_JSON=$(printf '%s\n' "${HAVE[@]+"${HAVE[@]}"}" | grep -v '^$' | python3 -c '
+import json,sys
+print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))
+')
+
+cat > "$OUT/manifest.json" <<JSON
+{
+  "schema": "f7-manifest-1",
+  "case": "$CASE",
+  "mode": "$MODE",
+  "kind": "candidate",
+  "commit": "$COMMIT",
+  "apk": {"package": "$F7_PKG", "versionName": "$apk_version"},
+  "device": {"serial": "$SERIAL", "model": "$device_model", "android": "$device_release"},
+  "startedAt": "$STAMP",
+  "timezone": "Asia/Shanghai",
+  "draft": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$DRAFT"),
+  "finalState": "$FINAL_STATE",
+  "runId": null,
+  "startFailure": $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]) if sys.argv[1] else "null")' "$START_FAILURE"),
+  "counts": {"observations": $(lines_of "$OUT/observe-trace.slice.jsonl"), "actions": $(lines_of "$OUT/journal.jsonl")},
+  "timings": {"firstTokenMs": $([ -z "$load_first" ] && echo null || echo "$load_first"), "runWallMs": $total_ms},
+  "collected": $HAVE_JSON,
+  "missing": $MISSING_JSON
+}
+JSON
+
+# results.md states the measured values, what was not collected, and the verdict. A missing required artifact is
+# BLOCKED, never PASS (TEST-FLOW: "文件没有生成时记录原因,未采集计为 UNVERIFIED").
+required_missing=0
+for entry in "${MISSING[@]+"${MISSING[@]}"}"; do
+  case "$entry" in *:required) required_missing=$(( required_missing + 1 ));; esac
+done
+verdict=PASS
+# Order: what the candidate did comes first, then whether the harness could observe it.
+#   - a run that reached a terminal failure is FAIL (the candidate did that), even if artifacts are also missing;
+#   - a run that never began, or the one the script could not follow to a terminal state, is BLOCKED (the harness could
+#     not make the case happen — never a pass, and not the candidate's fault either);
+#   - a run that succeeded but whose required artifacts are missing is BLOCKED, because a missing artifact is never a
+#     pass (TEST-FLOW: "未采集计为 UNVERIFIED").
+if [ "$FINAL_STATE" = "Failed" ] || [ "$FINAL_STATE" = "Cancelled" ]; then
+  verdict=FAIL
+elif [ -n "$START_FAILURE" ] || [ "$FINAL_STATE" = "none" ] || [ -z "$FINAL_STATE" ]; then
+  verdict=BLOCKED
+elif [ "$required_missing" -gt 0 ]; then
+  verdict=BLOCKED
+fi
+
+{
+  echo "# $CASE · $MODE · $STAMP"
+  echo
+  echo "- commit: $COMMIT"
+  echo "- device: $device_model (Android $device_release), \`$SERIAL\`"
+  echo "- apk: $F7_PKG $apk_version"
+  echo "- draft: $DRAFT"
+  echo "- final state: $FINAL_STATE"
+  [ -n "$START_FAILURE" ] && echo "- start failed: $START_FAILURE"
+  echo "- verdict: **$verdict**"
+  echo
+  echo "## collected"
+  for f in "${HAVE[@]+"${HAVE[@]}"}"; do echo "- ${f#$OUT/}"; done
+  echo
+  echo "## missing"
+  if [ ${#MISSING[@]} -eq 0 ]; then
+    echo "- none"
+  else
+    for f in "${MISSING[@]}"; do echo "- ${f%%:*} (${f##*:})"; done
+  fi
+  echo
+  echo "## measured"
+  echo "- first token: ${load_first:-not recorded}"
+  echo "- run wall time: ${total_ms} ms"
+  echo "- observation rows: $(lines_of "$OUT/observe-trace.slice.jsonl")"
+  echo "- journal rows: $(lines_of "$OUT/journal.jsonl")"
+} > "$OUT/results.md"
+
+# Housekeeping files are not evidence; keep the directory readable.
+rm -f "$OUT"/.old-* "$OUT"/.logcat-from "$OUT"/.logcat-pid "$OUT"/.final-state "$OUT"/.start-failure
+
+echo "evidence: $OUT"
+echo "verdict: $verdict"
+[ "$verdict" = "PASS" ] || exit 2
+exit 0

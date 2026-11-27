@@ -108,7 +108,7 @@ class MikaChatModel(
             client.start(request, attempt.listener(onText))
         } catch (e: LlmError) {
             val failure = toMikaError(e)
-            record(where, attempt, startedAt, null, failure)
+            record(where, attempt, startedAt, null, failure, httpAttempts = attemptsOf(e))
             throw failure
         }
         inFlight = pending
@@ -116,7 +116,7 @@ class MikaChatModel(
             pending.await()
         } catch (e: LlmError) {
             val failure = toMikaError(e)
-            record(where, attempt, startedAt, null, failure)
+            record(where, attempt, startedAt, null, failure, httpAttempts = attemptsOf(e))
             throw failure
         } catch (e: CancellationException) {
             // A Stop is not a provider fault: no evidence row claims an error, and nothing is retried.
@@ -130,6 +130,23 @@ class MikaChatModel(
         return reply
     }
 
+    /**
+     * How many HTTP requests a failed call made before giving up.
+     *
+     * TIME01 exposed this as a hole in the evidence rather than in behaviour: on failure the trace row always said
+     * `httpAttempts: 0`, because only a completed [WireTurn] carried the count. A retried 5xx therefore looked like a
+     * request that was never made, and "was the provider down, or did we never reach it" was unanswerable from the
+     * file. The transport puts the same number on [LlmError.Http]; every other failure kind made no second request
+     * (or made none at all), so the default of one is the honest floor for an error that reached the network.
+     */
+    private fun attemptsOf(e: LlmError): Int = when (e) {
+        is LlmError.Http -> e.attempts
+        // A timeout, a cut stream or a TLS failure can each happen on the first request or after a refusal; the
+        // transport does not report a count for these, and claiming a number it did not measure would be worse than
+        // saying "at least one".
+        else -> 1
+    }
+
     private fun record(
         where: MikaRunContext,
         attempt: Attempt,
@@ -137,6 +154,7 @@ class MikaChatModel(
         reply: ModelReply?,
         failure: ModelError?,
         turn: WireTurn? = null,
+        httpAttempts: Int = 0,
     ) {
         val calls = reply?.parts.orEmpty().filterIsInstance<Part.ToolCall>()
         onEvent(
@@ -159,7 +177,7 @@ class MikaChatModel(
                     MikaUsage(it.inputTokens, it.outputTokens, it.cachedInputTokens, it.reasoningTokens)
                 },
                 error = failure?.let { it::class.simpleName },
-                httpAttempts = turn?.attempts ?: 0,
+                httpAttempts = turn?.attempts ?: httpAttempts,
             ),
         )
     }
