@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -111,14 +114,14 @@ fun OwnerCard(
             FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val (shown, more) = ownerChoices(w, handedOver)
-                if (w.problem == WaitingForOwner.Problem.MoveToMainFailed) OwnerPill(stringResource(R.string.owner_open_live), true, onOpenLive)
+                if (w.problem == WaitingForOwner.Problem.MoveToMainFailed) OwnerPill(stringResource(R.string.owner_open_live), true, onClick = onOpenLive)
                 val act: (Action) -> Unit = { a ->
                     when (a) {
                         Action.TakeOver -> onTakeOver(); Action.Handled -> onHandled(); Action.FinishedMyself -> onFinished()
                         Action.Skip -> onSkip(); Action.Cancel -> onCancel(); Action.Answer -> Unit
                     }
                 }
-                shown.forEachIndexed { i, a -> OwnerPill(stringResource(actionOf(a)), i == 0 && w.problem != WaitingForOwner.Problem.MoveToMainFailed) { act(a) } }
+                shown.forEachIndexed { i, a -> OwnerPill(stringResource(actionOf(a)), i == 0 && w.problem != WaitingForOwner.Problem.MoveToMainFailed, onClick = { act(a) }) }
                 if (more.isNotEmpty()) MoreChoices(more, act)
             }
         }
@@ -127,23 +130,26 @@ fun OwnerCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ModelAnswerChoices(choices: List<String>, choose: (String) -> Unit) {
+internal fun ModelAnswerChoices(choices: List<String>, enabled: Boolean = true, choose: (String) -> Unit) {
     if (choices.isEmpty()) return
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        choices.forEach { choice -> OwnerPill(choice, primary = false) { choose(choice) } }
+        // F4: a closed question's pills stay visible (the owner can still read what was asked) but do nothing.
+        choices.forEach { choice -> OwnerPill(choice, primary = false, onClick = { choose(choice) }, enabled = enabled) }
     }
 }
 
 /** A capsule: filled for the one likely step, tinted for the rest (one Prominent per surface). */
 @Composable
-private fun OwnerPill(label: String, primary: Boolean, onClick: () -> Unit) {
+private fun OwnerPill(label: String, primary: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     val t = tint
     val source = remember { MutableInteractionSource() }
     val fill: Color = if (primary) t.blue else t.blue.copy(alpha = .12f)
     val ink: Color = if (primary) Color.White else t.blueText
-    BasicText(label, Modifier.heightIn(min = 40.dp).pressableScale(source, shape = RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp))
-        .background(fill).clickable(source, null, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp),
+    BasicText(label, Modifier.heightIn(min = 48.dp).pressableScale(source, shape = RoundedCornerShape(20.dp)).clip(RoundedCornerShape(20.dp))
+        .background(if (enabled) fill else fill.copy(alpha = .35f))
+        .clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
+        .padding(horizontal = 16.dp, vertical = 11.dp),
         style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
 }
 
@@ -177,7 +183,7 @@ private fun MoreChoices(choices: List<Action>, onPick: (Action) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     Box {
-        OwnerPill(stringResource(R.string.owner_more), false) { open = true }
+        OwnerPill(stringResource(R.string.owner_more), false, onClick = { open = true })
         MenuPopup(visible = open, onDismissRequest = { open = false }, origin = TransformOrigin(.5f, 1f),
             positioner = positionedAt { anchor, window, _, popup -> IntOffset((anchor.right - popup.width).coerceIn(gap, (window.width - popup.width - gap).coerceAtLeast(gap)), (anchor.top - popup.height - gap).coerceAtLeast(0)) }) {
             val shape = RoundedCornerShape(22.dp)
@@ -189,5 +195,110 @@ private fun MoreChoices(choices: List<Action>, onPick: (Action) -> Unit) {
                 }
             }
         }
+    }
+}
+
+/**
+ * F4: the approval card, which is a different thing from a question.
+ *
+ * Poki's `ApprovalAskCard` is the reference: the card says what will happen (action, app, target, effect), how long
+ * the answer is good for, and offers two answers — approve once, or don't. The countdown is the point, not decoration:
+ * an approval whose window closed must say so and refuse the tap, because a late approval is an approval of a
+ * situation that no longer exists.
+ *
+ * Kept apart from [OwnerCard] on purpose. A question is answered in words and continues the same run; an approval is
+ * a decision about a specific action, and the two on one card is how "I typed an answer" gets read as consent.
+ */
+@Composable
+internal fun ApprovalAskCard(
+    approval: RunApproval,
+    live: Boolean,
+    now: Long,
+    onDecide: (Boolean) -> Unit,
+    onCancel: () -> Unit,
+) {
+    val t = tint
+    val expired = approval.expiresAtMs?.let { now >= it } == true
+    val left = approval.expiresAtMs?.let { ((it - now).coerceAtLeast(0)) / 1000 }
+    Column(
+        Modifier.fillMaxWidth().solidCard(RoundedCornerShape(26.dp))
+            .then(if (expired) Modifier else Modifier.border(1.dp, t.amberLine, RoundedCornerShape(26.dp)))
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicText(
+                stringResource(R.string.run_ui_approval),
+                Modifier.weight(1f),
+                style = TextStyle(color = t.label, fontSize = IosType.body, fontWeight = FontWeight.SemiBold),
+            )
+            // Its own width, so the question does not jump each second.
+            left?.let { seconds ->
+                BasicText(
+                    stringResource(R.string.run_ui_approval_left, "%d:%02d".format(seconds / 60, seconds % 60)),
+                    style = TextStyle(color = t.amberInk, fontSize = IosType.caption, fontWeight = FontWeight.Medium),
+                )
+            }
+        }
+        ApprovalFact(stringResource(R.string.run_ui_approval_action), approval.action)
+        ApprovalFact(stringResource(R.string.run_ui_approval_app), approval.app)
+        approval.target?.let { ApprovalFact(stringResource(R.string.run_ui_approval_target), it) }
+        approval.effect?.let { ApprovalFact(stringResource(R.string.run_ui_approval_effect), it) }
+        if (expired) {
+            BasicText(
+                stringResource(R.string.run_ui_approval_expired),
+                style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ApprovalButton(stringResource(R.string.run_ui_approval_deny), t.tertiaryFill, t.label,
+                Modifier.weight(1f), live && !expired) { onDecide(false) }
+            ApprovalButton(stringResource(R.string.run_ui_approval_allow), t.amberInk, Color.White,
+                Modifier.weight(1.35f), live && !expired) { onDecide(true) }
+        }
+        BasicText(
+            stringResource(R.string.run_ui_approval_cancel),
+            Modifier.heightIn(min = 40.dp).clip(CircleShape).clickable(role = Role.Button) { onCancel() }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            style = TextStyle(color = t.red, fontSize = IosType.footnote, fontWeight = FontWeight.Medium),
+        )
+    }
+}
+
+/** One answer on the approval card; a 48 dp target, disabled when the window is closed. */
+@Composable
+private fun ApprovalButton(
+    text: String,
+    ground: Color,
+    ink: Color,
+    modifier: Modifier,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier.heightIn(min = 48.dp).pressableScale(source, shape = RoundedCornerShape(21.dp))
+            .clip(RoundedCornerShape(21.dp)).background(if (enabled) ground else ground.copy(alpha = .4f))
+            .clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            text,
+            style = TextStyle(
+                color = if (enabled) ink else ink.copy(alpha = .6f),
+                fontSize = IosType.body, fontWeight = FontWeight.SemiBold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun ApprovalFact(label: String, value: String) {
+    val t = tint
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        BasicText(label, Modifier.widthIn(min = 44.dp, max = 96.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+        BasicText(value, Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
     }
 }
