@@ -1,0 +1,117 @@
+### M1 — parts() accepts traversal and host paths
+verdict: RED
+  > Task :agent:testDebugUnitTest FAILED
+  FileSandboxTest > everyPathOutsideTheGrantedFoldersIsRefusedBeforeAnyProviderIsTouched FAILED
+  68 tests completed, 1 failed
+  BUILD FAILED in 4s
+
+### M2 — hidden-character names are allowed
+verdict: RED
+  > Task :agent:testDebugUnitTest FAILED
+  FileSandboxTest > aNameWithAHiddenCharacterIsRefused FAILED
+  68 tests completed, 1 failed
+  BUILD FAILED in 3s
+
+### M3 — the grant is not checked before a read
+verdict: RED
+  > Task :agent:testDebugUnitTest FAILED
+  FileSandboxTest > anUnauthorizedFolderReadsNothingAtAll FAILED
+  FileSandboxTest > aFolderThatStoppedExistingIsRefusedWithoutBeingRead FAILED
+  FileSandboxTest > aNameWithAHiddenCharacterIsRefused FAILED
+  FileSandboxTest > everyPathOutsideTheGrantedFoldersIsRefusedBeforeAnyProviderIsTouched FAILED
+  FileSandboxTest > revokingAGrantStopsTheVeryNextCall FAILED
+  FileToolsInPlannerTest > aPathOutsideTheGrantIsAnsweredAsARefusalNotAsAnAction FAILED
+  FileToolsTest > aRefusalToReadSaysWhatWasRefused FAILED
+
+### M4 — a write does not ask the owner
+verdict: RED
+  > Task :agent:testDebugUnitTest FAILED
+  FileToolsInPlannerTest > aRefusedWriteIsReportedAndNothingIsWritten FAILED
+  FileToolsInPlannerTest > aWriteAsksTheOwnerAndThenReports FAILED
+  FileSandboxTest > aWriteTheOwnerAllowedHappensOnceAndWithTheTextAskedFor FAILED
+  FileSandboxTest > aWriteTheOwnerDidNotAllowWritesNothing FAILED
+  FileSandboxTest > aGrantRevokedWhileTheCardWasUpCannotBeSpent FAILED
+  FileSandboxTest > aHostWithNoCardCanReadAndCanNeverWrite FAILED
+  FileSandboxTest > theApprovalCardNeverClaimsToShowMoreThanItDoes FAILED
+
+### M5 — the grant is not re-read after the owner's answer
+verdict: RED
+  > Task :agent:testDebugUnitTest FAILED
+  FileSandboxTest > aGrantRevokedWhileTheCardWasUpCannotBeSpent FAILED
+  68 tests completed, 1 failed
+  BUILD FAILED in 2s
+
+### M6 — an export is not checked for credentials
+verdict: RED
+  > Task :agent:testDebugUnitTest FAILED
+  FileSandboxTest > anExportCarryingAKeyIsRefusedAndNothingIsWritten FAILED
+  FileToolsTest > aSaveCarryingAKeySaysWhy FAILED
+  68 tests completed, 2 failed
+  BUILD FAILED in 3s
+
+### M7 — revoking does not release the platform grant
+verdict: RED
+  > Task :agent:testDebugUnitTest FAILED
+  FolderGrantStoreTest > revokingReleasesTheGrantBeforeForgettingIt FAILED
+  68 tests completed, 1 failed
+  BUILD FAILED in 3s
+
+### M8 — a document outside the granted tree is followed
+verdict: RED
+  > Task :agent:testDebugUnitTest FAILED
+  DocumentTreeTest > aDocumentTheProviderServesFromOutsideTheGrantIsRefused FAILED
+  68 tests completed, 1 failed
+  BUILD FAILED in 4s
+
+### M9 — a duplicate name is picked rather than refused
+verdict: RED
+  DocumentTreeTest > twoFilesWithOneNameAreRefusedRatherThanGuessedBetween FAILED
+  > Task :agent:testDebugUnitTest FAILED
+  68 tests completed, 1 failed
+  BUILD FAILED in 28s
+
+### M10 — a write is not read back
+verdict: RED
+  > Task :agent:testDebugUnitTest FAILED
+  DocumentTreeTest > aWriteThatCannotBeReadBackIsNotReportedAsSuccess FAILED
+  68 tests completed, 1 failed
+  BUILD FAILED in 3s
+
+### M11 — authorize does not verify the folder takes writes
+verdict: RED
+  > Task :agent:testDebugUnitTest FAILED
+  FolderGrantStoreTest > authorizeRefusesAFolderThatCannotBeWritten FAILED
+  FolderGrantStoreTest > aReadOnlyGrantIsNotWritable FAILED
+  68 tests completed, 2 failed
+  BUILD FAILED in 3s
+
+### M12 — the file tools are offered with no grant
+verdict: RED
+  > Task :agent:testDebugUnitTest FAILED
+  FileToolsInPlannerTest > withNoFolderTheFileToolsAreNotAnnounced FAILED
+  FileToolsInPlannerTest > theFileToolsAreAnnouncedOnlyWhileTheGrantIsLive FAILED
+  68 tests completed, 2 failed
+  BUILD FAILED in 3s
+
+### M13 — hasGrants always answers yes
+verdict: RED
+  > Task :agent:testDebugUnitTest FAILED
+  FileToolsInPlannerTest > withNoFolderTheFileToolsAreNotAnnounced FAILED
+  FileToolsInPlannerTest > theFileToolsAreAnnouncedOnlyWhileTheGrantIsLive FAILED
+  68 tests completed, 2 failed
+  BUILD FAILED in 3s
+
+### M14 — a non-plain name is listed
+verdict: RED
+  > Task :agent:testDebugUnitTest FAILED
+  DocumentTreeTest > aNameThatIsNotAPlainNameIsNeverOffered FAILED
+  68 tests completed, 1 failed
+  BUILD FAILED in 2s
+
+### M15 — a refused read is counted as a read
+verdict: RED
+  > Task :agent:testDebugUnitTest FAILED
+  FileSandboxTest > aRefusedReadIsNotCountedAsARead FAILED
+  68 tests completed, 1 failed
+  BUILD FAILED in 2s
+

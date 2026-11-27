@@ -85,6 +85,14 @@ internal class ModelDisplayPlanner(
      * cannot answer, and then the blocklist and the installed list are still checked below.
      */
     private val launchable: ((pkg: String) -> dev.pocketagent.agent.LaunchTarget.Refusal?)? = null,
+    /**
+     * F8-FILE: the owner's granted folders, or null when this host has none.
+     *
+     * Null is not "a sandbox that refuses everything": the four file tools are then not announced at all, because a
+     * model told about `write_file` on a phone where no folder is granted spends a turn learning that. The sandbox
+     * itself is still the only thing that touches a provider, and its approval seam is the owner's card.
+     */
+    private val files: dev.pocketagent.agent.files.FileTools? = null,
     // Reads a screen the tree could not describe (see `TextScreenPlanner`). Both capabilities on one planner:
     // the loop picks the vocabulary by what the view has, not by which implementation it holds.
 ) : DisplayPlanner, TextScreenPlanner, TurnAwarePlanner, VisionPlanner {
@@ -114,12 +122,14 @@ internal class ModelDisplayPlanner(
     var whileWaiting: (() -> Boolean)? = null
 
     /**
-     * How many `list_apps`/`open_app` answers one step may spend (TOOLS-1124 follow-up §1).
+     * How many answers *inside one step* a turn may spend: `list_apps`/`open_app`, and the file tools (F8-FILE).
      *
      * Three is the measured chain: find the package, open the app, act. A fourth is a model that is not converging,
-     * and the answer it gets is a sentence saying so rather than another chance.
+     * and the answer it gets is a sentence saying so rather than another chance. File calls share the same counter
+     * because the failure is the same one: a model asking question after question instead of acting on a screen it
+     * has already read.
      */
-    private val MAX_APP_ASKS = 3
+    private val MAX_IN_TURN_ASKS = 3
 
     /**
      * The reminder owed to the model on its next request, if any.
@@ -234,7 +244,10 @@ internal class ModelDisplayPlanner(
      */
     private fun offered(context: TurnContext? = null): List<ToolSpec> {
         val names = context?.withheld.orEmpty()
-        return TOOLS.filter {
+        // The file tools are offered only while the owner has a folder to give: with none, every one of them would
+        // answer "not authorized", which is a turn spent learning something the prompt can say by omission.
+        val folders = files?.takeIf { it.hasGrants() }?.let { dev.pocketagent.agent.files.FileTools.SPECS }.orEmpty()
+        return (TOOLS + folders).filter {
             it.name !in names && (it.name != "open_app" || openApp != null)
         }
     }
@@ -267,13 +280,13 @@ internal class ModelDisplayPlanner(
          *
          * Passed explicitly rather than inferred from recursion depth: the previous version recursed without
          * [answered], so the *second* ask built no request and the whole chain collapsed to a wait. A named counter
-         * makes "at most [MAX_APP_ASKS]" a fact about this function rather than about how it happens to call itself.
+         * makes "at most [MAX_IN_TURN_ASKS]" a fact about this function rather than about how it happens to call itself.
          */
         asks: Int = 0,
     ): DisplayTool {
         // The two app tools are questions about the phone, not actions on the screen: they are answered here and the
         // model is asked once more with the answer. One extra call per ask, capped, and the loop still sees one tool.
-        when (val answer = appToolAnswer(turn, answered, asks)) {
+        when (val answer = answerInsideTurn(turn, answered, asks)) {
             // The turn is over. A wait says exactly that: nothing was done to this screen, and the loop's next read
             // is the app that was just opened.
             AppAnswer.Stop -> return DisplayTool.Wait
@@ -460,20 +473,39 @@ internal class ModelDisplayPlanner(
         data class Opened(val name: String) : AppAnswer
     }
 
-    private fun appToolAnswer(turn: dev.pocketagent.llm.Turn, answered: ChatRequest?, asks: Int): AppAnswer? {
+    /**
+     * The answer a turn's tool call owes *inside this step*, or null when it is an ordinary action.
+     *
+     * Two families live here: the app tools (which app to work in next, answered from the phone) and the file tools
+     * (F8-FILE: what the owner granted, answered from the sandbox). Both are questions about something other than the
+     * screen — answering one costs a second call instead of a step — so they share one counter and one shape, and
+     * neither can be answered by acting.
+     */
+    private suspend fun answerInsideTurn(
+        turn: dev.pocketagent.llm.Turn,
+        answered: ChatRequest?,
+        asks: Int,
+    ): AppAnswer? {
         if (answered == null) return null
         val call = turn.toolCalls.firstOrNull() ?: return null
-        if (call.name != "list_apps" && call.name != "open_app") return null
-        if (asks >= MAX_APP_ASKS) {
+        val fileTools = files
+        val isFileTool = call.name in dev.pocketagent.agent.files.FileTools.NAMES
+        if (!isFileTool && call.name != "list_apps" && call.name != "open_app") return null
+        if (asks >= MAX_IN_TURN_ASKS) {
             // Over budget: the model is told in plain words and gets no further request. It travels as the pending
             // reminder — the same channel a "you talked instead of acting" nudge uses — because the alternative,
             // one more request carrying only a refusal, is a fourth call and a loop that never ends.
-            pendingReminder = "${call.name}: asked $MAX_APP_ASKS times already in this step, which is the limit. " +
+            pendingReminder = "${call.name}: asked $MAX_IN_TURN_ASKS times already in this step, which is the limit. " +
                 "Do not ask again; act on what you have, or use ask_user / done."
             return AppAnswer.Stop
         }
-        val section = when (call.name) {
-            "list_apps" -> listAppsSection(call.argumentsJson)
+        val section = when {
+            // A file call answers with what the sandbox came to. A write may ask the owner first, which is a
+            // suspension inside this step: the loop's budget is paused around it by the host, exactly as it is
+            // around the approval card.
+            isFileTool -> fileTools?.let { runCatching { it.answer(call.name, call.argumentsJson) }.getOrNull() }
+                ?: "${call.name}: unavailable on this host."
+            call.name == "list_apps" -> listAppsSection(call.argumentsJson)
             else -> when (val outcome = openAppSection(call.argumentsJson)) {
                 // Opened: the turn ends here. The screen the request describes is the one that was just left, so a
                 // second question would be answered against stale nodes — and the model would then act on them
@@ -786,6 +818,13 @@ internal class ModelDisplayPlanner(
             attachments: List<OutgoingAttachment> = emptyList(),
             trace: dev.pocketagent.agent.ModelTrace? = null,
             observeThought: (() -> ScreenThought)? = null,
+            /**
+             * F8-FILE: the owner's granted folders, with the approval seam of *this* run.
+             *
+             * Null on a host that has no sandbox (a preview, a replay): the four file tools are then not announced,
+             * and nothing in the loop can reach a provider.
+             */
+            files: dev.pocketagent.agent.files.FileTools? = null,
         ): ModelDisplayPlanner {
             val config = dev.pocketagent.model.ModelStorage.config(context)
             val secrets = dev.pocketagent.model.ModelStorage.secrets(context)
@@ -824,6 +863,7 @@ internal class ModelDisplayPlanner(
                         is dev.pocketagent.agent.InstalledApps.Result.Refused -> r.reason
                     }
                 },
+                files = files,
             )
         }
 

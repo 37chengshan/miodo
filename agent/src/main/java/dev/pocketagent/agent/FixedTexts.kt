@@ -292,5 +292,11 @@ object FixedTexts : Texts {
         TextKey.WaitResultUnknown -> "I can't tell whether the last step happened, so I won't repeat it."
         TextKey.WaitMainDisplayFallback -> "There was no hidden screen, so this runs on your screen."
         TextKey.WaitVisionUnavailable -> "This page can't be read, and the visual fallback isn't available."
+        TextKey.FileWriteAsk ->
+            "May I ${args.getOrNull(1)} the file ${args.getOrNull(0)}?\n\n${args.getOrNull(2)}${args.getOrNull(3)}"
+        TextKey.FileWriteMore -> "… (${args.getOrNull(0)} more characters)"
+        TextKey.FileWriteCreate -> "create"
+        TextKey.FileWriteReplace -> "replace the contents of"
+        TextKey.FileWriteAppend -> "add to the end of"
     }
 }

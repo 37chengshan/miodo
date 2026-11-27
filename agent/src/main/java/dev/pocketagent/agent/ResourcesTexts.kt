@@ -297,5 +297,10 @@ class ResourcesTexts(private val context: Context) : Texts {
         TextKey.WaitResultUnknown -> R.string.agent_wait_result_unknown
         TextKey.WaitMainDisplayFallback -> R.string.agent_wait_main_display_fallback
         TextKey.WaitVisionUnavailable -> R.string.agent_wait_vision_unavailable
+        TextKey.FileWriteAsk -> R.string.agent_file_write_ask
+        TextKey.FileWriteMore -> R.string.agent_file_write_more
+        TextKey.FileWriteCreate -> R.string.agent_file_write_create
+        TextKey.FileWriteReplace -> R.string.agent_file_write_replace
+        TextKey.FileWriteAppend -> R.string.agent_file_write_append
     }
 }

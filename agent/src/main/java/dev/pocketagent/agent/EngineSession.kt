@@ -234,6 +234,13 @@ class EngineSession(
      * nowhere to apply a settings request, which the session answers honestly instead of pretending.
      */
     private val settingsPort: SettingsPort? = null,
+    /**
+     * F8-FILE: the owner's granted folders, or null when this host has none.
+     *
+     * A seam because the real one is a ContentResolver plus the system picker: what the tests here prove is *which
+     * runs* are offered the file tools and *what* a write asks before it happens, not that SAF works.
+     */
+    private val folders: dev.pocketagent.agent.files.FolderSandboxHost? = null,
 ) : AgentSession {
 
     /**
@@ -1647,6 +1654,14 @@ class EngineSession(
     var activeRunMode: RunMode = RunMode.Auto
         private set
 
+    /**
+     * Whether the line that started this run was the owner's own, typed while they were looking at it.
+     *
+     * F8-FILE reads it: a file write needs a card, and a card needs somebody at the phone. A queued line or a
+     * scheduled goal is a run nobody is watching, so it gets the read tools at most — never a write.
+     */
+    private var runStartedByOwner: Boolean = false
+
     /** A send without an override: the stored preference decides, exactly like [send] with empty options. */
     override fun send(text: String) = send(text, RunOptions())
 
@@ -1709,6 +1724,7 @@ class EngineSession(
         val prompt = plannerInput.ifBlank { context.getString(R.string.attachment_only_prompt) }
         // Only a line that starts something: an answer or a queued line must not move the run that is planning.
         activeRunMode = options.resolveMode(preferredRunMode())
+        runStartedByOwner = origin == OwnerInputOrigin.Owner
         // W4a: "记住…" and "忘掉…" are answered here, before the model is asked. They are not tasks — nothing is
         // opened and no screen is read — and asking the planner first would cost a call and then have to undo
         // whatever the model invented. A sentence this does not recognise falls through exactly as before.
@@ -3641,7 +3657,44 @@ class EngineSession(
             attachments = attachments.ifEmpty { takeCrossAppAttachments() },
             trace = activeModelTrace?.takeIf { it.runId == activeRunId },
             observeThought = activeRunId?.let { id -> { screenThought(id) } },
+            // F8-FILE: the file tools exist only for a run the owner started themselves. A scheduled or queued run is
+            // a line nobody is watching, and a write from one would put a file on their phone that they never saw a
+            // card for (Mika's rule, kept). Whether a folder is granted *right now* is not decided here: the tool
+            // object asks the grant store on every request, so a revoke mid-run takes effect on the next turn
+            // rather than at the moment this planner happened to be built.
+            files = folders?.takeIf { runStartedByOwner }?.tools(fileApproval()),
         )
+
+    /**
+     * The owner's card for one file write, inside this run.
+     *
+     * Going through [waitForOwner] rather than inventing a second prompt is deliberate: the card, the notification,
+     * Stop, the stale-key refusal and the budget pause are all already there and already tested. A "no" is a "no":
+     * a Skip, a timeout and an unreadable answer all mean nothing was written.
+     */
+    private fun fileApproval(): dev.pocketagent.agent.files.FileWriteApproval =
+        dev.pocketagent.agent.files.FileWriteApproval { request ->
+            val more = request.chars - request.preview.length
+            val said = waitForOwner.await(
+                reason = null,
+                question = texts.text(
+                    TextKey.FileWriteAsk,
+                    request.path,
+                    texts.text(
+                        when (request.mode) {
+                            dev.pocketagent.agent.files.FileWriteMode.Create -> TextKey.FileWriteCreate
+                            dev.pocketagent.agent.files.FileWriteMode.Replace -> TextKey.FileWriteReplace
+                            dev.pocketagent.agent.files.FileWriteMode.Append -> TextKey.FileWriteAppend
+                        },
+                    ),
+                    request.preview,
+                    if (more > 0) "\n" + texts.text(TextKey.FileWriteMore, more.toString()) else "",
+                ),
+                timeoutMs = dev.pocketagent.obstacle.HandOverState.REMIND_AFTER_MS,
+            )
+            said is OwnerAnswer.Handled || said is OwnerAnswer.FinishedMyself ||
+                (said is OwnerAnswer.Said && dev.pocketagent.agent.confirm.ConfirmWords.isYes(said.text))
+        }
 
     private fun updateTaskActivity(runId: String, transform: (List<TaskActivity>) -> List<TaskActivity>) {
         if (activeRunId != runId) return

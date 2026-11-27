@@ -423,3 +423,61 @@ What was changed, each because this app's safety model requires it:
   4. **no batch `do`.** One step per gate submission, as everywhere else in this app.
 
 Portions of the term tokenizer's stopword lists are Poki's (`tokens`, Routines.swift 876-930), trimmed.
+
+F8-FILE: granted-folder sandbox (Apache-2.0)
+--------------------------------------------
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Text:     third_party/mika/LICENSE
+
+  Files:    core/src/main/kotlin/com/wangzan101/mika/core/cap/sandbox/FolderFiles.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/cap/sandbox/SandboxTools.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/workspace/SandboxPaths.kt
+            core/src/main/kotlin/com/wangzan101/mika/core/workspace/SandboxError.kt
+            app/src/main/java/com/wangzan101/mika/cap/sandbox/GrantedFolderFiles.kt
+            app/src/main/java/com/wangzan101/mika/ui/GrantedFoldersSection.kt
+            docs/granted-folders.md
+
+Where the port lives:
+
+  agent/src/main/java/dev/pocketagent/agent/files/   Folders.kt (the identifier space and the name rules)
+                                                     FileSandbox.kt (the three rules and the counters)
+                                                     DocumentTree.kt (the tree walk and the write rules)
+                                                     FolderGrants.kt (the grant store, keyed by a hash)
+                                                     FileTools.kt (the four tools and their answers)
+                                                     AndroidFolders.kt (the SAF adapter)
+                                                     FolderSandboxHost.kt (the wiring seam)
+  appui/src/main/java/dev/pocketagent/appui/ui/FoldersPage.kt    Settings › 授权的文件夹
+  appui/src/main/java/dev/pocketagent/appui/folders/FolderHolder.kt
+
+What was kept, because it is the part that is easy to get wrong:
+
+  - a SAF grant is the only authority, taken with read *and* write and verified against the folder itself;
+  - the model's `/folders/<key>` is an opaque identifier (a hash of the grant's URI), never a Linux or host path,
+    and a path is walked one *name* at a time from the grant's own root;
+  - text only, 1 MiB a file, at most 200 rows a listing and 2000 entries a name lookup;
+  - an update must carry the sha256 the read returned, and a write is read back before it is reported as done;
+  - a write that fails restores the previous contents (or deletes the file it just created) and says which.
+
+Changes made while porting (each is also stated in the file it affects):
+
+  - Mika's Linux sandbox (a workspace per conversation, python/node/shell, `share_file` into the owner's Downloads,
+    rootfs extraction) is **not** ported. This app has no sandbox to run code in, and a download directory is not a
+    place the owner granted: the only paths here are the folders they pick.
+  - the approval seam is this app's owner-wait (the existing card, notification and Stop), not Mika's Ask/Autonomous
+    switch. A refused, skipped or timed-out card writes nothing, and the grant is re-read *after* the wait so a
+    revoke during the card cannot be spent by an approval given before it.
+  - the four tools are offered only to a run the owner started themselves. Mika's rule (no folder access from
+    remote channels, schedules or child tasks) is kept, expressed against this app's run origins.
+  - `save_to_folder` refuses text that carries a credential (`diagnostics.Redactor` plus `memory.SensitiveGate`).
+    Mika checks size and text-ness; a file that leaves the app into the owner's own document tree is the one place
+    where "the model put a key in a note" becomes a file someone else may open.
+  - a document the provider serves from outside the granted tree is refused (`path_escaped`, via
+    `DocumentsContract.isChildDocument`). SAF has no symlinks; this is its version of the escape rule, and it is
+    checked on every document the walk returns rather than only on the first.
+  - a child whose name is not a plain name (`..`, a separator, a control or bidi character) is never listed and never
+    descended into.
+
+No upstream NOTICE file exists at that commit beyond `third_party/mika/NOTICE.txt`; this attribution was written from
+the LICENSE and the per-file headers.
