@@ -3,7 +3,15 @@ package dev.pocketagent.appui.gate
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.captureToImage
@@ -19,12 +27,22 @@ import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.Step
 import dev.pocketagent.agent.StepState
 import dev.pocketagent.agent.TaskState
+import dev.pocketagent.agent.Waiting
 import dev.pocketagent.appui.glass.Shaders
+import dev.pocketagent.appui.ui.ApprovalCard
 import dev.pocketagent.appui.ui.ChatPage
+import dev.pocketagent.appui.ui.Chats
+import dev.pocketagent.appui.ui.DrawerPanel
+import dev.pocketagent.appui.ui.LiveCapsule
+import dev.pocketagent.appui.ui.LiveMiniWindow
+import dev.pocketagent.appui.ui.LiveStatus
 import dev.pocketagent.appui.ui.LocalNames
 import dev.pocketagent.appui.ui.MiodoTheme
+import dev.pocketagent.appui.ui.SavedChat
 import dev.pocketagent.appui.ui.SettingsScreen
+import dev.pocketagent.appui.ui.Space
 import dev.pocketagent.appui.ui.rememberNames
+import dev.pocketagent.appui.ui.tint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertTrue
@@ -186,6 +204,69 @@ class DirectionGateShotsTest {
         return capture(shot)
     }
 
+    private fun renderApproval(dark: Boolean, shot: String): Bitmap {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(LocalNames provides rememberNames()) {
+                    Box(
+                        Modifier.fillMaxSize().background(tint.page).padding(vertical = Space.xxl),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        ApprovalCard(
+                            Waiting.Approve("微信", "小雨", "我今晚七点到家", send = true),
+                            deny = {},
+                            allow = {},
+                        )
+                    }
+                }
+            }
+        }
+        return capture(shot)
+    }
+
+    private fun renderDrawer(dark: Boolean, shot: String): Bitmap {
+        val now = System.currentTimeMillis()
+        val chats = Chats().apply {
+            list.add(SavedChat(1L, "帮我看看当前连的是哪个 Wi-Fi", now - 120_000L, listOf(Row.User(1L, "帮我看看当前连的是哪个 Wi-Fi"))))
+            list.add(SavedChat(2L, "用微信告诉小雨我七点到家", now - 86_400_000L, listOf(Row.User(2L, "用微信告诉小雨我七点到家"))))
+        }
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(LocalNames provides rememberNames()) {
+                    DrawerPanel(chats, onPick = {}, onNew = {}, onDelete = {}, onSettings = {}, onSchedules = {})
+                }
+            }
+        }
+        return capture(shot)
+    }
+
+    private fun renderLive(dark: Boolean, shot: String): Bitmap {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(LocalNames provides rememberNames()) {
+                    Column(
+                        Modifier.fillMaxSize().background(tint.page).padding(Space.xl),
+                        verticalArrangement = Arrangement.spacedBy(Space.xl),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        LiveCapsule(LiveStatus(step = "正在查看网络设置", needsYou = false), onExpand = {})
+                        LiveCapsule(LiveStatus(step = "需要你确认", needsYou = true), onExpand = {})
+                        LiveMiniWindow(
+                            frame = null,
+                            status = LiveStatus(step = "正在查看网络设置", needsYou = false),
+                            onOpen = {},
+                            onCollapse = {},
+                        )
+                    }
+                }
+            }
+        }
+        return capture(shot)
+    }
+
     @Test fun directionHomeLight() {
         renderHome(dark = false, shot = "direction-home-light")
     }
@@ -219,5 +300,29 @@ class DirectionGateShotsTest {
     @Config(qualifiers = "en-w411dp-h891dp-xxhdpi")
     @Test fun directionSettingsEn() {
         renderSettings(dark = false, shot = "direction-settings-en")
+    }
+
+    @Test fun directionApprovalLight() {
+        renderApproval(dark = false, shot = "direction-approval-light")
+    }
+
+    @Test fun directionApprovalDark() {
+        renderApproval(dark = true, shot = "direction-approval-dark")
+    }
+
+    @Test fun directionDrawerLight() {
+        renderDrawer(dark = false, shot = "direction-drawer-light")
+    }
+
+    @Test fun directionDrawerDark() {
+        renderDrawer(dark = true, shot = "direction-drawer-dark")
+    }
+
+    @Test fun directionLiveLight() {
+        renderLive(dark = false, shot = "direction-live-light")
+    }
+
+    @Test fun directionLiveDark() {
+        renderLive(dark = true, shot = "direction-live-dark")
     }
 }
