@@ -584,11 +584,11 @@ class AgentLoop(
             _state.value = TaskState.Running(step, note, tool, progress = progress.state(step), reason = reason, narration = narration,
                 preview = text.takeIf { streamReplies && calls.isEmpty && it.isNotEmpty() })
             // 带调用的回复等执行完再记:要看端口是否报告了密码框
-            fun recordReply(argsJson: String?) = emit(RunEvent.ModelReply(
+            fun recordReply(argsJson: String?, callId: String? = calls.action?.id) = emit(RunEvent.ModelReply(
                 now(), step, RunEvent.clip(Redactor.text(text)), tool, argsJson,
                 reply.usage?.inputTokens, reply.usage?.outputTokens, reply.usage?.cachedInputTokens, latencyMs,
                 if (caller.recordRoles) used.name else null, if (caller.recordRoles) caller.roleOf(used) else null, retryWaitMs = retryWaitMs,
-                repliedAtMs = repliedAtMs,
+                repliedAtMs = repliedAtMs, toolCallId = callId,
             ))
 
             val first = calls.action

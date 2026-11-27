@@ -146,12 +146,17 @@ class Safe01GatePortTest {
         val w = World(display).apply { current = screen() }
         val p = port(w)
         val snap = kotlinx.coroutines.runBlocking { p.snapshot() }
-        assertEquals("3", snap.snapshotId)
+        // F5C item 1: the model is handed aliases and the port's own snapshot id, never the host's duplicate refs —
+        // the host element behind each alias travels in the request's target instead.
+        assertEquals("s1", snap.snapshotId)
         assertEquals("com.jingdong.app.mall", snap.packageName)
-        assertEquals(listOf("n1", "n2"), snap.elements.map { it.ref })
+        assertEquals(listOf("@e1", "@e2"), snap.elements.map { it.ref })
         assertEquals("edittext", snap.elements[0].role)
         assertTrue(snap.elements[0].editable)
         assertFalse("a search label must not be reported as editable", snap.elements[1].editable)
+        // And the aliases are minted over the host elements in order: @e1 is n1, @e2 is n2 (asserted by identity on
+        // the requests that path submits, in `MikaRefContractTest`).
+        assertEquals(listOf("n1", "n2"), w.current!!.elements.map { it.ref })
     }
 
     @Test
@@ -169,9 +174,12 @@ class Safe01GatePortTest {
         val w = World(display).apply { current = screen() }
         val p = port(w)
         kotlinx.coroutines.runBlocking { p.snapshot() }
-        val result = kotlinx.coroutines.runBlocking { p.tapRef("@e99", "3") }
-        assertTrue("an unknown ref must be a typed refusal", result is MikaActionResult.Failed)
-        assertEquals("ref_not_in_observation", (result as MikaActionResult.Failed).reason)
+        // F5C item 1: a stale/unknown snapshot is its own typed refusal, and an unknown alias on the current one is
+        // `ref_not_in_observation`. Both commit nothing; the distinction is what a caller acts on.
+        val unknownAlias = kotlinx.coroutines.runBlocking { p.tapRef("@e99", "s1") }
+        val unknownSnapshot = kotlinx.coroutines.runBlocking { p.tapRef("@e1", "3") }
+        assertEquals("ref_not_in_observation", (unknownAlias as MikaActionResult.Failed).reason)
+        assertEquals("snapshot_unknown", (unknownSnapshot as MikaActionResult.Failed).reason)
         assertEquals("nothing may reach the input backend", 0, w.prepared.size)
     }
 
@@ -223,8 +231,8 @@ class Safe01GatePortTest {
         // the target. Asserted on the request the backend sees, which is the last place before the device.
         val w = World(display).apply { current = screen() }
         val p = port(w)
-        kotlinx.coroutines.runBlocking { p.snapshot() }
-        kotlinx.coroutines.runBlocking { p.tapRef("n1", "3") }
+        val read = kotlinx.coroutines.runBlocking { p.snapshot() }
+        kotlinx.coroutines.runBlocking { p.tapRef("@e1", read.snapshotId) }
         val request = w.prepared.singleOrNull()
         if (request != null) {
             assertEquals("the run's display, not the main one", display, request.target.displayId)
@@ -237,9 +245,11 @@ class Safe01GatePortTest {
     }
 
     @Test
-    fun aPointTapIsRefusedBecauseTheGateNeedsATarget() {
+    fun aPointTapWithNoControlUnderItIsRefused() {
+        // F5C item 2: a point on a control is a tap on it; a point no actionable element contains is the one case
+        // that is refused, and it is refused before any request exists.
         val w = World(display).apply { current = screen() }
-        val result = kotlinx.coroutines.runBlocking { port(w).tapXY(100, 100) }
+        val result = kotlinx.coroutines.runBlocking { port(w).tapXY(500, 5_000) }
         assertTrue(result is MikaActionResult.Failed)
         assertEquals("point_not_addressable", (result as MikaActionResult.Failed).reason)
         assertEquals(0, w.prepared.size)
@@ -259,9 +269,9 @@ class Safe01GatePortTest {
     fun everyRefusalIsRecordedWithItsCode() {
         val w = World(display).apply { current = screen() }
         val p = port(w)
-        kotlinx.coroutines.runBlocking { p.snapshot() }
-        kotlinx.coroutines.runBlocking { p.tapRef("@e99", "3") }
-        kotlinx.coroutines.runBlocking { p.tapXY(1, 1) }
+        val read = kotlinx.coroutines.runBlocking { p.snapshot() }
+        kotlinx.coroutines.runBlocking { p.tapRef("@e99", read.snapshotId) }
+        kotlinx.coroutines.runBlocking { p.tapXY(500, 5_000) }
         assertEquals(2, p.actions.size)
         assertTrue(p.actions.all { it.status == ActionStatus.NOT_DISPATCHED })
         assertEquals(listOf("ref_not_in_observation", "point_not_addressable"), p.actions.map { it.code })

@@ -4,6 +4,7 @@ import com.wangzan101.mika.core.uistate.ActionResult
 import com.wangzan101.mika.core.uistate.ScreenPort
 import com.wangzan101.mika.core.uistate.ScreenSnapshot
 import com.wangzan101.mika.core.uistate.UiElement
+import com.wangzan101.mika.core.uistate.normalize
 import dev.pocketagent.contracts.ActionParams
 import dev.pocketagent.contracts.ActionRequest
 import dev.pocketagent.contracts.ActionStatus
@@ -12,6 +13,7 @@ import dev.pocketagent.contracts.Element
 import dev.pocketagent.contracts.ElementRole
 import dev.pocketagent.contracts.Observation
 import dev.pocketagent.contracts.ObservationStamp
+import dev.pocketagent.contracts.Window
 import dev.pocketagent.contracts.WindowType
 import dev.pocketagent.engine.ApprovalEngine
 import dev.pocketagent.engine.FlowResult
@@ -36,6 +38,21 @@ import dev.pocketagent.engine.FlowResult
  * The port is a [ScreenPort] because that is Mika's seam, but every method that could touch the phone funnels
  * through [submit]; [ScreenPort.snapshot] is the only read, and it comes from the host's own observation backend
  * (F2's ElementCollect path) rather than a second traversal.
+ *
+ * ## The alias layer (F5C item 1)
+ *
+ * The host's refs are not unique — every Settings row carries `android:id/title` — so resolving a model's ref with
+ * `firstOrNull { it.ref == ref }` is a coin toss between rows, and Mika's `@eN` argument check
+ * (`mika-loop-core/.../tool/Args.kt`) is right to demand one. This port therefore mints `@e1..@eN` per read and keeps
+ * a table **keyed by `snapshotId`**: alias → the exact host element. The model only ever sees those aliases, and an
+ * alias read against any other snapshot — older, newer, or never issued — is refused here, before a request exists,
+ * so a stale or invented ref costs zero submits.
+ *
+ * Why not `RefStabilizer` (`mika-loop-core/.../uistate/RefStabilizer.kt`)? Its numbering and its stale rules are the
+ * ones this layer wants, but its table is `@eN → port ref **string**`, and the port would then resolve that string
+ * back to an element with `firstOrNull` — the duplicate-ref coin toss again, with the ambiguity merely moved. The
+ * table here holds the element itself, keyed by snapshot, so the numbering and the identity travel together.
+ * (`stableRefs` stays off on this path: a second numbering layer over the same duplicate refs could only disagree.)
  */
 internal class GateScreenPort(
     private val engine: ApprovalEngine,
@@ -50,24 +67,73 @@ internal class GateScreenPort(
     private val latestStamp: () -> ObservationStamp?,
     /** Refusals and accepts are both evidence; the session writes them to the run record. */
     private val onAction: (GateAction) -> Unit = {},
+    /**
+     * F5C item 4: the model's tool call id for the call in flight, when the adapter knows it.
+     *
+     * The target ref cannot be the call id: two taps on one row are two calls with one ref, and the gate's
+     * at-most-once bookkeeping would see them as one. The adapter otherwise sets [currentCallId] per execution; with
+     * neither the port uses its own sequence, which is unique per action too.
+     */
+    private val toolCallId: () -> String? = { null },
 ) : ScreenPort {
 
     /** One action as the gate saw it, for the run record and for a test to assert on. */
     data class GateAction(
+        /** The model's tool call id (or the port's own action key when the adapter had none). */
         val toolCallId: String,
+        /** The alias the model named, when the action named one. Never the device's own ref. */
         val ref: String?,
         val kind: String,
         val status: ActionStatus,
         val code: String? = null,
         val atMs: Long,
+        /** The observation the action was bound to; a refusal names the one that was refused. */
+        val snapshotId: String? = null,
     )
 
-    /** The observation the last [snapshot] returned, so a ref can be resolved to the element it named. */
-    @Volatile
-    private var current: Observation? = null
+    /** One read the model may act on: its id, its frame, and the exact host elements behind its aliases. */
+    private class Issued(
+        val id: String,
+        val generation: Long,
+        /** Every element the screen showed, in observation order (what a point is hit-tested against). */
+        val elements: List<Element>,
+        /** The elements the model was shown, alias → host element. Only these resolve. */
+        val byAlias: Map<String, Element>,
+        val frameWidth: Int,
+        val frameHeight: Int,
+    )
 
     /** Every action this port attempted, in order. */
     val actions: MutableList<GateAction> = java.util.Collections.synchronizedList(mutableListOf())
+
+    /**
+     * The read the model is working on, and the only one whose aliases resolve.
+     *
+     * A snapshot is the identity of one look at the screen; an alias from any other look names an element of *that*
+     * look, which may be a different row now. Refusing every other id is the wrong-epoch rule at its cheapest point.
+     */
+    @Volatile
+    private var current: Issued? = null
+
+    /** Reads this port issued, newest last — kept so a refusal can say "stale" rather than "unknown". */
+    private val issued = object : LinkedHashMap<String, Issued>(16, 0.75f, false) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Issued>?): Boolean = size > ISSUED_MEMORY
+    }
+
+    private var minted = 0
+    private var actionSeq = 0
+
+    /**
+     * The model's id for the call being executed, set by the adapter as the dispatcher starts each one
+     * ([com.wangzan101.mika.core.tool.ToolDispatcher.onCallId]).
+     *
+     * A field rather than a lookup because the value the run wants is the loop's own, which exists only while a call
+     * is executing; the constructor's [toolCallId] stays for a caller that can answer it without a dispatcher.
+     */
+    @Volatile
+    var currentCallId: String? = null
+
+    private fun callId(): String? = currentCallId ?: toolCallId()
 
     /**
      * The last action the device accepted but has not finished, if any.
@@ -82,45 +148,98 @@ internal class GateScreenPort(
 
     override suspend fun snapshot(): ScreenSnapshot {
         val obs = observe()
-        current = obs
-        return toSnapshot(obs)
+        val read = issue(obs)
+        current = read
+        return render(obs, read)
     }
 
-    override suspend fun peek(): ScreenSnapshot = snapshot()
+    /**
+     * A read that does not renumber (Mika's own rule for `peek`: 「读一屏但不登记编号」).
+     *
+     * Minting a new snapshotId here would make the observation the model is holding stale a moment after it was
+     * issued, and every real tap would be refused for a frame the model never saw: `ScreenSession` peeks before each
+     * action and on every effect check. Elements therefore keep the alias they were issued under; a control that
+     * appeared since is shown under its host ref, which resolves to nothing and is refused if named.
+     */
+    override suspend fun peek(): ScreenSnapshot {
+        val obs = observe()
+        val read = current ?: return snapshot()
+        return render(obs, read)
+    }
 
     override suspend fun screenshotPng(): ByteArray? = null
 
-    override suspend fun tapRef(ref: String, snapshotId: String): ActionResult =
-        submit(ref, "tap", ActionParams.Tap)
+    override suspend fun tapRef(ref: String, snapshotId: String): ActionResult {
+        val read = lookup(snapshotId) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
+        val named = read.byAlias[ref] ?: return refuse(ref, "tap", "ref_not_in_observation", snapshotId)
+        // A row's words are usually a child TextView that the accessibility click does nothing on; the thing to tap
+        // is the control around it. Same rule as a point tap, applied to the element's own centre, so an alias and a
+        // point on one row cannot disagree about which element the tap means.
+        val target = named.takeIf { it.actionable }
+            ?: controlAt(read, centreX(named), centreY(named), named)
+            ?: return refuse(ref, "tap", "element_not_actionable", snapshotId)
+        return submit(target, ref, "tap", ActionParams.Tap, read)
+    }
 
-    override suspend fun tapXY(x: Int, y: Int): ActionResult =
-        // A coordinate tap has no element to name. The gate needs a target, so it is refused here rather than
-        // invented: Mika's own tools prefer a ref, and a point that came from a screenshot has its own tool.
-        refused("point_not_addressable")
+    /**
+     * F5C item 2: a point tap, in the frame the observation advertised.
+     *
+     * The loop converts the model's 0–999 coordinates with `toPx(x, snapshot.width)`, so what arrives here is device
+     * pixels in exactly that frame (`render` advertises the read's own frame, never a new one). The point is
+     * hit-tested against the read the model was given and becomes a tap on the smallest actionable element that
+     * contains it; `point_not_addressable` is only for a point nothing actionable contains.
+     */
+    override suspend fun tapXY(x: Int, y: Int): ActionResult {
+        val read = current ?: return refused("point_not_addressable", null)
+        val hit = controlAt(read, x, y, null) ?: return refused("point_not_addressable", read.id)
+        // Submitted as an element tap: the gate judges a named element, which is the thing the point landed on.
+        return submit(hit, null, "tap", ActionParams.Tap, read)
+    }
 
     override suspend fun typeText(ref: String?, snapshotId: String?, text: String): ActionResult {
-        val target = ref ?: return refused("no_target_ref")
-        return submit(target, "type", ActionParams.SetText(text))
+        val named = ref ?: return refused("no_target_ref", snapshotId)
+        val read = lookup(snapshotId ?: current?.id) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
+        val element = read.byAlias[named] ?: return refuse(named, "type", "ref_not_in_observation", read.id)
+        return submit(element, named, "type", ActionParams.SetText(text), read)
     }
 
     override suspend fun clearText(ref: String?, snapshotId: String?): ActionResult {
-        val target = ref ?: return refused("no_target_ref")
-        return submit(target, "clear", ActionParams.SetText(""))
+        val named = ref ?: return refused("no_target_ref", snapshotId)
+        val read = lookup(snapshotId ?: current?.id) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
+        val element = read.byAlias[named] ?: return refuse(named, "clear", "ref_not_in_observation", read.id)
+        return submit(element, named, "clear", ActionParams.SetText(""), read)
     }
 
     override suspend fun scroll(ref: String?, snapshotId: String?, down: Boolean): ActionResult {
-        val obs = current ?: autoSnapshot()
-        val target = ref ?: obs.elements.firstOrNull { it.scrollable }?.ref
-        ?: return refused("no_scrollable_target")
-        return submit(target, "scroll", ActionParams.Scroll(if (down) "forward" else "backward"))
+        val requested = snapshotId ?: current?.id
+        val read = lookup(requested) ?: return refused(unknownSnapshot(snapshotId), snapshotId)
+        val named = ref?.let { r -> read.byAlias[r] ?: return refuse(r, "scroll", "ref_not_in_observation", read.id) }
+        val target = named ?: read.elements.firstOrNull { it.scrollable }
+        ?: return refused("no_scrollable_target", read.id)
+        return submit(target, ref, "scroll", ActionParams.Scroll(if (down) "forward" else "backward"), read)
     }
 
+    /**
+     * A swipe names two points and no element.
+     *
+     * Kept refused, exactly as before this change: the host models a swipe as its own kind and judges it by the point
+     * the finger lands on, but nothing in the Mika path's acceptance asks for it, and turning a refused gesture into a
+     * submitted one is a widening of what the loop can do that this task does not cover.
+     */
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): ActionResult =
-        refused("point_not_addressable")
+        refused("point_not_addressable", current?.id)
 
-    override suspend fun back(): ActionResult = refused("no_target_ref")
+    /**
+     * F5C item 3: back, through the old loop's own global-action path (`ActionParams.Back`, the window as target).
+     *
+     * Not a tap on a guessed "up" control: back names no element, which is why the gate can judge it and why it can
+     * never reach something the model was not shown. It goes through [submitTarget] like every other action, so the
+     * stop latch, the ledger and the display binding are the same ones.
+     */
+    override suspend fun back(): ActionResult = submitGlobal("back", ActionParams.Back)
 
-    override suspend fun pressKey(keyCode: Int): ActionResult = refused("no_target_ref")
+    /** One key press, same path as [back]; the gate owns the rules (a submit key with no field is a typed refusal). */
+    override suspend fun pressKey(keyCode: Int): ActionResult = submitGlobal("key", ActionParams.Key(keyCode))
 
     /**
      * A launch is not an input event, so it does not go through this port.
@@ -129,7 +248,7 @@ internal class GateScreenPort(
      * allowed); routing it through the action gate here would be a second launch path with its own rules. Mika's
      * phone_launch_app tool is therefore supplied by the host adapter, and this port refuses it rather than pretend.
      */
-    override suspend fun openApp(packageName: String, cold: Boolean): ActionResult = refused("launch_not_an_input")
+    override suspend fun openApp(packageName: String, cold: Boolean): ActionResult = refused("launch_not_an_input", null)
 
     override suspend fun waitStable(timeoutMs: Long): Boolean = true
 
@@ -137,60 +256,89 @@ internal class GateScreenPort(
 
     // ---- the one place an input is asked for -------------------------------------------------
 
+    private fun lookup(snapshotId: String?): Issued? {
+        if (snapshotId == null) return current
+        val read = issued[snapshotId] ?: return null
+        // Only the read the model is looking at resolves: an older one describes rows that may have moved.
+        return read.takeIf { it === current }
+    }
+
+    private fun unknownSnapshot(snapshotId: String?): String =
+        if (snapshotId != null && issued.containsKey(snapshotId)) "snapshot_stale" else "snapshot_unknown"
+
     private fun submit(
-        ref: String,
+        element: Element,
+        alias: String?,
         kind: String,
         params: ActionParams,
-        targetPkg: String? = null,
-    ): ActionResult {
-        val obs = current ?: autoSnapshot()
-        val element = obs.elements.firstOrNull { it.ref == ref }
-        // A ref the observation does not contain is not this run's screen any more (or never was). Refusing it here
-        // is the "wrong screen commits zero times" rule at its cheapest point.
-        if (element == null) return refuse(ref, kind, "ref_not_in_observation")
-        val target = ActionTarget(
-            ref = ref,
-            pkg = targetPkg ?: element.pkg,
+        read: Issued,
+    ): ActionResult = submitTarget(
+        ActionTarget(
+            ref = element.ref,
+            pkg = element.pkg,
             windowId = element.windowId,
             windowType = WindowType.APPLICATION,
             role = element.role,
-            label = element.label,
+            label = element.label ?: element.value,
             // The run's own display: the engine checks the whole observation is on it, so an action on a virtual
             // display must say so or it would be refused as "wrong display" for a screen that is exactly right.
             displayId = displayId,
+        ),
+        alias, kind, params, read,
+    )
+
+    /**
+     * An action that names no element, only the window it acts on — the old loop's `backTarget()`.
+     *
+     * The window is read fresh, because nothing here depends on an alias: the honest target is whatever app is in
+     * front now. No readable window is a refusal rather than a guessed package; a back the gate cannot bind to an app
+     * is not one it should dispatch.
+     */
+    private fun submitGlobal(kind: String, params: ActionParams): ActionResult {
+        val obs = observe()
+        val window = foreground(obs) ?: return refused("no_foreground_window", current?.id)
+        val read = current ?: issue(obs).also { current = it }
+        return submitTarget(
+            ActionTarget(
+                ref = "",
+                pkg = window.pkg,
+                windowId = window.windowId,
+                windowType = window.type,
+                displayId = displayId,
+            ),
+            null, kind, params, read,
         )
-        return submitTarget(target, kind, params, obs)
     }
 
     private fun submitTarget(
         target: ActionTarget,
+        alias: String?,
         kind: String,
         params: ActionParams,
-        obs: Observation,
+        read: Issued,
     ): ActionResult {
-        val ref = target.ref
+        val key = callId()?.takeIf { it.isNotBlank() } ?: "a${++actionSeq}"
         val request = ActionRequest(
-            actionId = "$runId-$ref-${clock()}",
-            toolCallId = ref,
-            observationGeneration = obs.generation,
+            actionId = "$runId-$key-${clock()}",
+            // F5C item 4: the model's call, never the target ref. Two taps on one row are two calls.
+            toolCallId = key,
+            observationGeneration = read.generation,
             target = target,
             params = params,
             deadline = clock() + ACTION_DEADLINE_MS,
         )
         // Recorded as *dispatched* before the call returns: an input the device has accepted is in flight from the
         // moment it is handed over, and stop has to be able to report that fact even if the commit is still running.
-        record(ref, kind, ActionStatus.DISPATCHED, null)
+        val at = record(key, alias, kind, ActionStatus.DISPATCHED, null, read.id)
         // The gate may refuse for any of its own reasons; the loop only ever sees a typed result.
         val result: FlowResult = runCatching { engine.submit(request) }.getOrElse {
-            actions.removeLastOrNull()
-            return refuse(ref, kind, "gate_error")
+            synchronized(actions) { if (at < actions.size) actions.removeAt(at) }
+            return refuse(alias, kind, "gate_error", read.id)
         }
         val status = result.action.status
         val code = result.action.reason
-        // Update the entry recorded before the call: same action, final status.
-        val at = actions.indexOfLast { it.toolCallId == (ref ?: kind) }
-        val final = GateAction(toolCallId = ref ?: kind, ref = ref, kind = kind, status = status, code = code, atMs = clock())
-        if (at >= 0) actions[at] = final else actions += final
+        val final = GateAction(key, alias, kind, status, code, clock(), read.id)
+        synchronized(actions) { if (at < actions.size && actions[at].toolCallId == key) actions[at] = final else actions += final }
         onAction(final)
         return when (status) {
             ActionStatus.COMPLETED -> ActionResult.Ok(changed = true)
@@ -201,48 +349,137 @@ internal class GateScreenPort(
         }
     }
 
-    private fun autoSnapshot(): Observation = observe().also { current = it }
+    // ---- aliases ------------------------------------------------------------------------------
 
-    private fun refused(code: String): ActionResult {
-        record(null, "refused", ActionStatus.NOT_DISPATCHED, code)
-        return ActionResult.Failed(code)
-    }
-
-    private fun refuse(ref: String?, kind: String, code: String): ActionResult {
-        record(ref, kind, ActionStatus.NOT_DISPATCHED, code)
-        return ActionResult.Failed(code)
-    }
-
-    private fun record(ref: String?, kind: String, status: ActionStatus, code: String?) {
-        val action = GateAction(toolCallId = ref ?: kind, ref = ref, kind = kind, status = status, code = code, atMs = clock())
-        actions += action
-        onAction(action)
-    }
+    /** The elements a read may expose. A blocked app is not readable: its screen is handed over empty. */
+    private fun exposed(obs: Observation): List<Element> = if (obs.blockedApp) emptyList() else obs.elements
 
     /**
-     * The host's observation as Mika's snapshot.
+     * Mint `@e1..@eN` for one read, over the rows Mika will actually show.
      *
-     * Every element the model may see keeps its ref, its own package and window, and its clickable/editable facts.
-     * A node the host filtered out is not here, which is F2's rule: the model sees what was collected, and the
-     * collection is the one place that decides.
+     * Numbering starts again per read on purpose: `analysis/@e4` and `network/@e4` are different rows, and a table
+     * keyed by snapshot is what keeps them apart. A wrapper the table would not print (no name, no action, no scroll)
+     * gets no alias, so every alias names something the model can point at.
      */
-    private fun toSnapshot(obs: Observation): ScreenSnapshot {
-        val window = obs.windows.lastOrNull { it.type == WindowType.APPLICATION } ?: obs.windows.lastOrNull()
-        // The largest element rectangle is the screen's own size: the observation does not carry a display rect,
-        // and inventing one from a window would be a number the loop then trusts.
-        val width = obs.elements.maxOfOrNull { it.bounds.right } ?: 0
-        val height = obs.elements.maxOfOrNull { it.bounds.bottom } ?: 0
+    private fun issue(obs: Observation): Issued {
+        val elements = exposed(obs)
+        val id = "s${++minted}"
+        val byAlias = LinkedHashMap<String, Element>(elements.size)
+        elements.filter(::shown).forEachIndexed { i, e -> byAlias["@e${i + 1}"] = e }
+        val read = Issued(
+            id = id,
+            generation = obs.generation,
+            elements = elements,
+            byAlias = byAlias,
+            frameWidth = elements.maxOfOrNull { it.bounds.right } ?: 0,
+            frameHeight = elements.maxOfOrNull { it.bounds.bottom } ?: 0,
+        )
+        issued[id] = read
+        return read
+    }
+
+    /** Whether Mika's element table prints this row — the same predicate as `UiElement.meaningful`. */
+    private fun shown(e: Element): Boolean =
+        !(e.label.isNullOrBlank() && e.value.isNullOrBlank()) || e.actionable || e.scrollable ||
+            e.role == ElementRole.EDIT_TEXT
+
+    /**
+     * The host's observation as Mika's snapshot, with [read]'s aliases.
+     *
+     * The frame advertised is the read's own, never the fresh observation's: the model's coordinates were converted
+     * against that frame, so a re-read that saw a slightly different set of rows must not move the grid under them.
+     */
+    private fun render(obs: Observation, read: Issued): ScreenSnapshot {
+        val elements = exposed(obs)
+        // By identity, so a peek that moved nothing keeps every alias and one that moved a row does not hand its alias
+        // to whatever now sits at the same index.
+        val aliasOf = read.byAlias.entries.associate { (a, e) -> identity(e) to a }
+        val window = foreground(obs)
         return ScreenSnapshot(
-            snapshotId = obs.generation.toString(),
+            snapshotId = read.id,
             packageName = window?.pkg ?: packageName,
-            elements = obs.elements.map(::toElement),
-            width = width,
-            height = height,
+            elements = elements.map { e -> toElement(e, aliasOf[identity(e)] ?: e.ref, read.frameWidth, read.frameHeight) },
+            width = read.frameWidth,
+            height = read.frameHeight,
             // A blocked app is not readable: the loop must not be handed its labels.
             protected = obs.blockedApp,
             hasWindow = obs.windows.isNotEmpty(),
         )
     }
+
+    private fun identity(e: Element): String =
+        "${e.pkg}\u0000${e.windowId}\u0000${e.ref}\u0000${e.label}\u0000${e.value}\u0000${e.bounds}"
+
+    /**
+     * The control a point means: the smallest actionable element containing it.
+     *
+     * Smallest, not largest: a page-level container contains every point on the screen and tapping it is a tap on
+     * nothing. Null when nothing actionable contains the point — the one case that is `point_not_addressable`.
+     */
+    private fun controlAt(read: Issued, x: Int, y: Int, exclude: Element?): Element? =
+        read.elements
+            .filter { e ->
+                e !== exclude && e.visible && e.actionable &&
+                    x >= e.bounds.left && x < e.bounds.right && y >= e.bounds.top && y < e.bounds.bottom
+            }
+            .minByOrNull { (it.bounds.right - it.bounds.left).toLong() * (it.bounds.bottom - it.bounds.top) }
+
+    private fun centreX(e: Element): Int = (e.bounds.left + e.bounds.right) / 2
+
+    private fun centreY(e: Element): Int = (e.bounds.top + e.bounds.bottom) / 2
+
+    private fun foreground(obs: Observation): Window? =
+        obs.windows.lastOrNull { it.type == WindowType.APPLICATION } ?: obs.windows.lastOrNull()
+
+    private fun refused(code: String, snapshotId: String?): ActionResult {
+        record(key(), null, "refused", ActionStatus.NOT_DISPATCHED, code, snapshotId)
+        return ActionResult.Failed(code)
+    }
+
+    private fun refuse(ref: String?, kind: String, code: String, snapshotId: String?): ActionResult {
+        record(key(), ref, kind, ActionStatus.NOT_DISPATCHED, code, snapshotId)
+        return ActionResult.Failed(code)
+    }
+
+    private fun key(): String = callId()?.takeIf { it.isNotBlank() } ?: "a${++actionSeq}"
+
+    /** Appends one entry and answers its index, so the caller can replace it with the final status. */
+    private fun record(
+        toolCallId: String,
+        ref: String?,
+        kind: String,
+        status: ActionStatus,
+        code: String?,
+        snapshotId: String?,
+    ): Int {
+        val action = GateAction(toolCallId, ref, kind, status, code, clock(), snapshotId)
+        synchronized(actions) { actions += action; return actions.size - 1 }
+    }
+
+    /**
+     * The host's observation as Mika's element table.
+     *
+     * Centres stay in device pixels (the port's own unit, which `ScreenJson` normalises against the frame); bounds and
+     * the frame are in that same pixel space and become the 0–999 grid the model's coordinates use, so a point, a
+     * row's centre and the loop's `toPx` all mean the same place.
+     */
+    private fun toElement(e: Element, alias: String, width: Int, height: Int): UiElement = UiElement(
+        ref = alias,
+        role = roleOf(e),
+        name = e.label ?: e.value.orEmpty(),
+        centerX = centreX(e),
+        centerY = centreY(e),
+        bounds = listOf(
+            normalize(e.bounds.left, width), normalize(e.bounds.top, height),
+            normalize(e.bounds.right, width), normalize(e.bounds.bottom, height),
+        ),
+        resourceId = null,
+        clickable = e.actionable,
+        editable = e.role == ElementRole.EDIT_TEXT,
+        scrollable = e.scrollable,
+        focused = e.focused,
+        secret = e.sensitiveField,
+    )
 
     /** The host's role names, as the strings Mika's element table prints. */
     private fun roleOf(e: Element): String = when (e.role) {
@@ -255,24 +492,12 @@ internal class GateScreenPort(
         ElementRole.OTHER -> "other"
     }
 
-    private fun toElement(e: Element): UiElement = UiElement(
-        ref = e.ref,
-        role = roleOf(e),
-        name = e.label ?: e.value.orEmpty(),
-        centerX = (e.bounds.left + e.bounds.right) / 2,
-        centerY = (e.bounds.top + e.bounds.bottom) / 2,
-        bounds = listOf(e.bounds.left, e.bounds.top, e.bounds.right, e.bounds.bottom),
-        resourceId = null,
-        clickable = e.actionable,
-        editable = e.role == ElementRole.EDIT_TEXT,
-        scrollable = e.scrollable,
-        focused = false,
-        secret = e.sensitiveField,
-    )
-
     private companion object {
         /** One action's own budget; the engine's gate re-checks the stop latch inside it. */
         const val ACTION_DEADLINE_MS = 10_000L
+
+        /** How many reads the port remembers, so a refusal can say "stale" rather than "unknown". */
+        const val ISSUED_MEMORY = 8
     }
 }
 

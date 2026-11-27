@@ -215,7 +215,7 @@ internal class MikaRun(
 
     // ---- the loop ----------------------------------------------------------------------------
 
-    private suspend fun runLoop(port: ScreenPort, startedAt: Long) {
+    private suspend fun runLoop(port: GateScreenPort, startedAt: Long) {
         publish(
             RunUiEvent.Started(
                 runId = options.runId, seq = nextSeq(), atMs = startedAt,
@@ -226,6 +226,9 @@ internal class MikaRun(
             publish(RunUiEvent.Step(options.runId, nextSeq(), startedAt, i, dev.pocketagent.agent.runui.StepUiState.Pending))
         }
         val tools = toolDispatcher(port)
+        // F5C item 4: the model's call id, not the target ref, is what an action is recorded under. The dispatcher
+        // knows it as it starts each call; the port reads it when it builds the request, which is inside that call.
+        tools.onCallId = { id -> port.currentCallId = id }
         val loop = AgentLoop(
             model = options.model,
             tools = tools,

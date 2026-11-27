@@ -274,6 +274,7 @@ class ToolDispatcher internal constructor(
         ctx.currentStep = step ?: executed
         evidenceLog.step = ctx.currentStep
         ctx.callId = call.id
+        onCallId?.invoke(call.id)
         ctx.sub = sub
         // 页面脚本里的动作也经这里:各自记自己的停留,外层的照样含着里面的
         val outerWait = ctx.pacedWaitMs
@@ -319,6 +320,14 @@ class ToolDispatcher internal constructor(
 
     /** 每条记进证据账本的观察(运行记录据此原样记下,评测能照样重建账本);由循环设置。 */
     var observer: ((Observation) -> Unit)? = null
+
+    /**
+     * 每次调用开始时模型这次调用的 id(参数还没解析就报,所以动作一侧在提交时总能拿到最新的那个)。
+     *
+     * 动作的目的元素不是调用 id:同一行点两下是同一次元素的两次调用,而引擎按调用记账,重复的 id 会让第二次被当成
+     * 第一次的重放。宿主一侧用它把模型自己的 id 接到动作请求上;不设置时照旧,调用方拿不到 id 就只能用自己的编号。
+     */
+    var onCallId: ((String) -> Unit)? = null
 
     /** 不认识的工具;是改名前的名字时说清现在叫什么(不替模型换成新名执行)。 */
     private fun unknown(name: String, args: JsonObject) = ToolExecution(buildJsonObject {
