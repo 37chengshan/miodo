@@ -1,9 +1,11 @@
 # F5C-B mutations. Each entry: item, what was changed, the test that went red.
 
 ## item 4 — card pairs by the model's call id
-M1: MikaRun.EventBridge: `callId = e.callId ?: name` -> `callId = name` in the ModelReply arm and
-    `callId = e.callId ?: e.tool` -> `callId = e.tool` in the ToolResult arm (i.e. back to pairing by tool name).
-    RED: MikaCardLedgerTest.twoTapsInARowAreTwoCardEntries (expected 2 entries, the fold kept 1).
+M1: MikaRun.EventBridge: `callId = e.toolCallId ?: name` -> `callId = name` in the ModelReply arm (i.e. back to
+    pairing by tool name).
+    RED: MikaCardLedgerTest.twoTapsInARowAreTwoCardEntries (expected 2 entries, the fold kept 1); also
+    aMikaRunPublishesStartedStepToolCallAndEndedToTheCardsLedger and anErrorFromTheDeviceLandsOnItsOwnCallAsRefused,
+    which assert a call's entry is keyed by its own id.
 
 ## item 5 — the trace names the loop's real turn
 M2: MikaRun.runLoop: drop `options.turnSource?.bind { loop.state.value }` (the source is never connected to the
