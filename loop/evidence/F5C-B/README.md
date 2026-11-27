@@ -1,6 +1,6 @@
 # F5C-B · Mika run trace, card pairing and ending reasons (items 4-card side, 5, 6, 7, 8)
 
-Branch `37chengshan/f5c-b`, base `dfece7c0`. Offline, fake model only, no device, no network.
+Branch `37chengshan/f5c-b`, rebased onto `37chengshan/f5c-port` (`55850f29`, includes F5C-A). Base `dfece7c0`. Offline, fake model only, no device, no network.
 The other items of `loop/specs/F5C-MIKA-REF-CONTRACT.md` (the port's `@eN` alias layer, point taps,
 `back()`/`pressKey()`, `GateScreenPort.toolCallId`) belong to a parallel worker on the same spec; this branch does
 not touch `GateScreenPort.kt`.
@@ -12,14 +12,18 @@ not touch `GateScreenPort.kt`.
 the tool *name*. Two consecutive `phone_tap` calls share a name, so the second overwrote the first and one action
 disappeared from the card.
 
-- `mika-loop-core/.../record/RunEvent.kt`: `ModelReply` gains `callId` (append-only, default null).
-- `mika-loop-core/.../agent/AgentLoop.kt`: both emit sites fill it — the per-step `recordReply` lambda and the
-  closeout `finalTurn` (each from the call it already holds).
-- `agent/.../mika/MikaRun.kt`: the `ModelReply` arm keys the entry by `e.callId ?: name`; the `ToolResult` arm by
-  `e.callId ?: e.tool`. The fallback is only for a producer with no id (a batch child, an old record), where the
-  name is the only key there is.
+**Field name: `toolCallId`, shared with F5C-A.** F5C-A (`20acab96` on `37chengshan/f5c-port`) added the same field
+under the name `toolCallId`; this branch originally called it `callId`. After the rebase onto `f5c-port` there is
+one field, A's, and this branch's `callId` is gone:
 
-`GateScreenPort.toolCallId` (worker A's half) is untouched: this item is the *card* pairing, not the action id.
+- `mika-loop-core/.../record/RunEvent.kt`: `ModelReply.toolCallId` (A's field — this branch deleted its duplicate).
+- `mika-loop-core/.../agent/AgentLoop.kt`: A fills it in the per-step `recordReply` lambda; this branch fills the
+  **closeout `finalTurn`** emit point, which was the one place nobody filled it (`toolCallId = call?.id`).
+- `agent/.../mika/MikaRun.kt`: the `ModelReply` arm keys the entry by `e.toolCallId ?: name`; the `ToolResult` arm by
+  `e.callId ?: e.tool` (that is `ToolResult.callId`, a pre-existing field of a different type). The fallback is only
+  for a producer with no id (a batch child, an old record), where the name is the only key there is.
+
+`GateScreenPort.toolCallId` is A's half and untouched here: this item is the *card* pairing, not the action id.
 
 ### 5 — the trace says the loop's real turn
 `mikaRunFactory` built `MikaRunContext(turn = 0, phase = "screen", attempt = 1)` as a constant, so all nineteen
@@ -96,7 +100,7 @@ green after items 6–7 (1200+ tests).
 
 | id | item | change | red test |
 | --- | --- | --- | --- |
-| M1 | 4 | key both arms by tool name again | `twoTapsInARowAreTwoCardEntries` |
+| M1 | 4 | key the reply arm by tool name again | `twoTapsInARowAreTwoCardEntries` (+2 more in that class) |
 | M2 | 5 | drop `turnSource.bind` (never connected) | `everyRowNamesTheStepItRanIn` |
 | M3 | 6 | remove the `observeTrace.result(...)` call | `oneReadWritesOneRowWithRawFilteredAndPrompt` |
 | M4 | 7 | every `Failed` → `ENGINE` (the old mapping) | 4 of 7 in `MikaEndingReasonTest` |
@@ -109,8 +113,9 @@ green after items 6–7 (1200+ tests).
    therefore list an element the model never saw. Closing it needs a seam in the loop's session, not in this branch.
 2. **`attempt` is a per-turn call count**, not `ModelCaller`'s own retry index (item 5). It is the only number the
    adapter can observe; if the loop ever exposes its retry index, that should replace it.
-3. **`GateScreenPort.toolCallId` is still the target ref** (worker A's item). Until that lands, the *journal*'s
-   `toolCallId` still collides for two taps on one ref, even though the card no longer does.
+3. **The `toolCallId` field name is now shared with F5C-A.** Anything built before the rebase that read
+   `RunEvent.ModelReply.callId` is wrong after it; `grep -rn "ModelReply" ... .callId` is the check, and
+   `ToolResult.callId` is a *different* field that legitimately still exists.
 4. **The About tap is not replayed** (FLOW-02). It needs the `@eN` alias layer; the replay stops at the scroll and
    says so in the test, so it cannot silently claim coverage it does not have.
 5. **`Cancelled` maps to `LOOP_GAVE_UP`** as a defensive fallback. In practice a cancelled run rethrows through
