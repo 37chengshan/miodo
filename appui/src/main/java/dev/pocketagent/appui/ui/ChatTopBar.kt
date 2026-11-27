@@ -103,10 +103,11 @@ internal fun TopBar(
     val landed by remember { derivedStateOf { landing.value > 0.01f } }
     Box(
         Modifier.fillMaxWidth().statusBarsPadding()
-            .padding(start = Space.l, end = Space.l, top = Space.xxs, bottom = Space.xs)
+            .padding(start = Space.l, end = Space.l, top = Space.xs, bottom = Space.s)
             .onGloballyPositioned { bottom(it.positionInRoot().y + it.size.height) },
     ) {
-        Row(Modifier.fillMaxWidth().padding(top = (HomeMotion.avatar - HomeMotion.button) / 2)) {
+        // Side glass buttons sit cleanly at the top edge, separated from the centred mascot anchor.
+        Row(Modifier.fillMaxWidth().padding(top = Space.xs)) {
             RoundGlassButton(Glyph.Menu, stringResource(R.string.cd_conversations), backdrop) {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onMenu()
@@ -117,22 +118,27 @@ internal fun TopBar(
                 onNew()
             }
         }
+        // Avatar sits in its own centred tier without a redundant permanent name capsule underneath.
+        var menu by remember { mutableStateOf(false) }
         Column(
-            Modifier.align(Alignment.TopCenter),
+            Modifier.align(Alignment.TopCenter).padding(top = Space.xs),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(Modifier.size(HomeMotion.avatar).onGloballyPositioned {
-                topPlace(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f))
-            })
-            var menu by remember { mutableStateOf(false) }
             Box(
-                Modifier.heightIn(min = Space.xxl).graphicsLayer {
-                    val k = landing.value
-                    alpha = k
-                    scaleX = 0.9f + 0.1f * k
-                    scaleY = scaleX
-                },
+                Modifier.size(HomeMotion.avatar)
+                    .onGloballyPositioned {
+                        topPlace(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f))
+                    }
+                    .then(
+                        if (landed) {
+                            Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClickLabel = stringResource(R.string.cd_names),
+                            ) { menu = !menu }
+                        } else Modifier
+                    ),
             ) {
                 NameMenu(
                     status = status,
@@ -142,17 +148,6 @@ internal fun TopBar(
                     onLook = onLook,
                     ctxApp = LocalContext.current.applicationContext,
                 )
-                if (landed) {
-                    BasicText(
-                        agentName(),
-                        Modifier.clickable(role = Role.Button, onClickLabel = stringResource(R.string.cd_names)) { menu = !menu }
-                            .liquidGlass(backdrop, CircleShape, film = Chrome.film, rim = Chrome.halo, shadow = Chrome.haloRadius, innerRim = Chrome.innerRim, highlight = null, interactive = false)
-                            .padding(horizontal = Space.m, vertical = Space.xs),
-                        style = TextStyle(color = t.label, fontSize = IosType.caption, fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         }
     }

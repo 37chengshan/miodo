@@ -349,13 +349,16 @@ private fun StepRow(text: String, state: StepState?, tone: Tone, inserted: Boole
                     GlyphIcon(Glyph.Check, Color.White, size = 12.dp, weight = 2.dp) }
                 StepState.Failed -> Box(Modifier.fillMaxSize().clip(CircleShape).background(t.red), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Cross, Color.White, size = 10.dp) }
                 StepState.Current, StepState.Waiting -> if (over) GlyphIcon(Glyph.Stop, soft, size = 12.dp, weight = 2.dp) else {
+                    // Breathing ring with inner dot (Poki TaskStepRow geometry); static when reduced motion or covered.
                     val pulse = if (reduce) null else rememberInfiniteTransition(label = "now")
-                        .animateFloat(.55f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "k") // ambient: "now" breathing
+                        .animateFloat(0.45f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "k") // ambient: "now" breathing
                     val c = if (state == StepState.Waiting) t.amber else accent
                     Canvas(Modifier.fillMaxSize()) {
                         val k = pulse?.value ?: 1f
-                        drawCircle(c.copy(alpha = .24f * k), radius = size.minDimension / 2)
-                        drawCircle(c, radius = 4.5.dp.toPx())
+                        val ringStroke = 1.8.dp.toPx()
+                        val ringRadius = (size.minDimension - ringStroke) / 2f
+                        drawCircle(c.copy(alpha = 0.35f + 0.65f * k), radius = ringRadius, style = Stroke(width = ringStroke))
+                        drawCircle(c, radius = 3.5.dp.toPx())
                     }
                 }
                 null -> Canvas(Modifier.fillMaxSize()) { drawCircle(soft.copy(alpha = .45f), radius = 2.5.dp.toPx()) }

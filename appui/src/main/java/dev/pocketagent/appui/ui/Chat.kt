@@ -489,20 +489,18 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         var homePillsH by remember { mutableIntStateOf(0) }
         if (home) { heroSeat[0] = barBottom + noticeH; heroSeat[1] = composerH.toFloat() }
         BoxWithConstraints(Modifier.fillMaxSize().padding(top = with(density) { heroSeat[0].toDp() }, bottom = with(density) { heroSeat[1].toDp() })) {
-            val baseInset = (maxHeight.value * 0.29f - 72f).coerceIn(24f, 112f).dp
-            // F9 (2x text, emulator walk 11-27): a tall ready card and two thick pill rows left the greeting under the
-            // pills. The picture and greeting give up their top margin first, and the greeting hides only if even that
-            // is not enough. The pills' block is measured without the keyboard, so opening it never moves the greeting.
-            val pillsBlock = with(density) { (homePillsH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + 12.dp
-            val room = maxHeight - pillsBlock - with(density) { homeHeroH.toDp() } - 8.dp
+            // Golden-ratio vertical seat closer to the shortcuts & composer, compressing smoothly at 2x text.
+            val baseInset = (maxHeight.value * 0.34f).coerceIn(24f, 180f).dp
+            val pillsBlock = with(density) { (homePillsH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + Space.m
+            val room = maxHeight - pillsBlock - with(density) { homeHeroH.toDp() } - Space.s
             val measured = pillsShown && homePillsH > 0 && homeHeroH > 0
             val greetingFits = !measured || room >= 0.dp
             // Without the greeting, the picture sits midway in the space left rather than against the card above.
-            val pictureRoom = maxHeight - pillsBlock - HomeMotion.homeAvatar - 4.dp
+            val pictureRoom = maxHeight - pillsBlock - HomeMotion.homeAvatar - Space.xs
             val inset = when {
                 !measured -> baseInset
-                greetingFits -> room.coerceIn(0.dp, baseInset)
-                else -> (pictureRoom / 2).coerceIn(12.dp, baseInset)
+                greetingFits -> (room * 0.56f).coerceIn(Space.l, 220.dp)
+                else -> (pictureRoom / 2).coerceIn(Space.m, baseInset)
             }
             Box(Modifier.fillMaxSize()) {
                 Column(
