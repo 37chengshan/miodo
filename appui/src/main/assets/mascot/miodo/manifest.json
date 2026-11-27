@@ -1,0 +1,54 @@
+{
+ "fps": 24,
+ "note": "Packed by art/tools/pack_mascot.py from art/tools/mascot-recipe.json: <state>.mp4 = 320x320 premultiplied RGB, 16 px band, alpha as luma; full-range BT.601 H.264. 'loop' states repeat; the others play once and hold their last frame.",
+ "states": {
+  "waiting": {
+   "loop": true
+  },
+  "listening": {
+   "loop": true
+  },
+  "talking": {
+   "loop": true
+  },
+  "phone_show": {
+   "loop": false
+  },
+  "success": {
+   "loop": false
+  },
+  "fail": {
+   "loop": false
+  },
+  "tap": {
+   "loop": false
+  },
+  "confused": {
+   "loop": false
+  },
+  "idle": {
+   "loop": true
+  },
+  "wave": {
+   "loop": false
+  },
+  "thinking": {
+   "loop": true
+  },
+  "peek": {
+   "loop": false
+  },
+  "phone_pickup": {
+   "loop": false
+  },
+  "phone_use": {
+   "loop": true
+  },
+  "working": {
+   "loop": true
+  },
+  "sleep": {
+   "loop": true
+  }
+ }
+}
