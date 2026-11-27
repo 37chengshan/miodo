@@ -31,3 +31,6 @@ include(":agent")
 // VOICE: offline (sherpa-onnx) and cloud speech-to-text, recorder, model downloader.
 include(":voice")
 include(":agentdemo")
+
+// MIKA-01: verbatim Mika agent-loop core (see mika-loop-core/UPSTREAM.md). Nothing in the app depends on it yet.
+include(":mika-loop-core")
