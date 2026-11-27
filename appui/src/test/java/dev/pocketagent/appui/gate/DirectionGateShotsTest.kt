@@ -578,27 +578,44 @@ class DirectionGateShotsTest {
         )
         val failedTask = Row.Task(
             id = 5L,
+            title = "查看淘宝订单物流",
+            app = "淘宝",
+            pkg = "com.taobao.taobao",
+            steps = listOf(
+                Step("打开淘宝", StepState.Done),
+                Step("加载物流详情", StepState.Failed),
+            ),
+            upcoming = emptyList(),
+            state = TaskState.Failed,
+            startedAt = now - 95_000L,
+            endedAt = now - 82_000L,
+            reason = "网络连接超时，未能打开页面",
+        )
+        val pausedTask = Row.Task(
+            id = 8L,
             title = "在美团外卖下单热美式",
             app = "美团外卖",
             pkg = "com.sankuai.meituan.takeoutnew",
             steps = listOf(
                 Step("打开美团外卖", StepState.Done),
                 Step("搜索热美式", StepState.Done),
-                Step("提交订单", StepState.Failed),
+                Step("确认收货地址", StepState.Waiting),
             ),
-            upcoming = emptyList(),
-            state = TaskState.Failed,
-            startedAt = now - 45_000L,
-            endedAt = now - 32_000L,
+            upcoming = listOf("提交订单"),
+            state = TaskState.YourTurn,
+            startedAt = now - 35_000L,
             reason = "需要确认收货地址",
         )
         val rows = listOf(
             Row.User(1L, "帮我看看微信里小雨发了什么消息", at = now - 185_000L),
             doneTask,
             Row.Assistant(3L, "小雨说她晚上七点到家，问你顺路能不能带一杯热美式。"),
-            Row.User(4L, "帮我在美团外卖点一杯热美式送到家", at = now - 50_000L),
+            Row.User(4L, "顺便帮我查一下淘宝最近一单物流", at = now - 100_000L),
             failedTask,
-            Row.Assistant(6L, "下单前需要确认收货地址，我先停在这里，选好地址后再叫我继续。"),
+            Row.Assistant(6L, "淘宝页面加载超时了，稍后网络稳定了我再帮你查。"),
+            Row.User(7L, "那先在美团外卖点一杯热美式送到家", at = now - 40_000L),
+            pausedTask,
+            Row.Assistant(9L, "下单前需要确认收货地址，我先停在这里，选好地址后再叫我继续。"),
         )
         compose.mainClock.autoAdvance = false
         compose.setContent {

@@ -158,7 +158,7 @@ fun TaskCard(
                     // Only a running card moves (one decoder each); a list of finished cards stays still.
                     MascotBust(if (blue) MascotState.PhoneUse else MascotState.Idle, 30.dp, still = !blue)
                 }
-                else -> AppIcon(task.pkg, task.app, 0xFF07C160, 28.dp)
+                else -> AppIcon(task.pkg, task.app, knownApps.firstOrNull { it.pkg == task.pkg || it.app == task.app }?.brand ?: 0xFF0177FDL, 28.dp)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (over) 2.dp else 1.dp)) {
                 BasicText(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))

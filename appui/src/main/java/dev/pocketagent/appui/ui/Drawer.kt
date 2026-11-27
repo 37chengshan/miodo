@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -285,19 +286,23 @@ fun DrawerHost(
                     val s = 1f - 0.06f * k; scaleX = s; scaleY = s
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                     shape = RoundedCornerShape((28 * k.coerceAtLeast(0f)).dp); clip = k > 0f
-                    shadowElevation = 10.dp.toPx() * k.coerceAtLeast(0f)
                 }
                 .then(if (panelOnTop) Modifier.semantics { hideFromAccessibility() } else Modifier)
                 .then(drag),
         ) {
             CompositionLocalProvider(LocalCovered provides (coveredAbove || panelOnTop)) { content() }
             val handle by remember(open, reduce) { derivedStateOf { !reduce && (open || p.value > 0.01f) } }
-            if (handle) Box(
-                Modifier.fillMaxSize()
-                    .graphicsLayer { alpha = p.value.coerceIn(0f, 1f) }
-                    .background(Color.Black.copy(alpha = if (t.dark) 0.20f else 0.08f))
-                    .clickable(remember { MutableInteractionSource() }, null) { onOpen(false) },
-            )
+            if (handle) {
+                val k = p.value.coerceIn(0f, 1f)
+                val cardShape = RoundedCornerShape((28 * k).dp)
+                Box(
+                    Modifier.fillMaxSize()
+                        .graphicsLayer { alpha = k }
+                        .background(Color.Black.copy(alpha = if (t.dark) 0.20f else 0.08f))
+                        .border(0.5.dp, t.line, cardShape)
+                        .clickable(remember { MutableInteractionSource() }, null) { onOpen(false) },
+                )
+            }
         }
     }
 }
