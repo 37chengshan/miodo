@@ -1,0 +1,8 @@
+# F6c gate: ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew :agent:testDebugUnitTest \
+#   :appui:testDebugUnitTest :voice:testDebugUnitTest :m0c-lib:testDebugUnitTest -Pmiodo.unseeded --offline
+# BUILD SUCCESSFUL in 2m 31s
+agent     tests=1746 failures=0 errors=0 skipped=1
+appui     tests= 544 failures=0 errors=0 skipped=0
+voice     tests= 260 failures=0 errors=0 skipped=0
+m0c-lib   tests= 388 failures=0 errors=0 skipped=0
+TOTAL     tests=2938 failures=0 errors=0

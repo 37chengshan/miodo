@@ -1,0 +1,11 @@
+# Each row: mutation applied to real source -> named test class run -> source restored.
+# RED = the test failed (mutant killed).
+M1 acceptsAnswer ignores Action.Answer            :agent: *QueueIntakeTest*        RED 2 failed
+M2 decide checks busy before the answer           :agent: *QueueIntakeTest*        RED 2 failed
+M3 QueueDrainGate.mayDrain ignores the open wait  :agent: *QueueIntakeTest*        RED 1 failed
+M4 QueueEdits.cancel drops the claimed boundary   :agent: *QueueIntakeTest*        RED 1 failed
+M5 AttemptLedger.recover leaves attempts open     :agent: *ScheduleAttemptsTest*   RED 1 failed
+M6 AttemptLedger.mayReplay always true            :agent: *ScheduleAttemptsTest*   RED 2 failed
+M7 ConfirmGate.consume allows a second answer     :appui: *CallConsentRouteTest*   RED 3 failed
+M8 bargeIn() also calls session.stop()            :appui: *CallConsentRouteTest*   RED 1 failed
+M9 drop maybeAsk() from the tail of ask()         :appui: *CallConsentRouteTest*   RED 1 failed

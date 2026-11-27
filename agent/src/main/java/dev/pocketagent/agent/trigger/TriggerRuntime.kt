@@ -104,6 +104,21 @@ interface ScheduledTasks {
     /** Run [id] once now, without moving its own next time; false when it is gone or a window is still open. */
     fun runNow(id: String): Boolean
 
+    /**
+     * F6c/SCHED01: this plan's attempts, newest first, as the list shows them.
+     *
+     * Defaulted to empty so a host that does not read the ledger (a preview, an old fake) stays valid; the real one
+     * reads [TriggerRuntime.attempts].
+     */
+    fun attempts(id: String, limit: Int = 10): List<AttemptRecord> = emptyList()
+
+    /**
+     * Whether this plan may be replayed at all: false while one of its attempts ended unknown.
+     *
+     * The one rule a caller must consult before re-offering a plan (see [AttemptLedger.mayReplay]).
+     */
+    fun mayReplay(id: String): Boolean = true
+
     /** Whether this device lets the app set exact alarms; false means a plan may start late. */
     fun exactAlarmsGranted(): Boolean
 
@@ -126,10 +141,33 @@ private const val REMINDER_CHANNEL = "agent_reminder"
     private const val TAG = "Trigger"
     private const val FILE_NAME = "triggers.json"
 
+    /** The attempt ledger's file, beside the plans (see [ScheduleAttempts]). */
+    private const val ATTEMPTS_FILE = "trigger-attempts.json"
+
     /** The one system alarm's action; the receiver checks it, so no other broadcast can claim a plan. */
     const val ALARM_ACTION = "dev.pocketagent.agent.trigger.TRIGGER_ALARM"
 
     private val _plans = MutableStateFlow(TriggerSnapshot(emptyList(), emptyList()))
+
+    /**
+     * F6c/SCHED01: what each due slot's *runs* did — the attempt number, the four endings, and the replay rule.
+     *
+     * Beside the plan store rather than inside it: the store's format ships on phones (see [ScheduleAttempts]), and a
+     * slot ("which window") and a try ("which run of it") are different facts. One ledger per file per process, for
+     * the same reason the store is.
+     */
+    private val ledgers = java.util.concurrent.ConcurrentHashMap<String, AttemptLedger>()
+
+    private fun ledger(context: Context): AttemptLedger {
+        val file = File(context.applicationContext.filesDir, ATTEMPTS_FILE)
+        ledgers[file.absolutePath]?.let { return it }
+        val made = AttemptLedger(FileAttemptStore(file))
+        // A new process cannot prove what the last one's in-flight attempt did. Marking it here — before anything can
+        // dispatch — is what keeps "unknown" honest and what blocks a replay of the plan.
+        made.recover()
+        ledgers[file.absolutePath] = made
+        return made
+    }
 
     /**
      * The plans page's stream. Reading it is free: the snapshot is republished by every mutation and by
@@ -247,6 +285,7 @@ private const val REMINDER_CHANNEL = "agent_reminder"
     @Synchronized
     fun delivered(context: Context, key: String) {
         val store = store(context)
+        ledger(context).finish(key, ScheduledOutcome.Succeeded)
         store.mark(key, TriggerWindowState.Delivered)
         store.retireDeliveredOneShots()
         engine(context, store).rearm(System.currentTimeMillis())
@@ -258,8 +297,27 @@ private const val REMINDER_CHANNEL = "agent_reminder"
     fun actionFailed(context: Context, key: String, reason: String) {
         val store = store(context)
         if (store.windows().none { it.key == key }) return
+        ledger(context).finish(key, ScheduledOutcome.Failed, reason)
         store.mark(key, TriggerWindowState.Failed, reason.take(160))
         engine(context, store).rearm(System.currentTimeMillis())
+        refresh(context)
+    }
+
+    /**
+     * The run behind [key] stopped and asked the owner: the plan is **not** finished, and nobody may continue it until
+     * a person does.
+     *
+     * F6c/SCHED01's third ending. `:m0c-core` has no `NeedsOwner` window state (its enum is the slot's, not the run's),
+     * so the window is left *open* — `ActionDispatched`, which is what it is — and the ledger carries the fact. That
+     * keeps the plan's slot from being re-claimed (an open window blocks it) while the list can still say why.
+     */
+    @Synchronized
+    fun needsOwner(context: Context, key: String, reason: String) {
+        val store = store(context)
+        ledger(context).finish(key, ScheduledOutcome.NeedsPerson, reason)
+        // The window stays ActionDispatched on purpose: `claimDue` refuses a plan with an active window, which is
+        // exactly "wait for the person".
+        runCatching { store.mark(key, TriggerWindowState.ActionDispatched, reason.take(160)) }
         refresh(context)
     }
 
@@ -267,6 +325,7 @@ private const val REMINDER_CHANNEL = "agent_reminder"
     @Synchronized
     fun interrupted(context: Context, key: String, reason: String) {
         val store = store(context)
+        ledger(context).finish(key, ScheduledOutcome.Unknown, reason)
         if (!store.mark(key, TriggerWindowState.Unknown, reason)) return
         engine(context, store).rearm(System.currentTimeMillis())
         refresh(context)
@@ -291,8 +350,17 @@ private const val REMINDER_CHANNEL = "agent_reminder"
         val decision = trigger.afterCheck(outcome, System.currentTimeMillis(), slotMs = window.dueAtMs)
         store.upsert(decision.next)
         if (!decision.fire) {
+            ledger(context).finish(window.key, ScheduledOutcome.Failed, decision.reason)
             store.mark(window.key, TriggerWindowState.Skipped, decision.reason)
         } else {
+            // The check passed and this window is about to act: the attempt is claimed before the dispatch, so a
+            // duplicate alarm for one slot cannot produce two runs.
+            if (ledger(context).claim(trigger.id, window.dueAtMs) == null) {
+                store.mark(window.key, TriggerWindowState.Skipped, "attempt_already_settled")
+                engine(context, store).rearm(System.currentTimeMillis())
+                refresh(context)
+                return
+            }
             store.mark(window.key, TriggerWindowState.ActionDispatched)
             val started = runCatching { host?.startPlanned(trigger, window.key, checkGoal = null) ?: false }
                 .onFailure { Log.w(TAG, "scheduled action could not start", it) }
@@ -308,6 +376,24 @@ private const val REMINDER_CHANNEL = "agent_reminder"
 
     @Synchronized
     fun list(context: Context): List<TriggerDefinition> = store(context).all()
+
+    /** F6c/SCHED01: this plan's attempts, newest first — the list's own data (no UI here). */
+    @Synchronized
+    fun attempts(context: Context, id: String, limit: Int = 10): List<AttemptRecord> = ledger(context).forPlan(id, limit)
+
+    /** Whether this plan may run again: false while one of its attempts ended unknown. */
+    @Synchronized
+    fun mayReplay(context: Context, id: String): Boolean = ledger(context).mayReplay(id)
+
+    /**
+     * The owner looked at an unknown attempt and said what it was.
+     *
+     * The only way an unknown attempt stops blocking a plan's replay: "it did happen" and "it did not" are both facts
+     * only a person can supply (see [AttemptLedger.resolve]).
+     */
+    @Synchronized
+    fun resolveUnknown(context: Context, key: String, outcome: ScheduledOutcome, reason: String? = null): Boolean =
+        ledger(context).resolve(key, outcome, reason)
 
     /** How many times this plan failed in a row before [key]; the result notice names that from 3 up. */
     @Synchronized
@@ -350,15 +436,26 @@ private const val REMINDER_CHANNEL = "agent_reminder"
         val store = store(context)
         val trigger = store.get(id) ?: return false
         val window = store.claimNow(id, System.currentTimeMillis()) ?: return false
+        // The attempt is claimed before the dispatch: a "run now" the ledger refuses (a settled slot, or an attempt
+        // already in flight) must not reach the phone. The window the store just opened is closed again as skipped —
+        // leaving it open would block the plan for good, which is a worse lie than "this try did not happen".
+        if (ledger(context).claim(id, window.dueAtMs) == null) {
+            store.mark(window.key, TriggerWindowState.Skipped, "attempt_already_settled")
+            engine(context, store).rearm(System.currentTimeMillis())
+            refresh(context)
+            return false
+        }
         var started = false
         try {
             if (trigger.reminderText != null) {
                 deliverReminder(context, store, trigger, window.key)
+                ledger(context).finish(window.key, ScheduledOutcome.Succeeded)
                 started = true
             } else if (host?.startPlanned(trigger, window.key, trigger.conditionCheckGoal(ZoneId.systemDefault())) == true) {
                 store.mark(window.key, TriggerWindowState.Dispatched)
                 started = true
             } else {
+                ledger(context).finish(window.key, ScheduledOutcome.Failed, "action_not_started")
                 store.mark(window.key, TriggerWindowState.Failed, "action_not_started")
             }
         } finally {
@@ -420,8 +517,13 @@ private const val REMINDER_CHANNEL = "agent_reminder"
         { at -> arm(context, at) },
         isIdle = { host?.isIdle() ?: true },
     ) { trigger, window ->
+        // A slot the ledger refuses (already settled, or an attempt still in flight) is not dispatched: the plan store
+        // would not re-claim a settled slot either, so this only fires when the two disagree, and refusing is the safe
+        // direction.
+        if (ledger(context).claim(trigger.id, window.dueAtMs) == null) return@TriggerEngine
         if (trigger.reminderText != null) {
             deliverReminder(context, store, trigger, window.key)
+            ledger(context).finish(window.key, ScheduledOutcome.Succeeded)
         } else {
             val started = host?.startPlanned(trigger, window.key, trigger.conditionCheckGoal(ZoneId.systemDefault())) ?: false
             if (!started) {
@@ -613,6 +715,8 @@ class LocalScheduledTasks(context: Context) : ScheduledTasks {
     override fun remove(id: String): Boolean = TriggerRuntime.remove(app, id)
     override fun reschedule(id: String, atMs: Long): Boolean = TriggerRuntime.reschedule(app, id, atMs)
     override fun runNow(id: String): Boolean = TriggerRuntime.runNow(app, id)
+    override fun attempts(id: String, limit: Int): List<AttemptRecord> = TriggerRuntime.attempts(app, id, limit)
+    override fun mayReplay(id: String): Boolean = TriggerRuntime.mayReplay(app, id)
     override fun exactAlarmsGranted(): Boolean = TriggerRuntime.canScheduleExactly(app)
     override fun exactAlarmSettings(): Intent = TriggerRuntime.exactAlarmSettings(app)
 }
