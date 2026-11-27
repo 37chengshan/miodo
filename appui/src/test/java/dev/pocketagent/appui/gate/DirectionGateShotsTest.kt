@@ -54,7 +54,9 @@ import dev.pocketagent.appui.ui.SettingsScreen
 import dev.pocketagent.appui.ui.Space
 import dev.pocketagent.appui.ui.VoiceCallContent
 import dev.pocketagent.appui.ui.Welcome
+import dev.pocketagent.appui.ui.SchedulesPage
 import dev.pocketagent.appui.ui.rememberNames
+import dev.pocketagent.appui.ui.taskCardSubtitle
 import dev.pocketagent.appui.ui.tint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -641,5 +643,33 @@ class DirectionGateShotsTest {
     @Test fun directionChatLongDark() {
         val bmp = renderChatLong(dark = true, shot = "direction-chat-long-dark")
         assertDarkChromeContrast(bmp, "direction-chat-long-dark")
+    }
+
+    private fun renderSchedules(dark: Boolean, shot: String): Bitmap {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(LocalNames provides rememberNames()) {
+                    SchedulesPage(tasks = null, onBack = {})
+                }
+            }
+        }
+        return capture(shot)
+    }
+
+    @Test fun directionSchedulesLight() {
+        renderSchedules(dark = false, shot = "direction-schedules-light")
+    }
+
+    @Test fun directionSchedulesDark() {
+        renderSchedules(dark = true, shot = "direction-schedules-dark")
+    }
+
+    @Test fun taskCardSubtitleCentralizedMapping() {
+        assertTrue(taskCardSubtitle(TaskState.Failed, "网络连接超时", "0:13", null, "用时 0:13", "淘宝，没完成", "淘宝，已停止") == "网络连接超时")
+        assertTrue(taskCardSubtitle(TaskState.Failed, null, "0:13", null, "用时 0:13", "淘宝，没完成", "淘宝，已停止") == "淘宝，没完成")
+        assertTrue(taskCardSubtitle(TaskState.YourTurn, "需要确认收货地址", "0:20", null, "用时 0:20", "美团，没完成", "美团，已停止") == "需要确认收货地址")
+        assertTrue(taskCardSubtitle(TaskState.Done, null, "0:12", null, "用时 0:12", "微信，没完成", "微信，已停止") == "用时 0:12")
+        assertTrue(taskCardSubtitle(TaskState.Running, null, "0:08", "正在打开设置", "用时 0:08", "设置，没完成", "设置，已停止") == "正在打开设置 · 0:08")
     }
 }
