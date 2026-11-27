@@ -3090,7 +3090,7 @@ class EngineSession(
             // queue moves on (a line the owner queued is not stuck behind a question they declined).
             withContext(Dispatchers.Main.immediate) {
                 if (activeRunId == runId) {
-                    endLoopTask(TaskState.Stopped)
+                    stopLoopTask()
                     activeRunId = null
                     endProgress()
                     AgentRunService.stop(context)
@@ -3671,15 +3671,6 @@ class EngineSession(
         // W4b: a run that completed is the only one worth keeping as a route; the recording hook refuses every other
         // result itself, so this cannot save a half-finished sequence.
         runCatching { routines.runFinished(result, p) }
-        endLoopTask(
-            when (result) {
-                is dev.pocketagent.agent.display.LoopResult.Done -> TaskState.Done
-                is dev.pocketagent.agent.display.LoopResult.Ask -> TaskState.YourTurn
-                // The owner said no: the task stopped because they chose so, it did not fail.
-                is dev.pocketagent.agent.display.LoopResult.HandedBack ->
-                    if (result.reason == dev.pocketagent.agent.display.LoopHandback.DECLINED) TaskState.Stopped else TaskState.Failed
-            },
-        )
         // ENGINE-1124 hard rule: a run's ending is the card's, not the chat's. Only the model's own words — the
         // answer it reached, the question it asks — may be published; every framework sentence is a notice, and a
         // handback's reason goes on the row (see below).
@@ -3701,36 +3692,12 @@ class EngineSession(
             }
         }
 
-        // The card leads with the reason when the run failed: a failed task's first line used to be
-        // "Settings, not finished", and a wrong key was only explained in the chat below it. The reason is
-        // also what carries the way to fix it, so the card and its action cannot disagree.
-        if (result is dev.pocketagent.agent.display.LoopResult.HandedBack) {
-            // A model failure gets a short label on the card (the chat line below has the whole sentence);
-            // any other handback keeps the card's own "didn't finish" line.
-            val reason = (timedOutKey(result) ?: actionOutcomeKey(result.detail) ?: LoopOutcome.cardKey(result.reason))?.let { texts.text(it) }
-            mutable.update { ui ->
-                ui.copy(
-                    rows = ui.rows.map { row ->
-                        if (row is Row.Task && row.id == (ui.rows.lastOrNull { it is Row.Task } as? Row.Task)?.id) {
-                            row.copy(reason = reason, suggestion = LoopOutcome.actionKey(result.reason))
-                        } else {
-                            row
-                        }
-                    },
-                )
-            }
+        val cardReason = (result as? dev.pocketagent.agent.display.LoopResult.HandedBack)?.let { back ->
+            (timedOutKey(back) ?: actionOutcomeKey(back.detail) ?: LoopOutcome.cardKey(back.reason))?.let { texts.text(it) }
+                ?: handbackReason(back.reason, p)
         }
-        // A verified send is said on the card, where the task is.
-        val receipt = (result as? dev.pocketagent.agent.display.LoopResult.Done)?.takeIf { it.receipt }?.answer
-        mutable.update {
-            val card = it.rows.lastOrNull { row -> row is Row.Task }?.id
-            it.copy(
-                rows = if (receipt == null) it.rows else it.rows.map { row -> if (row is Row.Task && row.id == card) row.copy(reason = receipt) else row },
-                mood = Mood.Done, thinking = false, waiting = null,
-                ownerCompletedTaskId = if (result is dev.pocketagent.agent.display.LoopResult.Done && result.ownerFinished)
-                    it.rows.filterIsInstance<Row.Task>().lastOrNull()?.id else it.ownerCompletedTaskId,
-            )
-        }
+        val endedAt = clock()
+        mutable.update { LoopOutcome.finish(it, result, endedAt, cardReason) }
         // Only the model's own words (an answer it reached). Everything else the run says about its ending is
         // either already on the card (`reason`, set above) or a notice.
         publishAssistant(modelWords?.let { ModelTexts.modelText(it) })
@@ -5126,12 +5093,7 @@ class EngineSession(
         }
     }
 
-    /**
-     * Ends a loop run's row. Unlike [updateTask] it keeps the steps the loop appended — rebuilding them from the
-     * plan is what wiped every verified action off the card the moment the run ended. Only the step still under
-     * way takes the outcome: done when the task is answered, failed when it was handed back.
-     */
-    /** Changes only the task's state, keeping its steps (see [endLoopTask]). */
+    /** Change the card's state without rebuilding verified steps from the plan. */
     private fun setTaskState(taskState: TaskState) {
         mutable.update { ui ->
             val old = ui.rows.lastOrNull { it is Row.Task } as? Row.Task ?: return@update ui
@@ -5139,18 +5101,11 @@ class EngineSession(
         }
     }
 
-    private fun endLoopTask(taskState: TaskState) {
+    private fun stopLoopTask() {
         mutable.update { ui ->
             val old = ui.rows.lastOrNull { it is Row.Task } as? Row.Task ?: return@update ui
-            val steps = old.steps.map { step ->
-                when {
-                    step.state != StepState.Current -> step
-                    taskState == TaskState.Done -> step.copy(state = StepState.Done)
-                    taskState == TaskState.Failed -> step.copy(state = StepState.Failed)
-                    else -> step
-                }
-            }
-            ui.copy(rows = ui.rows.map { if (it.id == old.id) old.copy(steps = steps, state = taskState, endedAt = clock(), upcoming = emptyList()) else it })
+            ui.copy(rows = ui.rows.map { if (it === old) old.copy(state = TaskState.Stopped, endedAt = clock(), upcoming = emptyList()) else it },
+                mood = Mood.Ready)
         }
     }
 
@@ -5273,7 +5228,7 @@ class EngineSession(
         val wasAsking = state.value.waiting is Waiting.Approve
         if (hadRun && t != null && t.state !in setOf(TaskState.Done, TaskState.Stopped, TaskState.Failed)) {
             // The loop's verified steps stay on the card; only the one under way is cut short.
-            endLoopTask(TaskState.Stopped)
+            stopLoopTask()
             // ENGINE-1124 hard rule: stopping does **not** speak. The row's own state says it was stopped, and the
             // one case that needs words is the approval that never went out — a fact about a send, not a chat line.
             if (wasAsking) {

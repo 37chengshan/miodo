@@ -52,16 +52,20 @@ object Grounding {
     /** The quoted-text markers the two languages actually use. */
     private val QUOTED = Regex("「([^」]*)」|『([^』]*)』|“([^”]*)”|\"([^\"]*)\"|‘([^’]*)’")
 
-    /** A number, optionally followed by a scale word, so "1561万" is one claim rather than "1561" plus "万". */
-    private val NUMBER = Regex("(?<![\\p{L}\\d])(\\d+(?:[.,]\\d+)*)\\s*([亿万])?")
+    // Latin identifiers are not quantities, but a Chinese label may directly precede its value.
+    private val NUMBER = Regex(
+        "(?<![a-z0-9_.+−-])([+−-]?\\d+(?:,\\d{3}(?!\\d))*(?:\\.\\d+)?)(?:[ \\t]*([亿万]))?" +
+            "(?:[ \\t]*(%|‰|元|块|美元|欧元|日元|°c|°|度|公里|千米|厘米|米|公斤|千克|斤|克|吨|小时|分钟|秒|岁|(?:tb|gb|mb|kb)(?![a-z])))?",
+    )
 
     /** A date or a time: these are claims about a screen even when small. */
     private val DATE = Regex(
         "(?<!\\d)(?:\\d{4}\\s*[-/年]\\s*\\d{1,2}(?:\\s*[-/月]\\s*\\d{1,2}\\s*[日号]?)?|\\d{1,2}\\s*月\\s*\\d{1,2}\\s*[日号]?|\\d{1,2}\\s*:\\s*\\d{2})(?!\\d)",
     )
 
-    /** A unit right after the number, which makes even a short number worth checking. */
-    private val UNIT_AFTER = Regex("^\\s*(?:%|‰|元|块|美元|欧元|日元|℃|°|度|公里|千米|米|厘米|公斤|千克|斤|克|吨|小时|分钟|秒|岁|GB|MB|KB)")
+    private val GROUPED_INTEGER = Regex("(?<![\\d,])\\d{1,3}(?:,\\d{3})+(?![\\d,])")
+    private fun numericValue(match: MatchResult): String =
+        match.groupValues[1].replace(",", "").replace('−', '-').removePrefix("+")
 
     private val ZERO_WIDTH = Regex("[\\u200B\\u200C\\u200D\\uFEFF\\u2060]")
 
@@ -82,17 +86,17 @@ object Grounding {
             // A quoted fragment that is only punctuation carries no claim.
             if (body.any { it.isLetterOrDigit() }) out += Claim(body, Claim.Kind.QUOTE)
         }
-        DATE.findAll(answer).forEach { out += Claim(it.value.trim(), Claim.Kind.DATE) }
+        DATE.findAll(text).forEach { out += Claim(it.value.trim(), Claim.Kind.DATE) }
         NUMBER.findAll(text).forEach { m ->
             val digits = m.groupValues[1]
             val scale = m.groupValues[2]
-            val after = text.substring(m.range.last + 1)
+            val unit = m.groupValues[3]
             // A thousands separator is presentation, not a claim about size: "1,2" is not notable, "1,234" is
             // three digits anyway, so the decimal point is the only punctuation that matters here.
             val notable = scale.isNotEmpty() ||
                 digits.contains('.') ||
                 digits.count { it.isDigit() } >= 3 ||
-                UNIT_AFTER.containsMatchIn(after)
+                unit.isNotEmpty()
             if (notable) out += Claim(m.value.trim(), Claim.Kind.NUMBER)
         }
         return out.toList()
@@ -103,10 +107,21 @@ object Grounding {
         val haystack = fold(text)
         val needle = fold(claim.text)
         if (needle.isEmpty()) return true
-        // Thousands separators are presentation: "1,234" and "1234" are the same claim about the screen.
-        val plainNeedle = needle.replace(",", "")
-        val plainHay = haystack.replace(",", "")
-        return plainHay.contains(plainNeedle) || haystack.contains(needle)
+        if (claim.kind == Claim.Kind.NUMBER) {
+            val wanted = NUMBER.matchEntire(needle) ?: return false
+            val value = numericValue(wanted)
+            val scale = wanted.groupValues[2]
+            val unit = wanted.groupValues[3]
+            return NUMBER.findAll(haystack).any { found ->
+                numericValue(found) == value && found.groupValues[2] == scale &&
+                    (unit.isEmpty() || found.groupValues[3] == unit)
+            }
+        }
+        if (claim.kind == Claim.Kind.DATE) return DATE.findAll(haystack).any { it.value.trim() == needle }
+        if (needle in haystack) return true
+        if (',' !in needle && ',' !in haystack) return false
+        fun ungroup(s: String) = GROUPED_INTEGER.replace(s) { it.value.replace(",", "") }
+        return ungroup(needle) in ungroup(haystack)
     }
 
     /**

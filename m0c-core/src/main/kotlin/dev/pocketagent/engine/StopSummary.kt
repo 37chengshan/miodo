@@ -46,19 +46,22 @@ object StopSummary {
         timeline: List<RunRecord.Step>,
         plannedSteps: List<String> = emptyList(),
     ): Summary {
-        val done = timeline.filter { it.effect == ActionEffect.Kind.Done.wire }
-        val changed = timeline.filter { it.effect == ActionEffect.Kind.Done.wire && changesSomething(it.action) }
-        val unknown = timeline.count { it.effect == null || it.effect == ActionEffect.Kind.SmallChange.wire }
+        val actions = timeline.filterNot { it.action in diagnosticEvents }
+        val done = actions.filter { it.effect == ActionEffect.Kind.Done.wire }
+        val changed = done.count { changesSomething(it.action) }
+        val unknown = actions.count { it.effect == null || it.effect == ActionEffect.Kind.SmallChange.wire }
         return Summary(
             didCount = done.size,
-            changedCount = changed.size,
-            lastAction = timeline.lastOrNull()?.let { last ->
+            changedCount = changed,
+            lastAction = actions.lastOrNull()?.let { last ->
                 last.target?.let { "${last.action}: $it" } ?: last.action
             },
-            notDone = notDone(timeline.size, plannedSteps),
+            notDone = notDone(actions.size, plannedSteps),
             unknownCount = unknown,
         )
     }
+
+    private val diagnosticEvents = setOf("blank", "observe", "stopped", "done")
 
     /**
      * Which actions change the owner's data, as opposed to looking at it.

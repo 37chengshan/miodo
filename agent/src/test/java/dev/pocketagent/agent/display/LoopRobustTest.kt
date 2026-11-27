@@ -93,11 +93,13 @@ class LoopRobustTest {
         gate: Gate = Gate(),
         budget: LoopBudget = LoopBudget(),
         clock: Clock = object : Clock { override fun now(): Long = 0L },
+        meter: BudgetMeter? = null,
     ): DisplayAgentLoop {
         var index = 0
         var current = screens.first()
         return DisplayAgentLoop(
             budget = budget,
+            budgetMeter = meter,
             clock = clock,
             route = null,
             observe = { current = screens.getOrElse(index++) { screens.last() }; current },
@@ -182,6 +184,17 @@ class LoopRobustTest {
         assertTrue("both withheld at the cap", seen.any { "scroll" in it.withheld && "scroll_to" in it.withheld })
     }
 
+    @Test
+    fun `waiting breaks a run of identical actions`() {
+        val actions = List(5) { DisplayTool.Back } + DisplayTool.Wait +
+            List(2) { DisplayTool.Back } + DisplayTool.Done("finished")
+        val result = runBlocking {
+            loop(listOf(screen(1, "Row")), RecordingPlanner(actions),
+                budget = LoopBudget(maxIdenticalObservations = 20)).run("x")
+        }
+        assertTrue("a wait separates the two short streaks: $result", result is LoopResult.Done)
+    }
+
     // ---- the budget is adjustable --------------------------------------------------------------------------
 
     @Test
@@ -258,7 +271,9 @@ class LoopRobustTest {
         val planner = RecordingPlanner(listOf(DisplayTool.Back, DisplayTool.Back))
         val screens = (1..4).map { screen(it.toLong(), "row $it") }
         val gate = Gate()
-        val loop = loop(screens, planner, budget = LoopBudget(maxTurns = 2, maxDurationMs = 600_000L), gate = gate)
+        val budget = LoopBudget(maxTurns = 2, maxDurationMs = 600_000L)
+        val meter = BudgetMeter(budget)
+        val loop = loop(screens, planner, budget = budget, gate = gate, meter = meter)
         val result = runBlocking { loop.run("看看 wifi") }
         assertTrue("a verified tap then the last turn is a turn-out", result is LoopResult.HandedBack)
         val handed = result as LoopResult.HandedBack
@@ -266,6 +281,7 @@ class LoopRobustTest {
         // The detail carries the steps that were verified, so the answer can name them.
         assertNotNull("a turn-out handback says what it got done", handed.detail)
         assertEquals(1, gate.submissions.size)
+        assertEquals("both planner calls spent a turn", 0, meter.turnsLeft())
     }
 
     @Test

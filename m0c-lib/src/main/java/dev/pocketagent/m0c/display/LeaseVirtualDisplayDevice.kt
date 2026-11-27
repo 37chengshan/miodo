@@ -413,9 +413,10 @@ class LeaseVirtualDisplayDevice(
         while (clock() < deadline && polls < MAX_FRAME_POLLS) {
             polls++
             framePollTotal.incrementAndGet()
-            val size = runCatching {
-                transport.exec("stat -c %s $path 2>/dev/null", 2_000).trim().toLongOrNull()
-            }.getOrNull() ?: -1L
+            val statRun = runCatching { transport.exec("stat -c %s $path 2>/dev/null", 2_000) }
+            val size = statRun.getOrNull()?.trim()?.toLongOrNull() ?: -1L
+            // DIAG 11-23 (vivo): the file is on disk every time, yet this read never sees it. Say why, once per wait.
+            if (size <= 0 && polls == 1) log("frame-stat-diag err=${statRun.exceptionOrNull()?.let { it.javaClass.simpleName + ":" + it.message?.take(160) }} raw=${statRun.getOrNull()?.take(160)?.replace("\n", "|")}")
             if (size <= 0) {
                 lastSize = -1L
                 // The helper said "no picture yet" for this very command: end the wait now.

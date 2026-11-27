@@ -6,9 +6,13 @@ plugins {
 }
 
 // tt 11-21: a test build carries its model, so a fresh install (or a wiped emulator) runs a task without typing a key.
-// The values live in appui/seed-model.properties, which git ignores; without that file every field is empty and nothing
-// is seeded. Never share an APK built with the file present: the key is inside it.
-val seedModel = Properties().apply { file("seed-model.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
+// Local test builds may load credentials from the ignored seed-model.properties file. Never share a seeded APK.
+// Build a shareable test APK with -Pmiodo.unseeded; in that mode the credential file is never opened.
+val seedModel = Properties().apply {
+    if (!providers.gradleProperty("miodo.unseeded").isPresent) {
+        file("seed-model.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+    }
+}
 fun seedField(name: String) = "\"" + (seedModel.getProperty(name) ?: "").replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {

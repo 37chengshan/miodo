@@ -101,7 +101,7 @@ class LoopWaitsForOwnerTest {
         wait: WaitForOwner?,
         clock: Clock,
         budget: LoopBudget = LoopBudget(),
-        onWaitWallClock: () -> Unit = {},
+        meter: BudgetMeter? = null,
     ): DisplayAgentLoop {
         val observation = settings()
         return DisplayAgentLoop(
@@ -115,6 +115,7 @@ class LoopWaitsForOwnerTest {
             route = null,
             emit = { },
             budget = budget,
+            budgetMeter = meter,
             clock = clock,
             waitForOwner = wait,
             waitTimeoutMs = 60_000,
@@ -132,12 +133,55 @@ class LoopWaitsForOwnerTest {
             turns += userText
             if ("the work account" in userText) DisplayTool.Done("sent from the work account") else DisplayTool.AskUser("which account?")
         }
-        val result = loop(planner, gate, wait, AdvancingClock()).run("send the message")
+        val clock = AdvancingClock()
+        val budget = LoopBudget(maxTurns = 2)
+        val meter = BudgetMeter(budget, clock)
+        val result = loop(planner, gate, wait, clock, budget, meter = meter).run("send the message")
 
         assertEquals(LoopResult.Done("sent from the work account"), result)
         assertEquals(listOf(null to "which account?"), wait.asked)
+        assertEquals("question and final answer are two planning turns", 2, meter.turns())
         assertTrue("the answer reached the model as context", turns.last().contains("the work account"))
         assertEquals("nothing was tapped", 0, gate.submissions.size)
+    }
+
+    @Test
+    fun aLastTurnQuestionHandsBackWithoutCollectingAnUnusableReply() = kotlinx.coroutines.runBlocking {
+        val gate = Gate()
+        val clock = AdvancingClock()
+        val budget = LoopBudget(maxTurns = 1)
+        val meter = BudgetMeter(budget, clock)
+        val wait = ScriptedWait(listOf(OwnerAnswer.Said("option A")))
+        var calls = 0
+        val planner = DisplayPlanner { _, _, _ ->
+            calls++
+            DisplayTool.AskUser("which option?")
+        }
+        val result = loop(planner, gate, wait, clock, budget, meter = meter).run("compare options")
+
+        assertEquals(LoopResult.Ask("which option?"), result)
+        assertEquals(1, calls)
+        assertEquals(0, meter.turnsLeft())
+        assertTrue(wait.asked.isEmpty())
+        assertTrue(gate.submissions.isEmpty())
+    }
+
+    @Test
+    fun ownerCanFinishAVerificationOnTheLastTurn() = kotlinx.coroutines.runBlocking {
+        val clock = AdvancingClock()
+        val budget = LoopBudget(maxTurns = 1)
+        val meter = BudgetMeter(budget, clock)
+        val gate = Gate()
+        val wait = ScriptedWait(listOf(OwnerAnswer.FinishedMyself), clock)
+        val planner = DisplayPlanner { _, _, _ -> DisplayTool.AskUser("verification needed", HumanReason.CAPTCHA) }
+
+        val result = loop(planner, gate, wait, clock, budget, meter = meter).run("check status")
+
+        assertTrue(result is LoopResult.Done && result.ownerFinished)
+        assertEquals(listOf(HumanReason.CAPTCHA to "verification needed"), wait.asked)
+        assertEquals(1, meter.turns())
+        assertEquals(0L, meter.elapsedMs())
+        assertTrue(gate.submissions.isEmpty())
     }
 
     @Test
@@ -253,6 +297,7 @@ class LoopWaitsForOwnerTest {
             packageName = pkg,
             route = null,
             emit = { },
+            budget = LoopBudget(maxTurns = 3),
             clock = AdvancingClock(),
             waitForOwner = wait,
         )

@@ -207,6 +207,22 @@ class RefreshAccountingTest {
         assertEquals(3, reads())
     }
 
+    @Test
+    fun aReadDiscardedAfterPlanningStillCostsATurn() = runBlocking {
+        val planner = CountingPlanner()
+        val (loop, reads) = loop(
+            budget = LoopBudget(maxTurns = 2, maxRefreshes = 5),
+            planner = planner,
+            // Before planning the read is current; after planning the visible content has changed.
+            peek = { read -> settings(if (planner.calls == read) 100L else read.toLong()).stamp() },
+        )
+
+        val result = loop.run("wait")
+        assertEquals(LoopHandback.TURNS, (result as LoopResult.HandedBack).reason)
+        assertEquals(2, planner.calls)
+        assertEquals(2, reads())
+    }
+
     /**
      * The line that would have ended the device investigation in one glance.
      *

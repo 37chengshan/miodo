@@ -473,13 +473,15 @@ class VoiceConversation(
             session.released()
             throw e
         }
+        // A deadline is not evidence the line was heard. Silence the handle before releasing it.
+        if (end == null) runCatching { playback.stop() }
         synchronized(lock) { if (speaking === playback) speaking = null }
         session.released()
         if (_ended.value != null) return Turn.Ended
         // A barge-in already moved the state (the user is talking); do not overwrite it.
         if (end is PlaybackState.Stopped) return Turn.Ended.takeIf { _ended.value != null } ?: Turn.Silent
         if (_state.value is ConvState.Speaking) backToListening()
-        return if (end is PlaybackState.Failed) Turn.Silent else Turn.Spoken
+        return if (end == PlaybackState.Done) Turn.Spoken else Turn.Silent
     }
 
     /**
@@ -489,11 +491,11 @@ class VoiceConversation(
      * collector would be indistinguishable from a real cancellation to the caller, and swallowing it
      * as "the playback ended" is how a wedged player would look like a finished sentence.
      */
-    private suspend fun awaitTerminal(playback: Playback): PlaybackState {
+    private suspend fun awaitTerminal(playback: Playback): PlaybackState? {
         playback.state.value.takeIf { it.terminal() }?.let { return it }
         return kotlinx.coroutines.withTimeoutOrNull(speakTimeoutMs) {
             playback.state.first { it.terminal() }
-        } ?: playback.state.value
+        }
     }
 
     private fun backToListening() {

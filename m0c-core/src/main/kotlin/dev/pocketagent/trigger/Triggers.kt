@@ -18,7 +18,7 @@ import java.util.Locale
  *   - `kotlinx.serialization` is gone. This module is plain JVM with its own strict JSON tree, so the
  *     persistence format lives in TriggerCodec. That also deletes Mika's primary-file/sidecar split,
  *     which existed only so an older release could still read the main file: there is no such release here.
- *   - the comments are ours. Every rule below is unchanged, and the tests that pin them came across too.
+ *   - overdue plans are dispatched by due time rather than insertion order.
  */
 
 /** Who created the plan: a person, the model, or something outside the app. Display and tracing only. */
@@ -198,10 +198,12 @@ class MemoryTriggerStore(initial: TriggerSnapshot = TriggerSnapshot(emptyList(),
                 it.state == TriggerWindowState.Dispatched || it.state == TriggerWindowState.ActionDispatched
         }
             .map { it.triggerId }.toSet()
-        val due = triggers.values.filter {
+        val due = triggers.values.filterTo(ArrayList()) {
             it.enabled && it.id !in active && it.nextAtMs <= nowMs &&
                 ledger["${it.id}:${it.nextAtMs}"] == null && eligible(it)
         } // same condition as TriggerDefinition.slotTaken
+        // An alarm may wake several overdue plans together. Deliver by due time; ties keep creation order.
+        due.sortBy { it.nextAtMs }
         return due.map { t ->
             val interval = t.intervalMs
             val missed = if (interval == null) 0 else (nowMs - t.nextAtMs) / interval

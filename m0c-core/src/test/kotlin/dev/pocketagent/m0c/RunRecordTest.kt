@@ -111,6 +111,24 @@ class RunRecordTest {
     }
 
     @Test
+    fun restoringACorruptUsageFlagCannotTurnAnUnknownBillIntoAKnownOne() {
+        val record = RunRecord().apply {
+            step(1, "plan", modelCall = RunRecord.ModelCall("synthetic", 0, 0, 10, usageKnown = false))
+        }
+        val file = File(tmp, "synthetic.txt")
+        file.writeText(record.toJson().replace("\tfalse\t", "\tinvalid\t"))
+        assertNull(RunRecord.load(tmp, "synthetic"))
+        assertTrue(RunRecord.sessions(tmp).isEmpty())
+        assertTrue(tmp.listFiles().orEmpty().any { it.name.startsWith("synthetic.txt.corrupt-") })
+    }
+
+    @Test
+    fun anUnreadableModelColumnCannotEraseACallFromHistory() {
+        val record = RunRecord().apply { step(1, "plan", modelCall = RunRecord.ModelCall("synthetic", 80, 10, 20)) }
+        assertNull(RunRecord.parse(record.toJson().replace("\tsynthetic\t", "\t\t")))
+    }
+
+    @Test
     fun savingIsAtomicAndSessionsAreListedNewestFirst() {
         val dir = File(tmp, "save").apply { mkdirs() }
         val a = RunRecord().apply { step(1, "tap") }
@@ -137,6 +155,19 @@ class RunRecordTest {
         // Three steps were taken, two of the five planned are left — including 发送, which was submitted but
         // never confirmed.
         assertEquals(listOf("发送", "完成"), s.notDone)
+    }
+
+    @Test
+    fun diagnosticReadsDoNotConsumePlannedActions() {
+        val r = RunRecord()
+        repeat(3) { r.step(it + 1, "blank") }
+        r.step(4, "observe", target = "com.android.settings")
+        r.step(5, "stopped", target = "timeout")
+        val planned = listOf("打开", "输入", "确认")
+        val summary = StopSummary.from(r.timeline(), planned)
+        assertEquals(0, summary.unknownCount)
+        assertEquals(planned, summary.notDone)
+        assertNull(summary.lastAction)
     }
 
     @Test

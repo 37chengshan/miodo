@@ -18,6 +18,29 @@ class VoiceConversationTest {
 
     private val config = DuplexConfig.DEFAULT
 
+    @Test
+    fun wedgedReplyIsStoppedAndListeningResumes() = runBlocking {
+        val tts = TestTts()
+        val conversation = VoiceConversation(source = ScriptedSource(emptyList()), asr = RecordingAsr(),
+            tts = tts, onUserSaid = { "合成回复" }, speakTimeoutMs = 0)
+        assertEquals(VoiceConversation.Turn.Silent, conversation.onHeard("测试"))
+        assertEquals(PlaybackState.Stopped, tts.playbacks.single().state.value)
+        assertEquals(ConvState.Listening(), conversation.state.value)
+    }
+
+    @Test
+    fun expiredPromptNeverStartsAnAnswerWindow() = runBlocking {
+        val tts = TestTts()
+        val conversation = VoiceConversation(
+            source = ScriptedSource(emptyList()), asr = RecordingAsr(), tts = tts,
+            onUserSaid = { null }, speakTimeoutMs = 0,
+            clock = { throw AssertionError("An unheard prompt must not start the confirmation timer") },
+        )
+        assertEquals(ConfirmAnswer.TIMEOUT, conversation.speakAndAwaitConfirm("合成确认提示"))
+        assertEquals(0L, conversation.confirmWindow())
+        assertNull(conversation.onConfirmHeard("确认"))
+    }
+
     // ---- fixtures ---------------------------------------------------------------------------
 
     private class ScriptedSource(private val frames: List<ShortArray>) : FrameSource {

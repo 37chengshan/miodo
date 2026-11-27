@@ -73,6 +73,19 @@ class GroundingTest {
     }
 
     @Test
+    fun aQuantityMustMatchTheWholeObservedValueAndUnit() {
+        for (screen in listOf("占比187%", "占比87.5%", "余额87元", "变化-87%", "计数87万%")) {
+            val record = Grounding.check("占比87%", ledger("com.x" to screen).checkable())
+            assertEquals(Grounding.Verdict.Unverified, record.verdict, screen)
+            assertTrue(record.sources.isEmpty(), screen)
+        }
+        val screens = ledger("com.x" to "剩余空间１，２３４ MB").checkable()
+        assertEquals(Grounding.Verdict.Verified, Grounding.check("剩余空间1234MB", screens).verdict)
+        assertEquals(Grounding.Verdict.Unverified, Grounding.check("剩余空间1234GB", screens).verdict)
+        assertEquals(Grounding.Verdict.Unverified, Grounding.check("剩余空间1234TB", screens).verdict)
+    }
+
+    @Test
     fun aDateIsAClaimEvenWhenSmall() {
         val l = ledger("com.calendar" to "10月23日 开会")
         assertEquals(Grounding.Verdict.Verified, Grounding.check("是「10月23日」开会。", l.checkable()).verdict)
@@ -139,6 +152,25 @@ class GroundingTest {
         val source = record.sources.single()
         assertEquals(2, source.step)
         assertEquals("com.tencent.mm", source.pkg)
+    }
+
+    @Test
+    fun aTimeCannotBeCitedFromTheMiddleOfAnotherTime() {
+        val wrong = ledger("clock.synthetic" to "Alarm 19:05").checkable()
+        val miss = Grounding.check("Alarm at 9:05", wrong)
+        assertEquals(Grounding.Verdict.Unverified, miss.verdict)
+        assertTrue(miss.sources.isEmpty())
+        val exact = ledger("clock.synthetic" to "Alarm 9:05").checkable()
+        assertEquals(Grounding.Verdict.Verified, Grounding.check("Alarm at ９：０５", exact).verdict)
+    }
+
+    @Test
+    fun commasInQuotedNamesAreContentNotThousandsSeparators() {
+        val screens = ledger("notes.synthetic" to "AB", "other.synthetic" to "A,B").checkable()
+        val result = Grounding.check("「A,B」", screens)
+        assertEquals(Grounding.Verdict.Verified, result.verdict)
+        assertEquals("other.synthetic", result.sources.single().pkg)
+        assertEquals(Grounding.Verdict.Unverified, Grounding.check("「A,B」", screens.take(1)).verdict)
     }
 
     @Test

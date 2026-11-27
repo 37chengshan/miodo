@@ -3,6 +3,7 @@ package dev.pocketagent.agent.history
 import dev.pocketagent.agent.Quote
 import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.Step
+import dev.pocketagent.agent.StepKind
 import dev.pocketagent.agent.StepState
 import dev.pocketagent.agent.TaskState
 import org.json.JSONArray
@@ -75,11 +76,14 @@ object ChatCodec {
     }
 
     /** Empty when the text is not this format; a corrupt history must never stop the app opening. */
-    fun decode(text: String?): List<StoredChat> {
-        if (text.isNullOrBlank()) return emptyList()
-        val root = runCatching { JSONObject(text) }.getOrNull() ?: return emptyList()
-        if (root.optInt("version", -1) != VERSION) return emptyList()
-        val list = root.optJSONArray("chats") ?: return emptyList()
+    fun decode(text: String?): List<StoredChat> = decodeStored(text).orEmpty()
+
+    /** Null requests backup recovery; an explicitly empty chat array is a valid deletion. */
+    internal fun decodeStored(text: String?): List<StoredChat>? {
+        if (text.isNullOrBlank()) return null
+        val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
+        if (root.optInt("version", -1) != VERSION) return null
+        val list = root.optJSONArray("chats") ?: return null
         val out = ArrayList<StoredChat>(list.length())
         for (i in 0 until list.length()) {
             val chat = list.optJSONObject(i) ?: continue
@@ -89,7 +93,7 @@ object ChatCodec {
             if (rows.isEmpty()) continue
             out.add(StoredChat(id, chat.optString("title").ifBlank { "…" }, chat.optLong("at", id), rows))
         }
-        return out
+        return out.takeIf { it.isNotEmpty() || list.length() == 0 }
     }
 
     private fun encodeRows(rows: List<Row>): JSONArray = JSONArray().apply {
@@ -121,7 +125,9 @@ object ChatCodec {
                     .put("upcoming", JSONArray(row.upcoming))
                     .put("steps", JSONArray().apply {
                         row.steps.forEach { step ->
-                            put(JSONObject().put("text", step.text).put("state", step.state.name))
+                            put(JSONObject().put("text", step.text).put("state", step.state.name).apply {
+                                if (step.kind != StepKind.Normal) put("kind", step.kind.name)
+                            })
                         }
                     })
             })
@@ -162,7 +168,7 @@ object ChatCodec {
                     for (s in 0 until stepsArray.length()) {
                         val step = stepsArray.optJSONObject(s) ?: continue
                         val stepState = enumOr<StepState>(step.optString("state")) ?: continue
-                        steps.add(Step(step.optString("text"), stepState))
+                        steps.add(Step(step.optString("text"), stepState, enumOr<StepKind>(step.optString("kind")) ?: StepKind.Normal))
                     }
                     if (steps.isEmpty()) continue
                     val upcomingArray = o.optJSONArray("upcoming") ?: JSONArray()

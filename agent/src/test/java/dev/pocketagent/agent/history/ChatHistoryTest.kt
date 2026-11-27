@@ -4,6 +4,7 @@ import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.Step
 import dev.pocketagent.agent.StepState
 import dev.pocketagent.agent.TaskState
+import dev.pocketagent.agent.StepKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -61,6 +62,15 @@ class ChatHistoryTest {
     }
 
     @Test
+    fun aValidEmptyDocumentDoesNotResurrectTheBackupWhenFormattingChanges() {
+        val file = File(temp.root, "chats.json")
+        val store = FileChatStorage(file)
+        store.save(listOf(StoredChat(1, "Synthetic", 1, rows)))
+        file.writeText("""{ "chats": [ ], "version": 1 }""")
+        assertTrue(store.load().isEmpty())
+    }
+
+    @Test
     fun aBrokenFileNeverOverwritesTheGoodBackup() {
         val f = File(temp.root, "chats.json")
         val storage = FileChatStorage(f)
@@ -99,6 +109,17 @@ class ChatHistoryTest {
         val back = ChatCodec.decode(text).single().rows.single() as Row.Task
         assertEquals(failed.reason, back.reason)
         assertEquals(dev.pocketagent.agent.ModelSuggestion.ModelAndKey, back.suggestion)
+    }
+
+    @Test
+    fun stoppedCardKeepsItsReasonAndDistinguishesDetoursWhenReopened() {
+        val task = Row.Task(9, "Read status", "Settings", "example.settings",
+            listOf(Step("Closed a prompt", StepState.Done, StepKind.Inserted), Step("Read status", StepState.Current)),
+            emptyList(), TaskState.Stopped, 100, 200, reason = "Not allowed")
+        val chat = StoredChat(1, "Status", 200, listOf(task))
+        assertEquals(task, ChatCodec.decode(ChatCodec.encode(listOf(chat))).single().rows.single())
+        val old = """{"version":1,"chats":[{"id":1,"rows":[{"k":"task","id":9,"state":"Stopped","steps":[{"text":"Opened","state":"Done"}]}]}]}"""
+        assertEquals(StepKind.Normal, (ChatCodec.decode(old).single().rows.single() as Row.Task).steps.single().kind)
     }
 
     @Test

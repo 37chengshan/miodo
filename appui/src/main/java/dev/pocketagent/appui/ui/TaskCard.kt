@@ -116,7 +116,8 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
     var wasActive by remember(task.id) { mutableStateOf(!over) }
     SideEffect { if (!over) wasActive = true }
     var open by remember(task.id) { mutableStateOf<Boolean?>(null) }
-    val isOpen = blue || (open ?: (task.state == TaskState.Failed || task.state == TaskState.YourTurn))
+    val isOpen = blue || (open ?: (task.state == TaskState.Failed || task.state == TaskState.YourTurn ||
+        (task.state == TaskState.Stopped && task.steps.any { it.state == StepState.Done })))
     val tone = if (blue) Tone.Blue else if (waits) Tone.Amber else Tone.Plain
     val ink = t.label
     val soft = t.secondaryLabel
@@ -162,7 +163,8 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
                 val line: String = when {
                     // The reason leads: "the model service rejected the key" is the thing to read, and the
                     // old line ("Settings, not finished") repeated the title and explained nothing.
-                    reasonText != null && task.state == TaskState.Failed -> reasonText
+                    reasonText != null && (task.state == TaskState.Failed || task.state == TaskState.Stopped ||
+                        task.state == TaskState.YourTurn) -> reasonText
                     // A verified send leads its time.
                     task.state == TaskState.Done -> stringResource(R.string.task_done_in, clock).let { took -> reasonText?.let { "$it · $took" } ?: took }
                     task.state == TaskState.Failed -> stringResource(R.string.task_failed, task.app)
@@ -187,7 +189,12 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
                             }
                             else -> Modifier
                         }
-                        BasicText(text, semantics, maxLines = if (announcement != null) 2 else 1,
+                        val lines = when {
+                            reasonText != null && isOpen -> Int.MAX_VALUE
+                            announcement != null -> 2
+                            else -> 1
+                        }
+                        BasicText(text, semantics, maxLines = lines,
                             overflow = TextOverflow.Ellipsis, style = style)
                     }
                 }

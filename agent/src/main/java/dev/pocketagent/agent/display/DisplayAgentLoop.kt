@@ -566,7 +566,7 @@ internal class DisplayAgentLoop(
      * must not count against the run's 90 seconds. A slow *action* still does. The two slow-watches live here
      * because they are waits the loop's own thread cannot observe: the model and gate calls block it.
      */
-    private fun stepFor(progress: RunProgressReporter) = DisplayAgentStep(
+    private fun stepFor(progress: RunProgressReporter, spendTurn: () -> Unit) = DisplayAgentStep(
         planner = planner,
         submitter = submitter,
         aroundSubmit = { body ->
@@ -590,6 +590,7 @@ internal class DisplayAgentLoop(
         // M02: the one model call. The notice has to be fired from another dispatcher, because this thread is
         // inside the blocking provider call; see RunProgressReporter.slowAfter.
         aroundPlan = { block ->
+            spendTurn()
             progress.post(RunPhase.Planning)
             val slow = progress.slowAfter(
                 afterMs = modelSlowMs,
@@ -697,9 +698,14 @@ internal class DisplayAgentLoop(
         afterTurn: () -> Unit,
         progress: RunProgressReporter,
     ): LoopResult {
-        val step = stepFor(progress)
         route?.takeIf { it.isNotEmpty() }?.let { emit(StepEvent.Planned(runId, it)) }
         var turns = 0
+        fun spendTurn() {
+            turns++
+            meter?.spendTurns(1)
+        }
+        // Charge when planning starts: a stale read before this call is free; one after it isn't.
+        val step = stepFor(progress, ::spendTurn)
         var identical = 0
         // F12: every engine-caused ending names the action, the gate's reason and the rule. Identity only — never
         // screen text or typed input — so the line is safe in a release build, which is where the device run had
@@ -1178,8 +1184,7 @@ internal class DisplayAgentLoop(
                         } finally {
                             waiting()
                         }
-                        turns++
-                        chargeTurn()
+                        spendTurn()
                         popupsClosedThisStep++
                         popupsClosedThisRun++
                         if (flow.state == TaskState.COMPLETED) {
@@ -1289,8 +1294,7 @@ internal class DisplayAgentLoop(
                 }
             }
             when (result) {
-                // The screen moved under the proposal: read it again instead of acting. Not a turn — no model
-                // call was wasted on our side, and the next one is against the new screen.
+                // Never act on a discarded read. The refresh limit also bounds reads rejected before planning.
                 DisplayStepResult.Refresh -> {
                     // Its own budget, so a peek that never answers ends the run instead of re-reading until the
                     // wall clock runs out. Still STRANDED for the owner: the screen they see is not changing
@@ -1310,9 +1314,8 @@ internal class DisplayAgentLoop(
                 // A wait that timed out is not a stall and not a failure of the phone: the model is told, and the
                 // next turn is the model's chance to answer with what it has instead of waiting again.
                 is DisplayStepResult.WaitTimedOut -> {
+                    stall.reset()
                     nudge = "wait timed out: \"${result.text}\" never ${if (result.gone) "went away" else "appeared"}"
-                    turns++
-                    chargeTurn()
                     afterTurn()
                 }
                 // c15: the model made no call. Reminded in its next request, at the price of a turn; past the bound it
@@ -1320,22 +1323,17 @@ internal class DisplayAgentLoop(
                 is DisplayStepResult.NoAction -> {
                     if (result.final) return LoopResult.HandedBack(LoopHandback.MODEL_NO_ACTION)
                     settle()
-                    turns++
-                    chargeTurn()
                     afterTurn()
                 }
                 is DisplayStepResult.AppOpened -> {
                     emit(StepEvent.Appended(runId, result.line))
                     done += result.line
                     settle()
-                    turns++
-                    chargeTurn()
                     afterTurn()
                 }
                 DisplayStepResult.Wait -> {
+                    stall.reset()
                     settle()
-                    turns++
-                    chargeTurn()
                     afterTurn()
                 }
                 // M06b: the gate refused the look. Budget spent is a nudge to ask/finish; anything else is the
@@ -1343,8 +1341,6 @@ internal class DisplayAgentLoop(
                 is DisplayStepResult.VisionRefused -> {
                     if (result.kind == dev.pocketagent.agent.vision.FrameRefusalKind.BUDGET_EXHAUSTED) {
                         nudge = "vision budget exhausted: do not call locate again; ask the owner or finish with done"
-                        turns++
-                        chargeTurn()
                         settle()
                         afterTurn()
                     } else {
@@ -1356,8 +1352,6 @@ internal class DisplayAgentLoop(
                 is DisplayStepResult.VisionMissed -> {
                     nudge = "vision could not find it (${result.reason}): do not look for the same thing again; " +
                         "ask the owner or finish with done"
-                    turns++
-                    chargeTurn()
                     settle()
                     afterTurn()
                 }
@@ -1380,8 +1374,6 @@ internal class DisplayAgentLoop(
                     scrollRun += 1
                     // One model turn, however many swipes: the budget pays for the decision, not for the gestures.
                     // The swipes spend the run's clock, and the action's own deadline bounds them.
-                    turns++
-                    chargeTurn()
                     settle()
                     afterTurn()
                 }
@@ -1396,8 +1388,6 @@ internal class DisplayAgentLoop(
                     nudge = if (result.swipes == 0) "scroll_to: nothing on this screen scrolls; do not repeat this search here."
                     else "scroll_to: the screen stopped having something to scroll after ${result.swipes} swipes. " +
                         "Read it again before deciding; the text may still be further down."
-                    turns++
-                    chargeTurn()
                     settle()
                     afterTurn()
                 }
@@ -1406,8 +1396,6 @@ internal class DisplayAgentLoop(
                 is DisplayStepResult.ScrollToInterrupted -> {
                     DisplayPlanningView.logger("scroll-to interrupted swipes=${result.swipes}")
                     if (result.swipes > 0) dispatched = true
-                    turns++
-                    chargeTurn()
                     settle()
                     afterTurn()
                 }
@@ -1423,8 +1411,6 @@ internal class DisplayAgentLoop(
                         "scroll_to: \"${result.text}\" was not found in ${result.swipes} swipes. The list goes on, but it " +
                             "may be under another name or on another page; do not repeat this search."
                     }
-                    turns++
-                    chargeTurn()
                     settle()
                     afterTurn()
                 }
@@ -1433,6 +1419,9 @@ internal class DisplayAgentLoop(
                     return LoopResult.Done(result.answer)
                 }
                 is DisplayStepResult.AskUser -> {
+                    // A terminal question is itself an answer. There is no next turn to consume a reply.
+                    // A verification handover can still finish the task without another model turn.
+                    if (turns >= budget.maxTurns && result.reason == null) return LoopResult.Ask(result.question)
                     // The owner's answer, if there is one, becomes the next thing the model reads: the run keeps
                     // its screen, its budget and its verified steps, which is the whole point of waiting here.
                     // M02: from here until the answer, the run is the owner's to move.
@@ -1481,8 +1470,6 @@ internal class DisplayAgentLoop(
                         MechanicalBudget.Verdict.Continue -> {
                             nudge = "the tool call for '${result.name}' was not usable: use only the tools listed, " +
                                 "with their required arguments, and nothing invented"
-                            turns++
-                            chargeTurn()
                             settle()
                             afterTurn()
                         }
@@ -1496,8 +1483,6 @@ internal class DisplayAgentLoop(
                         )
                         MechanicalBudget.Verdict.Continue -> {
                             nudge = "the element you named is not on the current screen: use only the refs listed below"
-                            turns++
-                            chargeTurn()
                             settle()
                             afterTurn()
                         }
@@ -1521,16 +1506,12 @@ internal class DisplayAgentLoop(
                         )
                         MechanicalBudget.Verdict.Continue -> {
                             nudge = "press_key ${result.key.wire} needs a text field: tap the input first, then press the key"
-                            turns++
-                            chargeTurn()
                             settle()
                             afterTurn()
                         }
                     }
                 }
                 is DisplayStepResult.Submitted -> {
-                    turns++
-                    chargeTurn()
                     dispatched = true
                     // TOOLS-1124 A1–A3: the evidence a later hand-off needs. Recorded for a *completed* dispatch
                     // only — a refused or stale action never touched the phone, and a switch after it would not be
@@ -1663,8 +1644,6 @@ internal class DisplayAgentLoop(
                                             mechanical.hint
                                         progress.post(RunPhase.Verifying)
                                         settle()
-                                        turns++
-                                        chargeTurn()
                                         afterTurn()
                                         continue
                                     }
@@ -1695,8 +1674,6 @@ internal class DisplayAgentLoop(
                                 OwnerAnswer.Skipped, OwnerAnswer.Handled, is OwnerAnswer.Said -> {
                                     // The screen may have changed under the owner's hands: settle (or re-read after
                                     // an unlock), then let the model look again. Nothing is re-dispatched here.
-                                    turns++
-                                    chargeTurn()
                                     afterAnswer?.invoke(enginePkg() ?: packageName)
                                     val before = signatureOf(observation)
                                     when (checkDevice()) {
@@ -1823,15 +1800,6 @@ internal class DisplayAgentLoop(
         }
     }
 
-    /**
-     * Charges one turn to the task's meter (c12 requirement 2).
-     *
-     * Called wherever the loop advances `turns`, so the continuation's budget is the remainder. Kept as one function
-     * because a missed call site is a turn the next segment would get twice.
-     */
-    private fun chargeTurn() {
-        meter?.spendTurns(1)
-    }
 
     private suspend fun awaitOwner(reason: HumanReason?, question: String?, detail: String? = null): OwnerAnswer? {
         val port = waitForOwner ?: return null

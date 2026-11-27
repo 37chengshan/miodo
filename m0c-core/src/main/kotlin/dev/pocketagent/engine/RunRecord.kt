@@ -162,6 +162,7 @@ class RunRecord(
                 val duration = f[4].toLongOrNull() ?: return null
                 val at = f[5].toLongOrNull() ?: return null
                 val call = if (f[6].isEmpty()) {
+                    if ((7 until FIELD_COUNT).any { f[it].isNotEmpty() }) return null
                     null
                 } else {
                     ModelCall(
@@ -169,7 +170,7 @@ class RunRecord(
                         tokensIn = f[7].toIntOrNull() ?: return null,
                         tokensOut = f[8].toIntOrNull() ?: return null,
                         latencyMs = f[9].toLongOrNull() ?: return null,
-                        usageKnown = f[10].toBooleanStrictOrNull() ?: true,
+                        usageKnown = f[10].toBooleanStrictOrNull() ?: return null,
                         cachedInputTokens = f[11].toIntOrNull() ?: return null,
                         reasoningTokens = f[12].toIntOrNull() ?: return null,
                     )

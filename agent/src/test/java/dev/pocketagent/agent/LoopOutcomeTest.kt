@@ -17,6 +17,32 @@ import org.junit.Test
 class LoopOutcomeTest {
 
     @Test
+    fun aDeclineKeepsPartialProgressWithoutCelebrating() {
+        val steps = listOf(Step("Opened settings", StepState.Done), Step("Change setting", StepState.Current))
+        val task = Row.Task(7, "Check setting", "Settings", "example.settings", steps, listOf("Confirm"), TaskState.Running, 100)
+        val running = AgentUiState(rows = listOf(Row.User(1, "Check setting"), task), mood = Mood.Working)
+        val stopped = LoopOutcome.finish(running, LoopResult.HandedBack(LoopHandback.DECLINED, "auth_cancel"), 200, "Not allowed")
+        val card = stopped.rows.last() as Row.Task
+        assertEquals(TaskState.Stopped, card.state)
+        assertEquals("Not allowed", card.reason)
+        assertEquals(steps, card.steps)
+        assertTrue(card.upcoming.isEmpty())
+        assertEquals(200L, card.endedAt)
+        assertEquals(Mood.Ready, stopped.mood)
+
+        val failed = LoopOutcome.finish(running, LoopResult.HandedBack(LoopHandback.UNCERTAIN), 200, "Could not verify")
+        assertEquals(Mood.Tripped, failed.mood)
+        assertEquals(StepState.Failed, (failed.rows.last() as Row.Task).steps.last().state)
+        val ask = LoopOutcome.finish(running, LoopResult.Ask("Which entry?"), 200, null)
+        assertEquals(Mood.Waiting, ask.mood)
+        assertEquals("Which entry?", (ask.rows.last() as Row.Task).reason)
+        val done = LoopOutcome.finish(running, LoopResult.Done("Sent", receipt = true), 200, null)
+        assertEquals(Mood.Done, done.mood)
+        assertEquals("Sent", (done.rows.last() as Row.Task).reason)
+        assertEquals(StepState.Done, (done.rows.last() as Row.Task).steps.last().state)
+    }
+
+    @Test
     fun everyHandbackHasItsOwnKeyAndBilingualText() {
         val keys = LoopHandback.entries.map { LoopOutcome.reasonKey(it) }
         assertEquals("one key per reason, no sharing", LoopHandback.entries.size, keys.toSet().size)

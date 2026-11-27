@@ -12,6 +12,44 @@ import dev.pocketagent.agent.display.LoopResult
  */
 object LoopOutcome {
 
+    /** Publish the card and its feedback together: observers must not see an ended card without its verdict. */
+    internal fun finish(ui: AgentUiState, result: LoopResult, now: Long, handbackReason: String?): AgentUiState {
+        val taskState = when (result) {
+            is LoopResult.Done -> TaskState.Done
+            is LoopResult.Ask -> TaskState.YourTurn
+            is LoopResult.HandedBack -> AgentLogic.refusalOutcome(result.reason == LoopHandback.DECLINED)
+        }
+        val mood = when (result) {
+            is LoopResult.Done -> Mood.Done
+            is LoopResult.Ask -> Mood.Waiting
+            is LoopResult.HandedBack -> if (taskState == TaskState.Stopped) Mood.Ready else Mood.Tripped
+        }
+        val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
+        val ended = task?.let {
+            val nextStep = when (taskState) {
+                TaskState.Done -> StepState.Done
+                TaskState.Failed -> StepState.Failed
+                else -> null
+            }
+            it.copy(state = taskState, endedAt = now, upcoming = emptyList(),
+                steps = if (nextStep == null) it.steps else it.steps.map { step ->
+                    if (step.state == StepState.Current) step.copy(state = nextStep) else step
+                },
+                reason = when (result) {
+                    is LoopResult.Done -> if (result.receipt) result.answer else it.reason
+                    is LoopResult.Ask -> result.question
+                    is LoopResult.HandedBack -> handbackReason
+                },
+                suggestion = (result as? LoopResult.HandedBack)?.let { back -> actionKey(back.reason) },
+            )
+        }
+        return ui.copy(
+            rows = if (ended == null) ui.rows else ui.rows.map { if (it === task) ended else it },
+            mood = mood, thinking = false, waiting = null,
+            ownerCompletedTaskId = if (result is LoopResult.Done && result.ownerFinished) task?.id else ui.ownerCompletedTaskId,
+        )
+    }
+
     /** What may be shown as the assistant: the model's answer, and nothing the app wrote itself. */
     fun modelWords(result: LoopResult): String? = (result as? LoopResult.Done)
         ?.takeUnless { it.ownerFinished || it.receipt || it.answer == dev.pocketagent.agent.display.CALENDAR_HANDED_OVER }

@@ -129,13 +129,14 @@ class MechanicalRetryLoopTest {
             frames,
             answers = listOf(Step.ScrollFirst(), Step.Use(DisplayTool.Done("gave up"))),
             gate = gate,
+            budget = LoopBudget(maxTurns = 2, maxDurationMs = 600_000L),
         )
 
         val result = loop.run("scroll down")
 
         assertEquals("the owner must not be asked about a gesture", 0, waits)
-        assertTrue("the loop went on rather than handing back a card", result is LoopResult.Done)
-        assertTrue("it did retry the screen", gate.submissions.size >= 1)
+        assertEquals("the refusal leaves the second turn for an answer", LoopResult.Done("gave up"), result)
+        assertEquals("answering does not submit another gesture", 1, gate.submissions.size)
     }
 
     @Test

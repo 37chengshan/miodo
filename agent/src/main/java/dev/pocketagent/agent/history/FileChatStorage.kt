@@ -49,8 +49,7 @@ class FileChatStorage(private val file: File) : ChatStorage {
      */
     private fun readGood(f: File): List<StoredChat>? {
         val text = runCatching { f.takeIf { it.isFile }?.readText() }.getOrNull() ?: return null
-        val chats = ChatCodec.decode(text)
-        return if (chats.isNotEmpty() || text == ChatCodec.encode(emptyList())) chats else null
+        return ChatCodec.decodeStored(text)
     }
 }
 

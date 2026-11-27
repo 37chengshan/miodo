@@ -26,6 +26,26 @@ import kotlin.test.assertTrue
 
 class TriggerEngineTest {
     @Test
+    fun delayedAlarmDispatchesOldestDueFirstAndCoalescesRepeats() {
+        val store = MemoryTriggerStore()
+        store.upsert(TriggerDefinition("later", "thread", "later reminder", 3_000))
+        store.upsert(TriggerDefinition("first-tie", "thread", "repeating reminder", 1_000, intervalMs = 1_000))
+        store.upsert(TriggerDefinition("second-tie", "thread", "one-time reminder", 1_000))
+        val dispatched = mutableListOf<TriggerWindow>()
+        val engine = TriggerEngine(store, {}) { _, window ->
+            dispatched += window
+            store.mark(window.key, TriggerWindowState.Delivered)
+        }
+
+        engine.fire(3_500)
+        engine.fire(3_500)
+
+        assertEquals(listOf("first-tie", "second-tie", "later"), dispatched.map { it.triggerId })
+        assertEquals(2L, dispatched.first().missedIntervals)
+        assertEquals(4_000L, store.get("first-tie")!!.nextAtMs)
+    }
+
+    @Test
     fun recentWindowsAreLimitedToTheSelectedPlanAndNewestFirst() {
         val windows = (1L..12L).map { dueAt ->
             TriggerWindow("selected", dueAt, dueAt, state = TriggerWindowState.Delivered)
