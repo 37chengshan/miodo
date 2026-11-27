@@ -188,6 +188,27 @@ class SettingToolTest {
     }
 
     @Test
+    fun aNewOrRestoredConversationStartsWithoutTheOldNotices() {
+        val planner = JsonPlanner { """{"settings":{"action":"set","id":"persona.agentName","value":"澄闪"}}""" }
+        val session = session(planner, RecordingPort())
+        try {
+            session.send("你的名字就是澄闪了")
+            await { session.notices.value.isNotEmpty() }
+            session.reset()
+            pump()
+            assertTrue("reset keeps no notice: ${session.notices.value}", session.notices.value.isEmpty())
+
+            session.send("你的名字就是澄闪了")
+            await { session.notices.value.isNotEmpty() }
+            assertTrue(session.restore(emptyList()))
+            pump()
+            assertTrue("restore keeps no notice: ${session.notices.value}", session.notices.value.isEmpty())
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
     fun ownerNameAndAgentNameAreNotConfused() {
         val planner = JsonPlanner { text ->
             val id = if (text.contains("以后叫我")) "persona.ownerName" else "persona.agentName"
