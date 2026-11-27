@@ -84,6 +84,7 @@ ok
 ## 目录里保留的那份样本证据
 
 `loop/evidence/F7/time01/20261127-190518/` 是脚本自己在模拟器上跑出来的，保留是为了让读者看到
-manifest/results 的真实形状（PNG 和完整 logcat 已删，只留文本：`manifest.json`、`results.md`、`probe.txt`、
-`screen-tree.xml`、过滤后的 `logcat.txt`）。这是**脚本的**证据，不是候选的评测结果——旧 APK 上那次是 FAIL，
+manifest/results 的真实形状（PNG 和完整 logcat 没有进仓库；这次运行的过滤切片本身是空的，在 `results.md` 的
+missing 里如实列着，所以也没有提交一个空文件充数）。保留的是 `manifest.json`、`results.md`、`probe.txt`、
+`screen-tree.xml`。这是**脚本的**证据，不是候选的评测结果——旧 APK 上那次是 FAIL，
 原因写在它的 `results.md` 里。
