@@ -37,3 +37,8 @@ that same `create`. No mutation: there is nothing this branch changed to mutate.
 M6: MikaChatModel.record: `error = failure?.let { describeFailure(it, cause) }` -> `failure?.let { it::class.simpleName }`
     (the old class-name-only row).
     RED: all 4 in MikaTraceErrorDetailTest.
+
+## F5C-B2 items 2+3 — a finished-but-empty stream is an empty reply, not a dead model
+M7: MikaChatModel.send: delete the `catch (e: LlmError.Empty)` arm (Empty falls through to `toMikaError` ->
+    ModelError.BadResponse -> the loop treats it as a failed model call).
+    RED: MikaReasoningOnlyStreamTest.aFinishedButEmptyStreamIsAnEmptyReplyNotAFailure.

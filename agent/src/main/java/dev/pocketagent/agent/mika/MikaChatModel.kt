@@ -114,6 +114,16 @@ class MikaChatModel(
         inFlight = pending
         val turn: WireTurn = try {
             pending.await()
+        } catch (e: LlmError.Empty) {
+            // F5C-B2 item 3: a stream that finished having produced nothing is an **empty reply**, not a failure.
+            // This is Mika's own behaviour, ported: `OpenAiStream.finish()` throws only when zero chunks arrived, and
+            // returns an empty `ModelReply` otherwise; `AgentLoop` then nudges once (`TurnPolicy.afterEmpty`) and
+            // keeps going. Our transport throws `Empty` for the same bytes, and mapping that to
+            // `ModelError.BadResponse` made the loop treat a spent turn as a dead model — the VD01 runs of
+            // 2026-11-28 ended as MODEL_FAILED on turn 5/8 after several good taps.
+            val empty = WireTurn(null, null, emptyList(), WireStop.EndTurn, null, attemptsOf(e))
+            record(where, attempt, startedAt, toMikaReply(empty), null, turn = empty)
+            return toMikaReply(empty)
         } catch (e: LlmError) {
             val failure = toMikaError(e)
             record(where, attempt, startedAt, null, failure, cause = e, httpAttempts = attemptsOf(e))

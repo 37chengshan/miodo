@@ -70,11 +70,16 @@ class MikaTraceErrorDetailTest {
     @Test
     fun anEmptyResponseIsDistinguishableFromAMalformedOne() {
         // The two failures share a class name in every earlier trace; only the message tells them apart.
-        val empty = traceFor()
-        val emptyFailure = call(empty.first, LlmError.Empty())
-        assertNotNull(emptyFailure)
-        val emptyRow = JSONObject(empty.second().trim())
-        assertEquals("BadResponse: empty response", emptyRow.getString("error"))
+        // Note: `LlmError.Empty` is no longer a failure on the Mika path (F5C-B2 item 3 makes a finished-but-empty
+        // stream an empty reply), so the two failures compared here are the two that remain distinguishable by text.
+        val truncated = traceFor()
+        val truncatedFailure = call(truncated.first, LlmError.Truncated("stream ended before any finish_reason"))
+        assertNotNull(truncatedFailure)
+        val truncatedRow = JSONObject(truncated.second().trim())
+        assertEquals(
+            "the class alone does not say the stream was cut",
+            "StreamCut: stream ended before any finish_reason", truncatedRow.getString("error"),
+        )
 
         val malformed = traceFor()
         call(malformed.first, LlmError.Malformed("SSE data is not a JSON object"))
