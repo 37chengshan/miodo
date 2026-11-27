@@ -154,6 +154,26 @@ class WalkthroughChatGateTest {
         compose.onNodeWithText("允许使用这些应用？").assertDoesNotExist()
     }
 
+    /**
+     * F6a / SET01: "with a connection error you can still just chat".
+     *
+     * The ready card is up (the link is down), and the composer still sends: the model can answer, plan, or ask a
+     * question with no shell at all, and a page that disabled the field would be charging the owner for a feature
+     * they are not using. The card is the *notice*, the field is not the casualty.
+     */
+    @Test fun aBrokenLinkStillLetsTheOwnerChat() {
+        val s = Rec()
+        compose.mainClock.autoAdvance = false
+        show(s, missing = listOf(Need.Pairing))
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText("准备好就能开始", useUnmergedTree = true).assertExists()
+        compose.onNode(hasSetTextAction()).performTextInput("用一句话说说今天该干嘛")
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithContentDescription("发送").performClick()
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(listOf("用一句话说说今天该干嘛"), s.sent)
+    }
+
     /** A stored pairing is not a connection: no tick, and the way to reconnect (tt 11-23, the false "paired"). */
     @Test fun aPairingThatIsNotConnectedHasNoTick() {
         val port = dev.pocketagent.m0c.display.FakeWirelessDebugging()

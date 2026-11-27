@@ -78,6 +78,14 @@ object SessionHolder {
     /** UI-gate tests only: each test gets a fresh scripted session. */
     internal fun resetForTest() { session = null }
 
+    /**
+     * Notification-receiver tests only: hand the holder a session without an Activity.
+     *
+     * The receiver reads [session] and nothing else, so a test of "does a stale intent change anything" needs exactly
+     * this much and no more — building a real Activity to test a broadcast would test the wrong thing.
+     */
+    internal fun installForTest(s: AgentSession) { session = s }
+
     fun get(app: android.content.Context, create: () -> AgentSession): AgentSession = session ?: create().also { s ->
         val n = TaskNotifier(app).also { notifier = it }
         dev.pocketagent.agent.AgentRunService.notificationFactory = { n.foreground() }

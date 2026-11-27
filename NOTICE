@@ -280,6 +280,41 @@ Portions derived from Mika (Apache-2.0) — W5e
             app/src/main/java/com/wangzan101/mika/about/DiagnosticsCollector.kt (shape only)
                                                           → m0c-core/.../selfcheck/, m0c-core/.../diagnostics/
 
+Portions derived from Mika (Apache-2.0) — F6a (setup, reconnection, notifications)
+---------------------------------------------------------------------------------
+
+The three-step readiness check, the two post-pairing repairs and the shape of the pairing notification are
+derived from:
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    app/src/main/java/com/wangzan101/mika/selfcheck/AndroidSelfCheck.kt (the three checks' meaning:
+              really connect, really read a tree, really act — and the per-item bound)
+            app/src/main/java/com/wangzan101/mika/cap/phone/setup/DeveloperSettings.kt
+              (ADB_WIFI_ENABLED, turnOnWirelessDebugging, the highlighted Developer-options intent)
+            app/src/main/java/com/wangzan101/mika/cap/phone/setup/BuiltinShellRecovery.kt
+              (write the switch, then re-read it: a switch the system puts back is not a success)
+            app/src/main/java/com/wangzan101/mika/cap/phone/setup/PairingNotifier.kt (the shape only)
+  Licence:  Apache License 2.0
+  Where:    m0c-lib/src/main/java/dev/pocketagent/m0c/selfcheck/{SetupCheck,SetupSession,DeviceSetupProbe}.kt
+            m0c-lib/src/main/java/dev/pocketagent/m0c/care/Recovery.kt
+            appui/src/main/java/dev/pocketagent/appui/ui/{Setup,VdPages}.kt
+            appui/src/main/java/dev/pocketagent/appui/TaskNotifier.kt
+
+Changes from upstream, all deliberate and recorded in the files' headers:
+
+  - **Consent is a stored switch, off by default.** Mika turns accessibility repair and wireless-debugging
+    re-enablement on by default and performs them silently; this port only writes after the owner turned the
+    matching switch on (`AccessibilityConsentPrefs`, `WirelessDebuggingConsentPrefs`), because vivo's phone
+    manager treats an app that re-enables its own switches as suspicious.
+  - **The check is three steps, not Mika's twelve.** The depth stays in `SelfCheck.kt` (W5e); the setup page
+    asks for the three facts that decide whether a task can start at all.
+  - **The action step goes through this repository's `ApprovalEngine.submit`**, not a second input path.
+  - **The pairing notification** keeps Mika's job (type the code where the system dialog cannot be dismissed)
+    but is this repository's own `PairingForegroundService`; only the state-to-notice shape is borrowed.
+  - **The task notification's stale-action rule** is ours: one PendingIntent per wait, and one action per wait.
+    Mika's own `TaskService` action ids were the reference for the wait-key idea, not the code.
+
 Portions derived from wangzan101/Mika and HKUDS/PhoneGo (W2a: hand-over and resume)
 -----------------------------------------------------------------------------------
 

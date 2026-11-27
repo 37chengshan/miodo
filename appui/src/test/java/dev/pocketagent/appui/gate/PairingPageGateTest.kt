@@ -135,4 +135,75 @@ class PairingPageGateTest {
         gate.settle(300)
         assertFalse(shows(R.string.pair_why_expired))
     }
+
+    /**
+     * F6a: with the owner's switch off (the default), a dropped link only opens the system switch page. The app must
+     * not write a system setting on its own — that is the one rule this port keeps from Mika's version.
+     */
+    @Test fun aDroppedLinkOpensTheSwitchAndWritesNothingByDefault() {
+        allowNotifications()
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        // The row is about the missing switch only when accessibility is bound; with the service off the row
+        // (correctly) offers the service first, so this test says the service is on.
+        enableAccessibility(app)
+        dev.pocketagent.m0c.care.WirelessDebuggingConsentPrefs(app).allowed = false
+        android.provider.Settings.Global.putInt(app.contentResolver, "adb_wifi_enabled", 0)
+        open()
+        (VdLink.port as FakeWirelessDebugging).show(
+            dev.pocketagent.m0c.display.DebugConnectionState.Disconnected(dev.pocketagent.m0c.display.DebugDisconnectReason.DEBUGGING_DISABLED),
+        )
+        gate.settle(300)
+        button(R.string.pair_turn_on_wireless).performClick()
+        gate.settle(400)
+        assertEquals("the system page is the route", android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
+            shadowOf(app).nextStartedActivity?.action)
+        // And the switch is still off: nothing was written through a shell that does not even exist here.
+        assertEquals(0, android.provider.Settings.Global.getInt(app.contentResolver, "adb_wifi_enabled", 0))
+        assertFalse(shows(R.string.setup_repair_on))
+    }
+
+    /**
+     * With the switch on, a dropped link still ends in a route rather than a dead tap.
+     *
+     * The *result* of the attempt is not asserted here: the repair calls a shell this environment does not have and
+     * reports asynchronously, which Robolectric cannot schedule faithfully. The mapping from every outcome to the
+     * sentence the page shows is `SetupRepairCopyTest`; what this pins is that the tap is accepted, that the switch
+     * page still opens, and that the page does not claim success.
+     */
+    @Test fun aRepairWithConsentDoesNotClaimSuccessWithoutAChannel() {
+        allowNotifications()
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        enableAccessibility(app)
+        val consent = dev.pocketagent.m0c.care.WirelessDebuggingConsentPrefs(app)
+        consent.allowed = true
+        android.provider.Settings.Global.putInt(app.contentResolver, "adb_wifi_enabled", 0)
+        try {
+            open()
+            (VdLink.port as FakeWirelessDebugging).show(
+                dev.pocketagent.m0c.display.DebugConnectionState.Disconnected(dev.pocketagent.m0c.display.DebugDisconnectReason.DEBUGGING_DISABLED),
+            )
+            gate.settle(300)
+            button(R.string.pair_turn_on_wireless).performClick()
+            gate.settle(600)
+            assertEquals("the switch page is still the first route", android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
+                shadowOf(app).nextStartedActivity?.action)
+            assertFalse("nothing may claim the switch came back", shows(R.string.setup_repair_on))
+        } finally {
+            consent.allowed = false
+            disableAccessibility(app)
+        }
+    }
+
+    /** Lists this app's service as on, the way the owner would have: the page reads the secure setting. */
+    private fun enableAccessibility(app: android.app.Application) {
+        val component = "${app.packageName}/dev.pocketagent.m0c.M0cService"
+        android.provider.Settings.Secure.putInt(app.contentResolver, android.provider.Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+        android.provider.Settings.Secure.putString(app.contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, component)
+        dev.pocketagent.appui.ui.Readiness.refresh()
+    }
+
+    private fun disableAccessibility(app: android.app.Application) {
+        android.provider.Settings.Secure.putString(app.contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, null)
+        dev.pocketagent.appui.ui.Readiness.refresh()
+    }
 }

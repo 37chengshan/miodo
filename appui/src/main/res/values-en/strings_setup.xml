@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  F6a: the same page in English. Every key of values/strings_setup.xml is here; `SetupCopyGateTest` fails on a key
+  that is only in one file, because a Chinese sentence in an English build is invisible until that path runs.
+-->
+<resources>
+    <string name="setup_check_title">Actual check</string>
+    <string name="setup_check_footer">It really connects, reads the screen and taps once. Not a tick read off a setting.</string>
+    <string name="setup_check_run">Check now</string>
+    <string name="setup_check_again">Check again</string>
+    <string name="setup_check_running">Checking…</string>
+    <string name="setup_check_never">Not checked yet</string>
+    <string name="setup_check_all_ok">All three actually worked</string>
+    <string name="setup_check_failed_short">Some of the three did not work; the reasons are below</string>
+    <string name="setup_check_unavailable">Cannot check on this phone: %1$s</string>
+    <string name="setup_step_link">Connect</string>
+    <string name="setup_step_link_why">Build a debugging link to this phone itself</string>
+    <string name="setup_step_tree">Read screen</string>
+    <string name="setup_step_tree_why">Read controls on the app’s own display</string>
+    <string name="setup_step_act">Act</string>
+    <string name="setup_step_act_why">Tap once and confirm it really happened</string>
+    <string name="setup_status_pending">Not run</string>
+    <string name="setup_status_running">Running…</string>
+    <string name="setup_status_skipped">Skipped: an earlier step did not pass</string>
+
+    <string name="setup_problems">To deal with now</string>
+    <string name="setup_problem_no_network">The phone has no network</string>
+    <string name="setup_problem_no_network_why">Connect to Wi-Fi or mobile data, then come back.</string>
+    <string name="setup_problem_not_wifi">Not on Wi-Fi</string>
+    <string name="setup_problem_not_wifi_why">Wireless debugging only works over Wi-Fi; on mobile data the phone cannot reach itself.</string>
+    <string name="setup_problem_wireless_off">Wireless debugging is off</string>
+    <string name="setup_problem_wireless_off_why">A restart, a network change or the switch being turned off all do this. Turn it on and it reconnects by itself; no code again.</string>
+    <string name="setup_problem_wireless_unreadable">The wireless debugging switch cannot be read</string>
+    <string name="setup_problem_wireless_unreadable_why">This phone has no such switch, or the system refuses to say. Look at it in Developer options.</string>
+    <string name="setup_problem_link_down">Paired, but not connected</string>
+    <string name="setup_problem_link_down_why">Tap Reconnect first. If that fails, open wireless debugging once so the system allows this network.</string>
+    <string name="setup_problem_revoked">The pairing was removed</string>
+    <string name="setup_problem_revoked_why">This phone was deleted from the system’s wireless debugging list. It needs one more pairing.</string>
+    <string name="setup_problem_not_paired">Not paired yet</string>
+    <string name="setup_problem_not_paired_why">One pairing is all it takes; everything after that connects by itself.</string>
+    <string name="setup_problem_access_off">Accessibility is off</string>
+    <string name="setup_problem_access_off_why">It is what lets the app see the screen and tap for you. A force-stop or a cleaner does this too.</string>
+    <string name="setup_problem_access_paused">Accessibility was paused by the system</string>
+    <string name="setup_problem_access_paused_why">Listed but not connected. Removing and adding it back rebinds it.</string>
+    <string name="setup_problem_notifications">Notifications are denied</string>
+    <string name="setup_problem_notifications_why">Task progress, “needs you”, and the 6-digit pairing code all arrive here.</string>
+    <string name="setup_problem_battery">The battery setting limits the app</string>
+    <string name="setup_problem_battery_why">A background kill stops a task halfway. Set the battery to Unrestricted.</string>
+    <string name="setup_problem_model">No model key yet</string>
+    <string name="setup_problem_model_why">Without it the app cannot understand a task.</string>
+    <string name="setup_problem_lock">The phone has no screen lock</string>
+    <string name="setup_problem_lock_why">Every send needs it to confirm it is you.</string>
+
+    <string name="setup_fix_wifi">Wi-Fi settings</string>
+    <string name="setup_fix_wireless">Open wireless debugging</string>
+    <string name="setup_fix_reconnect">Reconnect</string>
+    <string name="setup_fix_repair">Pair again</string>
+    <string name="setup_fix_pair">Start pairing</string>
+    <string name="setup_fix_access">Accessibility settings</string>
+    <string name="setup_fix_restart_access">Fix it for me</string>
+    <string name="setup_fix_notifications">Notification settings</string>
+    <string name="setup_fix_battery">Battery settings</string>
+    <string name="setup_fix_model">Add the key</string>
+    <string name="setup_fix_lock">Set a screen lock</string>
+
+    <string name="setup_repair_on">Turned it back on. The switch is in Settings › Connection &amp; permissions.</string>
+    <string name="setup_repair_turned_back">It was written, but the system turned it off again: this Wi-Fi has not been allowed yet. Open wireless debugging once and tick “Always allow on this network”.</string>
+    <string name="setup_repair_failed">It did not work (%1$s). Turn it on by hand in Settings.</string>
+    <string name="setup_repair_no_channel">There is no usable connection right now; pair first and I can turn it on for you.</string>
+    <string name="setup_repair_access_done">Removed and added the accessibility service back; the system will rebind it.</string>
+    <string name="setup_auto_access">Turn accessibility back on for me after pairing (off means no system settings are written)</string>
+    <string name="setup_auto_access_why">When the link is up, write a paused or removed accessibility service back into the list. Off by default.</string>
+    <string name="setup_auto_wireless">Turn wireless debugging back on when it drops</string>
+    <string name="setup_auto_wireless_why">Only on Wi-Fi, and only when the system turned it off. Off by default.</string>
+
+    <string name="ready_checked">Actually checked: %1$d / 3</string>
+    <string name="ready_not_checked">Not checked yet</string>
+    <string name="ready_check_now">Check</string>
+</resources>

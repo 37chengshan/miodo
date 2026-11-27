@@ -32,6 +32,8 @@ import dev.pocketagent.appui.R
 import dev.pocketagent.m0c.display.DebugConnectionState
 import dev.pocketagent.m0c.display.DebugDisconnectReason
 import dev.pocketagent.m0c.display.WirelessDebugging
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -82,14 +84,21 @@ val vdNeeds = listOf(Need.Accessibility, Need.Pairing, Need.Battery)
 
 /**
  * The chat's "get ready" card on the home page (replaces the one-line accessibility notice there): the three
- * things in order, each ticked when done, each with a button straight to the place that fixes it. Folds away
+ * things in order, each ticked when done, each with a button straight to the the place that fixes it. Folds away
  * when all three are done.
+ *
+ * F6a/SET01: the ticks above are the *settings'* answer. The line under them (and the Check button) is the app's own:
+ * it runs the three-step check that really connects, reads a tree and taps. A listed-but-unbound service reads as
+ * "done" to the settings and as a failed check here, and the second one is the one the owner can trust.
  */
 @Composable
 fun ReadyCard(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Modifier) {
     val t = tint
     val left = vdNeeds.count { it in missing }
     val link = vdLink()
+    val ctx = LocalContext.current
+    val session = remember { dev.pocketagent.m0c.selfcheck.SetupSession(ctx) }
+    val check by session.state.collectAsState()
     AnimatedVisibility(left > 0, modifier, enter = androidx.compose.animation.fadeIn(Physics.quick()),
         exit = shrinkVertically(Physics.fold(), shrinkTowards = Alignment.Top) + fadeOut(Physics.quick())) {
         val shape = RoundedCornerShape(20.dp)
@@ -108,6 +117,26 @@ fun ReadyCard(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Mod
                         .clickable(role = Role.Button) { fix(n) }.padding(horizontal = 12.dp, vertical = 6.dp),
                         style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
                 }
+            }
+            // The actual check: what happened on this phone, this time — and one tap to try it.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                BasicText(
+                    stringResource(
+                        when {
+                            !check.ended -> R.string.ready_not_checked
+                            check.allPassed -> R.string.setup_check_all_ok
+                            else -> R.string.ready_checked
+                        },
+                        check.passed,
+                    ),
+                    Modifier.weight(1f),
+                    style = TextStyle(color = if (check.ended && check.allPassed) t.secondaryLabel else t.amberInk, fontSize = IosType.footnote, lineHeight = 16.sp),
+                )
+                BasicText(stringResource(if (check.ended) R.string.setup_check_again else R.string.ready_check_now),
+                    Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.blueSoft)
+                        .clickable(role = Role.Button, enabled = !session.busy) { session.start() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
             }
         }
     }
@@ -204,19 +233,43 @@ fun PairingPage(onBack: () -> Unit) {
                 // minutes with no sign of life. Off → the row takes the owner to the switch; on → it shows it is
                 // connecting until the attempt ends. adb_wifi_enabled is a global setting any app may read.
                 var reconnecting by remember { mutableStateOf(false) }
-                val wirelessOn = remember(state) {
-                    android.provider.Settings.Global.getInt(ctx.contentResolver, "adb_wifi_enabled", 0) == 1
+                var wirelessOn by remember(state) {
+                    mutableStateOf(android.provider.Settings.Global.getInt(ctx.contentResolver, "adb_wifi_enabled", 0) == 1)
                 }
+                // F6a (Mika's setup-guide:188–:194): with the owner's switch on, the app turns the system switch back
+                // on itself instead of sending them to Developer options. Never without it, and never quietly: the
+                // result — including "the system put it back" — is said on this page.
+                val repairer = remember { dev.pocketagent.m0c.selfcheck.SetupRepairer(ctx) }
+                var said by remember { mutableStateOf<String?>(null) }
                 SettingRow(
                     stringResource(when { noService -> R.string.pair_turn_on_service; reconnecting -> R.string.pair_state_connecting; wirelessOn -> R.string.pair_reconnect; else -> R.string.pair_turn_on_wireless }),
                     titleColor = if (reconnecting) t.secondaryLabel else t.blue, chevron = false, last = !VdLink.paired(),
                     onClick = {
                         if (noService) { fix(Need.Accessibility); return@SettingRow }
                         if (reconnecting) return@SettingRow
-                        if (!wirelessOn) openWirelessDebugging(ctx)
+                        if (!wirelessOn) {
+                            openWirelessDebugging(ctx)
+                            // Only when allowed: the page offers the switch page first and the write second, so a
+                            // refusal leaves the owner with a route rather than a dead tap.
+                            if (dev.pocketagent.m0c.care.WirelessDebuggingConsentPrefs(ctx).allowed) {
+                                scope.launch {
+                                    val result = withContext(Dispatchers.IO) { repairer.turnOnWirelessDebugging() }
+                                    said = when (result) {
+                                        dev.pocketagent.m0c.care.SwitchResult.Done, dev.pocketagent.m0c.care.SwitchResult.AlreadyOn -> {
+                                            wirelessOn = true
+                                            ctx.getString(R.string.setup_repair_on)
+                                        }
+                                        is dev.pocketagent.m0c.care.SwitchResult.TurnedBack -> ctx.getString(R.string.setup_repair_turned_back)
+                                        is dev.pocketagent.m0c.care.SwitchResult.Failed -> ctx.getString(R.string.setup_repair_failed, result.detail)
+                                        else -> ctx.getString(R.string.setup_repair_no_channel)
+                                    }
+                                }
+                            }
+                        }
                         scope.launch { reconnecting = true; try { runCatching { port.reconnect() } } finally { reconnecting = false } }
                     },
                 )
+                said?.let { BasicText(it, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 16.sp)) }
             }
             // Forgetting deletes the key, so it asks first; the safe answer is the big button.
             var askForget by remember { mutableStateOf(false) }
