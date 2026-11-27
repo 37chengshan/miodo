@@ -83,3 +83,22 @@ object ConversationHistory {
         return ModelPrompts.historyBlock(turns.map { it.owner to it.text }, language)
     }
 }
+
+/** Resolved intent shared by the display loop and its checkpoints, even after a one-word reply. */
+internal fun displayTaskGoal(
+    plan: AgentPlan,
+    ownerText: String,
+    recent: List<ConversationHistory.Turn>,
+    language: String,
+): String = buildString {
+    appendLine(plan.title)
+    val app = plan.app.ifBlank { plan.pkg }
+    if (app.isNotBlank()) appendLine("App: $app")
+    plan.steps.forEach { appendLine("- $it") }
+    val previousQuestion = recent.lastOrNull()?.takeIf { !it.owner && ('?' in it.text || '？' in it.text) }
+    if (previousQuestion != null) {
+        ConversationHistory.block(recent.takeLast(2), language)?.let { appendLine(it) }
+    }
+    append("Owner: ")
+    append(ownerText)
+}

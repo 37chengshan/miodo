@@ -52,7 +52,7 @@ object LoopOutcome {
                 TaskState.Failed -> StepState.Failed
                 else -> null
             }
-            it.copy(state = taskState, endedAt = now, upcoming = emptyList(),
+            it.copy(state = taskState, endedAt = now, upcoming = emptyList(), activity = it.activity.finishActivity(now),
                 steps = if (nextStep == null) it.steps else it.steps.map { step ->
                     if (step.state == StepState.Current) step.copy(state = nextStep) else step
                 },

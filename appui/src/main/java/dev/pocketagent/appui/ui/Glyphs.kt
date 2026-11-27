@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 /** Small line glyphs standing in for the SF Symbols the iOS app uses (no icon font dependency). */
 enum class Glyph {
     Menu, Compose, Plus, Minus, ArrowUp, ArrowDown, Pencil, Stop, Wave, Check, Cross, Back, Chevron, Gear,
-    Mic, MicOff, Retry, Phone,
+    Mic, MicOff, Retry, Phone, Photo, Camera, Document,
     // AUDIT-H-FIX1: the bubble menu gets its own four, so Reply is not also Share and Copy is not "edit".
     /** A bent arrow turning back to the left: reply. */
     Reply,
@@ -38,6 +38,28 @@ fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: D
         val w = this.size.width; val s = weight.toPx()
         val stroke = Stroke(s, cap = StrokeCap.Round, join = StrokeJoin.Round)
         when (glyph) {
+            Glyph.Photo, Glyph.Camera, Glyph.Document -> {
+                val isFile = glyph == Glyph.Document
+                val top = w * if (isFile) .12f else .23f
+                val left = w * if (isFile) .23f else .12f
+                drawRoundRect(color, Offset(left, top), androidx.compose.ui.geometry.Size(w - left * 2, w - top * 2),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * .09f), style = stroke)
+                when (glyph) {
+                    Glyph.Photo -> {
+                        drawCircle(color, w * .055f, Offset(w * .32f, w * .41f))
+                        drawLine(color, Offset(w * .22f, w * .67f), Offset(w * .55f, w * .46f), s, StrokeCap.Round)
+                        drawLine(color, Offset(w * .55f, w * .46f), Offset(w * .78f, w * .64f), s, StrokeCap.Round)
+                    }
+                    Glyph.Camera -> {
+                        drawCircle(color, w * .15f, Offset(w * .5f, w * .5f), style = stroke)
+                        drawLine(color, Offset(w * .38f, w * .14f), Offset(w * .62f, w * .14f), s, StrokeCap.Round)
+                    }
+                    else -> for (line in 0..1) {
+                        val y = w * (.43f + line * .17f)
+                        drawLine(color, Offset(w * .36f, y), Offset(w * .64f, y), s, StrokeCap.Round)
+                    }
+                }
+            }
             Glyph.Menu -> for (i in 0..2) { val y = w * (0.25f + i * 0.25f); drawLine(color, Offset(w * .15f, y), Offset(w * .85f, y), s, StrokeCap.Round) }
             Glyph.Compose -> {
                 drawPath(Path().apply { moveTo(w * .5f, w * .15f); lineTo(w * .2f, w * .15f); quadraticTo(w * .12f, w * .15f, w * .12f, w * .23f)

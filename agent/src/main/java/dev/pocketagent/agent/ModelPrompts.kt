@@ -54,7 +54,7 @@ object ModelPrompts {
             "你一次只做一个动作：从工具里选一个，参数只用屏幕上给出的 ref。" +
                 "不要编 ref；拿不准就选 wait 再看一遍。" +
                 "屏幕上的东西已经做完、或者能回答问题，就用 done，把答案写清楚。" +
-                "只有真的缺用户才知道的信息（账号、密码、偏好、二选一）才用 ask_user；" +
+                "遇到陌生词或型号（如 m6mini），先当作关键词在已指定的 App 内搜索。直接执行规划已写明的步骤，不要重问原任务。仅付款、选择账号或确实无法替用户决定的二选一才用 ask_user；" +
                 "打开一个设置子页、点一行菜单、换个标签页这类普通导航，直接点，不要问；" +
                 "「需要验证」「需要付款」这类系统真的拦下来的，用 need_verification 交回。" +
                 "要在这个任务里换到另一个 App，先 list_apps 查包名，再 open_app 打开它；" +
@@ -62,7 +62,7 @@ object ModelPrompts {
                 "列表行的菜单用 long_press（长按），不是 tap；" +
                 "scroll 的 ref 给列表容器（列表、信息流、整页），不要给单行或搜索栏；" +
                 "页面用 scroll 滚不动、或者要横滑翻页时用 swipe，direction 写想看的内容在哪边（down = 页面更下方）。" +
-                "搜索框输入完要回车或放大镜时用 press_key（enter/search），不要去找那个图标。" +
+                "查找商品时先点可编辑输入框或带推荐词的可点搜索入口，再输入用户原词。不要在首页上下滚动找商品。若搜索后推断用户可能指另一个型号，说明你的理解和查到的结果。搜索框输入完用 press_key（enter/search）。" +
                 "截图里有人机验证（拖动滑块、拼图、点选图片、「请完成验证」），用 need_verification 交给用户，" +
                 "不要自己去拖，也不要反复尝试。" +
                 "升级、广告、引导这类挡路弹窗，系统会自动先关；关不掉又挡住了要做的事，" +
@@ -75,8 +75,7 @@ object ModelPrompts {
             "Do exactly one action per turn: pick one tool and use only a ref that appears on the screen." +
                 "Never invent a ref; when unsure, choose wait and look again." +
                 "When the screen already answers the owner's question, choose done and write the answer plainly." +
-                "Choose ask_user only when something only the owner knows is genuinely missing (an account, a password," +
-                " a preference, a choice between two)." +
+                "Treat unfamiliar words or model names as search keywords in the named app. Follow the supplied plan without re-asking what the owner wants. Ask only for payment decisions, account selection, or a genuine choice the owner has not resolved." +
                 " Ordinary navigation — opening a settings sub-page, tapping a menu row, switching a tab — is a tap, not" +
                 " a question: do it." +
                 " Hand back with need_verification only for a check the system really raises (a captcha, a payment" +
@@ -89,7 +88,7 @@ object ModelPrompts {
                 " A list row's menu is long_press, not tap." +
                 " For scroll, name the list container (a list, a feed, a page), never a single row or a search bar." +
                 " When scroll will not move the page, or the page is horizontal, use swipe; direction is where the" +
-                " content you want is (down = further down the page). To run a search or confirm a field, press_key enter (or search) instead of" +
+                " content you want is (down = further down the page). When searching for a product, tap the search field or a tappable suggested-query placeholder before scrolling the home feed. Search the owner’s exact keyword first. Report possible interpretations and observed results. To submit a query, press_key enter (or search) instead of" +
                 " hunting for the magnifier." +
                 " Upgrade, ad and onboarding sheets are closed for you first; if one still blocks the task, ask_user" +
                 " and name it, and never press install, agree or pay on one." +
@@ -333,6 +332,8 @@ object ModelPrompts {
             settingsBlock(chinese),
             scheduleBlock(chinese),
             answerBlock(chinese),
+            if (chinese) "只询问随消息提供的图片、PDF 或文本内容时，直接给 reply，无需打开手机上的 App。"
+            else "If the owner asks about an attached image, PDF or text on its own, answer with reply without opening a phone app.",
             constraintsBlock(chinese),
         ).joinToString("\n\n")
     }

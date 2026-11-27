@@ -390,4 +390,20 @@
     <string name="notice_close">关掉提示</string>
     <string name="notice_model">看模型设置</string>
     <string name="name_ask">怎么称呼你？</string>
+    <string name="plus_thinking">思考深度</string>
+    <string name="plus_fast">快速</string>
+    <string name="plus_standard">标准</string>
+    <string name="plus_deep">深度</string>
+    <string name="plus_close">关闭输入菜单</string>
+    <string name="plus_read_failed">有附件无法读取，请移除后重新选择。</string>
+    <string name="owner_choose_or_type">请选择一个答案，或在下方输入。</string>
+    <string name="task_model_plan">计划</string>
+    <string name="task_tool_running">%1$s · 执行中</string>
+    <string name="task_tool_completed">%1$s · 已完成</string>
+    <string name="task_tool_refused">%1$s · 未完成</string>
+    <string name="task_tool_uncertain">%1$s · 结果待核对</string>
+    <string name="task_tool_refresh">%1$s · 已重新读屏</string>
+    <string name="task_tool_needs_owner">%1$s · 等待你的回答</string>
+    <string name="task_tool_ended">%1$s · 已停止</string>
+    <string name="think_wait_output">等待模型输出…</string>
 </resources>

@@ -32,6 +32,8 @@ data class WaitingForOwner(
      * API 37 and on OEM builds).
      */
     val problem: Problem? = null,
+    val modelQuestion: Boolean = false,
+    val choices: List<String> = emptyList(),
 ) {
     enum class Kind {
         /** A human-verification puzzle: slider, "verify you are human". */

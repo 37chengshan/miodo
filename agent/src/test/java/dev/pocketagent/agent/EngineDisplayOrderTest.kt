@@ -64,7 +64,7 @@ class EngineDisplayOrderTest {
     fun userRowIsPublishedBeforeKnowledgeIo() {
         val send = session.substringAfter("private fun sendInternal(")
             .substringBefore("\n    private fun ")
-        val row = send.indexOf("rows = if (addUserRow) it.rows + Row.User(++seq, text) else it.rows")
+        val row = send.indexOf("rows = if (addUserRow) it.rows + Row.User(++seq, text")
         val io = send.indexOf("withContext(Dispatchers.IO)")
         assertTrue("the owner's row is published in sendInternal", row >= 0)
         assertTrue("the knowledge/memory read runs in sendInternal", io >= 0)

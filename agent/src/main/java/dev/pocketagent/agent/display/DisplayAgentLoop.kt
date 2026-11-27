@@ -222,6 +222,9 @@ fun interface DeviceGateHook {
  * is "answer a question about what happened" rather than "decide what to do next".
  */
 interface LoopObserver {
+    fun onToolStarted(label: String) {}
+    fun onToolFinished(state: dev.pocketagent.agent.ToolActivityState) {}
+
     /** One screen as it was read, before the model is asked about it. [step] is the turn number. */
     fun onObserved(step: Int, pkg: String?, text: String) {}
 
@@ -572,6 +575,7 @@ internal class DisplayAgentLoop(
     private fun stepFor(progress: RunProgressReporter, spendTurn: () -> Unit) = DisplayAgentStep(
         planner = planner,
         submitter = submitter,
+        toolStarted = observer::onToolStarted,
         aroundSubmit = { body ->
             elapsed.pause()
             // M02: an action is being dispatched. If the gate is still inside this call after a second, it is
@@ -1265,8 +1269,10 @@ internal class DisplayAgentLoop(
                     context = TurnContext(turn = turns, maxTurns = maxTurns(), withheld = withheld()),
                 )
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                observer.onToolFinished(dev.pocketagent.agent.ToolActivityState.Ended)
                 throw cancelled
             } catch (t: Throwable) {
+                observer.onToolFinished(dev.pocketagent.agent.ToolActivityState.Ended)
                 val cause = dev.pocketagent.agent.ModelFailure.of(t)
                     ?: run {
                         logEngineEnd(t.javaClass.simpleName, null)
@@ -1274,6 +1280,7 @@ internal class DisplayAgentLoop(
                     }
                 return LoopResult.HandedBack(cause.handback, t.javaClass.simpleName)
             }
+            observer.onToolFinished(result.activityState())
             // Commit the read as a look the model had — unless the step threw it away. A `Refresh` means the view
             // was never planned against: before planning the model was not asked at all, and after it the screen
             // it saw had already moved on (the next read is a different screen anyway). Counting those reads as
@@ -1438,8 +1445,12 @@ internal class DisplayAgentLoop(
                     // M02: from here until the answer, the run is the owner's to move.
                     progress.post(RunPhase.AwaitingOwner)
                     // need_verification carries a reason: the card offers the hand-over, not a reply box.
-                    val answer = awaitOwner(result.reason, result.question)
-                        ?: return LoopResult.Ask(result.question)
+                    val answer = if (result.reason == null) {
+                        whileWaitingOnAPerson { waitForOwner?.ask(result.question, waitTimeoutMs, result.choices) }
+                    } else {
+                        awaitOwner(result.reason, result.question)
+                    }
+                    if (answer == null) return LoopResult.Ask(result.question)
                     if (answer is OwnerAnswer.FinishedMyself) return LoopResult.Done(OWNER_FINISHED, ownerFinished = true)
                     // The owner answered the last turn's question: give the run room to act on it, once.
                     // The task's meter keeps the grace, so a segment that takes over inherits what is left of it.
@@ -1899,7 +1910,7 @@ internal class DisplayAgentLoop(
         const val MAX_POPUPS_PER_RUN = 5
 
         /** M02: a model call still running after this long is worth a "still thinking" line. */
-        const val DEFAULT_MODEL_SLOW_MS = 8_000L
+        const val DEFAULT_MODEL_SLOW_MS = 4_000L
 
         /** M02: a gate call still running after this long is a wait for a person, not a dispatch. */
         const val DEFAULT_OWNER_WAIT_MS = 1_000L

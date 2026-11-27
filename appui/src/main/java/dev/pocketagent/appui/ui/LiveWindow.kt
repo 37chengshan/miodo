@@ -25,7 +25,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -111,6 +115,8 @@ fun FloatingLive(
     compact: Boolean = false,
 ) {
     val density = LocalDensity.current
+    val context = LocalContext.current
+    val placement = remember(context) { context.getSharedPreferences("live_placement", android.content.Context.MODE_PRIVATE) }
     val reduce = rememberReducedMotion()
     val haptics = LocalHapticFeedback.current
     // At large text sizes the open window would sit on the task card's words: it starts as the capsule there.
@@ -125,9 +131,9 @@ fun FloatingLive(
         val bottomLimit = area.height - with(density) { bottomInset.toPx() } - edge
         var size by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
         // Where the owner left it, as fractions so a rotation keeps it on the same side.
-        var rightSide by rememberSaveable { mutableStateOf(true) }
+        var rightSide by rememberSaveable { mutableStateOf(placement.getBoolean("in_app_right", true)) }
         // Starts low on the right, beside the task card it pictures (the newest rows), not over what was just said.
-        var yFraction by rememberSaveable { mutableStateOf(1f) }
+        var yFraction by rememberSaveable { mutableStateOf(placement.getFloat("in_app_y", 1f).coerceIn(0f, 1f)) }
         val scope = rememberCoroutineScope()
         // Fractions keep the anchored edge fixed even while the capsule and video window are changing size.
         val pos = remember { Animatable(Offset(if (rightSide) 1f else 0f, yFraction), Offset.VectorConverter) }
@@ -152,6 +158,7 @@ fun FloatingLive(
             val v = Offset(raw.x / horizontalSpan().coerceAtLeast(1f), raw.y / verticalSpan().coerceAtLeast(1f))
             rightSide = Physics.project(pos.value.x, v.x) > .5f
             yFraction = Physics.project(pos.value.y, v.y).coerceIn(0f, 1f)
+            placement.edit().putBoolean("in_app_right", rightSide).putFloat("in_app_y", yFraction).apply()
             throwV = v
             dragging = false
         }
@@ -165,24 +172,41 @@ fun FloatingLive(
                 .graphicsLayer { alpha = if (size.width > 0) 1f else 0f }
                 .onSizeChanged { size = it }
                 .pointerInput(area, top, bottomLimit) {
-                    detectDragGestures(
-                        onDragStart = {
-                            dragging = true
-                            tracker.resetTracking()
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) { pos.stop() }
-                        },
-                        onDrag = { change, delta ->
-                            change.consume()
-                            tracker.addPosition(change.uptimeMillis, change.position + androidx.compose.ui.geometry.Offset(pos.value.x * horizontalSpan(), pos.value.y * verticalSpan()))
-                            val x = pos.value.x + delta.x / horizontalSpan().coerceAtLeast(1f)
-                            val y = pos.value.y + delta.y / verticalSpan().coerceAtLeast(1f)
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                pos.snapTo(Offset(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f)))
+                    // The embedded TextureView can take the main pass. Track on the initial pass and
+                    // consume only after touch slop so a stationary tap still opens the viewer.
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        var displacement = Offset.Zero
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    if (dragging) change.consume()
+                                    break
+                                }
+                                var delta = change.positionChange()
+                                if (!dragging) {
+                                    displacement += delta
+                                    if (displacement.getDistance() <= viewConfiguration.touchSlop) continue
+                                    delta = displacement
+                                    dragging = true
+                                    tracker.resetTracking()
+                                    scope.launch(start = CoroutineStart.UNDISPATCHED) { pos.stop() }
+                                }
+                                change.consume()
+                                tracker.addPosition(change.uptimeMillis, change.position +
+                                    Offset(pos.value.x * horizontalSpan(), pos.value.y * verticalSpan()))
+                                val x = pos.value.x + delta.x / horizontalSpan().coerceAtLeast(1f)
+                                val y = pos.value.y + delta.y / verticalSpan().coerceAtLeast(1f)
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    pos.snapTo(Offset(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f)))
+                                }
                             }
-                        },
-                        onDragEnd = ::settleDrag,
-                        onDragCancel = ::settleDrag,
-                    )
+                        } finally {
+                            if (dragging) settleDrag()
+                        }
+                    }
                 },
         ) {
             val anchor = if (rightSide) Alignment.CenterEnd else Alignment.CenterStart

@@ -125,6 +125,16 @@ fun OwnerCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ModelAnswerChoices(choices: List<String>, choose: (String) -> Unit) {
+    if (choices.isEmpty()) return
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        choices.forEach { choice -> OwnerPill(choice, primary = false) { choose(choice) } }
+    }
+}
+
 /** A capsule: filled for the one likely step, tinted for the rest (one Prominent per surface). */
 @Composable
 private fun OwnerPill(label: String, primary: Boolean, onClick: () -> Unit) {

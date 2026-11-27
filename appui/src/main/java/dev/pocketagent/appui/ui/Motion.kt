@@ -117,6 +117,7 @@ fun MenuPopup(
     /** AUDIT-H: a surface drawn *under* another popup (the dim behind a bubble's menu) must not take focus, or the
      * two windows fight over the tap. */
     focusable: Boolean = true,
+    reduceMotion: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val state = remember { MutableTransitionState(visible) }
@@ -132,8 +133,10 @@ fun MenuPopup(
     ) {
         AnimatedVisibility(
             state,
-            enter = fadeIn(Physics.quick()) + scaleIn(Physics.pop(), initialScale = Motion.popScale, transformOrigin = origin),
-            exit = fadeOut(Physics.quick()) + scaleOut(Physics.quick(), targetScale = Motion.popScale, transformOrigin = origin),
+            enter = if (reduceMotion) androidx.compose.animation.EnterTransition.None else
+                fadeIn(Physics.quick()) + scaleIn(Physics.pop(), initialScale = Motion.popScale, transformOrigin = origin),
+            exit = if (reduceMotion) androidx.compose.animation.ExitTransition.None else
+                fadeOut(Physics.quick()) + scaleOut(Physics.quick(), targetScale = Motion.popScale, transformOrigin = origin),
         ) {
             // Closing is not a gesture in progress: an exiting menu swallows every pointer event, so the tap
             // that dismissed it can never also land on an item that is still fading over the row. The rule is

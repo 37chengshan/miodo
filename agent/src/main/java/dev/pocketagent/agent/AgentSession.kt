@@ -120,6 +120,9 @@ interface AgentSession {
 
     /** The owner's answer to a question the run asked. */
     fun answerOwner(text: String) {}
+    fun answerOwner(waitKey: Int, text: String) {
+        if (waitingForOwner.value?.waitKey == waitKey) answerOwner(text)
+    }
 
     // ---- the queue of tasks waiting behind the running one ----
 

@@ -82,6 +82,7 @@ data class QueuedFollowUp(
      * behaviour). [RunMode] is stored by name, like [source], so a renamed value is dropped rather than guessed.
      */
     val modeOverride: dev.pocketagent.agent.RunMode? = null,
+    val hasAttachments: Boolean = false,
     val claimed: Boolean = false,
 )
 
@@ -133,6 +134,7 @@ class FileFollowUpQueueStore(private val file: File) : FollowUpQueueStore {
                     checkGoal = (o["checkGoal"] as? JsonValue.JsonString)?.value,
                     targetPkg = (o["targetPkg"] as? JsonValue.JsonString)?.value,
                     // A file written before c17 has no key at all: null, which is the pre-c17 behaviour.
+                    hasAttachments = (o["hasAttachments"] as? JsonValue.JsonBoolean)?.value == true,
                     modeOverride = (o["modeOverride"] as? JsonValue.JsonString)?.value
                         ?.let { name -> dev.pocketagent.agent.RunMode.entries.firstOrNull { it.name == name } },
                 )
@@ -162,6 +164,7 @@ class FileFollowUpQueueStore(private val file: File) : FollowUpQueueStore {
                         "windowKey" to (q.windowKey?.let { JsonValue.JsonString(it) } ?: JsonValue.JsonNull),
                         "checkGoal" to (q.checkGoal?.let { JsonValue.JsonString(it) } ?: JsonValue.JsonNull),
                         "targetPkg" to (q.targetPkg?.let { JsonValue.JsonString(it) } ?: JsonValue.JsonNull),
+                        "hasAttachments" to JsonValue.JsonBoolean(q.hasAttachments),
                         "modeOverride" to (q.modeOverride?.let { JsonValue.JsonString(it.name) } ?: JsonValue.JsonNull),
                     )
                 },

@@ -92,6 +92,7 @@ class OkHttpChatClient(
      * a per-read timeout measures the gap, not the elapsed time. Only used when [idleTimeoutMs] > 0.
      */
     private val firstByteTimeoutMs: Long = FIRST_BYTE_TIMEOUT_MS,
+    private val retryWithoutReasoningEffort: Boolean = false,
 ) : ChatClient {
 
     /** The configured base URL, kept for the refusal memory's key (a20). */
@@ -104,6 +105,8 @@ class OkHttpChatClient(
     }
 
     companion object {
+        private val endpointsWithoutEffort = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
         /** The shared transport a production client uses; a replay supplies its own. */
         fun defaultHttpClient(): OkHttpClient = DEFAULT_HTTP_CLIENT
     }
@@ -243,7 +246,8 @@ class OkHttpChatClient(
                 RefusesRequiredToolChoice.mayUseRequired(key) -> "required"
                 else -> "auto"
             }
-            var payload = RequestJson.encode(request, reasoningEffort, toolChoice)
+            var effort = reasoningEffort?.takeUnless { retryWithoutReasoningEffort && baseUrlKey in endpointsWithoutEffort }
+            var payload = RequestJson.encode(request, effort, toolChoice)
             var droppedRequired = false
             val client = http.newBuilder()
                 // A streaming call fails when the provider goes silent, not only at the overall deadline.
@@ -314,6 +318,14 @@ class OkHttpChatClient(
                     }
                     if (code !in 200..299) {
                         val errorBody = readErrorBody(received)
+                        if (code == 400 && retryWithoutReasoningEffort && effort != null &&
+                            refusesReasoningEffort(errorBody)
+                        ) {
+                            endpointsWithoutEffort += baseUrlKey
+                            effort = null
+                            payload = RequestJson.encode(request, effort, toolChoice)
+                            continue
+                        }
                         // a20: exactly one fallback, and only for the case it exists for — a provider that will not
                         // take "required". Anything else (auth, quota, a bad field of ours, 5xx, a timeout) keeps its
                         // path and its attempt count: this must not become a second retry loop.
@@ -323,7 +335,7 @@ class OkHttpChatClient(
                             droppedRequired = true
                             RefusesRequiredToolChoice.remember(key)
                             toolChoice = "auto"
-                            payload = RequestJson.encode(request, reasoningEffort, toolChoice)
+                            payload = RequestJson.encode(request, effort, toolChoice)
                             // The refused request counted: `attempts` is "HTTP requests made", and two were made.
                             continue
                         }
@@ -337,6 +349,9 @@ class OkHttpChatClient(
                 }
             }
         }
+
+        private fun nextProgressDeadline(): Long =
+            if (idleTimeoutMs > 0) deadlineNanos(idleTimeoutMs) else NO_DEADLINE
 
         /** [System.nanoTime] value of the whole-call deadline, or [NO_DEADLINE] when disabled. */
         private fun deadlineNanos(timeoutMs: Long): Long {
@@ -472,10 +487,11 @@ class OkHttpChatClient(
             var usage: Usage? = null
             val toolCalls = TreeMap<Int, ToolCallAccumulator>()
             val pendingData = ArrayList<String>(1)
+            var progressDeadline = if (idleTimeoutMs > 0) deadlineNanos(idleTimeoutMs) else NO_DEADLINE
 
             while (true) {
                 val line = try {
-                    reader.readLine()
+                    reader.readLine(progressDeadline)
                 } catch (e: LlmError) {
                     throw e
                 } catch (e: IOException) {
@@ -526,6 +542,7 @@ class OkHttpChatClient(
                             if (delta != null) {
                                 val contentPiece = strictStringOrNull(delta, "content", "chunk.delta")
                                 if (contentPiece != null && contentPiece.isNotEmpty()) {
+                                    progressDeadline = nextProgressDeadline()
                                     text.append(contentPiece)
                                     textSeen = true
                                     if (!cancelled.get() && finishReason == null) {
@@ -534,10 +551,14 @@ class OkHttpChatClient(
                                 }
                                 val rawReasoning = strictStringOrNull(delta, "reasoning", "chunk.delta")
                                     ?: strictStringOrNull(delta, "reasoning_content", "chunk.delta")
-                                if (!rawReasoning.isNullOrEmpty()) reasoningPieces.onRaw(rawReasoning)
+                                if (!rawReasoning.isNullOrEmpty()) {
+                                    progressDeadline = nextProgressDeadline()
+                                    reasoningPieces.onRaw(rawReasoning)
+                                }
                                 strictArrayOrNull(delta, "tool_calls", "chunk.delta")?.let { fragments ->
-                                    if (fragments.length() > 0 && !cancelled.get()) {
-                                        runCatching { listener?.onToolDelta() }
+                                    if (fragments.length() > 0) {
+                                        progressDeadline = nextProgressDeadline()
+                                        if (!cancelled.get()) runCatching { listener?.onToolDelta() }
                                     }
                                     for (fragmentIndex in 0 until fragments.length()) {
                                         val fragment = fragments.opt(fragmentIndex) as? JSONObject
@@ -552,6 +573,7 @@ class OkHttpChatClient(
                                 // Anything held back for redaction is published before the listener
                                 // closes: the finish chunk's own piece belongs to the Turn.
                                 reasoningPieces.finish()
+                                progressDeadline = nextProgressDeadline()
                                 finishReason = it
                             }
                         }
@@ -890,10 +912,11 @@ private class SseLineReader(
         .onUnmappableCharacter(CodingErrorAction.REPORT)
 
     /** Returns the next line (without its terminator), or null at EOF. */
-    fun readLine(): String? {
+    fun readLine(progressDeadline: Long = NO_DEADLINE): String? {
         lineLength = 0
         var sawBytes = false
         while (true) {
+            if (progressDeadline != NO_DEADLINE && System.nanoTime() >= progressDeadline) throw LlmError.Timeout()
             val byte = nextByte()
             if (byte == EOF) {
                 return if (sawBytes) decodeLine() else null
@@ -1315,4 +1338,10 @@ private fun jsonEscapeSecret(text: String, escapeSlash: Boolean): String {
         }
     }
     return out.toString()
+}
+
+internal fun refusesReasoningEffort(body: String): Boolean {
+    val text = body.lowercase(java.util.Locale.ROOT)
+    return "reasoning_effort" in text || "unknown field" in text || "unrecognized field" in text ||
+        "unexpected field" in text
 }

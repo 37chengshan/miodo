@@ -86,6 +86,9 @@ class EngineStreamStopTest {
                 var client: Socket? = null
                 try {
                     client = server.accept()
+                    // This fixture has one response. Fail a retry immediately instead of leaving
+                    // its socket queued on an open listener that will never accept it.
+                    server.close()
                     client.soTimeout = 10_000
                     // Request headers; the JSON body after them is drained by the read loop below.
                     client.getInputStream().bufferedReader().run {

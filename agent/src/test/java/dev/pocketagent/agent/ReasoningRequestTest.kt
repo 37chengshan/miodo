@@ -147,11 +147,11 @@ class ReasoningRequestTest {
     }
 
     @Test
-    fun aNonDeepSeekCustomEndpointAlsoOmitsIt() {
+    fun aCustomEndpointReceivesTheConfiguredEffort() {
         val server = MockWebServer()
         server.start()
         try {
-            assertFalse(postBody(Providers.CUSTOM, server).has("reasoning_effort"))
+            assertEquals("high", postBody(Providers.CUSTOM, server).getString("reasoning_effort"))
         } finally {
             server.shutdown()
         }

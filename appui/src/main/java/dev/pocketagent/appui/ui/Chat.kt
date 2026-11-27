@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -313,7 +314,12 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     var wasBlocked by remember { mutableStateOf(setupBlocked) }
     LaunchedEffect(setupBlocked) { if (wasBlocked && !setupBlocked) playDelight(dev.pocketagent.appui.mascot.DelightTrigger.SetupDone); wasBlocked = setupBlocked }
     // One send path for the button and for the bar's "stop and send", so the two can never drift apart.
+    var conversation by remember { mutableStateOf<Any>(session) }
+    LaunchedEffect(ui.started, ui.rows.size) { if (ui.rows.isEmpty()) conversation = session }
+    var preparingAttachments by remember { mutableStateOf(false) }
+    var attachmentProblem by remember { mutableStateOf(false) }
     fun sendNow() {
+        if (preparingAttachments) return
         feel.sent()
         // Spent by this send, whichever branch takes it.
         val runOnce = runOverride; runOverride = null
@@ -322,26 +328,45 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             if (!names.asked) names.skip()
             if (attachments.isEmpty()) playEgg(draft.trim())
             store.record(draft); shortcutsVersion++
-            val thumbs = attachments.mapNotNull { if (it.kind == Attachment.Kind.Photo) it.thumb else null }
             val quoted = replyTo
-            // The user's line is not the last row a send leaves behind (the live thought row follows it in the same
-            // state update), so the thumbnails go on the line this send added: a photo-only send otherwise showed nothing.
-            val before = session.state.value.rows.size
-            // Long press on Send picked another run mode for this one task (tt 2026-11-18).
-            runOnce?.let { session.send(draft.trim(), dev.pocketagent.agent.RunOptions(it)) } ?: session.send(draft.trim())
-            sentUserRow(session.state.value.rows, before)?.let { row -> if (thumbs.isNotEmpty()) pics[row.id] = thumbs }
-            // AUDIT-H #2: the message just sent carries what it answers, and the reply strip goes away with it.
-            if (quoted != null) {
-                session.quoteLast(Quote(quoted.first, quoted.second.lines().first().take(80)))
-                replyTo = null
+            val text = draft.trim()
+            val selected = attachments.toList()
+            fun dispatch(outgoing: List<dev.pocketagent.agent.OutgoingAttachment>) {
+                val before = session.state.value.rows.size
+                session.send(text, dev.pocketagent.agent.RunOptions(runOnce, outgoing))
+                val row = sentUserRow(session.state.value.rows, before)
+                if (row != null && row.photos.isEmpty()) {
+                    val thumbs = selected.mapNotNull { it.thumb.takeIf { _ -> it.kind == Attachment.Kind.Photo } }
+                    if (thumbs.isNotEmpty()) pics[row.id] = thumbs
+                }
+                if (quoted != null && row != null) {
+                    session.quoteLast(Quote(quoted.first, quoted.second.lines().first().take(80)))
+                    if (replyTo == quoted) replyTo = null
+                }
+                if (draft.trim() == text) draft = ""
+                attachments.removeAll(selected.toSet())
             }
-            draft = ""; attachments.clear()
+            if (selected.isEmpty()) {
+                dispatch(emptyList())
+            } else {
+                val selectedConversation = conversation
+                val firstRow = session.state.value.rows.firstOrNull()
+                preparingAttachments = true
+                attachmentProblem = false
+                ownerScope.launch {
+                    try {
+                        val outgoing = prepareOutgoingAttachments(ctx, selected)
+                        if (conversation != selectedConversation || session.state.value.rows.firstOrNull() != firstRow) return@launch
+                        if (outgoing == null) attachmentProblem = true else dispatch(outgoing)
+                    } finally {
+                        preparingAttachments = false
+                    }
+                }
+            }
         }
     }
     // VOICE-UI2-FIX1 #8: dictation is bound to the conversation it began in. A new chat or a restored one changes
     // this, and a take that finishes afterwards is dropped instead of being sent into a different conversation.
-    var conversation by remember { mutableStateOf<Any>(session) }
-    LaunchedEffect(ui.started, ui.rows.size) { if (ui.rows.isEmpty()) conversation = session }
     val voiceBar = remember {
         VoiceBar(
             context = ctx.applicationContext,
@@ -426,6 +451,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             // composerH is the field alone; under it sit the gesture bar and 12 dp (C2), so the last row clears both.
             CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame, LocalFix provides fix, LocalRunProgress provides ui.progress) { Conversation(ui, pics, jump = jump, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
                 onReply = { id, text -> replyTo = id to text },
+                modelQuestion = waitingOwner?.takeIf { it.modelQuestion },
+                onChoice = session::answerOwner,
             ) }
         }
 
@@ -553,7 +580,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 }
             }
             // AUDIT-H #2: what the next send answers. It is a strip above the field, so the field keeps its place.
-            OwnerCard(waitingOwner, handedOver,
+            OwnerCard(waitingOwner?.takeUnless { it.modelQuestion }, handedOver,
                 onTakeOver = { offMain { if (session.takeOver()) handedOver = true } },
                 onHandled = { offMain { session.ownerHandled() } },
                 onFinished = { offMain { session.ownerFinished() } },
@@ -601,14 +628,26 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { if (session !is dev.pocketagent.appui.proto.FakeSession) ModeChip(screenStatus, onPair = { fix(Need.Pairing) }) }
+                Box(Modifier.weight(1f)) {
+                    val label = when (screenStatus.actual) {
+                        dev.pocketagent.agent.ScreenActual.Virtual -> R.string.mode_now_virtual
+                        dev.pocketagent.agent.ScreenActual.Main -> R.string.mode_now_main
+                        else -> null
+                    }
+                    if (ui.busy && label != null) BasicText(stringResource(label),
+                        Modifier.padding(start = COMPOSER_EDGE, bottom = 4.dp),
+                        style = TextStyle(color = tint.secondaryLabel, fontSize = IosType.footnote))
+                }
                 JumpToBottom(visible = jump.value != null, unseen = jump.value?.unseen == true, modifier = Modifier.padding(end = COMPOSER_EDGE, bottom = 4.dp)) { jump.value?.go?.invoke() }
             }
+            if (attachmentProblem) BasicText(stringResource(R.string.plus_read_failed),
+                Modifier.padding(horizontal = COMPOSER_EDGE), style = TextStyle(color = tint.red, fontSize = IosType.footnote))
             Composer(draft, { draft = it }, busy = ui.busy, canQueue = canQueue, backdrop = backdrop,
                 waiting = waitingOwner != null || ui.waiting != null || degrade?.asksMain == true,
                 hintOverride = waitingOwner?.takeIf { WaitingForOwner.Action.Answer in it.actions }?.let { stringResource(R.string.owner_answer_hint) },
                 attachments = attachments, onAttach = { attachments.addAll(it.take(6 - attachments.size)) }, onRemove = { attachments.remove(it) },
-                focus = focus, canAttach = session is dev.pocketagent.appui.proto.FakeSession, send = { sendNow() }, sendWith = { m -> runOverride = m; sendNow() },
+                focus = focus, screenActual = screenStatus.actual, onPair = { fix(Need.Pairing) },
+                send = { sendNow() }, sendWith = { m -> runOverride = m; sendNow() },
                 stop = session::stop,
                 // The field's own microphone turns the field into the bar in place (VOICE-UI2 #1).
                 talk = {
@@ -803,6 +842,8 @@ private fun Conversation(
     jump: MutableState<Jump?>,
     // AUDIT-H: the bubble's own actions come from the page (session, history), the list work stays here.
     onReply: (Long, String) -> Unit = { _, _ -> },
+    modelQuestion: WaitingForOwner? = null,
+    onChoice: (Int, String) -> Unit = { _, _ -> },
 ) {
     val list = rememberLazyListState()
     val rows = ui.rows
@@ -877,10 +918,11 @@ private fun Conversation(
     }
     // A live thought grows in place, which changes neither the row count nor `thinking`: without following its
     // text the view would stop one line above what is being written, for someone watching it arrive.
-    val liveLen = (rows.lastOrNull { it is Row.Thought } as? Row.Thought)?.text?.length
-    LaunchedEffect(liveLen) {
+    val liveLen = (rows.lastOrNull { it is Row.Thought } as? Row.Thought)?.takeIf { it.endedAt == null }?.text?.length
+    val liveActivity = (rows.lastOrNull { it is Row.Task } as? Row.Task)?.activity?.lastOrNull()?.id
+    LaunchedEffect(liveLen, liveActivity) {
         // Animate again for every new state of the same row: the effect is keyed on the text length.
-        if (liveLen != null && shown.isNotEmpty() && (justSent || wasAtBottom)) {
+        if ((liveLen != null || liveActivity != null) && shown.isNotEmpty() && (justSent || wasAtBottom)) {
             justSent = false
             list.animateScrollToItem(shown.size)
         }
@@ -924,7 +966,8 @@ private fun Conversation(
             when (row) {
                 is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) {
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        pics[row.id]?.let { Pictures(it) }
+                        if (row.photos.isNotEmpty()) OutgoingPictures(row.photos)
+                        else pics[row.id]?.let { Pictures(it) }
                         if (row.text.isNotBlank()) Bubble(
                             row.text, outgoing = true, joinAbove = joinAbove, joinBelow = joinBelow,
                             quote = row.quote, highlighted = litRow == row.id,
@@ -934,11 +977,17 @@ private fun Conversation(
                     }
                 }
                 is Row.Assistant -> Dropping(row.id, fresh = row.id in fresh) {
-                    Bubble(
-                        row.text, outgoing = false, joinAbove = joinAbove, joinBelow = joinBelow, quote = row.quote, highlighted = litRow == row.id,
-                        onReply = { onReply(row.id, row.text) },
-                        onQuoteTap = { id -> jumpToQuote(id) },
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Bubble(
+                            row.text, outgoing = false, joinAbove = joinAbove, joinBelow = joinBelow, quote = row.quote, highlighted = litRow == row.id,
+                            onReply = { onReply(row.id, row.text) },
+                            onQuoteTap = { id -> jumpToQuote(id) },
+                        )
+                        if (modelQuestion != null && row.id == rows.lastOrNull { it is Row.Assistant }?.id &&
+                            row.text == modelQuestion.detail?.trim()) {
+                            ModelAnswerChoices(modelQuestion.choices) { onChoice(modelQuestion.waitKey, it) }
+                        }
+                    }
                 }
                 is Row.Task -> TaskCard(
                     row, lastFrame = if (row.id == lastTaskId) LocalLiveFrame.current else null, fresh = row.id in fresh,
@@ -1182,13 +1231,36 @@ private const val PAGE_NOTICE = -1L
 
 /** Photos sent with a message, over its bubble on the right: one large, or a row of squares. */
 @Composable
+private fun OutgoingPictures(photos: List<dev.pocketagent.agent.OutgoingAttachment>) {
+    val images by androidx.compose.runtime.produceState(
+        emptyList<androidx.compose.ui.graphics.ImageBitmap>(), photos,
+    ) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            photos.take(6).mapNotNull { photo ->
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+                android.graphics.BitmapFactory.decodeByteArray(photo.bytes, 0, photo.bytes.size, opts)?.asImageBitmap()
+            }
+        }
+    }
+    if (images.isNotEmpty()) Pictures(images)
+}
+
+@Composable
 private fun Pictures(pics: List<androidx.compose.ui.graphics.ImageBitmap>) {
     val shape = RoundedCornerShape(16.dp)
     if (pics.size == 1) {
         val p = pics[0]
         androidx.compose.foundation.Image(p, null, Modifier.widthIn(max = 220.dp).heightIn(max = 280.dp).aspectRatio(p.width.toFloat() / p.height.coerceAtLeast(1)).clip(shape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-    } else Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        pics.take(4).forEach { androidx.compose.foundation.Image(it, null, Modifier.size(if (pics.size == 2) 120.dp else 76.dp).clip(shape), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+    } else Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
+        pics.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { thumb ->
+                    androidx.compose.foundation.Image(thumb, null,
+                        Modifier.size(if (pics.size == 2) 112.dp else 72.dp).clip(shape),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                }
+            }
+        }
     }
 }
 

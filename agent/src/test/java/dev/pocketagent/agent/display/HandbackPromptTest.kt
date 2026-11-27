@@ -50,8 +50,8 @@ class HandbackPromptTest {
         listOf("zh" to zh, "en" to en).forEach { (lang, prompt) ->
             assertTrue(
                 "$lang must scope ask_user to owner-only facts",
-                prompt.contains("只有真的缺用户才知道的信息") ||
-                    prompt.contains("only when something only the owner knows"),
+                prompt.contains("确实无法替用户决定") ||
+                    prompt.contains("a genuine choice the owner has not resolved"),
             )
             assertTrue("$lang keeps ask_user", prompt.contains("ask_user"))
         }

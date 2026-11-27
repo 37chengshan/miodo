@@ -220,9 +220,38 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
         // VD result (tt 2026-11-18): the last frame the agent saw, and a way to see it for real on this phone.
         if (task.state == TaskState.Done && lastFrame != null) ResultFrame(task, lastFrame)
         if (isOpen) {
+            val showPlan = task.planSteps.isNotEmpty() && task.activity.isNotEmpty()
+            if (showPlan) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    BasicText(stringResource(R.string.task_model_plan), style = TextStyle(color = soft, fontSize = IosType.footnote))
+                    task.planSteps.forEach { line -> StepRow(line, null, tone) }
+                }
+            }
+            val latestThoughtId = task.activity.lastOrNull { it is dev.pocketagent.agent.TaskActivity.Reasoning }?.id
+            task.activity.forEach { event -> key(event.id) {
+                when (event) {
+                    is dev.pocketagent.agent.TaskActivity.Reasoning -> with(event.thought) {
+                        ThoughtRow(text, startedAt, endedAt, expandedByDefault = id == latestThoughtId)
+                    }
+                    is dev.pocketagent.agent.TaskActivity.Tool -> {
+                        val status = when (event.state) {
+                            dev.pocketagent.agent.ToolActivityState.Running -> R.string.task_tool_running
+                            dev.pocketagent.agent.ToolActivityState.Completed -> R.string.task_tool_completed
+                            dev.pocketagent.agent.ToolActivityState.Refused -> R.string.task_tool_refused
+                            dev.pocketagent.agent.ToolActivityState.Uncertain -> R.string.task_tool_uncertain
+                            dev.pocketagent.agent.ToolActivityState.Refresh -> R.string.task_tool_refresh
+                            dev.pocketagent.agent.ToolActivityState.NeedsOwner -> R.string.task_tool_needs_owner
+                            dev.pocketagent.agent.ToolActivityState.Ended -> R.string.task_tool_ended
+                        }
+                        BasicText(stringResource(status, event.name), style = TextStyle(color = soft, fontSize = IosType.footnote))
+                    }
+                }
+            } }
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                task.steps.forEachIndexed { i, s -> key(i) { Entering { StepRow(s.text, s.state, tone, inserted = s.kind == dev.pocketagent.agent.StepKind.Inserted, over = over) } } }
-                task.upcoming.forEach { StepRow(it, null, tone) }
+                val shownSteps = if (showPlan) task.steps.filter { it.state == StepState.Done || it.state == StepState.Failed }
+                    else task.steps
+                shownSteps.forEachIndexed { i, s -> key(i) { Entering { StepRow(s.text, s.state, tone, inserted = s.kind == dev.pocketagent.agent.StepKind.Inserted, over = over) } } }
+                if (!showPlan) task.upcoming.forEach { StepRow(it, null, tone) }
             }
         }
     }

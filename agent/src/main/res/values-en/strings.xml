@@ -261,4 +261,9 @@
     <string name="agent_reason_escaped_to_main">%1$s jumped to your own screen and I could not bring it back — take over, or close it and let me try again</string>
     <string name="agent_reason_display_lost">the virtual screen was disconnected</string>
     <string name="agent_schedule_unknown_reason">an unexpected problem</string>
+    <string name="attachment_only_prompt">Please review the attachments I sent.</string>
+    <string name="attachment_vision_unavailable">The current model cannot read image attachments.</string>
+    <string name="thinking_depth_saved">Thinking depth updated.</string>
+    <string name="thinking_depth_failed">Could not save thinking depth.</string>
+    <string name="attachment_resend">The queued attachments are no longer available. Select them again and resend.</string>
 </resources>
