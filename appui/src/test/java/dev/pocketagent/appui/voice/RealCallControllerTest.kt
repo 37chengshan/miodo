@@ -340,6 +340,7 @@ class RealCallControllerTest {
         tts = tts,
         onUserSaid = onUserSaid,
         confirmTimeoutMs = 3_000,
+        clock = { testClock.get() },
     )
 
     private fun controller(

@@ -653,15 +653,25 @@ class EngineSession(
      * ended (or a process that was killed) appear as "1 queued" on a blank page. [conversationId] changes per process
      * and per reset, so those items simply do not belong here any more.
      */
-    override val queued: StateFlow<List<QueuedFollowUp>> = kotlinx.coroutines.flow.MutableStateFlow(
+    private val queuedFlow = kotlinx.coroutines.flow.MutableStateFlow(
         followUps.changes.value.filter { it.conversationId == conversationId },
-    ).also { shown ->
+    ).also {
         // One collector mirrors the queue; the strip never needs a second source of truth.
+        //
+        // CI-DEFLAKE: the mirror used to be this collector alone, so `queued` lagged `followUps.changes` by one
+        // dispatch. `startScheduled` reads `state.value` and then enqueues, and a caller (the plans page, or a test
+        // asking "was it queued?") could see `busy == false` and an empty `queued` in between — on a slow CI box the
+        // collector had not run yet, so the queue looked empty although the item was added. Every mutation below now
+        // publishes through [publishQueued] on the caller's own thread, and the collector stays as a safety net for
+        // writes that do not come through this instance.
         scope.launch {
-            followUps.changes.collect { all ->
-                shown.value = all.filter { it.conversationId == conversationId }
-            }
+            followUps.changes.collect { all -> publishQueued(all) }
         }
+    }
+
+    /** The queue strip's one writer: a snapshot read off the store, filtered to this conversation. */
+    private fun publishQueued(all: List<QueuedFollowUp>) {
+        queuedFlow.value = all.filter { it.conversationId == conversationId }
     }
 
     /** The plans page's data; a session without a device store still answers (empty) rather than crashing. */
@@ -845,6 +855,7 @@ class EngineSession(
                         targetPkg = targetPkg,
                     ),
                 )
+                if (added) publishQueued(followUps.changes.value)
             }
             beginScheduled(goal, windowKey, checkGoal, targetPkg)
             return true

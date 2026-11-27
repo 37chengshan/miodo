@@ -263,6 +263,7 @@ class RealCallController(
         if (!gate.consume(target, answer)) return
         windowOpen = false
         pending = null
+        conversation.closeConfirmWindow()
         when (answer) {
             ConfirmAnswer.CONFIRMED -> synchronized(publishLock) {
                 // The latch is raised **before** this block publishes, and the publication happens in the same
