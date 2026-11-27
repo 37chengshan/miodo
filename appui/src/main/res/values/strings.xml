@@ -115,6 +115,11 @@
     <string name="settings_calls_you">叫你「%1$s」</string>
     <string name="settings_names_hint">名字和称呼</string>
     <string name="settings_ready">准备</string>
+    <string name="settings_section_model">模型</string>
+    <string name="settings_section_capabilities">能力</string>
+    <string name="settings_section_preferences">偏好</string>
+    <string name="settings_section_about">关于</string>
+    <string name="settings_status_fix">去修复</string>
     <string name="settings_all_set">已就绪</string>
     <string name="settings_missing">还差 %1$d 项</string>
     <string name="settings_model">模型与密钥</string>

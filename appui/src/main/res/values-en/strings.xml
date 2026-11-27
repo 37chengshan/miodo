@@ -114,6 +114,11 @@
     <string name="settings_calls_you">Calls you “%1$s”</string>
     <string name="settings_names_hint">Names</string>
     <string name="settings_ready">Setup</string>
+    <string name="settings_section_model">Model</string>
+    <string name="settings_section_capabilities">Capabilities</string>
+    <string name="settings_section_preferences">Preferences</string>
+    <string name="settings_section_about">About</string>
+    <string name="settings_status_fix">Fix</string>
     <string name="settings_all_set">Ready</string>
     <string name="settings_missing">%1$d to go</string>
     <string name="settings_model">Model &amp; key</string>
