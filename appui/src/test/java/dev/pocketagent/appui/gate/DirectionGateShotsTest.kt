@@ -1,5 +1,6 @@
 package dev.pocketagent.appui.gate
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.activity.ComponentActivity
@@ -8,7 +9,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -33,6 +38,11 @@ import dev.pocketagent.agent.Step
 import dev.pocketagent.agent.StepState
 import dev.pocketagent.agent.TaskState
 import dev.pocketagent.agent.Waiting
+import dev.pocketagent.agent.trigger.ScheduledTasks
+import dev.pocketagent.trigger.TriggerDefinition
+import dev.pocketagent.trigger.TriggerSnapshot
+import dev.pocketagent.trigger.TriggerWindow
+import dev.pocketagent.trigger.TriggerWindowState
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import dev.pocketagent.appui.glass.Shaders
 import dev.pocketagent.appui.ui.ApprovalCard
@@ -43,10 +53,12 @@ import dev.pocketagent.appui.ui.Chats
 import dev.pocketagent.appui.ui.Composer
 import dev.pocketagent.appui.ui.DrawerHost
 import dev.pocketagent.appui.ui.DrawerPanel
+import dev.pocketagent.appui.ui.IosType
 import dev.pocketagent.appui.ui.LiveCapsule
 import dev.pocketagent.appui.ui.LiveMiniWindow
 import dev.pocketagent.appui.ui.LiveStatus
 import dev.pocketagent.appui.ui.LocalNames
+import dev.pocketagent.appui.ui.LocalSimulatedImeBottom
 import dev.pocketagent.appui.ui.MiodoTheme
 import dev.pocketagent.appui.ui.RecordingBar
 import dev.pocketagent.appui.ui.SavedChat
@@ -94,8 +106,8 @@ class DirectionGateShotsTest {
         ctx.getSharedPreferences("llm", 0).edit().clear().commit()
     }
 
-    private class StaticSession(rows: List<Row> = emptyList()) : AgentSession {
-        override val state: StateFlow<AgentUiState> = MutableStateFlow(AgentUiState(rows = rows))
+    private class StaticSession(rows: List<Row> = emptyList(), waiting: Waiting? = null) : AgentSession {
+        override val state: StateFlow<AgentUiState> = MutableStateFlow(AgentUiState(rows = rows, waiting = waiting))
         override fun send(text: String) {}
         override fun approveCrossApp(requestId: String) = CrossAppAnswer.Stale
         override fun stop() {}
@@ -663,6 +675,130 @@ class DirectionGateShotsTest {
 
     @Test fun directionSchedulesDark() {
         renderSchedules(dark = true, shot = "direction-schedules-dark")
+    }
+
+    private class FakeScheduledTasks(snapshot: TriggerSnapshot) : ScheduledTasks {
+        override val plans: StateFlow<TriggerSnapshot> = MutableStateFlow(snapshot)
+        override fun upcomingTimes(id: String, count: Int): List<Long> = emptyList()
+        override fun setEnabled(id: String, enabled: Boolean): Boolean = true
+        override fun remove(id: String): Boolean = true
+        override fun reschedule(id: String, atMs: Long): Boolean = true
+        override fun runNow(id: String): Boolean = true
+        override fun exactAlarmsGranted(): Boolean = true
+        override fun exactAlarmSettings(): Intent = Intent()
+    }
+
+    private fun renderSchedulesList(dark: Boolean, shot: String): Bitmap {
+        val now = System.currentTimeMillis()
+        val daily = TriggerDefinition(
+            id = "p-daily",
+            threadId = "t1",
+            goal = "每天早上帮我看看今天天气和通勤路况",
+            nextAtMs = now + 3_600_000L * 14,
+            enabled = true,
+            calendarTime = "08:30",
+            calendarZone = "Asia/Shanghai",
+            calendarDays = listOf(1, 2, 3, 4, 5, 6, 7),
+            targetPkg = "com.tencent.mm",
+        )
+        val oneShot = TriggerDefinition(
+            id = "p-once",
+            threadId = "t1",
+            goal = "查一下淘宝双十二包裹的物流进度",
+            nextAtMs = now + 3_600_000L * 4,
+            enabled = true,
+            targetPkg = "com.taobao.taobao",
+        )
+        val paused = TriggerDefinition(
+            id = "p-paused",
+            threadId = "t1",
+            goal = "提醒我点晚饭外卖",
+            reminderText = "提醒我点晚饭外卖",
+            nextAtMs = now + 3_600_000L * 20,
+            enabled = false,
+            calendarTime = "18:30",
+            calendarZone = "Asia/Shanghai",
+            calendarDays = listOf(1, 2, 3, 4, 5),
+            targetPkg = "com.sankuai.meituan.takeoutnew",
+        )
+        val windows = listOf(
+            TriggerWindow("p-daily", now - 3_600_000L * 10, now - 3_600_000L * 10, state = TriggerWindowState.Delivered),
+        )
+        val fake = FakeScheduledTasks(TriggerSnapshot(listOf(daily, oneShot, paused), windows))
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(LocalNames provides rememberNames()) {
+                    SchedulesPage(tasks = fake, onBack = {})
+                }
+            }
+        }
+        return capture(shot)
+    }
+
+    private fun renderImeApproval(dark: Boolean, shot: String): Bitmap {
+        val now = System.currentTimeMillis()
+        val approve = Waiting.Approve("微信", "小雨", "我今晚七点到家，顺路给你带热美式", send = true)
+        val rows = listOf(
+            Row.User(1L, "用微信告诉小雨我七点到家", at = now - 15_000L),
+            Row.Task(
+                id = 2L,
+                title = "给小雨发微信消息",
+                app = "微信",
+                pkg = "com.tencent.mm",
+                steps = listOf(Step("打开微信", StepState.Done), Step("输入消息内容", StepState.Done), Step("等待确认发送", StepState.Waiting)),
+                upcoming = emptyList(),
+                state = TaskState.NeedsYou,
+                startedAt = now - 12_000L,
+            ),
+        )
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(
+                    LocalNames provides rememberNames(),
+                    LocalSimulatedImeBottom provides 280.dp,
+                ) {
+                    Box(Modifier.fillMaxSize()) {
+                        ChatPage(StaticSession(rows, waiting = approve), "zh", null, initialDraft = "帮我顺便补一句不用等我吃饭")
+                        // Simulated soft keyboard dock occupying the bottom 280dp so IME avoidance is visually verifiable.
+                        Box(
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(280.dp)
+                                .background(if (dark) androidx.compose.ui.graphics.Color(0xFF1C1C1E) else androidx.compose.ui.graphics.Color(0xFFD5D8DF)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            BasicText(
+                                "Simulated IME (280dp)",
+                                style = TextStyle(color = tint.secondaryLabel, fontSize = IosType.footnote),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return capture(shot)
+    }
+
+    @Test fun directionSchedulesListLight() {
+        renderSchedulesList(dark = false, shot = "direction-schedules-list-light")
+        compose.onNodeWithText("每天早上帮我看看今天天气和通勤路况").assertExists()
+        compose.onNodeWithText("查一下淘宝双十二包裹的物流进度").assertExists()
+        compose.onNodeWithText("提醒我点晚饭外卖").assertExists()
+    }
+
+    @Test fun directionSchedulesListDark() {
+        renderSchedulesList(dark = true, shot = "direction-schedules-list-dark")
+    }
+
+    @Test fun directionImeApprovalLight() {
+        renderImeApproval(dark = false, shot = "direction-ime-approval-light")
+        compose.onNodeWithText("发送前确认").assertExists()
+        compose.onNodeWithText("按住允许").assertExists()
+    }
+
+    @Test fun directionImeApprovalDark() {
+        renderImeApproval(dark = true, shot = "direction-ime-approval-dark")
+        compose.onNodeWithText("发送前确认").assertExists()
     }
 
     @Test fun taskCardSubtitleCentralizedMapping() {
