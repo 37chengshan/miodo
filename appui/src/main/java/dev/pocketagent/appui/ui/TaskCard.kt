@@ -153,6 +153,9 @@ fun TaskCard(
     ) {
         // Header row
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (over) 12.dp else 10.dp)) {
+            // Avatar rule: active & waiting-for-you tasks (Running / NeedsYou / YourTurn) show the companion
+            // because it is actively working or waiting on you; finished tasks (Done / Failed / Stopped) show
+            // the target app's brand icon so historical cards scan cleanly by app.
             when {
                 blue || waits -> Box(Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(if (blue) t.blueSoft else t.amberSoft), contentAlignment = Alignment.TopCenter) {
                     // Only a running card moves (one decoder each); a list of finished cards stays still.
@@ -173,19 +176,15 @@ fun TaskCard(
                         dev.pocketagent.agent.ResourcesTexts(ctx).text(r.textKey, progress.app ?: task.app)
                     }
                 }
-                val line: String = when {
-                    // The reason leads: "the model service rejected the key" is the thing to read, and the
-                    // old line ("Settings, not finished") repeated the title and explained nothing.
-                    reasonText != null && (state == TaskState.Failed || state == TaskState.Stopped ||
-                        state == TaskState.YourTurn) -> reasonText
-                    // A verified send leads its time.
-                    state == TaskState.Done -> stringResource(R.string.task_done_in, clock).let { took -> reasonText?.let { "$it · $took" } ?: took }
-                    state == TaskState.Failed -> stringResource(R.string.task_failed, task.app)
-                    state == TaskState.Stopped -> stringResource(R.string.task_stopped, task.app)
-                    // The title already names the app: the running line is the clock, led by what the run is waiting
-                    // for when it waits (M02 — tt on the vivo: a card that only counted seconds while WeChat showed nothing).
-                    else -> waitLine?.let { "$it · $clock" } ?: clock
-                }
+                val line: String = taskCardSubtitle(
+                    state = state,
+                    reasonText = reasonText,
+                    clock = clock,
+                    waitLine = waitLine,
+                    doneText = stringResource(R.string.task_done_in, clock),
+                    failedFallback = stringResource(R.string.task_failed, task.app),
+                    stoppedFallback = stringResource(R.string.task_stopped, task.app),
+                )
                 val phase = task.state to waitReason
                 val caption = Triple(phase, line, waitLine)
                 val style = TextStyle(color = soft, fontSize = if (over) IosType.footnote else IosType.caption)
@@ -455,6 +454,28 @@ private fun CardButton(text: String, ground: Color, ink: Color, modifier: Modifi
  * that ended is over even if its row has not caught up. With no projection this is exactly the old behaviour, so a
  * screen without a producer is unchanged.
  */
+/**
+ * Single mapping point for a task card's subtitle line (state + reason → display copy).
+ * Keeps terminal & waiting reason rendering centralized so F5C-B's structured ending reason codes
+ * can plug in here without scattering string logic across composables.
+ */
+internal fun taskCardSubtitle(
+    state: TaskState,
+    reasonText: String?,
+    clock: String,
+    waitLine: String?,
+    doneText: String,
+    failedFallback: String,
+    stoppedFallback: String,
+): String = when {
+    // The reason leads for terminal/paused states: explains *why* instead of repeating the app name.
+    !reasonText.isNullOrBlank() && (state == TaskState.Failed || state == TaskState.Stopped || state == TaskState.YourTurn || state == TaskState.NeedsYou) -> reasonText
+    state == TaskState.Done -> reasonText?.takeIf { it.isNotBlank() }?.let { "$it · $doneText" } ?: doneText
+    state == TaskState.Failed -> failedFallback
+    state == TaskState.Stopped -> stoppedFallback
+    else -> waitLine?.let { "$it · $clock" } ?: clock
+}
+
 internal fun projectedState(task: Row.Task, projected: TaskRunCard?): TaskState = when (projected?.phase) {
     TaskRunPhase.Working -> if (projected.approval != null) TaskState.NeedsYou else TaskState.Running
     TaskRunPhase.Question -> TaskState.YourTurn

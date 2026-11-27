@@ -28,8 +28,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -102,7 +105,26 @@ internal fun TopBar(
     // Composed as soon as it starts arriving; the fade and scale are read while drawing.
     val landed by remember { derivedStateOf { landing.value > 0.01f } }
     Box(
-        Modifier.fillMaxWidth().statusBarsPadding()
+        Modifier.fillMaxWidth()
+            // Soft page-tinted fade veil extending 24dp below the bar so scrolled bubbles dissolve cleanly
+            // underneath instead of colliding with the floating buttons and avatar (light & dark).
+            .drawBehind {
+                val tail = 24.dp.toPx()
+                val total = (size.height + tail).coerceAtLeast(1f)
+                val barEnd = (size.height / total).coerceIn(0.1f, 0.95f)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to t.page,
+                        (barEnd * 0.85f) to t.page.copy(alpha = 0.96f),
+                        barEnd to t.page.copy(alpha = 0.72f),
+                        1f to Color.Transparent,
+                        startY = 0f,
+                        endY = total,
+                    ),
+                    size = Size(size.width, total),
+                )
+            }
+            .statusBarsPadding()
             .padding(start = Space.l, end = Space.l, top = Space.xs, bottom = Space.s)
             .onGloballyPositioned { bottom(it.positionInRoot().y + it.size.height) },
     ) {
