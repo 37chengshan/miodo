@@ -24,10 +24,10 @@
     <string name="voice_bar_failed_generic">Transcription failed</string>
     <string name="settings_call">Voice call</string>
     <string name="call_settings_voice">Voice</string>
-    <string name="call_settings_voice_footer">Which voice the cat speaks in. DeepSeek\'s default is stella.</string>
-    <string name="call_voice_stella">stella</string>
+    <string name="call_settings_voice_footer">Which voice the cat speaks in. DeepSeek\'s default is Stella.</string>
+    <string name="call_voice_stella">Stella</string>
     <string name="call_voice_stella_why">Default, the most natural Mandarin</string>
-    <string name="call_voice_tide">tide</string>
+    <string name="call_voice_tide">Tide</string>
     <string name="call_settings_preview">Preview</string>
     <string name="call_settings_play">Play</string>
     <string name="call_settings_previewing">Playing…</string>
@@ -37,9 +37,7 @@
     <string name="call_settings_fallback">Fallback</string>
     <string name="call_settings_system_voice">Use the system voice</string>
     <string name="call_settings_system_voice_why">When the network is down or TTS fails, read with the phone\'s own voice</string>
-    <string name="call_settings_fallback_footer">Off: a failed announcement stops and says why instead of switching voices.</string>
-    <string name="call_settings_voice_name">%1$s</string>
-    <string name="voice_bar_mic_lost">Another app took the microphone, so the recording stopped</string>
+    <string name="call_settings_fallback_footer">Off: a failed announcement stops and says why instead of switching voices.</string>    <string name="voice_bar_mic_lost">Another app took the microphone, so the recording stopped</string>
     <string name="voice_bar_close">Close</string>
     <string name="cloud_notice_title">Speech is recognised in the cloud</string>
     <string name="cloud_notice_body">The audio is sent to %1$s to be recognised and is not kept afterwards. You can switch to on-device recognition in Settings &gt; Voice input.</string>

@@ -79,13 +79,17 @@ object RunModePref {
     fun set(ctx: Context, m: RunMode) { prefs(ctx).edit().putString(KEY, m.name).apply() }
 }
 
-/** The three things VD mode needs, in the ready card (the overlay is optional and lives in Setup). */
-val vdNeeds = listOf(Need.Accessibility, Need.Pairing, Need.Battery)
+/**
+ * What the home ready card lists: every blocking item of the setup checklist (F9, 11-27: it used to list the three VD
+ * items only, so home said "3 left" while Settings said "5 left" and a missing model key never showed on home).
+ * The overlay stays optional and lives in Setup only.
+ */
+val vdNeeds = checklist.filterNot { it in optionalNeeds }
 
 /**
  * The chat's "get ready" card on the home page (replaces the one-line accessibility notice there): the three
- * things in order, each ticked when done, each with a button straight to the the place that fixes it. Folds away
- * when all three are done.
+ * open items in order, each with a button straight to the place that fixes it; a fixed one leaves the card, and the
+ * card folds away when none is left.
  *
  * F6a/SET01: the ticks above are the *settings'* answer. The line under them (and the Check button) is the app's own:
  * it runs the three-step check that really connects, reads a tree and taps. A listed-but-unbound service reads as
@@ -94,32 +98,34 @@ val vdNeeds = listOf(Need.Accessibility, Need.Pairing, Need.Battery)
 @Composable
 fun ReadyCard(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = Modifier) {
     val t = tint
-    val left = vdNeeds.count { it in missing }
     val link = vdLink()
+    // Only what is still open: a ticked row is noise on the first screen (Setup keeps the full list with ticks).
+    val open = vdNeeds.filterNot { needOk(it, missing, link) }
+    val left = open.size
     val ctx = LocalContext.current
     val session = remember { dev.pocketagent.m0c.selfcheck.SetupSession(ctx) }
     val check by session.state.collectAsState()
     AnimatedVisibility(left > 0, modifier, enter = androidx.compose.animation.fadeIn(Physics.quick()),
         exit = shrinkVertically(Physics.fold(), shrinkTowards = Alignment.Top) + fadeOut(Physics.quick())) {
-        val shape = RoundedCornerShape(20.dp)
+        val shape = RoundedCornerShape(Radius.card)
         Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().solidCard(shape).padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BasicText(stringResource(R.string.ready_title), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 BasicText(stringResource(R.string.ready_left, left), style = TextStyle(color = t.amberInk, fontSize = IosType.caption, fontWeight = FontWeight.Medium))
             }
-            vdNeeds.forEach { n ->
-                val ok = needOk(n, missing, link)
+            open.forEach { n ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatusMark(ok)
-                    BasicText(needTitle(n, link), Modifier.weight(1f), style = TextStyle(color = if (ok) t.secondaryLabel else t.label, fontSize = IosType.subheadline))
-                    if (n in missing) BasicText(stringResource(needFix(n, link)), Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.blueSoft)
+                    StatusMark(false)
+                    BasicText(needTitle(n, link), Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline))
+                    BasicText(stringResource(needFix(n, link)), Modifier.heightIn(min = 32.dp).clip(CircleShape).background(t.blueSoft)
                         .clickable(role = Role.Button) { fix(n) }.padding(horizontal = 12.dp, vertical = 6.dp),
                         style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
                 }
             }
-            // The actual check: what happened on this phone, this time — and one tap to try it.
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // The actual check (F6a): on home it speaks only when it ran and failed; "not checked yet" and the
+            // Check button live on the Setup page, so the first screen carries one message, not two.
+            if (check.ended && !check.allPassed) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BasicText(
                     stringResource(
                         when {

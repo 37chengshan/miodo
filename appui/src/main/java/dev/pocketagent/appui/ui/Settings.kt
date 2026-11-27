@@ -115,12 +115,12 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
                 onClick = { go(SettingsPage.Names) })
         }
         Section(stringResource(R.string.settings_ready)) {
-            SettingRow(stringResource(R.string.setup_title),
+            SettingRow(stringResource(R.string.setup_title), icon = Glyph.Shield, iconTone = if (missing.none { it in checklist && it !in optionalNeeds }) IconTone.Blue else IconTone.Amber,
                 value = missing.count { it in checklist && it !in optionalNeeds }.let { n -> if (n == 0) stringResource(R.string.settings_all_set) else stringResource(R.string.settings_missing, n) },
                 valueColor = if (missing.none { it in checklist && it !in optionalNeeds }) t.green else t.amberInk, onClick = { go(SettingsPage.Setup) })
-            SettingRow(stringResource(R.string.settings_model), value = if (llm.hasKey) llm.model else stringResource(R.string.settings_no_key),
+            SettingRow(stringResource(R.string.settings_model), icon = Glyph.Key, iconTone = if (llm.hasKey) IconTone.Blue else IconTone.Amber, value = if (llm.hasKey) llm.model else stringResource(R.string.settings_no_key),
                 valueColor = if (llm.hasKey) null else t.amberInk, valueYields = llm.hasKey, onClick = { go(SettingsPage.Model) })
-            SettingRow(stringResource(R.string.settings_voice), value = voiceModeName(voiceMode), onClick = { go(SettingsPage.Voice) })
+            SettingRow(stringResource(R.string.settings_voice), icon = Glyph.Mic, value = voiceModeName(voiceMode), onClick = { go(SettingsPage.Voice) })
             // The spoken conversation's own page, right under the voice *input* page: two features, two entries
             // (tt 2026-11-18). Same section, same row kit, deliberately separate screens.
             // Values read into plain locals: `remember { CallPrefs(ctx) }` inside a `value =` argument reads the
@@ -128,15 +128,15 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             val callVoice = remember { CallPrefs(ctx) }.voice.id
             val shortcutRows = remember { ShortcutPrefs(ctx) }.rows
             val mode = remember { AppearancePrefs(ctx) }.mode
-            SettingRow(stringResource(R.string.settings_call), value = stringResource(R.string.call_settings_voice_name, callVoice), onClick = { go(SettingsPage.Call) })
-            SettingRow(stringResource(R.string.settings_shortcuts), value = stringResource(R.string.shortcuts_rows_value, shortcutRows), onClick = { go(SettingsPage.Shortcuts) })
-            SettingRow(stringResource(R.string.call_settings_appearance), value = stringResource(
+            SettingRow(stringResource(R.string.settings_call), icon = Glyph.Phone, value = stringResource(if (callVoice == CallVoice.Tide.id) R.string.call_voice_tide else R.string.call_voice_stella), onClick = { go(SettingsPage.Call) })
+            SettingRow(stringResource(R.string.settings_shortcuts), icon = Glyph.Pencil, value = stringResource(R.string.shortcuts_rows_value, shortcutRows), onClick = { go(SettingsPage.Shortcuts) })
+            SettingRow(stringResource(R.string.call_settings_appearance), icon = Glyph.Palette, value = stringResource(
                 when (mode) {
                     ThemeMode.System -> R.string.look_follow_system
                     ThemeMode.Light -> R.string.look_light
                     ThemeMode.Dark -> R.string.look_dark
                 }), onClick = { go(SettingsPage.Appearance) })
-            SettingRow(stringResource(R.string.settings_approval), value = stringResource(if (remember { dev.pocketagent.m0c.HandsOffPref.get(ctx) }) R.string.approval_hands_off else R.string.approval_every), last = true, onClick = { go(SettingsPage.Approval) })
+            SettingRow(stringResource(R.string.settings_approval), icon = Glyph.Lock, value = stringResource(if (remember { dev.pocketagent.m0c.HandsOffPref.get(ctx) }) R.string.approval_hands_off else R.string.approval_every), last = true, onClick = { go(SettingsPage.Approval) })
         }
         // VD mode (tt 2026-11-18): how a task runs, the wireless debugging link, and the live picture.
         Section(stringResource(R.string.settings_vd)) {
@@ -144,15 +144,15 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             val link = VdLink.port?.state?.collectAsState()?.value
             LaunchedEffect(Unit) { LiveFpsPref.load(ctx) }
             val fps by LiveFpsPref.current.collectAsState()
-            SettingRow(stringResource(R.string.run_mode), value = stringResource(runModeName(runMode)), onClick = { go(SettingsPage.RunMode) })
-            SettingRow(stringResource(R.string.pair_title), value = pairingStateText(link),
+            SettingRow(stringResource(R.string.run_mode), icon = Glyph.Screen, value = stringResource(runModeName(runMode)), onClick = { go(SettingsPage.RunMode) })
+            SettingRow(stringResource(R.string.pair_title), icon = Glyph.Link, iconTone = if (link is dev.pocketagent.m0c.display.DebugConnectionState.Ready) IconTone.Blue else IconTone.Amber, value = pairingStateText(link),
                 valueColor = if (link is dev.pocketagent.m0c.display.DebugConnectionState.Ready) t.green else t.amberInk, onClick = { go(SettingsPage.Pairing) })
-            SettingRow(stringResource(R.string.live_view), value = stringResource(R.string.live_fps_value, fps), onClick = { go(SettingsPage.Live) })
-            SettingRow(stringResource(R.string.care_title), last = true, onClick = { go(SettingsPage.Care) })
+            SettingRow(stringResource(R.string.live_view), icon = Glyph.Photo, value = stringResource(R.string.live_fps_value, fps), onClick = { go(SettingsPage.Live) })
+            SettingRow(stringResource(R.string.care_title), icon = Glyph.Bolt, last = true, onClick = { go(SettingsPage.Care) })
         }
         Section {
-            SettingRow(stringResource(R.string.settings_welcome_again), onClick = onWelcome)
-            SettingRow(stringResource(R.string.settings_about), last = true, onClick = { go(SettingsPage.About) })
+            SettingRow(stringResource(R.string.settings_welcome_again), icon = Glyph.Retry, iconTone = IconTone.Gray, onClick = onWelcome)
+            SettingRow(stringResource(R.string.settings_about), icon = Glyph.Info, iconTone = IconTone.Gray, last = true, onClick = { go(SettingsPage.About) })
         }
     }
 }
