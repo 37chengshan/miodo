@@ -318,7 +318,7 @@ private fun EndMark(state: TaskState, animate: Boolean) {
     val t = tint
     val scale = remember(state) { Animatable(if (animate) .94f else 1f) }
     LaunchedEffect(state, animate) {
-        if (animate) scale.animateTo(1f, PlanMotion.stepCheck(visibilityThreshold = .001f)) else scale.snapTo(1f)
+        if (animate) scale.animateTo(1f, PlanMotion.stepCheck(threshold = .001f)) else scale.snapTo(1f)
     }
     val (g, c) = when (state) { TaskState.Done -> Glyph.Check to t.green; TaskState.Failed -> Glyph.Cross to t.red; else -> Glyph.Stop to Color(0xFF8E8E93) }
     Box(Modifier.size(20.dp).graphicsLayer {
