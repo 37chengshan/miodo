@@ -1,6 +1,7 @@
 package com.wangzan101.mika.core.trace
 
 import com.wangzan101.mika.core.model.ChatModel
+import com.wangzan101.mika.core.model.InferenceRequest
 import com.wangzan101.mika.core.model.InferenceProtocol
 import com.wangzan101.mika.core.model.Message
 import com.wangzan101.mika.core.model.ModelReply
