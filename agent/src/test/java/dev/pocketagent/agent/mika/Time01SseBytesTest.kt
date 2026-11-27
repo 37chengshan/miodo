@@ -152,7 +152,8 @@ class Time01SseBytesTest {
             }
             assertTrue("a 5xx is a Server error: $failure", failure is ModelError.Server)
             val row = events.single()
-            assertEquals("Server", row.error)
+            // F5C-B2: the row names the status as well as the class.
+            assertEquals("Server: HTTP 503", row.error)
             assertTrue(
                 "the transport's own attempts are on the failed row, not 0: ${row.httpAttempts}",
                 row.httpAttempts >= 1,

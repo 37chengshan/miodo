@@ -32,3 +32,13 @@ M5: agent/src/test/resources/replay/attempt4/up-to-scroll.json: swap the callIds
 The ~15 s timer is already on the Mika path: `ProviderClients.create` builds every OpenAI-flavour client with
 `idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS` (15 s first byte + 15 s of silence), and `MikaChatModel` is built from
 that same `create`. No mutation: there is nothing this branch changed to mutate.
+
+## F5C-B2 item 1 — the trace row names which failure it was
+M6: MikaChatModel.record: `error = failure?.let { describeFailure(it, cause) }` -> `failure?.let { it::class.simpleName }`
+    (the old class-name-only row).
+    RED: all 4 in MikaTraceErrorDetailTest.
+
+## F5C-B2 items 2+3 — a finished-but-empty stream is an empty reply, not a dead model
+M7: MikaChatModel.send: delete the `catch (e: LlmError.Empty)` arm (Empty falls through to `toMikaError` ->
+    ModelError.BadResponse -> the loop treats it as a failed model call).
+    RED: MikaReasoningOnlyStreamTest.aFinishedButEmptyStreamIsAnEmptyReplyNotAFailure.

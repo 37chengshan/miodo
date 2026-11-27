@@ -108,15 +108,25 @@ class MikaChatModel(
             client.start(request, attempt.listener(onText))
         } catch (e: LlmError) {
             val failure = toMikaError(e)
-            record(where, attempt, startedAt, null, failure, httpAttempts = attemptsOf(e))
+            record(where, attempt, startedAt, null, failure, cause = e, httpAttempts = attemptsOf(e))
             throw failure
         }
         inFlight = pending
         val turn: WireTurn = try {
             pending.await()
+        } catch (e: LlmError.Empty) {
+            // F5C-B2 item 3: a stream that finished having produced nothing is an **empty reply**, not a failure.
+            // This is Mika's own behaviour, ported: `OpenAiStream.finish()` throws only when zero chunks arrived, and
+            // returns an empty `ModelReply` otherwise; `AgentLoop` then nudges once (`TurnPolicy.afterEmpty`) and
+            // keeps going. Our transport throws `Empty` for the same bytes, and mapping that to
+            // `ModelError.BadResponse` made the loop treat a spent turn as a dead model — the VD01 runs of
+            // 2026-11-28 ended as MODEL_FAILED on turn 5/8 after several good taps.
+            val empty = WireTurn(null, null, emptyList(), WireStop.EndTurn, null, attemptsOf(e))
+            record(where, attempt, startedAt, toMikaReply(empty), null, turn = empty)
+            return toMikaReply(empty)
         } catch (e: LlmError) {
             val failure = toMikaError(e)
-            record(where, attempt, startedAt, null, failure, httpAttempts = attemptsOf(e))
+            record(where, attempt, startedAt, null, failure, cause = e, httpAttempts = attemptsOf(e))
             throw failure
         } catch (e: CancellationException) {
             // A Stop is not a provider fault: no evidence row claims an error, and nothing is retried.
@@ -126,7 +136,7 @@ class MikaChatModel(
             inFlight = null
         }
         val reply = toMikaReply(turn)
-        record(where, attempt, startedAt, reply, null, turn)
+        record(where, attempt, startedAt, reply, null, turn = turn)
         return reply
     }
 
@@ -147,12 +157,40 @@ class MikaChatModel(
         else -> 1
     }
 
+    /**
+     * F5C-B2: a failure's trace text — the class **and** what the transport actually said.
+     *
+     * The class name alone could not explain a run: `BadResponse` is produced by three unrelated facts (a rare HTTP
+     * 4xx, a malformed stream, an empty response), and both VD01 runs of 2026-11-28 ended on it with nothing else in
+     * the row. The detail is the transport's own text ([LlmError.message]) — `empty response`, `HTTP 400`,
+     * `malformed: SSE data is not a JSON object` — which is the fact that tells the three apart.
+     *
+     * Deliberately **not** [ModelError.message]: that is the sentence the owner reads (`模型返回了无法解析的内容: …`),
+     * translated copy rather than evidence, and putting it in the file would make the trace unreadable to the person
+     * who debugs from it. The line-point name from [LlmError] is stable and language-free.
+     *
+     * The text never contains a request body: [LlmError] is built from a status code plus a capped error body, a
+     * structural note, or nothing at all. [ModelTrace] runs it through the same redaction as every other field, so a
+     * provider echoing a key inside an error cannot reach the file either.
+     */
+    private fun describeFailure(e: ModelError, cause: LlmError?): String {
+        val simple = e::class.simpleName ?: "ModelError"
+        // `Malformed`/`Truncated` label their own message with a word that is already in the class name
+        // ("malformed: …"), and repeating it in a row read by a person adds nothing.
+        val detail = (cause?.message ?: e.message).orEmpty().trim()
+            .removePrefix("malformed: ")
+            .removePrefix("truncated: ")
+        return if (detail.isEmpty()) simple else "$simple: $detail"
+    }
+
     private fun record(
         where: MikaRunContext,
         attempt: Attempt,
         startedAt: Long,
         reply: ModelReply?,
         failure: ModelError?,
+        /** What the transport actually threw, for the row's detail; [failure] is its Mika form. */
+        cause: LlmError? = null,
         turn: WireTurn? = null,
         httpAttempts: Int = 0,
     ) {
@@ -176,7 +214,7 @@ class MikaChatModel(
                 usage = reply?.usage?.let {
                     MikaUsage(it.inputTokens, it.outputTokens, it.cachedInputTokens, it.reasoningTokens)
                 },
-                error = failure?.let { it::class.simpleName },
+                error = failure?.let { describeFailure(it, cause) },
                 httpAttempts = turn?.attempts ?: httpAttempts,
             ),
         )
