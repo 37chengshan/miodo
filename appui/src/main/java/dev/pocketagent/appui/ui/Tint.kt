@@ -53,6 +53,34 @@ data class Tint(
 val LocalTint = staticCompositionLocalOf { Tint(dark = false) }
 val tint: Tint @Composable get() = LocalTint.current
 
+/**
+ * Canonical Miodo theme wrapper shared by production (`MainActivity`) and UI gate tests:
+ * wires [LocalTint], [dev.pocketagent.appui.glass.LocalGlassPalette], and [dev.pocketagent.appui.glass.PressIndication]
+ * together so dark/light surfaces and glass fallbacks can never drift between production and tests.
+ */
+@Composable
+fun MiodoTheme(
+    dark: Boolean,
+    tintOverride: Tint? = null,
+    content: @Composable () -> Unit,
+) {
+    val t = tintOverride ?: Tint(dark)
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalTint provides t,
+        androidx.compose.foundation.LocalIndication provides dev.pocketagent.appui.glass.PressIndication,
+        dev.pocketagent.appui.glass.LocalGlassPalette provides dev.pocketagent.appui.glass.GlassPalette(
+            isDark = t.dark,
+            card = t.card,
+            ink = t.label,
+            canvasGrouped = t.page,
+            accent = t.blue,
+            highlight = t.amber,
+            tint = t.blueSoft,
+        ),
+        content = content,
+    )
+}
+
 /** iOS Dynamic Type at the default size, in sp. */
 object IosType {
     val body = 15.sp

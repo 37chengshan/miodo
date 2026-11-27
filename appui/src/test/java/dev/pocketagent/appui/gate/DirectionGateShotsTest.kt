@@ -22,9 +22,8 @@ import dev.pocketagent.agent.TaskState
 import dev.pocketagent.appui.glass.Shaders
 import dev.pocketagent.appui.ui.ChatPage
 import dev.pocketagent.appui.ui.LocalNames
-import dev.pocketagent.appui.ui.LocalTint
+import dev.pocketagent.appui.ui.MiodoTheme
 import dev.pocketagent.appui.ui.SettingsScreen
-import dev.pocketagent.appui.ui.Tint
 import dev.pocketagent.appui.ui.rememberNames
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,10 +37,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * F9 UI Direction verification screenshots & dark-mode surface regression gate:
- * 1) Home (light, dark + dark chrome pixel assertion, 2x font)
- * 2) Chat + TaskCard (light, dark + dark chrome pixel assertion)
- * 3) Settings (light, dark, English)
+ * F9 UI Direction verification screenshots & dark-mode theme/contrast regression gate:
+ * Shares [MiodoTheme] with `MainActivity` so LocalTint + LocalGlassPalette + PressIndication never drift.
  *
  * Writes PNGs into `build/gate-shots/direction-*.png` at 411dp small-screen width.
  */
@@ -87,48 +84,60 @@ class DirectionGateShotsTest {
         return bmp
     }
 
-    /**
-     * Regression gate for P0 dark-mode white-block bug: verifies that glass-fallback surfaces
-     * (top-left menu button, top-right new-chat button, and bottom composer field) stay dark
-     * rather than falling back to pure white when Shaders.enabled == false.
-     */
-    private fun assertDarkChromeNotWhite(bmp: Bitmap, scene: String) {
-        fun meanLuma(x0Frac: Float, y0Frac: Float, x1Frac: Float, y1Frac: Float): Double {
-            val x0 = (bmp.width * x0Frac).toInt().coerceIn(0, bmp.width - 1)
-            val y0 = (bmp.height * y0Frac).toInt().coerceIn(0, bmp.height - 1)
-            val x1 = (bmp.width * x1Frac).toInt().coerceIn(x0 + 1, bmp.width)
-            val y1 = (bmp.height * y1Frac).toInt().coerceIn(y0 + 1, bmp.height)
-            var sum = 0.0
-            var count = 0
-            for (y in y0 until y1 step 2) {
-                for (x in x0 until x1 step 2) {
-                    val p = bmp.getPixel(x, y)
-                    val luma = (0.2126 * AndroidColor.red(p) + 0.7152 * AndroidColor.green(p) + 0.0722 * AndroidColor.blue(p)) / 255.0
-                    sum += luma
-                    count++
-                }
-            }
-            return if (count == 0) 0.0 else sum / count
-        }
+    private data class RegionStats(val mean: Double, val min: Double, val max: Double)
 
-        val topLeftLuma = meanLuma(0.04f, 0.01f, 0.16f, 0.08f)
-        val topRightLuma = meanLuma(0.84f, 0.01f, 0.96f, 0.08f)
-        val composerLuma = meanLuma(0.18f, 0.88f, 0.78f, 0.96f)
-        assertTrue("$scene top-left glass button is too bright (white block regression): luma=$topLeftLuma", topLeftLuma < 0.35)
-        assertTrue("$scene top-right glass button is too bright (white block regression): luma=$topRightLuma", topRightLuma < 0.35)
-        assertTrue("$scene composer surface is too bright (white block regression): luma=$composerLuma", composerLuma < 0.35)
+    private fun sampleRegion(bmp: Bitmap, x0Frac: Float, y0Frac: Float, x1Frac: Float, y1Frac: Float): RegionStats {
+        val x0 = (bmp.width * x0Frac).toInt().coerceIn(0, bmp.width - 1)
+        val y0 = (bmp.height * y0Frac).toInt().coerceIn(0, bmp.height - 1)
+        val x1 = (bmp.width * x1Frac).toInt().coerceIn(x0 + 1, bmp.width)
+        val y1 = (bmp.height * y1Frac).toInt().coerceIn(y0 + 1, bmp.height)
+        var sum = 0.0
+        var minL = 1.0
+        var maxL = 0.0
+        var count = 0
+        for (y in y0 until y1) {
+            for (x in x0 until x1) {
+                val p = bmp.getPixel(x, y)
+                val luma = (0.2126 * AndroidColor.red(p) + 0.7152 * AndroidColor.green(p) + 0.0722 * AndroidColor.blue(p)) / 255.0
+                sum += luma
+                if (luma < minL) minL = luma
+                if (luma > maxL) maxL = luma
+                count++
+            }
+        }
+        return RegionStats(if (count == 0) 0.0 else sum / count, minL, maxL)
+    }
+
+    /**
+     * Verifies dark chrome stays dark (no white-block fallback) AND foreground icons inside
+     * the top-bar glass buttons maintain clear luminance contrast against their dark surface.
+     */
+    private fun assertDarkChromeContrast(bmp: Bitmap, scene: String) {
+        val topLeft = sampleRegion(bmp, 0.03f, 0.005f, 0.17f, 0.09f)
+        val topRight = sampleRegion(bmp, 0.83f, 0.005f, 0.97f, 0.09f)
+        val composer = sampleRegion(bmp, 0.18f, 0.88f, 0.78f, 0.96f)
+
+        assertTrue("$scene top-left glass surface is too bright: mean=${topLeft.mean}", topLeft.mean < 0.35)
+        assertTrue("$scene top-right glass surface is too bright: mean=${topRight.mean}", topRight.mean < 0.35)
+        assertTrue("$scene composer surface is too bright: mean=${composer.mean}", composer.mean < 0.35)
+
+        val leftSpread = topLeft.max - topLeft.min
+        val rightSpread = topRight.max - topRight.min
+        assertTrue("$scene top-left icon lacks foreground/background contrast: spread=$leftSpread (min=${topLeft.min}, max=${topLeft.max})", leftSpread > 0.45)
+        assertTrue("$scene top-right icon lacks foreground/background contrast: spread=$rightSpread (min=${topRight.min}, max=${topRight.max})", rightSpread > 0.45)
     }
 
     private fun renderHome(dark: Boolean, shot: String, fontScale: Float = 1f): Bitmap {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             val baseDensity = LocalDensity.current
-            CompositionLocalProvider(
-                LocalTint provides Tint(dark),
-                LocalNames provides rememberNames(),
-                LocalDensity provides Density(baseDensity.density, fontScale = fontScale),
-            ) {
-                ChatPage(StaticSession(), "zh", null)
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(
+                    LocalNames provides rememberNames(),
+                    LocalDensity provides Density(baseDensity.density, fontScale = fontScale),
+                ) {
+                    ChatPage(StaticSession(), "zh", null)
+                }
             }
         }
         return capture(shot)
@@ -156,11 +165,10 @@ class DirectionGateShotsTest {
         )
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            CompositionLocalProvider(
-                LocalTint provides Tint(dark),
-                LocalNames provides rememberNames(),
-            ) {
-                ChatPage(StaticSession(rows), "zh", null)
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(LocalNames provides rememberNames()) {
+                    ChatPage(StaticSession(rows), "zh", null)
+                }
             }
         }
         return capture(shot)
@@ -169,11 +177,10 @@ class DirectionGateShotsTest {
     private fun renderSettings(dark: Boolean, shot: String): Bitmap {
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            CompositionLocalProvider(
-                LocalTint provides Tint(dark),
-                LocalNames provides rememberNames(),
-            ) {
-                SettingsScreen(onClose = {}, onWelcome = {})
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(LocalNames provides rememberNames()) {
+                    SettingsScreen(onClose = {}, onWelcome = {})
+                }
             }
         }
         return capture(shot)
@@ -185,7 +192,7 @@ class DirectionGateShotsTest {
 
     @Test fun directionHomeDark() {
         val bmp = renderHome(dark = true, shot = "direction-home-dark")
-        assertDarkChromeNotWhite(bmp, "direction-home-dark")
+        assertDarkChromeContrast(bmp, "direction-home-dark")
     }
 
     @Test fun directionHome2x() {
@@ -198,7 +205,7 @@ class DirectionGateShotsTest {
 
     @Test fun directionChatTaskDark() {
         val bmp = renderChatTask(dark = true, shot = "direction-chat-task-dark")
-        assertDarkChromeNotWhite(bmp, "direction-chat-task-dark")
+        assertDarkChromeContrast(bmp, "direction-chat-task-dark")
     }
 
     @Test fun directionSettingsLight() {

@@ -173,21 +173,22 @@ private fun ScheduleList(tasks: ScheduledTasks?, apps: List<dev.pocketagent.trig
     }
 }
 
-/** No plans yet: say that this is normal and how one is made — in the conversation, by saying when. */
+/** No plans yet: unified empty state component. */
 @Composable
 private fun EmptySchedules(onNew: (() -> Unit)?) {
     val t = tint
-    Column(Modifier.fillMaxWidth().padding(top = 72.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(56.dp).clip(CircleShape).background(t.blue.copy(alpha = .12f)), contentAlignment = Alignment.Center) {
-            ClockMark(t.blueText)
-        }
-        Spacer(Modifier.height(4.dp))
-        BasicText(stringResource(R.string.schedules_empty), style = TextStyle(color = t.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold))
-        BasicText(stringResource(R.string.schedules_empty_hint), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, lineHeight = 20.sp,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center))
-        if (onNew != null) { Spacer(Modifier.height(16.dp)); MainButton(stringResource(R.string.plan_new), onClick = onNew) }
-    }
+    dev.pocketagent.appui.ui.kit.MiodoEmptyState(
+        title = stringResource(R.string.schedules_empty),
+        message = stringResource(R.string.schedules_empty_hint),
+        modifier = Modifier.padding(top = 72.dp),
+        leading = {
+            Box(Modifier.size(56.dp).clip(CircleShape).background(t.blue.copy(alpha = .12f)), contentAlignment = Alignment.Center) {
+                ClockMark(t.blueText)
+            }
+        },
+        actionLabel = if (onNew != null) stringResource(R.string.plan_new) else null,
+        onAction = onNew,
+    )
 }
 
 /** A clock face drawn with two hands: the glyph set has no clock, and a drawing this small does not need one. */

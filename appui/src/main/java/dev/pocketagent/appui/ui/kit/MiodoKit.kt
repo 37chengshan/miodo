@@ -185,60 +185,6 @@ fun StatusLine(
     }
 }
 
-enum class ApprovalRecordStatus { Asking, Allowed, Refused, Expired }
-
-/**
- * Compact 16dp inline approval history record for the conversation stream (Poki pattern):
- * keeps a clear audit trail of approvals without polluting assistant message bubbles.
- */
-@Composable
-fun ApprovalRecordCard(
-    actionLabel: String,
-    statusLabel: String,
-    status: ApprovalRecordStatus,
-    modifier: Modifier = Modifier,
-    detail: String? = null,
-) {
-    val t = tint
-    val shape = RoundedCornerShape(Radius.group)
-    val (badgeInk, badgeGround, dot) = when (status) {
-        ApprovalRecordStatus.Asking -> Triple(t.amberInk, t.amberSoft, t.amber)
-        ApprovalRecordStatus.Allowed -> Triple(t.green, t.green.copy(alpha = 0.14f), t.green)
-        ApprovalRecordStatus.Refused -> Triple(t.redInk, t.red.copy(alpha = 0.14f), t.red)
-        ApprovalRecordStatus.Expired -> Triple(t.secondaryLabel, t.tertiaryFill, t.tertiaryLabel)
-    }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .solidCard(shape)
-            .padding(horizontal = Space.m, vertical = Space.s),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.m),
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xxs)) {
-            BasicText(
-                text = actionLabel,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = TextStyle(
-                    color = t.label,
-                    fontSize = IosType.footnote,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-            )
-            if (!detail.isNullOrBlank()) {
-                BasicText(
-                    text = detail,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption),
-                )
-            }
-        }
-        MiodoPill(text = statusLabel, ink = badgeInk, ground = badgeGround, dotColor = dot)
-    }
-}
-
 /**
  * Unified empty state (ContentUnavailableView pattern) for Drawer, Schedules, and Folders pages:
  * optional leading visual (icon or mascot), centred copy, and optional primary action button.

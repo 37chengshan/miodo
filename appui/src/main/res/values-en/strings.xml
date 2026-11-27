@@ -119,6 +119,7 @@
     <string name="settings_section_preferences">Preferences</string>
     <string name="settings_section_about">About</string>
     <string name="settings_status_fix">Fix</string>
+    <string name="cd_remove_attachment">Remove attachment</string>
     <string name="settings_all_set">Ready</string>
     <string name="settings_missing">%1$d to go</string>
     <string name="settings_model">Model &amp; key</string>

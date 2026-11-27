@@ -689,14 +689,22 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                         dev.pocketagent.agent.ScreenActual.Main -> R.string.mode_now_main
                         else -> null
                     }
-                    if (ui.busy && label != null) BasicText(stringResource(label),
-                        Modifier.padding(start = COMPOSER_EDGE, bottom = 4.dp),
-                        style = TextStyle(color = tint.secondaryLabel, fontSize = IosType.footnote))
+                    if (ui.busy && label != null) {
+                        dev.pocketagent.appui.ui.kit.StatusLine(
+                            text = stringResource(label),
+                            kind = dev.pocketagent.appui.ui.kit.StatusLineKind.Info,
+                            modifier = Modifier.padding(bottom = Space.xs),
+                        )
+                    }
                 }
-                JumpToBottom(visible = jump.value != null, unseen = jump.value?.unseen == true, modifier = Modifier.padding(end = COMPOSER_EDGE, bottom = 4.dp)) { jump.value?.go?.invoke() }
+                JumpToBottom(visible = jump.value != null, unseen = jump.value?.unseen == true, modifier = Modifier.padding(end = COMPOSER_EDGE, bottom = Space.xs)) { jump.value?.go?.invoke() }
             }
-            if (attachmentProblem) BasicText(stringResource(R.string.plus_read_failed),
-                Modifier.padding(horizontal = COMPOSER_EDGE), style = TextStyle(color = tint.red, fontSize = IosType.footnote))
+            if (attachmentProblem) {
+                dev.pocketagent.appui.ui.kit.StatusLine(
+                    text = stringResource(R.string.plus_read_failed),
+                    kind = dev.pocketagent.appui.ui.kit.StatusLineKind.Failed,
+                )
+            }
             Composer(draft, { draft = it }, busy = ui.busy, canQueue = canQueue, backdrop = backdrop,
                 waiting = waitingOwner != null || ui.waiting != null || degrade?.asksMain == true,
                 hintOverride = waitingOwner?.takeIf { WaitingForOwner.Action.Answer in it.actions }?.let { stringResource(R.string.owner_answer_hint) },
