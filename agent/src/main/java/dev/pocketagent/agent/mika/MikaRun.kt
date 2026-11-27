@@ -95,6 +95,14 @@ internal class MikaRun(
         val turnSource: MikaTurnSource? = null,
         /** The loop's step budget, so a run that spent it can say so in its ending. */
         val maxSteps: Int = MAX_STEPS_FOR_OPTIONS,
+        /**
+         * F5C item 6: where a Mika observation's raw → filtered → prompt row goes.
+         *
+         * The session passes F2's writer (the one the old loop writes through), so a Mika run's observations land in
+         * the same `observe-trace.jsonl` under the same stamp. Null — a release build, or a test that does not want
+         * a file — writes nothing.
+         */
+        val observeTrace: dev.pocketagent.agent.display.ObserveTraceWriter? = null,
     )
 
     /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
@@ -146,6 +154,19 @@ internal class MikaRun(
     private val started = AtomicBoolean(false)
     private val stopping = AtomicBoolean(false)
 
+    /**
+     * F5C item 6: the last observation the port was handed, for the observe trace.
+     *
+     * The port is where the loop reads the screen, so this is the same frame the model acted on. Written by the
+     * port's own `observe` lambda (which runs on the loop's coroutine) and read when that read's tool result comes
+     * back, so the trace's three stages belong to one read rather than to whatever the screen is doing now.
+     */
+    @Volatile
+    private var lastRead: dev.pocketagent.contracts.Observation? = null
+
+    /** F5C item 6: writes this run's observation rows, one per read whose tool result reaches the bridge. */
+    private val observeTrace = MikaObserveTrace(options.observeTrace)
+
     /** What the run ended with, once it has. Read by an inline caller that wanted the outcome, not a handle. */
     @Volatile
     private var finished: Finished? = null
@@ -159,7 +180,7 @@ internal class MikaRun(
             packageName = options.pkg,
             runId = options.runId,
             clock = options.clock,
-            observe = { boundObservation(options) },
+            observe = { boundObservation(options).also { lastRead = it; observeTrace.read(it) } },
             latestStamp = { options.latestStamp() },
             onAction = { action -> publishAction(action) },
         )
@@ -186,7 +207,7 @@ internal class MikaRun(
             packageName = options.pkg,
             runId = options.runId,
             clock = options.clock,
-            observe = { boundObservation(options) },
+            observe = { boundObservation(options).also { lastRead = it; observeTrace.read(it) } },
             latestStamp = { options.latestStamp() },
             onAction = { action -> publishAction(action) },
         )
@@ -302,6 +323,12 @@ internal class MikaRun(
                     if (e.step > 0) publishThought(e.step)
                 }
                 is RunEvent.ToolResult -> {
+                    // F5C item 6: one row per observation, at the moment the read's result reaches the model's
+                    // history. The observation is the one the port handed the loop and the JSON is what the model
+                    // got, so the three stages belong to one read and share its stamp.
+                    // The trace takes the clipped JSON on purpose: a second clip here would make the file's prompt
+                    // stage differ from what was sent.
+                    observeTrace.result(tool = e.tool, resultJson = e.resultJson)
                     // The result's own callId is the model's id (Mika's ToolResult carries it). A result without one
                     // — a batch child, an old record — cannot be paired by id; the tool name is then the only key
                     // there is, and using it keeps such a result on the card instead of dropping it.

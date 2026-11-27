@@ -2562,6 +2562,8 @@ class EngineSession(
         runId: String,
         plan: AgentPlan,
         goal: String,
+        /** The lease this run's display was registered with, for the observe trace; null on the owner's screen. */
+        leaseId: String? = null,
     ): suspend (String, dev.pocketagent.engine.ApprovalEngine, Int) -> dev.pocketagent.agent.mika.MikaRun.Finished {
         return { userText, engine, displayId ->
             val ledger = dev.pocketagent.agent.runui.TaskRunHold.current()
@@ -2607,6 +2609,17 @@ class EngineSession(
                     engine = engine,
                     latestStamp = { engine.latestStampForRun() },
                     turnSource = turns,
+                    // F5C item 6: the same F2 sink and the same one-shot capture hand-over the old loop writes
+                    // through, so a Mika run's observations land in the one observe-trace file under their own
+                    // stamp. `takeTrace` is one-shot: the writer takes the capture this read produced.
+                    observeTrace = engine()?.observeTrace?.takeIf { it.enabled }?.let { sink ->
+                        dev.pocketagent.agent.display.ObserveTraceWriter(
+                            trace = sink,
+                            runId = runId,
+                            takeCaptures = { engine()?.takeTrace().orEmpty() },
+                            lease = { leaseId },
+                        )
+                    },
                 ),
                 ledger = ledger,
             )
@@ -2891,7 +2904,7 @@ class EngineSession(
                         null
                     },
                     mikaRun = if (activeEngine == EngineChoice.Mika) {
-                        mikaRunFactory(runId = runId, plan = p, goal = userText)
+                        mikaRunFactory(runId = runId, plan = p, goal = userText, leaseId = screen.lease?.leaseId)
                     } else {
                         null
                     },
