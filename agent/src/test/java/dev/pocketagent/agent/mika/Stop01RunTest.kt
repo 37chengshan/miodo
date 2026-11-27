@@ -207,8 +207,8 @@ class Stop01RunTest {
                 engine = w.engine, displayId = display, packageName = "com.jingdong.app.mall",
                 runId = "run-1", clock = { w.wall }, observe = { w.current!! }, latestStamp = { null },
             )
-            runBlocking { port.snapshot() }
-            val actionThread = Thread { runBlocking { port.tapRef("n1", "3") } }
+            val read = runBlocking { port.snapshot() }
+            val actionThread = Thread { runBlocking { port.tapRef("@e1", read.snapshotId) } }
             actionThread.start()
             assertTrue("the input must reach the backend", w.commitStarted.await(5, java.util.concurrent.TimeUnit.SECONDS))
 

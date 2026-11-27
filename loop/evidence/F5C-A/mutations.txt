@@ -1,0 +1,16 @@
+# F5C-A mutations — each must turn a test red
+
+## M1: the alias table ignores snapshotId
+Change: `GateScreenPort.tapRef` looks the alias up in `current.byAlias` instead of `issued[snapshotId].byAlias`, and
+`lookup()` returns `current` for any requested id.
+Expected red: `aStaleSnapshotIdCommitsNothing`, `anAliasFromAnotherReadNamesTheOtherReadsRowNotThisOne`,
+`anUnknownSnapshotIdOrAliasCommitsNothing`.
+
+## M2: the hit-test picks the largest element
+Change: `controlAt` uses `maxByOrNull { area }`.
+Expected red: `theSmallestControlWinsNotTheLargestContainer`, `aPointTapAtTheRowsCentreHitsTheSameElementAsItsAlias`.
+
+## M3: toolCallId is the ref again
+Change: `submitTarget` sets `toolCallId = target.ref` and `actionId = "$runId-${target.ref}-${clock()}"`.
+Expected red: `twoTapsOnOneElementAreTwoDifferentCalls` (both ids become the row's ref, identical), and
+`withoutACallIdThePortStillNeverRepeatsOne`.

@@ -80,6 +80,13 @@ sealed interface RunEvent {
          * 改派掉的轻量模型回复和旧记录里没有。
          */
         val repliedAtMs: Long? = null,
+        /**
+         * 模型这步调用的 id;没调工具或旧记录里没有时为 null。
+         *
+         * 卡片按 id 把结果配回调用:只有工具名时,连着两次同名调用(同一行点两下)会互相覆盖。这条不改变任何执行,
+         * 只是把已经有的那个 id 写进事件里。
+         */
+        val toolCallId: String? = null,
     ) : RunEvent {
         /** 这次回复真的驱动了这一步(改派掉的轻量模型回复不算)。 */
         val acted: Boolean get() = role != "light_rejected"
