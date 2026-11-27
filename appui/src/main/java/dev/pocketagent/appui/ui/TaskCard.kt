@@ -99,7 +99,13 @@ val LocalFix = compositionLocalOf<((dev.pocketagent.appui.ui.Need) -> Unit)?> { 
 val LocalRunProgress = compositionLocalOf<dev.pocketagent.agent.display.RunProgress?> { null }
 
 @Composable
-fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null, fresh: Boolean = false) {
+fun TaskCard(
+    task: Row.Task,
+    lastFrame: dev.pocketagent.agent.LiveFrame? = null,
+    fresh: Boolean = false,
+    /** F4: the projected run for this row, when a producer feeds one. Null keeps the pre-F4 card exactly. */
+    projected: TaskRunCard? = null,
+) {
     val t = tint
     val reduce = rememberReducedMotion()
     val lift = remember(task.id) { Animatable(if (fresh && !reduce) 8f else 0f) }
@@ -110,20 +116,24 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
     LaunchedEffect(task.id, reduce) {
         if (reduce) opacity.snapTo(1f) else opacity.animateTo(1f, Physics.quick())
     }
-    val blue = task.state == TaskState.Running
-    val waits = task.state == TaskState.NeedsYou || task.state == TaskState.YourTurn
+    // F4: the projected phase wins when there is one, so an approval shows as a wait rather than a running clock.
+    val state = projectedState(task, projected)
+    val blue = state == TaskState.Running
+    val waits = state == TaskState.NeedsYou || state == TaskState.YourTurn
     val over = !blue && !waits
     var wasActive by remember(task.id) { mutableStateOf(!over) }
     SideEffect { if (!over) wasActive = true }
     var open by remember(task.id) { mutableStateOf<Boolean?>(null) }
-    val isOpen = blue || (open ?: (task.state == TaskState.Failed || task.state == TaskState.YourTurn ||
-        (task.state == TaskState.Stopped && task.steps.any { it.state == StepState.Done })))
+    val isOpen = blue || (open ?: (state == TaskState.Failed || state == TaskState.YourTurn ||
+        (state == TaskState.Stopped && task.steps.any { it.state == StepState.Done }) ||
+        // A projected card that is waiting has something to show even when the row has no steps yet.
+        (projected != null && waits)))
     val tone = if (blue) Tone.Blue else if (waits) Tone.Amber else Tone.Plain
     val ink = t.label
     val soft = t.secondaryLabel
     val shape = RoundedCornerShape(if (over) 18.dp else 22.dp)
     val needsYouCd = stringResource(R.string.needs_you)
-    val now by produceState(System.currentTimeMillis(), task.state) { while (blue || waits) { value = System.currentTimeMillis(); delay(1000) } } // clock: a 1 s ticker
+    val now by produceState(System.currentTimeMillis(), state) { while (blue || waits) { value = System.currentTimeMillis(); delay(1000) } } // clock: a 1 s ticker
 
     Column(
         Modifier.fillMaxWidth()
@@ -149,9 +159,9 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (over) 2.dp else 1.dp)) {
                 BasicText(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
-                val took = ((task.endedAt ?: now) - task.startedAt).coerceAtLeast(0) / 1000
+                val took = ((projected?.endedAtMs ?: task.endedAt ?: now) - task.startedAt).coerceAtLeast(0) / 1000
                 val clock = "%d:%02d".format(took / 60, took % 60)
-                val reasonText = task.reason
+                val reasonText = projected?.reason ?: task.reason
                 val progress = LocalRunProgress.current
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 val waitReason = progress?.reason?.takeIf { blue }
@@ -163,12 +173,12 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
                 val line: String = when {
                     // The reason leads: "the model service rejected the key" is the thing to read, and the
                     // old line ("Settings, not finished") repeated the title and explained nothing.
-                    reasonText != null && (task.state == TaskState.Failed || task.state == TaskState.Stopped ||
-                        task.state == TaskState.YourTurn) -> reasonText
+                    reasonText != null && (state == TaskState.Failed || state == TaskState.Stopped ||
+                        state == TaskState.YourTurn) -> reasonText
                     // A verified send leads its time.
-                    task.state == TaskState.Done -> stringResource(R.string.task_done_in, clock).let { took -> reasonText?.let { "$it · $took" } ?: took }
-                    task.state == TaskState.Failed -> stringResource(R.string.task_failed, task.app)
-                    task.state == TaskState.Stopped -> stringResource(R.string.task_stopped, task.app)
+                    state == TaskState.Done -> stringResource(R.string.task_done_in, clock).let { took -> reasonText?.let { "$it · $took" } ?: took }
+                    state == TaskState.Failed -> stringResource(R.string.task_failed, task.app)
+                    state == TaskState.Stopped -> stringResource(R.string.task_stopped, task.app)
                     // The title already names the app: the running line is the clock, led by what the run is waiting
                     // for when it waits (M02 — tt on the vivo: a card that only counted seconds while WeChat showed nothing).
                     else -> waitLine?.let { "$it · $clock" } ?: clock
@@ -218,8 +228,12 @@ fun TaskCard(task: Row.Task, lastFrame: dev.pocketagent.agent.LiveFrame? = null,
             }
         }
         // VD result (tt 2026-11-18): the last frame the agent saw, and a way to see it for real on this phone.
-        if (task.state == TaskState.Done && lastFrame != null) ResultFrame(task, lastFrame)
-        if (isOpen) {
+        if (state == TaskState.Done && lastFrame != null) ResultFrame(task, lastFrame)
+        // F4: when a producer feeds this row, the card is the plan, then the thought stream, then every tool call and
+        // what it really did — all from one run's event timeline, never from the row's own ad-hoc fields.
+        if (projected != null) {
+            if (isOpen) ProjectedBody(projected, tone, soft, reduce)
+        } else if (isOpen) {
             val showPlan = task.planSteps.isNotEmpty() && task.activity.isNotEmpty()
             if (showPlan) {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -429,4 +443,93 @@ private fun CardButton(text: String, ground: Color, ink: Color, modifier: Modifi
         .padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
         BasicText(text, style = TextStyle(color = ink, fontSize = IosType.body, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
     }
+}
+
+/**
+ * F4: the row state the card should show, given what the run projection knows.
+ *
+ * The projection is the truth when it exists — an approval is a wait even though the loop is "running", and a run
+ * that ended is over even if its row has not caught up. With no projection this is exactly the old behaviour, so a
+ * screen without a producer is unchanged.
+ */
+internal fun projectedState(task: Row.Task, projected: TaskRunCard?): TaskState = when (projected?.phase) {
+    TaskRunPhase.Working -> if (projected.approval != null) TaskState.NeedsYou else TaskState.Running
+    TaskRunPhase.Question -> TaskState.YourTurn
+    TaskRunPhase.Takeover, TaskRunPhase.Held -> TaskState.NeedsYou
+    TaskRunPhase.Result -> when (projected.result) {
+        RunResult.Done -> TaskState.Done
+        RunResult.Failed -> TaskState.Failed
+        RunResult.Stopped -> TaskState.Stopped
+        null -> task.state
+    }
+    null -> task.state
+}
+
+/**
+ * The plan, the thoughts and the tool calls, in that order (F4).
+ *
+ * The order is the answer to "what is this run doing": what it set out to do, what it is thinking now, and what it
+ * has actually done. Reversing them (tools first) makes a card that reads like a log rather than like a plan being
+ * carried out.
+ */
+@Composable
+private fun ProjectedBody(card: TaskRunCard, tone: Tone, soft: Color, reduce: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (card.plan.isNotEmpty()) {
+            BasicText(stringResource(R.string.run_ui_plan), style = TextStyle(color = soft, fontSize = IosType.footnote))
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                card.plan.forEachIndexed { i, line ->
+                    StepRow(line, card.stepStates.getOrNull(i)?.toStepState(), tone)
+                }
+            }
+        }
+        if (card.thoughts.isNotEmpty()) {
+            // The newest thought open, older ones collapsed: the stream is readable live and does not push the plan
+            // off the card. Reduced motion opens it straight away instead of growing the fold.
+            val newest = card.thoughts.last()
+            card.thoughts.dropLast(1).forEach { thought ->
+                ThoughtRow(thought.text, thought.atMs, thought.atMs.takeIf { thought.done }, expandedByDefault = false)
+            }
+            ThoughtRow(newest.text, newest.atMs, newest.atMs.takeIf { newest.done }, expandedByDefault = true)
+        }
+        if (card.tools.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                card.tools.forEach { tool ->
+                    BasicText(
+                        stringResource(toolLine(tool.outcome), tool.name, tool.summary),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            color = if (tool.outcome == ToolOutcome.Refused) soft else soft,
+                            fontSize = IosType.footnote,
+                        ),
+                    )
+                }
+            }
+        }
+        if (card.reason != null && card.phase == TaskRunPhase.Result) {
+            BasicText(card.reason, style = TextStyle(color = soft, fontSize = IosType.footnote))
+        }
+    }
+}
+
+/** A projected step state as the card's own type, so the same row composable draws both. */
+internal fun StepUiState.toStepState(): StepState = when (this) {
+    StepUiState.Pending -> StepState.Waiting
+    StepUiState.Current -> StepState.Current
+    StepUiState.Done -> StepState.Done
+    StepUiState.Failed -> StepState.Failed
+}
+
+/**
+ * One line per tool call: what was called, and which of the three things happened.
+ *
+ * The three are deliberately different sentences, not a tick and a cross: "sent, needs checking" is neither, and
+ * showing it as success is how an unconfirmed send reads as delivered.
+ */
+internal fun toolLine(outcome: ToolOutcome): Int = when (outcome) {
+    ToolOutcome.Committed -> R.string.run_ui_tool_committed
+    ToolOutcome.Uncertain -> R.string.run_ui_tool_uncertain
+    ToolOutcome.Refused -> R.string.run_ui_tool_refused
+    ToolOutcome.Running -> R.string.run_ui_tool_running
 }

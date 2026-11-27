@@ -4,6 +4,7 @@ import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.Step
 import dev.pocketagent.agent.StepState
 import dev.pocketagent.agent.TaskState
+import dev.pocketagent.appui.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

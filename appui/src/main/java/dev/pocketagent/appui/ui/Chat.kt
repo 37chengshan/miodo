@@ -101,12 +101,21 @@ private fun Mood.mascot() = when (this) {
 
 @Composable
 fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, initialDraft: String = "",
-    onMenu: () -> Unit = {}, onNew: () -> Unit = { session.reset() }, missing: List<Need> = emptyList(), fix: (Need) -> Unit = {}) {
+    onMenu: () -> Unit = {}, onNew: () -> Unit = { session.reset() }, missing: List<Need> = emptyList(),
+    /** F4: the runs' projections. Null keeps the page exactly as it was before F4 (the gate tests pass none). */
+    runProjection: TaskRunLedger? = null,
+    fix: (Need) -> Unit = {}) {
     // Set by the host when it can write the open conversation to disk; null in the gate tests.
     val saveNow = LocalSaveChat.current
     val t = tint
     // Compose observes the flow, not the getters on AgentSession: every read below goes through [ui].
     val ui by session.state.collectAsState()
+    // F4: one task card per projected run. A snapshot per composition is enough: the ledger is fed by the producer,
+    // which invalidates this page when it publishes (F5 owns that subscription).
+    val runCards = runProjection?.state?.collectAsState()?.value
+    val lastTaskRow = ui.rows.lastOrNull { it is Row.Task } as? Row.Task
+    val projected = runCards?.get(lastTaskRow?.id)
+    val runNow = runProjection?.clockMs() ?: System.currentTimeMillis()
     // VD-UI-ALIGN v1 A: until the first task, the three things VD needs show as one ready card instead of the notice.
     // Walkthrough 11-20: once the owner has said anything the page is a conversation, and the card (which took a third
     // of the screen) gives way to the one-line notice, even when no task has run yet (a schedule, a question).
@@ -451,8 +460,20 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             // composerH is the field alone; under it sit the gesture bar and 12 dp (C2), so the last row clears both.
             CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame, LocalFix provides fix, LocalRunProgress provides ui.progress) { Conversation(ui, pics, jump = jump, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
                 onReply = { id, text -> replyTo = id to text },
-                modelQuestion = waitingOwner?.takeIf { it.modelQuestion },
+                // F4: a projected question owns its bubble; the session's own question card stays as the fallback.
+                modelQuestion = waitingOwner?.takeIf { it.modelQuestion && projected?.question == null },
                 onChoice = session::answerOwner,
+                taskRuns = runCards.orEmpty(),
+                runQuestion = projected?.question,
+                runQuestionEnabled = projected?.question?.let {
+                    runProjection != null && TaskRunProjection.answerable(projected, it.requestId, runNow)
+                } == true,
+                onRunAnswer = { answer ->
+                    val q = projected?.question
+                    if (q != null && runProjection != null) {
+                        runProjection.respond(TaskRunCommand.Answer(RunRequestKey(projected.runId, q.requestId), answer))
+                    }
+                },
             ) }
         }
 
@@ -580,6 +601,22 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 }
             }
             // AUDIT-H #2: what the next send answers. It is a strip above the field, so the field keeps its place.
+            // F4: an approval is its own card, above the owner strip, and it is a decision — not a question.
+            projected?.approval?.let { approval ->
+                if (runProjection != null) {
+                    val key = RunRequestKey(projected.runId, approval.requestId)
+                    val live = TaskRunProjection.decidable(projected, approval.requestId, runNow)
+                    androidx.compose.runtime.key(key) {
+                        ApprovalAskCard(
+                            approval = approval,
+                            live = live,
+                            now = runNow,
+                            onDecide = { allow -> runProjection.respond(TaskRunCommand.Decide(key, allow)) },
+                            onCancel = { runProjection.respond(TaskRunCommand.Cancel(projected.runId)) },
+                        )
+                    }
+                }
+            }
             OwnerCard(waitingOwner?.takeUnless { it.modelQuestion }, handedOver,
                 onTakeOver = { offMain { if (session.takeOver()) handedOver = true } },
                 onHandled = { offMain { session.ownerHandled() } },
@@ -844,6 +881,11 @@ private fun Conversation(
     onReply: (Long, String) -> Unit = { _, _ -> },
     modelQuestion: WaitingForOwner? = null,
     onChoice: (Int, String) -> Unit = { _, _ -> },
+    /** F4: projected cards keyed by task row, and the run question that has pills under its own bubble. */
+    taskRuns: Map<Long, TaskRunCard> = emptyMap(),
+    runQuestion: RunQuestion? = null,
+    runQuestionEnabled: Boolean = false,
+    onRunAnswer: (String) -> Unit = {},
 ) {
     val list = rememberLazyListState()
     val rows = ui.rows
@@ -983,7 +1025,11 @@ private fun Conversation(
                             onReply = { onReply(row.id, row.text) },
                             onQuoteTap = { id -> jumpToQuote(id) },
                         )
-                        if (modelQuestion != null && row.id == rows.lastOrNull { it is Row.Assistant }?.id &&
+                        if (runQuestion != null && row.id == runQuestion.askerRowId &&
+                            row.text == runQuestion.modelWords) {
+                            // F4: the pills belong to the bubble that asked, and a closed question's pills do nothing.
+                            ModelAnswerChoices(runQuestion.options, enabled = runQuestionEnabled, choose = onRunAnswer)
+                        } else if (modelQuestion != null && row.id == rows.lastOrNull { it is Row.Assistant }?.id &&
                             row.text == modelQuestion.detail?.trim()) {
                             ModelAnswerChoices(modelQuestion.choices) { onChoice(modelQuestion.waitKey, it) }
                         }
@@ -991,6 +1037,7 @@ private fun Conversation(
                 }
                 is Row.Task -> TaskCard(
                     row, lastFrame = if (row.id == lastTaskId) LocalLiveFrame.current else null, fresh = row.id in fresh,
+                    projected = taskRuns[row.id],
                 )
                 is Row.Thought -> ThoughtRow(row.text, row.startedAt, row.endedAt)
             }
