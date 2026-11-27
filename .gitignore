@@ -10,4 +10,5 @@ m0c/e2e/emulator.log
 m0/t9a/out/
 m0/t9a/.venv/
 art/ref/
-art/mascot/appui/seed-model.properties
+art/mascot/
+appui/seed-model.properties
