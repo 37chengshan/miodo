@@ -185,14 +185,23 @@ class Chats(
 
 /** Drawer progress 0..1 lives in an Animatable so a drag can hold it anywhere and let go into a spring. */
 @Composable
-fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -> Unit, content: @Composable () -> Unit) {
-    val p = remember { Animatable(if (open) 1f else 0f) }
+fun DrawerHost(
+    open: Boolean,
+    onOpen: (Boolean) -> Unit,
+    panel: @Composable () -> Unit,
+    initialProgress: Float? = null,
+    content: @Composable () -> Unit,
+) {
+    val t = tint
+    val p = remember { Animatable(initialProgress ?: if (open) 1f else 0f) }
     val scope = rememberCoroutineScope()
     val reduce = rememberReducedMotion()
     // A flick hands its speed to the spring that finishes it (progress units per second).
     var flingV by remember { mutableFloatStateOf(0f) }
     val settle = remember { Physics.drawer(0.0005f) }
+    var seeded by remember { mutableStateOf(initialProgress != null) }
     LaunchedEffect(open, reduce) {
+        if (seeded) { seeded = false; return@LaunchedEffect }
         val velocity = flingV
         flingV = 0f
         val target = if (open) 1f else 0f
@@ -283,6 +292,8 @@ fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -
             val handle by remember(open, reduce) { derivedStateOf { !reduce && (open || p.value > 0.01f) } }
             if (handle) Box(
                 Modifier.fillMaxSize()
+                    .graphicsLayer { alpha = p.value.coerceIn(0f, 1f) }
+                    .background(Color.Black.copy(alpha = if (t.dark) 0.20f else 0.08f))
                     .clickable(remember { MutableInteractionSource() }, null) { onOpen(false) },
             )
         }

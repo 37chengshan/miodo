@@ -46,7 +46,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.graphicsLayer
 import dev.pocketagent.appui.R
+import dev.pocketagent.appui.glass.pressableScale
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import dev.pocketagent.voice.AsrError
 import dev.pocketagent.voice.Recorder
@@ -98,7 +101,7 @@ fun RecordingBar(
     Row(
         modifier.fillMaxWidth().heightIn(min = 44.dp).semantics(mergeDescendants = true) { contentDescription = barLabel },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.s),
     ) {
         // Delete: throws the recording away and puts the old draft back (the caller kept it). Enabled in every
         // phase — a failure with no way out left the composer unusable, even after granting the permission elsewhere.
@@ -106,12 +109,17 @@ fun RecordingBar(
             t.tertiaryFill, t.label, 36.dp, enabled = true, onClick = onDelete)
         when (phase) {
             is BarPhase.Recording -> {
+                val dotAlpha = if (reduce) 1f else rememberInfiniteTransition(label = "recDot")
+                    .animateFloat(0.35f, 1f, infiniteRepeatable(tween(800, easing = LinearEasing), RepeatMode.Reverse), label = "rd").value // ambient: recording dot
                 val elapsed = stringResource(R.string.voice_bar_elapsed, barClock(phase.elapsedMs))
-                BasicText(
-                    barClock(phase.elapsedMs),
-                    Modifier.clearAndSetSemantics { contentDescription = elapsed },
-                    style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(Space.s).graphicsLayer { alpha = dotAlpha }.clip(CircleShape).background(t.red))
+                    BasicText(
+                        barClock(phase.elapsedMs),
+                        Modifier.clearAndSetSemantics { contentDescription = elapsed },
+                        style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                    )
+                }
                 Wave(1f, Modifier.weight(1f)) { phase.level }
                 BarAction(Glyph.Stop, stringResource(R.string.voice_bar_stop), t.solid, t.onSolid, 36.dp, onClick = onStop)
                 BarAction(Glyph.ArrowUp, stringResource(R.string.voice_bar_send), t.blue, Color.White, 36.dp, onClick = onSend)
@@ -162,8 +170,9 @@ private fun Wave(scale: Float, modifier: Modifier, level: () -> Float) {
 @Composable
 private fun BarAction(glyph: Glyph, label: String, ground: Color, ink: Color, size: androidx.compose.ui.unit.Dp, enabled: Boolean = true, onClick: () -> Unit) {
     val t = tint
-    Box(Modifier.size(size).clip(CircleShape).background(if (enabled) ground else t.tertiaryFill)
-        .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
+    val source = remember { MutableInteractionSource() }
+    Box(Modifier.size(size).pressableScale(source, shape = CircleShape).clip(CircleShape).background(if (enabled) ground else t.tertiaryFill)
+        .clickable(source, null, enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
         GlyphIcon(glyph, if (enabled) ink else t.tertiaryLabel, size = size * 0.46f, weight = 2.3.dp)
     }

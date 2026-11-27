@@ -30,21 +30,27 @@ import dev.pocketagent.agent.Step
 import dev.pocketagent.agent.StepState
 import dev.pocketagent.agent.TaskState
 import dev.pocketagent.agent.Waiting
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import dev.pocketagent.appui.glass.Shaders
 import dev.pocketagent.appui.ui.ApprovalCard
+import dev.pocketagent.appui.ui.BarPhase
 import dev.pocketagent.appui.ui.CallUi
 import dev.pocketagent.appui.ui.ChatPage
 import dev.pocketagent.appui.ui.Chats
+import dev.pocketagent.appui.ui.Composer
+import dev.pocketagent.appui.ui.DrawerHost
 import dev.pocketagent.appui.ui.DrawerPanel
 import dev.pocketagent.appui.ui.LiveCapsule
 import dev.pocketagent.appui.ui.LiveMiniWindow
 import dev.pocketagent.appui.ui.LiveStatus
 import dev.pocketagent.appui.ui.LocalNames
 import dev.pocketagent.appui.ui.MiodoTheme
+import dev.pocketagent.appui.ui.RecordingBar
 import dev.pocketagent.appui.ui.SavedChat
 import dev.pocketagent.appui.ui.SettingsScreen
 import dev.pocketagent.appui.ui.Space
 import dev.pocketagent.appui.ui.VoiceCallContent
+import dev.pocketagent.appui.ui.Welcome
 import dev.pocketagent.appui.ui.rememberNames
 import dev.pocketagent.appui.ui.tint
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -324,10 +330,125 @@ class DirectionGateShotsTest {
         compose.onNodeWithText(missingSub, substring = true).assertExists()
     }
 
+    private fun renderWelcome(dark: Boolean, shot: String): Bitmap {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(LocalNames provides rememberNames()) {
+                    Welcome(onDone = {}, openModel = {})
+                }
+            }
+        }
+        return capture(shot)
+    }
+
+    private fun renderDrawerDrag(dark: Boolean, shot: String): Bitmap {
+        val now = System.currentTimeMillis()
+        val chats = Chats().apply {
+            list.add(SavedChat(1L, "帮我看看当前连的是哪个 Wi-Fi", now - 120_000L, listOf(Row.User(1L, "帮我看看当前连的是哪个 Wi-Fi"))))
+            list.add(SavedChat(2L, "用微信告诉小雨我七点到家", now - 86_400_000L, listOf(Row.User(2L, "用微信告诉小雨我七点到家"))))
+        }
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(LocalNames provides rememberNames()) {
+                    DrawerHost(
+                        open = false,
+                        onOpen = {},
+                        initialProgress = 0.55f,
+                        panel = { DrawerPanel(chats, onPick = {}, onNew = {}, onDelete = {}, onSettings = {}, onSchedules = {}) },
+                    ) {
+                        ChatPage(StaticSession(), "zh", null)
+                    }
+                }
+            }
+        }
+        return capture(shot)
+    }
+
+    private fun renderComposerStates(dark: Boolean, shot: String): Bitmap {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(LocalNames provides rememberNames()) {
+                    val backdrop = rememberLayerBackdrop()
+                    Column(
+                        Modifier.fillMaxSize().background(tint.page).padding(vertical = Space.xxl),
+                        verticalArrangement = Arrangement.spacedBy(Space.l),
+                    ) {
+                        // 1. Ready to send (typed draft)
+                        Composer(
+                            draft = "帮我查一下今天的快递到哪了",
+                            onDraft = {},
+                            busy = false,
+                            backdrop = backdrop,
+                            attachments = emptyList(),
+                            onAttach = {},
+                            onRemove = {},
+                            send = {},
+                            stop = {},
+                            talk = {},
+                        )
+                        // 2. Busy / sending (stop button + flowing edge)
+                        Composer(
+                            draft = "",
+                            onDraft = {},
+                            busy = true,
+                            backdrop = backdrop,
+                            attachments = emptyList(),
+                            onAttach = {},
+                            onRemove = {},
+                            send = {},
+                            stop = {},
+                            talk = {},
+                        )
+                        // 3. Disabled voice-call button (voiceCallBusy)
+                        Composer(
+                            draft = "",
+                            onDraft = {},
+                            busy = false,
+                            backdrop = backdrop,
+                            attachments = emptyList(),
+                            onAttach = {},
+                            onRemove = {},
+                            send = {},
+                            stop = {},
+                            talk = {},
+                            onVoiceCall = {},
+                            voiceCallBusy = "录音条正拿着麦克风",
+                        )
+                        // 4. Recording bar (active capture)
+                        Box(Modifier.padding(horizontal = Space.l)) {
+                            RecordingBar(
+                                phase = BarPhase.Recording(elapsedMs = 12_000L, level = 0.65f),
+                                onDelete = {},
+                                onStop = {},
+                                onSend = {},
+                                onSettings = {},
+                            )
+                        }
+                        // 5. Recording bar (permission / failure state)
+                        Box(Modifier.padding(horizontal = Space.l)) {
+                            RecordingBar(
+                                phase = BarPhase.Failed("没有麦克风权限", needsSettings = true),
+                                onDelete = {},
+                                onStop = {},
+                                onSend = {},
+                                onSettings = {},
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return capture(shot)
+    }
+
     @Test fun directionSettingsLight() {
         renderSettings(dark = false, shot = "direction-settings-light")
         assertSettingsHonestIncomplete("已就绪", "还差")
         compose.onNodeWithText("去修复").assertExists()
+        compose.onNodeWithText("Momo").assertExists()
     }
 
     @Test fun directionSettingsDark() {
@@ -352,10 +473,15 @@ class DirectionGateShotsTest {
 
     @Test fun directionDrawerLight() {
         renderDrawer(dark = false, shot = "direction-drawer-light")
+        compose.onNodeWithText("Momo").assertExists()
     }
 
     @Test fun directionDrawerDark() {
         renderDrawer(dark = true, shot = "direction-drawer-dark")
+    }
+
+    @Test fun directionDrawerDragLight() {
+        renderDrawerDrag(dark = false, shot = "direction-drawer-drag-light")
     }
 
     @Test fun directionLiveLight() {
@@ -368,9 +494,31 @@ class DirectionGateShotsTest {
 
     @Test fun directionVoiceLight() {
         renderVoice(dark = false, shot = "direction-voice-light")
+        compose.onNodeWithText("Momo 在说").assertExists()
+        assertTrue(
+            "Voice status must use companion name, not app name",
+            compose.onAllNodesWithText("喵办在说").fetchSemanticsNodes().isEmpty(),
+        )
     }
 
     @Test fun directionVoiceDark() {
         renderVoice(dark = true, shot = "direction-voice-dark")
+    }
+
+    @Test fun directionWelcomeLight() {
+        renderWelcome(dark = false, shot = "direction-welcome-light")
+        compose.onNodeWithText("你好，我是Momo").assertExists()
+    }
+
+    @Test fun directionWelcomeDark() {
+        renderWelcome(dark = true, shot = "direction-welcome-dark")
+    }
+
+    @Test fun directionComposerStatesLight() {
+        renderComposerStates(dark = false, shot = "direction-composer-states-light")
+    }
+
+    @Test fun directionComposerStatesDark() {
+        renderComposerStates(dark = true, shot = "direction-composer-states-dark")
     }
 }

@@ -588,8 +588,8 @@ fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Column(Modifier.fillMaxSize().background(t.page).statusBarsPadding().navigationBarsPadding()) {
         Box(Modifier.fillMaxWidth().height(52.dp)) {
-            if (!last) BasicText(stringResource(R.string.names_skip), Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).clip(CircleShape)
-                .clickable(role = Role.Button, onClick = onDone).padding(horizontal = 12.dp, vertical = 10.dp),
+            if (!last) BasicText(stringResource(R.string.names_skip), Modifier.align(Alignment.CenterEnd).padding(end = Space.s).clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onDone).padding(horizontal = Space.m, vertical = 10.dp),
                 style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body))
         }
         HorizontalPager(pager, Modifier.weight(1f)) { i ->
@@ -597,32 +597,32 @@ fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
                 val p = pages[i]
                 // Each page settles in as it arrives: the picture lifts a little, the words follow.
                 val near = 1f - kotlin.math.abs(pager.currentPage - i + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
-                Column(Modifier.fillMaxSize().padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Column(Modifier.fillMaxSize().padding(horizontal = Space.x3), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     PocketPicture(p.face, 148.dp, Modifier.graphicsLayer { translationY = (1f - near) * 24.dp.toPx(); alpha = .4f + .6f * near })
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(Space.xxl))
                     BasicText(stringResource(p.title, agentName()), style = TextStyle(color = t.label, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(Space.m))
                     BasicText(stringResource(p.body), Modifier.graphicsLayer { alpha = near },
                         style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body, lineHeight = 22.sp, textAlign = TextAlign.Center))
                 }
             } else {
-                Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.Center) {
-                    BasicText(stringResource(R.string.welcome_4_title), Modifier.padding(horizontal = 16.dp),
+                Column(Modifier.fillMaxSize().padding(horizontal = Space.l), verticalArrangement = Arrangement.Center) {
+                    BasicText(stringResource(R.string.welcome_4_title), Modifier.padding(horizontal = Space.l),
                         style = TextStyle(color = t.label, fontSize = 22.sp, fontWeight = FontWeight.SemiBold))
-                    Spacer(Modifier.height(6.dp))
-                    BasicText(stringResource(R.string.welcome_4_body), Modifier.padding(horizontal = 16.dp),
+                    Spacer(Modifier.height(Space.s))
+                    BasicText(stringResource(R.string.welcome_4_body), Modifier.padding(horizontal = Space.l),
                         style = TextStyle(color = t.secondaryLabel, fontSize = IosType.body, lineHeight = 21.sp))
                     Section { NeedRows(missing, fix) }
                 }
             }
         }
-        Row(Modifier.align(Alignment.CenterHorizontally).padding(vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(Modifier.align(Alignment.CenterHorizontally).padding(vertical = Space.l), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             repeat(pages.size + 1) { i ->
-                val on by animateFloatAsState(if (pager.currentPage == i) 1f else 0f, spring(1f, 500f), label = "dot")
+                val on by animateFloatAsState(if (pager.currentPage == i) 1f else 0f, Physics.press(), label = "dot")
                 Box(Modifier.height(7.dp).width((7 + 11 * on).dp).clip(CircleShape).background(if (on > .5f) t.label else t.tertiaryLabel))
             }
         }
-        MainButton(stringResource(if (last) R.string.welcome_start else R.string.welcome_next), Modifier.padding(horizontal = 24.dp).padding(bottom = 12.dp)) {
+        MainButton(stringResource(if (last) R.string.welcome_start else R.string.welcome_next), Modifier.padding(horizontal = Space.xxl).padding(bottom = Space.m)) {
             if (last) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm); onDone() } else scope.launch { pager.animateScrollToPage(pager.currentPage + 1, animationSpec = Physics.page()) }
         }
     }
