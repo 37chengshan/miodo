@@ -9,10 +9,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -417,8 +420,8 @@ class DirectionGateShotsTest {
                             onVoiceCall = {},
                             voiceCallBusy = "录音条正拿着麦克风",
                         )
-                        // 4. Recording bar (active capture)
-                        Box(Modifier.padding(horizontal = Space.l)) {
+                        // 4. Recording bar (active capture inside composer capsule)
+                        Box(Modifier.padding(horizontal = Space.l).clip(RoundedCornerShape(24.dp)).background(tint.card).padding(horizontal = Space.s, vertical = Space.xs)) {
                             RecordingBar(
                                 phase = BarPhase.Recording(elapsedMs = 12_000L, level = 0.65f),
                                 onDelete = {},
@@ -427,8 +430,8 @@ class DirectionGateShotsTest {
                                 onSettings = {},
                             )
                         }
-                        // 5. Recording bar (permission / failure state)
-                        Box(Modifier.padding(horizontal = Space.l)) {
+                        // 5. Recording bar (permission / failure state inside composer capsule)
+                        Box(Modifier.padding(horizontal = Space.l).clip(RoundedCornerShape(24.dp)).background(tint.card).padding(horizontal = Space.s, vertical = Space.xs)) {
                             RecordingBar(
                                 phase = BarPhase.Failed("没有麦克风权限", needsSettings = true),
                                 onDelete = {},
@@ -505,9 +508,21 @@ class DirectionGateShotsTest {
         renderVoice(dark = true, shot = "direction-voice-dark")
     }
 
+    private fun renderAppearance(dark: Boolean, shot: String): Bitmap {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(LocalNames provides rememberNames()) {
+                    SettingsScreen(onClose = {}, onWelcome = {}, startAt = "appearance")
+                }
+            }
+        }
+        return capture(shot)
+    }
+
     @Test fun directionWelcomeLight() {
         renderWelcome(dark = false, shot = "direction-welcome-light")
-        compose.onNodeWithText("你好，我是Momo").assertExists()
+        compose.onNodeWithText("你好，我是 Momo").assertExists()
     }
 
     @Test fun directionWelcomeDark() {
@@ -520,5 +535,16 @@ class DirectionGateShotsTest {
 
     @Test fun directionComposerStatesDark() {
         renderComposerStates(dark = true, shot = "direction-composer-states-dark")
+    }
+
+    @Test fun directionAppearanceLight() {
+        renderAppearance(dark = false, shot = "direction-appearance-light")
+        listOf("Momo", "Berry", "Maple", "Cocoa").forEach { name ->
+            compose.onNodeWithText(name).assertExists()
+        }
+    }
+
+    @Test fun directionAppearanceDark() {
+        renderAppearance(dark = true, shot = "direction-appearance-dark")
     }
 }
