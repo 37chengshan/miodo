@@ -105,6 +105,11 @@ class GroundingTest {
         val timed = ledger("com.x" to "交易 08:15\u00A0123元").checkable()
         assertEquals(Grounding.Verdict.Unverified, Grounding.check("金额15123元", timed).verdict)
         assertEquals(Grounding.Verdict.Verified, Grounding.check("金额123元", timed).verdict)
+        for (labelled in listOf("金额:12\u202F345元", "金额：１２\u202F３４５元")) {
+            val screens = ledger("com.x" to labelled).checkable()
+            assertEquals(Grounding.Verdict.Verified, Grounding.check("金额12345元", screens).verdict, labelled)
+            assertEquals(Grounding.Verdict.Unverified, Grounding.check("金额345元", screens).verdict, labelled)
+        }
         val raw = Grounding.Claim("1\u202F234元", Grounding.Claim.Kind.NUMBER)
         assertTrue(Grounding.appearsIn(raw, "1\u202F234元"))
     }

@@ -69,9 +69,10 @@ object Grounding {
      * "234元"). Read before folding, which turns those spaces into plain ones; a plain space is a field boundary
      * ("08:15 123元" is a time and an amount, whichever space separates them).
      */
-    // Any decimal digit (full-width too: folding comes after), and never the space after a time's minutes.
+    // Any decimal digit (full-width too: folding comes after), and never the space after a time's minutes (an hour,
+    // a colon, two digits: a label's colon before a group, "金额:12 345元", is not a time).
     private val GROUP_SPACE =
-        Regex("(?<=\\p{Nd})(?<![:：]\\p{Nd}{2})[\u00A0\u202F\u2009](?=\\p{Nd}{3}(?!\\p{Nd}))")
+        Regex("(?<=\\p{Nd})(?<!\\p{Nd}[:：]\\p{Nd}{2})[\u00A0\u202F\u2009](?=\\p{Nd}{3}(?!\\p{Nd}))")
     private fun numberText(text: String): String = fold(GROUP_SPACE.replace(text, ","))
 
     /** The value, so "1.2" and "1.20" are the same claim. */
