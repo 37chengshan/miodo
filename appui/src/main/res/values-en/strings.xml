@@ -322,7 +322,7 @@
     <string name="plan_new">New scheduled task</string>
     <string name="plan_edit">Edit scheduled task</string>
     <string name="plan_edit_short">Edit</string>
-    <string name="plan_app_any">Any app</string>
+    <string name="plan_app_any">Any App</string>
     <string name="plan_app_any_sub">It decides which one to use</string>
     <string name="plan_say">What to do, such as “check for new deliveries”</string>
     <string name="plan_say_reminder">What to remind you of</string>

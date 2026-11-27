@@ -323,7 +323,7 @@
     <string name="plan_new">新建定时任务</string>
     <string name="plan_edit">编辑定时任务</string>
     <string name="plan_edit_short">编辑</string>
-    <string name="plan_app_any">不指定 app</string>
+    <string name="plan_app_any">不指定 App</string>
     <string name="plan_app_any_sub">由它自己判断用哪个</string>
     <string name="plan_say">要做什么，例如「看看今天有没有新快递」</string>
     <string name="plan_say_reminder">提醒你什么</string>

@@ -177,7 +177,10 @@ fun AppIcon(pkg: String, name: String, brand: Long, size: Dp, modifier: Modifier
         GlyphIcon(Glyph.Gear, Color.White, size = size * 0.6f)
     }
     else Box(modifier.size(size).clip(shape).background(Color(brand)), contentAlignment = Alignment.Center) {
-        BasicText(name.take(1), style = TextStyle(color = if (brand == 0xFFFFDA00 || brand == 0xFFFFC300 || brand == 0xFFFBBC04) Color(0xFF222222) else Color.White, fontSize = IosType.caption, fontWeight = FontWeight.Bold))
+        // F9: the letter is sized to the tile, not to the text scale — at 2x font a caption-sized letter overflowed the
+        // fixed 20dp tile and was cut. Dp.toSp() divides out the font scale, so it stays 55 % of the tile.
+        val letter = with(LocalDensity.current) { (size * 0.55f).toSp() }
+        BasicText(name.take(1), style = TextStyle(color = if (brand == 0xFFFFDA00 || brand == 0xFFFFC300 || brand == 0xFFFBBC04) Color(0xFF222222) else Color.White, fontSize = letter, fontWeight = FontWeight.Bold))
     }
 }
 
