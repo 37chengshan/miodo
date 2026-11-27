@@ -114,8 +114,8 @@ internal fun AppearancePage(onBack: () -> Unit) {
     val delight = remember { dev.pocketagent.appui.mascot.DelightPrefs(dev.pocketagent.secrets.PrefsKeyValueStore(
         ctx.applicationContext.getSharedPreferences(dev.pocketagent.appui.mascot.DelightPrefs.PREFS, Context.MODE_PRIVATE))) }
     var delightOn by remember { mutableStateOf(delight.enabled) }
-    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
-    val dark = when (mode) { ThemeMode.System -> systemDark; ThemeMode.Light -> false; ThemeMode.Dark -> true }
+    val activeDark = tint.dark
+    val dark = when (mode) { ThemeMode.System -> activeDark; ThemeMode.Light -> false; ThemeMode.Dark -> true }
 
     GroupedPage(stringResource(R.string.call_settings_appearance), onBack) {
         // The preview: a real (tiny) conversation in the chosen theme, not a mock image.

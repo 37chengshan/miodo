@@ -285,7 +285,7 @@ fun DrawerHost(
                     val s = 1f - 0.06f * k; scaleX = s; scaleY = s
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                     shape = RoundedCornerShape((28 * k.coerceAtLeast(0f)).dp); clip = k > 0f
-                    shadowElevation = 24.dp.toPx() * k.coerceAtLeast(0f)
+                    shadowElevation = 10.dp.toPx() * k.coerceAtLeast(0f)
                 }
                 .then(if (panelOnTop) Modifier.semantics { hideFromAccessibility() } else Modifier)
                 .then(drag),
