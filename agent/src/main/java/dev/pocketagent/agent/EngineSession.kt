@@ -1607,6 +1607,7 @@ class EngineSession(
      * Readable because the UI has to *say* it: the owner picked a mode, and a task that quietly ignored it
      * would look like the setting does nothing (S5 shows it on the task card).
      */
+    private var activeModelTrace: ModelTrace? = null
     var activeRunMode: RunMode = RunMode.Auto
         private set
 
@@ -1656,6 +1657,9 @@ class EngineSession(
         }
         // Only a line that starts something: an answer or a queued line must not move the run that is planning.
         activeRunMode = options.resolveMode(preferredRunMode())
+        val runId = "m1-${UUID.randomUUID().toString().take(8)}"
+        val trace = ModelTrace.forRun(context, runId)
+        activeModelTrace = trace
         // W4a: "记住…" and "忘掉…" are answered here, before the model is asked. They are not tasks — nothing is
         // opened and no screen is read — and asking the planner first would cost a call and then have to undo
         // whatever the model invented. A sentence this does not recognise falls through exactly as before.
@@ -1712,6 +1716,7 @@ class EngineSession(
                 // acts in Notion instead of asking which app. A screen a run is driving is not "open for carry on":
                 // the loop reads that one step by step.
                 openOnAgentScreen = lingering.state.value?.let { held -> "${held.label} = ${held.pkg}" },
+                modelTrace = trace,
                 reasoning = { piece ->
                 // Called on the client's worker thread. The callback may arrive after Stop (it was
                 // already in flight); the token check drops it, and nothing is ever published for an
@@ -1844,7 +1849,7 @@ class EngineSession(
                             ?.approvedPkgs.orEmpty()
                         if (answer == dev.pocketagent.agent.CrossAppAnswer.Approved && approved.isNotEmpty()) {
                             mutable.update { it.copy(mood = Mood.Working) }
-                            startCrossApp(text, p, dev.pocketagent.agent.AllowedApps(approved))
+                            startCrossApp(text, p, dev.pocketagent.agent.AllowedApps(approved), runId)
                         } else {
                             mutable.update { ui ->
                                 ui.copy(thinking = false, mood = Mood.Tripped, crossApp = crossAppGate.prompt)
@@ -1874,7 +1879,7 @@ class EngineSession(
                                 p.steps.drop(1), TaskState.Running, clock()),
                     )
                 }
-                startEngine(text, p)
+                startEngine(text, p, runId)
             }.onFailure { t ->
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 // This row is saved to history, so it carries a classification, never a provider
@@ -2409,7 +2414,7 @@ class EngineSession(
         closeLiveStreamResources(runId)
     }
 
-    private fun startEngine(userText: String, p: AgentPlan) {
+    private fun startEngine(userText: String, p: AgentPlan, runId: String) {
         // W4b: a new run's log starts empty, so a route is never built from two runs' steps.
         runCatching { routines.runStarted() }
         val service = engine()
@@ -2421,7 +2426,6 @@ class EngineSession(
             )
             return
         }
-        val runId = "m1-${UUID.randomUUID().toString().take(8)}"
         activeRunId = runId
         // M01b: this run now owns the live-stream slot; a picture from an older run is cleared and can never publish.
         liveStreamGate.begin(runId)
@@ -3556,6 +3560,7 @@ class EngineSession(
             // the engine rebuild that has to follow it; see [rebuildEngineFor]. The return value says whether the
             // app is now in front, which is what the model is told.
             openApp = { target -> openAppDuringRun(target) },
+            trace = activeModelTrace?.takeIf { it.runId == activeRunId },
         )
 
     /**
@@ -4115,7 +4120,7 @@ class EngineSession(
      * One task display for the whole run; each subtask is one existing agent loop on that display, in the plan's
      * order. The cross-app state machine owns the slots and the switches; this function owns the phone.
      */
-    private fun startCrossApp(userText: String, p: AgentPlan, approved: dev.pocketagent.agent.AllowedApps) {
+    private fun startCrossApp(userText: String, p: AgentPlan, approved: dev.pocketagent.agent.AllowedApps, runId: String) {
         // b13: staged tasks follow the same three-mode rule as single-app ones. Foreground is not a refusal any more
         // — it is "run the stages on the owner's screen", which is what the mode means. Auto asks through the one
         // degrade card when the hidden display cannot be made; VirtualOnly stops and says so.
@@ -4132,7 +4137,6 @@ class EngineSession(
             )
             return
         }
-        val runId = "m1-${UUID.randomUUID().toString().take(8)}"
         activeRunId = runId
         // 11-22 (OCR): the draft book is this run's; a stopped run's late composition is dropped, not kept.
         sendDrafts.begin(runId)

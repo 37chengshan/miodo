@@ -309,6 +309,7 @@ data class PlanContext(
      * on that screen. This is that fact, and nothing else: the screen's *content* is still read by the loop.
      */
     val openOnAgentScreen: String? = null,
+    val modelTrace: ModelTrace? = null,
     val reasoning: (String) -> Unit = {},
 )
 

@@ -536,6 +536,9 @@ class OkHttpChatClient(
                                     ?: strictStringOrNull(delta, "reasoning_content", "chunk.delta")
                                 if (!rawReasoning.isNullOrEmpty()) reasoningPieces.onRaw(rawReasoning)
                                 strictArrayOrNull(delta, "tool_calls", "chunk.delta")?.let { fragments ->
+                                    if (fragments.length() > 0 && !cancelled.get()) {
+                                        runCatching { listener?.onToolDelta() }
+                                    }
                                     for (fragmentIndex in 0 until fragments.length()) {
                                         val fragment = fragments.opt(fragmentIndex) as? JSONObject
                                             ?: throw LlmError.Malformed(

@@ -37,6 +37,7 @@ internal class ModelDisplayPlanner(
     private val timeoutMs: Long = 60_000,
     /** The provider streams, so a call that went silent is noticed at once and one still thinking is left to finish. */
     private val streams: Boolean = false,
+    private val trace: dev.pocketagent.agent.ModelTrace? = null,
     /**
      * W5c: the other providers to try when this one cannot answer right now.
      *
@@ -362,10 +363,15 @@ internal class ModelDisplayPlanner(
             }
         }
         val send = { asked: ChatRequest ->
-            client.start(asked).let { pending ->
+            val attempt = trace?.begin("screen", asked)
+            try {
+                val pending = if (attempt == null) client.start(asked) else client.start(asked, attempt)
                 inFlight.set(pending)
-                if (gone.get()) pending.cancel() // it went between the look and this call
-                pending.await()
+                if (gone.get()) pending.cancel()
+                pending.await().also { attempt?.finish(it) }
+            } catch (failure: Throwable) {
+                attempt?.finish(null, failure)
+                throw failure
             }
         }
         try {
@@ -743,6 +749,7 @@ internal class ModelDisplayPlanner(
              * new app has to be started on — and of the engine that has to be rebuilt for the new package.
              */
             openApp: ((pkg: String) -> Boolean)? = null,
+            trace: dev.pocketagent.agent.ModelTrace? = null,
         ): ModelDisplayPlanner {
             val config = dev.pocketagent.model.ModelStorage.config(context)
             val secrets = dev.pocketagent.model.ModelStorage.secrets(context)
@@ -750,7 +757,9 @@ internal class ModelDisplayPlanner(
                 is dev.pocketagent.model.ModelPairState.Ready -> state.pair
                 else -> throw IllegalStateException("model settings are not usable")
             }
+            trace?.redactCredential(pair.key.value)
             return ModelDisplayPlanner(
+                trace = trace,
                 client = dev.pocketagent.llm.ProviderClients.create(pair.settings, pair.key),
                 model = pair.settings.model,
                 streams = dev.pocketagent.llm.ProviderClients.supportsStreaming(pair.settings),

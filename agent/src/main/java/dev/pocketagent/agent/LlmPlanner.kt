@@ -166,6 +166,8 @@ class LlmPlanner(
         }
         val settings = pair.settings
         val client = createClient(settings, pair.key)
+        val trace = context.modelTrace
+        trace?.redactCredential(pair.key.value)
         // The provider list, when the owner has more than the one this app used to store. Empty means "no list has
         // been configured", which is the single-provider path this method had before W5c — it must keep working
         // exactly as it did, including its own refusal messages.
@@ -206,7 +208,7 @@ class LlmPlanner(
         }
         val ask = {
             try {
-                planWithFailover(list, settings, client, request, listener, streaming)
+                planWithFailover(list, settings, client, request, listener, streaming, trace)
             } catch (e: LlmError) {
                 dev.pocketagent.agent.display.DisplayPlanningView.logger("plan-failed kind=${e.javaClass.simpleName} ${pace.line()}")
                 throw e
@@ -252,8 +254,9 @@ class LlmPlanner(
         request: ChatRequest,
         listener: TurnListener,
         streaming: Boolean,
+        trace: ModelTrace?,
     ): dev.pocketagent.llm.Turn {
-        if (list == null) return startOn(firstClient, request, listener)
+        if (list == null) return startOn(firstClient, request, listener, trace)
 
         val attempted = mutableSetOf<String>()
         // Start where the task already is, not at the top of the list: a provider that just failed must not be
@@ -279,11 +282,11 @@ class LlmPlanner(
                 client = if (current.id == runCatching { config.read().provider }.getOrNull()) {
                     firstClient
                 } else {
-                    clientFor(current) ?: firstClient
+                    clientFor(current, trace) ?: firstClient
                 }
             }
             try {
-                val turn = startOn(client, request, listener)
+                val turn = startOn(client, request, listener, trace)
                 current?.let { preferred = it }
                 return turn
             } catch (t: Throwable) {
@@ -317,21 +320,32 @@ class LlmPlanner(
         client: ChatClient,
         request: ChatRequest,
         listener: TurnListener,
-    ): dev.pocketagent.llm.Turn =
-        if (request.stream) {
-            client.start(request.copy(timeoutMs = STREAM_TIMEOUT_MS), listener).await()
-        } else {
-            client.start(request.copy(timeoutMs = WHOLE_TIMEOUT_MS)).await()
+        trace: ModelTrace?,
+    ): dev.pocketagent.llm.Turn {
+        val asked = request.copy(timeoutMs = if (request.stream) STREAM_TIMEOUT_MS else WHOLE_TIMEOUT_MS)
+        val attempt = trace?.begin("planner", asked)
+        val progress = object : TurnListener {
+            override fun onReasoning(piece: String) { attempt?.onReasoning(piece); listener.onReasoning(piece) }
+            override fun onText(piece: String) { attempt?.onText(piece); listener.onText(piece) }
+            override fun onToolDelta() { attempt?.onToolDelta() }
         }
+        return try {
+            client.start(asked, progress).await().also { attempt?.finish(it) }
+        } catch (failure: Throwable) {
+            attempt?.finish(null, failure)
+            throw failure
+        }
+    }
 
     /** The request aimed at [settings]' model: the messages and tools are the caller's, only the model changes. */
     private fun withModel(request: ChatRequest, settings: ModelSettings): ChatRequest =
         if (request.model == settings.model) request else request.copy(model = settings.model)
 
-    private fun clientFor(profile: dev.pocketagent.model.ProviderProfile): ChatClient? {
+    private fun clientFor(profile: dev.pocketagent.model.ProviderProfile, trace: ModelTrace?): ChatClient? {
         val store = providers ?: return null
         val key = runCatching { store.key(profile) }.getOrNull()
             ?.let { dev.pocketagent.secrets.PlannerCredential(it) } ?: return null
+        trace?.redactCredential(key.value)
         return runCatching { createClient(activeFor(profile) ?: return null, key) }.getOrNull()
     }
 

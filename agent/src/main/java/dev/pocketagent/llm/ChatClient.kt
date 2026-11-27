@@ -119,6 +119,7 @@ interface PendingTurn {
 interface TurnListener {
     fun onReasoning(piece: String) {}
     fun onText(piece: String) {}
+    fun onToolDelta() {}
 }
 
 interface ChatClient {
