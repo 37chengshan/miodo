@@ -64,7 +64,8 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
         "model" -> SettingsPage.Model; "voice" -> SettingsPage.Voice; "pairing" -> SettingsPage.Pairing
         "approval" -> SettingsPage.Approval; "appearance" -> SettingsPage.Appearance; "schedules" -> SettingsPage.Schedules
         "shortcuts" -> SettingsPage.Shortcuts; "live" -> SettingsPage.Live
-        "care" -> SettingsPage.Care; "runmode" -> SettingsPage.RunMode; "folders" -> SettingsPage.Folders; else -> null
+        "care" -> SettingsPage.Care; "runmode" -> SettingsPage.RunMode; "folders" -> SettingsPage.Folders
+        "setup" -> SettingsPage.Setup; else -> null
     }
     val start = asked ?: if (startAtModel) SettingsPage.Model else if (startAtPairing) SettingsPage.Pairing else SettingsPage.Main
     // A real stack (tt 11-23): Setup → Model and back lands on Setup again, not on the main list. Opened straight at a

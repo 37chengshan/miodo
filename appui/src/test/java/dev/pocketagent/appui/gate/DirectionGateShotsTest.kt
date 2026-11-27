@@ -953,6 +953,43 @@ class DirectionGateShotsTest {
         assertTrue("PlanEditorPage cards must stay dark in dark mode: mean=${card.mean}", card.mean < 0.30)
     }
 
+    @Test fun directionSetupLight() {
+        renderSettingsSubpage("setup", dark = false, shot = "direction-setup-light")
+        compose.onNodeWithText("连接与权限").assertExists()
+    }
+
+    @Test fun directionSetupDark() {
+        val bmp = renderSettingsSubpage("setup", dark = true, shot = "direction-setup-dark")
+        val card = sampleRegion(bmp, 0.10f, 0.16f, 0.90f, 0.34f)
+        assertTrue("Setup page cards must stay dark in dark mode: mean=${card.mean}", card.mean < 0.30)
+    }
+
+    @Test fun directionPairingLight() {
+        renderSettingsSubpage("pairing", dark = false, shot = "direction-pairing-light")
+        assertTrue(
+            "Pairing page must render 无线调试 heading/status",
+            compose.onAllNodesWithText("无线调试").fetchSemanticsNodes().isNotEmpty(),
+        )
+    }
+
+    @Test fun directionPairingDark() {
+        val bmp = renderSettingsSubpage("pairing", dark = true, shot = "direction-pairing-dark")
+        val card = sampleRegion(bmp, 0.10f, 0.16f, 0.90f, 0.34f)
+        assertTrue("Pairing page cards must stay dark in dark mode: mean=${card.mean}", card.mean < 0.30)
+    }
+
+    @Test fun directionApprovalSettingsLight() {
+        renderSettingsSubpage("approval", dark = false, shot = "direction-approval-settings-light")
+        compose.onNodeWithText("每次确认").assertExists()
+        compose.onNodeWithText("完全放手").assertExists()
+    }
+
+    @Test fun directionApprovalSettingsDark() {
+        val bmp = renderSettingsSubpage("approval", dark = true, shot = "direction-approval-settings-dark")
+        val card = sampleRegion(bmp, 0.10f, 0.16f, 0.90f, 0.34f)
+        assertTrue("Approval settings cards must stay dark in dark mode: mean=${card.mean}", card.mean < 0.30)
+    }
+
     @Test fun taskCardSubtitleCentralizedMapping() {
         assertTrue(taskCardSubtitle(TaskState.Failed, "网络连接超时", "0:13", null, "用时 0:13", "淘宝，没完成", "淘宝，已停止") == "网络连接超时")
         assertTrue(taskCardSubtitle(TaskState.Failed, null, "0:13", null, "用时 0:13", "淘宝，没完成", "淘宝，已停止") == "淘宝，没完成")
