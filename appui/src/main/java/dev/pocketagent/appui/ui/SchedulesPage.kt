@@ -218,17 +218,22 @@ private fun PlanRow(
     val result = lastWindow?.let { stringResource(R.string.schedules_last, at(ctx, it.dueAtMs), windowLabel(ctx, it)) }
     Column(Modifier.fillMaxWidth()) {
         SettingRow(plan.reminderText ?: plan.goal, sub = listOfNotNull(sub, result).joinToString("\n"), chevron = false, last = last || expanded,
-            leading = plan.targetPkg?.let { pkg -> { AppIcon(pkg, dev.pocketagent.trigger.PlanApps.labelFor(pkg, apps) ?: pkg, 0xFF0177FD, 32.dp) } },
+            leading = plan.targetPkg?.let { pkg ->
+                val known = knownApps.firstOrNull { it.pkg == pkg }
+                val label = dev.pocketagent.trigger.PlanApps.labelFor(pkg, apps) ?: known?.app ?: pkg
+                val brand = known?.brand ?: 0xFF0177FDL
+                { AppIcon(pkg, label, brand, 32.dp) }
+            },
             trailing = { SwitchDot(plan.enabled, onClickLabel = stringResource(if (plan.enabled) R.string.schedules_pause else R.string.schedules_resume), onClick = onToggle) },
             onClick = onTap)
-        AnimatedVisibility(expanded, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        AnimatedVisibility(expanded, enter = fadeIn(Physics.quick()) + expandVertically(Physics.fold()), exit = fadeOut(Physics.quick()) + shrinkVertically(Physics.fold())) {
+            Column(Modifier.fillMaxWidth().padding(start = Space.l, end = Space.m, bottom = Space.m), verticalArrangement = Arrangement.spacedBy(Space.m)) {
                 val next = remember(plan) { upcoming() }
                 if (next.isNotEmpty()) Detail(stringResource(R.string.schedules_upcoming), next.joinToString("\n") { at(ctx, it) })
                 val history = remember(snapshot, plan.id) { snapshot.recentWindows(plan.id, 5) }
                 Detail(stringResource(R.string.schedules_history),
                     if (history.isEmpty()) stringResource(R.string.schedules_never) else history.joinToString("\n") { "${at(ctx, it.dueAtMs)}  ${windowLabel(ctx, it)}" })
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                     Pill(stringResource(R.string.schedules_run_now), t.blue.copy(alpha = .14f), t.blueText, onRunNow)
                     Pill(stringResource(R.string.plan_edit_short), t.tertiaryFill, t.label, onEdit)
                     Pill(stringResource(R.string.schedules_delete), t.tertiaryFill, t.red, onDelete)

@@ -8,13 +8,22 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,13 +36,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.pocketagent.appui.R
+import dev.pocketagent.appui.ui.kit.StatusLine
+import dev.pocketagent.appui.ui.kit.StatusLineKind
 
 /** Going back to the newest row: whether something new is there, and how. */
 internal class Jump(val unseen: Boolean, val go: () -> Unit)
+
+/**
+ * Simulated IME height for Robolectric layout & screenshot tests; 0.dp in production so real
+ * [androidx.compose.foundation.layout.WindowInsets.ime] is always authoritative.
+ */
+internal val LocalSimulatedImeBottom = compositionLocalOf { 0.dp }
 
 /**
  * F9 P1/P2: extracted from Chat.kt — floating jump-to-bottom control anchored cleanly above the bottom stack
@@ -75,3 +95,93 @@ internal fun JumpToBottom(
         }
     }
 }
+
+/**
+ * F9 P2: extracted from Chat.kt — quoted reply strip anchored directly above Composer with a 3dp brand bar
+ * and a full 48dp dismiss touch target.
+ */
+@Composable
+internal fun ReplyPreviewStrip(
+    excerpt: String,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val t = tint
+    val shape = RoundedCornerShape(Radius.row)
+    val cancelCd = stringResource(R.string.reply_cancel)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = COMPOSER_EDGE)
+            .clip(shape)
+            .background(t.card)
+            .then(if (t.dark) Modifier else Modifier.border(1.dp, t.line, shape))
+            .heightIn(min = Space.x4),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.align(Alignment.CenterVertically).width(3.dp).height(36.dp).background(t.blue))
+        Column(
+            Modifier.weight(1f).padding(start = Space.m, top = Space.s, bottom = Space.s),
+            verticalArrangement = Arrangement.spacedBy(Space.xxs),
+        ) {
+            BasicText(
+                stringResource(R.string.reply_to),
+                style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold),
+            )
+            BasicText(
+                excerpt.lines().first().take(80),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote),
+            )
+        }
+        Box(
+            Modifier.size(Space.x4).clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onCancel)
+                .semantics { contentDescription = cancelCd },
+            contentAlignment = Alignment.Center,
+        ) {
+            GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 14.dp, weight = 2.2.dp)
+        }
+    }
+}
+
+/**
+ * F9 P2: extracted from Chat.kt — bottom utility row combining the active-screen status line and JumpToBottom.
+ */
+@Composable
+internal fun BottomStatusStrip(
+    busy: Boolean,
+    screenActual: dev.pocketagent.agent.ScreenActual?,
+    jump: Jump?,
+    attachmentProblem: Boolean,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            val label = when (screenActual) {
+                dev.pocketagent.agent.ScreenActual.Virtual -> R.string.mode_now_virtual
+                dev.pocketagent.agent.ScreenActual.Main -> R.string.mode_now_main
+                else -> null
+            }
+            if (busy && label != null) {
+                StatusLine(
+                    text = stringResource(label),
+                    kind = StatusLineKind.Info,
+                    modifier = Modifier.padding(bottom = Space.xs),
+                )
+            }
+        }
+        JumpToBottom(
+            visible = jump != null,
+            unseen = jump?.unseen == true,
+            modifier = Modifier.padding(end = COMPOSER_EDGE, bottom = Space.xs),
+        ) { jump?.go?.invoke() }
+    }
+    if (attachmentProblem) {
+        StatusLine(
+            text = stringResource(R.string.plus_read_failed),
+            kind = StatusLineKind.Failed,
+        )
+    }
+}
+

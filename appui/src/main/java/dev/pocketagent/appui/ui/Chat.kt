@@ -435,7 +435,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     // AUDIT C9: with the keyboard up on home the greeting gives way (the picture takes its seat in the bar, as when
     // a chat starts) and the pills stay over the field, where a tap fills the draft. Derived, so the keyboard's own
     // slide does not recompose the page every frame.
-    val ime = WindowInsets.ime
+    val simulatedIme = LocalSimulatedImeBottom.current
+    val ime = WindowInsets.ime.union(WindowInsets(bottom = simulatedIme))
+    val bottomStackInsets = WindowInsets.navigationBars.add(WindowInsets(bottom = FIELD_LIFT)).union(ime)
     val imeUp by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
     val flight = animateFloatAsState(if (home && !imeUp) 0f else 1f, if (reduce) snap() else HomeMotion.flight(), label = "flight")
     // feel: the pills come back once the picture is nearly home, and leave the moment a chat starts. Gated on the
@@ -458,8 +460,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         // Everything glass may sample: the light and the conversation. Glass controls are siblings of this layer.
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = home, working = working, dark = t.dark) }
-            // composerH is the field alone; under it sit the gesture bar and 12 dp (C2), so the last row clears both.
-            CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame, LocalFix provides fix, LocalRunProgress provides ui.progress) { Conversation(ui, pics, jump = jump, topPad = with(density) { (barBottom + noticeH).toDp() } + 8.dp, bottomPad = with(density) { (composerH + WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density)).toDp() } + FIELD_LIFT + 16.dp,
+            // composerH is the bottom stack's own height; bottomStackInsets unions gesture bar + lift with IME so the last row clears both without double-padding.
+            CompositionLocalProvider(LocalCardBackdrop provides ground, LocalLiveFrame provides liveFrame, LocalFix provides fix, LocalRunProgress provides ui.progress) { Conversation(ui, pics, jump = jump, topPad = with(density) { (barBottom + noticeH).toDp() } + Space.s, bottomPad = with(density) { (composerH + bottomStackInsets.getBottom(density)).toDp() } + Space.l,
                 onReply = { id, text -> replyTo = id to text },
                 // F4: a projected question owns its bubble; the session's own question card stays as the fallback.
                 modelQuestion = waitingOwner?.takeIf { it.modelQuestion && projected?.question == null },
@@ -519,7 +521,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 // pills: padding the whole page would move the greeting (and the picture's start) as the keyboard opens.
                 // Same space under it as the field has (gesture bar + 12 dp, or the keyboard), then 12 dp: about 20 dp of air
                 // above the capsule (tt 11-18: the pills sat on it).
-                if (pillsShown) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.add(WindowInsets(bottom = FIELD_LIFT)).union(WindowInsets.ime)).padding(bottom = 12.dp).graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }.onSizeChanged { homePillsH = it.height }) {
+                if (pillsShown) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(bottomStackInsets).padding(bottom = Space.m).graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }.onSizeChanged { homePillsH = it.height }) {
                     val examples = remember(lang) { shortcuts(lang) }
                     // AUDIT-G: the owner's rows, per-row count, order, hidden set and the recommend switch.
                     // `pills` (not `examples`) because the owner's own shortcuts and their edits live in the store;
@@ -591,8 +593,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             })
         }
 
-        // AUDIT C2: 12 dp on top of the gesture bar (tt 11-18: sat too low next to it); a phone that hides the bar still gets 12 + 8.
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars.add(WindowInsets(bottom = FIELD_LIFT))).imePadding().onGloballyPositioned { composerH = it.size.height }) {
+        // AUDIT C2 + IME union: sits FIELD_LIFT above the gesture bar at rest, and flush above the keyboard when IME opens (no double gap).
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(bottomStackInsets).onGloballyPositioned { composerH = it.size.height }) {
             // The card keeps what it showed while it leaves (ui.waiting is already null by then).
             var shownWaiting by remember { mutableStateOf<Waiting?>(null) }
             if (ui.waiting != null) shownWaiting = ui.waiting
@@ -658,53 +660,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                     .clickable(role = Role.Button, onClick = undoMemory).padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) { BasicText(stringResource(R.string.memory_undo_action), style = TextStyle(color = t.blueText, fontSize = IosType.footnote)) }
-            replyTo?.let { (id, text) ->
-                // AUDIT-H-FIX1 #3: the same width as the field (16 dp in, which is the Composer's own padding),
-                // a 3 dp brand bar instead of an arrow that read as "send", and a full 48 dp target for ×.
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = COMPOSER_EDGE).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                        .background(t.card)
-                        .then(if (t.dark) Modifier else Modifier.border(1.dp, t.line, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)))
-                        .heightIn(min = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // `fillMaxHeight` inside a Row with no bounded height measured as the *page*: the bar ran down
-                    // the whole screen. `matchParentSize` on a Box-backed strip is the same idea, bounded by the row.
-                    Box(Modifier.align(Alignment.CenterVertically).width(3.dp).height(36.dp).background(t.blue))
-                    Column(Modifier.weight(1f).padding(start = 12.dp, top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        BasicText(stringResource(R.string.reply_to), style = TextStyle(color = t.blueText, fontSize = IosType.footnote, fontWeight = FontWeight.SemiBold))
-                        BasicText(text.lines().first().take(80), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
-                    }
-                    Box(Modifier.size(48.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(role = Role.Button) { replyTo = null }
-                        .semantics { contentDescription = ctx.getString(R.string.reply_cancel) }, contentAlignment = Alignment.Center) {
-                        GlyphIcon(Glyph.Cross, t.secondaryLabel, size = 14.dp, weight = 2.2.dp)
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    val label = when (screenStatus.actual) {
-                        dev.pocketagent.agent.ScreenActual.Virtual -> R.string.mode_now_virtual
-                        dev.pocketagent.agent.ScreenActual.Main -> R.string.mode_now_main
-                        else -> null
-                    }
-                    if (ui.busy && label != null) {
-                        dev.pocketagent.appui.ui.kit.StatusLine(
-                            text = stringResource(label),
-                            kind = dev.pocketagent.appui.ui.kit.StatusLineKind.Info,
-                            modifier = Modifier.padding(bottom = Space.xs),
-                        )
-                    }
-                }
-                JumpToBottom(visible = jump.value != null, unseen = jump.value?.unseen == true, modifier = Modifier.padding(end = COMPOSER_EDGE, bottom = Space.xs)) { jump.value?.go?.invoke() }
-            }
-            if (attachmentProblem) {
-                dev.pocketagent.appui.ui.kit.StatusLine(
-                    text = stringResource(R.string.plus_read_failed),
-                    kind = dev.pocketagent.appui.ui.kit.StatusLineKind.Failed,
-                )
-            }
+            replyTo?.let { (_, text) -> ReplyPreviewStrip(excerpt = text, onCancel = { replyTo = null }) }
+            BottomStatusStrip(busy = ui.busy, screenActual = screenStatus.actual, jump = jump.value, attachmentProblem = attachmentProblem)
             Composer(draft, { draft = it }, busy = ui.busy, canQueue = canQueue, backdrop = backdrop,
                 waiting = waitingOwner != null || ui.waiting != null || degrade?.asksMain == true,
                 hintOverride = waitingOwner?.takeIf { WaitingForOwner.Action.Answer in it.actions }?.let { stringResource(R.string.owner_answer_hint) },
@@ -767,7 +724,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             liveFrame, liveStream, liveStatus, onOpen = { viewerOpen = true },
             topInset = with(density) { (barBottom + if (missing.isEmpty()) 0 else issueH).toDp() } + 4.dp,
             // The field rides on the keyboard, and the window above it: over the field it covered Send and Stop.
-            bottomInset = with(density) { (composerH + WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density)).toDp() } + FIELD_LIFT,
+            bottomInset = with(density) { (composerH + bottomStackInsets.getBottom(density)).toDp() },
             compact = imeUp,
         )
         if (viewerOpen && liveStatus != null && liveTask != null) {
