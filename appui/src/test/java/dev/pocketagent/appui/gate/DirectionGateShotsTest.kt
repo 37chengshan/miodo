@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
@@ -30,6 +32,7 @@ import dev.pocketagent.agent.TaskState
 import dev.pocketagent.agent.Waiting
 import dev.pocketagent.appui.glass.Shaders
 import dev.pocketagent.appui.ui.ApprovalCard
+import dev.pocketagent.appui.ui.CallUi
 import dev.pocketagent.appui.ui.ChatPage
 import dev.pocketagent.appui.ui.Chats
 import dev.pocketagent.appui.ui.DrawerPanel
@@ -41,6 +44,7 @@ import dev.pocketagent.appui.ui.MiodoTheme
 import dev.pocketagent.appui.ui.SavedChat
 import dev.pocketagent.appui.ui.SettingsScreen
 import dev.pocketagent.appui.ui.Space
+import dev.pocketagent.appui.ui.VoiceCallContent
 import dev.pocketagent.appui.ui.rememberNames
 import dev.pocketagent.appui.ui.tint
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,12 +73,14 @@ class DirectionGateShotsTest {
     @Before
     fun setup() {
         Shaders.enabled = false
-        ApplicationProvider.getApplicationContext<android.content.Context>()
-            .getSharedPreferences("names", 0)
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        ctx.getSharedPreferences("names", 0)
             .edit()
             .putString("user", "tt")
             .putBoolean("asked", true)
             .commit()
+        // Ensure model key starts unset so Settings honesty gates always test incomplete state.
+        ctx.getSharedPreferences("llm", 0).edit().clear().commit()
     }
 
     private class StaticSession(rows: List<Row> = emptyList()) : AgentSession {
@@ -289,17 +295,51 @@ class DirectionGateShotsTest {
         assertDarkChromeContrast(bmp, "direction-chat-task-dark")
     }
 
+    private fun renderVoice(dark: Boolean, shot: String): Bitmap {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(LocalNames provides rememberNames()) {
+                    VoiceCallContent(
+                        state = CallUi.Speaking("好的，我这就帮你打开设置看一下当前连接的 Wi-Fi。"),
+                        level = { 0.45f },
+                        muted = false,
+                        onMute = {},
+                        onEnd = {},
+                        onAllow = {},
+                        onDeny = {},
+                        onRetry = {},
+                    )
+                }
+            }
+        }
+        return capture(shot)
+    }
+
+    private fun assertSettingsHonestIncomplete(readyLabel: String, missingSub: String) {
+        assertTrue(
+            "Settings status card must not show '$readyLabel' when model key is unset",
+            compose.onAllNodesWithText(readyLabel, substring = true).fetchSemanticsNodes().isEmpty(),
+        )
+        compose.onNodeWithText(missingSub, substring = true).assertExists()
+    }
+
     @Test fun directionSettingsLight() {
         renderSettings(dark = false, shot = "direction-settings-light")
+        assertSettingsHonestIncomplete("已就绪", "还差")
+        compose.onNodeWithText("去修复").assertExists()
     }
 
     @Test fun directionSettingsDark() {
         renderSettings(dark = true, shot = "direction-settings-dark")
+        assertSettingsHonestIncomplete("已就绪", "还差")
+        compose.onNodeWithText("去修复").assertExists()
     }
 
     @Config(qualifiers = "en-w411dp-h891dp-xxhdpi")
     @Test fun directionSettingsEn() {
         renderSettings(dark = false, shot = "direction-settings-en")
+        assertSettingsHonestIncomplete("Ready", "to go")
     }
 
     @Test fun directionApprovalLight() {
@@ -324,5 +364,13 @@ class DirectionGateShotsTest {
 
     @Test fun directionLiveDark() {
         renderLive(dark = true, shot = "direction-live-dark")
+    }
+
+    @Test fun directionVoiceLight() {
+        renderVoice(dark = false, shot = "direction-voice-light")
+    }
+
+    @Test fun directionVoiceDark() {
+        renderVoice(dark = true, shot = "direction-voice-dark")
     }
 }

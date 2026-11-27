@@ -50,7 +50,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pocketagent.agent.Waiting
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import dev.pocketagent.appui.R
+import dev.pocketagent.appui.glass.pressableScale
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import dev.pocketagent.appui.mascot.Mascot
 import dev.pocketagent.appui.mascot.MascotState
@@ -86,20 +88,32 @@ fun VoiceCallPanel(
     frame: dev.pocketagent.agent.LiveFrame? = null,
     stream: dev.pocketagent.agent.LiveStream? = null,
 ) {
+    // A real modal window, not a full-size sibling: Android's dialog window keeps the chat behind it out of
+    // TalkBack, out of focus and out of the drawer's horizontal drag, and gives Back a home.
+    androidx.compose.ui.window.Dialog(onDismissRequest = onEnd, properties = androidx.compose.ui.window.DialogProperties(
+        usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false,
+    )) {
+        VoiceCallContent(state, level, muted, onMute, onEnd, onAllow, onDeny, onRetry, modifier, frame, stream)
+    }
+}
+
+@Composable
+internal fun VoiceCallContent(
+    state: CallUi, level: () -> Float, muted: Boolean,
+    onMute: () -> Unit, onEnd: () -> Unit, onAllow: () -> Unit, onDeny: () -> Unit, onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+    frame: dev.pocketagent.agent.LiveFrame? = null,
+    stream: dev.pocketagent.agent.LiveStream? = null,
+) {
     val t = tint
     val reduce = rememberReducedMotion()
     val listening = state is CallUi.Listening && !muted
     val speaking = state is CallUi.Speaking
     // The approval card is glass: it needs the page behind it as its backdrop, as in the chat.
     val ground = rememberLayerBackdrop()
-    // A real modal window, not a full-size sibling: Android's dialog window keeps the chat behind it out of
-    // TalkBack, out of focus and out of the drawer's horizontal drag, and gives Back a home.
-    androidx.compose.ui.window.Dialog(onDismissRequest = onEnd, properties = androidx.compose.ui.window.DialogProperties(
-        usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false,
-    )) {
     Box(modifier.fillMaxSize().background(t.page)) {
         Box(Modifier.fillMaxSize().layerBackdrop(ground)) { HomeBackdrop(home = false, working = state is CallUi.Thinking, dark = t.dark) }
-        Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = Space.xxl), horizontalAlignment = Alignment.CenterHorizontally) {
           // Everything above the controls scrolls when it does not fit (large text, a long approval), so the
           // mute and end buttons always keep their place and size.
           BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -113,7 +127,7 @@ fun VoiceCallPanel(
             ) else null
             // The cat steps back while a send waits, to give the card the room.
             val catSize by animateDpAsState(if (state is CallUi.Confirm || frame != null) 120.dp else 176.dp,
-                if (reduce || state is CallUi.Confirm) snap() else spring(0.9f, 300f), label = "cat")
+                if (reduce || state is CallUi.Confirm) snap() else Physics.sheet(), label = "cat")
             Box(Modifier.size(catSize * 1.32f).drawBehind {
                 val k = if (moving) level().coerceIn(0f, 1f) else 0f
                 val breathe = pulse?.let { 0.02f * sin(it.value) } ?: 0f
@@ -122,7 +136,7 @@ fun VoiceCallPanel(
             }, contentAlignment = Alignment.Center) {
                 Mascot(mascotFor(state), Modifier.size(catSize), description = stringResource(R.string.call_mascot))
             }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(Space.xl))
             // One status word; TalkBack reads changes, not the waveform.
             val label = stringResource(statusOf(state, muted))
             BasicText(label, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -134,8 +148,8 @@ fun VoiceCallPanel(
             if (state is CallUi.Listening && state.heard.isNotBlank() && state.heard != said) said = state.heard
             val echo = said.takeIf { it.isNotBlank() && (state is CallUi.Thinking || state is CallUi.Speaking || state is CallUi.Confirm || state is CallUi.Finished) }
             AnimatedVisibility(echo != null, enter = fadeIn(Physics.quick()), exit = fadeOut(Physics.quick())) {
-                BasicText(stringResource(R.string.call_you_said, echo ?: said), Modifier.padding(top = 12.dp).widthIn(max = 300.dp)
-                    .clip(RoundedCornerShape(14.dp)).background(t.tertiaryFill).padding(horizontal = 12.dp, vertical = 6.dp),
+                BasicText(stringResource(R.string.call_you_said, echo ?: said), Modifier.padding(top = Space.m).widthIn(max = 300.dp)
+                    .clip(RoundedCornerShape(Radius.row)).background(t.tertiaryFill).padding(horizontal = Space.m, vertical = 6.dp),
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, textAlign = TextAlign.Center))
             }
@@ -165,11 +179,11 @@ fun VoiceCallPanel(
             }
             // The live picture, while the task is on the agent's screen (the approval card carries its own).
             AnimatedVisibility(frame != null && state !is CallUi.Confirm, enter = fadeIn(Physics.quick()), exit = fadeOut(Physics.quick())) {
-                FramePicture(frame, Modifier.padding(top = 8.dp).width(128.dp).aspectRatio(frameAspect(frame, stream)).clip(RoundedCornerShape(16.dp)), stream = stream)
+                FramePicture(frame, Modifier.padding(top = Space.s).width(128.dp).aspectRatio(frameAspect(frame, stream)).clip(RoundedCornerShape(Radius.group)), stream = stream)
             }
             Spacer(Modifier.weight(1f))
             if (state is CallUi.Confirm) {
-                Box(Modifier.padding(bottom = 16.dp)) {
+                Box(Modifier.padding(bottom = Space.l)) {
                     CompositionLocalProvider(LocalCardBackdrop provides ground) {
                         ApprovalCard(state.approve, onDeny, onAllow)
                     }
@@ -178,8 +192,8 @@ fun VoiceCallPanel(
             }
           }
             Bars(active = (listening || speaking) && !reduce, color = if (speaking) t.blue else t.label.copy(alpha = 0.55f), level = level)
-            Spacer(Modifier.height(18.dp))
-            Row(Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.height(Space.xl))
+            Row(Modifier.fillMaxWidth().padding(bottom = Space.xl), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 val muteLabel = stringResource(R.string.call_mute)
                 RoundAction(if (muted) Glyph.MicOff else Glyph.Mic, muteLabel, if (muted) t.solid else t.tertiaryFill, if (muted) t.onSolid else t.label, 60.dp,
                     Modifier.semantics { stateDescription = if (muted) "on" else "off" }, onMute)
@@ -189,7 +203,6 @@ fun VoiceCallPanel(
             }
         }
     }
-    } // Dialog
 }
 
 internal fun mascotFor(s: CallUi) = when (s) {
@@ -232,7 +245,8 @@ private fun Bars(active: Boolean, color: Color, level: () -> Float) {
 
 @Composable
 private fun RoundAction(glyph: Glyph, label: String, ground: Color, ink: Color, size: androidx.compose.ui.unit.Dp, modifier: Modifier, onClick: () -> Unit) {
-    Box(modifier.size(size).clip(CircleShape).background(ground)
-        .clickable(role = Role.Button, onClickLabel = label, onClick = onClick).semantics { contentDescription = label },
+    val source = remember { MutableInteractionSource() }
+    Box(modifier.size(size).pressableScale(source, shape = CircleShape).clip(CircleShape).background(ground)
+        .clickable(source, null, role = Role.Button, onClickLabel = label, onClick = onClick).semantics { contentDescription = label },
         contentAlignment = Alignment.Center) { GlyphIcon(glyph, ink, size = size * 0.4f, weight = 2.4.dp) }
 }
