@@ -16,6 +16,10 @@ internal fun engineSession(
     planner: Planner,
     loopPlanner: DisplayPlanner? = null,
     replayPlan: AgentPlan? = null,
+    /** F5-B: which loop this launch uses; the caller has already decided debug vs release. */
+    engineChoice: dev.pocketagent.agent.EngineChoice = dev.pocketagent.agent.EngineChoice.Old,
+    /** F5-B: the card's ledger. Installed process-wide so a run can publish without the session knowing the UI. */
+    runLedger: dev.pocketagent.agent.runui.TaskRunLedger? = null,
 ): EngineSession = EngineSession(
     app,
     planner,
@@ -31,4 +35,10 @@ internal fun engineSession(
     // F8-FILE: the granted folders, built once per process (see FolderHolder). A null here would be a build with no
     // documents provider: the four file tools are then not offered, and nothing in the loop can reach a provider.
     folders = runCatching { dev.pocketagent.appui.folders.FolderHolder.install(app) }.getOrNull(),
-)
+    // F5-B: the loop frozen per run. A release build passes a reader that always answers Old, so no setting, Intent or
+    // property can reach Mika there.
+    enginePreference = { engineChoice },
+).also { session ->
+    if (runLedger != null) dev.pocketagent.agent.runui.TaskRunHold.install(runLedger)
+    session
+}

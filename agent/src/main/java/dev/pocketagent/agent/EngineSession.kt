@@ -241,7 +241,24 @@ class EngineSession(
      * runs* are offered the file tools and *what* a write asks before it happens, not that SAF works.
      */
     private val folders: dev.pocketagent.agent.files.FolderSandboxHost? = null,
+    /**
+     * F5-B: which loop this session's runs use.
+     *
+     * Read **once per task**, at the same moment the run mode is resolved, and stored in [activeEngine] — a
+     * preference changed mid-run cannot move a task from one loop to the other. The host supplies the reader: a debug
+     * build's preference plus its adb override, and `{ EngineChoice.Old }` for a release build, so a release APK has
+     * no way to reach Mika at all.
+     */
+    private val enginePreference: () -> EngineChoice = { EngineChoice.Old },
 ) : AgentSession {
+
+    /** The loop this task is running, frozen when it started. [EngineChoice.Old] until a task starts. */
+    @Volatile
+    var activeEngine: EngineChoice = EngineChoice.Old
+        private set
+
+    /** The frozen choice for a task that is starting; read by [startEngine] and by the card's ledger seam. */
+    private fun chooseEngine(): EngineChoice = enginePreference().also { activeEngine = it }
 
     /**
      * M08b: the approved draft of this run, for the send guard the gate asks.
@@ -1764,6 +1781,9 @@ class EngineSession(
         val prompt = plannerInput.ifBlank { context.getString(R.string.attachment_only_prompt) }
         // Only a line that starts something: an answer or a queued line must not move the run that is planning.
         activeRunMode = options.resolveMode(preferredRunMode())
+        // F5-B: the loop is frozen here, next to the mode and for the same reason. A preference changed while this
+        // task runs cannot move it to the other engine: the decision is this line, once.
+        chooseEngine()
         runStartedByOwner = origin == OwnerInputOrigin.Owner
         // W4a: "记住…" and "忘掉…" are answered here, before the model is asked. They are not tasks — nothing is
         // opened and no screen is read — and asking the planner first would cost a call and then have to undo
@@ -2526,6 +2546,80 @@ class EngineSession(
         closeLiveStreamResources(runId)
     }
 
+    /**
+     * F5-B: the session's side of a Mika run.
+     *
+     * Built here, not in `DisplayRun`, because the parts a run needs beyond the screen are the session's: the model
+     * settings and the conversation row the card draws on. The gate and the display arrive as arguments, because
+     * those are bound to this run and this one only.
+     *
+     * The loop runs **in the caller's coroutine** (`runInline`), which is the session's loop job. That is what keeps
+     * Stop one mechanism on both paths: `stop()` cancels `loopJob`, Mika's loop sees the cancellation, publishes its
+     * own `Stopped` ending and rethrows. A run started with a job of its own would need a second handle kept in step
+     * with the first, and the two could disagree about whether the task was still going.
+     */
+    private fun mikaRunFactory(
+        runId: String,
+        plan: AgentPlan,
+        goal: String,
+    ): suspend (String, dev.pocketagent.engine.ApprovalEngine, Int) -> dev.pocketagent.agent.mika.MikaRun.Finished {
+        return { userText, engine, displayId ->
+            val ledger = dev.pocketagent.agent.runui.TaskRunHold.current()
+                ?: throw IllegalStateException("no card ledger installed")
+            val config = dev.pocketagent.model.ModelStorage.config(context)
+            val secrets = dev.pocketagent.model.ModelStorage.secrets(context)
+            val pair = when (val state = dev.pocketagent.model.ModelPair.state(config, secrets)) {
+                is dev.pocketagent.model.ModelPairState.Ready -> state.pair
+                else -> throw IllegalStateException("model settings are not usable")
+            }
+            activeModelTrace?.redactCredential(pair.key.value)
+            val model = dev.pocketagent.agent.mika.MikaChatModel(
+                client = dev.pocketagent.llm.ProviderClients.create(pair.settings, pair.key),
+                name = pair.settings.model,
+                caps = dev.pocketagent.agent.mika.MIKA_CAPABILITIES,
+                streams = dev.pocketagent.llm.ProviderClients.supportsStreaming(pair.settings),
+                context = {
+                    dev.pocketagent.agent.mika.MikaRunContext(
+                        runId = runId, turn = 0, phase = "screen", attempt = 1,
+                    )
+                },
+                onEvent = { event -> activeModelTrace?.mika("call", event) },
+            )
+            val run = dev.pocketagent.agent.mika.MikaRun(
+                options = dev.pocketagent.agent.mika.MikaRun.Options(
+                    runId = runId,
+                    goal = userText.ifBlank { goal },
+                    app = plan.app,
+                    pkg = plan.pkg,
+                    mode = activeRunMode.name,
+                    displayId = displayId,
+                    approvals = "",
+                    taskRowId = taskRowFor(runId),
+                    model = model,
+                    capabilities = dev.pocketagent.agent.mika.MIKA_CAPABILITIES,
+                    // The observation the old loop reads: the engine's own backend for this display. The binding
+                    // check is the run's, on every frame.
+                    observe = { engine.observeForLoop() },
+                    bindsTo = { obs -> obs.displayId == displayId },
+                    clock = { System.currentTimeMillis() },
+                    plan = plan.steps,
+                    stopped = { activeRunId != runId },
+                    engine = engine,
+                    latestStamp = { engine.latestStampForRun() },
+                ),
+                ledger = ledger,
+            )
+            run.runInline()
+        }
+    }
+
+    /** The conversation row this run owns, or the last task row: what the card is drawn on. */
+    private fun taskRowFor(runId: String): Long {
+        val rows = state.value.rows
+        rows.lastOrNull { it is Row.Task }?.let { return (it as Row.Task).id }
+        return 0L
+    }
+
     private fun startEngine(userText: String, p: AgentPlan, attachments: List<OutgoingAttachment>, runId: String) {
         // W4b: a new run's log starts empty, so a route is never built from two runs' steps.
         runCatching { routines.runStarted() }
@@ -2786,6 +2880,20 @@ class EngineSession(
                 val settlement = SendSettled()
                 val run = DisplayRun(
                     engine = engineHandle,
+                    // F5-B: the loop this task froze when it started, and — on the Mika path — the bridge from that
+                    // loop's own events to the card the UI collects. The old path passes a choice of Old, which takes
+                    // the branch below out of the picture entirely.
+                    engineChoice = activeEngine,
+                    runLedger = if (activeEngine == EngineChoice.Mika) {
+                        dev.pocketagent.agent.runui.TaskRunHold.current()
+                    } else {
+                        null
+                    },
+                    mikaRun = if (activeEngine == EngineChoice.Mika) {
+                        mikaRunFactory(runId = runId, plan = p, goal = userText)
+                    } else {
+                        null
+                    },
                     // c13 a: `open_app` may move this run to another app; the new gate is built here so the blocklist,
                     // the leased display and the pending-wait settlement all apply.
                     rebuildEngineFor = { target ->
@@ -3451,6 +3559,8 @@ class EngineSession(
         val layer = displayLayerFor(displayId, leaseId = null, care = runCare, clock = loopClock)
         val loop = DisplayRun(
             engine = handle,
+            // A continuation is the same task on a different screen: it stays on the loop that started it (Mika has
+            // no escape continuation yet — see DisplayRun.engineChoice), so no engineChoice is passed here.
             sendOutcome = settlement.wrap(::finishSend),
             planner = plannerForContinuation,
             displayId = displayId,
@@ -4727,6 +4837,7 @@ class EngineSession(
         // same device-facing seams from the factory — a chat whose tree is withheld is read from the picture here,
         // and a locked phone is refused rather than tapped.
         val layer = displayLayerFor(displayId, leaseId = leaseId, care = care, clock = clock)
+        // A cross-app stage is a separate segment under the same task: same loop as the first, so none is chosen here.
         return settlement.verdict(DisplayRun(
             engine = engineHandle,
             // The same settlement as a single-app send: delivery is classified from the screen and the ledger
@@ -5055,6 +5166,7 @@ class EngineSession(
         // a16: the same device-facing seams as the first round, from the factory. A stage whose app draws its own
         // screen (no accessibility tree) could not be read before this, and a locked phone was acted on.
         val layer = displayLayerFor(displayId, leaseId = leaseId, care = care, clock = clock)
+        // A staged plan's sub-step: same rule as the other segments — it runs the loop the task started on.
         val run = DisplayRun(
             engine = engineHandle,
             planner = planner,

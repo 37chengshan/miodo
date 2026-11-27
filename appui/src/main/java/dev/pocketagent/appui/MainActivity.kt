@@ -111,6 +111,14 @@ object SessionHolder {
 private const val SETTINGS_OUT_MS = 320
 
 class MainActivity : ComponentActivity() {
+
+    /**
+     * F5-B: the one ledger the card collects. One instance for the whole activity, built before the session so both
+     * the loop (through `TaskRunHold`) and `ChatPage` hold the same object — two ledgers would be two cards, one of
+     * which never moves.
+     */
+    private val runLedger = dev.pocketagent.agent.runui.TaskRunLedger()
+
     override fun onStart() { super.onStart(); SessionHolder.foreground = true; dev.pocketagent.m0c.OwnChatVisibility.set(true) }
     override fun onStop() { SessionHolder.foreground = false; dev.pocketagent.m0c.OwnChatVisibility.set(false); super.onStop() }
     // Back from system settings, a permission dialog or the lock screen: that is when the phone's state may have
@@ -238,6 +246,21 @@ class MainActivity : ComponentActivity() {
                 steps = spec.split(";").map { it.trim() }.filter { it.isNotEmpty() },
             )
         }
+        // F5-B: the loop this launch uses. Debug builds only — a release APK reads neither the Intent nor the stored
+        // preference, so the engine choice cannot be reached there at all (FULL-PLAN §2 F7: the default flips only
+        // after the device gate passes).
+        val debuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val engineChoice = if (debuggable) {
+            EnginePref.forLaunch(
+                applicationContext,
+                extra = intent.getStringExtra("engine"),
+                persist = intent.getBooleanExtra("enginePersist", false),
+            )
+        } else {
+            dev.pocketagent.agent.EngineChoice.Old
+        }
+        // F5-B: the one ledger the card and the loop share. Built here so both the session's run and ChatPage see the
+        // same instance; `TaskRunHold` is how the loop reaches it without :agent knowing about Compose.
         val session = SessionHolder.get(applicationContext) {
             if (fake) FakeSession(Script.forLanguage(resources.configuration.locales[0].language), later = { ms, step -> android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(step, ms) }, frames = true).also { s -> repeat(steps) { s.next() }; if (intent.getBooleanExtra("handoff", false)) s.handoff() }
             else engineSession(
@@ -246,6 +269,8 @@ class MainActivity : ComponentActivity() {
                 else PrefsPlanner(applicationContext),
                 loopPlanner = replay?.let { spec -> dev.pocketagent.agent.ReplayDisplayPlanner.parse(spec) },
                 replayPlan = replayPlan,
+                engineChoice = engineChoice,
+                runLedger = runLedger,
             )
         }
         val gallery = session is FakeSession && intent.getBooleanExtra("gallery", true)
@@ -412,6 +437,7 @@ class MainActivity : ComponentActivity() {
                             onSchedules = { drawer = false; schedules = true }) },
                     ) {
                         CompositionLocalProvider(LocalCovered provides covered) { ChatPage(session, lang, onGalleryNext = if (gallery) ({ (session as FakeSession).next() }) else null, initialDraft = draft,
+                            runProjection = runLedger,
                             onMenu = { chats.keep(session); drawer = true }, onNew = { if (session.started) requestNew() else hint = needsInput },
                             missing = missing, fix = fix) }
                     }

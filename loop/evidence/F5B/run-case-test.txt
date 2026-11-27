@@ -1,0 +1,25 @@
+ok   a clean run is PASS
+ok   a run that failed is FAIL
+ok   a cancelled run is FAIL, not a pass
+ok   a successful run missing a required artifact is BLOCKED
+ok   a run that never started is BLOCKED
+ok   an unexplained state is BLOCKED
+ok   a missing artifact beats a successful state
+ok   a failure is reported as FAIL even with artifacts missing
+ok   a logged start refusal is BLOCKED even if the state says succeeded
+ok   no arguments is a usage error
+ok   an unknown case is a usage error
+ok   an unknown mode is a usage error
+ok   an unknown engine is a usage error
+ok   --engine mika parses
+ok   --engine old parses
+ok   --engine=VALUE parses
+ok   case jd01 is recognised (rejected only for its mode)
+ok   case vd01 is recognised (rejected only for its mode)
+ok   case ask01 is recognised (rejected only for its mode)
+ok   case time01 is recognised (rejected only for its mode)
+ok   case ui01 is recognised (rejected only for its mode)
+ok   case flow01 is recognised (rejected only for its mode)
+ok   an unusable serial is refused (3)
+
+23 passed, 0 failed

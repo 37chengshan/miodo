@@ -6,11 +6,14 @@
 # exists, pulls every artifact TEST-FLOW.md names, writes a manifest, and refuses to call anything a pass.
 #
 # Usage:
-#   loop/f7/run-case.sh <CASE> <mode> [serial]
+#   loop/f7/run-case.sh <CASE> <mode> [serial] [--engine old|mika]
 #
 #   CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01  (the TEST-FLOW catalogue, plus flow01 = any other run)
 #   mode   auto | full-vd | main   (the display mode the run uses; recorded, never inferred)
 #   serial the adb serial; defaults to the only connected device, or $ANDROID_SERIAL
+#   --engine old | mika   which loop this case runs (F5-B). Default `old`, which is also what a release build
+#                          always uses. Recorded in the manifest, because a case's result is about one loop and a
+#                          directory that does not say which one cannot be compared with another.
 #
 # Environment:
 #   F7_ROOT        evidence root; default loop/evidence/F7
@@ -32,17 +35,37 @@ set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 
-CASE=${1:-}
-MODE=${2:-}
-SERIAL=${3:-${ANDROID_SERIAL:-}}
-
 usage() {
   cat <<'TXT'
-usage: loop/f7/run-case.sh <CASE> <mode> [serial]
+usage: loop/f7/run-case.sh <CASE> <mode> [serial] [--engine old|mika]
   CASE   jd01 | vd01 | ask01 | time01 | ui01 | flow01
   mode   auto | full-vd | main
+  --engine old|mika   which loop runs this case (default old; a release build always uses old)
 TXT
 }
+
+# F5-B: which loop. Parsed before the device is touched, so a bad value is a usage error rather than a run against
+# the wrong engine — a case recorded as `mika` that actually ran the old loop is worse than no case at all.
+ENGINE=old
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --engine) expect_engine=1 ;;
+    --engine=*) ENGINE=${arg#--engine=} ;;
+    *)
+      if [ "${expect_engine:-0}" = "1" ]; then ENGINE=$arg; expect_engine=0
+      else args+=("$arg")
+      fi
+      ;;
+  esac
+done
+CASE=${args[0]:-}
+MODE=${args[1]:-}
+SERIAL=${args[2]:-${ANDROID_SERIAL:-}}
+case "$ENGINE" in
+  old|mika) ;;
+  *) echo "unknown engine: $ENGINE" >&2; usage; exit 4 ;;
+esac
 
 case "$CASE" in
   jd01|vd01|ask01|time01|ui01|flow01) ;;
@@ -108,7 +131,10 @@ start_run() {
   $A am force-stop "$F7_PKG"
   local quoted_draft
   quoted_draft=$(printf "%s" "$draft" | sed "s/'/'\\''/g")
-  local cmd="am start -S -W -n $F7_PKG/dev.pocketagent.appui.MainActivity --ez skipWelcome true --ez autoSend true --es draft '$quoted_draft'"
+  # F5-B: the engine travels as `--es engine`, which only a debug build reads (a release APK ignores it and runs the
+  # old loop). Written for both values rather than only for mika: a manifest that says `old` should be the same
+  # launch the old-loop cases always made, and one extra extra cannot change what a release build does.
+  local cmd="am start -S -W -n $F7_PKG/dev.pocketagent.appui.MainActivity --ez skipWelcome true --ez autoSend true --es engine $ENGINE --es draft '$quoted_draft'"
   [ -n "$extra" ] && cmd="$cmd $extra"
   adb -s "$SERIAL" shell "$cmd" >/dev/null 2>&1
 }
@@ -326,6 +352,7 @@ cat > "$OUT/manifest.json" <<JSON
   "schema": "f7-manifest-1",
   "case": "$CASE",
   "mode": "$MODE",
+  "engine": "$ENGINE",
   "kind": "candidate",
   "commit": "$COMMIT",
   "apk": {"package": "$F7_PKG", "versionName": "$apk_version"},
@@ -365,9 +392,10 @@ elif [ "$required_missing" -gt 0 ]; then
 fi
 
 {
-  echo "# $CASE · $MODE · $STAMP"
+  echo "# $CASE · $MODE · $ENGINE · $STAMP"
   echo
   echo "- commit: $COMMIT"
+  echo "- engine: $ENGINE"
   echo "- device: $device_model (Android $device_release), \`$SERIAL\`"
   echo "- apk: $F7_PKG $apk_version"
   echo "- draft: $DRAFT"

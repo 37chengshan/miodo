@@ -77,6 +77,18 @@ check "a logged start refusal is BLOCKED even if the state says succeeded" BLOCK
 "$script" not-a-case auto >/dev/null 2>&1; check "an unknown case is a usage error" 4 "$?"
 "$script" jd01 not-a-mode >/dev/null 2>&1; check "an unknown mode is a usage error" 4 "$?"
 
+# F5-B: the engine argument. A bad value must be a usage error, and both valid values must be accepted (they are
+# rejected further down only for their mode, which proves the engine itself parsed).
+"$script" jd01 auto --engine not-an-engine >/dev/null 2>&1; check "an unknown engine is a usage error" 4 "$?"
+# A valid engine gets past the usage check and on to the device probe, which has none here: exit 3 is "parsed, then
+# no device", and that is the proof the argument itself was accepted.
+ANDROID_SERIAL=no-such-device-xyz "$script" jd01 auto --engine mika >/dev/null 2>&1
+check "--engine mika parses" 3 "$?"
+ANDROID_SERIAL=no-such-device-xyz "$script" jd01 auto --engine old >/dev/null 2>&1
+check "--engine old parses" 3 "$?"
+ANDROID_SERIAL=no-such-device-xyz "$script" jd01 auto --engine=mika >/dev/null 2>&1
+check "--engine=VALUE parses" 3 "$?"
+
 # Every case the script offers must be one the plan names.
 for case_id in jd01 vd01 ask01 time01 ui01 flow01; do
   "$script" "$case_id" not-a-mode >/dev/null 2>&1
