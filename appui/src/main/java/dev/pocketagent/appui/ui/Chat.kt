@@ -482,60 +482,28 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
 
         // Home page: greeting under the picture, pills over the message field.
         val rise = if (homePlace.isSpecified && topPlace.isSpecified) homePlace.y - topPlace.y else 0f
-        // Walkthrough 11-21 (recorded at 24 fps): sending swaps the home ready card for the one-line notice and empties
-        // the field, and following both moved the greeting (and the picture's starting point) a card's height in the
-        // first frame of the flight. The greeting leaves from the seat it had on home. A plain holder, not state: the
-        // reads below already recompose on home, and nothing should recompose for the seat itself.
-        val heroSeat = remember { floatArrayOf(0f, 0f) }
-        var homeHeroH by remember { mutableIntStateOf(0) }
-        var homePillsH by remember { mutableIntStateOf(0) }
-        if (home) { heroSeat[0] = barBottom + noticeH; heroSeat[1] = composerH.toFloat() }
-        BoxWithConstraints(Modifier.fillMaxSize().padding(top = with(density) { heroSeat[0].toDp() }, bottom = with(density) { heroSeat[1].toDp() })) {
-            // Center the 104dp mascot + greeting near ~45% visual center of available height, compressing smoothly at 2x text.
-            val baseInset = (maxHeight.value * 0.34f).coerceIn(24f, 240f).dp
-            val pillsBlock = with(density) { (homePillsH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + Space.m
-            val room = maxHeight - pillsBlock - with(density) { homeHeroH.toDp() } - Space.s
-            val measured = pillsShown && homePillsH > 0 && homeHeroH > 0
-            val greetingFits = !measured || room >= 0.dp
-            // Without the greeting, the picture sits midway in the space left rather than against the card above.
-            val pictureRoom = maxHeight - pillsBlock - HomeMotion.homeAvatar - Space.xs
-            val inset = when {
-                !measured -> baseInset
-                greetingFits -> (room * 0.52f).coerceIn(Space.l, 260.dp)
-                else -> (pictureRoom / 2).coerceIn(Space.m, baseInset)
-            }
-            Box(Modifier.fillMaxSize()) {
-                Column(
-                    Modifier.align(Alignment.TopCenter).padding(top = inset, start = 24.dp, end = 24.dp).onSizeChanged { homeHeroH = it.height },
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    // The measuring box stays outside the moved layer: a position read through the layer that this
-                    // same read decides (rise -> translationY) settles into a two-value flip that recomposed this
-                    // whole page on every frame, for as long as the chat was open.
-                    Box(Modifier.padding(bottom = 4.dp).size(HomeMotion.homeAvatar).onGloballyPositioned { homeRaw = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f) })
-                    Box(Modifier.graphicsLayer { val k = flight.value; alpha = if (reopened[0] || !greetingFits) 0f else 1f - k; translationY = if (reduce) 0f else -rise * k }) { HomeGreeting() }
-                }
-
-                // Anchored to the bottom, not pushed down by the greeting: with the keyboard up there is no room for both.
-                // composerH is the field alone; with the keyboard up the field rides on it, so the pills do too. Only the
-                // pills: padding the whole page would move the greeting (and the picture's start) as the keyboard opens.
-                // Same space under it as the field has (gesture bar + 12 dp, or the keyboard), then 12 dp: about 20 dp of air
-                // above the capsule (tt 11-18: the pills sat on it).
-                if (pillsShown) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(bottomStackInsets).padding(bottom = Space.m).graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }.onSizeChanged { homePillsH = it.height }) {
-                    val examples = remember(lang) { shortcuts(lang) }
-                    // AUDIT-G: the owner's rows, per-row count, order, hidden set and the recommend switch.
-                    // `pills` (not `examples`) because the owner's own shortcuts and their edits live in the store;
-                    // `rank` is that same list reordered by use, which is the recommendation.
-                    val shown = remember(lang, shortcutsVersion, shortcutCfg) {
-                        val all = store.pills(examples, knownApps)
-                        arrangeShortcuts(all, effectiveOrder(shortcutCfg.order, all), shortcutCfg.hidden, shortcutCfg.autoSuggest, store.rank(examples, knownApps))
-                    }
-                    ShortcutRows(shown, backdrop, running = home && !reduce && editing == null, pick = { draft = mergeDraft(draft, it) },
-                        rows = shortcutCfg.rows, perRow = shortcutCfg.perRow,
-                        act = { s, edit -> if (edit) editing = s else { store.forget(s.key); shortcutsVersion++ } })
-                }
-            }
-        }
+        HomeHeroLayer(
+            home = home,
+            barBottom = barBottom,
+            noticeH = noticeH,
+            composerH = composerH,
+            rise = rise,
+            reopened = reopened[0],
+            reduce = reduce,
+            flight = flight,
+            pills = pills,
+            pillsShown = pillsShown,
+            bottomStackInsets = bottomStackInsets,
+            lang = lang,
+            store = store,
+            shortcutsVersion = shortcutsVersion,
+            shortcutCfg = shortcutCfg,
+            backdrop = backdrop,
+            editing = editing != null,
+            onHomeAnchor = { homeRaw = it },
+            onPickShortcut = { draft = mergeDraft(draft, it) },
+            onShortcutAction = { s, edit -> if (edit) editing = s else { store.forget(s.key); shortcutsVersion++ } },
+        )
 
         // The status card's words: what it is doing, the model, how sending is approved.
         val ctxStatus = androidx.compose.ui.platform.LocalContext.current
@@ -655,11 +623,9 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             QueueTray(queued, onCancel = { session.cancelQueued(it) }, onClear = session::clearQueue,
                 onEdit = { q -> if (session.cancelQueued(q.id)) { draft = if (draft.isBlank()) q.text else draft + "\n" + q.text; runCatching { focus.requestFocus() } } })
             // Memory was kept with nothing said about it (its notice is gone): the way back still stands here.
-            if (undoMemory != null && notices.none { it.kind == dev.pocketagent.agent.SessionNoticeKind.MEMORY_RESULT }) Box(
-                Modifier.padding(horizontal = COMPOSER_EDGE).heightIn(min = 48.dp).clip(CircleShape).background(t.card)
-                    .clickable(role = Role.Button, onClick = undoMemory).padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center,
-            ) { BasicText(stringResource(R.string.memory_undo_action), style = TextStyle(color = t.blueText, fontSize = IosType.footnote)) }
+            if (undoMemory != null && notices.none { it.kind == dev.pocketagent.agent.SessionNoticeKind.MEMORY_RESULT }) {
+                MemoryUndoPill(onClick = undoMemory)
+            }
             replyTo?.let { (_, text) -> ReplyPreviewStrip(excerpt = text, onCancel = { replyTo = null }) }
             BottomStatusStrip(busy = ui.busy, screenActual = screenStatus.actual, jump = jump.value, attachmentProblem = attachmentProblem)
             Composer(draft, { draft = it }, busy = ui.busy, canQueue = canQueue, backdrop = backdrop,
@@ -807,7 +773,7 @@ internal fun mergeDraft(draft: String, picked: String): String {
 private const val PAGE_NOTICE = -1L
 
 /** Gap between the gesture bar and the field (tt 2026-11-18: a little higher than the first 12 dp). */
-private val FIELD_LIFT = Space.xxl
+internal val FIELD_LIFT = Space.xxl
 
 /** How the page saves the open conversation right away (a reply's quote), where the host has storage. */
 val LocalSaveChat = androidx.compose.runtime.compositionLocalOf<(() -> Unit)?> { null }

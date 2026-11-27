@@ -16,15 +16,22 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,8 +39,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import com.kyant.backdrop.Backdrop
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -182,6 +195,124 @@ internal fun BottomStatusStrip(
             text = stringResource(R.string.plus_read_failed),
             kind = StatusLineKind.Failed,
         )
+    }
+}
+
+/**
+ * F9 P2: extracted from Chat.kt — standalone memory-undo pill shown above Composer when a memory
+ * was saved silently (no active MEMORY_RESULT notice strip).
+ */
+@Composable
+internal fun MemoryUndoPill(onClick: () -> Unit) {
+    val t = tint
+    Box(
+        Modifier.padding(horizontal = COMPOSER_EDGE).heightIn(min = Space.x4).clip(CircleShape).background(t.card)
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            stringResource(R.string.memory_undo_action),
+            style = TextStyle(color = t.blueText, fontSize = IosType.footnote),
+        )
+    }
+}
+
+/**
+ * F9 P2: extracted from Chat.kt — centered home hero (mascot anchor + greeting) and bottom-anchored
+ * shortcut pills. Keeps [flight] and [pills] reads inside graphicsLayer{} to avoid per-frame recomposition.
+ */
+@Composable
+internal fun HomeHeroLayer(
+    home: Boolean,
+    barBottom: Float,
+    noticeH: Int,
+    composerH: Int,
+    rise: Float,
+    reopened: Boolean,
+    reduce: Boolean,
+    flight: State<Float>,
+    pills: State<Float>,
+    pillsShown: Boolean,
+    bottomStackInsets: WindowInsets,
+    lang: String,
+    store: ShortcutStore,
+    shortcutsVersion: Int,
+    shortcutCfg: ShortcutPrefs.Config,
+    backdrop: Backdrop,
+    editing: Boolean,
+    onHomeAnchor: (Offset) -> Unit,
+    onPickShortcut: (String) -> Unit,
+    onShortcutAction: (Shortcut, Boolean) -> Unit,
+) {
+    val density = LocalDensity.current
+    val heroSeat = remember { floatArrayOf(0f, 0f) }
+    var homeHeroH by remember { mutableIntStateOf(0) }
+    var homePillsH by remember { mutableIntStateOf(0) }
+    if (home) { heroSeat[0] = barBottom + noticeH; heroSeat[1] = composerH.toFloat() }
+    BoxWithConstraints(
+        Modifier.fillMaxSize().padding(
+            top = with(density) { heroSeat[0].toDp() },
+            bottom = with(density) { heroSeat[1].toDp() },
+        ),
+    ) {
+        val baseInset = (maxHeight.value * 0.34f).coerceIn(24f, 240f).dp
+        val pillsBlock = with(density) { (homePillsH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + Space.m
+        val room = maxHeight - pillsBlock - with(density) { homeHeroH.toDp() } - Space.s
+        val measured = pillsShown && homePillsH > 0 && homeHeroH > 0
+        val greetingFits = !measured || room >= 0.dp
+        val pictureRoom = maxHeight - pillsBlock - HomeMotion.homeAvatar - Space.xs
+        val inset = when {
+            !measured -> baseInset
+            greetingFits -> (room * 0.52f).coerceIn(Space.l, 260.dp)
+            else -> (pictureRoom / 2).coerceIn(Space.m, baseInset)
+        }
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.align(Alignment.TopCenter).padding(top = inset, start = Space.xxl, end = Space.xxl).onSizeChanged { homeHeroH = it.height },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(Space.m),
+            ) {
+                Box(
+                    Modifier.padding(bottom = Space.xs).size(HomeMotion.homeAvatar).onGloballyPositioned {
+                        onHomeAnchor(it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f))
+                    },
+                )
+                Box(
+                    Modifier.graphicsLayer {
+                        val k = flight.value
+                        alpha = if (reopened || !greetingFits) 0f else 1f - k
+                        translationY = if (reduce) 0f else -rise * k
+                    },
+                ) { HomeGreeting() }
+            }
+
+            if (pillsShown) Box(
+                Modifier.align(Alignment.BottomCenter)
+                    .windowInsetsPadding(bottomStackInsets)
+                    .padding(bottom = Space.m)
+                    .graphicsLayer {
+                        val k = pills.value
+                        alpha = k
+                        translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx()
+                    }
+                    .onSizeChanged { homePillsH = it.height },
+            ) {
+                val examples = remember(lang) { shortcuts(lang) }
+                val shown = remember(lang, shortcutsVersion, shortcutCfg) {
+                    val all = store.pills(examples, knownApps)
+                    arrangeShortcuts(all, effectiveOrder(shortcutCfg.order, all), shortcutCfg.hidden, shortcutCfg.autoSuggest, store.rank(examples, knownApps))
+                }
+                ShortcutRows(
+                    shown,
+                    backdrop,
+                    running = home && !reduce && !editing,
+                    pick = onPickShortcut,
+                    rows = shortcutCfg.rows,
+                    perRow = shortcutCfg.perRow,
+                    act = onShortcutAction,
+                )
+            }
+        }
     }
 }
 
