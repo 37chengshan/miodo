@@ -23,6 +23,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -386,6 +388,14 @@ class MainActivity : ComponentActivity() {
                 // Covered once the welcome has fully arrived (its own transition settled), not after a guessed 400 ms.
                 val welcomeCover = !welcomed && welcomeShown.isIdle && welcomeShown.currentState
                 val covered = settingsCover || welcomeCover
+                // tt 11-27: back in a conversation goes to the home page (the conversation stays in the drawer); back on
+                // home leaves the app as before. Declared before the drawer, pages and in-chat viewers, so their own
+                // BackHandlers (composed later) win while they are open. A running task is never stopped by back: the app
+                // only goes to the background, as the system back would.
+                val ui by session.state.collectAsState()
+                BackHandler(enabled = welcomed && ui.started && !drawer && !settings && !schedules && pending == null) {
+                    if (ui.busy) moveTaskToBack(true) else chats.startNew(session)
+                }
                 Box(Modifier.fillMaxSize()) {
                     // The chat under settings / welcome is still composed; once covered, TalkBack must not reach it.
                     Box(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {

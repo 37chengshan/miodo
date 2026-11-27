@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -30,6 +31,23 @@ enum class Glyph {
     Share,
     /** A clock face at ten past: scheduled tasks. */
     Clock,
+    // F9: settings row icons.
+    /** A shield with a tick: connection and permissions. */
+    Shield,
+    /** A key: model and key. */
+    Key,
+    /** A painter's palette: appearance. */
+    Palette,
+    /** A padlock: confirm before sending. */
+    Lock,
+    /** A phone outline: how a task runs (its own screen). */
+    Screen,
+    /** Two chain links: wireless debugging. */
+    Link,
+    /** An i in a circle: about. */
+    Info,
+    /** A lightning bolt: while a task runs. */
+    Bolt,
 }
 
 @Composable
@@ -149,6 +167,55 @@ fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: D
                 }
                 drawCircle(color, w * .3f, Offset(w / 2, w / 2), style = stroke)
             }
+            Glyph.Shield -> {
+                drawPath(Path().apply {
+                    moveTo(w * .5f, w * .1f); lineTo(w * .82f, w * .22f); lineTo(w * .82f, w * .46f)
+                    quadraticTo(w * .82f, w * .76f, w * .5f, w * .9f); quadraticTo(w * .18f, w * .76f, w * .18f, w * .46f)
+                    lineTo(w * .18f, w * .22f); close()
+                }, color, style = stroke)
+                drawPath(Path().apply { moveTo(w * .36f, w * .5f); lineTo(w * .46f, w * .6f); lineTo(w * .65f, w * .4f) }, color, style = stroke)
+            }
+            Glyph.Key -> {
+                drawCircle(color, w * .17f, Offset(w * .32f, w * .5f), style = stroke)
+                drawLine(color, Offset(w * .49f, w * .5f), Offset(w * .88f, w * .5f), s, StrokeCap.Round)
+                drawLine(color, Offset(w * .74f, w * .5f), Offset(w * .74f, w * .66f), s, StrokeCap.Round)
+                drawLine(color, Offset(w * .86f, w * .5f), Offset(w * .86f, w * .62f), s, StrokeCap.Round)
+            }
+            Glyph.Palette -> {
+                drawPath(Path().apply {
+                    moveTo(w * .5f, w * .12f); quadraticTo(w * .88f, w * .12f, w * .88f, w * .46f)
+                    quadraticTo(w * .88f, w * .62f, w * .7f, w * .62f); lineTo(w * .6f, w * .62f)
+                    quadraticTo(w * .5f, w * .62f, w * .54f, w * .74f); quadraticTo(w * .58f, w * .88f, w * .46f, w * .88f)
+                    quadraticTo(w * .12f, w * .86f, w * .12f, w * .5f); quadraticTo(w * .12f, w * .12f, w * .5f, w * .12f); close()
+                }, color, style = stroke)
+                drawCircle(color, w * .055f, Offset(w * .34f, w * .42f)); drawCircle(color, w * .055f, Offset(w * .5f, w * .3f))
+                drawCircle(color, w * .055f, Offset(w * .67f, w * .38f))
+            }
+            Glyph.Lock -> {
+                drawRoundRect(color, Offset(w * .2f, w * .44f), Size(w * .6f, w * .44f), CornerRadius(w * .08f), style = stroke)
+                drawArc(color, 180f, 180f, false, Offset(w * .32f, w * .16f), Size(w * .36f, w * .4f), style = stroke)
+                drawLine(color, Offset(w * .32f, w * .36f), Offset(w * .32f, w * .44f), s, StrokeCap.Round)
+                drawLine(color, Offset(w * .68f, w * .36f), Offset(w * .68f, w * .44f), s, StrokeCap.Round)
+            }
+            Glyph.Screen -> {
+                drawRoundRect(color, Offset(w * .26f, w * .1f), Size(w * .48f, w * .8f), CornerRadius(w * .1f), style = stroke)
+                drawLine(color, Offset(w * .44f, w * .78f), Offset(w * .56f, w * .78f), s, StrokeCap.Round)
+            }
+            Glyph.Link -> {
+                rotate(-45f, Offset(w / 2, w / 2)) {
+                    drawRoundRect(color, Offset(w * .06f, w * .36f), Size(w * .48f, w * .28f), CornerRadius(w * .14f), style = stroke)
+                    drawRoundRect(color, Offset(w * .46f, w * .36f), Size(w * .48f, w * .28f), CornerRadius(w * .14f), style = stroke)
+                }
+            }
+            Glyph.Info -> {
+                drawCircle(color, w * .38f, Offset(w / 2, w / 2), style = stroke)
+                drawLine(color, Offset(w * .5f, w * .46f), Offset(w * .5f, w * .7f), s, StrokeCap.Round)
+                drawCircle(color, s * .7f, Offset(w * .5f, w * .32f))
+            }
+            Glyph.Bolt -> drawPath(Path().apply {
+                moveTo(w * .56f, w * .1f); lineTo(w * .24f, w * .56f); lineTo(w * .48f, w * .56f)
+                lineTo(w * .42f, w * .9f); lineTo(w * .76f, w * .42f); lineTo(w * .52f, w * .42f); close()
+            }, color, style = stroke)
             Glyph.Cross -> { drawLine(color, Offset(w * .25f, w * .25f), Offset(w * .75f, w * .75f), s, StrokeCap.Round); drawLine(color, Offset(w * .75f, w * .25f), Offset(w * .25f, w * .75f), s, StrokeCap.Round) }
         }
     }

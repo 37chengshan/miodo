@@ -133,9 +133,13 @@ fun SettingRow(
     trailing: (@Composable () -> Unit)? = null,
     /** The value may give way to a one-line title (a long model name); otherwise a value that fits stays whole. */
     valueYields: Boolean = false,
+    /** F9: a small tinted tile in front of the title (Poki's SettingsIcon); ignored when [leading] is given. */
+    icon: Glyph? = null,
+    iconTone: IconTone = IconTone.Blue,
     onClick: (() -> Unit)? = null,
 ) {
     val t = tint
+    val lead: (@Composable () -> Unit)? = leading ?: icon?.let { g -> { SettingIcon(g, iconTone) } }
     val src = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val view = androidx.compose.ui.platform.LocalView.current
@@ -146,7 +150,7 @@ fun SettingRow(
     Column(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(src, null, role = Role.Button) { dev.pocketagent.appui.glass.tick(view); onClick() } else Modifier)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).graphicsLayer { alpha = ink }.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            if (leading != null) { leading(); Spacer(Modifier.width(12.dp)) }
+            if (lead != null) { lead(); Spacer(Modifier.width(Space.m)) }
             TitleValue(
                 Modifier.weight(1f),
                 valueYields = valueYields,
@@ -166,7 +170,27 @@ fun SettingRow(
             trailing?.invoke()
             if (chevron && onClick != null) GlyphIcon(Glyph.Chevron, t.tertiaryLabel, Modifier.padding(start = 4.dp), size = 16.dp, weight = 2.dp)
         }
-        if (!last) Box(Modifier.padding(start = if (leading != null) 60.dp else 16.dp).fillMaxWidth().height(0.5.dp).background(t.line))
+        // The hairline starts under the title, past the picture (44) or the icon tile (28) and its gap.
+        if (!last) Box(Modifier.padding(start = when { leading != null -> 60.dp; icon != null -> Space.l + SettingIconSize + Space.m; else -> Space.l }).fillMaxWidth().height(0.5.dp).background(t.line))
+    }
+}
+
+/** What an icon tile says: Miodo's own (blue), needs you (amber), or plain housekeeping (grey). */
+enum class IconTone { Blue, Amber, Gray }
+
+private val SettingIconSize = 28.dp
+
+/** Poki's settings icon: a 28dp rounded tile in a soft tint with the glyph in the tint's ink. */
+@Composable
+fun SettingIcon(glyph: Glyph, tone: IconTone = IconTone.Blue) {
+    val t = tint
+    val (bg, ink) = when (tone) {
+        IconTone.Blue -> t.blueSoft to t.blueText
+        IconTone.Amber -> t.amberSoft to t.amberInk
+        IconTone.Gray -> t.tertiaryFill to t.secondaryLabel
+    }
+    Box(Modifier.size(SettingIconSize).clip(RoundedCornerShape(Radius.icon)).background(bg), contentAlignment = Alignment.Center) {
+        GlyphIcon(glyph, ink, size = 18.dp, weight = 1.8.dp)
     }
 }
 

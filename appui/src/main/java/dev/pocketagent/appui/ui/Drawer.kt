@@ -334,7 +334,9 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
                     val on = c.id == chats.current
                     Box(Modifier.animateItem(fadeInSpec = Physics.quick(), placementSpec = if (reduce) null else Physics.pop(androidx.compose.ui.unit.IntOffset(1, 1)), fadeOutSpec = Physics.quick())) {
                         Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (on) t.fill else Color.Transparent)
+                            // F9: the open conversation reads as selected (Poki's sidebarSelected: blue at 8 % light / 18 % dark); t.fill
+                            // was nearly the page colour and did not show.
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.row)).background(if (on) t.blue.copy(alpha = if (t.dark) .18f else .08f) else Color.Transparent)
                                 .combinedClickable(onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }) { onPick(c) }
                                 .padding(horizontal = 10.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
