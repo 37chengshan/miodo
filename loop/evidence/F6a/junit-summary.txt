@@ -1,0 +1,2 @@
+m0c-lib: tests=388 failures=0 errors=0 skipped=0 classes=42
+appui: tests=534 failures=0 errors=0 skipped=0 classes=88

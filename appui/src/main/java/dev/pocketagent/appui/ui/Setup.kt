@@ -263,16 +263,243 @@ fun NeedRows(missing: List<Need>, fix: (Need) -> Unit) {
     }
 }
 
-/** Settings → 连接与权限: the same checklist as the last welcome page. */
+/** Settings → 连接与权限: the checklist, the three-step actual check, and every blocking state with its way out. */
 @Composable
 fun SetupPage(onBack: () -> Unit, openModel: () -> Unit, openPairing: (() -> Unit)? = null) {
     val missing = rememberMissing()
     val fix = rememberFixer(openModel, openPairing)
     val link = vdLink()
+    val ctx = LocalContext.current
+    // SET01: the green marks the owner acts on come from things that happened on this phone, this time. The
+    // checklist above says what the *settings* say; this says what the app managed to do — and it is the one the
+    // page's footer reports, so a listed-but-unbound service can no longer read as ready.
+    val session = remember { dev.pocketagent.m0c.selfcheck.SetupSession(ctx) }
+    var problems by remember { mutableStateOf(emptyList<dev.pocketagent.m0c.selfcheck.SetupProblem>()) }
+    LaunchedEffect(Unit) { problems = currentProblems(ctx) }
+    val check by session.state.collectAsState()
+    val unavailable by session.unavailable.collectAsState()
     GroupedPage(stringResource(R.string.setup_title), onBack) {
         Section(footer = stringResource(if (checklist.all { it in optionalNeeds || needOk(it, missing, link) }) R.string.setup_all_ok else R.string.setup_footer)) { NeedRows(missing, fix) }
+        SetupCheckCard(check, unavailable, running = session.busy) { session.start() }
+        ProblemRows(problems, fix, onRepair = { problems = currentProblems(ctx) })
+        AutoRepairRows(ctx) { problems = currentProblems(ctx) }
     }
 }
+
+/** The three steps as they ran, with their own facts; nothing here is a tick read off a setting. */
+@Composable
+private fun SetupCheckCard(state: dev.pocketagent.m0c.selfcheck.SetupCheckState, unavailable: String?, running: Boolean, run: () -> Unit) {
+    val t = tint
+    Section(stringResource(R.string.setup_check_title), footer = stringResource(
+        when {
+            unavailable != null -> R.string.setup_check_unavailable
+            !state.ended -> R.string.setup_check_footer
+            state.allPassed -> R.string.setup_check_all_ok
+            else -> R.string.setup_check_failed_short
+        }, unavailable.orEmpty(),
+    )) {
+        dev.pocketagent.m0c.selfcheck.SetupStep.entries.forEachIndexed { i, step ->
+            val r = state.of(step)
+            SettingRow(
+                stringResource(setupStepTitle(step)),
+                sub = r.detail ?: stringResource(setupStepWhy(step)),
+                last = i == dev.pocketagent.m0c.selfcheck.SetupStep.entries.lastIndex, chevron = false,
+                leading = { SetupStepMark(r) },
+                trailing = {
+                    if (r.status == dev.pocketagent.m0c.selfcheck.SetupStatus.Failed) BasicText(
+                        stringResource(R.string.setup_status_skipped), Modifier.padding(start = 8.dp),
+                        style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption),
+                    )
+                },
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        MainButton(
+            stringResource(if (state.ended) R.string.setup_check_again else R.string.setup_check_run),
+            Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
+            enabled = !running,
+        ) { run() }
+    }
+}
+
+@Composable
+private fun SetupStepMark(r: dev.pocketagent.m0c.selfcheck.SetupStepResult) {
+    val t = tint
+    when (r.status) {
+        dev.pocketagent.m0c.selfcheck.SetupStatus.Passed -> StatusMark(true)
+        // A filled dot, not a spinner: this build has no Material theme, and the row's own "正在跑…" line already says
+        // what is happening.
+        dev.pocketagent.m0c.selfcheck.SetupStatus.Running -> Box(
+            Modifier.size(22.dp).clip(CircleShape).background(t.blueSoft), contentAlignment = Alignment.Center,
+        ) { Box(Modifier.size(8.dp).clip(CircleShape).background(t.blue)) }
+        dev.pocketagent.m0c.selfcheck.SetupStatus.Failed -> StatusMark(false)
+        else -> Box(Modifier.size(22.dp).clip(CircleShape).background(t.tertiaryFill))
+    }
+}
+
+private fun setupStepTitle(s: dev.pocketagent.m0c.selfcheck.SetupStep): Int = when (s) {
+    dev.pocketagent.m0c.selfcheck.SetupStep.LINK -> R.string.setup_step_link
+    dev.pocketagent.m0c.selfcheck.SetupStep.TREE -> R.string.setup_step_tree
+    dev.pocketagent.m0c.selfcheck.SetupStep.ACT -> R.string.setup_step_act
+}
+
+private fun setupStepWhy(s: dev.pocketagent.m0c.selfcheck.SetupStep): Int = when (s) {
+    dev.pocketagent.m0c.selfcheck.SetupStep.LINK -> R.string.setup_step_link_why
+    dev.pocketagent.m0c.selfcheck.SetupStep.TREE -> R.string.setup_step_tree_why
+    dev.pocketagent.m0c.selfcheck.SetupStep.ACT -> R.string.setup_step_act_why
+}
+
+/**
+ * Every blocking state this phone has, each with the one sentence that says why and the one button that opens the
+ * page that fixes it. The list is [dev.pocketagent.m0c.selfcheck.problems], so it is the same list the tests drive.
+ */
+@Composable
+private fun ProblemRows(problems: List<dev.pocketagent.m0c.selfcheck.SetupProblem>, fix: (Need) -> Unit, onRepair: () -> Unit) {
+    if (problems.isEmpty()) return
+    val t = tint
+    val ctx = LocalContext.current
+    val repairer = remember { dev.pocketagent.m0c.selfcheck.SetupRepairer(ctx) }
+    val scope = rememberCoroutineScope()
+    var last by remember { mutableStateOf<String?>(null) }
+    Section(stringResource(R.string.setup_problems)) {
+        problems.forEachIndexed { i, p ->
+            val facts = remember(problems) { currentFacts(ctx) }
+            val repair = dev.pocketagent.m0c.selfcheck.allowedRepair(p, facts)
+            SettingRow(
+                stringResource(setupProblemTitle(p)), sub = stringResource(setupProblemWhy(p)), last = i == problems.lastIndex, chevron = false,
+                leading = { StatusMark(false) },
+                trailing = {
+                    BasicText(
+                        stringResource(if (repair != null) R.string.setup_fix_restart_access else problemFixLabel(p)),
+                        Modifier.padding(start = 8.dp).clip(CircleShape).background(t.blueSoft)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        style = TextStyle(color = t.blueText, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold),
+                    )
+                },
+                onClick = {
+                    when (repair) {
+                        dev.pocketagent.m0c.selfcheck.SetupRepair.TurnOnWirelessDebugging -> scope.launch {
+                            last = describe(ctx, repairer.turnOnWirelessDebugging())
+                            onRepair()
+                        }
+                        dev.pocketagent.m0c.selfcheck.SetupRepair.RestartAccessibility -> scope.launch {
+                            last = describe(ctx, repairer.restartAccessibility())
+                            onRepair()
+                        }
+                        null -> setupProblemFix(p)?.let { fix(it) }
+                    }
+                },
+            )
+        }
+    }
+    last?.let { BasicText(it, Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 17.sp)) }
+}
+
+/** The two switches that let the app repair the system for itself. Both off until the owner says so. */
+@Composable
+private fun AutoRepairRows(ctx: android.content.Context, changed: () -> Unit) {
+    val consent = remember { dev.pocketagent.m0c.care.AccessibilityConsentPrefs(ctx) }
+    val wireless = remember { dev.pocketagent.m0c.care.WirelessDebuggingConsentPrefs(ctx) }
+    var a11y by remember { mutableStateOf(consent.consent == dev.pocketagent.m0c.care.RepairConsent.Allowed) }
+    var adb by remember { mutableStateOf(wireless.allowed) }
+    Section {
+        SettingRow(stringResource(R.string.setup_auto_access), sub = stringResource(R.string.setup_auto_access_why), chevron = false,
+            trailing = { SwitchDot(a11y, stringResource(R.string.setup_auto_access)) { a11y = !a11y; consent.consent = if (a11y) dev.pocketagent.m0c.care.RepairConsent.Allowed else dev.pocketagent.m0c.care.RepairConsent.AskFirst; consent.asked = true; changed() } },
+            onClick = { a11y = !a11y; consent.consent = if (a11y) dev.pocketagent.m0c.care.RepairConsent.Allowed else dev.pocketagent.m0c.care.RepairConsent.AskFirst; consent.asked = true; changed() })
+        SettingRow(stringResource(R.string.setup_auto_wireless), sub = stringResource(R.string.setup_auto_wireless_why), chevron = false, last = true,
+            trailing = { SwitchDot(adb, stringResource(R.string.setup_auto_wireless)) { adb = !adb; wireless.allowed = adb; wireless.asked = true; changed() } },
+            onClick = { adb = !adb; wireless.allowed = adb; wireless.asked = true; changed() })
+    }
+}
+
+/**
+ * What the page says after an attempt, for every outcome.
+ *
+ * Internal rather than inline because these sentences are the whole feedback the owner gets: "turned back by the
+ * system" and "no channel" are different problems with different next steps, and a test can hold them apart only if
+ * the mapping is a function.
+ */
+internal fun describe(ctx: android.content.Context, r: dev.pocketagent.m0c.care.SwitchResult): String = when (r) {
+    dev.pocketagent.m0c.care.SwitchResult.Done, dev.pocketagent.m0c.care.SwitchResult.AlreadyOn -> ctx.getString(R.string.setup_repair_on)
+    is dev.pocketagent.m0c.care.SwitchResult.TurnedBack -> ctx.getString(R.string.setup_repair_turned_back)
+    is dev.pocketagent.m0c.care.SwitchResult.Failed -> ctx.getString(R.string.setup_repair_failed, r.detail)
+    dev.pocketagent.m0c.care.SwitchResult.NoChannel -> ctx.getString(R.string.setup_repair_no_channel)
+}
+
+internal fun describe(ctx: android.content.Context, r: dev.pocketagent.m0c.care.RepairResult): String = when (r) {
+    dev.pocketagent.m0c.care.RepairResult.Repaired -> ctx.getString(R.string.setup_repair_access_done)
+    dev.pocketagent.m0c.care.RepairResult.NoChannel -> ctx.getString(R.string.setup_repair_no_channel)
+    is dev.pocketagent.m0c.care.RepairResult.Failed -> ctx.getString(R.string.setup_repair_failed, r.detail)
+}
+
+internal fun setupProblemTitle(p: dev.pocketagent.m0c.selfcheck.SetupProblem): Int = when (p) {
+    dev.pocketagent.m0c.selfcheck.SetupProblem.NoNetwork -> R.string.setup_problem_no_network
+    dev.pocketagent.m0c.selfcheck.SetupProblem.NotWifi -> R.string.setup_problem_not_wifi
+    dev.pocketagent.m0c.selfcheck.SetupProblem.WirelessDebuggingOff -> R.string.setup_problem_wireless_off
+    dev.pocketagent.m0c.selfcheck.SetupProblem.WirelessDebuggingUnreadable -> R.string.setup_problem_wireless_unreadable
+    dev.pocketagent.m0c.selfcheck.SetupProblem.LinkDown -> R.string.setup_problem_link_down
+    dev.pocketagent.m0c.selfcheck.SetupProblem.PairingRevoked -> R.string.setup_problem_revoked
+    dev.pocketagent.m0c.selfcheck.SetupProblem.NotPaired -> R.string.setup_problem_not_paired
+    dev.pocketagent.m0c.selfcheck.SetupProblem.AccessibilityOff -> R.string.setup_problem_access_off
+    dev.pocketagent.m0c.selfcheck.SetupProblem.AccessibilityPaused -> R.string.setup_problem_access_paused
+    dev.pocketagent.m0c.selfcheck.SetupProblem.NotificationsDenied -> R.string.setup_problem_notifications
+    dev.pocketagent.m0c.selfcheck.SetupProblem.BatteryRestricted -> R.string.setup_problem_battery
+    dev.pocketagent.m0c.selfcheck.SetupProblem.NoModelKey -> R.string.setup_problem_model
+    dev.pocketagent.m0c.selfcheck.SetupProblem.NoLock -> R.string.setup_problem_lock
+}
+
+internal fun setupProblemWhy(p: dev.pocketagent.m0c.selfcheck.SetupProblem): Int = when (p) {
+    dev.pocketagent.m0c.selfcheck.SetupProblem.NoNetwork -> R.string.setup_problem_no_network_why
+    dev.pocketagent.m0c.selfcheck.SetupProblem.NotWifi -> R.string.setup_problem_not_wifi_why
+    dev.pocketagent.m0c.selfcheck.SetupProblem.WirelessDebuggingOff -> R.string.setup_problem_wireless_off_why
+    dev.pocketagent.m0c.selfcheck.SetupProblem.WirelessDebuggingUnreadable -> R.string.setup_problem_wireless_unreadable_why
+    dev.pocketagent.m0c.selfcheck.SetupProblem.LinkDown -> R.string.setup_problem_link_down_why
+    dev.pocketagent.m0c.selfcheck.SetupProblem.PairingRevoked -> R.string.setup_problem_revoked_why
+    dev.pocketagent.m0c.selfcheck.SetupProblem.NotPaired -> R.string.setup_problem_not_paired_why
+    dev.pocketagent.m0c.selfcheck.SetupProblem.AccessibilityOff -> R.string.setup_problem_access_off_why
+    dev.pocketagent.m0c.selfcheck.SetupProblem.AccessibilityPaused -> R.string.setup_problem_access_paused_why
+    dev.pocketagent.m0c.selfcheck.SetupProblem.NotificationsDenied -> R.string.setup_problem_notifications_why
+    dev.pocketagent.m0c.selfcheck.SetupProblem.BatteryRestricted -> R.string.setup_problem_battery_why
+    dev.pocketagent.m0c.selfcheck.SetupProblem.NoModelKey -> R.string.setup_problem_model_why
+    dev.pocketagent.m0c.selfcheck.SetupProblem.NoLock -> R.string.setup_problem_lock_why
+}
+
+private fun problemFixLabel(p: dev.pocketagent.m0c.selfcheck.SetupProblem): Int = when (p.fix) {
+    dev.pocketagent.m0c.selfcheck.SetupFix.OpenWifiSettings -> R.string.setup_fix_wifi
+    dev.pocketagent.m0c.selfcheck.SetupFix.OpenWirelessDebugging -> R.string.setup_fix_wireless
+    dev.pocketagent.m0c.selfcheck.SetupFix.Reconnect -> R.string.setup_fix_reconnect
+    dev.pocketagent.m0c.selfcheck.SetupFix.RePair -> R.string.setup_fix_repair
+    dev.pocketagent.m0c.selfcheck.SetupFix.Pair -> R.string.setup_fix_pair
+    dev.pocketagent.m0c.selfcheck.SetupFix.OpenAccessibility, dev.pocketagent.m0c.selfcheck.SetupFix.RestartAccessibility -> R.string.setup_fix_access
+    dev.pocketagent.m0c.selfcheck.SetupFix.OpenNotifications -> R.string.setup_fix_notifications
+    dev.pocketagent.m0c.selfcheck.SetupFix.OpenBattery -> R.string.setup_fix_battery
+    dev.pocketagent.m0c.selfcheck.SetupFix.OpenModel -> R.string.setup_fix_model
+    dev.pocketagent.m0c.selfcheck.SetupFix.OpenSecurity -> R.string.setup_fix_lock
+}
+
+/**
+ * The need a fix opens, so every problem reuses the navigation the checklist already has.
+ *
+ * `null` means the page itself handles it (the pairing page, a reconnect); a [Need] means [rememberFixer] knows the
+ * system page.
+ */
+internal fun setupProblemFix(p: dev.pocketagent.m0c.selfcheck.SetupProblem): Need? = when (p.fix) {
+    dev.pocketagent.m0c.selfcheck.SetupFix.OpenWifiSettings -> Need.Network
+    dev.pocketagent.m0c.selfcheck.SetupFix.OpenWirelessDebugging -> Need.Pairing
+    dev.pocketagent.m0c.selfcheck.SetupFix.Reconnect, dev.pocketagent.m0c.selfcheck.SetupFix.RePair, dev.pocketagent.m0c.selfcheck.SetupFix.Pair -> Need.Pairing
+    dev.pocketagent.m0c.selfcheck.SetupFix.OpenAccessibility, dev.pocketagent.m0c.selfcheck.SetupFix.RestartAccessibility -> Need.Accessibility
+    dev.pocketagent.m0c.selfcheck.SetupFix.OpenNotifications -> Need.Notifications
+    dev.pocketagent.m0c.selfcheck.SetupFix.OpenBattery -> Need.Battery
+    dev.pocketagent.m0c.selfcheck.SetupFix.OpenModel -> Need.Model
+    dev.pocketagent.m0c.selfcheck.SetupFix.OpenSecurity -> Need.Unlock
+}
+
+/** The facts as of now; one function so the page's two sections cannot disagree. */
+internal fun currentFacts(ctx: android.content.Context): dev.pocketagent.m0c.selfcheck.SetupFacts =
+    dev.pocketagent.m0c.selfcheck.SetupFactsReader.read(ctx, modelKey = ModelPrefs(ctx).hasKey)
+
+internal fun currentProblems(ctx: android.content.Context): List<dev.pocketagent.m0c.selfcheck.SetupProblem> =
+    dev.pocketagent.m0c.selfcheck.problems(currentFacts(ctx))
 
 /** The needs that stop a task, in the order the chat notice picks from. Notifications never block one. */
 fun blocking(missing: List<Need>) = missing.filter { it != Need.Notifications && it !in vdOnly }

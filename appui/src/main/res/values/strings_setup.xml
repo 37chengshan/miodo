@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+  F6a: the words for the readiness page's real check and for every blocking state it can name.
+  Kept in its own file so the setup page's copy is readable in one place, in both languages side by side with
+  values-en/strings_setup.xml.
+-->
+<resources>
+    <!-- the three steps, by the thing they prove -->
+    <string name="setup_check_title">实际检查</string>
+    <string name="setup_check_footer">会真的连一次、读一次屏幕、点一下。不是照着设置打勾。</string>
+    <string name="setup_check_run">检查一次</string>
+    <string name="setup_check_again">再检查一次</string>
+    <string name="setup_check_running">正在检查…</string>
+    <string name="setup_check_never">还没实际检查过</string>
+    <string name="setup_check_all_ok">三项都真的做到了</string>
+    <string name="setup_check_failed_short">有三项没做到，下面写了原因</string>
+    <string name="setup_check_unavailable">这台手机上没法检查：%1$s</string>
+    <string name="setup_step_link">连接</string>
+    <string name="setup_step_link_why">建一条到这台手机自己的调试连接</string>
+    <string name="setup_step_tree">读屏</string>
+    <string name="setup_step_tree_why">在喵办自己的屏幕上读到控件</string>
+    <string name="setup_step_act">操作</string>
+    <string name="setup_step_act_why">点一下，并确认它真的生效了</string>
+    <string name="setup_status_pending">还没跑</string>
+    <string name="setup_status_running">正在跑…</string>
+    <string name="setup_status_skipped">前一项没通过，跳过了</string>
+
+    <!-- every blocking state: what it is, why it happened, and one place to fix it -->
+    <string name="setup_problems">现在要处理的</string>
+    <string name="setup_problem_no_network">手机没有网络</string>
+    <string name="setup_problem_no_network_why">连上 Wi-Fi 或移动数据，再回到这里。</string>
+    <string name="setup_problem_not_wifi">现在不是 Wi-Fi</string>
+    <string name="setup_problem_not_wifi_why">无线调试只能走 Wi-Fi；移动数据下连不上这台手机自己。</string>
+    <string name="setup_problem_wireless_off">无线调试被关了</string>
+    <string name="setup_problem_wireless_off_why">重启手机、换 Wi-Fi、或手动关掉都会这样。打开后回来会自动重连，不用再输配对码。</string>
+    <string name="setup_problem_wireless_unreadable">读不到「无线调试」开关</string>
+    <string name="setup_problem_wireless_unreadable_why">这台手机没有这个开关，或系统不让读。去开发者选项里看一眼它是不是开着。</string>
+    <string name="setup_problem_link_down">已配对，但还没连上</string>
+    <string name="setup_problem_link_down_why">先点「重新连接」。还不行就打开一次无线调试，让系统重新允许这个网络。</string>
+    <string name="setup_problem_revoked">配对被系统撤销了</string>
+    <string name="setup_problem_revoked_why">系统的无线调试里删掉了这台手机。需要重新配对一次。</string>
+    <string name="setup_problem_not_paired">还没配对</string>
+    <string name="setup_problem_not_paired_why">配一次就好，之后都靠它自动连。</string>
+    <string name="setup_problem_access_off">无障碍服务没开</string>
+    <string name="setup_problem_access_off_why">它负责看懂屏幕、替你点按。被强行停止或被清理后也会变成这样。</string>
+    <string name="setup_problem_access_paused">无障碍被系统暂停了</string>
+    <string name="setup_problem_access_paused_why">在系统列表里开着，但没有连上。去掉再加回一次就能恢复绑定。</string>
+    <string name="setup_problem_notifications">通知被拒了</string>
+    <string name="setup_problem_notifications_why">任务进度、需要你的时候都靠它提醒；配对的 6 位码也在这里输。</string>
+    <string name="setup_problem_battery">电池限制着喵办</string>
+    <string name="setup_problem_battery_why">后台被清理时任务会跑到一半停住。把电池设成「无限制」。</string>
+    <string name="setup_problem_model">还没填模型密钥</string>
+    <string name="setup_problem_model_why">没有它，喵办听不懂任务。</string>
+    <string name="setup_problem_lock">手机没设锁屏</string>
+    <string name="setup_problem_lock_why">每次替你发送前都要用它确认是你。</string>
+
+    <!-- the entry point of each fix -->
+    <string name="setup_fix_wifi">去 Wi-Fi 设置</string>
+    <string name="setup_fix_wireless">打开无线调试</string>
+    <string name="setup_fix_reconnect">重新连接</string>
+    <string name="setup_fix_repair">重新配对</string>
+    <string name="setup_fix_pair">开始配对</string>
+    <string name="setup_fix_access">去无障碍设置</string>
+    <string name="setup_fix_restart_access">替我恢复</string>
+    <string name="setup_fix_notifications">去通知设置</string>
+    <string name="setup_fix_battery">去电池设置</string>
+    <string name="setup_fix_model">去填密钥</string>
+    <string name="setup_fix_lock">去设置锁屏</string>
+
+    <!-- what we did, or could not do, without being asked again -->
+    <string name="setup_repair_on">已替你打开。开关在「设置 › 连接与权限」里可以关掉。</string>
+    <string name="setup_repair_turned_back">写进去了，但系统又把它关掉了：这个 Wi-Fi 还没被允许过。打开一次无线调试，勾选「始终允许使用此网络」。</string>
+    <string name="setup_repair_failed">没成功（%1$s）。还是要去设置里手动打开。</string>
+    <string name="setup_repair_no_channel">现在没有能用的连接，先配对上再让我替你打开。</string>
+    <string name="setup_repair_access_done">已把无障碍服务去掉再加回，系统会重新绑定它。</string>
+    <string name="setup_auto_access">配对后替我打开无障碍（关掉后不自动动系统设置）</string>
+    <string name="setup_auto_access_why">无线调试连上时，把被系统暂停或移除的无障碍服务写回列表。默认关闭。</string>
+    <string name="setup_auto_wireless">断线后替我重新打开无线调试</string>
+    <string name="setup_auto_wireless_why">只在连着 Wi-Fi、且系统把它关掉时打开；默认关闭。</string>
+
+    <!-- the ready card's own line about the last real check -->
+    <string name="ready_checked">实际检查过：%1$d / 3</string>
+    <string name="ready_not_checked">还没实际检查过</string>
+    <string name="ready_check_now">检查</string>
+</resources>

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import dev.pocketagent.agent.AgentUiState
 import dev.pocketagent.agent.CrossAppPrompt
+import dev.pocketagent.agent.ModelSuggestion
 import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.TaskState
 import dev.pocketagent.agent.Waiting
@@ -22,7 +23,15 @@ import dev.pocketagent.agent.WaitingForOwner
  *   screen — Handled / Skip, or a reply field for a question — so after a take-over the owner can carry on from
  *   wherever they are. Every action carries the wait's key, and a stale one does nothing (NotificationActions).
  * - over: if the app is in the background, one silent banner with the model's answer; in the foreground it just goes away.
- * The lock screen sees only the app and the state, never the recipient or the message.
+ *
+ * F6a/NOT01 tightens three things:
+ *  - **A terminal notification says why, and where to go.** A failed run leads with `task.reason` rather than with
+ *    whatever the model last said, and a failure the owner can fix (a rejected key, an unreachable service) opens the
+ *    page that fixes it instead of the chat — tap for tap, that is the difference between a report and an entry point.
+ *  - **One result per task, once.** [told] remembers what was already announced, so a re-projection of the same
+ *    finished task (a chat reload, a second collector) cannot ring it again.
+ *  - **The lock screen sees an app name and nothing else.** The public version no longer says *that a step needs
+ *    you* — that is still information about the work, and a phone on a table is not the owner.
  */
 class TaskNotifier(context: Context) {
     /**
@@ -56,6 +65,20 @@ class TaskNotifier(context: Context) {
     private var lastKey: String? = null
     /** The current main notification; the run service shows it when it goes foreground (same id, so updates replace it). */
     @Volatile private var lastMain: Notification? = null
+
+    /**
+     * Task ids this notifier watched run, and the ones whose ending it already announced.
+     *
+     * A finished task's row is projected more than once (the chat re-reads the conversation, the overlay collects the
+     * same state, a second Activity attaches to the same session), and a notification that rings each time is the
+     * "it keeps telling me it failed" bug. Ids are unique per run, so neither set ever needs clearing.
+     *
+     * [watched] is what makes an ending *news*: a task that was already over when this notifier first saw it (a
+     * restored conversation, a page that attached late) never ran here, and announcing it would be a notification
+     * about something the owner did not watch.
+     */
+    private val watched = HashSet<Long>()
+    private val told = HashSet<Long>()
 
     /** For AgentRunService.notificationFactory: the id and what to show the moment the task starts. */
     fun foreground(): Pair<Int, Notification> = ID_PROGRESS to (lastMain ?: base(PROGRESS)
@@ -114,12 +137,18 @@ class TaskNotifier(context: Context) {
         if (task.state == TaskState.NeedsYou && ui.waiting == null) { if (shownTask == task.id) { cancel(); shownTask = null }; return }  // handoff read
         val over = task.state == TaskState.Done || task.state == TaskState.Failed || task.state == TaskState.Stopped
         if (over) {
-            if (shownTask != task.id) return          // ended before we ever showed it (or already resolved)
+            // Watched, not yet told, and the owner is elsewhere: that is the one moment an ending is news. A task that
+            // was already over when this notifier first saw it was never watched; one already told is not news twice.
+            val announce = task.id in watched && task.id !in told && !foreground
             cancel()
-            if (!foreground) notifyResult(task, ui.rows.takeLastWhile { it !== task }.filterIsInstance<Row.Assistant>().lastOrNull()?.text ?: task.reason)
+            if (announce) {
+                told += task.id
+                notifyResult(task, ui.rows)
+            }
             shownTask = null
             return
         }
+        watched += task.id
         val step = task.steps.indexOfLast { it.state != dev.pocketagent.agent.StepState.Done }.let { if (it < 0) task.steps.size - 1 else it }
         val needsYou = ui.waiting != null || owner != null || task.state == TaskState.NeedsYou || task.state == TaskState.YourTurn
         // Approval is already being asked by M0-C's ball and approval page (S36: alert only when nothing else asks),
@@ -138,8 +167,9 @@ class TaskNotifier(context: Context) {
             null -> ctx.getString(R.string.notif_working, task.app) to
                 task.steps.getOrNull(step)?.text.orEmpty()
         }
-        val publicText = if (needsYou) ctx.getString(R.string.notif_public_needs, task.app) else ctx.getString(R.string.notif_working, task.app)
-        val public = base(PROGRESS).setContentTitle(ctx.getString(R.string.app_name)).setContentText(publicText).build()
+        // NOT01: nothing about the work is on the lock screen — not the recipient, not the step, and not the fact
+        // that something needs the owner. An app's name is the most a phone lying on a table may say.
+        val public = publicFor(task.app)
         // One main notification on one id (the run service holds it in the foreground, so it cannot be swapped out);
         // a handoff also rings once through a short-lived heads-up on the "needs you" channel.
         val n = base(PROGRESS)
@@ -158,6 +188,10 @@ class TaskNotifier(context: Context) {
             .setTimeoutAfter(10_000).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public).build())
         else nm.cancel(ID_ATTENTION)
     }
+
+    /** What the lock screen may show: the app the task is working in, and nothing about the work itself. */
+    private fun publicFor(app: String): Notification = base(PROGRESS)
+        .setContentTitle(ctx.getString(R.string.app_name)).setContentText(app).build()
 
     /** What the owner reads when a run waits on them: why, and the detail (the question, the captcha's words). */
     private fun ownerLines(w: WaitingForOwner): Pair<String, String> {
@@ -204,17 +238,57 @@ class TaskNotifier(context: Context) {
 
     fun cancel() { nm.cancel(ID_PROGRESS); nm.cancel(ID_ATTENTION); lastKey = null; lastMain = null }
 
-    /** [answer]: what the model said, or why it ended, for the owner alone; a locked screen sees the app and that it is over. */
-    private fun notifyResult(task: Row.Task, answer: String?) {
+    /**
+     * The ending, once: what happened, why it happened, and the one page that fixes it when the reason has one.
+     *
+     * [answer] wins for a run that finished or was stopped by the owner; a **failure** leads with the reason instead,
+     * because "the key was rejected" is what they have to act on and the model's last sentence is usually about the
+     * screen it was looking at when it gave up.
+     */
+    private fun notifyResult(task: Row.Task, rows: List<Row>) {
         val title = ctx.getString(when (task.state) { TaskState.Done -> R.string.notif_done; TaskState.Stopped -> R.string.notif_stopped; else -> R.string.notif_failed })
+        // The lock screen: the app name, never the reason or the answer.
         val public = base(RESULT).setContentTitle(title).setContentText(task.app).setAutoCancel(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC).build()
-        val said = answer?.takeIf { it.isNotBlank() } ?: return post(ID_RESULT, public)
+        val spoken = rows.takeLastWhile { it !== task }.filterIsInstance<Row.Assistant>().lastOrNull()?.text
+        val said = (if (task.state == TaskState.Failed) task.reason ?: spoken else spoken ?: task.reason)
+            ?.takeIf { it.isNotBlank() }
+        val body = base(RESULT)
+            .setContentTitle(title)
+            // With nothing to say, the app's name is still the honest body: the title already says the outcome, and an
+            // empty second line reads as a notification that failed to load.
+            .setContentText(task.app)
+            .setContentIntent(openFor(task))
+            .setAutoCancel(true)
+        if (said == null) return post(ID_RESULT, body.setPublicVersion(public).build())
         // Markdown marks mean nothing in a notification.
         val text = said.replace("**", "").replace("`", "").trim()
-        post(ID_RESULT, base(RESULT).setContentTitle(title).setContentText(text.lineSequence().first())
-            .setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
+        post(ID_RESULT, body.setContentText(text.lineSequence().first())
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public).build())
+    }
+
+    /**
+     * Where tapping a finished task lands.
+     *
+     * A failure with a page (`ModelSuggestion.ModelAndKey`) opens that page: the owner taps "didn't finish" and is
+     * looking at the field that fixes it, instead of at a chat card that repeats the message. Everything else opens
+     * the app, as before.
+     *
+     * The intent carries the task id as its data so two endings never share one PendingIntent's extras; the activity
+     * is `singleTask` with `CLEAR_TOP`, so a second tap on a notification that is still in the shade arrives at the
+     * same screen instead of stacking a second one.
+     */
+    private fun openFor(task: Row.Task): PendingIntent {
+        val intent = Intent(ctx, MainActivity::class.java)
+            .setData(android.net.Uri.parse("pocketagent://task/${task.id}"))
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        (task.suggestion as? ModelSuggestion)?.let { intent.putExtra("page", "model") }
+        return PendingIntent.getActivity(
+            ctx, task.id.toInt(),
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
     }
 
     private fun base(channel: String) = Notification.Builder(ctx, channel)
