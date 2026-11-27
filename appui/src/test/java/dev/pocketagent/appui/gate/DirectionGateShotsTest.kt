@@ -891,18 +891,15 @@ class DirectionGateShotsTest {
         renderSettingsSubpage("model", dark = false, shot = "direction-model-light")
         compose.onNodeWithText("模型与密钥").assertExists()
         compose.onNodeWithText("测试连接").assertExists()
-        compose.onNodeWithText("请求会发到所选服务商的默认地址").assertExists()
-        assertTrue(
-            "Unconfigured model page must not display placeholder endpoint preview URL",
-            compose.onAllNodesWithText("chat/completions", substring = true).fetchSemanticsNodes().isEmpty(),
-        )
+        compose.onNodeWithText("未填写服务地址，请求会发到 DeepSeek 默认地址：", substring = true).assertExists()
+        compose.onNodeWithText("api.deepseek.com/v1/chat/completions", substring = true).assertExists()
     }
 
     @Test fun directionModelDark() {
         val bmp = renderSettingsSubpage("model", dark = true, shot = "direction-model-dark")
         val card = sampleRegion(bmp, 0.10f, 0.16f, 0.90f, 0.34f)
         assertTrue("Model page cards must stay dark in dark mode: mean=${card.mean}", card.mean < 0.30)
-        compose.onNodeWithText("请求会发到所选服务商的默认地址").assertExists()
+        compose.onNodeWithText("未填写服务地址，请求会发到 DeepSeek 默认地址：", substring = true).assertExists()
     }
 
     @Test fun directionShortcutsLight() {

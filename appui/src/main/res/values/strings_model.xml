@@ -5,7 +5,7 @@
     <string name="mdl_connection">连接</string>
     <string name="mdl_pick">选择</string>
     <string name="mdl_request_to">请求会发到 %1$s</string>
-    <string name="mdl_request_default">请求会发到所选服务商的默认地址</string>
+    <string name="mdl_request_default">未填写服务地址，请求会发到 %1$s 默认地址：%2$s</string>
     <string name="mdl_bad_address">地址格式不对，要以 http:// 或 https:// 开头</string>
     <string name="mdl_key_footer">只存在这台手机上，保存后不再显示。</string>
     <string name="mdl_key_new_address">地址换了，请重新填密钥。旧密钥不会发到新地址。</string>

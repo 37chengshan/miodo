@@ -223,10 +223,9 @@ private fun ModelForm(
             FieldRow(stringResource(R.string.model_name), model, onModel, hint = spec.defaultModel, last = true,
                 trailing = { SmallTinted(stringResource(R.string.mdl_pick), openModels) })
         }
-        val unconfiguredDefault = url.isBlank() && model.isBlank() && !hasKey
         when {
             preview == null -> Footer(stringResource(R.string.mdl_bad_address), t.red)
-            unconfiguredDefault -> Footer(stringResource(R.string.mdl_request_default))
+            url.isBlank() -> Footer(stringResource(R.string.mdl_request_default, providerName(spec), preview))
             else -> Footer(stringResource(R.string.mdl_request_to, preview))
         }
         Section {
