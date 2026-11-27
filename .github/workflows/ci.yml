@@ -30,7 +30,7 @@ jobs:
         with:
           packages: 'platforms;android-37.0 build-tools;36.0.0 platform-tools'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
 
       # -Pmiodo.unseeded: the build never opens the local model-credential file, so CI needs no secrets.
       - name: Test and assemble
