@@ -80,10 +80,16 @@ internal fun PlanEditorPage(
         // A reminder only says its words, so it has no app to open.
         if (!draft.reminder) Section {
             val pkg = draft.targetPkg
-            val name = PlanApps.labelFor(pkg, apps.orEmpty())
-            SettingRow(name ?: stringResource(R.string.plan_app_any), sub = if (name == null) stringResource(R.string.plan_app_any_sub) else null, last = true,
-                leading = { if (pkg != null && name != null) AppIcon(pkg, name, 0xFF0177FD, 32.dp) else Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(t.blueSoft),
-                    contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Plus, t.blueText, size = 16.dp) } },
+            val known = pkg?.let { p -> knownApps.firstOrNull { it.pkg == p } }
+            val resolved = scheduleAppLabel(pkg, apps.orEmpty())
+            val display = resolved ?: PlanApps.labelFor(pkg, apps.orEmpty())
+            val brand = known?.brand ?: 0xFF0177FDL
+            SettingRow(display ?: stringResource(R.string.plan_app_any), sub = if (display == null) stringResource(R.string.plan_app_any_sub) else null, last = true,
+                leading = {
+                    if (pkg != null && resolved != null) AppIcon(pkg, resolved, brand, 32.dp)
+                    else Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(t.blueSoft),
+                        contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Plus, t.blueText, size = 16.dp) }
+                },
                 onClick = onPickApp)
         }
         Section {
@@ -305,8 +311,9 @@ internal fun AppPickerPage(apps: List<PlanApps.App>?, chosen: String?, onPick: (
             itemsIndexed(found, key = { _, a -> a.pkg }) { i, a ->
                 val top = if (i == 0) 16.dp else 0.dp
                 val bottom = if (i == found.lastIndex) 16.dp else 0.dp
+                val brand = knownApps.firstOrNull { it.pkg == a.pkg }?.brand ?: 0xFF0177FDL
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(t.card)) {
-                    SettingRow(a.label, last = i == found.lastIndex, chevron = false, leading = { AppIcon(a.pkg, a.label, 0xFF0177FD, 32.dp) },
+                    SettingRow(a.label, last = i == found.lastIndex, chevron = false, leading = { AppIcon(a.pkg, a.label, brand, 32.dp) },
                         trailing = { if (chosen == a.pkg) GlyphIcon(Glyph.Check, t.blueText, size = 18.dp) }, onClick = { onPick(a.pkg) })
                 }
             }

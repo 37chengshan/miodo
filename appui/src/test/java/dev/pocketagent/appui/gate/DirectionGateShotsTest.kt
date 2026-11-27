@@ -39,10 +39,14 @@ import dev.pocketagent.agent.StepState
 import dev.pocketagent.agent.TaskState
 import dev.pocketagent.agent.Waiting
 import dev.pocketagent.agent.trigger.ScheduledTasks
+import dev.pocketagent.trigger.PlanDraft
+import dev.pocketagent.trigger.PlanRepeat
+import dev.pocketagent.trigger.ScheduleEditor
 import dev.pocketagent.trigger.TriggerDefinition
 import dev.pocketagent.trigger.TriggerSnapshot
 import dev.pocketagent.trigger.TriggerWindow
 import dev.pocketagent.trigger.TriggerWindowState
+import dev.pocketagent.trigger.formatPlanEditorTime
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import dev.pocketagent.appui.glass.Shaders
 import dev.pocketagent.appui.ui.ApprovalCard
@@ -64,6 +68,7 @@ import dev.pocketagent.appui.ui.RecordingBar
 import dev.pocketagent.appui.ui.SavedChat
 import dev.pocketagent.appui.ui.SettingsScreen
 import dev.pocketagent.appui.ui.Space
+import dev.pocketagent.appui.ui.PlanEditorPage
 import dev.pocketagent.appui.ui.VoiceCallContent
 import dev.pocketagent.appui.ui.Welcome
 import dev.pocketagent.appui.ui.SchedulesPage
@@ -829,6 +834,94 @@ class DirectionGateShotsTest {
     @Test fun directionImeApprovalDark() {
         renderImeApproval(dark = true, shot = "direction-ime-approval-dark")
         compose.onNodeWithText("发送前确认").assertExists()
+    }
+
+    private fun renderSettingsSubpage(startAt: String, dark: Boolean, shot: String): Bitmap {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(LocalNames provides rememberNames()) {
+                    SettingsScreen(onClose = {}, onWelcome = {}, startAt = startAt)
+                }
+            }
+        }
+        return capture(shot)
+    }
+
+    private fun renderPlanEditor(dark: Boolean, shot: String): Bitmap {
+        val zone = java.time.ZoneId.systemDefault()
+        val nowMs = System.currentTimeMillis()
+        val tomorrow0830 = java.time.ZonedDateTime.now(zone).toLocalDate().plusDays(1).atTime(8, 30)
+        val draft = PlanDraft(
+            content = "每天早上帮我查一下淘宝待收货快递",
+            repeat = PlanRepeat.Daily,
+            firstAt = formatPlanEditorTime(tomorrow0830),
+            clock = "08:30",
+            zone = zone.id,
+            targetPkg = "com.taobao.taobao",
+        )
+        val check = ScheduleEditor.check(draft, null, "p-edit", "t1", nowMs, installed = null)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(LocalNames provides rememberNames()) {
+                    PlanEditorPage(
+                        draft = draft,
+                        editing = false,
+                        check = check,
+                        problem = null,
+                        apps = emptyList(),
+                        saving = false,
+                        onDraft = {},
+                        onPickApp = {},
+                        onSave = {},
+                        onBack = {},
+                    )
+                }
+            }
+        }
+        return capture(shot)
+    }
+
+    @Test fun directionModelLight() {
+        renderSettingsSubpage("model", dark = false, shot = "direction-model-light")
+        compose.onNodeWithText("模型与密钥").assertExists()
+        compose.onNodeWithText("测试连接").assertExists()
+    }
+
+    @Test fun directionModelDark() {
+        val bmp = renderSettingsSubpage("model", dark = true, shot = "direction-model-dark")
+        val card = sampleRegion(bmp, 0.10f, 0.16f, 0.90f, 0.34f)
+        assertTrue("Model page cards must stay dark in dark mode: mean=${card.mean}", card.mean < 0.30)
+    }
+
+    @Test fun directionShortcutsLight() {
+        renderSettingsSubpage("shortcuts", dark = false, shot = "direction-shortcuts-light")
+        compose.onNodeWithText("快捷句").assertExists()
+        compose.onNodeWithText("自动推荐填充").assertExists()
+    }
+
+    @Test fun directionShortcutsDark() {
+        val bmp = renderSettingsSubpage("shortcuts", dark = true, shot = "direction-shortcuts-dark")
+        val card = sampleRegion(bmp, 0.10f, 0.16f, 0.90f, 0.34f)
+        assertTrue("Shortcuts page cards must stay dark in dark mode: mean=${card.mean}", card.mean < 0.30)
+    }
+
+    @Test fun directionPlanEditorLight() {
+        renderPlanEditor(dark = false, shot = "direction-plan-editor-light")
+        compose.onNodeWithText("新建定时任务").assertExists()
+        compose.onNodeWithText("淘宝").assertExists()
+        compose.onNodeWithText("淘").assertExists()
+        assertTrue(
+            "PlanEditorPage icon must never fall back to package-name initial 'c'",
+            compose.onAllNodesWithText("c").fetchSemanticsNodes().isEmpty(),
+        )
+    }
+
+    @Test fun directionPlanEditorDark() {
+        val bmp = renderPlanEditor(dark = true, shot = "direction-plan-editor-dark")
+        val card = sampleRegion(bmp, 0.10f, 0.16f, 0.90f, 0.34f)
+        assertTrue("PlanEditorPage cards must stay dark in dark mode: mean=${card.mean}", card.mean < 0.30)
     }
 
     @Test fun taskCardSubtitleCentralizedMapping() {
