@@ -110,6 +110,30 @@ class PlanAppPinningTest {
         }
     }
 
+    /**
+     * CI-DEFLAKE: `queued` is current the instant `startScheduled` returns true.
+     *
+     * The strip used to be a mirror kept by a collector on the session's scope, so the plans page (and this test)
+     * could read it one dispatch after the queue accepted the item. On a loaded CI box that dispatch is long enough
+     * to lose, and a correctly queued plan looked lost. The fix publishes on the enqueuing thread; this test reads
+     * the value with no wait at all, which is exactly the contract that broke.
+     */
+    @Test
+    fun aQueuedPlanIsVisibleAsSoonAsTheScheduledRunIsTaken() {
+        val session = session(planNaming("com.android.settings"), mutableListOf())
+        try {
+            val host = checkNotNull(TriggerRuntime.host)
+            session.send("打开设置看看 Android 版本")
+            assertTrue(host.startScheduledFor("read the version", "plan:3", null, targetPkg = "com.android.settings"))
+            // No settle(), no sleep: the queue must already say so.
+            val queued = session.queued.value
+            assertEquals("the queue must be current when startScheduled returns: $queued", 1, queued.size)
+            assertEquals("com.android.settings", queued.single().targetPkg)
+        } finally {
+            session.close()
+        }
+    }
+
     @Test
     fun aBusySessionQueuesThePlanWithItsApp() {
         // The queue is the other way the app can be lost: a plan due while a task runs must keep it until it starts.

@@ -674,6 +674,8 @@ class EngineSession(
         queuedFlow.value = all.filter { it.conversationId == conversationId }
     }
 
+    override val queued: StateFlow<List<QueuedFollowUp>> = queuedFlow
+
     /** The plans page's data; a session without a device store still answers (empty) rather than crashing. */
     override val scheduled: ScheduledTasks = LocalScheduledTasks(context)
 
@@ -848,14 +850,19 @@ class EngineSession(
             if (AgentLogic.rejectsSend(state.value)) {
                 // The check goal and the plan's app travel *with* the window: a queued run that lost them would act
                 // as its own check, or open an app the plan never named.
-                return followUps.add(
+                val added = followUps.add(
                     QueuedFollowUp(
                         FollowUpQueue.newId(), conversationId, goal, clock(),
                         QueuedSource.Scheduled, windowKey = windowKey, checkGoal = checkGoal,
                         targetPkg = targetPkg,
                     ),
                 )
+                // CI-DEFLAKE: this is the path a due plan takes when the session is busy, and the caller reads
+                // `queued` the moment this returns. Publishing here (not through the collector) is what makes
+                // "the plan was queued" true by the time `startScheduled` reports true — otherwise the plans page
+                // and any test saw an empty queue for one dispatch and called a correctly queued plan lost.
                 if (added) publishQueued(followUps.changes.value)
+                return added
             }
             beginScheduled(goal, windowKey, checkGoal, targetPkg)
             return true
@@ -1172,10 +1179,8 @@ class EngineSession(
         // show or run it); a scheduled line belongs to a plan that still exists, so it moves into this conversation
         // and runs here — which also resolves the plan's window instead of leaving it hanging.
         val carried = runCatching { followUps.carryOver(conversationId) }.getOrDefault(emptyList())
-        // The mirror above is a collector (asynchronous); a caller reading immediately after construction would see
-        // the pre-carry-over list. Refresh once, now, so the strip is right from the first frame.
-        (queued as? kotlinx.coroutines.flow.MutableStateFlow)?.value =
-            followUps.changes.value.filter { it.conversationId == conversationId }
+        // Refresh once, now, so the strip is right from the first frame.
+        publishQueued(followUps.changes.value)
         if (carried.isNotEmpty()) {
             Log.i("EngineSession", "queue carry-over moved=${carried.size} into=$conversationId")
             scope.launch { drainQueue() }
@@ -1247,6 +1252,8 @@ class EngineSession(
             hasAttachments = options.attachments.isNotEmpty(),
         )
         if (followUps.add(item)) {
+            // Synchronous, so a caller that enqueued (or the plans page right after startScheduled) already sees it.
+            publishQueued(followUps.changes.value)
             if (item.hasAttachments) queuedAttachments[item.id] = options.attachments
             // b10 item 5: a line the owner typed while a task was running says what it is in **one** place — the
             // queue strip — and reaches the chat when it actually starts (drainQueue's own send adds the row then).
@@ -1270,11 +1277,15 @@ class EngineSession(
     }
 
     override fun cancelQueued(id: String): Boolean =
-        (followUps.cancel(id) != null).also { removed -> if (removed) queuedAttachments.remove(id) }
+        (followUps.cancel(id) != null).also { removed ->
+            if (removed) queuedAttachments.remove(id)
+            publishQueued(followUps.changes.value)
+        }
 
     override fun clearQueue() {
         followUps.changes.value.filter { it.conversationId == conversationId }.forEach { queuedAttachments.remove(it.id) }
         followUps.dropConversation(conversationId)
+        publishQueued(followUps.changes.value)
     }
 
     /**
@@ -1290,6 +1301,7 @@ class EngineSession(
         // Claimed is visible to the UI and hides the line; removing it now is what makes it "started", and the
         // window key (for a scheduled line) travels with the run instead of the queue entry.
         followUps.remove(next.id)
+        publishQueued(followUps.changes.value)
         val outgoing = queuedAttachments.remove(next.id)
         if (next.hasAttachments && outgoing == null) {
             notice(SessionNoticeKind.TERMINAL_FAILED, context.getString(R.string.attachment_resend))
@@ -5483,8 +5495,7 @@ class EngineSession(
         val previousConversation = conversationId
         conversationId = newConversationId()
         val carriedOnReset = runCatching { followUps.carryOver(conversationId) }.getOrDefault(emptyList())
-        (queued as? kotlinx.coroutines.flow.MutableStateFlow)?.value =
-            followUps.changes.value.filter { it.conversationId == conversationId }
+        publishQueued(followUps.changes.value)
         // A plan's pending run is not the chat's, so it goes on running here (which is what resolves its window).
         if (carriedOnReset.isNotEmpty()) scope.launch { drainQueue() }
         sendToken++

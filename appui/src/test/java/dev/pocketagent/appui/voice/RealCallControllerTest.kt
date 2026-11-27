@@ -53,8 +53,19 @@ class RealCallControllerTest {
     private lateinit var scope: CoroutineScope
     private val config = DuplexConfig.DEFAULT
 
+    /**
+     * CI-DEFLAKE: the conversation's confirm budget runs on this clock, not on wall time.
+     *
+     * Every test in this file asserts "the window opened" or "a phrase in it did something", never "the window
+     * expired"; the two places that are about expiry (ChainFix1Test, VoiceConversationTest) inject their own clock
+     * and advance it. Freezing this one means a starved poll loop cannot turn "the window opened" into "the window
+     * closed itself before I looked", which is the failure CI reported at RealCallControllerTest.kt:415.
+     */
+    private val testClock = java.util.concurrent.atomic.AtomicLong(1_000_000L)
+
     @org.junit.Before
     fun setUp() {
+        testClock.set(1_000_000L)
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     }
 
@@ -339,6 +350,11 @@ class RealCallControllerTest {
         asr = asr,
         tts = tts,
         onUserSaid = onUserSaid,
+        // CI-DEFLAKE: a real 3 s budget is a property of the machine, not of the code under test. Under a loaded
+        // CI box this coroutine's poll loop can be starved past the deadline, the window closes itself, and a test
+        // that only meant "the window opened" reports the box's speed as a defect. The clock is injected here and
+        // advanced by the test clock below, so a window closes only when a test says time passed — which is what
+        // the timeout tests (ChainFix1Test, VoiceConversationTest) already do.
         confirmTimeoutMs = 3_000,
         clock = { testClock.get() },
     )
@@ -358,12 +374,14 @@ class RealCallControllerTest {
      * Drives a confirm card to a usable window, in the order a real prompt goes through it.
      *
      * What the next step actually uses is the **conversation's** window: `onConfirmHeard` is attributed to
-     * `openWindowId`, and a button answers [currentConfirm]. The panel's `windowOpen` is a projection painted by
-     * a collector, and the conversation closes its window after [VoiceConversation]'s 3 s wall-clock budget. Under
-     * a loaded machine the collector can be scheduled after that budget, so waiting for the projection can time out
-     * on `Confirm(windowOpen=false)` while the mechanism was open all along — the failure this round fixes. The
-     * projection is asserted by the test that is about it (`aWaitingApprovalIsReadOutAndTheWindowOpensOnlyAfter
-     * ThePrompt`); here the waiting is for the window itself.
+     * `openWindowId`, and a button answers [currentConfirm]. The panel's `windowOpen` is a projection painted by a
+     * collector, so it can lag the mechanism by a dispatch; waiting for the projection would let a loaded machine
+     * fail us on `Confirm(windowOpen=false)` while the mechanism was open all along. The projection is asserted by
+     * the test that is about it (`aWaitingApprovalIsReadOutAndTheWindowOpensOnlyAfterThePrompt`); here the waiting is
+     * for the window itself, which is a plain field and needs no dispatch at all.
+     *
+     * The window can no longer close under this wait for a reason unrelated to the code: [testClock] is frozen for
+     * every test in this file, so [VoiceConversation]'s budget only runs out if a test advances it on purpose.
      */
     private fun awaitConfirmWindowOpen(
         controller: RealCallController,
@@ -775,6 +793,31 @@ class RealCallControllerTest {
         controller.allow()
         awaitUi(controller) { session.allows == 1 }
         assertEquals("the earlier deny did not seal this card", 1, session.allows)
+    }
+
+    // ---- CI-DEFLAKE: a tap ends the question ------------------------------------------------------
+
+    /**
+     * A button press closes the conversation's own confirm window.
+     *
+     * The window is opened by [VoiceConversation.speakAndAwaitConfirm] and closed by a recognized phrase or by its
+     * budget. A tap never told the conversation, so `ask()` stayed in `awaitConfirm` for the rest of the 3 s and the
+     * panel stayed on the card — which is the CI failure this pins: `aDenyButtonAlsoDeniesExactlyOnce` timed out at
+     * "the panel did not reach Finished" because the round had not ended. Asserting the window *field* rather than
+     * elapsed time is what makes this deterministic.
+     */
+    @Test
+    fun aButtonPressEndsTheConversationsWindowToo() {
+        val session = FakeSession()
+        val (controller, conversation, tts) = controller(session)
+        controller.start()
+        session.waiting(approve())
+        awaitConfirmWindowOpen(controller, tts, conversation)
+        assertTrue("the window must be open before the press", conversation.confirmWindow() != 0L)
+
+        controller.deny()
+        awaitCondition("the press closed the conversation's window") { conversation.confirmWindow() == 0L }
+        assertEquals("and it denied exactly once", 1, session.denies)
     }
 
     // ---- the microphone gate ------------------------------------------------------------------
