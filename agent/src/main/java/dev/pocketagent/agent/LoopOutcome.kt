@@ -12,6 +12,24 @@ import dev.pocketagent.agent.display.LoopResult
  */
 object LoopOutcome {
 
+    /**
+     * What a stopped run got through, read from the card the owner sees.
+     *
+     * The run's record holds screens, not actions, so it cannot say what was done; the card's verified steps can.
+     * Nothing is said about the plan: it is a guess the loop's own actions replace, and listing its items as
+     * "not done" told the owner a step they could see finished had not happened.
+     */
+    internal fun stopSummary(ui: AgentUiState): dev.pocketagent.engine.StopSummary.Summary? {
+        val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task ?: return null
+        return dev.pocketagent.engine.StopSummary.Summary(
+            didCount = task.steps.count { it.state == StepState.Done },
+            changedCount = 0,
+            lastAction = null,
+            notDone = emptyList(),
+            unknownCount = 0,
+        )
+    }
+
     /** Publish the card and its feedback together: observers must not see an ended card without its verdict. */
     internal fun finish(ui: AgentUiState, result: LoopResult, now: Long, handbackReason: String?): AgentUiState {
         val taskState = when (result) {

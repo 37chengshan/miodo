@@ -17,6 +17,23 @@ import org.junit.Test
 class LoopOutcomeTest {
 
     @Test
+    fun theStopSummaryCountsTheCardsDoneStepsAndNeverThePlan() {
+        // 5f9282f0 review P1-1: the run record holds screens only, so a summary built from it listed every planned
+        // step as "not done" under a card that showed them finished.
+        val steps = listOf(
+            Step("Opened settings", StepState.Done),
+            Step("Typed the name", StepState.Done),
+            Step("Save", StepState.Current),
+        )
+        val task = Row.Task(7, "Rename", "Settings", "example.settings", steps, listOf("Confirm"), TaskState.Running, 100)
+        val summary = LoopOutcome.stopSummary(AgentUiState(rows = listOf(Row.User(1, "Rename"), task)))!!
+        assertEquals(2, summary.didCount)
+        assertTrue(summary.notDone.isEmpty())
+        assertEquals(listOf("停之前做完了 2 步"), dev.pocketagent.engine.StopSummary.lines(summary, "zh"))
+        assertEquals(null, LoopOutcome.stopSummary(AgentUiState(rows = listOf(Row.User(1, "hi")))))
+    }
+
+    @Test
     fun aDeclineKeepsPartialProgressWithoutCelebrating() {
         val steps = listOf(Step("Opened settings", StepState.Done), Step("Change setting", StepState.Current))
         val task = Row.Task(7, "Check setting", "Settings", "example.settings", steps, listOf("Confirm"), TaskState.Running, 100)

@@ -52,9 +52,10 @@ object Grounding {
     /** The quoted-text markers the two languages actually use. */
     private val QUOTED = Regex("「([^」]*)」|『([^』]*)』|“([^”]*)”|\"([^\"]*)\"|‘([^’]*)’")
 
-    // Latin identifiers are not quantities, but a Chinese label may directly precede its value.
+    // Latin identifiers are not quantities, but a Chinese label may directly precede its value. A group may be split
+    // by a comma or, after folding, a space (no-break and narrow spaces): "1 234元" is one amount, never "234元".
     private val NUMBER = Regex(
-        "(?<![a-z0-9_.+−-])([+−-]?\\d+(?:,\\d{3}(?!\\d))*(?:\\.\\d+)?)(?:[ \\t]*([亿万]))?" +
+        "(?<![a-z0-9_.+−-])([+−-]?\\d+(?:[, ]\\d{3}(?!\\d))*(?:\\.\\d+)?)(?:[ \\t]*([亿万]))?" +
             "(?:[ \\t]*(%|‰|元|块|美元|欧元|日元|°c|°|度|公里|千米|厘米|米|公斤|千克|斤|克|吨|小时|分钟|秒|岁|(?:tb|gb|mb|kb)(?![a-z])))?",
     )
 
@@ -64,8 +65,9 @@ object Grounding {
     )
 
     private val GROUPED_INTEGER = Regex("(?<![\\d,])\\d{1,3}(?:,\\d{3})+(?![\\d,])")
-    private fun numericValue(match: MatchResult): String =
-        match.groupValues[1].replace(",", "").replace('−', '-').removePrefix("+")
+    /** The value, so "1.2" and "1.20" are the same claim. */
+    private fun numericValue(match: MatchResult): java.math.BigDecimal? =
+        match.groupValues[1].replace(",", "").replace(" ", "").replace('−', '-').removePrefix("+").toBigDecimalOrNull()
 
     private val ZERO_WIDTH = Regex("[\\u200B\\u200C\\u200D\\uFEFF\\u2060]")
 
@@ -109,11 +111,11 @@ object Grounding {
         if (needle.isEmpty()) return true
         if (claim.kind == Claim.Kind.NUMBER) {
             val wanted = NUMBER.matchEntire(needle) ?: return false
-            val value = numericValue(wanted)
+            val value = numericValue(wanted) ?: return false
             val scale = wanted.groupValues[2]
             val unit = wanted.groupValues[3]
             return NUMBER.findAll(haystack).any { found ->
-                numericValue(found) == value && found.groupValues[2] == scale &&
+                numericValue(found)?.compareTo(value) == 0 && found.groupValues[2] == scale &&
                     (unit.isEmpty() || found.groupValues[3] == unit)
             }
         }

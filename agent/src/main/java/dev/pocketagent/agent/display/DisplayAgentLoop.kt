@@ -68,6 +68,9 @@ data class LoopBudget(
         /** PhoneGo's "stranded" rule: three identical screens mean waiting will not help. */
         const val DEFAULT_IDENTICAL = 3
         const val DEFAULT_REFRESHES = 4
+
+        /** Turns a run gets, once, to act on the answer to a question it asked on its last turn. */
+        const val ANSWER_GRACE_TURNS = 5
     }
 }
 
@@ -700,6 +703,9 @@ internal class DisplayAgentLoop(
     ): LoopResult {
         route?.takeIf { it.isNotEmpty() }?.let { emit(StepEvent.Planned(runId, it)) }
         var turns = 0
+        // Once per run: a question asked on the last turn that the owner answers gets turns to act on the answer.
+        var graceTurns = 0
+        fun maxTurns() = budget.maxTurns + graceTurns
         fun spendTurn() {
             turns++
             meter?.spendTurns(1)
@@ -780,7 +786,7 @@ internal class DisplayAgentLoop(
             // Out of turns: say what was actually done. A run that reached the Wi-Fi page and stopped is not the
             // same as one that never left the home screen, and the owner can only tell them apart if the answer
             // says which — PhoneGo's `_achieved` / "做到了一半".
-            if (turns >= budget.maxTurns) {
+            if (turns >= maxTurns()) {
                 return LoopResult.HandedBack(LoopHandback.TURNS, done.takeIf { it.isNotEmpty() }?.joinToString("；"))
             }
             if (elapsed.budgetNow() - startAt >= budget.maxDurationMs) return LoopResult.HandedBack(LoopHandback.TIME)
@@ -1241,7 +1247,7 @@ internal class DisplayAgentLoop(
             visionBudget.beginStep()
             val result = try {
                 step.run(
-                    userText = buildTurnText(userText, answered, nudge, TurnContext(turns, budget.maxTurns, withheld())).also {
+                    userText = buildTurnText(userText, answered, nudge, TurnContext(turns, maxTurns(), withheld())).also {
                         // The nudge is for one turn: it has been said, and repeating it every turn would be the
                         // noise it was meant to break through.
                         nudge = null
@@ -1256,7 +1262,7 @@ internal class DisplayAgentLoop(
                     deadline = clock.now() + LoopBudget.ACTION_DEADLINE_MS,
                     latestStamp = stamp,
                     done = done.toList(),
-                    context = TurnContext(turn = turns, maxTurns = budget.maxTurns, withheld = withheld()),
+                    context = TurnContext(turn = turns, maxTurns = maxTurns(), withheld = withheld()),
                 )
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -1286,6 +1292,8 @@ internal class DisplayAgentLoop(
                 // that were acted on and did not move.
                 if (lookSignature != null &&
                     result !is DisplayStepResult.NoAction &&
+                    // A wait that timed out acted on nothing; its nudge has to reach the model first.
+                    result !is DisplayStepResult.WaitTimedOut &&
                     result !is DisplayStepResult.InvalidRef &&
                     result !is DisplayStepResult.Malformed
                 ) {
@@ -1419,9 +1427,10 @@ internal class DisplayAgentLoop(
                     return LoopResult.Done(result.answer)
                 }
                 is DisplayStepResult.AskUser -> {
-                    // A terminal question is itself an answer. There is no next turn to consume a reply.
-                    // A verification handover can still finish the task without another model turn.
-                    if (turns >= budget.maxTurns && result.reason == null) return LoopResult.Ask(result.question)
+                    // A last-turn question whose answer can no longer be used (the grace is spent) is the run's
+                    // ending. A verification handover can still finish the task without another model turn.
+                    val lastTurn = turns >= maxTurns()
+                    if (lastTurn && graceTurns > 0 && result.reason == null) return LoopResult.Ask(result.question)
                     // The owner's answer, if there is one, becomes the next thing the model reads: the run keeps
                     // its screen, its budget and its verified steps, which is the whole point of waiting here.
                     // M02: from here until the answer, the run is the owner's to move.
@@ -1430,6 +1439,8 @@ internal class DisplayAgentLoop(
                     val answer = awaitOwner(result.reason, result.question)
                         ?: return LoopResult.Ask(result.question)
                     if (answer is OwnerAnswer.FinishedMyself) return LoopResult.Done(OWNER_FINISHED, ownerFinished = true)
+                    // The owner answered the last turn's question: give the run room to act on it, once.
+                    if (lastTurn && graceTurns == 0) graceTurns = LoopBudget.ANSWER_GRACE_TURNS
                     // The question and its answer are not a step of the task (nothing happened on screen), so they
                     // are not appended; the next model turn is given the answer instead.
                     answered += when {

@@ -410,10 +410,8 @@ class EngineSession(
      * someone to decide whether to try again. Language follows the app's, like every other line.
      */
     private fun stopSummaryLines(): List<String> {
-        val record = runObserver?.timeline() ?: return emptyList()
-        if (record.isEmpty()) return emptyList()
-        val planned = plan?.steps.orEmpty()
-        val summary = dev.pocketagent.engine.StopSummary.from(record, planned)
+        // Read before LoopOutcome.finish rewrites the card's last step.
+        val summary = LoopOutcome.stopSummary(state.value) ?: return emptyList()
         val language = LlmPlanner.reasoningLanguage(appLanguage(context))
         return dev.pocketagent.engine.StopSummary.lines(summary, language)
     }

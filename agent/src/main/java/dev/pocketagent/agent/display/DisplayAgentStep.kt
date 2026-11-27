@@ -1246,8 +1246,9 @@ class DisplayAgentStep(
             is DisplayTool.WaitUntil -> when (
                 waitUntil(tool.text, tool.gone, tool.timeoutMs, view)
             ) {
-                // It arrived: the loop reads again and the model sees the screen it was waiting for.
-                WaitUntilResult.Found -> DisplayStepResult.Refresh
+                // It arrived: the loop reads again and the model sees the screen it was waiting for. A finished wait,
+                // not a stale read, so it does not count against the refresh limit.
+                WaitUntilResult.Found -> DisplayStepResult.Wait
                 // It did not: the model is told, so it can decide to answer instead of spending the budget on the
                 // same wait. Not a wait result — that would just try again against the same deadline.
                 WaitUntilResult.TimedOut -> DisplayStepResult.WaitTimedOut(tool.text, tool.gone)

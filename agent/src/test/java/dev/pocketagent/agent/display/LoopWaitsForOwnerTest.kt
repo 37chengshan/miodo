@@ -146,24 +146,59 @@ class LoopWaitsForOwnerTest {
     }
 
     @Test
-    fun aLastTurnQuestionHandsBackWithoutCollectingAnUnusableReply() = kotlinx.coroutines.runBlocking {
+    fun aLastTurnQuestionIsAnsweredAndTheRunCanStillActOnIt() = kotlinx.coroutines.runBlocking {
+        // 5f9282f0 review P1-2: the reply must reach the run that asked, and the run must be able to use it.
         val gate = Gate()
         val clock = AdvancingClock()
-        val budget = LoopBudget(maxTurns = 1)
-        val meter = BudgetMeter(budget, clock)
         val wait = ScriptedWait(listOf(OwnerAnswer.Said("option A")))
+        val seen = mutableListOf<String>()
+        val planner = DisplayPlanner { userText, nodes, _ ->
+            seen += userText
+            when (seen.size) {
+                1 -> DisplayTool.AskUser("which option?")
+                2 -> DisplayTool.Tap(nodes.first { it.ref != null }.ref!!)
+                else -> DisplayTool.Done("picked option A")
+            }
+        }
+        val result = loop(planner, gate, wait, clock, LoopBudget(maxTurns = 1)).run("compare options")
+
+        assertEquals(LoopResult.Done("picked option A"), result)
+        assertEquals(listOf(null to "which option?"), wait.asked)
+        assertTrue("the answer reached the model", seen[1].contains("option A"))
+        assertEquals("it could still act", 1, gate.submissions.size)
+    }
+
+    @Test
+    fun theLastTurnGraceIsGivenOnce() = kotlinx.coroutines.runBlocking {
+        val gate = Gate()
+        val wait = ScriptedWait(List(20) { OwnerAnswer.Said("not sure") })
+        var calls = 0
+        // A different question each time: the same call on the same screen is the stall watch's to end.
+        val planner = DisplayPlanner { _, _, _ ->
+            calls++
+            DisplayTool.AskUser("which option, take $calls?")
+        }
+        // An unchanging page is STRANDED's business, not this test's.
+        val budget = LoopBudget(maxTurns = 1, maxIdenticalObservations = 100)
+        val result = loop(planner, gate, wait, AdvancingClock(), budget).run("compare options")
+
+        assertEquals(LoopResult.Ask("which option, take ${1 + LoopBudget.ANSWER_GRACE_TURNS}?"), result)
+        assertEquals(1 + LoopBudget.ANSWER_GRACE_TURNS, calls)
+        assertEquals("the question past the grace is not collected", LoopBudget.ANSWER_GRACE_TURNS, wait.asked.size)
+        assertTrue(gate.submissions.isEmpty())
+    }
+
+    @Test
+    fun aVerificationHandledOnTheLastTurnLetsTheModelFinish() = kotlinx.coroutines.runBlocking {
+        val wait = ScriptedWait(listOf(OwnerAnswer.Handled))
         var calls = 0
         val planner = DisplayPlanner { _, _, _ ->
             calls++
-            DisplayTool.AskUser("which option?")
+            if (calls == 1) DisplayTool.AskUser("verification needed", HumanReason.CAPTCHA) else DisplayTool.Done("status ok")
         }
-        val result = loop(planner, gate, wait, clock, budget, meter = meter).run("compare options")
+        val result = loop(planner, Gate(), wait, AdvancingClock(), LoopBudget(maxTurns = 1)).run("check status")
 
-        assertEquals(LoopResult.Ask("which option?"), result)
-        assertEquals(1, calls)
-        assertEquals(0, meter.turnsLeft())
-        assertTrue(wait.asked.isEmpty())
-        assertTrue(gate.submissions.isEmpty())
+        assertEquals(LoopResult.Done("status ok"), result)
     }
 
     @Test

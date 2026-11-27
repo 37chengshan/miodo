@@ -64,6 +64,26 @@ class WaitUntilTest {
     }
 
     @Test
+    fun `a wait_until that found its text is a finished wait, not a stale read`() {
+        // 5f9282f0 review P2-5: as Refresh, four successful waits in a row ended the run as STRANDED.
+        val reads = listOf(screen(1, "Loading", "Cancel"), screen(2, "AndroidWifi", "Forget"))
+        var index = 0
+        var now = 1_000L
+        val view = viewOf(reads.first())
+        val step = DisplayAgentStep(
+            planner = { _, _, _ -> DisplayTool.WaitUntil("AndroidWifi") },
+            submitter = NoGate(),
+            readScreen = { reads.getOrElse(index++) { reads.last() } },
+            clock = object : Clock { override fun now(): Long = now },
+            tick = { now += 250 },
+        )
+        val result = runBlocking {
+            step.run(userText = "wait", view = view, actionId = "a1", deadline = now + 60_000, latestStamp = { view.stamp })
+        }
+        assertEquals(DisplayStepResult.Wait, result)
+    }
+
+    @Test
     fun `wait_until gives up at its deadline and says so`() {
         var now = 1_000L
         var reads = 0

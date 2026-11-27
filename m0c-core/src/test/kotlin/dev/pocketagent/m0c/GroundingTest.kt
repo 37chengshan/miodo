@@ -86,6 +86,17 @@ class GroundingTest {
     }
 
     @Test
+    fun aValueIsComparedAsANumberAndAGroupedAmountIsOneAmount() {
+        // 5f9282f0 review P2-3.
+        val balance = ledger("com.x" to "余额1.20元").checkable()
+        assertEquals(Grounding.Verdict.Verified, Grounding.check("余额1.2元", balance).verdict)
+        val total = ledger("com.x" to "总额1\u202F234元").checkable()
+        assertEquals(Grounding.Verdict.Unverified, Grounding.check("总额234元", total).verdict)
+        assertEquals(Grounding.Verdict.Verified, Grounding.check("总额1234元", total).verdict)
+        assertEquals(Grounding.Verdict.Verified, Grounding.check("总额1,234元", total).verdict)
+    }
+
+    @Test
     fun aDateIsAClaimEvenWhenSmall() {
         val l = ledger("com.calendar" to "10月23日 开会")
         assertEquals(Grounding.Verdict.Verified, Grounding.check("是「10月23日」开会。", l.checkable()).verdict)

@@ -71,6 +71,13 @@ class ChatHistoryTest {
     }
 
     @Test
+    fun anEmptyDocumentWithGarbageAfterItIsCorruptNotADeletion() {
+        // 5f9282f0 review P2-4: JSONObject(String) stops at the first value.
+        assertEquals(null, ChatCodec.decodeStored("""{"version":1,"chats":[]} trailing"""))
+        assertEquals(emptyList<StoredChat>(), ChatCodec.decodeStored("""{"version":1,"chats":[]}  """))
+    }
+
+    @Test
     fun aBrokenFileNeverOverwritesTheGoodBackup() {
         val f = File(temp.root, "chats.json")
         val storage = FileChatStorage(f)
