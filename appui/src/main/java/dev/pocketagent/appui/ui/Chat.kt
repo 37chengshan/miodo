@@ -489,8 +489,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         var homePillsH by remember { mutableIntStateOf(0) }
         if (home) { heroSeat[0] = barBottom + noticeH; heroSeat[1] = composerH.toFloat() }
         BoxWithConstraints(Modifier.fillMaxSize().padding(top = with(density) { heroSeat[0].toDp() }, bottom = with(density) { heroSeat[1].toDp() })) {
-            // Golden-ratio vertical seat closer to the shortcuts & composer, compressing smoothly at 2x text.
-            val baseInset = (maxHeight.value * 0.34f).coerceIn(24f, 180f).dp
+            // Balanced upper-middle vertical seat for the larger 104dp mascot + greeting, compressing smoothly at 2x text.
+            val baseInset = (maxHeight.value * 0.26f).coerceIn(24f, 148f).dp
             val pillsBlock = with(density) { (homePillsH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + Space.m
             val room = maxHeight - pillsBlock - with(density) { homeHeroH.toDp() } - Space.s
             val measured = pillsShown && homePillsH > 0 && homeHeroH > 0
@@ -499,7 +499,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             val pictureRoom = maxHeight - pillsBlock - HomeMotion.homeAvatar - Space.xs
             val inset = when {
                 !measured -> baseInset
-                greetingFits -> (room * 0.56f).coerceIn(Space.l, 220.dp)
+                greetingFits -> (room * 0.42f).coerceIn(Space.l, 168.dp)
                 else -> (pictureRoom / 2).coerceIn(Space.m, baseInset)
             }
             Box(Modifier.fillMaxSize()) {
@@ -830,215 +830,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
     }
 }
 
-// TopBar & RoundGlassButton extracted to ChatTopBar.kt (F9 P1/P2).
-
-/**
- * What the conversation draws.
- *
- * A finished thought with nothing in it (a model that sends no reasoning) has no line to show: kept in the
- * list it is an empty item plus the 10 dp the column puts between items, which reads as a hole between the
- * user's line and the reply. It stays in the state (the row is real history), it is only not drawn — and the
- * scroll indices are computed from this same list, so "the bottom" means the bottom of what is visible.
- */
-internal fun shownRows(rows: List<Row>): List<Row> =
-    rows.filterNot { it is Row.Thought && it.endedAt != null && it.text.isBlank() }
-
-/**
- * The user line a send just added: everything after [before], last user row.
- *
- * Not `rows.lastOrNull()`: a send appends the live thought row in the same state update, so the tail is a
- * `Row.Thought` by the time the caller looks, and then a photo-only send would show no message at all
- * (its text is blank, so the thumbnails were the whole message).
- */
-internal fun sentUserRow(rows: List<Row>, before: Int): Row.User? =
-    rows.drop(before.coerceAtLeast(0)).filterIsInstance<Row.User>().lastOrNull()
-
-@Composable
-private fun Conversation(
-    ui: AgentUiState, pics: Map<Long, List<androidx.compose.ui.graphics.ImageBitmap>>,
-    topPad: androidx.compose.ui.unit.Dp, bottomPad: androidx.compose.ui.unit.Dp,
-    /** Set while the list is away from its end; the button itself stands in the field's own row, over nothing (H13). */
-    jump: MutableState<Jump?>,
-    // AUDIT-H: the bubble's own actions come from the page (session, history), the list work stays here.
-    onReply: (Long, String) -> Unit = { _, _ -> },
-    modelQuestion: WaitingForOwner? = null,
-    onChoice: (Int, String) -> Unit = { _, _ -> },
-    /** F4: projected cards keyed by task row, and the run question that has pills under its own bubble. */
-    taskRuns: Map<Long, TaskRunCard> = emptyMap(),
-    runQuestion: RunQuestion? = null,
-    runQuestionEnabled: Boolean = false,
-    onRunAnswer: (String) -> Unit = {},
-) {
-    val list = rememberLazyListState()
-    val rows = ui.rows
-    // Rows that had their entrance (BCD-D D7). `played` used to be filled by the rows themselves, from a
-    // SideEffect inside the item, and an item that never got composed (it sat outside the viewport, or was
-    // scrolled out before its turn) was therefore never marked: scrolling back composed it from scratch and
-    // replayed its entrance, which reads as a jump to the end. The decision is made here, once, when a row id
-    // first arrives; each entrance keeps its Animatable per id, so a re-composition never replays either.
-    // What is drawn (and what "the bottom" is): see [shownRows].
-    val shown = remember(rows) { shownRows(rows) }
-    // Only the newest task can show the live window's last picture; older results in the chat have none.
-    val lastTaskId = rows.lastOrNull { it is Row.Task }?.id
-    val played = remember { HashSet<Long>().apply { rows.forEach { add(it.id) } } }
-    val fresh = remember { HashSet<Long>() }
-    run {
-        val new = rows.map { it.id }.filter { it !in played }
-        // A batch of new rows at once is a reopened chat, which is simply there.
-        if (new.size > 2) played += new else { played += new; fresh += new }
-    }
-    val scope = rememberCoroutineScope()
-    // AUDIT-H #2: which bubble was jumped to, lit for a moment so the eye can find it.
-    var litRow by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(litRow) { if (litRow != null) { kotlinx.coroutines.delay(900); litRow = null } } // clock: how long a row stays lit
-    var wasAtBottom by remember { mutableStateOf(true) }
-    fun jumpToQuote(id: Long) {
-        val i = rows.indexOfFirst { it.id == id }
-        // 11-22 (OCR): a jump that cannot leave the bottom (a short thread) must not stop following new rows.
-        if (i >= 0) { wasAtBottom = false; scope.launch { list.animateScrollToItem(i); wasAtBottom = !list.canScrollForward }; litRow = id }
-    }
-    // Follow new rows only while you are at the bottom or just sent something; reading back keeps its place
-    // and a "new message" button appears instead.
-    val atBottom by remember { derivedStateOf { !list.canScrollForward } }
-    var unseen by remember { mutableStateOf(false) }
-    // 11-22: only the owner's own drag leaves the bottom. A card folding in under the field grows bottomPad frame by
-    // frame; each frame pushed the list off the bottom for an instant, that was read as "reading back", and the
-    // rest of the fold left the newest row (the reason the card is there) under the card.
-    val dragged by list.interactionSource.collectIsDraggedAsState()
-    LaunchedEffect(atBottom, dragged) {
-        when {
-            atBottom -> { unseen = false; wasAtBottom = true }
-            dragged -> wasAtBottom = false
-            // Rows also grow in place (a bubble's text, a card's steps) with no new row and no padding change, so no
-            // other effect follows them: someone who was at the bottom is kept there.
-            wasAtBottom && shown.isNotEmpty() && !list.isScrollInProgress -> list.animateScrollToItem(shown.size)
-        }
-    }
-    // Walkthrough 11-20: the keyboard raises the floor (bottomPad follows it), and the newest reply was left under
-    // the field. Read before this frame's layout moves the list: someone at the bottom stays at the bottom.
-    val stickToBottom = wasAtBottom
-    LaunchedEffect(bottomPad) { if (stickToBottom && shown.isNotEmpty()) list.scrollToItem(shown.size) }
-    // A send is found by its own line, not by the tail of the list: the thought row is appended in the same
-    // state update, so `rows.last() is Row.User` is already false by the time the effect runs and the message
-    // you just sent would stay offscreen (and, with the thought filtered out, its photo with it).
-    val lastUserId = rows.lastOrNull { it is Row.User }?.id
-    // Seeded with the conversation as it is now, so reopening a chat is not mistaken for a send.
-    var seenUserId by remember { mutableStateOf(lastUserId) }
-    /** A send, until something else moves the view: the one event that scrolls even from further up. */
-    var justSent by remember { mutableStateOf(false) }
-    // A7 (vivo 11-23): a reopened chat (a batch of rows at once) lands at its end in one step; animating there scrolled
-    // the whole conversation past the eye, the "jolt" on opening.
-    var seenSize by remember { mutableIntStateOf(shown.size) }
-    LaunchedEffect(shown.size, ui.thinking, lastUserId) {
-        val sent = lastUserId != null && lastUserId != seenUserId
-        val batch = shown.size - seenSize > 2
-        seenUserId = lastUserId
-        seenSize = shown.size
-        justSent = sent
-        if (shown.isEmpty()) return@LaunchedEffect
-        if (batch && !sent) { list.scrollToItem(shown.size); wasAtBottom = true; return@LaunchedEffect }
-        // sent: always. A new row: only if you were already at the bottom.
-        if (sent || wasAtBottom) list.animateScrollToItem(shown.size) else unseen = true
-    }
-    // A live thought grows in place, which changes neither the row count nor `thinking`: without following its
-    // text the view would stop one line above what is being written, for someone watching it arrive.
-    val liveLen = (rows.lastOrNull { it is Row.Thought } as? Row.Thought)?.takeIf { it.endedAt == null }?.text?.length
-    val liveActivity = (rows.lastOrNull { it is Row.Task } as? Row.Task)?.activity?.lastOrNull()?.id
-    LaunchedEffect(liveLen, liveActivity) {
-        // Animate again for every new state of the same row: the effect is keyed on the text length.
-        if ((liveLen != null || liveActivity != null) && shown.isNotEmpty() && (justSent || wasAtBottom)) {
-            justSent = false
-            list.animateScrollToItem(shown.size)
-        }
-    }
-    Box(Modifier.fillMaxSize()) {
-    // vibedesign 012 §1: a run of bubbles from one sender is a group — 4 dp apart inside it, 16 dp between groups —
-    // and 012 §3 / 015 h: the thread moves as one, every row following its new place on its own spring when a row
-    // arrives, leaves or grows, so nothing jumps.
-    val reduce = rememberReducedMotion()
-    val sides = remember(shown) { shown.map { bubbleSide(it) } }
-    // tt 11-23: the picture and the glass buttons float over the thread, which scrolls on underneath them (it used to
-    // be faded out before it reached the bar, so the bar read as a wall). Only a soft top edge stays (iOS's scroll
-    // edge): gone under the status bar, half there behind the buttons, whole from the bar's lower edge. A mask, so
-    // the light behind shows through, and the glass refracts what passes under it.
-    val statusTop = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
-    LazyColumn(Modifier.fillMaxSize()
-        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
-        .drawWithContent {
-            drawContent()
-            val bar = (topPad.toPx() - 8.dp.toPx()).coerceAtLeast(statusTop + 1f)
-            drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(
-                0f to Color.Transparent, (statusTop / bar) to Color.Transparent, ((statusTop + bar) / 2f / bar) to Color.Black.copy(alpha = .3f), 1f to Color.Black,
-                startY = 0f, endY = bar), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
-        },
-        state = list, contentPadding = PaddingValues(top = topPad, bottom = bottomPad, start = 16.dp, end = 16.dp)) {
-        itemsIndexed(shown, key = { _, it -> it.id }) { i, row ->
-            val side = sides[i]
-            val joinAbove = side != null && sides.getOrNull(i - 1) == side
-            val joinBelow = side != null && sides.getOrNull(i + 1) == side
-            val gap = when {
-                i == 0 -> 0.dp
-                joinAbove -> GROUP_GAP
-                // A reply belongs to the thinking that produced it.
-                row is Row.Assistant && shown[i - 1] is Row.Thought -> 8.dp
-                else -> BETWEEN_GROUPS
-            }
-            Box(Modifier
-                .animateItem(fadeInSpec = null, fadeOutSpec = null,
-                    placementSpec = if (reduce) null else spring(0.86f, THREAD_STIFFNESS, androidx.compose.ui.unit.IntOffset.VisibilityThreshold))
-                .padding(top = gap)) {
-            when (row) {
-                is Row.User -> Rising(row.id, fresh = System.currentTimeMillis() - row.at < 600) {
-                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        if (row.photos.isNotEmpty()) OutgoingPictures(row.photos)
-                        else pics[row.id]?.let { Pictures(it) }
-                        if (row.text.isNotBlank()) Bubble(
-                            row.text, outgoing = true, joinAbove = joinAbove, joinBelow = joinBelow,
-                            quote = row.quote, highlighted = litRow == row.id,
-                            onReply = { onReply(row.id, row.text) },
-                            onQuoteTap = { id -> jumpToQuote(id) },
-                        )
-                    }
-                }
-                is Row.Assistant -> Dropping(row.id, fresh = row.id in fresh) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Bubble(
-                            row.text, outgoing = false, joinAbove = joinAbove, joinBelow = joinBelow, quote = row.quote, highlighted = litRow == row.id,
-                            onReply = { onReply(row.id, row.text) },
-                            onQuoteTap = { id -> jumpToQuote(id) },
-                        )
-                        if (runQuestion != null && row.id == runQuestion.askerRowId &&
-                            row.text == runQuestion.modelWords) {
-                            // F4: the pills belong to the bubble that asked, and a closed question's pills do nothing.
-                            ModelAnswerChoices(runQuestion.options, enabled = runQuestionEnabled, choose = onRunAnswer)
-                        } else if (modelQuestion != null && row.id == rows.lastOrNull { it is Row.Assistant }?.id &&
-                            row.text == modelQuestion.detail?.trim()) {
-                            ModelAnswerChoices(modelQuestion.choices) { onChoice(modelQuestion.waitKey, it) }
-                        }
-                    }
-                }
-                is Row.Task -> TaskCard(
-                    row, lastFrame = if (row.id == lastTaskId) LocalLiveFrame.current else null, fresh = row.id in fresh,
-                    projected = taskRuns[row.id],
-                )
-                is Row.Thought -> ThoughtRow(row.text, row.startedAt, row.endedAt)
-            }
-            }
-        }
-        // A session that sends no thought row of its own still shows a live one with the time only (THINK).
-        item(key = "thinking") {
-            val since = remember(ui.thinking) { System.currentTimeMillis() }
-            val ownRow = rows.any { it is Row.Thought && it.endedAt == null }
-            AnimatedVisibility(ui.thinking && !ownRow, enter = fadeIn(Physics.quick()), exit = fadeOut(Physics.quick())) {
-                Box(Modifier.padding(top = BETWEEN_GROUPS)) { ThoughtRow("", since, null) }
-            }
-        }
-    }
-    val away = !atBottom && shown.isNotEmpty()
-    LaunchedEffect(away, unseen) { jump.value = if (away) Jump(unseen) { scope.launch { list.animateScrollToItem(shown.size) } } else null }
-    }
-}
-
+// TopBar & RoundGlassButton extracted to ChatTopBar.kt; Conversation/shownRows/sentUserRow extracted to ConversationList.kt;
 // Jump/JumpToBottom extracted to ChatOverlays.kt; Bubble/Rising/Dropping extracted to MessageBubble.kt (F9 P1/P2).
 
 /** The name in a reply to "what should I call you": "叫我 tt" / "我是tt" / "Call me tt" / "tt". Null when it reads like a request instead. */
