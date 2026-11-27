@@ -4,3 +4,8 @@
 M1: MikaRun.EventBridge: `callId = e.callId ?: name` -> `callId = name` in the ModelReply arm and
     `callId = e.callId ?: e.tool` -> `callId = e.tool` in the ToolResult arm (i.e. back to pairing by tool name).
     RED: MikaCardLedgerTest.twoTapsInARowAreTwoCardEntries (expected 2 entries, the fold kept 1).
+
+## item 5 — the trace names the loop's real turn
+M2: MikaRun.runLoop: drop `options.turnSource?.bind { loop.state.value }` (the source is never connected to the
+    loop, so every row falls back to turn 1).
+    RED: MikaTurnSourceTest.everyRowNamesTheStepItRanIn (expected turns 1..3, got 1,1,1).
