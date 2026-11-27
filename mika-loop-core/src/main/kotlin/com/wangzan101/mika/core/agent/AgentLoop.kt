@@ -1076,6 +1076,9 @@ class AgentLoop(
                 now(), step, RunEvent.clip(Redactor.text(text)), call?.name, call?.let { Redactor.args(tools.verb(it.name), it.argsJson, secretField = false) },
                 reply.usage?.inputTokens, reply.usage?.outputTokens, reply.usage?.cachedInputTokens, latencyMs, retryWaitMs = retryWaitMs,
                 repliedAtMs = repliedAtMs,
+                // F5C-B: the closeout turn's call id travels the same way the step turn's does (A added the field;
+                // this emit point was the one place nobody filled it).
+                toolCallId = call?.id,
             ))
             // 收尾模型也可能正在生成时收到插话。最多重答两次，其余交给下一任务。
             if (attempt < 2 && inbox?.hasSteers() == true) {

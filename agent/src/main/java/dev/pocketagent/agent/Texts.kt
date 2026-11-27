@@ -125,6 +125,22 @@ enum class TextKey {
     VirtualFallbackUnanswered,
 
     // ---- why a run stopped, in the owner's terms (one key each, so both languages exist) ----
+    /**
+     * F5C item 7: the model call failed. Its own sentence, because "the phone refused" is a different fact and a
+     * different next step (check the network / the key, not the phone).
+     */
+    ReasonModelFailed,
+
+    /**
+     * F5C item 7: the loop spent a budget — its steps ([dev.pocketagent.agent.display.LoopHandback.STEP_BUDGET]),
+     * its tokens or its wall time. One sentence for the three, because to the owner they are one fact ("it was
+     * allowed this much and used it") and the loop's own word for which one is in the handback's detail.
+     */
+    ReasonStepBudget,
+
+    /** F5C item 7: the loop gave up on its own (a guard fired, or the model stopped acting). */
+    ReasonLoopGaveUp,
+
     ReasonTurns,
     ReasonTime,
     ReasonStranded,

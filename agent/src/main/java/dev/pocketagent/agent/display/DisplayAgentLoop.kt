@@ -190,6 +190,33 @@ enum class LoopHandback {
      * screen would act where they are reading.
      */
     ESCAPED_TO_MAIN,
+
+    /**
+     * F5C item 7: the run ended because the **model call failed** — not because the phone refused anything.
+     *
+     * Mika's loop ends in `TaskState.Failed(kind = Model)` when its own call chain gives up (attempt 4 of the F7
+     * emulator run: `Network` after 34.5 s, then `BadResponse` after 12.9 s, and the run ended). The card used to
+     * read "the phone would not carry out the step" — [ENGINE] — which points the owner at the wrong thing.
+     * [detail] carries the loop's own word for the failure (`Network`, `BadResponse`, …) so the report can name it
+     * without inventing a sentence this layer does not own.
+     */
+    MODEL_FAILED,
+
+    /**
+     * F5C item 7: the run ended because it **spent its step budget** (Mika's `FailKind.StepLimit`).
+     *
+     * Distinct from [ENGINE] and from [TURNS]: [TURNS] is the old loop's own budget, counted by its own turns;
+     * this is Mika's `maxSteps`, and saying "the phone refused" for it is the lie item 7 exists to remove.
+     */
+    STEP_BUDGET,
+
+    /**
+     * F5C item 7: the run ended because **the loop gave up** — its own guard/closeout stopped it, or the model
+     * stopped acting on its own without an answer (`FailKind.Guard`, `GaveUp`, `Model` without a failing call).
+     *
+     * Not [ENGINE]: nothing was refused and nothing failed on the phone.
+     */
+    LOOP_GAVE_UP,
 }
 
 /**

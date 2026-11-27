@@ -134,6 +134,11 @@ object LoopOutcome {
         LoopHandback.PROTECTED_SCREEN -> TextKey.ReasonProtectedScreen
         // VD-1124 §3: the app left the agent's display for the owner's and could not be pulled back.
         LoopHandback.ESCAPED_TO_MAIN -> TextKey.ReasonEscapedToMain
+        // F5C item 7: a model failure, a spent step budget and a loop that gave up are three different endings.
+        // None of them is the gate refusing a step, and the card must not say it is.
+        LoopHandback.MODEL_FAILED -> TextKey.ReasonModelFailed
+        LoopHandback.STEP_BUDGET -> TextKey.ReasonStepBudget
+        LoopHandback.LOOP_GAVE_UP -> TextKey.ReasonLoopGaveUp
     }
 
     /**

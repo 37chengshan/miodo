@@ -413,15 +413,7 @@ internal class DisplayRun(
         // CancellationException propagates, exactly as it does on the old path). So Cancelled is not mapped to a
         // handback here — mapping it would let a stop reach `finishRun` as "the phone refused the step", which is
         // the lying card the old loop's cancellation handling exists to prevent.
-        val status = ending.status
-        return when (status) {
-            is com.wangzan101.mika.core.agent.TaskState.Succeeded -> LoopResult.Done(ending.answer.orEmpty())
-            is com.wangzan101.mika.core.agent.TaskState.Failed ->
-                LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.ENGINE, status.reason)
-            // Unreachable in practice (a cancelled run rethrows); if a host ever reached here the honest answer is
-            // that nothing finished, not that the task succeeded.
-            else -> LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.ENGINE, "cancelled")
-        }
+        return mikaEndingOf(ending)
     }
 
     /**
@@ -496,3 +488,42 @@ internal fun Observation.stamp(): ObservationStamp = ObservationStamp(
     generation = generation,
     contentVersion = contentVersion,
 )
+
+/**
+ * F5C item 7: Mika's ending, in the card's vocabulary. Kept as a function so the three kinds can be asserted
+ * without a device.
+ *
+ * `FailKind` is the loop's own classification of why it stopped, and each kind is a different fact:
+ *
+ *  - Model      — the model call failed (or the model kept talking instead of acting). Nothing was refused;
+ *                 the next step is the network, the key or the model.                    -> MODEL_FAILED
+ *  - StepLimit / TokenLimit / TimeLimit — the run spent a budget (steps, tokens, wall time). Nothing failed on
+ *                 the phone; the task was too long or too big.                            -> STEP_BUDGET
+ *  - Guard / GaveUp / anything else — the loop stopped itself: a guard fired, or the model said it could not
+ *                 do it. Nothing failed on the phone.                                    -> LOOP_GAVE_UP
+ *
+ * None of them is ENGINE ("the phone would not carry out the step"), which is what every one of them used to
+ * reach the card as. The loop's own word travels in `detail`, so the report can name the failure without this
+ * layer inventing a sentence it does not own.
+ */
+internal fun mikaEndingOf(ending: dev.pocketagent.agent.mika.MikaRun.Finished): LoopResult {
+    val status = ending.status
+    return when (status) {
+        is com.wangzan101.mika.core.agent.TaskState.Succeeded -> LoopResult.Done(ending.answer.orEmpty())
+        is com.wangzan101.mika.core.agent.TaskState.Failed -> LoopResult.HandedBack(
+            when (status.kind) {
+                com.wangzan101.mika.core.agent.FailKind.Model -> dev.pocketagent.agent.display.LoopHandback.MODEL_FAILED
+                com.wangzan101.mika.core.agent.FailKind.StepLimit,
+                com.wangzan101.mika.core.agent.FailKind.TokenLimit,
+                com.wangzan101.mika.core.agent.FailKind.TimeLimit,
+                -> dev.pocketagent.agent.display.LoopHandback.STEP_BUDGET
+                else -> dev.pocketagent.agent.display.LoopHandback.LOOP_GAVE_UP
+            },
+            status.reason,
+        )
+        // Unreachable in practice (a cancelled run rethrows); if a host ever reached here the honest answer is
+        // that nothing finished, not that the task succeeded. A cancelled run is the owner's own stop, so it is
+        // not a gate refusal either.
+        else -> LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.LOOP_GAVE_UP, "cancelled")
+    }
+}

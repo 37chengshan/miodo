@@ -44,6 +44,9 @@
     <string name="agent_virtual_fallback_declined">好，那我没打开。</string>
     <string name="agent_virtual_fallback_unanswered">你没有回答，所以我没打开。</string>
     <string name="agent_virtual_unavailable">这一单只能在隐藏屏幕跑，而我没能开出隐藏屏幕。</string>
+    <string name="agent_reason_model_failed">模型那边这次没能给出回复，任务就停在这里了</string>
+    <string name="agent_reason_step_budget">这一任务允许的步数或额度已经用完了</string>
+    <string name="agent_reason_loop_gave_up">我自己停下的：这一屏上已经没有办法再往下做了</string>
     <string name="agent_reason_turns">这一任务的步骤已经用完了</string>
     <string name="agent_reason_time">这一任务的时间用完了</string>
     <string name="agent_reason_stranded">屏幕不再变化了</string>
