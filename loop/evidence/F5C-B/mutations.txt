@@ -9,3 +9,13 @@ M1: MikaRun.EventBridge: `callId = e.callId ?: name` -> `callId = name` in the M
 M2: MikaRun.runLoop: drop `options.turnSource?.bind { loop.state.value }` (the source is never connected to the
     loop, so every row falls back to turn 1).
     RED: MikaTurnSourceTest.everyRowNamesTheStepItRanIn (expected turns 1..3, got 1,1,1).
+
+## item 6 — one observe-trace row per Mika observation
+M3: MikaRun.EventBridge: remove the `observeTrace.result(...)` call on RunEvent.ToolResult (the Mika path never
+    writes an observation row — the F7 attempt-4 defect reproduced).
+    RED: MikaObserveTraceTest.oneReadWritesOneRowWithRawFilteredAndPrompt (expected 1 row, got 0).
+
+## item 7 — distinct ending reasons
+M4: DisplayRun.mikaEndingOf: every `TaskState.Failed` -> LoopHandback.ENGINE (the old single mapping).
+    RED: MikaEndingReasonTest.aModelFailureIsNotAGateRefusal, aStepBudgetEndingIsNotAGateRefusal,
+         aLoopThatGaveUpIsNotAGateRefusal, aGuardStopIsALoopEndingNotAModelFailure (4 of 7).
