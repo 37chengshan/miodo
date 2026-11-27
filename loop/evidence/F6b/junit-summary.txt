@@ -1,0 +1,12 @@
+agent: tests=1711 failures=0 errors=0
+m0c-core: tests=721 failures=0 errors=0
+mika-loop-core: tests=1561 failures=0 errors=0
+
+command: ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew :agent:testDebugUnitTest :m0c-core:test :mika-loop-core:test -Pmiodo.unseeded --offline
+result: BUILD SUCCESSFUL in 1m 47s (41 actionable tasks)
+
+new tests in this task:
+  agent/src/test/java/dev/pocketagent/agent/mika/MikaMemoryPinningTest.kt        14
+  agent/src/test/java/dev/pocketagent/agent/knowledge/KnowledgeMetaTest.kt       15
+  agent/src/test/java/dev/pocketagent/agent/routines/RouteGuardTest.kt           22
+  agent/src/test/java/dev/pocketagent/agent/routines/RoutinesForTasksTest.kt     +2 (12 total)

@@ -130,6 +130,74 @@ class RoutinesForTasksTest {
         assertNull("another app is another route", routines.proposal("给妈妈发消息", "com.taobao.taobao"))
     }
 
+    /**
+     * F6b/ROUTE01: a recorded route carries a guard written from the page the run **started** on.
+     *
+     * The screen is read at `runStarted` and not at save time: by the time a run is done it has left the page it opened
+     * on, and a guard taken from the last screen would describe a page the route never starts from.
+     */
+    @Test
+    fun `a recorded route gets a guard from the page the run started on`() {
+        val guards = RouteGuardStore(Files.createTempDirectory("guards").toFile())
+        val started = RouteLiveScreen(
+            appPackage = "com.tencent.mm",
+            appVersion = "8.0.49",
+            activity = "com.tencent.mm.ui.LauncherUI",
+            labels = setOf("搜索", "通讯录", "发现"),
+        )
+        // What the phone shows *now*, which by the end of the run is a different page — the chat the task typed into.
+        // A guard taken at save time would describe that page, so this fixture tells the two readings apart.
+        var current = started
+        val routines = RoutinesForTasks(
+            repository = repo,
+            recorder = RoutineRecorderHook(store) { NOW },
+            settings = { RoutineSettings(replayEnabled = true, recordEnabled = true) },
+            guards = guards,
+            startScreen = { current },
+        )
+        routines.runStarted()
+        current = RouteLiveScreen(
+            appPackage = "com.tencent.mm",
+            appVersion = "8.0.49",
+            activity = "com.tencent.mm.ui.chatting.ChattingUI",
+            labels = setOf("发送", "表情", "语音"),
+        )
+        routines.stepVerified("tap:收件人")
+        routines.stepVerified("type:收件人")
+        routines.stepVerified("tap:发送")
+        val saved = routines.runFinished(LoopResult.Done("已发送"), plan())
+        assertNotNull(saved)
+
+        val read = guards.load(saved!!.id)
+        assertNotNull("a guard was written", read)
+        assertEquals("com.tencent.mm", read!!.appPackage)
+        assertEquals("8.0.49", read.appVersion)
+        assertEquals("the page the run started on, not the one it ended on", "com.tencent.mm.ui.LauncherUI", read.activity)
+        assertEquals(listOf("搜索", "通讯录", "发现"), read.anchors)
+        assertEquals(read, routines.guardFor(saved))
+    }
+
+    /** A route saved before guards existed still runs, with the package check only. */
+    @Test
+    fun `a route with no guard file falls back to its package`() {
+        val guards = RouteGuardStore(Files.createTempDirectory("guards").toFile())
+        val routines = RoutinesForTasks(
+            repository = repo,
+            recorder = RoutineRecorderHook(store) { NOW },
+            settings = { RoutineSettings(replayEnabled = true, recordEnabled = true) },
+            guards = guards,
+            startScreen = { null },
+        )
+        routines.runStarted()
+        routines.stepVerified("tap:发送")
+        val saved = routines.runFinished(LoopResult.Done("好了"), plan())
+        assertNotNull(saved)
+        val guard = routines.guardFor(saved!!)
+        assertEquals("com.tencent.mm", guard.appPackage)
+        assertTrue("nothing about the page", guard.anchors.isEmpty())
+        assertNull("and no file was invented", guards.load(saved.id))
+    }
+
     @Test
     fun `the plan mapping puts to and body in, and leaves query out`() {
         val params = PlanParameters.of(plan(to = "小王", body = "在吗"))
