@@ -5520,6 +5520,8 @@ class EngineSession(
             else row
         }
         mutable.value = AgentUiState(rows = restored)
+        // F9: another conversation's notices do not follow it here (only an unread RESULT_UNKNOWN does).
+        clearNotices()
         progressRunId = null
         seq = restored.maxOfOrNull { it.id } ?: 0L
         return true
@@ -5534,6 +5536,9 @@ class EngineSession(
         crossAppGate.cancel()
         mutable.update { it.copy(crossApp = crossAppGate.prompt) }
         pendingMemoryUndo = null
+        // F9: the old conversation's notices go with it. clearNotices() was written for this (ebd83e24) but never
+        // called, so "还没有配置模型…" stayed on the new, empty home page.
+        clearNotices()
         // A new conversation starts empty: the old one's waiting lines belong to it, not to this blank page. The id
         // changes too, so a line that was mid-flight in the old conversation can never be claimed by this one
         // (b10 item 6: the constant `"main"` let a line outlive the conversation it was typed in).

@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -484,19 +485,35 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         // first frame of the flight. The greeting leaves from the seat it had on home. A plain holder, not state: the
         // reads below already recompose on home, and nothing should recompose for the seat itself.
         val heroSeat = remember { floatArrayOf(0f, 0f) }
+        var homeHeroH by remember { mutableIntStateOf(0) }
+        var homePillsH by remember { mutableIntStateOf(0) }
         if (home) { heroSeat[0] = barBottom + noticeH; heroSeat[1] = composerH.toFloat() }
         BoxWithConstraints(Modifier.fillMaxSize().padding(top = with(density) { heroSeat[0].toDp() }, bottom = with(density) { heroSeat[1].toDp() })) {
-            val inset = (maxHeight.value * 0.29f - 72f).coerceIn(24f, 112f).dp
+            val baseInset = (maxHeight.value * 0.29f - 72f).coerceIn(24f, 112f).dp
+            // F9 (2x text, emulator walk 11-27): a tall ready card and two thick pill rows left the greeting under the
+            // pills. The picture and greeting give up their top margin first, and the greeting hides only if even that
+            // is not enough. The pills' block is measured without the keyboard, so opening it never moves the greeting.
+            val pillsBlock = with(density) { (homePillsH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + 12.dp
+            val room = maxHeight - pillsBlock - with(density) { homeHeroH.toDp() } - 8.dp
+            val measured = pillsShown && homePillsH > 0 && homeHeroH > 0
+            val greetingFits = !measured || room >= 0.dp
+            // Without the greeting, the picture sits midway in the space left rather than against the card above.
+            val pictureRoom = maxHeight - pillsBlock - HomeMotion.homeAvatar - 4.dp
+            val inset = when {
+                !measured -> baseInset
+                greetingFits -> room.coerceIn(0.dp, baseInset)
+                else -> (pictureRoom / 2).coerceIn(12.dp, baseInset)
+            }
             Box(Modifier.fillMaxSize()) {
                 Column(
-                    Modifier.align(Alignment.TopCenter).padding(top = inset, start = 24.dp, end = 24.dp),
+                    Modifier.align(Alignment.TopCenter).padding(top = inset, start = 24.dp, end = 24.dp).onSizeChanged { homeHeroH = it.height },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     // The measuring box stays outside the moved layer: a position read through the layer that this
                     // same read decides (rise -> translationY) settles into a two-value flip that recomposed this
                     // whole page on every frame, for as long as the chat was open.
                     Box(Modifier.padding(bottom = 4.dp).size(HomeMotion.homeAvatar).onGloballyPositioned { homeRaw = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f) })
-                    Box(Modifier.graphicsLayer { val k = flight.value; alpha = if (reopened[0]) 0f else 1f - k; translationY = if (reduce) 0f else -rise * k }) { HomeGreeting() }
+                    Box(Modifier.graphicsLayer { val k = flight.value; alpha = if (reopened[0] || !greetingFits) 0f else 1f - k; translationY = if (reduce) 0f else -rise * k }) { HomeGreeting() }
                 }
 
                 // Anchored to the bottom, not pushed down by the greeting: with the keyboard up there is no room for both.
@@ -504,7 +521,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
                 // pills: padding the whole page would move the greeting (and the picture's start) as the keyboard opens.
                 // Same space under it as the field has (gesture bar + 12 dp, or the keyboard), then 12 dp: about 20 dp of air
                 // above the capsule (tt 11-18: the pills sat on it).
-                if (pillsShown) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.add(WindowInsets(bottom = FIELD_LIFT)).union(WindowInsets.ime)).padding(bottom = 12.dp).graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }) {
+                if (pillsShown) Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars.add(WindowInsets(bottom = FIELD_LIFT)).union(WindowInsets.ime)).padding(bottom = 12.dp).graphicsLayer { val k = pills.value; alpha = k; translationY = if (reduce) 0f else (1f - k) * 14.dp.toPx() }.onSizeChanged { homePillsH = it.height }) {
                     val examples = remember(lang) { shortcuts(lang) }
                     // AUDIT-G: the owner's rows, per-row count, order, hidden set and the recommend switch.
                     // `pills` (not `examples`) because the owner's own shortcuts and their edits live in the store;
@@ -530,8 +547,11 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             onLook = { playDelight(dev.pocketagent.appui.mascot.DelightTrigger.OutfitTry) })
         // VD-UI-ALIGN v1 A: on the home page the three things VD needs show as one ready card; in a conversation
         // the one-line notice keeps asking for whatever blocks a task.
-        if (readyShown) ReadyCard(missing, fix, Modifier.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height; issueH = it.size.height })
-        else IssueNotice(missing, fix, Modifier.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height; issueH = it.size.height })
+        // F9: not drawn until the bar has been measured — on the first frame barBottom is 0 and the card sat under the
+        // status bar for one frame before jumping down. It is still laid out, so its height is known by then.
+        val seated = Modifier.graphicsLayer { alpha = if (barBottom > 0f) 1f else 0f }
+        if (readyShown) ReadyCard(missing, fix, seated.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height; issueH = it.size.height })
+        else IssueNotice(missing, fix, seated.padding(top = with(density) { barBottom.toDp() } + 4.dp).onGloballyPositioned { noticeH = it.size.height; issueH = it.size.height })
         if (blocking(missing).isEmpty() && !readyShown && noticeH != 0) noticeH = 0
 
         // The one picture of the agent: over the greeting at 80, in the bar at 56; one view all the way.
