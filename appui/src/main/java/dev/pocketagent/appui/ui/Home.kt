@@ -62,8 +62,8 @@ import kotlin.math.ceil
  * Changed: our character instead of the bear; Android app icons; marquee re-implemented (Compose).
  */
 object HomeMotion {
-    val avatar = 72.dp
-    val homeAvatar = 80.dp
+    val avatar = 44.dp
+    val homeAvatar = 104.dp
     val button = 44.dp
     /**
      * The picture's flight between home and the bar: SwiftUI .smooth(0.35 s), a critically damped spring at 2.86 Hz

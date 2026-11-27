@@ -163,8 +163,8 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             )
         }
 
-        // Model
-        Section(stringResource(R.string.settings_section_model)) {
+        // Model & Capabilities: model sits first as the engine behind all device capabilities (eliminates orphan 1-row section).
+        Section(stringResource(R.string.settings_section_capabilities)) {
             SettingRow(
                 stringResource(R.string.settings_model),
                 icon = Glyph.Key,
@@ -172,13 +172,8 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
                 value = if (llm.hasKey) llm.model else stringResource(R.string.settings_no_key),
                 valueColor = if (llm.hasKey) null else t.amberInk,
                 valueYields = llm.hasKey,
-                last = true,
                 onClick = { go(SettingsPage.Model) },
             )
-        }
-
-        // Capabilities: virtual display, wireless debugging, live view, during-task care, granted folders.
-        Section(stringResource(R.string.settings_section_capabilities)) {
             SettingRow(stringResource(R.string.run_mode), icon = Glyph.Screen, value = stringResource(runModeName(runMode)), onClick = { go(SettingsPage.RunMode) })
             SettingRow(
                 stringResource(R.string.pair_title),

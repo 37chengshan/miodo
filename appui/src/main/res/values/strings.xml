@@ -116,7 +116,7 @@
     <string name="settings_names_hint">名字和称呼</string>
     <string name="settings_ready">准备</string>
     <string name="settings_section_model">模型</string>
-    <string name="settings_section_capabilities">能力</string>
+    <string name="settings_section_capabilities">模型与能力</string>
     <string name="settings_section_preferences">偏好</string>
     <string name="settings_section_about">关于</string>
     <string name="settings_status_fix">去修复</string>

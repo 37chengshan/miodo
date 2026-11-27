@@ -242,7 +242,46 @@ fun Mascot(state: MascotState, modifier: Modifier = Modifier, description: Strin
             if (wanted != big) big = wanted
         }
         .semantics { contentDescription = description }) {
-        frame?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+        val current = frame
+        if (current != null) {
+            Image(current, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        } else {
+            MascotStillFallback(character, Modifier.fillMaxSize())
+        }
+    }
+}
+
+/**
+ * Clean companion silhouette shown while the first MP4 frame decodes (or under JVM Robolectric where
+ * MediaCodec is unavailable), so avatars and task-card headers are never left as blank empty squares.
+ */
+@Composable
+private fun MascotStillFallback(character: MascotCharacter, modifier: Modifier = Modifier) {
+    val t = dev.pocketagent.appui.ui.tint
+    val faceColor = t.blueText.copy(alpha = if (t.dark) 0.45f else 0.35f)
+    val eyeColor = t.label.copy(alpha = 0.72f)
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.5f
+        val cy = h * 0.54f
+        val r = minOf(w, h) * 0.28f
+        val earPath = androidx.compose.ui.graphics.Path().apply {
+            val earTop = if (character == MascotCharacter.Berry) cy - r * 1.45f else cy - r * 1.15f
+            moveTo(cx - r * 0.85f, cy - r * 0.25f)
+            lineTo(cx - r * 0.55f, earTop)
+            lineTo(cx - r * 0.12f, cy - r * 0.75f)
+            close()
+            moveTo(cx + r * 0.85f, cy - r * 0.25f)
+            lineTo(cx + r * 0.55f, earTop)
+            lineTo(cx + r * 0.12f, cy - r * 0.75f)
+            close()
+        }
+        drawPath(earPath, color = faceColor)
+        drawCircle(color = faceColor, radius = r, center = androidx.compose.ui.geometry.Offset(cx, cy))
+        val eyeR = (r * 0.13f).coerceAtLeast(1.5f)
+        drawCircle(color = eyeColor, radius = eyeR, center = androidx.compose.ui.geometry.Offset(cx - r * 0.36f, cy - r * 0.05f))
+        drawCircle(color = eyeColor, radius = eyeR, center = androidx.compose.ui.geometry.Offset(cx + r * 0.36f, cy - r * 0.05f))
     }
 }
 
