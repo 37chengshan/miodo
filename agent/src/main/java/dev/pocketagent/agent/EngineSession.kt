@@ -655,21 +655,21 @@ class EngineSession(
      */
     private val queuedFlow = kotlinx.coroutines.flow.MutableStateFlow(
         followUps.changes.value.filter { it.conversationId == conversationId },
-    ).also {
-        // One collector mirrors the queue; the strip never needs a second source of truth.
-        //
-        // CI-DEFLAKE: the mirror used to be this collector alone, so `queued` lagged `followUps.changes` by one
-        // dispatch. `startScheduled` reads `state.value` and then enqueues, and a caller (the plans page, or a test
-        // asking "was it queued?") could see `busy == false` and an empty `queued` in between — on a slow CI box the
-        // collector had not run yet, so the queue looked empty although the item was added. Every mutation below now
-        // publishes through [publishQueued] on the caller's own thread, and the collector stays as a safety net for
-        // writes that do not come through this instance.
-        scope.launch {
-            followUps.changes.collect { all -> publishQueued(all) }
-        }
-    }
+    )
 
-    /** The queue strip's one writer: a snapshot read off the store, filtered to this conversation. */
+    /**
+     * The queue strip's one writer: a snapshot read off the store, filtered to this conversation.
+     *
+     * CI-DEFLAKE-2: `queued` used to be mirrored by a collector on the session's scope as well, started from an
+     * `also {}` on [queuedFlow]'s initialiser. On a Main thread `Dispatchers.Main.immediate` runs that `launch`
+     * inline, before the field is assigned, so `publishQueued` wrote through a null field: the `NullPointerException`
+     * killed the coroutine and put the same stack trace in every CI report. The mirror was also dead weight — its
+     * source is this instance's own `FollowUpQueue.changes`, and every mutation of that queue here publishes
+     * synchronously through this method, so all the collector could ever add was a second, later write of the same
+     * snapshot. A line another instance writes into the same store file is not something this session has to show
+     * live: this session's own queue is loaded from that file when the session is built, and its own writes are
+     * the only ones it publishes.
+     */
     private fun publishQueued(all: List<QueuedFollowUp>) {
         queuedFlow.value = all.filter { it.conversationId == conversationId }
     }

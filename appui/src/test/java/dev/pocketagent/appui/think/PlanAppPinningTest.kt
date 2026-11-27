@@ -63,6 +63,30 @@ class PlanAppPinningTest {
         throw AssertionError("planning did not finish; rows=${state.value.rows}")
     }
 
+    /**
+     * Blocks the first plan and answers every later one at once.
+     *
+     * CI-DEFLAKE-2: the queue tests need a session that is *still busy* when the plan arrives. With a planner that
+     * answers immediately the first send can run to its end before the test's next line — a unit-test session has no
+     * engine, so that run fails fast — and `startScheduled` then takes its idle path and runs the plan instead of
+     * queueing it. The queue was empty because nothing was queued, not because the mirror lagged; on the 2-vCPU CI
+     * runner the gap was wide enough to lose every time. This gate makes "busy" a fact the test holds, not a race
+     * it hopes to win.
+     */
+    private class FirstPlanBlocks(private val plan: AgentPlan) : Planner {
+        private val gate = java.util.concurrent.CountDownLatch(1)
+        private val calls = java.util.concurrent.atomic.AtomicInteger(0)
+        val seen = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+        fun release() = gate.countDown()
+
+        override fun plan(userText: String, context: PlanContext): AgentPlan {
+            seen += userText
+            if (calls.getAndIncrement() == 0) gate.await()
+            return plan
+        }
+    }
+
     private fun session(plan: AgentPlan, seen: MutableList<String>) = EngineSession(
         context,
         object : Planner {
@@ -74,6 +98,25 @@ class PlanAppPinningTest {
         clock = { 1_700_000_000_000L },
         apps = { pkg -> installed(pkg) },
     )
+
+    private fun session(planner: FirstPlanBlocks) = EngineSession(
+        context,
+        planner,
+        clock = { 1_700_000_000_000L },
+        apps = { pkg -> installed(pkg) },
+    )
+
+    /** Starts a run the test keeps alive, and returns once the planner is inside it. */
+    private fun EngineSession.sendAndHold(planner: FirstPlanBlocks, text: String) {
+        send(text)
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            if (planner.seen.contains(text)) return
+            Thread.sleep(10)
+        }
+        throw AssertionError("the run did not reach the planner; rows=${state.value.rows}")
+    }
 
     @Test
     fun aScheduledRunOpensThePlansAppNotTheModels() {
@@ -117,19 +160,24 @@ class PlanAppPinningTest {
      * could read it one dispatch after the queue accepted the item. On a loaded CI box that dispatch is long enough
      * to lose, and a correctly queued plan looked lost. The fix publishes on the enqueuing thread; this test reads
      * the value with no wait at all, which is exactly the contract that broke.
+     *
+     * CI-DEFLAKE-2: the first run is now held at the planner, so "busy" does not depend on how fast the runner is.
+     * Reading `queued` with no wait is the whole point, and it only means anything when the plan really was queued.
      */
     @Test
     fun aQueuedPlanIsVisibleAsSoonAsTheScheduledRunIsTaken() {
-        val session = session(planNaming("com.android.settings"), mutableListOf())
+        val planner = FirstPlanBlocks(planNaming("com.android.settings"))
+        val session = session(planner)
         try {
             val host = checkNotNull(TriggerRuntime.host)
-            session.send("打开设置看看 Android 版本")
+            session.sendAndHold(planner, "打开设置看看 Android 版本")
             assertTrue(host.startScheduledFor("read the version", "plan:3", null, targetPkg = "com.android.settings"))
             // No settle(), no sleep: the queue must already say so.
             val queued = session.queued.value
             assertEquals("the queue must be current when startScheduled returns: $queued", 1, queued.size)
             assertEquals("com.android.settings", queued.single().targetPkg)
         } finally {
+            planner.release()
             session.close()
         }
     }
@@ -137,10 +185,11 @@ class PlanAppPinningTest {
     @Test
     fun aBusySessionQueuesThePlanWithItsApp() {
         // The queue is the other way the app can be lost: a plan due while a task runs must keep it until it starts.
-        val session = session(planNaming("com.google.android.settings.intelligence"), mutableListOf())
+        val planner = FirstPlanBlocks(planNaming("com.google.android.settings.intelligence"))
+        val session = session(planner)
         try {
             val host = checkNotNull(TriggerRuntime.host)
-            session.send("打开设置看看 Android 版本")   // makes the session busy
+            session.sendAndHold(planner, "打开设置看看 Android 版本")   // makes the session busy, and keeps it so
             assertTrue(host.startScheduledFor("read the version", "plan:2", null, targetPkg = "com.android.settings"))
 
             val queued = session.queued.value.single()
@@ -150,6 +199,7 @@ class PlanAppPinningTest {
                 queued.targetPkg,
             )
         } finally {
+            planner.release()
             session.close()
         }
     }

@@ -1,0 +1,140 @@
+Starting a Gradle Daemon, 1 busy and 14 stopped Daemons could not be reused, use --status for details
+> Task :m0c-core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :m0c-core:compileKotlin UP-TO-DATE
+> Task :m0c-core:compileJava NO-SOURCE
+> Task :m0c-core:processResources NO-SOURCE
+> Task :m0c-core:classes UP-TO-DATE
+> Task :m0c-core:jar UP-TO-DATE
+> Task :agent:preBuild UP-TO-DATE
+> Task :agent:preDebugBuild UP-TO-DATE
+> Task :agent:generateDebugBuildConfig UP-TO-DATE
+> Task :agent:generateDebugResources UP-TO-DATE
+> Task :agent:packageDebugResources UP-TO-DATE
+> Task :agent:processDebugNavigationResources UP-TO-DATE
+> Task :agent:parseDebugLocalResources UP-TO-DATE
+> Task :agent:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:preBuild UP-TO-DATE
+> Task :m0c-lib:preDebugBuild UP-TO-DATE
+> Task :m0c-lib:generateDebugBuildConfig UP-TO-DATE
+> Task :m0c-lib:buildHelperDex UP-TO-DATE
+> Task :m0c-lib:generateDebugResources UP-TO-DATE
+> Task :m0c-lib:packageDebugResources UP-TO-DATE
+> Task :m0c-lib:processDebugNavigationResources UP-TO-DATE
+> Task :m0c-lib:parseDebugLocalResources UP-TO-DATE
+> Task :m0c-lib:generateDebugRFile UP-TO-DATE
+> Task :m0c-lib:compileDebugKotlin UP-TO-DATE
+> Task :m0c-lib:javaPreCompileDebug UP-TO-DATE
+> Task :m0c-lib:compileDebugJavaWithJavac UP-TO-DATE
+> Task :m0c-lib:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :agent:compileDebugKotlin UP-TO-DATE
+> Task :agent:javaPreCompileDebug UP-TO-DATE
+> Task :agent:compileDebugJavaWithJavac UP-TO-DATE
+> Task :agent:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :agent:processDebugJavaRes UP-TO-DATE
+> Task :agent:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :appui:preBuild UP-TO-DATE
+> Task :appui:preDebugBuild UP-TO-DATE
+> Task :appui:generateDebugBuildConfig UP-TO-DATE
+> Task :appui:generateDebugResources UP-TO-DATE
+> Task :appui:packageDebugResources UP-TO-DATE
+> Task :voice:preBuild UP-TO-DATE
+> Task :voice:preDebugBuild UP-TO-DATE
+> Task :voice:processDebugNavigationResources UP-TO-DATE
+> Task :appui:processDebugNavigationResources UP-TO-DATE
+> Task :appui:parseDebugLocalResources UP-TO-DATE
+> Task :appui:generateDebugRFile UP-TO-DATE
+> Task :voice:generateDebugResources UP-TO-DATE
+> Task :voice:packageDebugResources UP-TO-DATE
+> Task :voice:parseDebugLocalResources UP-TO-DATE
+> Task :voice:generateDebugRFile UP-TO-DATE
+> Task :voice:compileDebugKotlin UP-TO-DATE
+> Task :voice:javaPreCompileDebug UP-TO-DATE
+> Task :voice:compileDebugJavaWithJavac NO-SOURCE
+> Task :voice:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :appui:compileDebugKotlin UP-TO-DATE
+> Task :appui:javaPreCompileDebug UP-TO-DATE
+> Task :appui:compileDebugJavaWithJavac UP-TO-DATE
+> Task :agent:mapDebugSourceSetPaths UP-TO-DATE
+> Task :agent:compileDebugLibraryResources UP-TO-DATE
+> Task :agent:writeDebugAarMetadata UP-TO-DATE
+> Task :m0c-lib:writeDebugAarMetadata UP-TO-DATE
+> Task :voice:writeDebugAarMetadata UP-TO-DATE
+> Task :appui:checkDebugAarMetadata UP-TO-DATE
+> Task :appui:mapDebugSourceSetPaths UP-TO-DATE
+> Task :appui:compileDebugNavigationResources UP-TO-DATE
+> Task :appui:mergeDebugResources UP-TO-DATE
+> Task :appui:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :agent:extractDeepLinksDebug UP-TO-DATE
+> Task :agent:processDebugManifest UP-TO-DATE
+> Task :appui:extractDeepLinksDebug UP-TO-DATE
+> Task :m0c-lib:extractDeepLinksDebug UP-TO-DATE
+> Task :m0c-lib:processDebugManifest UP-TO-DATE
+> Task :voice:extractDeepLinksDebug UP-TO-DATE
+> Task :voice:processDebugManifest UP-TO-DATE
+> Task :appui:processDebugMainManifest UP-TO-DATE
+> Task :appui:processDebugManifest UP-TO-DATE
+> Task :appui:processDebugManifestForPackage UP-TO-DATE
+> Task :m0c-lib:mapDebugSourceSetPaths UP-TO-DATE
+> Task :m0c-lib:compileDebugLibraryResources UP-TO-DATE
+> Task :voice:mapDebugSourceSetPaths UP-TO-DATE
+> Task :voice:compileDebugLibraryResources UP-TO-DATE
+> Task :appui:processDebugResources UP-TO-DATE
+> Task :appui:bundleDebugClassesToRuntimeJar UP-TO-DATE
+> Task :appui:bundleDebugClassesToCompileJar UP-TO-DATE
+> Task :appui:preDebugUnitTestBuild UP-TO-DATE
+> Task :appui:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :agent:generateDebugAssets UP-TO-DATE
+> Task :agent:mergeDebugAssets UP-TO-DATE
+> Task :appui:generateDebugAssets UP-TO-DATE
+> Task :m0c-lib:generateDebugAssets UP-TO-DATE
+> Task :m0c-lib:mergeDebugAssets UP-TO-DATE
+> Task :voice:generateDebugAssets UP-TO-DATE
+> Task :voice:mergeDebugAssets UP-TO-DATE
+> Task :appui:mergeDebugAssets UP-TO-DATE
+> Task :appui:packageDebugUnitTestForUnitTest UP-TO-DATE
+> Task :appui:processDebugUnitTestManifest UP-TO-DATE
+> Task :appui:generateDebugUnitTestConfig UP-TO-DATE
+> Task :appui:processDebugJavaRes UP-TO-DATE
+> Task :m0c-lib:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :m0c-lib:processDebugJavaRes UP-TO-DATE
+> Task :voice:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :voice:processDebugJavaRes UP-TO-DATE
+
+> Task :appui:compileDebugUnitTestKotlin
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/ApprovalCardKindGateTest.kt:28:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/BubbleGroupGateTest.kt:35:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/ChatScrollGateTest.kt:48:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/ComposerGateTest.kt:29:29 'fun createEmptyComposeRule(effectContext: CoroutineContext = ...): ComposeTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createEmptyComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/CoverGateTest.kt:29:29 'fun createEmptyComposeRule(effectContext: CoroutineContext = ...): ComposeTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createEmptyComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/DeleteRaceGateTest.kt:39:29 'fun createEmptyComposeRule(effectContext: CoroutineContext = ...): ComposeTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createEmptyComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/DrawerGateTest.kt:30:29 'fun createEmptyComposeRule(effectContext: CoroutineContext = ...): ComposeTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createEmptyComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/HistoryGateTest.kt:37:29 'fun createEmptyComposeRule(effectContext: CoroutineContext = ...): ComposeTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createEmptyComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/LabelGateTest.kt:23:29 'fun createEmptyComposeRule(effectContext: CoroutineContext = ...): ComposeTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createEmptyComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/MenuInputGateTest.kt:45:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/ModelPageGateTest.kt:29:29 'fun createEmptyComposeRule(effectContext: CoroutineContext = ...): ComposeTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createEmptyComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/PairingPageGateTest.kt:35:29 'fun createEmptyComposeRule(effectContext: CoroutineContext = ...): ComposeTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createEmptyComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/ShortcutGateTest.kt:44:29 'fun createEmptyComposeRule(effectContext: CoroutineContext = ...): ComposeTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createEmptyComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/ThinkingChatGateTest.kt:30:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/ThinkingGateTest.kt:35:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/TouchTargetGateTest.kt:24:29 'fun createEmptyComposeRule(effectContext: CoroutineContext = ...): ComposeTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createEmptyComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/TouchTargetGateTest.kt:49:13 Only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable receiver of type 'File?'.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/VoiceCallGateTest.kt:39:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/VoiceGateTest.kt:34:29 'fun createEmptyComposeRule(effectContext: CoroutineContext = ...): ComposeTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createEmptyComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/VoiceUi2GateTest.kt:49:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/gate/WalkthroughChatGateTest.kt:45:61 'fun <reified A : ComponentActivity> createAndroidComposeRule(effectContext: CoroutineContext = ...): AndroidComposeTestRule<ActivityScenarioRule<A>, A>' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createAndroidComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/think/RunModeLeakTest.kt:32:45 The corresponding parameter in the supertype 'Planner' is named 'context'. This may cause problems when calling this function with named arguments.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/ui/CrossAppScopeDialogTest.kt:21:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/ui/FloatingLiveCapsuleTest.kt:16:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/ui/ModeChipFitTest.kt:29:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/ui/PlusMenuUiTest.kt:24:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/ui/TaskCardOutcomeTest.kt:20:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/ui/ThoughtExpansionTest.kt:22:29 'fun createComposeRule(effectContext: CoroutineContext = ...): ComposeContentTestRule' is deprecated. Use `androidx.compose.ui.test.junit4.v2.createComposeRule` instead. The v2 APIs use StandardTestDispatcher instead of UnconfinedTestDispatcher, which aligns with standard coroutine behavior by queuing tasks rather than executing them immediately. Tests relying on immediate execution may require explicit synchronization. Please refer to the migration guide for more details.
+w: file:///Users/cc/orca/workspaces/pocket-agent/f8-files/appui/src/test/java/dev/pocketagent/appui/voice/RealCallControllerTest.kt:273:9 This class or interface requires opt-in to be implemented: Inheriting from this kotlinx.coroutines API is unstable. Either new methods may be added in the future, which would break the inheritance, or correctly inheriting from it requires fulfilling contracts that may change in the future.
+
+> Task :appui:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :appui:processDebugUnitTestJavaRes UP-TO-DATE
+> Task :appui:testDebugUnitTest
+
+BUILD SUCCESSFUL in 19s
+85 actionable tasks: 2 executed, 83 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.5.0/userguide/configuration_cache_enabling.html
