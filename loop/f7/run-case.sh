@@ -79,6 +79,14 @@ pick_serial() {
 }
 
 SERIAL=$(pick_serial) || exit 3
+
+# A serial that is not actually attached is not a device, and treating it as one made every later step wait out adb's
+# own connection timeout — a bogus name looked like a very slow phone instead of a missing one. One probe answers it.
+state=$(adb -s "$SERIAL" get-state 2>&1 | tr -d '\r')
+if [ "$state" != "device" ]; then
+  echo "device $SERIAL is not usable: ${state:-no answer}" >&2
+  exit 3
+fi
 A="adb -s $SERIAL shell"
 
 echo "case=$CASE mode=$MODE serial=$SERIAL"

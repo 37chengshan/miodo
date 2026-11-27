@@ -29,3 +29,12 @@
 第 4 条变异撤销前，后台已经在跑全量 `:agent:testDebugUnitTest`，于是那轮把变异代码一起编译进去，
 出现 10 个 `initializationError`/Mika 测试失败——那是**变异**造成的，不是本次改动。恢复后重跑全绿，见 `commands.log`。
 教训写在这里而不是抹掉：变异期间不要有后台全量测试在跑。
+
+## run-case.test.sh 发现的第二个 bug
+
+假 serial（`no-such-device-xyz`）那一项跑了 2 分半才失败：脚本把传入的 serial 当成已连接，之后每个 `adb -s` 调用
+各自等 adb 自己的连接超时。一个写错的 serial 因此看起来像"一台很慢的手机"，而不是"没连上"。
+
+修法：选完 serial 立刻 `adb get-state`，不是 `device` 就以 **3**（NO-DEVICE）退出。修完后同一条命令 0.04 秒结束。
+
+这条不是靠撤代码做变异，而是测试自己跑出来的——所以测试留在了仓库里。
