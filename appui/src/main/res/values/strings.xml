@@ -279,6 +279,7 @@
     <string name="schedules_running">进行中 · %d</string>
     <string name="schedules_paused">已停用 · %d</string>
     <string name="schedules_next">%1$s · 下次 %2$s</string>
+    <string name="schedules_once_at">仅一次 · %1$s</string>
     <string name="schedules_condition">满足「%1$s」时 · %2$s</string>
     <string name="schedules_last">上次 %1$s · %2$s</string>
     <string name="schedules_upcoming">接下来三次</string>
@@ -301,7 +302,7 @@
     <string name="schedules_tomorrow">明天 %s</string>
     <string name="schedules_sep">、</string>
     <string name="schedules_every_day">每天</string>
-    <string name="schedules_once">一次</string>
+    <string name="schedules_once">仅一次</string>
     <string name="schedules_done">已完成</string>
     <string name="schedules_not_met">条件未满足</string>
     <string name="schedules_cooldown">冷却中，跳过</string>

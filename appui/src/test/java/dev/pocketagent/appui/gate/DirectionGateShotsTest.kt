@@ -68,6 +68,7 @@ import dev.pocketagent.appui.ui.VoiceCallContent
 import dev.pocketagent.appui.ui.Welcome
 import dev.pocketagent.appui.ui.SchedulesPage
 import dev.pocketagent.appui.ui.rememberNames
+import dev.pocketagent.appui.ui.scheduleAppLabel
 import dev.pocketagent.appui.ui.taskCardSubtitle
 import dev.pocketagent.appui.ui.tint
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -689,23 +690,29 @@ class DirectionGateShotsTest {
     }
 
     private fun renderSchedulesList(dark: Boolean, shot: String): Bitmap {
-        val now = System.currentTimeMillis()
+        val zone = java.time.ZoneId.systemDefault()
+        val nowZdt = java.time.ZonedDateTime.now(zone)
+        val today0830 = nowZdt.toLocalDate().atTime(8, 30).atZone(zone)
+        val dailyNext = if (today0830.isAfter(nowZdt)) today0830 else today0830.plusDays(1)
+        val dailyLast = dailyNext.minusDays(1)
+        val onceNext = nowZdt.toLocalDate().plusDays(1).atTime(14, 0).atZone(zone)
+        val pausedNext = nowZdt.toLocalDate().plusDays(1).atTime(18, 30).atZone(zone)
         val daily = TriggerDefinition(
             id = "p-daily",
             threadId = "t1",
             goal = "每天早上帮我看看今天天气和通勤路况",
-            nextAtMs = now + 3_600_000L * 14,
+            nextAtMs = dailyNext.toInstant().toEpochMilli(),
             enabled = true,
             calendarTime = "08:30",
-            calendarZone = "Asia/Shanghai",
+            calendarZone = zone.id,
             calendarDays = listOf(1, 2, 3, 4, 5, 6, 7),
-            targetPkg = "com.tencent.mm",
+            targetPkg = null,
         )
         val oneShot = TriggerDefinition(
             id = "p-once",
             threadId = "t1",
             goal = "查一下淘宝双十二包裹的物流进度",
-            nextAtMs = now + 3_600_000L * 4,
+            nextAtMs = onceNext.toInstant().toEpochMilli(),
             enabled = true,
             targetPkg = "com.taobao.taobao",
         )
@@ -714,15 +721,16 @@ class DirectionGateShotsTest {
             threadId = "t1",
             goal = "提醒我点晚饭外卖",
             reminderText = "提醒我点晚饭外卖",
-            nextAtMs = now + 3_600_000L * 20,
+            nextAtMs = pausedNext.toInstant().toEpochMilli(),
             enabled = false,
             calendarTime = "18:30",
-            calendarZone = "Asia/Shanghai",
+            calendarZone = zone.id,
             calendarDays = listOf(1, 2, 3, 4, 5),
             targetPkg = "com.sankuai.meituan.takeoutnew",
         )
+        val lastMs = dailyLast.toInstant().toEpochMilli()
         val windows = listOf(
-            TriggerWindow("p-daily", now - 3_600_000L * 10, now - 3_600_000L * 10, state = TriggerWindowState.Delivered),
+            TriggerWindow("p-daily", lastMs, lastMs, state = TriggerWindowState.Delivered),
         )
         val fake = FakeScheduledTasks(TriggerSnapshot(listOf(daily, oneShot, paused), windows))
         compose.mainClock.autoAdvance = false
@@ -784,6 +792,28 @@ class DirectionGateShotsTest {
         compose.onNodeWithText("每天早上帮我看看今天天气和通勤路况").assertExists()
         compose.onNodeWithText("查一下淘宝双十二包裹的物流进度").assertExists()
         compose.onNodeWithText("提醒我点晚饭外卖").assertExists()
+        // App icons must resolve via knownApps rather than falling back to package-name initial 'c'.
+        assertTrue(
+            "Schedule row icon must never fall back to package-name initial 'c'",
+            compose.onAllNodesWithText("c").fetchSemanticsNodes().isEmpty(),
+        )
+        compose.onNodeWithText("淘").assertExists()
+        compose.onNodeWithText("美").assertExists()
+        // One-shot schedule uses concise '仅一次 · <time>' without redundant '下次'.
+        compose.onNodeWithText("仅一次 ·", substring = true).assertExists()
+        assertTrue(
+            "One-shot schedule must not show redundant '一次 · 下次'",
+            compose.onAllNodesWithText("一次 · 下次", substring = true).fetchSemanticsNodes().isEmpty(),
+        )
+    }
+
+    @Test fun scheduleAppLabelNeverFallsBackToPackageName() {
+        val installed = listOf(dev.pocketagent.trigger.PlanApps.App("com.example.custom", "自定义应用"))
+        assertTrue(scheduleAppLabel("com.taobao.taobao", emptyList()) == "淘宝")
+        assertTrue(scheduleAppLabel("com.sankuai.meituan.takeoutnew", emptyList()) == "美团外卖")
+        assertTrue(scheduleAppLabel("com.example.custom", installed) == "自定义应用")
+        assertTrue(scheduleAppLabel("com.example.unknown", emptyList()) == null)
+        assertTrue(scheduleAppLabel(null, emptyList()) == null)
     }
 
     @Test fun directionSchedulesListDark() {

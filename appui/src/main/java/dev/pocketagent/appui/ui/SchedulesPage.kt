@@ -193,15 +193,27 @@ private fun EmptySchedules(onNew: (() -> Unit)?) {
 
 /** A clock face drawn with two hands: the glyph set has no clock, and a drawing this small does not need one. */
 @Composable
-private fun ClockMark(color: androidx.compose.ui.graphics.Color) {
-    androidx.compose.foundation.Canvas(Modifier.size(24.dp)) {
-        val r = size.minDimension / 2 - 1.5.dp.toPx()
+private fun ClockMark(color: androidx.compose.ui.graphics.Color, iconSize: androidx.compose.ui.unit.Dp = 24.dp) {
+    androidx.compose.foundation.Canvas(Modifier.size(iconSize)) {
+        val stroke = (iconSize / 12f).toPx().coerceAtLeast(1.5.dp.toPx())
+        val r = size.minDimension / 2 - stroke * 0.75f
         val c = center
-        val w = 2.dp.toPx()
-        drawCircle(color, r, c, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
-        drawLine(color, c, c.copy(y = c.y - r * .55f), w, androidx.compose.ui.graphics.StrokeCap.Round)
-        drawLine(color, c, c.copy(x = c.x + r * .45f), w, androidx.compose.ui.graphics.StrokeCap.Round)
+        drawCircle(color, r, c, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+        drawLine(color, c, c.copy(y = c.y - r * .55f), stroke, androidx.compose.ui.graphics.StrokeCap.Round)
+        drawLine(color, c, c.copy(x = c.x + r * .45f), stroke, androidx.compose.ui.graphics.StrokeCap.Round)
     }
+}
+
+/**
+ * Resolves a human-readable app label for a scheduled task icon, consulting installed apps and [knownApps].
+ * Returns null when [pkg] is blank or only resolves to the raw package id so callers render a neutral icon
+ * rather than falling back to the package prefix (e.g. "c" from "com.xxx").
+ */
+internal fun scheduleAppLabel(pkg: String?, apps: List<dev.pocketagent.trigger.PlanApps.App>): String? {
+    if (pkg.isNullOrBlank()) return null
+    val installed = apps.firstOrNull { it.pkg == pkg }?.label?.takeIf { it.isNotBlank() && it != pkg }
+    if (installed != null) return installed
+    return knownApps.firstOrNull { it.pkg == pkg }?.app
 }
 
 @Composable
@@ -212,17 +224,32 @@ private fun PlanRow(
     val t = tint
     val ctx = LocalContext.current
     val lastWindow = snapshot.windows.filter { it.triggerId == plan.id }.maxByOrNull { it.dueAtMs }
+    val isOneShot = plan.calendarTime == null && plan.intervalMs == null
     val repeat = repeatLabel(ctx, plan)
-    val whenLine = if (plan.enabled) stringResource(R.string.schedules_next, repeat, at(ctx, plan.nextAtMs)) else repeat
+    val whenLine = when {
+        !plan.enabled -> repeat
+        isOneShot -> stringResource(R.string.schedules_once_at, at(ctx, plan.nextAtMs))
+        else -> stringResource(R.string.schedules_next, repeat, at(ctx, plan.nextAtMs))
+    }
     val sub = plan.conditionGoal?.let { stringResource(R.string.schedules_condition, it, whenLine) } ?: whenLine
     val result = lastWindow?.let { stringResource(R.string.schedules_last, at(ctx, it.dueAtMs), windowLabel(ctx, it)) }
+    val pkg = plan.targetPkg
+    val known = pkg?.let { p -> knownApps.firstOrNull { it.pkg == p } }
+    val appLabel = scheduleAppLabel(pkg, apps)
     Column(Modifier.fillMaxWidth()) {
         SettingRow(plan.reminderText ?: plan.goal, sub = listOfNotNull(sub, result).joinToString("\n"), chevron = false, last = last || expanded,
-            leading = plan.targetPkg?.let { pkg ->
-                val known = knownApps.firstOrNull { it.pkg == pkg }
-                val label = dev.pocketagent.trigger.PlanApps.labelFor(pkg, apps) ?: known?.app ?: pkg
-                val brand = known?.brand ?: 0xFF0177FDL
-                { AppIcon(pkg, label, brand, 32.dp) }
+            leading = {
+                if (pkg != null && appLabel != null) {
+                    AppIcon(pkg, appLabel, known?.brand ?: 0xFF0177FDL, 32.dp)
+                } else {
+                    Box(
+                        Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))
+                            .background(if (plan.enabled) t.blueSoft else t.tertiaryFill),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ClockMark(if (plan.enabled) t.blueText else t.secondaryLabel, iconSize = 18.dp)
+                    }
+                }
             },
             trailing = { SwitchDot(plan.enabled, onClickLabel = stringResource(if (plan.enabled) R.string.schedules_pause else R.string.schedules_resume), onClick = onToggle) },
             onClick = onTap)

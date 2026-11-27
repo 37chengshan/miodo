@@ -278,6 +278,7 @@
     <string name="schedules_running">Active · %d</string>
     <string name="schedules_paused">Paused · %d</string>
     <string name="schedules_next">%1$s · next %2$s</string>
+    <string name="schedules_once_at">Once · %1$s</string>
     <string name="schedules_condition">When “%1$s” · %2$s</string>
     <string name="schedules_last">Last %1$s · %2$s</string>
     <string name="schedules_upcoming">Next three runs</string>
