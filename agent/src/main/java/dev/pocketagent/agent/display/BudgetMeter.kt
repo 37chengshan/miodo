@@ -25,6 +25,22 @@ class BudgetMeter(
 ) {
 
     private var turnsUsed = 0
+    private var graceTurns = 0
+
+    /** Whether this task has had its one grace (see [grantGrace]). */
+    var graceGranted = false
+        private set
+
+    /**
+     * Once per task: turns to act on the answer to a question asked on the last turn. Counted here so the next
+     * segment inherits them; false when the task already had its grace.
+     */
+    fun grantGrace(turns: Int): Boolean {
+        if (graceGranted) return false
+        graceGranted = true
+        graceTurns = turns
+        return true
+    }
     private var pausedTotalMs = 0L
     private var pausedSince: Long? = null
     private var startedAt: Long? = null
@@ -38,7 +54,7 @@ class BudgetMeter(
     }
 
     /** Turns this task has left. Never negative: the loop's own check is `turns >= max`. */
-    fun turnsLeft(): Int = (limit.maxTurns - turnsUsed).coerceAtLeast(0)
+    fun turnsLeft(): Int = (limit.maxTurns + graceTurns - turnsUsed).coerceAtLeast(0)
 
     /**
      * The task's own elapsed time, with waits for a person removed.
@@ -56,7 +72,7 @@ class BudgetMeter(
     fun timeLeftMs(): Long = (limit.maxDurationMs - elapsedMs()).coerceAtLeast(0L)
 
     /** Whether the task has spent everything, whichever limit came first. */
-    fun exhausted(): Boolean = turnsUsed >= limit.maxTurns || elapsedMs() >= limit.maxDurationMs
+    fun exhausted(): Boolean = turnsLeft() == 0 || elapsedMs() >= limit.maxDurationMs
 
     /** Which limit the task has reached, or null. */
     fun spentLimit(): LoopHandback? = when {

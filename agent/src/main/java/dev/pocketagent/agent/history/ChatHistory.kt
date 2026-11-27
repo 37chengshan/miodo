@@ -81,6 +81,8 @@ object ChatCodec {
     /** Null requests backup recovery; an explicitly empty chat array is a valid deletion. */
     internal fun decodeStored(text: String?): List<StoredChat>? {
         if (text.isNullOrBlank()) return null
+        // A NUL is never written by the encoder, and the tokener reports end of input as the same character.
+        if (text.indexOf(0.toChar()) >= 0) return null
         // One document and nothing after it: JSONObject(String) stops at the first value, so a valid empty
         // object followed by garbage would read as a deletion and hide the backup.
         val tokener = org.json.JSONTokener(text)

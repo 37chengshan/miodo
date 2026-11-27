@@ -1294,6 +1294,7 @@ internal class DisplayAgentLoop(
                     result !is DisplayStepResult.NoAction &&
                     // A wait that timed out acted on nothing; its nudge has to reach the model first.
                     result !is DisplayStepResult.WaitTimedOut &&
+                    result !is DisplayStepResult.WaitSatisfied &&
                     result !is DisplayStepResult.InvalidRef &&
                     result !is DisplayStepResult.Malformed
                 ) {
@@ -1339,7 +1340,7 @@ internal class DisplayAgentLoop(
                     settle()
                     afterTurn()
                 }
-                DisplayStepResult.Wait -> {
+                DisplayStepResult.Wait, DisplayStepResult.WaitSatisfied -> {
                     stall.reset()
                     settle()
                     afterTurn()
@@ -1430,7 +1431,8 @@ internal class DisplayAgentLoop(
                     // A last-turn question whose answer can no longer be used (the grace is spent) is the run's
                     // ending. A verification handover can still finish the task without another model turn.
                     val lastTurn = turns >= maxTurns()
-                    if (lastTurn && graceTurns > 0 && result.reason == null) return LoopResult.Ask(result.question)
+                    val graceUsed = graceTurns > 0 || meter?.graceGranted == true
+                    if (lastTurn && graceUsed && result.reason == null) return LoopResult.Ask(result.question)
                     // The owner's answer, if there is one, becomes the next thing the model reads: the run keeps
                     // its screen, its budget and its verified steps, which is the whole point of waiting here.
                     // M02: from here until the answer, the run is the owner's to move.
@@ -1440,7 +1442,11 @@ internal class DisplayAgentLoop(
                         ?: return LoopResult.Ask(result.question)
                     if (answer is OwnerAnswer.FinishedMyself) return LoopResult.Done(OWNER_FINISHED, ownerFinished = true)
                     // The owner answered the last turn's question: give the run room to act on it, once.
-                    if (lastTurn && graceTurns == 0) graceTurns = LoopBudget.ANSWER_GRACE_TURNS
+                    // The task's meter keeps the grace, so a segment that takes over inherits what is left of it.
+                    if (lastTurn && !graceUsed) {
+                        meter?.grantGrace(LoopBudget.ANSWER_GRACE_TURNS)
+                        graceTurns = LoopBudget.ANSWER_GRACE_TURNS
+                    }
                     // The question and its answer are not a step of the task (nothing happened on screen), so they
                     // are not appended; the next model turn is given the answer instead.
                     answered += when {

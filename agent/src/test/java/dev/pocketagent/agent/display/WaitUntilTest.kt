@@ -80,7 +80,7 @@ class WaitUntilTest {
         val result = runBlocking {
             step.run(userText = "wait", view = view, actionId = "a1", deadline = now + 60_000, latestStamp = { view.stamp })
         }
-        assertEquals(DisplayStepResult.Wait, result)
+        assertEquals(DisplayStepResult.WaitSatisfied, result)
     }
 
     @Test

@@ -94,6 +94,10 @@ class GroundingTest {
         assertEquals(Grounding.Verdict.Unverified, Grounding.check("总额234元", total).verdict)
         assertEquals(Grounding.Verdict.Verified, Grounding.check("总额1234元", total).verdict)
         assertEquals(Grounding.Verdict.Verified, Grounding.check("总额1,234元", total).verdict)
+        // 05caeebb review P2-3: a plain space is a field boundary, not a group.
+        val receipt = ledger("com.x" to "交易 08:15 123元").checkable()
+        assertEquals(Grounding.Verdict.Unverified, Grounding.check("金额15123元", receipt).verdict)
+        assertEquals(Grounding.Verdict.Verified, Grounding.check("金额123元", receipt).verdict)
     }
 
     @Test

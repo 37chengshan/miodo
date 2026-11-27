@@ -718,6 +718,9 @@ sealed interface DisplayStepResult {
     data class Malformed(val name: String) : DisplayStepResult
     data object Wait : DisplayStepResult
 
+    /** A wait_until whose condition held: the screen is what the model asked for, so it is not a failed look. */
+    data object WaitSatisfied : DisplayStepResult
+
     /**
      * The planner answered with an action on the run's last turn, where only an answer is allowed.
      *
@@ -1248,7 +1251,7 @@ class DisplayAgentStep(
             ) {
                 // It arrived: the loop reads again and the model sees the screen it was waiting for. A finished wait,
                 // not a stale read, so it does not count against the refresh limit.
-                WaitUntilResult.Found -> DisplayStepResult.Wait
+                WaitUntilResult.Found -> DisplayStepResult.WaitSatisfied
                 // It did not: the model is told, so it can decide to answer instead of spending the budget on the
                 // same wait. Not a wait result — that would just try again against the same deadline.
                 WaitUntilResult.TimedOut -> DisplayStepResult.WaitTimedOut(tool.text, tool.gone)

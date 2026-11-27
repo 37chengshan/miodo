@@ -75,6 +75,8 @@ class ChatHistoryTest {
         // 5f9282f0 review P2-4: JSONObject(String) stops at the first value.
         assertEquals(null, ChatCodec.decodeStored("""{"version":1,"chats":[]} trailing"""))
         assertEquals(emptyList<StoredChat>(), ChatCodec.decodeStored("""{"version":1,"chats":[]}  """))
+        // 05caeebb review P2-5: the tokener reports end of input as NUL, so a real NUL must not pass as the end.
+        assertEquals(null, ChatCodec.decodeStored("""{"version":1,"chats":[]}""" + 0.toChar() + "garbage"))
     }
 
     @Test

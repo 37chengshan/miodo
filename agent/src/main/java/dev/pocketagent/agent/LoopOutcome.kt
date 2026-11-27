@@ -17,12 +17,15 @@ object LoopOutcome {
      *
      * The run's record holds screens, not actions, so it cannot say what was done; the card's verified steps can.
      * Nothing is said about the plan: it is a guess the loop's own actions replace, and listing its items as
-     * "not done" told the owner a step they could see finished had not happened.
+     * "not done" told the owner a step they could see finished had not happened. Null when nothing is verified.
      */
     internal fun stopSummary(ui: AgentUiState): dev.pocketagent.engine.StopSummary.Summary? {
         val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task ?: return null
+        // No verified step is not "nothing happened": an action may have gone out unconfirmed. Say nothing then; the
+        // handback's own reason describes the state.
+        val done = task.steps.count { it.state == StepState.Done }.takeIf { it > 0 } ?: return null
         return dev.pocketagent.engine.StopSummary.Summary(
-            didCount = task.steps.count { it.state == StepState.Done },
+            didCount = done,
             changedCount = 0,
             lastAction = null,
             notDone = emptyList(),

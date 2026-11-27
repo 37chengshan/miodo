@@ -31,6 +31,9 @@ class LoopOutcomeTest {
         assertTrue(summary.notDone.isEmpty())
         assertEquals(listOf("停之前做完了 2 步"), dev.pocketagent.engine.StopSummary.lines(summary, "zh"))
         assertEquals(null, LoopOutcome.stopSummary(AgentUiState(rows = listOf(Row.User(1, "hi")))))
+        // 05caeebb review P1: no verified step says nothing, never "it stopped before doing anything".
+        val unconfirmed = task.copy(steps = listOf(Step("Save", StepState.Current)))
+        assertEquals(null, LoopOutcome.stopSummary(AgentUiState(rows = listOf(unconfirmed))))
     }
 
     @Test

@@ -189,6 +189,47 @@ class LoopWaitsForOwnerTest {
     }
 
     @Test
+    fun theGraceIsTheTasksAndTheNextSegmentInheritsIt() = kotlinx.coroutines.runBlocking {
+        // 05caeebb review P2-2: the grace lives on the task's meter, so a segment that takes over can use it, and the
+        // task never gets a second one.
+        val clock = AdvancingClock()
+        val meter = BudgetMeter(LoopBudget(maxTurns = 1), clock)
+        var first = 0
+        val asksThenStops = DisplayPlanner { _, _, _ ->
+            first++
+            if (first == 1) DisplayTool.AskUser("which account?") else DisplayTool.Done("handing over")
+        }
+        loop(asksThenStops, Gate(), ScriptedWait(listOf(OwnerAnswer.Said("work"))), clock, meter.limit, meter = meter)
+            .run("send it")
+        assertTrue(meter.graceGranted)
+        assertEquals(LoopBudget.ANSWER_GRACE_TURNS - 1, meter.turnsLeft())
+
+        val next = meter.budgetForNextSegment()
+        assertEquals(LoopBudget.ANSWER_GRACE_TURNS - 1, next.maxTurns)
+        val wait = ScriptedWait(List(10) { OwnerAnswer.Said("again") })
+        var calls = 0
+        val asks = DisplayPlanner { _, _, _ ->
+            calls++
+            DisplayTool.AskUser("which chat, take $calls?")
+        }
+        val result = loop(asks, Gate(), wait, clock, next.copy(maxIdenticalObservations = 100), meter = meter).run("send it")
+        assertEquals(LoopResult.Ask("which chat, take ${next.maxTurns}?"), result)
+        assertEquals("no second grace", next.maxTurns - 1, wait.asked.size)
+    }
+
+    @Test
+    fun twoSatisfiedWaitsOnAStillPageDoNotStrandTheRun() = kotlinx.coroutines.runBlocking {
+        // 05caeebb review P2-4: a wait_until that found its text is not a look that failed to change the screen.
+        var calls = 0
+        val planner = DisplayPlanner { _, _, _ ->
+            calls++
+            if (calls <= 2) DisplayTool.WaitUntil("About phone") else DisplayTool.Done("it is there")
+        }
+        val result = loop(planner, Gate(), null, AdvancingClock()).run("check about phone")
+        assertEquals(LoopResult.Done("it is there"), result)
+    }
+
+    @Test
     fun aVerificationHandledOnTheLastTurnLetsTheModelFinish() = kotlinx.coroutines.runBlocking {
         val wait = ScriptedWait(listOf(OwnerAnswer.Handled))
         var calls = 0

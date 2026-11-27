@@ -52,10 +52,9 @@ object Grounding {
     /** The quoted-text markers the two languages actually use. */
     private val QUOTED = Regex("「([^」]*)」|『([^』]*)』|“([^”]*)”|\"([^\"]*)\"|‘([^’]*)’")
 
-    // Latin identifiers are not quantities, but a Chinese label may directly precede its value. A group may be split
-    // by a comma or, after folding, a space (no-break and narrow spaces): "1 234元" is one amount, never "234元".
+    // Latin identifiers are not quantities, but a Chinese label may directly precede its value.
     private val NUMBER = Regex(
-        "(?<![a-z0-9_.+−-])([+−-]?\\d+(?:[, ]\\d{3}(?!\\d))*(?:\\.\\d+)?)(?:[ \\t]*([亿万]))?" +
+        "(?<![a-z0-9_.+−-])([+−-]?\\d+(?:,\\d{3}(?!\\d))*(?:\\.\\d+)?)(?:[ \\t]*([亿万]))?" +
             "(?:[ \\t]*(%|‰|元|块|美元|欧元|日元|°c|°|度|公里|千米|厘米|米|公斤|千克|斤|克|吨|小时|分钟|秒|岁|(?:tb|gb|mb|kb)(?![a-z])))?",
     )
 
@@ -65,6 +64,14 @@ object Grounding {
     )
 
     private val GROUPED_INTEGER = Regex("(?<![\\d,])\\d{1,3}(?:,\\d{3})+(?![\\d,])")
+    /**
+     * A no-break, narrow or thin space between digit groups is a thousands separator ("1 234元" is one amount, never
+     * "234元"). Read before folding, which turns those spaces into plain ones; a plain space is a field boundary
+     * ("08:15 123元" is a time and an amount).
+     */
+    private val GROUP_SPACE = Regex("(?<=\\d)[\u00A0\u202F\u2009](?=\\d{3}(?!\\d))")
+    private fun numberText(text: String): String = fold(GROUP_SPACE.replace(text, ","))
+
     /** The value, so "1.2" and "1.20" are the same claim. */
     private fun numericValue(match: MatchResult): java.math.BigDecimal? =
         match.groupValues[1].replace(",", "").replace(" ", "").replace('−', '-').removePrefix("+").toBigDecimalOrNull()
@@ -89,7 +96,7 @@ object Grounding {
             if (body.any { it.isLetterOrDigit() }) out += Claim(body, Claim.Kind.QUOTE)
         }
         DATE.findAll(text).forEach { out += Claim(it.value.trim(), Claim.Kind.DATE) }
-        NUMBER.findAll(text).forEach { m ->
+        NUMBER.findAll(numberText(answer)).forEach { m ->
             val digits = m.groupValues[1]
             val scale = m.groupValues[2]
             val unit = m.groupValues[3]
@@ -114,7 +121,7 @@ object Grounding {
             val value = numericValue(wanted) ?: return false
             val scale = wanted.groupValues[2]
             val unit = wanted.groupValues[3]
-            return NUMBER.findAll(haystack).any { found ->
+            return NUMBER.findAll(numberText(text)).any { found ->
                 numericValue(found)?.compareTo(value) == 0 && found.groupValues[2] == scale &&
                     (unit.isEmpty() || found.groupValues[3] == unit)
             }
