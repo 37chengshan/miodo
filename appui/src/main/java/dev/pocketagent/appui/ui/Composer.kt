@@ -15,6 +15,9 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -115,6 +118,8 @@ fun Composer(
     focus: androidx.compose.ui.focus.FocusRequester? = null,
     /** False while the planner cannot use attachments (M1 engine): no plus, so nothing gets silently dropped. */
     canAttach: Boolean = true,
+    screenActual: dev.pocketagent.agent.ScreenActual? = null,
+    onPair: (() -> Unit)? = null,
     /** Voice input: null when the bar cannot run here (no :voice module in this build). */
     voiceBar: VoiceBar? = null,
     /** Opens the spoken conversation; null hides its entry. */
@@ -140,6 +145,24 @@ fun Composer(
         onError = { problem = it })
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { pending = it.take(room) }
     var menu by remember { mutableStateOf(false) }
+    val reducedMotion = rememberReducedMotion()
+    val link = vdLink()
+    var runMode by remember { mutableStateOf(RunModePref.get(ctx)) }
+    val modelConfig = remember(ctx) { dev.pocketagent.model.ModelStorage.config(ctx) }
+    var depth by remember { mutableStateOf(modelConfig.thinkingDepth()) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        runMode = RunModePref.get(ctx)
+        depth = modelConfig.thinkingDepth()
+        onPauseOrDispose { }
+    }
+    val linkWarning = when {
+        onPair == null || runMode == dev.pocketagent.agent.RunMode.Foreground ||
+            screenActual == dev.pocketagent.agent.ScreenActual.Virtual -> null
+        link == VdLink.Link.NotPaired -> R.string.mode_not_paired
+        link == VdLink.Link.Down -> R.string.mode_disconnected
+        link == VdLink.Link.Connecting -> R.string.mode_connecting
+        else -> null
+    }
     var typing by remember { mutableStateOf(false) }
     val field = focus ?: remember { androidx.compose.ui.focus.FocusRequester() }
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -184,13 +207,32 @@ fun Composer(
             if (!canAttach) Spacer(Modifier.width(4.dp))
             if (canAttach) Box {
                 val plusSource = remember { MutableInteractionSource() }
-                val turn by animateFloatAsState(if (menu) 45f else 0f, spring(.6f, 500f), label = "plusTurn")
-                Box(Modifier.size(40.dp).pressableScale(plusSource, shape = CircleShape).clip(CircleShape)
-                    .clickable(plusSource, null, enabled = attachments.size < MOST, role = Role.Button) { menu = !menu }
-                    .semantics { contentDescription = ctx.getString(R.string.cd_add) }, contentAlignment = Alignment.Center) {
+                val turn by animateFloatAsState(
+                    if (menu) 45f else 0f,
+                    if (reducedMotion) androidx.compose.animation.core.snap() else spring(.6f, 500f),
+                    label = "plusTurn",
+                )
+                Box(Modifier.size(48.dp).pressableScale(plusSource, shape = CircleShape).clip(CircleShape)
+                    .clickable(plusSource, null, role = Role.Button) {
+                        if (!menu) {
+                            runMode = RunModePref.get(ctx)
+                            depth = modelConfig.thinkingDepth()
+                        }
+                        menu = !menu
+                    }
+                    .semantics {
+                        contentDescription = ctx.getString(if (menu) R.string.plus_close else R.string.cd_add)
+                        if (linkWarning != null) stateDescription = ctx.getString(linkWarning)
+                    }, contentAlignment = Alignment.Center) {
                     GlyphIcon(Glyph.Plus, t.label, Modifier.graphicsLayer { rotationZ = turn }, size = 21.dp)
+                    if (linkWarning != null) Box(Modifier.align(Alignment.TopEnd).padding(5.dp)
+                        .size(6.dp).clip(CircleShape).background(t.amber))
                 }
                 PlusMenu(menu = menu, onDismiss = { menu = false },
+                    canAdd = attachments.size < MOST, runMode = runMode, depth = depth, linkWarning = linkWarning,
+                    onMode = { mode -> RunModePref.set(ctx, mode); runMode = mode },
+                    onDepth = { next -> if (modelConfig.setThinkingDepth(next)) depth = next },
+                    onPair = { menu = false; onPair?.invoke() },
                     photos = { menu = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     camera = { menu = false; cameraOpen = true },
                     files = { menu = false; files.launch(arrayOf("image/*", "application/pdf", "text/plain", "text/markdown", "application/json")) })
@@ -274,6 +316,7 @@ private fun RunModeMenu(open: Boolean, onDismiss: () -> Unit, pick: (dev.pocketa
     MenuPopup(
         visible = open,
         onDismissRequest = onDismiss,
+        reduceMotion = rememberReducedMotion(),
         origin = androidx.compose.ui.graphics.TransformOrigin(1f, 1f),
         positioner = positionedAt { anchor, _, _, popup -> IntOffset((anchor.right - popup.width).coerceAtLeast(0), (anchor.top - popup.height - gap).coerceAtLeast(0)) },
     ) {
@@ -299,26 +342,84 @@ private fun RunModeMenu(open: Boolean, onDismiss: () -> Unit, pick: (dev.pocketa
 
 /** The plus menu: Photos, Take Photo, Files — opening upward from the button, in that order. */
 @Composable
-private fun PlusMenu(menu: Boolean, onDismiss: () -> Unit, photos: () -> Unit, camera: () -> Unit, files: () -> Unit) {
+private fun PlusMenu(
+    menu: Boolean,
+    onDismiss: () -> Unit,
+    canAdd: Boolean,
+    runMode: dev.pocketagent.agent.RunMode,
+    depth: dev.pocketagent.model.ThinkingDepth,
+    linkWarning: Int?,
+    onMode: (dev.pocketagent.agent.RunMode) -> Unit,
+    onDepth: (dev.pocketagent.model.ThinkingDepth) -> Unit,
+    onPair: () -> Unit,
+    photos: () -> Unit,
+    camera: () -> Unit,
+    files: () -> Unit,
+) {
     val t = tint
     val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.roundToPx() }
+    val edge = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.roundToPx() }
     MenuPopup(
         visible = menu,
         onDismissRequest = onDismiss,
-        // It grows out of the plus (bottom left), as iOS menus do.
         origin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f),
-        positioner = positionedAt { anchor, _, _, popup -> IntOffset(anchor.left, (anchor.top - popup.height - gap).coerceAtLeast(0)) },
+        positioner = positionedAt { anchor, window, _, popup ->
+            IntOffset(anchor.left.coerceAtMost((window.width - popup.width - edge).coerceAtLeast(0)),
+                (anchor.top - popup.height - gap).coerceAtLeast(0))
+        },
     ) {
-        Column(Modifier.width(220.dp)
-            .shadow(18.dp, RoundedCornerShape(22.dp), ambientColor = Color.Black.copy(alpha = .12f), spotColor = Color.Black.copy(alpha = .12f))
-            .clip(RoundedCornerShape(22.dp)).background(if (t.dark) Color(0xFF2C2C2E) else Color.White.copy(alpha = .97f)).padding(vertical = 6.dp)) {
-            listOf(R.string.plus_photos to photos, R.string.plus_camera to camera, R.string.plus_files to files).forEachIndexed { i, (label, go) ->
-                // feel: one body for the whole menu (it opens on the pop spring); each row is a slice of that one motion,
-                // the one nearest the button first, so the stagger comes from position, not from timers.
-                val row = rememberMenuRow(2 - i)
-                BasicText(stringResource(label), Modifier.fillMaxWidth().graphicsLayer { alpha = row.value; translationY = (1f - row.value) * 8.dp.toPx() }
-                    .clickable(role = Role.Button, onClick = go).padding(horizontal = 18.dp, vertical = 11.dp),
-                    style = TextStyle(color = t.label, fontSize = IosType.body))
+        val shape = RoundedCornerShape(22.dp)
+        Column(Modifier.width(304.dp).shadow(18.dp, shape).clip(shape).background(t.card).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val pickerRow = rememberMenuRow(2)
+            Row(Modifier.fillMaxWidth().graphicsLayer { alpha = pickerRow.value }, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(Triple(R.string.plus_photos, Glyph.Photo, photos), Triple(R.string.plus_camera, Glyph.Camera, camera),
+                    Triple(R.string.plus_files, Glyph.Document, files)).forEach { (label, icon, go) ->
+                    Column(Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(12.dp))
+                        .background(t.line.copy(alpha = .35f)).clickable(enabled = canAdd, role = Role.Button, onClick = go)
+                        .padding(vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        GlyphIcon(icon, if (canAdd) t.label else t.tertiaryLabel, size = 18.dp)
+                        BasicText(stringResource(label), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                    }
+                }
+            }
+            val modes = rememberMenuRow(1)
+            Column(Modifier.graphicsLayer { alpha = modes.value }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                BasicText(stringResource(R.string.run_mode), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                PlusSegments(dev.pocketagent.agent.RunMode.entries, runMode, { stringResource(runModeName(it)) }, onMode)
+                if (linkWarning != null) BasicText(stringResource(linkWarning), Modifier.fillMaxWidth()
+                    .clickable(role = Role.Button, onClick = onPair).padding(vertical = 8.dp),
+                    style = TextStyle(color = t.amberInk, fontSize = IosType.footnote))
+            }
+            val thinking = rememberMenuRow(0)
+            Column(Modifier.graphicsLayer { alpha = thinking.value }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                BasicText(stringResource(R.string.plus_thinking), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
+                PlusSegments(dev.pocketagent.model.ThinkingDepth.entries, depth, { value ->
+                    stringResource(when (value) {
+                        dev.pocketagent.model.ThinkingDepth.Fast -> R.string.plus_fast
+                        dev.pocketagent.model.ThinkingDepth.Standard -> R.string.plus_standard
+                        dev.pocketagent.model.ThinkingDepth.Deep -> R.string.plus_deep
+                    })
+                }, onDepth)
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> PlusSegments(values: List<T>, selected: T, label: @Composable (T) -> String, onSelect: (T) -> Unit) {
+    val t = tint
+    val shape = RoundedCornerShape(10.dp)
+    Row(Modifier.fillMaxWidth().clip(shape).background(t.line.copy(alpha = .35f))
+        .then(Modifier.selectableGroup()).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        values.forEach { item ->
+            val active = item == selected
+            Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(shape)
+                .background(if (active) t.blue.copy(alpha = .14f) else Color.Transparent)
+                .selectable(selected = active, role = Role.RadioButton, onClick = { onSelect(item) }),
+                contentAlignment = Alignment.Center) {
+                BasicText(label(item), style = TextStyle(color = if (active) t.blueText else t.label, fontSize = IosType.footnote))
             }
         }
     }

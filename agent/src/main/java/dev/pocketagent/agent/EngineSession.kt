@@ -617,6 +617,9 @@ class EngineSession(
      * production value is the app's own file.
      */
     private val followUps = queue ?: FollowUpQueue(FileFollowUpQueueStore(File(context.filesDir, "followups.json")))
+    private val queuedAttachments = mutableMapOf<String, List<OutgoingAttachment>>()
+    private var activeModelTrace: ModelTrace? = null
+    private var crossAppAttachments: Pair<String, List<OutgoingAttachment>>? = null
 
     /**
      * The id of the conversation this session is showing.
@@ -881,6 +884,8 @@ class EngineSession(
      * abstract one, and the gate's own reason ([detail]) is what makes a `Blocked` card name its class instead of
      * saying "this step needs you" and nothing else (TOOLS-1124 c10 / b11 item 5).
      */
+    private var postedModelQuestion: Pair<String, String>? = null
+
     private val waitForOwner = object : dev.pocketagent.agent.display.WaitForOwner {
         override suspend fun await(reason: dev.pocketagent.obstacle.HumanReason?, question: String?, timeoutMs: Long): OwnerAnswer? =
             await(reason, question, timeoutMs, detail = null)
@@ -891,6 +896,9 @@ class EngineSession(
             timeoutMs: Long,
             detail: String?,
         ): OwnerAnswer? = awaitOwner(reason, question, timeoutMs, detail)
+
+        override suspend fun ask(question: String, timeoutMs: Long, choices: List<String>): OwnerAnswer? =
+            awaitOwner(null, question, timeoutMs, null, modelQuestion = true, choices = choices)
     }
 
     /** The one wait implementation, with the gate's reason available to name a `Blocked`. */
@@ -899,6 +907,8 @@ class EngineSession(
         question: String?,
         timeoutMs: Long,
         gateDetail: String?,
+        modelQuestion: Boolean = false,
+        choices: List<String> = emptyList(),
     ): OwnerAnswer? {
         val key: Int
         val pending: kotlinx.coroutines.CompletableDeferred<OwnerAnswer?>
@@ -909,6 +919,10 @@ class EngineSession(
             waiter = pending
         }
         val kind = WaitingForOwner.kindFor(reason, question)
+        if (modelQuestion && question != null) withContext(Dispatchers.Main.immediate) {
+            activeRunId?.let { postedModelQuestion = it to question }
+            publishAssistant(ModelTexts.modelText(question))
+        }
         waitingFlow.value = WaitingForOwner(
             waitKey = key,
             kind = kind,
@@ -919,6 +933,8 @@ class EngineSession(
                 ?: (if (kind == WaitingForOwner.Kind.Blocked) texts.text(BlockedCopy.key(gateDetail)) else null),
             actions = WaitingForOwner.actionsFor(kind),
             startedAtMs = clock(),
+            modelQuestion = modelQuestion,
+            choices = choices,
         )
         mutable.update { it.copy(mood = Mood.Waiting) }
         // Reminders while the wait lasts (Mika's 15 minutes): the owner may have put the phone down, and an
@@ -987,6 +1003,14 @@ class EngineSession(
     override fun answerOwner(text: String) {
         if (text.isBlank()) return
         answerWait(waitingFlow.value?.waitKey, OwnerAnswer.Said(text))
+    }
+
+    override fun answerOwner(waitKey: Int, text: String) {
+        val current = waitingFlow.value ?: return
+        if (current.waitKey != waitKey || text !in current.choices) return
+        if (answerWait(waitKey, OwnerAnswer.Said(text))) {
+            mutable.update { it.copy(rows = it.rows + Row.User(++seq, text)) }
+        }
     }
 
     /**
@@ -1196,6 +1220,7 @@ class EngineSession(
      * The write is what makes a line durable, so the sentence is only said after [FollowUpQueue.add] returned true;
      * a full disk therefore reads "that did not go through" instead of a promise the queue cannot keep.
      */
+
     private fun enqueue(text: String, source: QueuedSource, options: RunOptions = RunOptions()) {
         // A scheduled line keeps the window it was started for, even when it lands here: `startScheduled` consults
         // busy and then sends, and the two are not one lock, so a run that became busy in between would otherwise
@@ -1208,8 +1233,10 @@ class EngineSession(
             // c17: the mode the owner chose for this line survives the queue. A scheduled line has no owner choice,
             // and its plan's own mode is resolved when it starts, so this stays null for it.
             modeOverride = options.modeOverride.takeIf { source == QueuedSource.Explicit },
+            hasAttachments = options.attachments.isNotEmpty(),
         )
         if (followUps.add(item)) {
+            if (item.hasAttachments) queuedAttachments[item.id] = options.attachments
             // b10 item 5: a line the owner typed while a task was running says what it is in **one** place — the
             // queue strip — and reaches the chat when it actually starts (drainQueue's own send adds the row then).
             // Adding it here made the same sentence appear three times: a bubble, the strip, and a notice. A
@@ -1231,9 +1258,13 @@ class EngineSession(
         }
     }
 
-    override fun cancelQueued(id: String): Boolean = followUps.cancel(id) != null
+    override fun cancelQueued(id: String): Boolean =
+        (followUps.cancel(id) != null).also { removed -> if (removed) queuedAttachments.remove(id) }
 
-    override fun clearQueue() = followUps.dropConversation(conversationId)
+    override fun clearQueue() {
+        followUps.changes.value.filter { it.conversationId == conversationId }.forEach { queuedAttachments.remove(it.id) }
+        followUps.dropConversation(conversationId)
+    }
 
     /**
      * Starts the next waiting line, if the conversation is free.
@@ -1248,6 +1279,12 @@ class EngineSession(
         // Claimed is visible to the UI and hides the line; removing it now is what makes it "started", and the
         // window key (for a scheduled line) travels with the run instead of the queue entry.
         followUps.remove(next.id)
+        val outgoing = queuedAttachments.remove(next.id)
+        if (next.hasAttachments && outgoing == null) {
+            notice(SessionNoticeKind.TERMINAL_FAILED, context.getString(R.string.attachment_resend))
+            scope.launch { drainQueue() }
+            return
+        }
         if (next.windowKey != null) {
             beginScheduled(next.text, next.windowKey, next.checkGoal, next.targetPkg)
         } else {
@@ -1256,7 +1293,7 @@ class EngineSession(
             // c17: the mode chosen with the line, not the preference at drain time.
             sendInternal(
                 next.text,
-                dev.pocketagent.agent.queue.QueueDrain.runOptions(next),
+                dev.pocketagent.agent.queue.QueueDrain.runOptions(next).copy(attachments = outgoing.orEmpty()),
                 addUserRow = true,
                 origin = OwnerInputOrigin.Queue,
             )
@@ -1607,7 +1644,6 @@ class EngineSession(
      * Readable because the UI has to *say* it: the owner picked a mode, and a task that quietly ignored it
      * would look like the setting does nothing (S5 shows it on the task card).
      */
-    private var activeModelTrace: ModelTrace? = null
     var activeRunMode: RunMode = RunMode.Auto
         private set
 
@@ -1639,7 +1675,7 @@ class EngineSession(
         plannerInput: String = text,
         origin: OwnerInputOrigin = OwnerInputOrigin.Owner, // M04: only Owner may write; see applySettings
     ) {
-        if (text.isBlank()) return
+        if (text.isBlank() && options.attachments.isEmpty()) return
         // A run frozen on a question takes the next line as its answer: it is the reply the card asked for, not a new
         // task to queue behind the run that is waiting for it (which would wait forever). Checked before the queue.
         if (addUserRow && waitingFlow.value?.actions?.contains(WaitingForOwner.Action.Answer) == true) {
@@ -1652,14 +1688,27 @@ class EngineSession(
             // (Mika's rule, and the reason `agent_busy` is no longer what the owner reads on this path). It also
             // covers the approval card: that keeps asking about the task in flight, and the owner's new line waits
             // its turn instead of being told to press stop.
-            enqueue(text, QueuedSource.Explicit, options)
+            enqueue(text.ifBlank { context.getString(R.string.attachment_only_prompt) }, QueuedSource.Explicit, options)
             return
         }
-        // Only a line that starts something: an answer or a queued line must not move the run that is planning.
-        activeRunMode = options.resolveMode(preferredRunMode())
+        if (origin in setOf(OwnerInputOrigin.Owner, OwnerInputOrigin.Queue) && options.attachments.isEmpty()) {
+            dev.pocketagent.model.ThinkingDepth.fromOwnerText(text)?.let { depth ->
+                val saved = dev.pocketagent.model.ModelStorage.config(context).setThinkingDepth(depth)
+                if (addUserRow) mutable.update { it.copy(rows = it.rows + Row.User(++seq, text)) }
+                notice(if (saved) SessionNoticeKind.SETTINGS_DONE else SessionNoticeKind.SETTINGS_FAILED, context.getString(
+                    if (saved) R.string.thinking_depth_saved else R.string.thinking_depth_failed,
+                ))
+                return
+            }
+        }
         val runId = "m1-${UUID.randomUUID().toString().take(8)}"
         val trace = ModelTrace.forRun(context, runId)
         activeModelTrace = trace
+        val attachments = attachmentsForModel(options.attachments)
+        if (text.isBlank() && attachments.isEmpty()) return
+        val prompt = plannerInput.ifBlank { context.getString(R.string.attachment_only_prompt) }
+        // Only a line that starts something: an answer or a queued line must not move the run that is planning.
+        activeRunMode = options.resolveMode(preferredRunMode())
         // W4a: "记住…" and "忘掉…" are answered here, before the model is asked. They are not tasks — nothing is
         // opened and no screen is read — and asking the planner first would cost a call and then have to undo
         // whatever the model invented. A sentence this does not recognise falls through exactly as before.
@@ -1672,7 +1721,7 @@ class EngineSession(
         // Inserted after the user's line, so rows read "you said…" then "thinking…".
         mutable.update {
             it.copy(
-                rows = if (addUserRow) it.rows + Row.User(++seq, text) else it.rows,
+                rows = if (addUserRow) it.rows + Row.User(++seq, text, photos = options.attachments.filter { it.isImage }) else it.rows,
                 thinking = true, mood = Mood.Thinking, waiting = null,
             )
         }
@@ -1695,6 +1744,7 @@ class EngineSession(
                 val memory = runCatching { memoryRuntime()?.block(text, appPackage = null)?.text }.getOrNull()
                 knowledge to memory
             }
+            val recent = ConversationHistory.recent(mutable.value.rows, noticeRowIds)
             val planContext = PlanContext(
                 // The language the UI actually renders with: the first locale, mapped onto the two
                 // resource sets the app ships (a French phone shows Chinese, so it reasons in Chinese).
@@ -1709,13 +1759,14 @@ class EngineSession(
                 // G3a: the turns before this sentence, filtered to what may be replayed. Read off the rows at this
                 // moment (the owner's line is already there and the thought row is a Thought, so it is skipped).
                 history = ConversationHistory.block(
-                    ConversationHistory.recent(mutable.value.rows, noticeRowIds),
+                    recent,
                     planLanguage,
                 ),
                 // G6: what the last task left open on the agent's own screen, so "整理笔记" after "打开 Notion"
                 // acts in Notion instead of asking which app. A screen a run is driving is not "open for carry on":
                 // the loop reads that one step by step.
                 openOnAgentScreen = lingering.state.value?.let { held -> "${held.label} = ${held.pkg}" },
+                attachments = attachments,
                 modelTrace = trace,
                 reasoning = { piece ->
                 // Called on the client's worker thread. The callback may arrive after Stop (it was
@@ -1739,7 +1790,7 @@ class EngineSession(
                 // client contract treats as cancel() — the HTTP stream really stops.
                 // A replay run has its route already; asking a model for one would make the harness need a key.
                 replayPlan ?: kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
-                    planner.plan(plannerInput, planContext)
+                    planner.plan(prompt, planContext)
                 }
             }
             flushJob?.cancel()
@@ -1829,6 +1880,7 @@ class EngineSession(
                 )
                 // M07b: a cross-app or slot-carrying plan needs the owner's own card before any second app is
                 // opened. The card lists the plan's apps in order; approve/deny carry the one request id.
+                val goal = displayTaskGoal(p, text.ifBlank { prompt }, recent, planLanguage)
                 if (dev.pocketagent.agent.crossapp.CrossAppPolicy.requiresCard(p)) {
                     val apps = dev.pocketagent.agent.crossapp.CrossAppPolicy.apps(p) { pkg, name ->
                         appLabelFor(pkg, p.copy(pkg = pkg, app = name))
@@ -1849,7 +1901,7 @@ class EngineSession(
                             ?.approvedPkgs.orEmpty()
                         if (answer == dev.pocketagent.agent.CrossAppAnswer.Approved && approved.isNotEmpty()) {
                             mutable.update { it.copy(mood = Mood.Working) }
-                            startCrossApp(text, p, dev.pocketagent.agent.AllowedApps(approved), runId)
+                            startCrossApp(goal, p, dev.pocketagent.agent.AllowedApps(approved), runId, attachments)
                         } else {
                             mutable.update { ui ->
                                 ui.copy(thinking = false, mood = Mood.Tripped, crossApp = crossAppGate.prompt)
@@ -1876,10 +1928,10 @@ class EngineSession(
                             }) +
                             Row.Task(++seq, p.title, p.app, p.pkg,
                                 AgentLogic.steps(p.steps, TaskState.Running, current = 0, waiting = false, doneCount = 0),
-                                p.steps.drop(1), TaskState.Running, clock()),
+                                p.steps.drop(1), TaskState.Running, clock(), planSteps = p.steps),
                     )
                 }
-                startEngine(text, p, runId)
+                startEngine(goal, p, attachments, runId)
             }.onFailure { t ->
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 // This row is saved to history, so it carries a classification, never a provider
@@ -1887,7 +1939,11 @@ class EngineSession(
                 val line = plannerMessage(t)
                 mutable.update { it.copy(thinking = false, mood = Mood.Tripped) }
                 endTaskWithReason(line)
-                notice(plannerNoticeKind(t), line)
+                if (attachments.any { it.isImage } && imageRequestRefused(t)) {
+                    notice(SessionNoticeKind.PLANNER_PARSE, context.getString(R.string.attachment_vision_unavailable))
+                } else {
+                    notice(plannerNoticeKind(t), line)
+                }
                 finishCheckpoint("failed")
                 // A scheduled run that never got a plan did not happen: the window has to say so, or the plan page
                 // shows a run that neither finished nor failed.
@@ -2414,7 +2470,7 @@ class EngineSession(
         closeLiveStreamResources(runId)
     }
 
-    private fun startEngine(userText: String, p: AgentPlan, runId: String) {
+    private fun startEngine(userText: String, p: AgentPlan, attachments: List<OutgoingAttachment>, runId: String) {
         // W4b: a new run's log starts empty, so a route is never built from two runs' steps.
         runCatching { routines.runStarted() }
         val service = engine()
@@ -2461,7 +2517,7 @@ class EngineSession(
         // FIX1 P1-5: the planner comes first. Without a model the run cannot plan a screen it has not seen, and
         // opening the app anyway would have put a window in front of the owner for a task that was already over.
         val plannerForLoop: dev.pocketagent.agent.display.DisplayPlanner = runCatching {
-            modelDisplayPlanner(plan?.pkg)
+            modelDisplayPlanner(p.pkg, attachments)
         }.getOrElse {
             activeRunId = null
             endProgress()
@@ -2641,6 +2697,8 @@ class EngineSession(
                     onVerdict = { verified -> verdictForRun = verified },
                     // M02: the card's live line rides the run's own observer.
                     progressSink = { progress -> publishProgress(progress) },
+                    toolStarted = { name -> publishTaskTool(runId, name) },
+                    toolFinished = { state -> finishTaskTool(runId, state) },
                 )
                 runObserver = observer
                 // M06b: one clock for the run and the bound frames; a frame's age must be measured the same way
@@ -3312,6 +3370,8 @@ class EngineSession(
             runId = runId,
             onVerdict = { verified -> verdictForRun = verified },
             progressSink = { progress -> publishProgress(progress) },
+                    toolStarted = { name -> publishTaskTool(runId, name) },
+                    toolFinished = { state -> finishTaskTool(runId, state) },
         )
         runObserver = observer
         val loopClock = object : dev.pocketagent.contracts.Clock {
@@ -3552,7 +3612,25 @@ class EngineSession(
      * for *that* app is what goes into the prompt: knowledge for a different app would describe a screen the
      * loop is not looking at, which is worse than no guide at all.
      */
-    private fun modelDisplayPlanner(pkg: String?): dev.pocketagent.agent.display.DisplayPlanner =
+    private fun attachmentsForModel(attachments: List<OutgoingAttachment>): List<OutgoingAttachment> {
+        if (attachments.none { it.isImage }) return attachments
+        val settings = dev.pocketagent.model.ModelStorage.config(context).read()
+        if (dev.pocketagent.llm.ProviderClients.supportsImages(settings)) return attachments
+        notice(SessionNoticeKind.TERMINAL_FAILED, context.getString(R.string.attachment_vision_unavailable))
+        return attachments.filterNot { it.isImage }
+    }
+
+
+    private fun takeCrossAppAttachments(): List<OutgoingAttachment> {
+        val pending = crossAppAttachments?.takeIf { it.first == activeRunId } ?: return emptyList()
+        crossAppAttachments = null
+        return pending.second
+    }
+
+    private fun modelDisplayPlanner(
+        pkg: String?,
+        attachments: List<OutgoingAttachment> = emptyList(),
+    ): dev.pocketagent.agent.display.DisplayPlanner =
         loopPlanner ?: dev.pocketagent.agent.display.ModelDisplayPlanner.from(
             context,
             pkg,
@@ -3560,8 +3638,76 @@ class EngineSession(
             // the engine rebuild that has to follow it; see [rebuildEngineFor]. The return value says whether the
             // app is now in front, which is what the model is told.
             openApp = { target -> openAppDuringRun(target) },
+            attachments = attachments.ifEmpty { takeCrossAppAttachments() },
             trace = activeModelTrace?.takeIf { it.runId == activeRunId },
+            observeThought = activeRunId?.let { id -> { screenThought(id) } },
         )
+
+    private fun updateTaskActivity(runId: String, transform: (List<TaskActivity>) -> List<TaskActivity>) {
+        if (activeRunId != runId) return
+        mutable.update { ui ->
+            val task = ui.rows.lastOrNull { it is Row.Task } as? Row.Task ?: return@update ui
+            ui.copy(rows = ui.rows.map { if (it === task) task.copy(activity = transform(task.activity).takeLast(32)) else it })
+        }
+    }
+
+    private fun publishTaskTool(runId: String, name: String) {
+        scope.launch {
+            if (activeRunId != runId) return@launch
+            val item = TaskActivity.Tool(++seq, name, ToolActivityState.Running)
+            updateTaskActivity(runId) { it + item }
+        }
+    }
+
+    private fun finishTaskTool(runId: String, state: ToolActivityState) {
+        scope.launch {
+            updateTaskActivity(runId) { events ->
+                val latest = events.lastOrNull() as? TaskActivity.Tool
+                if (latest?.state == ToolActivityState.Running) events.dropLast(1) + latest.copy(state = state) else events
+            }
+        }
+    }
+
+    private fun screenThought(runId: String): dev.pocketagent.agent.display.ModelDisplayPlanner.ScreenThought {
+        val row = java.util.concurrent.atomic.AtomicLong()
+        val buffer = ThoughtBuffer()
+        val flushPending = java.util.concurrent.atomic.AtomicBoolean()
+        val finished = java.util.concurrent.atomic.AtomicBoolean()
+        scope.launch {
+            if (activeRunId == runId) {
+                val id = ++seq
+                row.set(id)
+                updateTaskActivity(runId) { it + TaskActivity.Reasoning(Row.Thought(id, "", clock())) }
+            }
+        }
+        fun publish(value: String, ended: Boolean) {
+            updateTaskActivity(runId) { events ->
+                events.mapNotNull { event ->
+                    if (event !is TaskActivity.Reasoning || event.id != row.get()) event
+                    else if (ended && value.isBlank()) null
+                    else event.copy(thought = event.thought.copy(text = value, endedAt = clock().takeIf { ended }))
+                }
+            }
+        }
+        return object : dev.pocketagent.agent.display.ModelDisplayPlanner.ScreenThought {
+            override fun append(piece: String) {
+                buffer.append(piece)?.let { text -> scope.launch { if (!finished.get()) publish(text, ended = false) } }
+                val delayMs = buffer.millisUntilNextFlush() ?: return
+                if (flushPending.compareAndSet(false, true)) scope.launch {
+                    kotlinx.coroutines.delay(delayMs)
+                    flushPending.set(false)
+                    if (!finished.get()) publish(buffer.flush(), ended = false)
+                }
+            }
+
+            override fun finish() {
+                finished.set(true)
+                buffer.close()
+                val final = buffer.flush()
+                scope.launch { publish(final, ended = true) }
+            }
+        }
+    }
 
     /**
      * The packages this session may never act on, read from the phone once (c13c K7).
@@ -3677,7 +3823,8 @@ class EngineSession(
         // ENGINE-1124 hard rule: a run's ending is the card's, not the chat's. Only the model's own words — the
         // answer it reached, the question it asks — may be published; every framework sentence is a notice, and a
         // handback's reason goes on the row (see below).
-        val modelWords = LoopOutcome.modelWords(result)
+        val modelWords = if (result is dev.pocketagent.agent.display.LoopResult.Ask &&
+            postedModelQuestion != (runId to result.question)) result.question else LoopOutcome.modelWords(result)
         // What the card and the notices say about the ending; never published as the assistant.
         val line = when (result) {
             is dev.pocketagent.agent.display.LoopResult.Done ->
@@ -4120,7 +4267,14 @@ class EngineSession(
      * One task display for the whole run; each subtask is one existing agent loop on that display, in the plan's
      * order. The cross-app state machine owns the slots and the switches; this function owns the phone.
      */
-    private fun startCrossApp(userText: String, p: AgentPlan, approved: dev.pocketagent.agent.AllowedApps, runId: String) {
+    private fun startCrossApp(
+        userText: String,
+        p: AgentPlan,
+        approved: dev.pocketagent.agent.AllowedApps,
+        runId: String,
+        attachments: List<OutgoingAttachment>,
+    ) {
+        crossAppAttachments = runId to attachments
         // b13: staged tasks follow the same three-mode rule as single-app ones. Foreground is not a refusal any more
         // — it is "run the stages on the owner's screen", which is what the mode means. Auto asks through the one
         // degrade card when the hidden display cannot be made; VirtualOnly stops and says so.
@@ -4173,7 +4327,7 @@ class EngineSession(
                     }) + Row.Task(
                     ++seq, p.title, rowApp, rowPkg,
                     AgentLogic.steps(p.steps, TaskState.Running, current = 0, waiting = false, doneCount = 0),
-                    p.steps.drop(1), TaskState.Running, clock(),
+                    p.steps.drop(1), TaskState.Running, clock(), planSteps = p.steps,
                 ),
             )
         }
@@ -4267,6 +4421,8 @@ class EngineSession(
                     runId = runId,
                     onVerdict = { verified -> verdictForRun = verified },
                     progressSink = { progress -> publishProgress(progress) },
+                    toolStarted = { name -> publishTaskTool(runId, name) },
+                    toolFinished = { state -> finishTaskTool(runId, state) },
                 )
                 runObserver = observer
                 val wallClock = object : dev.pocketagent.contracts.Clock {
@@ -5106,7 +5262,7 @@ class EngineSession(
     private fun stopLoopTask() {
         mutable.update { ui ->
             val old = ui.rows.lastOrNull { it is Row.Task } as? Row.Task ?: return@update ui
-            ui.copy(rows = ui.rows.map { if (it === old) old.copy(state = TaskState.Stopped, endedAt = clock(), upcoming = emptyList()) else it },
+            ui.copy(rows = ui.rows.map { if (it === old) old.copy(state = TaskState.Stopped, endedAt = clock(), upcoming = emptyList(), activity = old.activity.finishActivity(clock())) else it },
                 mood = Mood.Ready)
         }
     }

@@ -41,6 +41,12 @@ object ProviderClients {
      */
     fun supportsStreaming(settings: ModelSettings): Boolean = settings.spec.flavor == ApiFlavor.OpenAi
 
+    fun supportsImages(settings: ModelSettings): Boolean = when (settings.provider) {
+        Providers.CUSTOM -> true // An owner-selected compatibility endpoint declares support by accepting the image.
+        else -> dev.pocketagent.model.ProviderPresets.byId(settings.provider)?.vision == true ||
+            settings.spec.flavor != ApiFlavor.OpenAi
+    }
+
     /**
      * Whether the request may carry `reasoning_effort`.
      *
@@ -88,11 +94,14 @@ object ProviderClients {
                 base,
                 key,
                 http = wire ?: OkHttpChatClient.defaultHttpClient(),
-                reasoningEffort = if (wantsReasoningEffort(spec, base)) REASONING_EFFORT_HIGH else null,
+                reasoningEffort = settings.thinkingDepth.effort.takeIf {
+                    wantsReasoningEffort(spec, base) || spec.id == Providers.CUSTOM
+                },
+                retryWithoutReasoningEffort = spec.id == Providers.CUSTOM,
                 idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS,
             )
             ApiFlavor.Anthropic -> AnthropicChatClient(base, key, maxTokens)
-            ApiFlavor.Gemini -> GeminiChatClient(base, key, maxTokens)
+            ApiFlavor.Gemini -> GeminiChatClient(base, key, maxTokens, thinkingDepth = settings.thinkingDepth)
         }
     }
 

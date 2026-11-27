@@ -59,8 +59,9 @@ class LiveOverlay(context: Context) {
     private var owner: Owner? = null
     private var edgeAnimator: EdgeSpring? = null
     private var placed = false
+    private val placement = ctx.getSharedPreferences("live_placement", Context.MODE_PRIVATE)
     /** Which side the owner last left it on; a resize (collapse/expand) keeps it against that side. */
-    private var rightSide by mutableStateOf(true)
+    private var rightSide by mutableStateOf(placement.getBoolean("overlay_right", true))
     private val params = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -107,7 +108,7 @@ class LiveOverlay(context: Context) {
         val dm = ctx.resources.displayMetrics
         val edge = (12 * dm.density).roundToInt()
         // First time on the right, a little below the top; after that wherever the owner left it.
-        if (!placed) { params.x = dm.widthPixels - ((112 + 20) * dm.density).roundToInt() - edge + (10 * dm.density).roundToInt(); params.y = (dm.heightPixels * .18f).roundToInt(); placed = true }
+        if (!placed) { params.x = dm.widthPixels - ((112 + 20) * dm.density).roundToInt() - edge + (10 * dm.density).roundToInt(); params.y = (dm.heightPixels * placement.getFloat("overlay_y", .18f).coerceIn(0f, 1f)).roundToInt(); placed = true }
         val o = Owner().also { owner = it }
         val v = DragFrame(ctx)
         v.onDragStart = { edgeAnimator?.cancel(); edgeAnimator = null }
@@ -118,6 +119,8 @@ class LiveOverlay(context: Context) {
         v.onRelease = { vx ->
             // feel: the side is where the window would coast to (x + v·0.5 s), so a flick toward the far side crosses.
             rightSide = dev.pocketagent.appui.ui.Physics.project((params.x + v.width / 2).toFloat(), vx) > dm.widthPixels / 2
+            placement.edit().putBoolean("overlay_right", rightSide)
+                .putFloat("overlay_y", params.y.toFloat() / dm.heightPixels.coerceAtLeast(1)).apply()
             snapTo(v, if (rightSide) dm.widthPixels - v.width - edge else edge, vx)
         }
         v.onResize = { w, h ->
@@ -205,7 +208,7 @@ class LiveOverlay(context: Context) {
  * the window, which moves under the finger, so the move is taken here, above Compose: past the touch slop the frame
  * takes the gesture, short touches still reach the buttons inside.
  */
-private class DragFrame(ctx: Context) : android.widget.FrameLayout(ctx) {
+internal class DragFrame(ctx: Context) : android.widget.FrameLayout(ctx) {
     var onMove: (Int, Int) -> Unit = { _, _ -> }
     /** Called with the release's horizontal speed, px/s. */
     var onRelease: (Float) -> Unit = {}
@@ -221,38 +224,51 @@ private class DragFrame(ctx: Context) : android.widget.FrameLayout(ctx) {
     var isDragging = false
         private set
 
-    override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean {
-        when (e.actionMasked) {
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+        val action = e.actionMasked
+        when (action) {
             android.view.MotionEvent.ACTION_DOWN -> {
-                downX = e.rawX; downY = e.rawY; lastX = e.rawX; lastY = e.rawY; isDragging = false
-                tracker?.recycle(); tracker = android.view.VelocityTracker.obtain()
+                downX = e.rawX; downY = e.rawY; lastX = downX; lastY = downY
+                isDragging = false
+                tracker?.recycle()
+                tracker = android.view.VelocityTracker.obtain()
             }
             android.view.MotionEvent.ACTION_MOVE -> if (!isDragging && kotlin.math.hypot(e.rawX - downX, e.rawY - downY) > slop) {
+                // Compose and the video view may disallow interception. Dispatch still sees the pointer
+                // stream, so explicitly cancel the original child's tap once the gesture is a drag.
+                android.view.MotionEvent.obtain(e).also { cancel ->
+                    cancel.action = android.view.MotionEvent.ACTION_CANCEL
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                }
                 onDragStart()
                 isDragging = true
-                lastX = e.rawX
-                lastY = e.rawY
             }
         }
-        return isDragging
-    }
-
-    @android.annotation.SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
-        when (e.actionMasked) {
-            android.view.MotionEvent.ACTION_MOVE -> {
-                // Screen coordinates: the window moves under the finger, so its own coordinates would hide the speed.
-                android.view.MotionEvent.obtain(e).also { m -> m.setLocation(e.rawX, e.rawY); tracker?.addMovement(m); m.recycle() }
-                onMove((e.rawX - lastX).roundToInt(), (e.rawY - lastY).roundToInt()); lastX = e.rawX; lastY = e.rawY
-            }
-            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                val vx = tracker?.let { it.computeCurrentVelocity(1000); it.xVelocity } ?: 0f
-                tracker?.recycle(); tracker = null
-                if (isDragging) onRelease(if (e.actionMasked == android.view.MotionEvent.ACTION_UP) vx else 0f)
-                isDragging = false
+        if (action != android.view.MotionEvent.ACTION_CANCEL) {
+            android.view.MotionEvent.obtain(e).also { raw ->
+                raw.setLocation(e.rawX, e.rawY)
+                tracker?.addMovement(raw)
+                raw.recycle()
             }
         }
-        return true
+        if (isDragging && action == android.view.MotionEvent.ACTION_MOVE) {
+            onMove((e.rawX - lastX).roundToInt(), (e.rawY - lastY).roundToInt())
+            lastX = e.rawX; lastY = e.rawY
+            return true
+        }
+        if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+            val dragging = isDragging
+            val velocity = tracker?.let { it.computeCurrentVelocity(1000); it.xVelocity } ?: 0f
+            tracker?.recycle(); tracker = null
+            isDragging = false
+            if (dragging) {
+                onRelease(if (action == android.view.MotionEvent.ACTION_UP) velocity else 0f)
+                return true
+            }
+        }
+        return super.dispatchTouchEvent(e) || action == android.view.MotionEvent.ACTION_DOWN
     }
 }
 

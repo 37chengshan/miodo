@@ -69,4 +69,6 @@ fun interface WaitForOwner {
         timeoutMs: Long,
         detail: String?,
     ): OwnerAnswer? = await(reason, question, timeoutMs)
+    suspend fun ask(question: String, timeoutMs: Long, choices: List<String>): OwnerAnswer? =
+        await(null, question, timeoutMs)
 }

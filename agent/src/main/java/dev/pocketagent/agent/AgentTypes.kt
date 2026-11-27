@@ -14,6 +14,7 @@ sealed interface Row {
         override val id: Long, val text: String, val at: Long = System.currentTimeMillis(),
         /** The id and the first line of the message this one quotes, if any. */
         val quote: Quote? = null,
+        val photos: List<OutgoingAttachment> = emptyList(),
     ) : Row
     data class Assistant(override val id: Long, val text: String, val quote: Quote? = null) : Row
     /**
@@ -57,7 +58,27 @@ sealed interface Row {
         val reason: String? = null,
         /** Where to go to fix [reason], when the app has a page for it. */
         val suggestion: ModelSuggestion? = null,
+        val planSteps: List<String> = emptyList(),
+        val activity: List<TaskActivity> = emptyList(),
     ) : Row
+}
+
+sealed interface TaskActivity {
+    val id: Long
+    data class Reasoning(val thought: Row.Thought) : TaskActivity {
+        override val id: Long get() = thought.id
+    }
+    data class Tool(override val id: Long, val name: String, val state: ToolActivityState) : TaskActivity
+}
+
+enum class ToolActivityState { Running, Completed, Refused, Uncertain, Refresh, NeedsOwner, Ended }
+
+internal fun List<TaskActivity>.finishActivity(at: Long): List<TaskActivity> = mapNotNull { event ->
+    when (event) {
+        is TaskActivity.Reasoning -> if (event.thought.text.isBlank()) null
+            else event.copy(thought = event.thought.copy(endedAt = event.thought.endedAt ?: at))
+        is TaskActivity.Tool -> if (event.state == ToolActivityState.Running) event.copy(state = ToolActivityState.Ended) else event
+    }
 }
 
 /** A reply's pointer back at what it answers. [excerpt] is kept so it can be shown without the original. */
@@ -309,6 +330,7 @@ data class PlanContext(
      * on that screen. This is that fact, and nothing else: the screen's *content* is still read by the loop.
      */
     val openOnAgentScreen: String? = null,
+    val attachments: List<OutgoingAttachment> = emptyList(),
     val modelTrace: ModelTrace? = null,
     val reasoning: (String) -> Unit = {},
 )

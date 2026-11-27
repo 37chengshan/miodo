@@ -13,6 +13,7 @@ data class ModelSettings(
      * carry this configuration's key to a host the user did not choose.
      */
     val invalid: Boolean = false,
+    val thinkingDepth: ThinkingDepth = ThinkingDepth.Deep,
 ) {
     val spec: ProviderSpec get() = Providers.spec(provider)
 
@@ -67,7 +68,13 @@ class ModelConfigStore(private val store: KeyValueStore) {
     @Volatile
     private var poisoned = false
 
-    fun read(): ModelSettings {
+    fun thinkingDepth(): ThinkingDepth = ThinkingDepth.fromPreference(store.get(KEY_THINKING_DEPTH))
+
+    fun setThinkingDepth(depth: ThinkingDepth): Boolean = store.putAll(mapOf(KEY_THINKING_DEPTH to depth.name))
+
+    fun read(): ModelSettings = readSettings().copy(thinkingDepth = thinkingDepth())
+
+    private fun readSettings(): ModelSettings {
         if (poisoned) return ModelSettings("deepseek", "repair", "repair", invalid = true)
         val spec = Providers.spec(store.get(KEY_PROVIDER))
         val stored = store.get(KEY_BASE_URL)?.takeIf { it.isNotBlank() }
@@ -115,7 +122,7 @@ class ModelConfigStore(private val store: KeyValueStore) {
         )
         if (written) {
             poisoned = false
-            return settings
+            return settings.copy(thinkingDepth = thinkingDepth())
         }
         // If even the restore fails, the stored bytes are not the previous pair; mark it unusable so
         // the planner refuses rather than sending an old key to a half-written address.
@@ -134,5 +141,6 @@ class ModelConfigStore(private val store: KeyValueStore) {
         const val KEY_PROVIDER = "provider"
         const val KEY_BASE_URL = "base_url"
         const val KEY_MODEL = "model"
+        private const val KEY_THINKING_DEPTH = "thinking_depth"
     }
 }

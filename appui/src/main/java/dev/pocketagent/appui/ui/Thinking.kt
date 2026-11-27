@@ -14,9 +14,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -37,14 +37,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** What the reasoning ticker shows: the newest finished sentence, or the tail of the first one still being written. */
 internal object ThinkText {
@@ -76,73 +73,74 @@ internal object ThinkText {
  * (models that do not send it) only the time is shown and nothing opens.
  */
 @Composable
-fun ThoughtRow(text: String, startedAt: Long, endedAt: Long?, modifier: Modifier = Modifier, now: () -> Long = System::currentTimeMillis) {
+fun ThoughtRow(
+    text: String,
+    startedAt: Long,
+    endedAt: Long?,
+    modifier: Modifier = Modifier,
+    now: () -> Long = System::currentTimeMillis,
+    expandedByDefault: Boolean? = null,
+) {
     val t = tint
     val live = endedAt == null
     val hasText = text.isNotBlank()
-    var open by rememberSaveable(startedAt) { mutableStateOf(false) }
+    var userExpansion by rememberSaveable(startedAt) { mutableStateOf<Boolean?>(null) }
+    var sawLive by rememberSaveable(startedAt) { mutableStateOf(live) }
+    SideEffect { if (live) sawLive = true }
+    val open = userExpansion ?: expandedByDefault ?: sawLive
+    val reduced = rememberReducedMotion()
     // Seconds tick once a second while live; the end time fixes them.
     var secs by remember(startedAt) { mutableIntStateOf(ThinkText.seconds(startedAt, endedAt ?: now())) }
     LaunchedEffect(startedAt, endedAt) {
         if (endedAt != null) { secs = ThinkText.seconds(startedAt, endedAt); return@LaunchedEffect }
         while (true) { secs = ThinkText.seconds(startedAt, now()); delay(1000 - (now() - startedAt) % 1000) } // clock: the seconds counter
     }
-    // The ticker follows the growing text, a sentence when there is one, at most one swap per 0.8 s: the first
-    // words show as soon as they arrive (a real plan can think for under two seconds, measured 11-18), later
-    // ones wait for the slot and only the newest is shown.
-    val latestText by rememberUpdatedState(text)
-    var line by remember(startedAt) { mutableStateOf(ThinkText.latest(text)) }
-    LaunchedEffect(startedAt, live) {
-        if (!live) return@LaunchedEffect
-        var swappedAt = Long.MIN_VALUE / 2
-        snapshotFlow { ThinkText.latest(latestText) }.distinctUntilChanged().collectLatest { l ->
-            // Nothing shown yet: no slot to wait for.
-            val wait = if (line == null) 0 else 800 - (now() - swappedAt)
-            if (wait > 0) delay(wait) // clock: reading pace of the live line
-            line = l; if (l != null) swappedAt = now()
-        }
-    }
-
     val canOpen = !live && hasText
     val shownLabel = stringResource(R.string.think_open_label)
     val hiddenLabel = stringResource(R.string.think_close_label)
     Column(modifier.fillMaxWidth()) {
         Row(
             Modifier
-                .then(if (canOpen) Modifier.clickable(role = Role.Button, onClickLabel = if (open) hiddenLabel else shownLabel) { open = !open } else Modifier)
+                .then(if (canOpen) Modifier.clickable(role = Role.Button, onClickLabel = if (open) hiddenLabel else shownLabel) { userExpansion = !open } else Modifier)
                 .semantics { if (canOpen) stateDescription = if (open) shownLabel else hiddenLabel }
                 .heightIn(min = 48.dp).padding(start = 4.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, fontFeatureSettings = "tnum")
-            AnimatedContent(live, transitionSpec = { fadeIn(Physics.quick()) togetherWith fadeOut(Physics.quick()) }, label = "think-head") { l ->
+            AnimatedContent(live, transitionSpec = {
+                if (reduced) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                else (fadeIn(Physics.quick()) togetherWith fadeOut(Physics.quick())).using(null)
+            }, label = "think-head") { l ->
                 if (l) Row(verticalAlignment = Alignment.CenterVertically) {
                     BasicText(stringResource(R.string.think_live), Modifier.shimmer(t.label), style = style.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
                     BasicText(" · " + stringResource(R.string.think_secs, secs), style = style.copy(color = t.tertiaryLabel))
                 } else BasicText(stringResource(R.string.think_done, secs), style = style)
             }
             if (canOpen) {
-                val turn by animateFloatAsState(if (open) 90f else 0f, spring(0.8f, 500f), label = "chev")
+                val turn by animateFloatAsState(if (open) 90f else 0f, if (reduced) androidx.compose.animation.core.snap() else spring(0.8f, 500f), label = "chev")
                 GlyphIcon(Glyph.Chevron, t.tertiaryLabel, Modifier.padding(start = 2.dp).graphicsLayer { rotationZ = turn }, size = 14.dp, weight = 1.8.dp)
             }
         }
-        // Live: the newest sentence, one line, each new one rising in as the old one leaves.
-        AnimatedVisibility(live && line != null, enter = fadeIn(Physics.quick()), exit = fadeOut(Physics.quick()) + shrinkVertically(Physics.fold())) {
-            Quote {
-                AnimatedContent(line, transitionSpec = {
-                    (fadeIn(Physics.quick()) + slideInVertically(Physics.quick()) { it / 3 }) togetherWith (fadeOut(Physics.quick()) + slideOutVertically(Physics.quick()) { -it / 3 })
-                }, label = "think-line") { l ->
-                    BasicText(l.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 17.sp))
-                }
+        val reasoning: @Composable () -> Unit = {
+            val scroll = rememberScrollState()
+            LaunchedEffect(live, text) { if (live) scroll.scrollTo(scroll.maxValue) }
+            Quote(Modifier.padding(bottom = 6.dp).then(if (live) Modifier.height(72.dp) else Modifier)) {
+                BasicText(
+                    if (text.isBlank()) stringResource(R.string.think_wait_output) else text.trim(),
+                    modifier = if (live) Modifier.verticalScroll(scroll) else Modifier,
+                    style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 18.sp),
+                )
             }
         }
-        // Done and opened: the whole reasoning.
-        AnimatedVisibility(canOpen && open, enter = expandVertically(Physics.fold(), expandFrom = Alignment.Top) + fadeIn(Physics.quick()),
-            exit = shrinkVertically(Physics.fold(), shrinkTowards = Alignment.Top) + fadeOut(Physics.quick())) {
-            Quote(Modifier.padding(bottom = 6.dp)) {
-                BasicText(text.trim(), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote, lineHeight = 18.sp))
-            }
+        if (reduced) {
+            if (live || (canOpen && open)) reasoning()
+        } else {
+            AnimatedVisibility(
+                visible = live || (canOpen && open),
+                enter = expandVertically(Physics.fold(), expandFrom = Alignment.Top),
+                exit = shrinkVertically(Physics.fold(), shrinkTowards = Alignment.Top),
+                content = { reasoning() },
+            )
         }
     }
 }

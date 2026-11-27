@@ -1,7 +1,10 @@
 package dev.pocketagent.agent
 
 /** The task override takes precedence for this run without changing the stored preference. */
-data class RunOptions(val modeOverride: RunMode? = null) {
+data class RunOptions(
+    val modeOverride: RunMode? = null,
+    val attachments: List<OutgoingAttachment> = emptyList(),
+) {
     fun resolveMode(preference: RunMode): RunMode = modeOverride ?: preference
 }
 

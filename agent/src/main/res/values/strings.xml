@@ -261,4 +261,9 @@
     <string name="agent_reason_escaped_to_main">%1$s 跳到了你的主屏，我拉不回来——你先接手，或者把它关掉再让我试一次</string>
     <string name="agent_reason_display_lost">虚拟屏断开了，没法继续</string>
     <string name="agent_schedule_unknown_reason">遇到了意外的问题</string>
+    <string name="attachment_only_prompt">请查看我发送的附件。</string>
+    <string name="attachment_vision_unavailable">当前模型无法读取图片附件。</string>
+    <string name="thinking_depth_saved">已更新思考深度。</string>
+    <string name="thinking_depth_failed">无法保存思考深度。</string>
+    <string name="attachment_resend">排队时添加的附件已不可用，请重新选择后发送。</string>
 </resources>

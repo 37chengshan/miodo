@@ -45,9 +45,10 @@ class GeminiChatClient(
     apiKey: String,
     maxTokens: Int = GEMINI_DEFAULT_MAX_TOKENS,
     http: OkHttpClient = DEFAULT_WIRE_CLIENT,
+    thinkingDepth: dev.pocketagent.model.ThinkingDepth? = null,
 ) : ChatClient {
 
-    private val inner = WireClient(baseUrl, GeminiProtocol(apiKey, maxTokens), http)
+    private val inner = WireClient(baseUrl, GeminiProtocol(apiKey, maxTokens, thinkingDepth), http)
 
     override fun start(request: ChatRequest): PendingTurn = inner.start(request)
 }
@@ -57,6 +58,7 @@ const val GEMINI_DEFAULT_MAX_TOKENS = 1024
 internal class GeminiProtocol(
     private val apiKey: String,
     private val maxTokens: Int = GEMINI_DEFAULT_MAX_TOKENS,
+    private val thinkingDepth: dev.pocketagent.model.ThinkingDepth? = null,
 ) : WireProtocol {
 
     init {
@@ -177,11 +179,17 @@ internal class GeminiProtocol(
     private fun thinkingBudget(model: String): Int? {
         val id = model.removePrefix("models/").lowercase()
         if (!id.startsWith("gemini-2.5")) return null
-        return when {
+        val minimum = when {
             id.contains("flash") -> 0
             id.contains("pro") -> THINKING_MIN_FOR_PRO
-            else -> null
+            else -> return null
         }
+        val extra = when (thinkingDepth) {
+            dev.pocketagent.model.ThinkingDepth.Standard -> minOf(512, maxTokens / 4)
+            dev.pocketagent.model.ThinkingDepth.Deep -> minOf(1536, maxTokens / 2)
+            else -> 0
+        }
+        return minimum + extra
     }
 
     private fun encodeContents(messages: List<Message>): JSONArray {

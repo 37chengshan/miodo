@@ -67,13 +67,13 @@ class ThinkingGateTest {
         assertTrue("touch height ${node.size.height / dp}dp", node.size.height / dp >= 48f - 0.5f)
     }
 
-    @Test fun liveShowsElapsedAndTheNewestSentence() {
+    @Test fun liveShowsElapsedAndTheReasoningStream() {
         compose.mainClock.autoAdvance = false
         show(reasoning, null)
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithText("Thinking", useUnmergedTree = true).assertExists()
         compose.onNodeWithText(" · 2s", useUnmergedTree = true).assertExists()
-        compose.onNodeWithText("The body is short.", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText(reasoning, useUnmergedTree = true).assertExists()
         compose.onNode(hasClickAction()).assertDoesNotExist()
     }
 

@@ -638,7 +638,11 @@ sealed interface DisplayTool {
     data class AppOpened(val name: String) : DisplayTool
     data class Done(val answer: String) : DisplayTool
     /** [reason] set: a hand-over (a drawn captcha the owner solves on the phone), not a question. */
-    data class AskUser(val question: String, val reason: dev.pocketagent.obstacle.HumanReason? = null) : DisplayTool
+    data class AskUser(
+        val question: String,
+        val reason: dev.pocketagent.obstacle.HumanReason? = null,
+        val choices: List<String> = emptyList(),
+    ) : DisplayTool
 }
 
 enum class ScrollDirection(val wire: String) { FORWARD("forward"), BACKWARD("backward") }
@@ -753,7 +757,11 @@ sealed interface DisplayStepResult {
         val request: ActionRequest? = null,
     ) : DisplayStepResult
     data class Done(val answer: String) : DisplayStepResult
-    data class AskUser(val question: String, val reason: dev.pocketagent.obstacle.HumanReason? = null) : DisplayStepResult
+    data class AskUser(
+        val question: String,
+        val reason: dev.pocketagent.obstacle.HumanReason? = null,
+        val choices: List<String> = emptyList(),
+    ) : DisplayStepResult
 
     /**
      * c12 5a: a submit key with no field to submit.
@@ -868,6 +876,7 @@ class DisplayAgentStep(
      * unchanged; the model call itself is untouched.
      */
     private val aroundPlan: suspend (suspend () -> DisplayTool) -> DisplayTool = { block -> block() },
+    private val toolStarted: (String) -> Unit = {},
     /**
      * M06b: runs one `locate` on a vision-only view.
      *
@@ -1127,6 +1136,7 @@ class DisplayAgentStep(
         }
         // The kind of turn only, never its arguments: those can hold the owner's words.
         DisplayPlanningView.logger("turn tool=${tool.javaClass.simpleName}")
+        toolStarted(tool.javaClass.simpleName)
         // Before the stamp is asked about: opening an app is what moved the screen.
         if (tool is DisplayTool.AppOpened) return DisplayStepResult.AppOpened(view.stepLine(tool))
         if (stale(latestStamp, view, "after planning")) return DisplayStepResult.Refresh
@@ -1209,7 +1219,7 @@ class DisplayAgentStep(
                 )
             }
             is DisplayTool.Done -> DisplayStepResult.Done(tool.answer)
-            is DisplayTool.AskUser -> DisplayStepResult.AskUser(tool.question, tool.reason)
+            is DisplayTool.AskUser -> DisplayStepResult.AskUser(tool.question, tool.reason, tool.choices)
             // c14: a real search, inside this one step. Read -> found? -> swipe through the gate -> settle -> read,
             // bounded by the tool's own max_swipes and by the screen no longer moving. It used to swipe once and
             // return, so every swipe cost a model turn (about eight seconds each) and a search that found nothing
@@ -1544,4 +1554,22 @@ sealed interface WaitUntilResult {
      * The old behaviour, kept for a caller with no backend: it is what every unit test of the other tools gets.
      */
     data object RefreshOnly : WaitUntilResult
+}
+
+internal fun DisplayStepResult.activityState(): dev.pocketagent.agent.ToolActivityState {
+    return when (this) {
+        is DisplayStepResult.Submitted -> when {
+            flow.action.status == dev.pocketagent.contracts.ActionStatus.UNKNOWN -> dev.pocketagent.agent.ToolActivityState.Uncertain
+            flow.state == dev.pocketagent.engine.TaskState.COMPLETED -> dev.pocketagent.agent.ToolActivityState.Completed
+            else -> dev.pocketagent.agent.ToolActivityState.Refused
+        }
+        DisplayStepResult.Refresh -> dev.pocketagent.agent.ToolActivityState.Refresh
+        is DisplayStepResult.AskUser -> dev.pocketagent.agent.ToolActivityState.NeedsOwner
+        is DisplayStepResult.WaitTimedOut, is DisplayStepResult.ScrollToNotFound, is DisplayStepResult.ScrollToLostContainer,
+        is DisplayStepResult.ScrollToInterrupted, is DisplayStepResult.VisionMissed, is DisplayStepResult.VisionRefused,
+        DisplayStepResult.InvalidRef, is DisplayStepResult.Malformed, is DisplayStepResult.NoAction,
+        DisplayStepResult.FinalTurnRefused, DisplayStepResult.DisplayGone, is DisplayStepResult.KeyNeedsField ->
+            dev.pocketagent.agent.ToolActivityState.Refused
+        else -> dev.pocketagent.agent.ToolActivityState.Completed
+    }
 }

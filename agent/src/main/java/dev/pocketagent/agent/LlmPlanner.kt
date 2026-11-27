@@ -147,12 +147,13 @@ class LlmPlanner(
             memory: String? = null,
             history: String? = null,
             openOnAgentScreen: String? = null,
+            attachments: List<OutgoingAttachment> = emptyList(),
         ): List<Message> = buildList {
             add(Message.System(ModelPrompts.plannerSystem(language)))
             ModelPrompts.plannerContext(
                 language, now, agentName, ownerName, candidates, knowledge, memory, history, openOnAgentScreen,
             )?.let { context -> add(Message.User(listOf(Part.Text(context)))) }
-            add(Message.User(listOf(Part.Text(userText))))
+            add(Message.User(listOf(Part.Text(userText)) + attachments.promptParts()))
         }
     }
 
@@ -189,6 +190,7 @@ class LlmPlanner(
                 memory = context.memory,
                 history = context.history,
                 openOnAgentScreen = context.openOnAgentScreen,
+                attachments = context.attachments,
             ),
             tools = emptyList(),
             // Streaming: the reasoning arrives while the answer is being written, so the thought row
@@ -359,7 +361,8 @@ class LlmPlanner(
      */
     private fun activeFor(profile: dev.pocketagent.model.ProviderProfile): ModelSettings? {
         val builtIn = Providers.all.firstOrNull { it.flavor == profile.flavor } ?: return null
-        return ModelSettings(provider = builtIn.id, baseUrl = profile.baseUrl, model = profile.model)
+        return ModelSettings(provider = builtIn.id, baseUrl = profile.baseUrl, model = profile.model,
+            thinkingDepth = config.thinkingDepth())
     }
 
     /**

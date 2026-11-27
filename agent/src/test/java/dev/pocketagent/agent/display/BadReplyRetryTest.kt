@@ -57,17 +57,17 @@ class BadReplyRetryTest {
     fun aCallThatHangsIsGivenUpEarlyTheFirstTime() {
         val client = Fails(listOf(LlmError.Timeout()))
         next(client)
-        assertEquals(listOf(30_000L, 60_000L), client.waits)
+        assertEquals(listOf(12_500L, 25_000L), client.waits)
     }
 
     @Test
-    fun aStreamedReplyIsLeftToFinish() {
+    fun eachStreamedAttemptHasABoundedDeadline() {
         val client = Fails(listOf(LlmError.Timeout()))
         runBlocking {
             ModelDisplayPlanner(client = client, model = "m", language = "en", streams = true)
                 .next("x", listOf(PlanningNode("n0-1", ElementRole.BUTTON, "Internet")), emptyList())
         }
-        assertEquals(listOf(120_000L, 120_000L), client.waits)
+        assertEquals(listOf(25_000L, 25_000L), client.waits)
         assertEquals(listOf(true, true), client.streamed)
     }
 

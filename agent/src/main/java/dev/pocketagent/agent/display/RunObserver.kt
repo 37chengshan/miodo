@@ -31,6 +31,8 @@ class RunObserver(
      * rides the same handle rather than a second callback with its own lifecycle.
      */
     private val progressSink: (RunProgress) -> Unit = {},
+    private val toolStarted: (String) -> Unit = {},
+    private val toolFinished: (dev.pocketagent.agent.ToolActivityState) -> Unit = {},
 ) : LoopObserver {
 
     /** The verdict for the finished run, or null while it is still running. */
@@ -65,6 +67,8 @@ class RunObserver(
      * card is about what it is doing right now, so progress is not written into the record.
      */
     override fun onProgress(progress: RunProgress) = progressSink(progress)
+    override fun onToolStarted(label: String) = toolStarted(label)
+    override fun onToolFinished(state: dev.pocketagent.agent.ToolActivityState) = toolFinished(state)
 
     override fun onDone(answer: String) {
         val checked = Grounding.check(answer, ledger.checkable())

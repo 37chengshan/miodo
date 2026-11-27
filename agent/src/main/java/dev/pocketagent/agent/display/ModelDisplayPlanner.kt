@@ -2,6 +2,8 @@ package dev.pocketagent.agent.display
 
 import dev.pocketagent.agent.ModelPrompts
 import dev.pocketagent.llm.ChatClient
+import dev.pocketagent.agent.OutgoingAttachment
+import dev.pocketagent.agent.promptParts
 import dev.pocketagent.llm.ChatRequest
 import dev.pocketagent.llm.LlmError
 import dev.pocketagent.llm.Message
@@ -34,10 +36,12 @@ internal class ModelDisplayPlanner(
     private val client: ChatClient,
     private val model: String,
     private val language: String,
-    private val timeoutMs: Long = 60_000,
+    private val timeoutMs: Long = 25_000,
+    attachments: List<OutgoingAttachment> = emptyList(),
+    private val trace: dev.pocketagent.agent.ModelTrace? = null,
+    private val observeThought: (() -> ScreenThought)? = null,
     /** The provider streams, so a call that went silent is noticed at once and one still thinking is left to finish. */
     private val streams: Boolean = false,
-    private val trace: dev.pocketagent.agent.ModelTrace? = null,
     /**
      * W5c: the other providers to try when this one cannot answer right now.
      *
@@ -85,8 +89,18 @@ internal class ModelDisplayPlanner(
     // the loop picks the vocabulary by what the view has, not by which implementation it holds.
 ) : DisplayPlanner, TextScreenPlanner, TurnAwarePlanner, VisionPlanner {
 
+    interface ScreenThought {
+        fun append(piece: String)
+        fun finish()
+    }
+
     /** One reminder per run when the model talks instead of acting (Mika's TurnPolicy.afterEmpty). */
     private val reply = ReplyFallback()
+    private val textAttachments = attachments.promptParts(includeImages = false)
+    private var images = attachments.filter { it.isImage }.promptParts()
+
+    private fun promptParts(text: String): List<Part> =
+        (listOf(Part.Text(text)) + textAttachments + images).also { images = emptyList() }
 
     /**
      * Watched while a model request is in flight (VD-1124 a22).
@@ -129,11 +143,9 @@ internal class ModelDisplayPlanner(
             messages = listOf(
                 Message.System(ModelPrompts.displayLoopSystem(language, knowledge, today)),
                 Message.User(
-                    listOf(
-                        Part.Text(
-                            userText + "\n\n" + ModelPrompts.displayLoopScreen(nodes, done) +
+                    promptParts(
+                        userText + "\n\n" + ModelPrompts.displayLoopScreen(nodes, done) +
                                 ModelPrompts.turnNotice(context) + takeReminder(),
-                        ),
                     ),
                 ),
             ),
@@ -159,11 +171,9 @@ internal class ModelDisplayPlanner(
             messages = listOf(
                 Message.System(ModelPrompts.displayLoopSystem(language, knowledge, today)),
                 Message.User(
-                    listOf(
-                        Part.Text(
-                            userText + "\n\n" + ModelPrompts.displayLoopTextScreen(language, lines, quality, done) +
+                    promptParts(
+                        userText + "\n\n" + ModelPrompts.displayLoopTextScreen(language, lines, quality, done) +
                                 takeReminder(),
-                        ),
                     ),
                 ),
             ),
@@ -197,11 +207,9 @@ internal class ModelDisplayPlanner(
             messages = listOf(
                 Message.System(ModelPrompts.displayLoopSystem(language, knowledge, today)),
                 Message.User(
-                    listOf(
-                        Part.Text(
-                            userText + "\n\n" + ModelPrompts.displayLoopVision(language, done) +
+                    promptParts(
+                        userText + "\n\n" + ModelPrompts.displayLoopVision(language, done) +
                                 ModelPrompts.turnNotice(context) + takeReminder(),
-                        ),
                     ),
                 ),
             ),
@@ -364,14 +372,31 @@ internal class ModelDisplayPlanner(
         }
         val send = { asked: ChatRequest ->
             val attempt = trace?.begin("screen", asked)
+            val thought = observeThought?.invoke()
+            var reasoningSeen = false
+            val listener = object : dev.pocketagent.llm.TurnListener {
+                override fun onReasoning(piece: String) {
+                    reasoningSeen = true
+                    attempt?.onReasoning(piece)
+                    thought?.append(piece)
+                }
+                override fun onText(piece: String) { attempt?.onText(piece) }
+                override fun onToolDelta() { attempt?.onToolDelta() }
+            }
             try {
-                val pending = if (attempt == null) client.start(asked) else client.start(asked, attempt)
-                inFlight.set(pending)
-                if (gone.get()) pending.cancel()
-                pending.await().also { attempt?.finish(it) }
+                client.start(asked, listener).let { pending ->
+                    inFlight.set(pending)
+                    if (gone.get()) pending.cancel()
+                    pending.await()
+                }.also { turn ->
+                    if (!reasoningSeen) turn.reasoning?.let { thought?.append(it) }
+                    attempt?.finish(turn)
+                }
             } catch (failure: Throwable) {
                 attempt?.finish(null, failure)
                 throw failure
+            } finally {
+                thought?.finish()
             }
         }
         try {
@@ -410,7 +435,7 @@ internal class ModelDisplayPlanner(
     }
 
     private fun streamed(request: ChatRequest) =
-        request.copy(stream = true, timeoutMs = dev.pocketagent.agent.LlmPlanner.STREAM_TIMEOUT_MS)
+        request.copy(stream = true)
 
     /** The display went away while the model was thinking: the run cannot read it any more (VD-1124 a22). */
     class DisplayGoneWhileWaiting : Exception("display gone while waiting for the model")
@@ -458,7 +483,9 @@ internal class ModelDisplayPlanner(
             }
         }
         return AppAnswer.Continue(
-            answered.copy(messages = answered.messages + Message.User(listOf(Part.Text(section)))),
+            answered.copy(messages = answered.messages.map { message ->
+                if (message is Message.User) message.copy(parts = message.parts.filterNot { it is Part.Image }) else message
+            } + Message.User(listOf(Part.Text(section)))),
         )
     }
 
@@ -699,7 +726,14 @@ internal class ModelDisplayPlanner(
                 )
             }
             "done" -> DisplayTool.Done(args.optString("answer"))
-            "ask_user" -> DisplayTool.AskUser(args.optString("question"))
+            "ask_user" -> args.optString("question").trim().takeIf { it.isNotEmpty() }?.let { question ->
+                val offered = args.optJSONArray("choices")
+                val choices = if (offered == null) emptyList() else
+                    (0 until minOf(offered.length(), 8)).mapNotNull { index ->
+                        (offered.opt(index) as? String)?.trim()?.take(100)?.takeIf { it.isNotBlank() }
+                    }.distinct().takeIf { it.size >= 2 }.orEmpty()
+                DisplayTool.AskUser(question, choices = choices)
+            }
             "need_verification" -> DisplayTool.AskUser(
                 args.optString("reason"),
                 dev.pocketagent.obstacle.HumanReason.CAPTCHA,
@@ -749,7 +783,9 @@ internal class ModelDisplayPlanner(
              * new app has to be started on — and of the engine that has to be rebuilt for the new package.
              */
             openApp: ((pkg: String) -> Boolean)? = null,
+            attachments: List<OutgoingAttachment> = emptyList(),
             trace: dev.pocketagent.agent.ModelTrace? = null,
+            observeThought: (() -> ScreenThought)? = null,
         ): ModelDisplayPlanner {
             val config = dev.pocketagent.model.ModelStorage.config(context)
             val secrets = dev.pocketagent.model.ModelStorage.secrets(context)
@@ -760,8 +796,10 @@ internal class ModelDisplayPlanner(
             trace?.redactCredential(pair.key.value)
             return ModelDisplayPlanner(
                 trace = trace,
+                observeThought = observeThought,
                 client = dev.pocketagent.llm.ProviderClients.create(pair.settings, pair.key),
                 model = pair.settings.model,
+                attachments = attachments.filter { !it.isImage || dev.pocketagent.llm.ProviderClients.supportsImages(pair.settings) },
                 streams = dev.pocketagent.llm.ProviderClients.supportsStreaming(pair.settings),
                 language = dev.pocketagent.agent.ModelPrompts.reasoningLanguage(
                     context.resources.configuration.locales[0].language,
@@ -838,7 +876,7 @@ internal class ModelDisplayPlanner(
                 """{"type":"object","properties":{"wanted":{"type":"string"},"label":{"type":"string"}},"required":["wanted"]}""",
             ),
             ToolSpec("done", "Answer the owner's question from what you can see or have found.", """{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}"""),
-            ToolSpec("ask_user", "Ask the owner something only they know.", """{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}"""),
+            ToolSpec("ask_user", "Ask only when a necessary owner decision is missing. Offer two to eight distinct choices when known. Never request passwords or confirmation codes.", """{"type":"object","properties":{"question":{"type":"string"},"choices":{"type":"array","items":{"type":"string"},"minItems":2,"maxItems":8}},"required":["question"]}"""),
         )
 
         val TOOLS = listOf(
@@ -936,7 +974,7 @@ internal class ModelDisplayPlanner(
                 """{"type":"object","properties":{"page":{"type":"string","enum":["wifi","bluetooth","location","notifications","app_details","battery","display","sound","date"]}},"required":["page"]}""",
             ),
             ToolSpec("done", "Answer the owner's question from what is on screen.", """{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"]}"""),
-            ToolSpec("ask_user", "Ask the owner something only they know.", """{"type":"object","properties":{"question":{"type":"string"}},"required":["question"]}"""),
+            ToolSpec("ask_user", "Ask only when a necessary owner decision is missing. Offer two to eight distinct choices when known. Never request passwords or confirmation codes.", """{"type":"object","properties":{"question":{"type":"string"},"choices":{"type":"array","items":{"type":"string"},"minItems":2,"maxItems":8}},"required":["question"]}"""),
             ToolSpec(
                 "need_verification",
                 "Hand a human check (slider, puzzle, picture grid) to the owner; the task continues after they solve it.",
