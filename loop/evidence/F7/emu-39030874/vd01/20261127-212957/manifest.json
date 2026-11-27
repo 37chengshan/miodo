@@ -1,0 +1,20 @@
+{
+  "schema": "f7-manifest-1",
+  "case": "vd01",
+  "mode": "main",
+  "engine": "mika",
+  "kind": "candidate",
+  "commit": "39030874271c3097a7fcd1cba29f32b8315e6b6b",
+  "apk": {"package": "dev.pocketagent.appui.proto", "versionName": "0.0.1-t10"},
+  "device": {"serial": "emulator-5554", "model": "sdk_gphone64_arm64", "android": "14"},
+  "startedAt": "20261127-212957",
+  "timezone": "Asia/Shanghai",
+  "draft": "\u53bb\u8bbe\u7f6e\u770b Android \u7248\u672c",
+  "finalState": "Failed",
+  "runId": null,
+  "startFailure": null,
+  "counts": {"observations": 0, "actions": 11},
+  "timings": {"firstTokenMs": 2937, "runWallMs": 155600},
+  "collected": ["/private/tmp/claude-501/-Users-cc-code-esp32/7ac6c197-162c-4566-88fa-543fc17c306c/scratchpad/wt-merge/loop/evidence/F7/emu-39030874/vd01/20261127-212957/model-trace.jsonl", "/private/tmp/claude-501/-Users-cc-code-esp32/7ac6c197-162c-4566-88fa-543fc17c306c/scratchpad/wt-merge/loop/evidence/F7/emu-39030874/vd01/20261127-212957/journal.jsonl", "/private/tmp/claude-501/-Users-cc-code-esp32/7ac6c197-162c-4566-88fa-543fc17c306c/scratchpad/wt-merge/loop/evidence/F7/emu-39030874/vd01/20261127-212957/probe.txt", "/private/tmp/claude-501/-Users-cc-code-esp32/7ac6c197-162c-4566-88fa-543fc17c306c/scratchpad/wt-merge/loop/evidence/F7/emu-39030874/vd01/20261127-212957/logcat.txt", "/private/tmp/claude-501/-Users-cc-code-esp32/7ac6c197-162c-4566-88fa-543fc17c306c/scratchpad/wt-merge/loop/evidence/F7/emu-39030874/vd01/20261127-212957/01-before.png", "/private/tmp/claude-501/-Users-cc-code-esp32/7ac6c197-162c-4566-88fa-543fc17c306c/scratchpad/wt-merge/loop/evidence/F7/emu-39030874/vd01/20261127-212957/03-result.png", "/private/tmp/claude-501/-Users-cc-code-esp32/7ac6c197-162c-4566-88fa-543fc17c306c/scratchpad/wt-merge/loop/evidence/F7/emu-39030874/vd01/20261127-212957/screen-tree.xml"],
+  "missing": [{"path": "/private/tmp/claude-501/-Users-cc-code-esp32/7ac6c197-162c-4566-88fa-543fc17c306c/scratchpad/wt-merge/loop/evidence/F7/emu-39030874/vd01/20261127-212957/model-trace.jsonl.1", "requirement": "optional"}, {"path": "/private/tmp/claude-501/-Users-cc-code-esp32/7ac6c197-162c-4566-88fa-543fc17c306c/scratchpad/wt-merge/loop/evidence/F7/emu-39030874/vd01/20261127-212957/observe-trace.jsonl", "requirement": "required"}, {"path": "/private/tmp/claude-501/-Users-cc-code-esp32/7ac6c197-162c-4566-88fa-543fc17c306c/scratchpad/wt-merge/loop/evidence/F7/emu-39030874/vd01/20261127-212957/runs", "requirement": "optional"}]
+}

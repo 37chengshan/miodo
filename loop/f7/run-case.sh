@@ -128,13 +128,22 @@ echo "case=$CASE mode=$MODE serial=$SERIAL"
 start_run() {
   local draft=$1
   local extra=$2
+  # Android clears a force-stopped app from enabled_accessibility_services, so the stop that gives every case a cold
+  # start also switched our own screen reader off and the run failed with "engine not responding". The value is
+  # read before the stop and written back after it, before the launch (no -S: that would stop the app again).
+  local a11y
+  a11y=$($A settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r')
   $A am force-stop "$F7_PKG"
+  if [ -n "$a11y" ] && [ "$a11y" != "null" ]; then
+    $A settings put secure enabled_accessibility_services "'$a11y'" >/dev/null 2>&1
+    sleep 2
+  fi
   local quoted_draft
   quoted_draft=$(printf "%s" "$draft" | sed "s/'/'\\''/g")
   # F5-B: the engine travels as `--es engine`, which only a debug build reads (a release APK ignores it and runs the
   # old loop). Written for both values rather than only for mika: a manifest that says `old` should be the same
   # launch the old-loop cases always made, and one extra extra cannot change what a release build does.
-  local cmd="am start -S -W -n $F7_PKG/dev.pocketagent.appui.MainActivity --ez skipWelcome true --ez autoSend true --es engine $ENGINE --es draft '$quoted_draft'"
+  local cmd="am start -W -n $F7_PKG/dev.pocketagent.appui.MainActivity --ez skipWelcome true --ez autoSend true --es engine $ENGINE --es runMode $MODE --es draft '$quoted_draft'"
   [ -n "$extra" ] && cmd="$cmd $extra"
   adb -s "$SERIAL" shell "$cmd" >/dev/null 2>&1
 }
@@ -153,7 +162,10 @@ case_draft() {
 }
 
 # Cases that need the replay planner (no model key on the device) get one; the others use the configured model.
+# The Mika loop never reads a replay plan (it asks the configured model for every step), so a mika case gets none:
+# a replay plan under a model-driven loop is neither run and its card reads "replay".
 case_extra() {
+  [ "$ENGINE" = "mika" ] && return 0
   case "$CASE" in
     time01) echo "--es replayPlanner 'tap:Network|done:wifi' --es replayApp com.android.settings" ;;
     vd01) echo "--es replayPlanner 'tap:About|done:version' --es replayApp com.android.settings" ;;
@@ -178,6 +190,9 @@ if [ "$F7_SKIP_START" != "1" ]; then
   echo "$OLD_TRACE_BYTES" > "$OUT/.old-model-trace-bytes"
   echo "$OLD_OBS_BYTES" > "$OUT/.old-observe-trace-bytes"
   echo "$OLD_JOURNAL_BYTES" > "$OUT/.old-journal-bytes"
+  # probe.txt is rewritten by each run, so the previous case's terminal state would end this wait before the new run
+  # began. Removing it is safe: it is a status file, not evidence (this case pulls its own copy at the end).
+  $A run-as "$F7_PKG" rm -f files/probe.txt 2>/dev/null
 
   LOGCAT_FROM=$($A date +%s%3N 2>/dev/null || date +%s000)
   echo "$LOGCAT_FROM" > "$OUT/.logcat-from"

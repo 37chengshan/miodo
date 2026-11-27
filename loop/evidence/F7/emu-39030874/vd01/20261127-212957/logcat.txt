@@ -1,0 +1,254 @@
+11-27 05:29:57.539 I/ActivityManager(  545): Start proc 15197:dev.pocketagent.appui.proto/u0a192 for service {dev.pocketagent.appui.proto/dev.pocketagent.m0c.M0cService}
+11-27 05:29:57.897 I/M0C     (15197): svc-connected pkg=dev.pocketagent.appui.proto pid=15197 canRetrieve=true flags=83
+11-27 05:30:00.054 I/M0C     (15197): adb-port source=cached port=null reason=wireless_debugging_off
+11-27 05:30:00.055 W/M0C     (15197): transport-arm refused reason=no_adb_port
+11-27 05:30:00.202 I/M0C     (15197): fg-event pkg=dev.pocketagent.appui.proto cls=android.widget.FrameLayout
+11-27 05:30:02.086 I/M0C     (15197): adb-port source=cached port=null reason=wireless_debugging_off
+11-27 05:30:02.086 W/M0C     (15197): transport-arm refused reason=no_adb_port
+11-27 05:30:02.684 I/M0C     (15197): fg-event pkg=dev.pocketagent.appui.proto cls=dev.pocketagent.appui.MainActivity
+11-27 05:30:03.053 I/M0C     (15197): fg-event pkg=dev.pocketagent.appui.proto cls=dev.pocketagent.appui.MainActivity
+11-27 05:30:04.053 I/M0C     (15197): adb-port source=cached port=null reason=wireless_debugging_off
+11-27 05:30:04.054 W/M0C     (15197): transport-arm refused reason=no_adb_port
+11-27 05:30:07.923 I/M0C     (15197): plan-ok ms=4384 thought=200 wrote=125 quiet=2937 at=0 end=18
+11-27 05:30:08.274 I/M0C     (15197): mute outcome=NoTransport pkg=com.android.settings exit=- why=NoTransport
+11-27 05:30:08.280 I/M0C     (15197): task-display skipped mode=Foreground
+11-27 05:30:08.291 I/EngineSession(15197): target-launch-decision service=true display=0 anyVd=false pkg=com.android.settings
+11-27 05:30:08.291 W/EngineSession(15197): launch-main-display-path pkg=com.android.settings activity=com.android.settings.Settings
+11-27 05:30:09.111 I/M0C     (15197): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=11214ms
+11-27 05:30:09.131 I/M0C     (15197): fg-event pkg=com.android.settings cls=android.widget.FrameLayout
+11-27 05:30:09.144 I/M0C     (15197): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=11247ms
+11-27 05:30:09.148 I/M0C     (15197): main-wait rootOnScreen=false verdict=NONE stable=false admitted=false bounds=null screen=1080x2400 pkg=null want=dev.pocketagent.appui.proto
+11-27 05:30:09.224 I/M0C     (15197): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=11327ms
+11-27 05:30:09.253 I/M0C     (15197): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=11355ms
+11-27 05:30:09.289 I/M0C     (15197): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=11392ms
+11-27 05:30:09.335 I/M0C     (15197): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=11438ms
+11-27 05:30:09.370 I/M0C     (15197): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=11473ms
+11-27 05:30:09.398 I/M0C     (15197): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=11501ms
+11-27 05:30:09.428 I/M0C     (15197): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=11530ms
+11-27 05:30:09.455 I/M0C     (15197): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=11558ms
+11-27 05:30:09.483 I/M0C     (15197): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=11586ms
+11-27 05:30:09.512 I/M0C     (15197): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=11615ms
+11-27 05:30:09.664 I/M0C     (15197): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=11767ms
+11-27 05:30:09.905 I/M0C     (15197): fg-event pkg=com.android.settings cls=com.android.settings.homepage.SettingsHomepageActivity
+11-27 05:30:09.907 I/M0C     (15197): main-capture source=windows windows= chosen=null/null note=ok flags=83 connected=12009ms
+11-27 05:30:09.957 I/M0C     (15197): fg-event pkg=com.android.settings cls=com.android.settings.homepage.SettingsHomepageActivity
+11-27 05:30:10.341 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=12443ms
+11-27 05:30:10.660 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=12763ms
+11-27 05:30:10.663 I/M0C     (15197): fg-event pkg=dev.pocketagent.appui.proto cls=androidx.compose.ui.platform.ComposeView
+11-27 05:30:10.768 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=12871ms
+11-27 05:30:10.771 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:10.819 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=12922ms
+11-27 05:30:10.863 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=12966ms
+11-27 05:30:10.866 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:10.872 I/M0C     (15197): observation inc=5dd8cdc5 gen=1 active=com.android.settings blocked=false windows=com.android.settings elements=27
+11-27 05:30:10.879 I/M0C     (15197): mute outcome=SkippedOwnerUsing pkg=com.android.settings exit=- why=-
+11-27 05:30:23.775 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=25878ms
+11-27 05:30:23.777 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:23.825 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=25928ms
+11-27 05:30:23.868 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=25970ms
+11-27 05:30:23.876 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:23.881 I/M0C     (15197): observation inc=910bcb10 gen=1 active=com.android.settings blocked=false windows=com.android.settings elements=27
+11-27 05:30:28.298 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=30401ms
+11-27 05:30:28.301 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:28.345 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=30448ms
+11-27 05:30:28.388 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=30491ms
+11-27 05:30:28.396 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:28.402 I/M0C     (15197): observation inc=910bcb10 gen=2 active=com.android.settings blocked=false windows=com.android.settings elements=27
+11-27 05:30:28.424 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=30527ms
+11-27 05:30:28.427 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:28.470 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=30573ms
+11-27 05:30:28.514 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=30616ms
+11-27 05:30:28.516 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:28.521 I/M0C     (15197): observation inc=910bcb10 gen=3 active=com.android.settings blocked=false windows=com.android.settings elements=27
+11-27 05:30:28.539 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=30641ms
+11-27 05:30:28.542 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:28.581 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=30684ms
+11-27 05:30:28.625 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=30727ms
+11-27 05:30:28.628 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:28.635 I/M0C     (15197): observation inc=910bcb10 gen=4 active=com.android.settings blocked=false windows=com.android.settings elements=27
+11-27 05:30:28.666 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=30768ms
+11-27 05:30:28.668 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:28.710 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=30812ms
+11-27 05:30:28.748 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=30851ms
+11-27 05:30:28.750 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:28.761 I/M0C     (15197): observation inc=910bcb10 gen=5 active=com.android.settings blocked=false windows=com.android.settings elements=27
+11-27 05:30:28.767 I/M0C     (15197): physical-event request=m1-89ed1769-com.android.settings:id/main_content_scrollable_container-1795786228522 kind=scroll sensitive=false
+11-27 05:30:28.785 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:27* chosen=com.android.settings/370 note=ok flags=83 connected=30888ms
+11-27 05:30:29.223 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=31326ms
+11-27 05:30:29.397 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=31500ms
+11-27 05:30:29.403 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:29.447 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=31550ms
+11-27 05:30:29.488 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=31590ms
+11-27 05:30:29.489 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:29.496 I/M0C     (15197): observation inc=910bcb10 gen=6 active=com.android.settings blocked=false windows=com.android.settings elements=30
+11-27 05:30:29.529 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=31631ms
+11-27 05:30:29.531 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:29.571 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=31674ms
+11-27 05:30:29.613 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=31716ms
+11-27 05:30:29.615 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:29.620 I/M0C     (15197): observation inc=910bcb10 gen=7 active=com.android.settings blocked=false windows=com.android.settings elements=30
+11-27 05:30:29.641 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=31744ms
+11-27 05:30:29.644 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:29.685 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=31788ms
+11-27 05:30:29.726 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=31829ms
+11-27 05:30:29.728 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:29.734 I/M0C     (15197): observation inc=910bcb10 gen=8 active=com.android.settings blocked=false windows=com.android.settings elements=30
+11-27 05:30:29.747 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=31849ms
+11-27 05:30:29.748 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:29.787 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=31890ms
+11-27 05:30:29.828 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=31930ms
+11-27 05:30:29.829 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:29.835 I/M0C     (15197): observation inc=910bcb10 gen=9 active=com.android.settings blocked=false windows=com.android.settings elements=30
+11-27 05:30:29.859 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=31961ms
+11-27 05:30:29.860 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:29.901 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=32003ms
+11-27 05:30:29.940 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=32043ms
+11-27 05:30:29.942 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:29.947 I/M0C     (15197): observation inc=910bcb10 gen=10 active=com.android.settings blocked=false windows=com.android.settings elements=30
+11-27 05:30:29.953 I/M0C     (15197): physical-event request=m1-89ed1769-com.android.settings:id/main_content_scrollable_container-1795786229735 kind=scroll sensitive=false
+11-27 05:30:29.970 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=32073ms
+11-27 05:30:30.016 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:30* chosen=com.android.settings/370 note=ok flags=83 connected=32118ms
+11-27 05:30:30.017 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:30.081 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=32184ms
+11-27 05:30:30.408 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=32510ms
+11-27 05:30:30.576 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=32678ms
+11-27 05:30:30.619 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=32722ms
+11-27 05:30:30.661 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=32764ms
+11-27 05:30:30.663 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:30.668 I/M0C     (15197): observation inc=910bcb10 gen=11 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:30:30.695 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=32798ms
+11-27 05:30:30.696 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:30.737 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=32839ms
+11-27 05:30:30.784 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=32887ms
+11-27 05:30:30.786 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:30.792 I/M0C     (15197): observation inc=910bcb10 gen=12 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:30:30.811 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=32913ms
+11-27 05:30:30.812 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:30.850 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=32953ms
+11-27 05:30:30.887 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=32990ms
+11-27 05:30:30.890 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:30.894 I/M0C     (15197): observation inc=910bcb10 gen=13 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:30:30.904 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=33007ms
+11-27 05:30:30.906 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:30.946 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=33049ms
+11-27 05:30:30.987 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=33090ms
+11-27 05:30:30.989 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:30.993 I/M0C     (15197): observation inc=910bcb10 gen=14 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:30:31.017 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=33120ms
+11-27 05:30:31.019 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:31.058 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=33161ms
+11-27 05:30:31.116 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=33219ms
+11-27 05:30:31.118 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:31.123 I/M0C     (15197): observation inc=910bcb10 gen=15 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:30:35.347 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=37450ms
+11-27 05:30:35.348 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:35.390 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=37492ms
+11-27 05:30:35.444 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=37547ms
+11-27 05:30:35.446 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:35.449 I/M0C     (15197): observation inc=910bcb10 gen=16 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:30:49.913 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=52016ms
+11-27 05:30:49.915 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:49.956 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=52058ms
+11-27 05:30:50.000 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=52102ms
+11-27 05:30:50.002 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:50.006 I/M0C     (15197): observation inc=910bcb10 gen=17 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:30:50.027 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=52130ms
+11-27 05:30:50.029 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:50.068 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=52171ms
+11-27 05:30:50.108 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=52211ms
+11-27 05:30:50.110 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:50.115 I/M0C     (15197): observation inc=910bcb10 gen=18 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:30:54.223 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=56326ms
+11-27 05:30:54.225 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:54.264 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=56367ms
+11-27 05:30:54.302 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=56405ms
+11-27 05:30:54.304 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:54.308 I/M0C     (15197): observation inc=910bcb10 gen=19 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:30:58.972 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=61074ms
+11-27 05:30:58.974 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:59.013 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=61116ms
+11-27 05:30:59.052 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=61154ms
+11-27 05:30:59.053 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:30:59.057 I/M0C     (15197): observation inc=910bcb10 gen=20 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:31:04.238 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=66341ms
+11-27 05:31:04.241 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:04.278 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=66381ms
+11-27 05:31:04.320 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=66423ms
+11-27 05:31:04.323 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:04.326 I/M0C     (15197): observation inc=910bcb10 gen=21 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:31:04.343 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=66445ms
+11-27 05:31:04.345 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:04.381 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=66483ms
+11-27 05:31:04.418 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=66521ms
+11-27 05:31:04.420 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:04.423 I/M0C     (15197): observation inc=910bcb10 gen=22 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:31:44.088 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=106191ms
+11-27 05:31:44.091 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:44.133 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=106236ms
+11-27 05:31:44.172 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=106275ms
+11-27 05:31:44.175 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:44.178 I/M0C     (15197): observation inc=910bcb10 gen=23 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:31:44.192 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=106295ms
+11-27 05:31:44.193 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:44.233 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=106336ms
+11-27 05:31:44.274 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=106377ms
+11-27 05:31:44.275 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:44.278 I/M0C     (15197): observation inc=910bcb10 gen=24 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:31:49.191 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=111294ms
+11-27 05:31:49.193 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:49.233 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=111336ms
+11-27 05:31:49.272 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=111375ms
+11-27 05:31:49.275 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:49.279 I/M0C     (15197): observation inc=910bcb10 gen=25 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:31:49.299 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=111401ms
+11-27 05:31:49.308 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:49.347 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=111450ms
+11-27 05:31:49.385 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=111488ms
+11-27 05:31:49.386 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:49.390 I/M0C     (15197): observation inc=910bcb10 gen=26 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:31:49.406 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=111509ms
+11-27 05:31:49.408 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:49.447 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=111550ms
+11-27 05:31:49.488 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=111591ms
+11-27 05:31:49.491 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:49.495 I/M0C     (15197): observation inc=910bcb10 gen=27 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:31:49.509 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=111612ms
+11-27 05:31:49.516 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:49.553 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=111656ms
+11-27 05:31:49.593 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=111696ms
+11-27 05:31:49.594 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:49.597 I/M0C     (15197): observation inc=910bcb10 gen=28 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:31:57.514 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=119617ms
+11-27 05:31:57.516 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:57.557 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=119660ms
+11-27 05:31:57.595 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=119698ms
+11-27 05:31:57.597 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:57.600 I/M0C     (15197): observation inc=910bcb10 gen=29 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:31:57.615 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=119717ms
+11-27 05:31:57.617 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:57.654 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=119757ms
+11-27 05:31:57.696 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=119799ms
+11-27 05:31:57.697 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:31:57.699 I/M0C     (15197): observation inc=910bcb10 gen=30 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:32:07.299 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=129402ms
+11-27 05:32:07.300 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:32:07.345 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=129447ms
+11-27 05:32:07.382 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=129485ms
+11-27 05:32:07.383 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:32:07.386 I/M0C     (15197): observation inc=910bcb10 gen=31 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:32:07.397 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=129500ms
+11-27 05:32:07.398 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:32:07.435 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=129538ms
+11-27 05:32:07.471 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=129574ms
+11-27 05:32:07.472 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:32:07.476 I/M0C     (15197): observation inc=910bcb10 gen=32 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:32:14.912 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=137015ms
+11-27 05:32:14.915 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=false admitted=false bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:32:14.955 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=137057ms
+11-27 05:32:14.998 I/M0C     (15197): main-capture source=windows windows=com.android.settings/370:29* chosen=com.android.settings/370 note=ok flags=83 connected=137101ms
+11-27 05:32:15.000 I/M0C     (15197): main-wait rootOnScreen=true verdict=ADMITTED_OTHER_APP stable=true admitted=true bounds=0,0,1080,2400 screen=1080x2400 pkg=com.android.settings want=dev.pocketagent.appui.proto
+11-27 05:32:15.005 I/M0C     (15197): observation inc=910bcb10 gen=33 active=com.android.settings blocked=false windows=com.android.settings elements=29
+11-27 05:32:27.929 I/EngineSession(15197): run-ended run=m1-89ed1769 reason=ENGINE rule=-
+11-27 05:32:27.938 I/M0C     (15197): engine-ended task=m1-89ed1769
+11-27 05:32:28.640 I/M0C     (15197): fg-event pkg=com.android.systemui cls=android.widget.FrameLayout
+11-27 05:32:28.640 I/M0C     (15197): fg-event pkg=com.android.systemui cls=android.widget.FrameLayout

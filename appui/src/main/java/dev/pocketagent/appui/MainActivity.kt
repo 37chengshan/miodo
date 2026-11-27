@@ -259,6 +259,15 @@ class MainActivity : ComponentActivity() {
         } else {
             dev.pocketagent.agent.EngineChoice.Old
         }
+        // F7: a device case names its display mode (auto / full-vd / main); a debug build applies it here so the
+        // manifest's mode is the mode the run used, not just a label. Persisted like the settings page does it.
+        if (debuggable) {
+            when (intent.getStringExtra("runMode")) {
+                "auto" -> RunModePref.set(applicationContext, dev.pocketagent.agent.RunMode.Auto)
+                "full-vd" -> RunModePref.set(applicationContext, dev.pocketagent.agent.RunMode.VirtualOnly)
+                "main" -> RunModePref.set(applicationContext, dev.pocketagent.agent.RunMode.Foreground)
+            }
+        }
         // F5-B: the one ledger the card and the loop share. Built here so both the session's run and ChatPage see the
         // same instance; `TaskRunHold` is how the loop reaches it without :agent knowing about Compose.
         val session = SessionHolder.get(applicationContext) {
