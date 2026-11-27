@@ -1,5 +1,10 @@
 package dev.pocketagent.appui.ui
 
+import dev.pocketagent.agent.runui.RunUiEvent
+import dev.pocketagent.agent.runui.StepUiState
+import dev.pocketagent.agent.runui.RunRequestKey
+import dev.pocketagent.agent.runui.TaskRunLedger
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -26,9 +31,9 @@ class TaskRunLedgerTest {
     )
 
     private class Recorder {
-        val sent = mutableListOf<TaskRunCommand>()
+        val sent = mutableListOf<dev.pocketagent.agent.runui.TaskRunCommand>()
         var accept = true
-        fun dispatch() = { c: TaskRunCommand ->
+        fun dispatch() = { c: dev.pocketagent.agent.runui.TaskRunCommand ->
             if (!accept) false else { sent += c; true }
         }
     }

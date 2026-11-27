@@ -1,5 +1,11 @@
 package dev.pocketagent.appui.ui
 
+import dev.pocketagent.agent.runui.RunUiEvent
+import dev.pocketagent.agent.runui.StepUiState
+import dev.pocketagent.agent.runui.ToolOutcome
+import dev.pocketagent.agent.runui.RunResult
+import dev.pocketagent.agent.runui.TaskRunPhase
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull

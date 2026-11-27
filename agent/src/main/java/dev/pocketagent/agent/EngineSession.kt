@@ -1690,21 +1690,38 @@ class EngineSession(
         plannerInput: String = text,
         origin: OwnerInputOrigin = OwnerInputOrigin.Owner, // M04: only Owner may write; see applySettings
     ) {
+        // Nothing to run: an empty line with no attachment has no goal, and queueing it would show a blank row.
+        // Checked here rather than only inside the intake rule because a drained line skips the rule.
         if (text.isBlank() && options.attachments.isEmpty()) return
-        // A run frozen on a question takes the next line as its answer: it is the reply the card asked for, not a new
-        // task to queue behind the run that is waiting for it (which would wait forever). Checked before the queue.
-        if (addUserRow && waitingFlow.value?.actions?.contains(WaitingForOwner.Action.Answer) == true) {
-            mutable.update { it.copy(rows = it.rows + Row.User(++seq, text)) }
-            answerOwner(text)
-            return
-        }
-        if (AgentLogic.rejectsSend(state.value)) {
-            // A send during a running task is queued, not refused: the running task finishes and this one starts
-            // (Mika's rule, and the reason `agent_busy` is no longer what the owner reads on this path). It also
-            // covers the approval card: that keeps asking about the task in flight, and the owner's new line waits
-            // its turn instead of being told to press stop.
-            enqueue(text.ifBlank { context.getString(R.string.attachment_only_prompt) }, QueuedSource.Explicit, options)
-            return
+        // F5: one intake rule, in `QueueIntake`, so the session cannot drift from the order that matters — an answer
+        // to a question in flight comes before "busy", because the run asking is by definition busy (H9). A line
+        // drained from the queue is already past this decision: it was queued when it was said, so re-deciding it
+        // against the state it just left could queue it again and stall the drain.
+        if (origin != OwnerInputOrigin.Queue) {
+            when (val intake = dev.pocketagent.agent.queue.QueueIntake.decide(
+                text = text,
+                hasAttachments = options.attachments.isNotEmpty(),
+                busy = AgentLogic.rejectsSend(state.value),
+                closed = closed,
+                waiting = waitingFlow.value,
+                pendingAhead = queued.value.size,
+            )) {
+                dev.pocketagent.agent.queue.SendIntake.Start -> Unit
+                dev.pocketagent.agent.queue.SendIntake.Answer -> {
+                    if (addUserRow) mutable.update { it.copy(rows = it.rows + Row.User(++seq, text)) }
+                    answerOwner(text)
+                    return
+                }
+                is dev.pocketagent.agent.queue.SendIntake.Queue -> {
+                    // A send during a running task is queued, not refused: the running task finishes and this one
+                    // starts (Mika's rule, and the reason `agent_busy` is no longer what the owner reads here). It
+                    // also covers the approval card: that keeps asking about the task in flight, and the owner's new
+                    // line waits its turn instead of being told to press stop.
+                    enqueue(text.ifBlank { context.getString(R.string.attachment_only_prompt) }, QueuedSource.Explicit, options)
+                    return
+                }
+                is dev.pocketagent.agent.queue.SendIntake.Refuse -> return
+            }
         }
         if (origin in setOf(OwnerInputOrigin.Owner, OwnerInputOrigin.Queue) && options.attachments.isEmpty()) {
             dev.pocketagent.model.ThinkingDepth.fromOwnerText(text)?.let { depth ->

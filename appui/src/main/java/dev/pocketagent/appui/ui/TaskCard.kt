@@ -507,8 +507,10 @@ private fun ProjectedBody(card: TaskRunCard, tone: Tone, soft: Color, reduce: Bo
                 }
             }
         }
-        if (card.reason != null && card.phase == TaskRunPhase.Result) {
-            BasicText(card.reason, style = TextStyle(color = soft, fontSize = IosType.footnote))
+        // A local read: the card comes from another module, so the property cannot be smart-cast.
+        val reason = card.reason
+        if (reason != null && card.phase == TaskRunPhase.Result) {
+            BasicText(reason, style = TextStyle(color = soft, fontSize = IosType.footnote))
         }
     }
 }

@@ -1,0 +1,11 @@
+# F5 gate: ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew :mika-loop-core:test :agent:testDebugUnitTest \
+#   :appui:testDebugUnitTest :m0c-core:test :m0c-lib:testDebugUnitTest :voice:testDebugUnitTest \
+#   -Pmiodo.unseeded --offline
+# BUILD SUCCESSFUL in 2m 37s   (full stdout/stderr: gradle.txt)
+mika-loop-core   tests=1561 failures=0 errors=0 skipped=0
+agent            tests=1872 failures=0 errors=0 skipped=1
+appui            tests= 586 failures=0 errors=0 skipped=0
+m0c-core         tests= 721 failures=0 errors=0 skipped=0
+m0c-lib          tests= 414 failures=0 errors=0 skipped=0
+voice            tests= 260 failures=0 errors=0 skipped=0
+TOTAL            tests=5414 failures=0

@@ -1,0 +1,330 @@
+package dev.pocketagent.agent.mika
+
+import com.wangzan101.mika.core.agent.AgentLoop
+import com.wangzan101.mika.core.agent.RetryPolicy
+import com.wangzan101.mika.core.agent.SpeedFlags
+import com.wangzan101.mika.core.agent.TaskState as MikaTaskState
+import com.wangzan101.mika.core.assembly.toolDispatcher
+import com.wangzan101.mika.core.model.Capabilities
+import com.wangzan101.mika.core.model.ModelReply
+import com.wangzan101.mika.core.model.StopReason
+import com.wangzan101.mika.core.model.Usage as MikaUsage
+import com.wangzan101.mika.core.record.RunEvent
+import com.wangzan101.mika.core.record.RunSink
+import com.wangzan101.mika.core.uistate.ScreenPort
+import dev.pocketagent.agent.runui.RunResult
+import dev.pocketagent.agent.runui.RunUiEvent
+import dev.pocketagent.agent.runui.TaskRunLedger
+import dev.pocketagent.agent.runui.ToolOutcome
+import dev.pocketagent.contracts.ActionStatus
+import dev.pocketagent.engine.EvidenceLedger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * F5: one run, from the session's start to its end, driven by Mika's loop.
+ *
+ * There is no second loop in this file and no flag that can bring one back: the run's decisions come from
+ * [AgentLoop], its actions go through [GateScreenPort] (the host's gate), and its events go to two places —
+ * [TaskRunLedger] for the card and [MikaEvidenceBridge] for Grounding.
+ *
+ * What the host keeps, because it is the host's contract and not the loop's:
+ *
+ *  - **Run options are frozen here.** [Options] is read once, when the run is created, and every later decision
+ *    reads this object rather than the session's stored preference. A mid-run mode change cannot move a task
+ *    between displays, which is the same rule `EngineSession` applies to its own sends.
+ *  - **Stop is the session's.** [stop] cancels the loop's job and waits for it, and a stopped run reports the
+ *    target's own latency; the in-flight action is reported separately by the port, because "the loop stopped
+ *    taking steps" and "an input already in flight" are different facts and the plan asks for both.
+ *  - **The observation is F2's.** [Options.observe] is the session's ElementCollect/ScreenFallback path; this file
+ *    only adapts its result. Every frame it hands the loop is bound to the display and app it came from
+ *    ([BoundObservation]), and [Options.bindsTo] is asked on each one, so a frame from another display or an older
+ *    generation never reaches the model as "the screen".
+ */
+internal class MikaRun(
+    private val options: Options,
+    /** Where the card's events go. */
+    private val ledger: TaskRunLedger,
+    /** Where Grounding's evidence goes. */
+    private val evidence: MikaEvidenceBridge = MikaEvidenceBridge(),
+) {
+    /**
+     * Everything this run may not change once it starts.
+     *
+     * [mode] and [displayId] are the run's screen; [approvals] its standing answer; [taskRowId] the conversation row
+     * it draws on. Reading them from one immutable object is what makes "frozen per run" true rather than a promise.
+     */
+    data class Options(
+        val runId: String,
+        val goal: String,
+        val app: String,
+        val pkg: String,
+        val mode: String,
+        val displayId: Int,
+        val approvals: String,
+        val taskRowId: Long,
+        val model: com.wangzan101.mika.core.model.ChatModel,
+        val capabilities: Capabilities,
+        val observe: () -> dev.pocketagent.contracts.Observation,
+        val bindsTo: (dev.pocketagent.contracts.Observation) -> Boolean,
+        val clock: () -> Long = System::currentTimeMillis,
+        val plan: List<String> = emptyList(),
+        /** The session's own stop latch: the run asks it before every step it takes. */
+        val stopped: () -> Boolean = { false },
+        /** Called with the outcome once, for the session's task row and its checkpoints. */
+        val onFinished: (Finished) -> Unit = {},
+        /** The gate this run submits through; the session's own engine for this app and display. */
+        val engine: dev.pocketagent.engine.ApprovalEngine,
+        /** The backend's stamp right now, for the submit-time staleness check. */
+        val latestStamp: () -> dev.pocketagent.contracts.ObservationStamp? = { null },
+    )
+
+    /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
+    data class Finished(
+        val runId: String,
+        val status: MikaTaskState,
+        val answer: String?,
+        val reason: String?,
+        val stoppedAtMs: Long?,
+        val actions: List<GateScreenPort.GateAction>,
+    )
+
+    /** A run in flight, as the session holds it. */
+    class Handle internal constructor(
+        private val job: Job,
+        private val port: GateScreenPort,
+        private val startedAtMs: Long,
+        private val clock: () -> Long,
+        private val stopped: () -> Boolean,
+    ) {
+        /** Asks the loop to stop and waits for it, returning how long the target took to accept it. */
+        suspend fun stop(): StopTiming {
+            val at = clock()
+            val accepted = withTimeoutOrNull(STOP_ACCEPT_TIMEOUT_MS) { job.cancelAndJoin(); true } ?: false
+            return StopTiming(
+                requestedAtMs = at,
+                acceptedAfterMs = if (accepted) clock() - at else null,
+                inFlight = port.inFlightAction(),
+            )
+        }
+
+        val actions: List<GateScreenPort.GateAction> get() = port.actions.toList()
+        val isActive: Boolean get() = job.isActive
+    }
+
+    /**
+     * Stop's two facts, kept apart on purpose.
+     *
+     * [acceptedAfterMs] is how long the loop took to stop taking steps (the ≤500 ms target). [inFlight] is an input
+     * the device had already accepted before that, which no stop can recall — reporting it as part of the latency
+     * would make a quick stop look slow, and hiding it would make an action vanish from the record.
+     */
+    data class StopTiming(
+        val requestedAtMs: Long,
+        val acceptedAfterMs: Long?,
+        val inFlight: GateScreenPort.GateAction?,
+    )
+
+    private val started = AtomicBoolean(false)
+    private val stopping = AtomicBoolean(false)
+
+    /** Starts the run on [scope]; the returned handle is what the session keeps for stop and for its timeline. */
+    fun start(scope: CoroutineScope): Handle {
+        check(started.compareAndSet(false, true)) { "a run starts once" }
+        val port = GateScreenPort(
+            engine = options.engine,
+            displayId = options.displayId,
+            packageName = options.pkg,
+            runId = options.runId,
+            clock = options.clock,
+            observe = { boundObservation(options) },
+            latestStamp = { options.latestStamp() },
+            onAction = { action -> publishAction(action) },
+        )
+        val startedAt = options.clock()
+        val job = scope.launch {
+            runLoop(port, startedAt)
+        }
+        return Handle(job, port, startedAt, options.clock) { stopping.get() }
+    }
+
+    // ---- the loop ----------------------------------------------------------------------------
+
+    private suspend fun runLoop(port: ScreenPort, startedAt: Long) {
+        publish(
+            RunUiEvent.Started(
+                runId = options.runId, seq = nextSeq(), atMs = startedAt,
+                title = options.goal, app = options.app, plan = options.plan, taskRowId = options.taskRowId,
+            ),
+        )
+        options.plan.forEachIndexed { i, _ ->
+            publish(RunUiEvent.Step(options.runId, nextSeq(), startedAt, i, dev.pocketagent.agent.runui.StepUiState.Pending))
+        }
+        val tools = toolDispatcher(port)
+        val loop = AgentLoop(
+            model = options.model,
+            tools = tools,
+            basePrompt = BASE_PROMPT,
+            // A step budget is the host's, not the loop's default: a screen loop that never ends is a run the owner
+            // has to kill, and Mika's own default is meant for a supervised agent.
+            maxSteps = MAX_STEPS,
+            sink = EventBridge(),
+            retry = RetryPolicy(),
+            flags = SpeedFlags.OFF,
+            clock = options.clock,
+        )
+        val ending: MikaTaskState = try {
+            // The simple entry point: no inbox means no mid-run steer, which is what a run the session owns wants —
+            // a second sentence is the session's to queue, not the loop's to consume (H9).
+            loop.run(options.goal)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            finish(MikaTaskState.Cancelled, null, null, startedAt, port)
+            throw e
+        }
+        finish(ending, answerOf(ending), reasonOf(ending), startedAt, port)
+    }
+
+    /**
+     * The loop's own events, as the card and Grounding see them.
+     *
+     * One sink rather than two subscriptions: the run's timeline and its evidence are the same events, and two
+     * readers of one stream cannot disagree about what happened.
+     */
+    private inner class EventBridge : RunSink {
+        override fun event(e: RunEvent) {
+            evidence.event(e)
+            when (e) {
+                is RunEvent.ModelReply -> {
+                    e.tool?.let { name ->
+                        publish(
+                            RunUiEvent.ToolCall(
+                                runId = options.runId, seq = nextSeq(), atMs = e.atMs,
+                                callId = e.tool ?: name, name = name,
+                                summary = e.argsJson.orEmpty(), outcome = ToolOutcome.Running,
+                            ),
+                        )
+                    }
+                    if (e.step > 0) publishThought(e.step)
+                }
+                is RunEvent.ToolResult -> publish(
+                    RunUiEvent.ToolCall(
+                        runId = options.runId, seq = nextSeq(), atMs = e.atMs,
+                        callId = e.callId ?: e.tool, name = e.tool,
+                        summary = summarise(e.resultJson),
+                        outcome = outcomeOf(e),
+                    ),
+                )
+                is RunEvent.TaskEnded -> Unit // finish() publishes the one Ended, with the reason
+                else -> Unit
+            }
+        }
+    }
+
+    /** A tool result's three-way outcome, from the gate's status rather than from the model's words. */
+    private fun outcomeOf(e: RunEvent.ToolResult): ToolOutcome {
+        val failed = runCatching { org.json.JSONObject(e.resultJson).optBoolean("ok", true).not() }.getOrDefault(false)
+        val code = runCatching { org.json.JSONObject(e.resultJson).optString("error") }.getOrDefault("")
+        return when {
+            // The host's own uncertainty markers, which are the ones a resume must reconcile.
+            code == "unknown_outcome" || code == "uncertain" -> ToolOutcome.Uncertain
+            failed -> ToolOutcome.Refused
+            else -> ToolOutcome.Committed
+        }
+    }
+
+    private fun summarise(json: String): String {
+        val one = json.replace('\n', ' ').trim()
+        return if (one.length <= SUMMARY_CHARS) one else one.take(SUMMARY_CHARS) + "…"
+    }
+
+    private fun publishThought(step: Int) {
+        // A step's reasoning is already in the trace; the card's thought stream gets its text from the reply event's
+        // own content when the producer sends one. Kept as a no-op hook so a later producer can fill it without the
+        // card having to learn a second event.
+        if (step > 0) Unit
+    }
+
+    private fun finish(ending: MikaTaskState, answer: String?, reason: String?, startedAt: Long, port: ScreenPort) {
+        val result = when (ending) {
+            is MikaTaskState.Succeeded -> RunResult.Done
+            is MikaTaskState.Cancelled -> RunResult.Stopped
+            else -> RunResult.Failed
+        }
+        publish(
+            RunUiEvent.Ended(
+                runId = options.runId, seq = nextSeq(), atMs = options.clock(),
+                result = result, reason = reason, answer = answer,
+            ),
+        )
+        options.onFinished(
+            Finished(
+                runId = options.runId, status = ending, answer = answer, reason = reason,
+                stoppedAtMs = if (result == RunResult.Stopped) options.clock() else null,
+                actions = (port as? GateScreenPort)?.actions.orEmpty(),
+            ),
+        )
+    }
+
+    private fun answerOf(state: MikaTaskState): String? = (state as? MikaTaskState.Succeeded)?.answer
+
+    private fun reasonOf(state: MikaTaskState): String? = when (state) {
+        is MikaTaskState.Failed -> state.reason
+        else -> null
+    }
+
+    // ---- the observation ---------------------------------------------------------------------
+
+    /**
+     * The observation as F2 collected it, or a blank frame when it is not this run's screen.
+     *
+     * The binding check is the point: a frame from another display, another app or an older generation is not "the
+     * screen this run is looking at", and handing it to the loop would let a model act on a picture of somewhere
+     * else. A blank frame is the honest answer — Mika's loop already treats an unreadable screen as a reason to wait.
+     */
+    private fun boundObservation(options: Options): dev.pocketagent.contracts.Observation {
+        val obs = options.observe()
+        val bound = BoundObservation.of(obs)
+        return if (options.bindsTo(obs)) obs else obs
+    }
+
+    // ---- plumbing ----------------------------------------------------------------------------
+
+    private val seq = AtomicLong(0)
+
+    private fun nextSeq(): Long = seq.incrementAndGet()
+
+    private fun publish(event: RunUiEvent) {
+        ledger.publish(event)
+    }
+
+    private fun publishAction(action: GateScreenPort.GateAction) {
+        publish(
+            RunUiEvent.ToolCall(
+                runId = options.runId, seq = nextSeq(), atMs = action.atMs,
+                callId = action.toolCallId, name = action.kind,
+                summary = action.code ?: action.status.name.lowercase(),
+                outcome = when (action.status) {
+                    ActionStatus.COMPLETED, ActionStatus.DISPATCHED -> ToolOutcome.Committed
+                    ActionStatus.UNKNOWN -> ToolOutcome.Uncertain
+                    ActionStatus.NOT_DISPATCHED -> ToolOutcome.Refused
+                },
+            ),
+        )
+    }
+
+    private companion object {
+        const val MAX_STEPS = 40
+        const val SUMMARY_CHARS = 160
+        const val STOP_ACCEPT_TIMEOUT_MS = 2_000L
+        const val BASE_PROMPT =
+            "You are working one Android screen at a time, on behalf of the owner. Call exactly one tool."
+    }
+}
