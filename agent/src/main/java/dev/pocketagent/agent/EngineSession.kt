@@ -2820,6 +2820,17 @@ class EngineSession(
                     },
                     // b16: the display this run is on, asked of the platform rather than the lease book.
                     displayExists = { service.displayExists(displayId) },
+                    // F2: raw→filtered→prompt, once per observation, when this build records it. `takeTrace` is the
+                    // service's one-shot hand-over of the raw tree this read came from; the prompt is the loop's own
+                    // rendering, so the third stage is what was sent rather than what someone re-derived.
+                    observeTrace = service.observeTrace.takeIf { it.enabled }?.let { sink ->
+                        dev.pocketagent.agent.display.ObserveTraceWriter(
+                            trace = sink,
+                            runId = runId,
+                            takeCaptures = { service.takeTrace() },
+                            lease = { screen.lease?.leaseId },
+                        )
+                    },
                 )
                 // d3: a cancellation is the owner's Stop, not a loop failure. Wrapping it here turned a stop into
                 // `HandedBack(ENGINE)` — the card said the engine broke while the run was simply cancelled.
@@ -3427,6 +3438,16 @@ class EngineSession(
             // Its own prefix: the first loop's journal entries must not make this loop's first action look done.
             actionIdPrefix = "vd2",
             displayExists = { engine()?.displayExists(displayId) ?: true },
+            // F2: the continuation records its observations the same way, through the same service sink.
+            observeTrace = service?.observeTrace?.takeIf { it.enabled }?.let { sink ->
+                dev.pocketagent.agent.display.ObserveTraceWriter(
+                    trace = sink,
+                    runId = runId,
+                    takeCaptures = { service.takeTrace() },
+                    // This loop is on the owner's screen: no lease.
+                    lease = { null },
+                )
+            },
         )
         val text = continuation.goalFor(
             goal,

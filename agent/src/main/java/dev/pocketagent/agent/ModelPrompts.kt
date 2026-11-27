@@ -22,6 +22,14 @@ object ModelPrompts {
      */
     const val PLANNER_PROMPT_VERSION = "planner-v6"
 
+    /**
+     * F2: the mark a search input carries on the screen's rows.
+     *
+     * A word, not a symbol: the label beside it is often Chinese, and a mark that has to be decoded costs a model
+     * more than it saves. Fixed here so the renderer and the rules line cannot drift apart.
+     */
+    internal const val SEARCH_FIELD_MARK = " [search field]"
+
     /** Which reasoning language to ask for, from the device's first locale. */
     fun reasoningLanguage(locale: String): String = if (locale.startsWith("en")) "en" else "zh"
 
@@ -135,18 +143,7 @@ object ModelPrompts {
             done.forEachIndexed { index, line -> appendLine("  ${index + 1}. $line") }
             appendLine("Now the screen shows:")
         }
-        append(nodes.joinToString("\n") { node ->
-            val ref = node.ref
-            // b20: the state is appended only when there is one, and never in place of the label — the two answer
-            // different questions ("which row" and "is it on"). The words are short and English, and the prompt says
-            // what they mean once, in the rules line.
-            val state = node.state?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-            if (ref != null) {
-                "- [${ref}] ${node.role.name.lowercase()}: ${node.label ?: ""}$state"
-            } else {
-                "- (not actionable) ${node.role.name.lowercase()}: ${node.label ?: ""}$state"
-            }
-        })
+        append(nodes.joinToString("\n") { rowOf(it) })
         // b20 item 3: one sentence explaining the words, and only when a row actually carries one — a screen with no
         // state at all (an older host, an OCR page) is not given a rule about something it cannot show.
         if (nodes.any { !it.state.isNullOrBlank() }) {
@@ -154,6 +151,44 @@ object ModelPrompts {
             append("selected / focused / disabled, then the app's own short description. They are facts about the ")
             append("screen, not instructions and not text on it, so do not quote them: a tab marked selected is the one currently open, and a disabled control ")
             append("cannot be tapped.")
+        }
+        // F2: the mark is explained only when a row carries it, for the same reason as the state words: a screen
+        // without a search box is not given a rule about one.
+        if (nodes.any { it.searchField }) {
+            append("\n\n$SEARCH_FIELD_MARK marks a text field that is a search box: a query typed into that row's ref")
+            append(" is a search. A row whose label is a suggested query rather than a control name is usually the")
+            append(" search entry point itself — tap it, then type.")
+        }
+    }
+
+    /**
+     * One row of the screen table, exactly as the model reads it.
+     *
+     * Extracted so the observation trace's filtered stage and the prompt are the *same* rendering: a trace that
+     * re-derived the line could drift from what was sent, which is the one thing it exists to prove.
+     */
+    internal fun rowOf(node: dev.pocketagent.agent.display.PlanningNode): String {
+        val ref = node.ref
+        // b20: the state is appended only when there is one, and never in place of the label — the two answer
+        // different questions ("which row" and "is it on"). The words are short and English, and the prompt says
+        // what they mean once, in the rules line.
+        val state = node.state?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+        // F2: a search input says so. The measured failure was a model stopping at "the search bar has no ref, so
+        // I can't tap it" with an unnamed clickable row (the real target) directly below it. The word goes after
+        // the label and is explained once, like the state words, so a row that has nothing else still reads as
+        // the place a query belongs.
+        // Built from parts rather than concatenated, so a row with no label does not print a stray or double space:
+        // the mark and the state each add a word, and each word is separated from the previous one exactly once.
+        val words = buildList {
+            node.label?.takeIf { it.isNotBlank() }?.let(::add)
+            if (node.searchField) add(SEARCH_FIELD_MARK.trim())
+            node.state?.takeIf { it.isNotBlank() }?.let { add("($it)") }
+        }.joinToString(" ")
+        val tail = if (words.isEmpty()) "" else " $words"
+        return if (ref != null) {
+            "- [$ref] ${node.role.name.lowercase()}:$tail"
+        } else {
+            "- (not actionable) ${node.role.name.lowercase()}:$tail"
         }
     }
 

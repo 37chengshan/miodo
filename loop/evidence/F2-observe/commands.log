@@ -1,0 +1,33 @@
+# F2 · 命令记录（全部离线，ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew … -Pmiodo.unseeded --offline）
+
+## 编译
+:m0c-lib:compileDebugKotlin                                   BUILD SUCCESSFUL
+:agent:compileDebugKotlin                                     BUILD SUCCESSFUL
+
+## 测试（最终一轮，跑在最后一次编辑之后）
+:m0c-lib:testDebugUnitTest :agent:testDebugUnitTest            BUILD SUCCESSFUL in 2m 10s
+  m0c-lib: 374 tests, 0 failures, 0 skipped
+  agent:  1651 tests, 0 failures, 1 skipped (既有 skip，非本次)
+:m0c-core:test                                                 BUILD SUCCESSFUL (Element 新增 hint/searchField 两个默认字段，向后兼容)
+
+## 新增/改动测试类
+m0c-lib  ElementCollectJdTest        19
+m0c-lib  ObserveTraceTest             7
+agent    ObserveAlignmentTest        10
+agent    ScreenFallbackTest          19
+agent    JdSearchBarPromptTest        9
+agent    ReleaseFailClosedTest        1 处断言迁移到 ElementCollect（同一不变量）
+
+## 变异（细节见 mutation.md）
+1 匿名可交互入表        → 5 红
+2 view id 当名字        → 1 红
+3 聚合读 hint           → 1 红
+4 5MB 轮转              → 1 红
+5 [search field] 标记   → 2 红
+6 降级决策              → 3 红
+7 VisionFallback lease  → 存活 → 循环侧无绑定，补 bindsTo
+7b bindsTo lease        → 1 红
+8 bindsTo stamp         → 存活 → 补“同屏上一代”用例
+8b 同上重跑             → 1 红
+9 无标签可点给 ref      → 存活 → 补用例
+10 同上重跑             → 1 红
