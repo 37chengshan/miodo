@@ -111,17 +111,18 @@ object Chrome {
      * grade no longer blows the grey page to white , so
      * the film alone keeps the pill a step lighter than the page while card edges and gradients still come through.
      */
+    private val isDark: Boolean @Composable get() = glassPalette.isDark || dev.pocketagent.appui.ui.LocalTint.current.dark
     // tt 11-23: the chrome over the chat is xiaopiao's tuned glass, unchanged (messages now scroll under it).
-    val film: Color @Composable get() = if (glassPalette.isDark) Color(0xFF2C2C2E).copy(alpha = 0.36f) else Color.White.copy(alpha = 0.30f)
+    val film: Color @Composable get() = if (isDark) Color(0xFF2C2C2E).copy(alpha = 0.36f) else Color.White.copy(alpha = 0.30f)
     /** The lit inner edge every chrome capsule had before (invisible on white, reads as glass over content). */
-    val innerRim: Color @Composable get() = Color.White.copy(alpha = if (glassPalette.isDark) 0.22f else 0.55f)
+    val innerRim: Color @Composable get() = Color.White.copy(alpha = if (isDark) 0.22f else 0.55f)
     /** Ambient halo colour ([liquidGlass]'s rim) — light only; dark separates by its hairline instead. */
-    val halo: Color @Composable get() = Color.Black.copy(alpha = if (glassPalette.isDark) 0f else 0.04f)
-    val haloRadius: Dp @Composable get() = if (glassPalette.isDark) 0.dp else 14.dp
+    val halo: Color @Composable get() = Color.Black.copy(alpha = if (isDark) 0f else 0.04f)
+    val haloRadius: Dp @Composable get() = if (isDark) 0.dp else 14.dp
     /** Hairline: dark only. */
     @Composable
     fun Modifier.chromeEdge(shape: Shape): Modifier =
-        if (glassPalette.isDark) this.border(0.5.dp, Color.White.copy(alpha = 0.12f), shape) else this
+        if (isDark) this.border(0.5.dp, Color.White.copy(alpha = 0.12f), shape) else this
 }
 
 @Composable
@@ -143,7 +144,7 @@ fun Modifier.liquidGlass(
     shadow: Dp = 0.dp,
     /** The bright rim along the edge that makes it read as glass rather than a frosted card. */
     highlight: Highlight? = GlassHighlight,
-    fallback: Color = glassPalette.card,
+    fallback: Color = Color.Unspecified,
     /**
      * Every glass surface reacts to a finger by default: a light follows the touch, the surface swells a
      * touch and tilts towards it. Panels that are only looked at (a drawer, a toast) pass [interactive] =
@@ -162,15 +163,23 @@ fun Modifier.liquidGlass(
     /** How far it tilts in 3D towards the finger, in degrees. */
     maxTilt: Float = 6f,
 ): Modifier {
-    // Below API 31 Kyant silently skips blur and lens, leaving a 10% film over raw content: unreadable. Draw the
-    // opaque fallback instead (template addition — the source app had no SDK gate).
-    if (backdrop == null || !Shaders.enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return this.clip(shape).background(fallback)
+    val dark = glassPalette.isDark || dev.pocketagent.appui.ui.LocalTint.current.dark
+    // Below API 31 or when shaders are disabled (e.g. JVM Robolectric gate shots), draw a dark/light
+    // translucent fallback with a subtle hairline instead of falling back to a hard white block.
+    if (backdrop == null || !Shaders.enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        val surface = when {
+            fallback != Color.Unspecified -> fallback
+            dark -> Color(0xD91C1C1E)
+            else -> Color(0xF0FFFFFF)
+        }
+        val edge = if (dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.06f)
+        return this.clip(shape).background(surface).border(0.5.dp, edge, shape)
+    }
     // API 31–32: blur works but there is no lens, so a clear pane is just a hole in the page. Frost it instead.
     val noLens = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
     val film = if (noLens) film.copy(alpha = maxOf(film.alpha, NoLensFilm)) else film
     val blur = if (noLens) maxOf(blur, NoLensBlur) else blur
     val reduced = rememberReducedMotion()
-    val dark = glassPalette.isDark
     val scope = rememberCoroutineScope()
     val own = rememberGlassLight()
     val active = light ?: if (interactive) own else null

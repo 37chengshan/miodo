@@ -39,7 +39,7 @@ data class Tint(
     val tertiaryFill: Color = if (dark) Color(0x3D767680) else Color(0x1F767680),
     val ring: Color = if (dark) Color.White.copy(alpha = 0.18f) else Color.Transparent,
     val blueShadow: Color = if (dark) Color.Transparent else Color(0xFF0177FD).copy(alpha = 0.22f),
-    val page: Color = if (dark) Color(0xFF05070D) else Color(0xFFF5F8FC),
+    val page: Color = if (dark) Color(0xFF05070D) else Color(0xFFEDEFF3),
     val portrait: Color = if (dark) Color(0xFF0C2748) else Color(0xFFE3EEFF),
     val bubbleShadow: Color = if (dark) Color.Transparent else Color(0xFF11191C).copy(alpha = 0.05f),
     val homeSecondary: Color = if (dark) Color(0xFF8E959A) else Color(0xFF5F676C),

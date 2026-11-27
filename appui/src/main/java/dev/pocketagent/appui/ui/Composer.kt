@@ -447,11 +447,15 @@ fun Modifier.flowingEdge(shape: androidx.compose.ui.graphics.Shape, dark: Boolea
     val glowState = animateFloatAsState(if (mode == EdgeLight.Glow) 1f else 0f, if (mode == EdgeLight.Glow) Physics.smooth() else Physics.quick(), label = "edgeGlow")
     val run by runState
     val glow by glowState
-    // The ring drifts only while the run really works; a light for typing stands still. An unlit edge asks for no frames.
+    // The ring drifts only while the run really works and the host is visible & foregrounded;
+    // covered (LocalCovered via rememberReducedMotion) or backgrounded (ON_STOP) spends 0 frames.
+    var inForeground by remember { mutableStateOf(true) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { inForeground = true }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { inForeground = false }
     val drifting by remember { androidx.compose.runtime.derivedStateOf { runState.value > 0f } }
     var turn by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    androidx.compose.runtime.LaunchedEffect(drifting, reduce) {
-        if (reduce || !drifting) return@LaunchedEffect
+    androidx.compose.runtime.LaunchedEffect(drifting, reduce, inForeground) {
+        if (reduce || !drifting || !inForeground) return@LaunchedEffect
         var last = 0L
         while (true) withFrameNanos { now -> // ambient: edge light clock
             if (last != 0L) turn = (turn + (now - last) / 1e9f * 36f) % 360f
