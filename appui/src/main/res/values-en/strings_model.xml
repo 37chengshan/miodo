@@ -4,6 +4,7 @@
     <string name="mdl_connection">Connection</string>
     <string name="mdl_pick">Choose</string>
     <string name="mdl_request_to">Requests go to %1$s</string>
+    <string name="mdl_request_default">Requests go to the selected provider’s default address</string>
     <string name="mdl_bad_address">Not a valid address; start with http:// or https://</string>
     <string name="mdl_key_footer">Stays on this phone and is not shown again after saving.</string>
     <string name="mdl_key_new_address">The address changed, so enter the key again. The old key is never sent to a new address.</string>

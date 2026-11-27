@@ -353,6 +353,7 @@
     <string name="plan_weekly">每周</string>
     <string name="plan_interval">间隔</string>
     <string name="plan_next">接下来：%s</string>
+    <string name="plan_next_header">接下来：</string>
     <string name="plan_save">保存</string>
     <string name="plan_day">日期</string>
     <string name="plan_hour">小时</string>

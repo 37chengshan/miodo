@@ -352,6 +352,7 @@
     <string name="plan_weekly">Weekly</string>
     <string name="plan_interval">Interval</string>
     <string name="plan_next">Next: %s</string>
+    <string name="plan_next_header">Next:</string>
     <string name="plan_save">Save</string>
     <string name="plan_day">Day</string>
     <string name="plan_hour">Hour</string>

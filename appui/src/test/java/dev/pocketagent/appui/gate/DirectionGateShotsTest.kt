@@ -23,8 +23,10 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
@@ -72,8 +74,10 @@ import dev.pocketagent.appui.ui.PlanEditorPage
 import dev.pocketagent.appui.ui.VoiceCallContent
 import dev.pocketagent.appui.ui.Welcome
 import dev.pocketagent.appui.ui.SchedulesPage
+import dev.pocketagent.appui.ui.formatPlanPreview
 import dev.pocketagent.appui.ui.rememberNames
 import dev.pocketagent.appui.ui.scheduleAppLabel
+import dev.pocketagent.appui.ui.shortcuts
 import dev.pocketagent.appui.ui.taskCardSubtitle
 import dev.pocketagent.appui.ui.tint
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -887,18 +891,34 @@ class DirectionGateShotsTest {
         renderSettingsSubpage("model", dark = false, shot = "direction-model-light")
         compose.onNodeWithText("模型与密钥").assertExists()
         compose.onNodeWithText("测试连接").assertExists()
+        compose.onNodeWithText("请求会发到所选服务商的默认地址").assertExists()
+        assertTrue(
+            "Unconfigured model page must not display placeholder endpoint preview URL",
+            compose.onAllNodesWithText("chat/completions", substring = true).fetchSemanticsNodes().isEmpty(),
+        )
     }
 
     @Test fun directionModelDark() {
         val bmp = renderSettingsSubpage("model", dark = true, shot = "direction-model-dark")
         val card = sampleRegion(bmp, 0.10f, 0.16f, 0.90f, 0.34f)
         assertTrue("Model page cards must stay dark in dark mode: mean=${card.mean}", card.mean < 0.30)
+        compose.onNodeWithText("请求会发到所选服务商的默认地址").assertExists()
     }
 
     @Test fun directionShortcutsLight() {
         renderSettingsSubpage("shortcuts", dark = false, shot = "direction-shortcuts-light")
         compose.onNodeWithText("快捷句").assertExists()
         compose.onNodeWithText("自动推荐填充").assertExists()
+        // Verify shortcut pill text stays strictly inside the pill with symmetric breathing room (never clipped/touching right edge).
+        shortcuts("zh").take(3).forEach { s ->
+            val pillBounds = compose.onNodeWithTag("shortcut_pill_${s.key}").getUnclippedBoundsInRoot()
+            val textBounds = compose.onNodeWithTag("shortcut_pill_text_${s.key}", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            assertTrue("Pill text '${s.app}' left must stay inside pill", textBounds.left >= pillBounds.left + 8.dp)
+            assertTrue(
+                "Pill text '${s.app} ${s.action}' right (${textBounds.right}) must leave >= 8dp padding before pill right (${pillBounds.right})",
+                textBounds.right <= pillBounds.right - 8.dp,
+            )
+        }
     }
 
     @Test fun directionShortcutsDark() {
@@ -912,10 +932,22 @@ class DirectionGateShotsTest {
         compose.onNodeWithText("新建定时任务").assertExists()
         compose.onNodeWithText("淘宝").assertExists()
         compose.onNodeWithText("淘").assertExists()
+        compose.onNodeWithText("接下来：", substring = true).assertExists()
         assertTrue(
             "PlanEditorPage icon must never fall back to package-name initial 'c'",
             compose.onAllNodesWithText("c").fetchSemanticsNodes().isEmpty(),
         )
+    }
+
+    @Test fun planPreviewNeverSplitsTimeAcrossLines() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val zone = java.time.ZoneId.systemDefault()
+        val base = java.time.ZonedDateTime.now(zone).toLocalDate().plusDays(1).atTime(8, 30).atZone(zone)
+        val runs = listOf(0L, 1L, 2L).map { base.plusDays(it).toInstant().toEpochMilli() }
+        val formatted = formatPlanPreview(ctx, runs)
+        val lines = formatted.lines()
+        assertTrue("Multi-run preview should render header + one run per line, got: $formatted", lines.size == 4)
+        assertTrue("Each run line should be bulleted", lines.drop(1).all { it.startsWith("· ") })
     }
 
     @Test fun directionPlanEditorDark() {
