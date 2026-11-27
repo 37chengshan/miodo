@@ -1,0 +1,17 @@
+# F8-FILE: JUnit results (the gate run, whole suites)
+
+| module | suites | tests | failures | errors | skipped |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| :agent | 208 | 1681 | 0 | 0 | 1 |
+| :appui | 86 | 506 | 0 | 0 | 0 |
+
+The new file-sandbox suites:
+
+| suite | tests | failures |
+| --- | ---: | ---: |
+| dev.pocketagent.agent.display.FileToolsInPlannerTest | 8 | 0 |
+| dev.pocketagent.agent.files.DocumentTreeTest | 20 | 0 |
+| dev.pocketagent.agent.files.FileSandboxTest | 20 | 0 |
+| dev.pocketagent.agent.files.FileToolsTest | 11 | 0 |
+| dev.pocketagent.agent.files.FolderGrantStoreTest | 9 | 0 |
+| dev.pocketagent.appui.gate.FoldersPageGateTest | 8 | 0 |

@@ -55,7 +55,7 @@ class PrefsPlanner(context: Context) : dev.pocketagent.agent.Planner {
         dev.pocketagent.agent.LlmPlanner(app, names = names).plan(userText, context)
 }
 
-private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Appearance, Approval, Setup, About, RunMode, Pairing, Live, Schedules, Care }
+private enum class SettingsPage { Main, Names, Model, Voice, Call, Shortcuts, Appearance, Approval, Setup, About, RunMode, Pairing, Live, Schedules, Care, Folders }
 
 @Composable
 fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boolean = false, startAtPairing: Boolean = false, startAt: String? = null) {
@@ -64,7 +64,7 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
         "model" -> SettingsPage.Model; "voice" -> SettingsPage.Voice; "pairing" -> SettingsPage.Pairing
         "approval" -> SettingsPage.Approval; "appearance" -> SettingsPage.Appearance; "schedules" -> SettingsPage.Schedules
         "shortcuts" -> SettingsPage.Shortcuts; "live" -> SettingsPage.Live
-        "care" -> SettingsPage.Care; "runmode" -> SettingsPage.RunMode; else -> null
+        "care" -> SettingsPage.Care; "runmode" -> SettingsPage.RunMode; "folders" -> SettingsPage.Folders; else -> null
     }
     val start = asked ?: if (startAtModel) SettingsPage.Model else if (startAtPairing) SettingsPage.Pairing else SettingsPage.Main
     // A real stack (tt 11-23): Setup → Model and back lands on Setup again, not on the main list. Opened straight at a
@@ -94,6 +94,9 @@ fun SettingsScreen(onClose: () -> Unit, onWelcome: () -> Unit, startAtModel: Boo
             SettingsPage.Pairing -> PairingPage(back)
             SettingsPage.Live -> LiveViewPage(back)
             SettingsPage.Care -> CarePage(back)
+            // F8-FILE: the granted folders. Its own page under Setup rather than a new top-level entry: a folder is
+            // part of "what this assistant may touch", which is the section the page lives in.
+            SettingsPage.Folders -> FoldersPage(back)
             SettingsPage.Schedules -> SchedulesPage(dev.pocketagent.appui.SessionHolder.session?.scheduled, back)
         } }
     }
@@ -148,7 +151,13 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
             SettingRow(stringResource(R.string.pair_title), value = pairingStateText(link),
                 valueColor = if (link is dev.pocketagent.m0c.display.DebugConnectionState.Ready) t.green else t.amberInk, onClick = { go(SettingsPage.Pairing) })
             SettingRow(stringResource(R.string.live_view), value = stringResource(R.string.live_fps_value, fps), onClick = { go(SettingsPage.Live) })
-            SettingRow(stringResource(R.string.care_title), last = true, onClick = { go(SettingsPage.Care) })
+            SettingRow(stringResource(R.string.care_title), onClick = { go(SettingsPage.Care) })
+            // F8-FILE: how many folders the agent may read from, and the way to add or revoke one.
+            val folders = remember { dev.pocketagent.appui.folders.FolderHolder.grants }
+            val folderCount = remember(folders) { runCatching { folders?.grants()?.size ?: 0 }.getOrDefault(0) }
+            SettingRow(stringResource(R.string.settings_folders),
+                value = if (folderCount == 0) stringResource(R.string.folders_none) else folderCount.toString(),
+                last = true, onClick = { go(SettingsPage.Folders) })
         }
         Section {
             SettingRow(stringResource(R.string.settings_welcome_again), onClick = onWelcome)

@@ -219,6 +219,11 @@
     <string name="agent_wait_result_unknown">I can\'t tell whether the last step happened, so I won\'t repeat it.</string>
     <string name="agent_wait_main_display_fallback">There was no hidden screen, so this runs on your screen.</string>
     <string name="agent_wait_vision_unavailable">This page can\'t be read, and the visual fallback isn\'t available.</string>
+    <string name="agent_file_write_ask">May I %2$s the file %1$s?\n\n%3$s%4$s</string>
+    <string name="agent_file_write_more">… (%1$s more characters)</string>
+    <string name="agent_file_write_create">create</string>
+    <string name="agent_file_write_replace">replace the contents of</string>
+    <string name="agent_file_write_append">add to the end of</string>
     <!-- M04b: the second batch's replies and value words. -->
     <string name="agent_settings_get_line">Current %1$s: %2$s.</string>
     <string name="agent_settings_set_line">%1$s is now %2$s.</string>

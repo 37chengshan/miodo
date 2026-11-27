@@ -28,4 +28,7 @@ internal fun engineSession(
     // M04: one settings port for the process. The host wires navigation later by setting its
     // `openPage`; until then an open request fails honestly instead of pretending.
     settingsPort = AppSettings.port ?: AppSettingsPort(app).also { AppSettings.port = it },
+    // F8-FILE: the granted folders, built once per process (see FolderHolder). A null here would be a build with no
+    // documents provider: the four file tools are then not offered, and nothing in the loop can reach a provider.
+    folders = runCatching { dev.pocketagent.appui.folders.FolderHolder.install(app) }.getOrNull(),
 )

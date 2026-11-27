@@ -332,12 +332,17 @@ class MainActivity : ComponentActivity() {
             ) {
                 val prefs = remember { getSharedPreferences("app", MODE_PRIVATE) }
                 var welcomed by remember { mutableStateOf(prefs.getBoolean("welcomed", false) || intent.getBooleanExtra("skipWelcome", false)) }
-                var settings by remember { mutableStateOf(intent.getStringExtra("page") in setOf("settings", "model", "pairing")) }
+                // F8-FILE: "folders" opens the granted-folder page directly (a notification or a debug deep link).
+                var settings by remember { mutableStateOf(intent.getStringExtra("page") in setOf("settings", "model", "pairing", "folders")) }
                 // Settings opened to fix the model (or by the debug deep link) starts on the model page.
                 var settingsAtModel by remember { mutableStateOf(intent.getStringExtra("page") == "model") }
                 var drawer by remember { mutableStateOf(intent.getStringExtra("page") == "drawer") }
                 // M04: "打开模型设置" from a sentence lands on that page; back from it closes settings again.
                 var settingsStart by remember { mutableStateOf<String?>(null) }
+                // A page asked for by the intent lands where it asked, the same way a sentence's deep link does.
+                LaunchedEffect(Unit) {
+                    intent.getStringExtra("page")?.takeIf { it == "folders" }?.let { settingsStart = it }
+                }
                 DisposableEffect(Unit) {
                     val port = dev.pocketagent.appui.settings.AppSettings.port
                     port?.openPage = { page -> settingsStart = page.wire; drawer = false; settings = true }

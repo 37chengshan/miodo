@@ -632,6 +632,23 @@ enum class TextKey {
     WaitResultUnknown,
     WaitMainDisplayFallback,
     WaitVisionUnavailable,
+
+    /**
+     * F8-FILE: the question before a file is written.
+     *
+     * `%1$s` the path, `%2$s` the mode (create/replace/append), `%3$s` the beginning of the text, `%4$s` the
+     * [FileWriteMore] line — or empty when the preview is the whole file. Strings rather than numbers in every slot
+     * because a card is copy: the count is already formatted by the time it arrives.
+     */
+    FileWriteAsk,
+
+    /** "… (%1$s more characters)" — the tail of [FileWriteAsk]'s preview, or absent when there is no more. */
+    FileWriteMore,
+
+    /** The three things a write can be, as the card's verb: create / replace / append. */
+    FileWriteCreate,
+    FileWriteReplace,
+    FileWriteAppend,
 }
 
 /**

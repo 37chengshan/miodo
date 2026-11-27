@@ -219,6 +219,11 @@
     <string name="agent_wait_result_unknown">上一步不确定有没有生效，我不会重复它。</string>
     <string name="agent_wait_main_display_fallback">没有隐藏屏幕，这一单在你的屏幕上跑。</string>
     <string name="agent_wait_vision_unavailable">这个页面读不到，看图兜底也不可用。</string>
+    <string name="agent_file_write_ask">可以%2$s这个文件吗：%1$s\n\n%3$s%4$s</string>
+    <string name="agent_file_write_more">…（还有 %1$s 个字符）</string>
+    <string name="agent_file_write_create">新建</string>
+    <string name="agent_file_write_replace">覆盖</string>
+    <string name="agent_file_write_append">追加到</string>
     <!-- M04b: the second batch's replies and value words. -->
     <string name="agent_settings_get_line">现在的%1$s：%2$s。</string>
     <string name="agent_settings_set_line">已设置%1$s：%2$s。</string>

@@ -1,0 +1,48 @@
+# F8-FILE: commands run in this task
+
+All of them ran offline, with `-Pmiodo.unseeded`, against the fake model / the JVM harness. No real endpoint was
+called, no key was read, printed or written, and nothing was pushed.
+
+## Baseline (before any change)
+
+```sh
+ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew :agent:testDebugUnitTest -Pmiodo.unseeded --offline
+```
+exit 0 — the suite the task starts from is green.
+
+## The gate command (both modules, whole suites)
+
+```sh
+ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew :agent:testDebugUnitTest :appui:testDebugUnitTest -Pmiodo.unseeded --offline
+```
+exit 0 — see `gradle-final.log` and `junit.txt`.
+
+## Compile-only loops while building
+
+```sh
+ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew :agent:compileDebugKotlin -Pmiodo.unseeded --offline
+ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew :agent:compileDebugKotlin :appui:compileDebugKotlin -Pmiodo.unseeded --offline
+ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew :appui:compileDebugUnitTestKotlin -Pmiodo.unseeded --offline
+```
+
+## The new tests on their own
+
+```sh
+ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew :agent:testDebugUnitTest \
+  --tests 'dev.pocketagent.agent.files.*' --tests 'dev.pocketagent.agent.display.FileToolsInPlannerTest' \
+  -Pmiodo.unseeded --offline
+
+ANDROID_HOME=/Users/cc/Library/Android/sdk ./gradlew :appui:testDebugUnitTest \
+  --tests 'dev.pocketagent.appui.gate.FoldersPageGateTest' -Pmiodo.unseeded --offline
+```
+
+## Mutations
+
+`python3 /tmp/f8-mutate.py [M…]` — 15 cases, one source edit each, the file tests after every one, the file restored in
+a `finally`. Results in `mutations.txt`; the human-readable table is `mutations.md`.
+
+## Blocked / not run
+
+- No device run: `ResolverGrants` / `ResolverDocuments` need a phone with a documents provider. The rules above them
+  are covered by `FakeDocuments`; the platform adapter itself has no device evidence yet (stated in REPORT.md).
+- No real model: the task requires fake models and replay only.
