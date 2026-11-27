@@ -63,12 +63,28 @@ class AesGcmCrypto(private val key: SecretKey = generate()) : SecretCrypto {
     }
 }
 
-/** The tar.bz2 the release publishes: one top-level directory holding the two files. */
-fun tarBz2(entries: Map<String, ByteArray>, root: String = "sherpa-onnx-sense-voice-fixture"): ByteArray {
+/**
+ * The tar.bz2 the release publishes: one top-level directory holding the two files.
+ *
+ * CI-DEFLAKE-2: the entries carry a **fixed** modification time. Without one, commons-compress stamps each entry
+ * with "now" rounded down to the second, so two builds of the same content a second apart differ in the tar
+ * header — and bzip2 turns that into a different *length* (810 vs 812 bytes observed here, 806 vs 810 on CI). The
+ * downloader test declares the archive's size from one call and serves the bytes of another, so the download was
+ * judged "下载不完整" on a size that never had anything to do with the code under test. A fixture has to be the same
+ * bytes every time it is built; nothing else in these tests depends on a build time.
+ */
+fun tarBz2(
+    entries: Map<String, ByteArray>,
+    root: String = "sherpa-onnx-sense-voice-fixture",
+    modifiedAt: Long = 1_700_000_000_000L,
+): ByteArray {
     val tarOut = ByteArrayOutputStream()
     TarArchiveOutputStream(tarOut).use { tar ->
         for ((name, bytes) in entries) {
-            val entry = TarArchiveEntry("$root/$name").apply { size = bytes.size.toLong() }
+            val entry = TarArchiveEntry("$root/$name").apply {
+                size = bytes.size.toLong()
+                modTime = java.util.Date(modifiedAt)
+            }
             tar.putArchiveEntry(entry)
             tar.write(bytes)
             tar.closeArchiveEntry()

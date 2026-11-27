@@ -263,6 +263,12 @@ class RealCallController(
         if (!gate.consume(target, answer)) return
         windowOpen = false
         pending = null
+        // CI-DEFLAKE: a button ends the question. The conversation's own window was opened by the prompt and is
+        // closed by a *phrase* or by its budget; a tap never told it, so the round coroutine sat in `awaitConfirm`
+        // for the remaining 3 s and every button press froze the panel on the card until then (on CI, long enough
+        // for `aDenyButtonAlsoDeniesExactlyOnce` to time out). Closing it here makes the tap end the round the same
+        // way the phrase does.
+        conversation.closeConfirmWindow()
         when (answer) {
             ConfirmAnswer.CONFIRMED -> synchronized(publishLock) {
                 // The latch is raised **before** this block publishes, and the publication happens in the same

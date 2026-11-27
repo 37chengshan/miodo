@@ -259,4 +259,25 @@ class ModelDownloaderTest {
         server.takeRequest(5, TimeUnit.SECONDS) // the original request that got the 302
         assertEquals("/real/model.int8.onnx", server.takeRequest(5, TimeUnit.SECONDS)!!.path)
     }
+
+    /**
+     * CI-DEFLAKE-2: the tar.bz2 fixture is the same bytes every time it is built.
+     *
+     * The archive tests declare the download's size and checksum from one `tarBz2()` call and serve the bytes of
+     * another. Without a fixed entry modification time commons-compress stamps each entry with "now" rounded down to
+     * the second, so a build a second later differs in the tar header — and bzip2 turns that into a different
+     * *length* (810 vs 812 bytes measured here; CI saw 806 against a declared 810). The downloader then failed a
+     * correct download with "下载不完整", which named neither the fixture nor the clock. This pins what the other
+     * archive tests assume: two builds, one second apart, are byte-identical.
+     */
+    @Test
+    fun theArchiveFixtureIsTheSameBytesEveryTimeItIsBuilt() {
+        val first = archiveBytes()
+        // Cross the second boundary: the tar header's mtime has one-second resolution, so this is the smallest wait
+        // that can show the difference the missing timestamp caused.
+        Thread.sleep(1_100)
+        val second = archiveBytes()
+
+        assertArrayEquals("a fixture with a build time is not a fixture", first, second)
+    }
 }

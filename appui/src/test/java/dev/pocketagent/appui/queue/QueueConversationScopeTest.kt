@@ -169,6 +169,48 @@ class QueueConversationScopeTest {
         }
     }
 
+    /**
+     * CI-DEFLAKE-2: constructing a session must not throw, on any thread, before its fields exist.
+     *
+     * `queued` used to be mirrored by a collector started from an `also {}` on the mirror's own initialiser. On a
+     * Main thread `Dispatchers.Main.immediate` runs that `launch` inline, before the field is assigned, so the
+     * collector called `publishQueued` through a null field: `NullPointerException`, the collector dies, and the
+     * stack trace lands in the test log rather than in a verdict. Every CI report of `PlanAppPinningTest` carried
+     * four of those traces and one of the suite's assertions still read `queued` as `[]`.
+     *
+     * A coroutine's exception is not the test's: it goes to the thread's uncaught handler and the test passes. So
+     * this test watches for it while it builds the session, which is the whole window the bug lived in.
+     */
+    @Test
+    fun buildingASessionDoesNotThrowOnItsOwnQueue() {
+        val thrown = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, error -> thrown += error }
+        try {
+            val session = EngineSession(context, Idle(), clock = { 1_000L })
+            try {
+                settle()
+                assertEquals("a session shows its own (empty) queue", emptyList<QueuedFollowUp>(), session.queued.value)
+            } finally {
+                session.close()
+            }
+            // Main-dispatcher coroutines run on Robolectric's looper thread, whose handler is the one above.
+            settle()
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous)
+        }
+
+        assertEquals("the session's queue must have no throwable: $thrown", emptyList<Throwable>(), thrown)
+    }
+
+    /** The session's collectors are coroutines on the main looper; under Robolectric they run when it is pumped. */
+    private fun settle() {
+        repeat(20) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+    }
+
     @Test
     fun aNewConversationKeepsThePlansPendingRun() {
         // Reset drops this conversation's typed lines but must not throw away a plan's pending run.

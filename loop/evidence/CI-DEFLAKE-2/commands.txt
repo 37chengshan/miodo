@@ -1,0 +1,30 @@
+# CI-DEFLAKE-2 命令记录
+# 环境：macOS arm64, 8 核, JDK 17.0.19 (Corretto), ANDROID_HOME=/Users/cc/Library/Android/sdk
+# 全程 --offline -Pmiodo.unseeded；不读任何密钥文件，不调真实模型。
+
+## 1. 取 CI 证据（run 45977535499, PR #1 chore/github-setup）
+gh api repos/37chengshan/miodo/actions/runs/45977535499/jobs --jq '.jobs[] | {name,conclusion,id}'
+gh api repos/37chengshan/miodo/actions/jobs/140432927087/logs > ci/job.log
+gh api repos/37chengshan/miodo/actions/runs/45977535499/artifacts --jq '.artifacts[] | {name,id}'
+gh api repos/37chengshan/miodo/actions/artifacts/15188671365/zip > reports.zip
+unzip -o reports.zip -d reports
+# 两个失败类的 XML 收进 ci/test-reports/
+
+## 2. 探针（临时，已删）
+./gradlew :appui:testDebugUnitTest --tests '*ScratchQueueProbeTest*' -Pmiodo.unseeded --offline --rerun
+./gradlew :voice:testDebugUnitTest --tests '*ScratchArchiveProbe*' -Pmiodo.unseeded --offline --rerun
+# 输出抄在 probes/README.md
+
+## 3. 变异（每次先备份，跑完恢复）
+./gradlew :appui:testDebugUnitTest --tests '*QueueConversationScopeTest.buildingASessionDoesNotThrowOnItsOwnQueue' ... > mutations/mut1-npe.log
+./gradlew :voice:testDebugUnitTest --tests '*ModelDownloaderTest.theArchiveFixtureIsTheSameBytesEveryTimeItIsBuilt' ... > mutations/mut2-tar-mtime.log
+./gradlew :appui:testDebugUnitTest --tests '*PlanAppPinningTest*' ... > mutations/mut3-unheld-session.log
+
+## 4. CI 条件循环（30 次/类，2 workers，8 个忙循环压满 CPU）
+bash loop/evidence/CI-DEFLAKE-2/loop30.sh
+# planapp PASS=30 FAIL=0 / queue PASS=30 FAIL=0 / downloader PASS=30 FAIL=0
+
+## 5. CI 的完整命令
+./gradlew --continue -Pmiodo.unseeded --offline \
+  :mika-loop-core:test :m0c-core:test :m0c-lib:testDebugUnitTest \
+  :agent:testDebugUnitTest :appui:testDebugUnitTest :voice:testDebugUnitTest
