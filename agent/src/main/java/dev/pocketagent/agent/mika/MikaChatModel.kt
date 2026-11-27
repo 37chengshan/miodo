@@ -1,0 +1,292 @@
+package dev.pocketagent.agent.mika
+
+import com.wangzan101.mika.core.model.Capabilities
+import com.wangzan101.mika.core.model.ChatModel
+import com.wangzan101.mika.core.model.Message
+import com.wangzan101.mika.core.model.ModelError
+import com.wangzan101.mika.core.model.ModelReply
+import com.wangzan101.mika.core.model.Part
+import com.wangzan101.mika.core.model.Role
+import com.wangzan101.mika.core.model.StreamingChatModel
+import com.wangzan101.mika.core.model.ToolSpec as MikaToolSpec
+import com.wangzan101.mika.core.model.Usage as MikaUsageType
+import dev.pocketagent.llm.ChatClient
+import dev.pocketagent.llm.ChatRequest
+import dev.pocketagent.llm.LlmError
+import dev.pocketagent.llm.Message as WireMessage
+import dev.pocketagent.llm.Part as WirePart
+import dev.pocketagent.llm.StopReason as WireStop
+import dev.pocketagent.llm.ToolCall as WireToolCall
+import dev.pocketagent.llm.ToolSpec as WireToolSpec
+import dev.pocketagent.llm.Turn as WireTurn
+import dev.pocketagent.llm.TurnListener
+import java.util.Base64
+import kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * F3: the bridge from this repo's [ChatClient] to Mika's [ChatModel].
+ *
+ * What it must preserve, and why each one is here rather than "handled elsewhere":
+ *
+ *  - **Roles, tool-call ids, result order.** Mika's [Message]/[Part] maps 1:1 onto [WireMessage]. A tool call keeps
+ *    its provider id and its raw `argumentsJson` (never re-encoded, so a provider's own fragment assembly survives),
+ *    and every [Part.ToolResult] becomes one `role: tool` message carrying the *same* `tool_call_id`. Mika writes
+ *    one tool message per assistant reply with the results in call order; the wire needs that same order, so nothing
+ *    is sorted or merged here.
+ *  - **Attachment MIME.** [Part.Image] holds base64 plus a MIME string; [WirePart.Image] holds bytes plus the same
+ *    string, byte-for-byte. No re-encode, no format sniffing.
+ *  - **Thinking depth.** `reasoning_effort` is decided once, in
+ *    [ProviderClients][dev.pocketagent.llm.ProviderClients], from `ModelSettings.thinkingDepth`. Adding it again
+ *    here would give one request two owners of the same field, and the transport already keeps that field's refusal
+ *    memory and its single 400 fallback.
+ *  - **One retry layer only.** `ModelCaller` owns logical retries (`RetryPolicy`); this adapter never sleeps, never
+ *    re-sends, and therefore cannot multiply an adapter back-off by a loop retry. `ChatRequest.timeoutMs` is the
+ *    whole-call budget the transport enforces across its own attempts, so every logical retry starts from a fresh
+ *    budget rather than inheriting a half-spent one.
+ *  - **Stop.** [cancel] cancels the call in flight. After the loop's coroutine is cancelled no `complete` is reached,
+ *    so no request follows a Stop; the transport's own `cancel()` is what guarantees the socket goes away.
+ *  - **Effective output only.** [Attempt.firstEffectiveAt] is set by a non-empty text or reasoning piece — never by
+ *    an SSE keepalive, a `role`-only delta, an empty `choices: []` usage chunk, or an empty content piece (see
+ *    `OkHttpChatClient`, which delivers all of those either not at all or as an empty string). A tool-call fragment
+ *    deliberately does *not* start the clock: the listener callback carries no payload, so a provider sending an
+ *    empty `tool_calls:[{"index":0}]` packet would otherwise be indistinguishable from real output — that is exactly
+ *    the "keepalive counted as the first token" defect the TIME01 fixture exists to catch.
+ */
+class MikaChatModel(
+    private val client: ChatClient,
+    /** The provider model id; recorded only. */
+    override val name: String,
+    private val caps: Capabilities,
+    /** Whole-call budget handed to the transport, its own retries included. */
+    private val timeoutMs: Long = 60_000,
+    /** Whether this client's provider streams SSE. A non-streaming provider is asked for one whole reply. */
+    private val streams: Boolean = false,
+    /** Every non-empty visible text piece, for the UI's live line. The loop never reads this. */
+    private val onVisibleText: ((String) -> Unit)? = null,
+    /** One row per logical call; [MikaEvidenceBridge] writes it into the model trace. */
+    private val onEvent: (MikaTraceEvent) -> Unit = {},
+    /** Which run, turn and attempt this call belongs to. */
+    private val context: () -> MikaRunContext = { MikaRunContext.NONE },
+    private val now: () -> Long = System::currentTimeMillis,
+) : StreamingChatModel {
+
+    override val capabilities: Capabilities get() = caps
+
+    @Volatile private var inFlight: dev.pocketagent.llm.PendingTurn? = null
+
+    override suspend fun complete(system: String, messages: List<Message>, tools: List<MikaToolSpec>): ModelReply =
+        send(system, messages, tools, onText = null)
+
+    override suspend fun completeStreaming(
+        system: String, messages: List<Message>, tools: List<MikaToolSpec>, onText: (String) -> Unit,
+    ): ModelReply = send(system, messages, tools, onText)
+
+    /** Stops the call in flight; `ModelCaller` then sees the cancellation and the loop ends without another request. */
+    fun cancel() {
+        inFlight?.cancel()
+    }
+
+    private suspend fun send(
+        system: String,
+        messages: List<Message>,
+        tools: List<MikaToolSpec>,
+        onText: ((String) -> Unit)?,
+    ): ModelReply {
+        val where = context()
+        val startedAt = now()
+        val attempt = Attempt()
+        val request = ChatRequest(
+            model = name,
+            messages = toWire(system, messages),
+            tools = tools.map { WireToolSpec(it.name, it.description, it.parametersJsonSchema) },
+            stream = streams,
+            timeoutMs = timeoutMs,
+            // Every step of the screen loop is supposed to be an action; a prose turn spends the step.
+            requireToolUse = tools.isNotEmpty(),
+        )
+        val pending = try {
+            client.start(request, attempt.listener(onText))
+        } catch (e: LlmError) {
+            val failure = toMikaError(e)
+            record(where, attempt, startedAt, null, failure)
+            throw failure
+        }
+        inFlight = pending
+        val turn: WireTurn = try {
+            pending.await()
+        } catch (e: LlmError) {
+            val failure = toMikaError(e)
+            record(where, attempt, startedAt, null, failure)
+            throw failure
+        } catch (e: CancellationException) {
+            // A Stop is not a provider fault: no evidence row claims an error, and nothing is retried.
+            record(where, attempt, startedAt, null, null)
+            throw e
+        } finally {
+            inFlight = null
+        }
+        val reply = toMikaReply(turn)
+        record(where, attempt, startedAt, reply, null, turn)
+        return reply
+    }
+
+    private fun record(
+        where: MikaRunContext,
+        attempt: Attempt,
+        startedAt: Long,
+        reply: ModelReply?,
+        failure: ModelError?,
+        turn: WireTurn? = null,
+    ) {
+        val calls = reply?.parts.orEmpty().filterIsInstance<Part.ToolCall>()
+        onEvent(
+            MikaTraceEvent(
+                runId = where.runId,
+                turn = where.turn,
+                phase = where.phase,
+                attempt = where.attempt,
+                model = name,
+                // Relative to this call's own start, so a retry's row cannot borrow the previous attempt's clock.
+                firstTokenMs = attempt.firstEffectiveAt?.let { it - startedAt },
+                durationMs = now() - startedAt,
+                reasoning = reply?.parts.orEmpty().filterIsInstance<Part.Thinking>().joinToString("") { it.text }
+                    .takeIf { it.isNotEmpty() } ?: attempt.reasoning.toString().takeIf { it.isNotEmpty() },
+                reply = reply?.parts.orEmpty().filterIsInstance<Part.Text>().joinToString("") { it.text }
+                    .takeIf { it.isNotEmpty() } ?: attempt.text.toString().takeIf { it.isNotEmpty() },
+                toolCalls = calls.map { MikaToolCall(it.id, it.name, it.argsJson) },
+                callIds = calls.map { it.id },
+                usage = reply?.usage?.let {
+                    MikaUsage(it.inputTokens, it.outputTokens, it.cachedInputTokens, it.reasoningTokens)
+                },
+                error = failure?.let { it::class.simpleName },
+                httpAttempts = turn?.attempts ?: 0,
+            ),
+        )
+    }
+
+    /** What this call actually produced before it finished. */
+    private inner class Attempt {
+        val text = StringBuilder()
+        val reasoning = StringBuilder()
+
+        /** When the first *effective* piece arrived; null means the provider never sent output we could see. */
+        var firstEffectiveAt: Long? = null
+
+        private fun mark() {
+            if (firstEffectiveAt == null) firstEffectiveAt = now()
+        }
+
+        fun listener(onText: ((String) -> Unit)?): TurnListener = object : TurnListener {
+            override fun onReasoning(piece: String) {
+                // An empty piece is the transport's way of saying "nothing yet"; it is not output.
+                if (piece.isEmpty()) return
+                mark()
+                reasoning.append(piece)
+            }
+
+            override fun onText(piece: String) {
+                if (piece.isEmpty()) return
+                mark()
+                text.append(piece)
+                onText?.invoke(piece)
+                onVisibleText?.invoke(piece)
+            }
+
+            // Deliberately not [mark]: see the class comment on tool-call fragments and empty packets.
+            override fun onToolDelta() {}
+        }
+    }
+
+    private fun toMikaReply(turn: WireTurn): ModelReply {
+        val parts = mutableListOf<Part>()
+        turn.text?.takeIf { it.isNotEmpty() }?.let { parts += Part.Text(it) }
+        turn.reasoning?.takeIf { it.isNotEmpty() }?.let { parts += Part.Thinking(it) }
+        turn.toolCalls.forEach { parts += Part.ToolCall(it.id, it.name, it.argumentsJson) }
+        val stop = when (turn.stop) {
+            WireStop.ToolUse -> com.wangzan101.mika.core.model.StopReason.ToolUse
+            WireStop.EndTurn -> com.wangzan101.mika.core.model.StopReason.EndTurn
+            WireStop.MaxTokens -> com.wangzan101.mika.core.model.StopReason.MaxTokens
+            is WireStop.Unknown, WireStop.ContentFilter -> com.wangzan101.mika.core.model.StopReason.Other
+        }
+        return ModelReply(parts, stop, turn.usage?.let {
+            MikaUsageType(it.inputTokens, it.outputTokens, it.cachedInputTokens, it.reasoningTokens)
+        })
+    }
+
+    /**
+     * Renames types and expands Mika's one-message-per-reply tool results into one wire message per result.
+     *
+     * A Mika tool message may hold several [Part.ToolResult] (one per call the reply made); Chat Completions needs
+     * one message per result, in call order, so they are unrolled here. The grouping is preserved, never reordered.
+     */
+    private fun toWire(system: String, messages: List<Message>): List<WireMessage> {
+        val out = ArrayList<WireMessage>(messages.size + 1)
+        if (system.isNotEmpty()) out += WireMessage.System(system)
+        for (m in messages) {
+            when (m.role) {
+                Role.System -> out += WireMessage.System(m.parts.filterIsInstance<Part.Text>().joinToString("") { it.text })
+                Role.User -> out += WireMessage.User(m.parts.map(::toWirePart))
+                Role.Assistant -> out += WireMessage.Assistant(
+                    m.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }.takeIf { it.isNotEmpty() },
+                    m.parts.filterIsInstance<Part.ToolCall>().map { WireToolCall(it.id, it.name, it.argsJson) },
+                )
+                Role.Tool -> m.parts.filterIsInstance<Part.ToolResult>().forEach {
+                    out += WireMessage.ToolResult(it.callId, it.content)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun toWirePart(part: Part): WirePart = when (part) {
+        is Part.Text -> WirePart.Text(part.text)
+        is Part.Image -> WirePart.Image(Base64.getDecoder().decode(part.pngBase64), part.mime)
+        // Only user messages reach here; a thinking part or a call in one is not a thing the wire can carry, so it
+        // becomes text rather than being silently dropped.
+        is Part.Thinking -> WirePart.Text(part.text)
+        is Part.ToolCall -> WirePart.Text(part.argsJson)
+        is Part.ToolResult -> WirePart.Text(part.content)
+    }
+
+    companion object {
+        /**
+         * The transport's failure classes as Mika's, which is what decides retry, failover and the user-facing reason.
+         *
+         * A 429 keeps `retryAfterMs = null` on purpose: the transport has already honoured `Retry-After` for its own
+         * attempts, and a second back-off computed from the same header is the multiplication F3 removes.
+         */
+        fun toMikaError(e: LlmError, model: String = ""): ModelError = when (e) {
+            is LlmError.Http -> when (e.code) {
+                401, 403 -> ModelError.Auth()
+                402 -> ModelError.QuotaExceeded()
+                404 -> ModelError.ModelNotFound(model)
+                408 -> ModelError.Network(java.io.InterruptedIOException("HTTP 408"))
+                413 -> ModelError.ContextTooLong()
+                429 -> ModelError.RateLimited(null)
+                in 500..599 -> ModelError.Server(e.code)
+                else -> ModelError.BadResponse("HTTP ${e.code}")
+            }
+            is LlmError.Malformed -> ModelError.BadResponse(e.message.orEmpty())
+            is LlmError.Truncated -> ModelError.StreamCut()
+            is LlmError.Empty -> ModelError.BadResponse("empty response")
+            is LlmError.Timeout -> ModelError.Network(java.io.InterruptedIOException("timeout"))
+            is LlmError.Tls -> ModelError.Network(e)
+            is LlmError.Cancelled -> ModelError.StreamCut()
+        }
+    }
+}
+
+/**
+ * Which run, turn and attempt a call belongs to. F5 fills it from the run it is driving; the defaults keep a test
+ * that only exercises the mapping from needing to know about runs.
+ */
+data class MikaRunContext(
+    val runId: String,
+    val turn: Int,
+    val phase: String,
+    val attempt: Int,
+) {
+    companion object {
+        val NONE = MikaRunContext(runId = "", turn = 0, phase = "screen", attempt = 1)
+    }
+}
