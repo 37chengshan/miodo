@@ -483,8 +483,23 @@ class DirectionGateShotsTest {
         renderDrawer(dark = true, shot = "direction-drawer-dark")
     }
 
+    private fun assertColorMatches(label: String, expected: Int, actual: Int, tolerance: Int = 8) {
+        val dr = kotlin.math.abs(AndroidColor.red(expected) - AndroidColor.red(actual))
+        val dg = kotlin.math.abs(AndroidColor.green(expected) - AndroidColor.green(actual))
+        val db = kotlin.math.abs(AndroidColor.blue(expected) - AndroidColor.blue(actual))
+        assertTrue(
+            "$label color mismatch: expected=#${Integer.toHexString(expected)} actual=#${Integer.toHexString(actual)} (diff=$dr,$dg,$db)",
+            dr <= tolerance && dg <= tolerance && db <= tolerance,
+        )
+    }
+
     @Test fun directionDrawerDragLight() {
-        renderDrawerDrag(dark = false, shot = "direction-drawer-drag-light")
+        val bmp = renderDrawerDrag(dark = false, shot = "direction-drawer-drag-light")
+        val drawerBg = bmp.getPixel(12, bmp.height / 2)
+        val topRightOutside = bmp.getPixel((bmp.width * 0.85f).toInt().coerceIn(0, bmp.width - 1), 12)
+        val bottomOutside = bmp.getPixel((bmp.width * 0.80f).toInt().coerceIn(0, bmp.width - 1), (bmp.height - 10).coerceAtLeast(0))
+        assertColorMatches("drawer-drag top-right outside card", drawerBg, topRightOutside)
+        assertColorMatches("drawer-drag bottom outside card", drawerBg, bottomOutside)
     }
 
     @Test fun directionLiveLight() {
@@ -544,7 +559,70 @@ class DirectionGateShotsTest {
         }
     }
 
+    private fun renderChatLong(dark: Boolean, shot: String): Bitmap {
+        val now = System.currentTimeMillis()
+        val doneTask = Row.Task(
+            id = 2L,
+            title = "查看微信消息",
+            app = "微信",
+            pkg = "com.tencent.mm",
+            steps = listOf(
+                Step("打开微信", StepState.Done),
+                Step("进入和小雨的对话", StepState.Done),
+                Step("读取最新三条消息", StepState.Done),
+            ),
+            upcoming = emptyList(),
+            state = TaskState.Done,
+            startedAt = now - 180_000L,
+            endedAt = now - 168_000L,
+        )
+        val failedTask = Row.Task(
+            id = 5L,
+            title = "在美团外卖下单热美式",
+            app = "美团外卖",
+            pkg = "com.sankuai.meituan.takeoutnew",
+            steps = listOf(
+                Step("打开美团外卖", StepState.Done),
+                Step("搜索热美式", StepState.Done),
+                Step("提交订单", StepState.Failed),
+            ),
+            upcoming = emptyList(),
+            state = TaskState.Failed,
+            startedAt = now - 45_000L,
+            endedAt = now - 32_000L,
+            reason = "需要确认收货地址",
+        )
+        val rows = listOf(
+            Row.User(1L, "帮我看看微信里小雨发了什么消息", at = now - 185_000L),
+            doneTask,
+            Row.Assistant(3L, "小雨说她晚上七点到家，问你顺路能不能带一杯热美式。"),
+            Row.User(4L, "帮我在美团外卖点一杯热美式送到家", at = now - 50_000L),
+            failedTask,
+            Row.Assistant(6L, "下单前需要确认收货地址，我先停在这里，选好地址后再叫我继续。"),
+        )
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MiodoTheme(dark = dark) {
+                CompositionLocalProvider(LocalNames provides rememberNames()) {
+                    ChatPage(StaticSession(rows), "zh", null)
+                }
+            }
+        }
+        return capture(shot)
+    }
+
     @Test fun directionAppearanceDark() {
-        renderAppearance(dark = true, shot = "direction-appearance-dark")
+        val bmp = renderAppearance(dark = true, shot = "direction-appearance-dark")
+        val preview = sampleRegion(bmp, 0.10f, 0.14f, 0.90f, 0.28f)
+        assertTrue("Appearance preview card must stay dark in dark mode: mean=${preview.mean}", preview.mean < 0.30)
+    }
+
+    @Test fun directionChatLongLight() {
+        renderChatLong(dark = false, shot = "direction-chat-long-light")
+    }
+
+    @Test fun directionChatLongDark() {
+        val bmp = renderChatLong(dark = true, shot = "direction-chat-long-dark")
+        assertDarkChromeContrast(bmp, "direction-chat-long-dark")
     }
 }
