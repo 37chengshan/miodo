@@ -19,3 +19,14 @@ M3: MikaRun.EventBridge: remove the `observeTrace.result(...)` call on RunEvent.
 M4: DisplayRun.mikaEndingOf: every `TaskState.Failed` -> LoopHandback.ENGINE (the old single mapping).
     RED: MikaEndingReasonTest.aModelFailureIsNotAGateRefusal, aStepBudgetEndingIsNotAGateRefusal,
          aLoopThatGaveUpIsNotAGateRefusal, aGuardStopIsALoopEndingNotAModelFailure (4 of 7).
+
+## FLOW-02 — replay of attempt 4 up to the scroll
+M5: agent/src/test/resources/replay/attempt4/up-to-scroll.json: swap the callIds of rows 2 and 3 (the fixture no
+    longer matches the recording).
+    RED: MikaFlow02ReplayTest.theRecordedCallOrderIsReproducedAndEachResultIsOnItsOwnCall (the literal recorded
+    sequence is pinned in the test, so a drifted fixture fails instead of moving the expectation with it).
+
+## item 8 — no code change (check only)
+The ~15 s timer is already on the Mika path: `ProviderClients.create` builds every OpenAI-flavour client with
+`idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS` (15 s first byte + 15 s of silence), and `MikaChatModel` is built from
+that same `create`. No mutation: there is nothing this branch changed to mutate.

@@ -30,7 +30,7 @@ object FixedTexts : Texts {
         TextKey.VirtualFallbackDeclined -> "All right: I did not open it."
         TextKey.VirtualFallbackUnanswered -> "You did not answer, so I did not open it."
         TextKey.VirtualUnavailable -> "I can only run this on a hidden screen, and I could not open one."
-        TextKey.ReasonModelFailed -> "the model service could not answer, so the task stopped"
+        TextKey.ReasonModelFailed -> "the model service could not answer, so the task stopped here"
         TextKey.ReasonStepBudget -> "this task has used up the steps or budget it is allowed"
         TextKey.ReasonLoopGaveUp -> "I stopped on my own: nothing more could be done on this screen"
         TextKey.ReasonTurns -> "this task has used up its steps"
