@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    name: Unit tests + debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-37.0 build-tools;36.0.0 platform-tools'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # -Pmiodo.unseeded: the build never opens the local model-credential file, so CI needs no secrets.
+      - name: Test and assemble
+        run: >
+          ./gradlew --continue -Pmiodo.unseeded
+          :mika-loop-core:test
+          :m0c-core:test
+          :m0c-lib:testDebugUnitTest
+          :agent:testDebugUnitTest
+          :appui:testDebugUnitTest
+          :voice:testDebugUnitTest
+          :appui:assembleDebug
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          retention-days: 7
+
+      - name: Upload debug APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: appui-debug-apk
+          path: appui/build/outputs/apk/debug/*.apk
+          retention-days: 7

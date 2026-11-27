@@ -1,0 +1,2 @@
+每个类 30 次，2 workers，8 个忙循环压满 CPU，条件尽量贴近 2 核 ubuntu runner。
+每轮加 --rerun，否则 Gradle 判 up-to-date 直接跳过（上一轮"10 次全绿"就是这个坑）。

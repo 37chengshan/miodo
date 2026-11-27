@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.pocketagent.voice.ModelDownloaderTest" tests="12" skipped="0" failures="1" errors="0" timestamp="2026-11-27T10:04:36.841Z" hostname="runnervm3lb7s" time="0.625">
+  <properties/>
+  <testcase name="anAlreadyInstalledModelIsNotDownloadedAgain" classname="dev.pocketagent.voice.ModelDownloaderTest" time="0.014"/>
+  <testcase name="aRedirectIsFollowedForDownloads" classname="dev.pocketagent.voice.ModelDownloaderTest" time="0.102"/>
+  <testcase name="anArchiveIsVerifiedAndExtractedFlat" classname="dev.pocketagent.voice.ModelDownloaderTest" time="0.085">
+    <failure message="dev.pocketagent.voice.ModelDownloadException: 下载不完整：806/810 字节" type="dev.pocketagent.voice.ModelDownloadException">dev.pocketagent.voice.ModelDownloadException: 下载不完整：806/810 字节
+	at dev.pocketagent.voice.ModelDownloader.run(ModelDownloader.kt:168)
+	at dev.pocketagent.voice.ModelDownloader.access$run(ModelDownloader.kt:96)
+	at dev.pocketagent.voice.ModelDownloader$download$2.invokeSuspend(ModelDownloader.kt:125)
+	at _COROUTINE._BOUNDARY._(CoroutineDebugging.kt:42)
+	at dev.pocketagent.voice.ModelDownloader.download(ModelDownloader.kt:125)
+	at dev.pocketagent.voice.ModelDownloaderTest$anArchiveIsVerifiedAndExtractedFlat$1.invokeSuspend(ModelDownloaderTest.kt:171)
+Caused by: dev.pocketagent.voice.ModelDownloadException: 下载不完整：806/810 字节
+	at dev.pocketagent.voice.ModelDownloader.run(ModelDownloader.kt:168)
+	at dev.pocketagent.voice.ModelDownloader.access$run(ModelDownloader.kt:96)
+	at dev.pocketagent.voice.ModelDownloader$download$2.invokeSuspend(ModelDownloader.kt:125)
+	at kotlin.coroutines.jvm.internal.BaseContinuationImpl.resumeWith(ContinuationImpl.kt:34)
+	at kotlinx.coroutines.DispatchedTask.run(DispatchedTask.kt:100)
+	at kotlinx.coroutines.internal.LimitedDispatcher$Worker.run(LimitedDispatcher.kt:124)
+	at kotlinx.coroutines.scheduling.TaskImpl.run(Tasks.kt:89)
+	at kotlinx.coroutines.scheduling.CoroutineScheduler.runSafely(CoroutineScheduler.kt:586)
+	at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.executeTask(CoroutineScheduler.kt:820)
+	at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.runWorker(CoroutineScheduler.kt:717)
+	at kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.run(CoroutineScheduler.kt:704)
+</failure>
+  </testcase>
+  <testcase name="anArchiveWithABadChecksumIsNeverExtracted" classname="dev.pocketagent.voice.ModelDownloaderTest" time="0.059"/>
+  <testcase name="aPartialFileIsResumedWithARangeRequest" classname="dev.pocketagent.voice.ModelDownloaderTest" time="0.057"/>
+  <testcase name="aChecksumMismatchFailsOverToTheNextSource" classname="dev.pocketagent.voice.ModelDownloaderTest" time="0.091"/>
+  <testcase name="allSourcesFailingIsAnErrorAndInstallsNothing" classname="dev.pocketagent.voice.ModelDownloaderTest" time="0.006"/>
+  <testcase name="progressMovesThroughDownloadingAndDone" classname="dev.pocketagent.voice.ModelDownloaderTest" time="0.056"/>
+  <testcase name="plainFilesAreDownloadedAndVerified" classname="dev.pocketagent.voice.ModelDownloaderTest" time="0.05"/>
+  <testcase name="insufficientSpaceFailsBeforeAnyRequest" classname="dev.pocketagent.voice.ModelDownloaderTest" time="0.004"/>
+  <testcase name="deleteRemovesTheModelAndTheProgressGoesIdle" classname="dev.pocketagent.voice.ModelDownloaderTest" time="0.049"/>
+  <testcase name="aServerIgnoringRangeRestartsTheFile" classname="dev.pocketagent.voice.ModelDownloaderTest" time="0.052"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
