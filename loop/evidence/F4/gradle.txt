@@ -1,0 +1,7 @@
+appui: 531 tests, 0 failures
+agent: 1658 tests, 0 failures
+new ui tests: 74
+TaskRunProjectionTest 12 tests, 0 failures
+TaskRunLedgerTest 12 tests, 0 failures
+RunUiCopyTest 9 tests, 0 failures
+F4 new total 33
