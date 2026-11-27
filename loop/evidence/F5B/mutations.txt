@@ -1,0 +1,25 @@
+# F5-B mutation records. Each: patch applied to the shipped source, the named suite run, the source restored.
+# ANDROID_HOME=/Users/cc/Library/Android/sdk, -Pmiodo.unseeded, no --offline.
+
+1) EngineSession.startEngine: engineChoice = EngineChoice.Old
+   target suite: :agent:testDebugUnitTest --tests dev.pocketagent.agent.MikaPathWiringTest
+   FAILED: theFirstSegmentPicksTheLoopAndTheOtherThreeSayWhyTheyDoNot
+           theMikaFactoryAndCardAreOnlyPassedOnTheMikaPath
+   5 tests completed, 2 failed
+
+2) DisplayRun.run: the `if (engineChoice == EngineChoice.Mika) return runMika(userText)` line deleted
+   target suite: :agent:testDebugUnitTest --tests dev.pocketagent.agent.mika.MikaPathSafeStopTest
+   FAILED: aMikaRunThroughDisplayRunRefusesWhatTheGateRefusesAndCommitsNothing
+           aFinishedMikaRunReportsItsOwnEndingNotTheOldLoops
+   4 tests completed, 2 failed
+
+3) MikaRun.EventBridge: ToolResult callId = e.callId ?: e.tool  (provider id instead of the announcement's key)
+   target suite: :agent:testDebugUnitTest --tests dev.pocketagent.agent.mika.MikaCardLedgerTest
+   FAILED: anErrorFromTheDeviceLandsOnItsOwnCallAsRefused
+           aMikaRunPublishesStartedStepToolCallAndEndedToTheCardsLedger
+   3 tests completed, 2 failed
+
+4) MainActivity: `if (debuggable)` -> `if (true)` around the engine preference read
+   target suite: :agent:testDebugUnitTest --tests dev.pocketagent.agent.MikaPathWiringTest
+   FAILED: theReleaseBuildCannotReachThePreference
+   5 tests completed, 1 failed

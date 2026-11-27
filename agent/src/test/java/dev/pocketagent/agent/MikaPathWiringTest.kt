@@ -1,0 +1,129 @@
+package dev.pocketagent.agent
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * F5-B: the Mika path is reachable from the session, and only where it is supposed to be.
+ *
+ * These are source tests, and deliberately so. What they guard is **wiring**, not behaviour: whether `startEngine`
+ * gives a run the frozen choice and a factory, whether the factory builds a run against *this run's* gate, and
+ * whether the old path is left untouched. Every one of those is a parameter with a null default — forgetting it
+ * compiles, passes every existing test, and produces a run that silently takes the other loop. There is no behaviour
+ * to observe without a device and a provider, which is why the alternatives would be worse: an integration test that
+ * needs both, or nothing.
+ *
+ * The behaviour of each placed part is pinned where it lives: `MikaCardLedgerTest` (card events), `Safe01GatePortTest`
+ * (gate refusals), `Stop01RunTest` (stop and in-flight), `EngineChoiceFrozenTest` (the freeze).
+ */
+class MikaPathWiringTest {
+
+    private val source = java.io.File("src/main/java/dev/pocketagent/agent/EngineSession.kt").readText()
+    private val displayRun = java.io.File("src/main/java/dev/pocketagent/agent/DisplayRun.kt").readText()
+
+    @Test
+    fun theFirstSegmentPicksTheLoopAndTheOtherThreeSayWhyTheyDoNot() {
+        // Four DisplayRun constructions: the first segment (which picks), and the escape continuation, the cross-app
+        // stage and a staged sub-step (which stay on the loop the task started). Each of the latter three carries a
+        // one-line reason, so a reader of any of them knows the omission is deliberate rather than forgotten.
+        val runs = constructions("DisplayRun(")
+            // `rebuildEngineFor` and the comment above it mention the name too; a construction has `engine =`.
+            .filter { it.second.contains("engine =") }
+        assertEquals("the first segment plus three later segments", 4, runs.size)
+        val picking = runs.filter { it.second.contains("engineChoice = activeEngine") }
+        assertEquals("exactly one construction picks the loop", 1, picking.size)
+        runs.filter { it !in picking }.forEach { (line, body) ->
+            val where = labelBefore(line) + "\n" + body
+            assertTrue(
+                "EngineSession.kt:$line is a later segment and must say so in a comment",
+                where.contains("loop the task started") ||
+                    where.contains("stays on the loop") ||
+                    where.contains("same loop as the first"),
+            )
+        }
+    }
+
+    @Test
+    fun theMikaFactoryAndCardAreOnlyPassedOnTheMikaPath() {
+        // The old path must be byte-for-byte what it was: a ledger on an Old run would publish card events nothing
+        // reads, and a factory would be a second loop reachable one branch away.
+        val picking = constructions("DisplayRun(").filter { it.second.contains("engineChoice = activeEngine") }
+        assertEquals("one construction picks, so one is checked", 1, picking.size)
+        val (line, body) = picking.single()
+        assertTrue(
+            "EngineSession.kt:$line must gate runLedger on the Mika choice",
+            body.contains("runLedger = if (activeEngine == EngineChoice.Mika)"),
+        )
+        assertTrue(
+            "EngineSession.kt:$line must gate mikaRun on the Mika choice",
+            body.contains("mikaRun = if (activeEngine == EngineChoice.Mika)"),
+        )
+    }
+
+    /** The 14 lines of comment above a construction, which is where a segment says which loop it is on. */
+    private fun labelBefore(line: Int): String =
+        source.lines().drop(maxOf(0, line - 16)).take(15).joinToString("\n")
+
+    @Test
+    fun theRunReadsTheObservationFromTheEngineItWasGiven() {
+        // A second traversal of the screen would be a second answer about what is on it. The Mika run must read the
+        // engine's own backend, exactly as the old loop does.
+        val factory = source.substringAfter("private fun mikaRunFactory(", "")
+        assertTrue("observe must come from the engine's backend", "observe = { engine.observeForLoop() }" in factory)
+        assertTrue("and the binding is this run's display", "bindsTo = { obs -> obs.displayId == displayId }" in factory)
+    }
+
+    @Test
+    fun theDisplayRunBranchesOnTheChoiceAndNothingElse() {
+        // One branch, at the top of `run`, and no other `EngineChoice` test inside the old loop's body: a second
+        // branch deeper down would be the "third path" the plan forbids.
+        val run = displayRun.substringAfter("suspend fun run(userText: String", "")
+        assertTrue("the branch must be the first thing", "if (engineChoice == EngineChoice.Mika) return runMika(userText)" in run.take(600))
+        val count = Regex("EngineChoice\\.Mika").findAll(displayRun).count()
+        assertEquals(
+            "one dispatch point (plus the doc comment's own mention)", 2, count,
+        )
+    }
+
+    @Test
+    fun theReleaseBuildCannotReachThePreference() {
+        // The debug gate is in the host, and it has to be a gate: `EnginePref.forLaunch` behind a debuggable check,
+        // with Old as the only answer otherwise.
+        val activity = java.io.File("../appui/src/main/java/dev/pocketagent/appui/MainActivity.kt").readText()
+        assertTrue(
+            "MainActivity must check FLAG_DEBUGGABLE before reading the engine preference",
+            "FLAG_DEBUGGABLE) != 0" in activity && "EnginePref.forLaunch(" in activity,
+        )
+        val branch = activity.substringAfter("val engineChoice = if (debuggable)", "").take(400)
+        assertTrue("and a non-debug build must be Old", "EngineChoice.Old" in branch)
+    }
+
+    /** Each `name(` call, with its start line and full argument text. */
+    private fun constructions(name: String): List<Pair<Int, String>> = bracketCalls(source, name)
+
+    /** The same, but only those that *convert* — i.e. all of them; kept as its own name for the read. */
+    private fun conversions(name: String): List<Pair<Int, String>> = constructions(name)
+
+    private fun bracketCalls(text: String, name: String): List<Pair<Int, String>> {
+        val out = mutableListOf<Pair<Int, String>>()
+        var index = text.indexOf(name)
+        while (index >= 0) {
+            var depth = 0
+            var i = index + name.length - 1
+            while (i < text.length) {
+                when (text[i]) {
+                    '(' -> depth++
+                    ')' -> {
+                        depth--
+                        if (depth == 0) break
+                    }
+                }
+                i++
+            }
+            out += (text.take(index).count { it == '\n' } + 1) to text.substring(index, minOf(i + 1, text.length))
+            index = text.indexOf(name, i + 1)
+        }
+        return out
+    }
+}

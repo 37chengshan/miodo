@@ -14,6 +14,7 @@ import com.wangzan101.mika.core.record.RunSink
 import com.wangzan101.mika.core.uistate.ScreenPort
 import dev.pocketagent.agent.runui.RunResult
 import dev.pocketagent.agent.runui.RunUiEvent
+import dev.pocketagent.agent.runui.StepUiState
 import dev.pocketagent.agent.runui.TaskRunLedger
 import dev.pocketagent.agent.runui.ToolOutcome
 import dev.pocketagent.contracts.ActionStatus
@@ -136,6 +137,10 @@ internal class MikaRun(
     private val started = AtomicBoolean(false)
     private val stopping = AtomicBoolean(false)
 
+    /** What the run ended with, once it has. Read by an inline caller that wanted the outcome, not a handle. */
+    @Volatile
+    private var finished: Finished? = null
+
     /** Starts the run on [scope]; the returned handle is what the session keeps for stop and for its timeline. */
     fun start(scope: CoroutineScope): Handle {
         check(started.compareAndSet(false, true)) { "a run starts once" }
@@ -154,6 +159,58 @@ internal class MikaRun(
             runLoop(port, startedAt)
         }
         return Handle(job, port, startedAt, options.clock) { stopping.get() }
+    }
+
+    /**
+     * Runs the loop in the **caller's** coroutine and returns its ending.
+     *
+     * This is the entry the session uses. A run started with [start] has a job of its own, so a Stop has to find the
+     * handle and cancel it; running inline means the owner's Stop cancels the session's job and the loop stops with
+     * it, by the same mechanism as the old loop, with no second handle to track. Cancellation still publishes the
+     * loop's own ending ([RunUiEvent.Ended] with `Stopped`) before it rethrows, so the card is closed either way.
+     */
+    suspend fun runInline(): Finished {
+        check(started.compareAndSet(false, true)) { "a run starts once" }
+        val port = GateScreenPort(
+            engine = options.engine,
+            displayId = options.displayId,
+            packageName = options.pkg,
+            runId = options.runId,
+            clock = options.clock,
+            observe = { boundObservation(options) },
+            latestStamp = { options.latestStamp() },
+            onAction = { action -> publishAction(action) },
+        )
+        return try {
+            runLoop(port, options.clock())
+            finished ?: Finished(options.runId, MikaTaskState.Cancelled, null, null, options.clock(), port.actions.toList())
+        } finally {
+            // A cancelled loop leaves runLoop through CancellationException, which already published the ending and
+            // recorded the outcome; nothing may be thrown from the finally itself.
+            runCatching { stopInFlight(port) }
+        }
+    }
+
+    /** The last ending, for a caller that ran the loop inline and wants it without a handle. */
+    fun finishedState(): Finished? = finished
+
+    /**
+     * Stop's second fact, reported without changing the ending.
+     *
+     * An input the device already accepted cannot be recalled by any stop. It is recorded as its own event rather than
+     * folded into the ending, because "the loop stopped taking steps" and "one step was in the device's hands" are
+     * different facts and only the second one can still reach the phone.
+     */
+    private fun stopInFlight(port: GateScreenPort) {
+        port.inFlightAction()?.let { action ->
+            evidence.event(
+                RunEvent.TaskEnded(
+                    atMs = options.clock(),
+                    outcome = "stopped_in_flight",
+                    answerOrReason = action.toolCallId ?: "",
+                ),
+            )
+        }
     }
 
     // ---- the loop ----------------------------------------------------------------------------
@@ -204,20 +261,34 @@ internal class MikaRun(
             when (e) {
                 is RunEvent.ModelReply -> {
                     e.tool?.let { name ->
+                        // The card pairs a result with its call by `callId`, and Mika's reply event does not carry the
+                        // model's call id — only the tool name. The running entry is therefore keyed by the name and
+                        // the result replaces it by the same name (see the ToolResult arm): one entry per call, updated
+                        // in place, which is what makes a refusal land on its call instead of above the task.
                         publish(
                             RunUiEvent.ToolCall(
                                 runId = options.runId, seq = nextSeq(), atMs = e.atMs,
-                                callId = e.tool ?: name, name = name,
+                                callId = name, name = name,
                                 summary = e.argsJson.orEmpty(), outcome = ToolOutcome.Running,
                             ),
                         )
+                        // A step advanced: the plan index the loop is on is this reply's step. Published so the card
+                        // can show progress instead of a plan that never moves (a card with no current step reads as
+                        // a stuck run).
+                        publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, e.step, StepUiState.Current))
+                        if (e.step > 0) {
+                            for (i in 0 until e.step) {
+                                publish(RunUiEvent.Step(options.runId, nextSeq(), e.atMs, i, StepUiState.Done))
+                            }
+                        }
                     }
                     if (e.step > 0) publishThought(e.step)
                 }
                 is RunEvent.ToolResult -> publish(
                     RunUiEvent.ToolCall(
                         runId = options.runId, seq = nextSeq(), atMs = e.atMs,
-                        callId = e.callId ?: e.tool, name = e.tool,
+                        // Same key as the running entry: the fold updates that entry rather than appending a second.
+                        callId = e.tool, name = e.tool,
                         summary = summarise(e.resultJson),
                         outcome = outcomeOf(e),
                     ),
@@ -264,13 +335,13 @@ internal class MikaRun(
                 result = result, reason = reason, answer = answer,
             ),
         )
-        options.onFinished(
-            Finished(
-                runId = options.runId, status = ending, answer = answer, reason = reason,
-                stoppedAtMs = if (result == RunResult.Stopped) options.clock() else null,
-                actions = (port as? GateScreenPort)?.actions.orEmpty(),
-            ),
+        val record = Finished(
+            runId = options.runId, status = ending, answer = answer, reason = reason,
+            stoppedAtMs = if (result == RunResult.Stopped) options.clock() else null,
+            actions = (port as? GateScreenPort)?.actions.orEmpty(),
         )
+        finished = record
+        options.onFinished(record)
     }
 
     private fun answerOf(state: MikaTaskState): String? = (state as? MikaTaskState.Succeeded)?.answer
@@ -328,3 +399,19 @@ internal class MikaRun(
             "You are working one Android screen at a time, on behalf of the owner. Call exactly one tool."
     }
 }
+
+/**
+ * F5-B: the model capabilities the host promises on the Mika path.
+ *
+ * Not negotiated and not guessed from the provider name: these are the three this host actually relies on — tool
+ * calls (every step is one), no vision on the screen-loop path (the frame path is F2's and not wired here), and a
+ * context window wide enough for the loop's own `ContextBuilder`. A future settings value replaces this object; it
+ * must not become a per-provider table, because a wrong `vision = true` is the one that sends a picture to a model
+ * that cannot read it.
+ */
+val MIKA_CAPABILITIES = com.wangzan101.mika.core.model.Capabilities(
+    toolCalls = true,
+    vision = false,
+    contextTokens = 128_000,
+    reasoning = true,
+)

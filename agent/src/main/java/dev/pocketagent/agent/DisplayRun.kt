@@ -151,6 +151,37 @@ internal class DisplayRun(
      * writer; the wording comes from the loop's own prompt renderer, so the third stage is what was sent.
      */
     private val observeTrace: dev.pocketagent.agent.display.ObserveTraceWriter? = null,
+    /**
+     * F5-B: which loop drives this run, frozen when the task started.
+     *
+     * [EngineChoice.Old] (the default) runs exactly the loop above. [EngineChoice.Mika] runs Mika's `AgentLoop`
+     * instead, through the same gate, the same stop latch and the same observation backend — see [runMika]. There is
+     * no third path: the choice is one value, read once, and a preference changed mid-run cannot reach this object.
+     *
+     * **Only the first segment of a task picks Mika.** A continuation (escape to the owner's screen), a cross-app
+     * stage and a staged plan's sub-step are all built without this parameter and therefore run the old loop, by
+     * design: Mika's loop here has no `open_app`, no staged subtasks and no escape continuation, so a run that reached
+     * one of those would either drive the wrong screen or lose the state the old path carries across segments. That
+     * is a scope boundary, not an oversight — MIKA-04 is where a Mika task may acquire those, and until then a staged
+     * or escaped task finishes on the loop that started it.
+     */
+    private val engineChoice: EngineChoice = EngineChoice.Old,
+    /**
+     * F5-B: where a Mika run publishes the card's F4 events.
+     *
+     * Null uses the process's own ledger (`TaskRunHold`), which is what the app supplies; a test passes its own so it
+     * can assert on the card without touching the process. Unused on the [EngineChoice.Old] path, where the card is
+     * built from `StepEvent`s exactly as it was before F5-B.
+     */
+    private val runLedger: dev.pocketagent.agent.runui.TaskRunLedger? = null,
+    /**
+     * F5-B: builds this run's Mika loop against the gate and display it is given, and waits for its ending.
+     *
+     * A factory rather than a constructed run because a Mika run needs the session's context (the model settings,
+     * the conversation row) while the *gate* is this object's — and the gate is bound to one app and one display.
+     * Null (the default, and every old-path caller) is what makes the Mika branch unreachable without wiring.
+     */
+    private val mikaRun: (suspend (goal: String, engine: ApprovalEngine, displayId: Int) -> dev.pocketagent.agent.mika.MikaRun.Finished)? = null,
 ) {
 
     /**
@@ -185,6 +216,9 @@ internal class DisplayRun(
      * else entirely, and reading it would report the task's own app as absent.
      */
     suspend fun run(userText: String, afterTurn: () -> Unit = {}): LoopResult {
+        // F5-B: one branch, decided by a value frozen when the task started. A Mika run takes the same screen, the
+        // same gate and the same stop latch; what differs is which code decides the next step.
+        if (engineChoice == EngineChoice.Mika) return runMika(userText)
         var current: Observation = engine.observeForRun()
         // One watcher per run: its attempt count is the run's, not the process's (PhoneGo 6be6d1f counts per run and
         // measured that a success does not reset the budget).
@@ -351,6 +385,42 @@ internal class DisplayRun(
             // let through as the model's own doing. One package, and only if the loop actually settled on it.
             adoptedAfterRun = loop.confirmedFrontNow()?.let { setOf(it) } ?: emptySet()
             installAllowed(null)
+        }
+    }
+
+    /**
+     * F5-B: one run of Mika's loop, on this run's screen and through this run's gate.
+     *
+     * What is the host's stays the host's — the display, the gate, the observation backend, the stop latch, the
+     * record. What changes is who decides the next step: Mika's `AgentLoop` asks the model and calls one tool per
+     * turn, and the tool reaches the device only through [dev.pocketagent.agent.mika.GateScreenPort], which submits
+     * the same [dev.pocketagent.contracts.ActionRequest] the old loop submitted, into the same engine.
+     *
+     * The loop runs **in this coroutine**, on the session's loop job. That is what makes the owner's Stop the same
+     * mechanism on both paths: `EngineSession.stop()` cancels the job, Mika's loop sees the cancellation, publishes
+     * its own `Stopped` ending and rethrows. No second handle exists to keep in step with the session.
+     *
+     * The run is built by the session ([mikaRun]) because only the session has the model settings and the
+     * conversation row; this function's part is the display's — hand the factory this run's gate and display, and
+     * turn the loop's ending into the vocabulary the session already reads.
+     */
+    private suspend fun runMika(userText: String): LoopResult {
+        val factory = mikaRun
+            ?: return LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.ENGINE, "mika_not_wired")
+        val ending = factory(userText, engine, displayId)
+        // Mika's terminal states are Succeeded / Cancelled / Failed. A Cancelled run is one the owner stopped, and
+        // the session's stop path already cancels this coroutine: `DisplayRun.run` never returns for it (the
+        // CancellationException propagates, exactly as it does on the old path). So Cancelled is not mapped to a
+        // handback here — mapping it would let a stop reach `finishRun` as "the phone refused the step", which is
+        // the lying card the old loop's cancellation handling exists to prevent.
+        val status = ending.status
+        return when (status) {
+            is com.wangzan101.mika.core.agent.TaskState.Succeeded -> LoopResult.Done(ending.answer.orEmpty())
+            is com.wangzan101.mika.core.agent.TaskState.Failed ->
+                LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.ENGINE, status.reason)
+            // Unreachable in practice (a cancelled run rethrows); if a host ever reached here the honest answer is
+            // that nothing finished, not that the task succeeded.
+            else -> LoopResult.HandedBack(dev.pocketagent.agent.display.LoopHandback.ENGINE, "cancelled")
         }
     }
 
