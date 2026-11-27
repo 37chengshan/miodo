@@ -22,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -598,8 +600,22 @@ fun Welcome(onDone: () -> Unit, openModel: () -> Unit) {
                 // Each page settles in as it arrives: the picture lifts a little, the words follow.
                 val near = 1f - kotlin.math.abs(pager.currentPage - i + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
                 Column(Modifier.fillMaxSize().padding(horizontal = Space.x3), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    PocketPicture(p.face, 148.dp, Modifier.graphicsLayer { translationY = (1f - near) * 24.dp.toPx(); alpha = .4f + .6f * near })
-                    Spacer(Modifier.height(Space.xxl))
+                    // Full-body companion artwork with soft ambient glow (no circular crop on large hero visual).
+                    Box(
+                        Modifier.size(216.dp)
+                            .graphicsLayer { translationY = (1f - near) * 24.dp.toPx(); alpha = .4f + .6f * near }
+                            .drawBehind {
+                                val r = size.minDimension / 2f
+                                drawCircle(
+                                    Brush.radialGradient(listOf(t.blue.copy(alpha = if (t.dark) 0.22f else 0.14f), t.blue.copy(alpha = 0f)), center, r),
+                                    radius = r,
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        dev.pocketagent.appui.mascot.Mascot(p.face, Modifier.size(176.dp), description = agentName())
+                    }
+                    Spacer(Modifier.height(Space.xl))
                     BasicText(stringResource(p.title, agentName()), style = TextStyle(color = t.label, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
                     Spacer(Modifier.height(Space.m))
                     BasicText(stringResource(p.body), Modifier.graphicsLayer { alpha = near },

@@ -103,31 +103,32 @@ fun RecordingBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s),
     ) {
-        // Delete: throws the recording away and puts the old draft back (the caller kept it). Enabled in every
+        // Delete: subtle ghost icon so it never competes visually with the primary Send action. Enabled in every
         // phase — a failure with no way out left the composer unusable, even after granting the permission elsewhere.
         BarAction(Glyph.Cross, stringResource(if (recording) R.string.voice_bar_delete else R.string.voice_bar_close),
-            t.tertiaryFill, t.label, 36.dp, enabled = true, onClick = onDelete)
+            Color.Transparent, t.secondaryLabel, 36.dp, enabled = true, onClick = onDelete)
         when (phase) {
             is BarPhase.Recording -> {
                 val dotAlpha = if (reduce) 1f else rememberInfiniteTransition(label = "recDot")
                     .animateFloat(0.35f, 1f, infiniteRepeatable(tween(800, easing = LinearEasing), RepeatMode.Reverse), label = "rd").value // ambient: recording dot
                 val elapsed = stringResource(R.string.voice_bar_elapsed, barClock(phase.elapsedMs))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(Space.s).graphicsLayer { alpha = dotAlpha }.clip(CircleShape).background(t.red))
+                    Box(Modifier.size(6.dp).graphicsLayer { alpha = dotAlpha }.clip(CircleShape).background(t.red))
                     BasicText(
                         barClock(phase.elapsedMs),
                         Modifier.clearAndSetSemantics { contentDescription = elapsed },
                         style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
                     )
                 }
-                Wave(1f, Modifier.weight(1f)) { phase.level }
-                BarAction(Glyph.Stop, stringResource(R.string.voice_bar_stop), t.solid, t.onSolid, 36.dp, onClick = onStop)
-                BarAction(Glyph.ArrowUp, stringResource(R.string.voice_bar_send), t.blue, Color.White, 36.dp, onClick = onSend)
+                Wave(1f, Modifier.weight(1f).padding(horizontal = Space.xs)) { phase.level }
+                // Secondary: stop & transcribe into draft (subtle tonal fill); Primary: stop & send (prominent brand blue).
+                BarAction(Glyph.Stop, stringResource(R.string.voice_bar_stop), t.tertiaryFill, t.label, 34.dp, onClick = onStop)
+                BarAction(Glyph.ArrowUp, stringResource(R.string.voice_bar_send), t.blue, Color.White, 40.dp, onClick = onSend)
             }
             BarPhase.Transcribing -> {
                 val pulse = if (reduce) null else rememberInfiniteTransition(label = "transcribing")
                     .animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "t") // ambient: listening clock
-                Wave(0.35f, Modifier.weight(1f)) { (pulse?.value ?: 0f) * 0.35f }
+                Wave(0.35f, Modifier.weight(1f).padding(horizontal = Space.xs)) { (pulse?.value ?: 0f) * 0.35f }
                 BasicText(stringResource(R.string.voice_bar_recognising), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
             }
@@ -145,24 +146,35 @@ fun RecordingBar(
     }
 }
 
-/** Five bars that read their level during drawing. */
+/** Continuous dense waveform bars (Poki VoiceWaveform cadence) that read [level] in the draw phase only. */
 @Composable
 private fun Wave(scale: Float, modifier: Modifier, level: () -> Float) {
     val t = tint
     val reduce = rememberReducedMotion()
-    val bars = 5
     val ph = if (reduce) null else rememberInfiniteTransition(label = "wave").animateFloat(
-        0f, 6.2832f, infiniteRepeatable(tween(800, easing = LinearEasing)), label = "w", // ambient: waveform clock
+        0f, 6.2832f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "w", // ambient: waveform clock
     )
     val colour = if (scale > 0.9f) t.blue else t.secondaryLabel.copy(alpha = .7f)
-    Box(modifier.height(20.dp).clearAndSetSemantics {}.drawBehind {
-        val bw = 4.dp.toPx()
-        val gap = (size.width - bw * bars) / (bars - 1).coerceAtLeast(1)
-        val k = if (reduce) 0f else level().coerceIn(0f, 1f) * scale
-        for (i in 0 until bars) {
-            val wobble = if (ph == null) 1f else 0.55f + 0.45f * sin(ph.value + i * 1.15f)
-            val h = (bw + (size.height - bw) * k * wobble * (if (i == 2) 1f else if (i == 1 || i == 3) .78f else .5f)).coerceAtLeast(bw)
-            drawRoundRect(colour, Offset(i * (bw + gap), (size.height - h) / 2f), Size(bw, h), CornerRadius(bw / 2f))
+    // Symmetric organic height envelope matching Poki's dense waveform cadence.
+    val profile = remember { floatArrayOf(0.28f, 0.44f, 0.68f, 0.92f, 0.58f, 0.80f, 1.0f, 0.72f, 0.52f, 0.88f, 0.64f, 0.95f, 0.74f, 0.48f, 0.66f, 0.42f, 0.30f, 0.22f) }
+    Box(modifier.height(24.dp).clearAndSetSemantics {}.drawBehind {
+        val bw = 2.5.dp.toPx()
+        val gap = 3.dp.toPx()
+        val step = bw + gap
+        val count = ((size.width + gap) / step).toInt().coerceIn(8, profile.size)
+        val totalW = count * bw + (count - 1) * gap
+        val startX = (size.width - totalW) / 2f
+        val k = if (reduce) 0.4f else level().coerceIn(0.15f, 1f) * scale
+        for (i in 0 until count) {
+            val env = profile[i % profile.size]
+            val wobble = if (ph == null) 1f else 0.72f + 0.28f * sin(ph.value + i * 0.85f)
+            val h = (bw + (size.height - bw) * k * env * wobble).coerceAtLeast(bw)
+            val edgeFade = when {
+                i == 0 || i == count - 1 -> 0.45f
+                i == 1 || i == count - 2 -> 0.72f
+                else -> 1f
+            }
+            drawRoundRect(colour.copy(alpha = colour.alpha * edgeFade), Offset(startX + i * step, (size.height - h) / 2f), Size(bw, h), CornerRadius(bw / 2f))
         }
     })
 }
