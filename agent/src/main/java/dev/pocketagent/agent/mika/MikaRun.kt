@@ -264,14 +264,16 @@ internal class MikaRun(
             when (e) {
                 is RunEvent.ModelReply -> {
                     e.tool?.let { name ->
-                        // The card pairs a result with its call by `callId`, and Mika's reply event does not carry the
-                        // model's call id — only the tool name. The running entry is therefore keyed by the name and
-                        // the result replaces it by the same name (see the ToolResult arm): one entry per call, updated
-                        // in place, which is what makes a refusal land on its call instead of above the task.
+                        // F5C item 4: the card pairs a result with its call by the call's id, so the running entry
+                        // is keyed by the model's own call id (`toolCallId`). Keying it by the tool *name* was the
+                        // defect: two `phone_tap` calls in a row are two calls, and the second overwrote the first's
+                        // entry instead of opening its own. The name is still the entry's label; only the key is the id.
+                        // A reply with no id (an old producer, or a turn the provider did not number) falls back to
+                        // the name, where one entry per name is the old behaviour and still the only key available.
                         publish(
                             RunUiEvent.ToolCall(
                                 runId = options.runId, seq = nextSeq(), atMs = e.atMs,
-                                callId = name, name = name,
+                                callId = e.toolCallId ?: name, name = name,
                                 summary = e.argsJson.orEmpty(), outcome = ToolOutcome.Running,
                             ),
                         )
@@ -287,15 +289,19 @@ internal class MikaRun(
                     }
                     if (e.step > 0) publishThought(e.step)
                 }
-                is RunEvent.ToolResult -> publish(
-                    RunUiEvent.ToolCall(
-                        runId = options.runId, seq = nextSeq(), atMs = e.atMs,
-                        // Same key as the running entry: the fold updates that entry rather than appending a second.
-                        callId = e.tool, name = e.tool,
-                        summary = summarise(e.resultJson),
-                        outcome = outcomeOf(e),
-                    ),
-                )
+                is RunEvent.ToolResult -> {
+                    // The result's own callId is the model's id (Mika's ToolResult carries it). A result without one
+                    // — a batch child, an old record — cannot be paired by id; the tool name is then the only key
+                    // there is, and using it keeps such a result on the card instead of dropping it.
+                    publish(
+                        RunUiEvent.ToolCall(
+                            runId = options.runId, seq = nextSeq(), atMs = e.atMs,
+                            callId = e.callId ?: e.tool, name = e.tool,
+                            summary = summarise(e.resultJson),
+                            outcome = outcomeOf(e),
+                        ),
+                    )
+                }
                 is RunEvent.TaskEnded -> Unit // finish() publishes the one Ended, with the reason
                 else -> Unit
             }

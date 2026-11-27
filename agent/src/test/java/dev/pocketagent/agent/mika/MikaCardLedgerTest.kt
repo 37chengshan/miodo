@@ -243,4 +243,42 @@ class MikaCardLedgerTest {
             card.tools.any { it.outcome == ToolOutcome.Refused },
         )
     }
+
+    /**
+     * F5C item 4: two `phone_tap` calls in a row are two entries, not one.
+     *
+     * The card pairs a result with its call by `callId`. The bridge used to key both sides by the tool *name*, so
+     * the second tap overwrote the first and the card showed one action for two. The model numbers its calls, so
+     * the ids are what has to travel; the name is only the label.
+     */
+    @Test
+    fun twoTapsInARowAreTwoCardEntries() = runBlocking {
+        val w = World().apply { current = screen() }
+        val ledger = TaskRunLedger(clock = { w.wall })
+        val model = object : ChatModel {
+            override val capabilities = Capabilities(toolCalls = true, vision = false, contextTokens = 8_000, reasoning = false)
+            private var turn = 0
+            override suspend fun complete(system: String, messages: List<Message>, tools: List<ToolSpec>): ModelReply {
+                turn++
+                val call = when (turn) {
+                    1 -> Part.ToolCall("call-a", "phone_tap", """{"ref":"@e1","snapshotId":"3"}""")
+                    2 -> Part.ToolCall("call-b", "phone_tap", """{"ref":"@e1","snapshotId":"3"}""")
+                    else -> null
+                }
+                return if (call == null) {
+                    ModelReply(listOf(Part.Text("好了")), StopReason.EndTurn, null)
+                } else {
+                    ModelReply(listOf(call), StopReason.ToolUse, null)
+                }
+            }
+        }
+        MikaRun(options(w, model), ledger).runInline()
+
+        val taps = ledger.card(42)!!.tools.filter { it.name == "phone_tap" }
+        assertEquals("two calls to one tool are two entries; tools=${ledger.card(42)!!.tools}", 2, taps.size)
+        assertEquals(
+            "and each entry is keyed by the model's own call id",
+            listOf("call-a", "call-b"), taps.map { it.callId },
+        )
+    }
 }
