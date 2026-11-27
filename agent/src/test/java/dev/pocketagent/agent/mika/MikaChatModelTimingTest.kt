@@ -125,7 +125,9 @@ class MikaChatModelTimingTest {
         val row = events.single()
         assertNull("a timeout with no output must not claim a first token", row.firstTokenMs)
         assertEquals(15_000L, row.durationMs)
-        assertEquals("Network", row.error)
+        // F5C-B2: the row carries the transport's detail too, so a timeout is not silently the same row as a
+        // credential rejection (both were `Network`).
+        assertEquals("Network: timeout", row.error)
     }
 
     @Test
@@ -170,7 +172,7 @@ class MikaChatModelTimingTest {
         m.complete("sys", history, emptyList())
         assertEquals(2, events.size)
         assertNull("the failed attempt produced nothing", events[0].firstTokenMs)
-        assertEquals("Server", events[0].error)
+        assertEquals("Server: HTTP 503", events[0].error)
         assertEquals("the retry must not inherit the failed attempt's 9 s", 700L, events[1].firstTokenMs)
         assertEquals(700L, events[1].durationMs)
     }
