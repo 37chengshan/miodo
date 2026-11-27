@@ -390,6 +390,12 @@ class RealCallController(
         // not stop the *next* approval from being asked.
         confirmRound = null
         publish()
+        // The engine can replace the request while this prompt is being read or its window is open. `answer()`
+        // then refuses (the tap named a request that is not the one on screen — correct), but the new card was
+        // left with no round of its own: `publish` drew it, its buttons did nothing, and no prompt ever asked.
+        // Asking again here is what gives the replacement its prompt; `maybeAsk` is idempotent for the same
+        // request, so the ordinary case (one card, answered or timed out) returns immediately.
+        maybeAsk()
     }
 
     private fun publishTerminal(agent: AgentUiState) {
