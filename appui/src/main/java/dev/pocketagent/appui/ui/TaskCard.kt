@@ -35,6 +35,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.glass.pressableScale
+import dev.pocketagent.appui.ui.kit.MiodoButton
+import dev.pocketagent.appui.ui.kit.MiodoPill
+import dev.pocketagent.appui.ui.kit.miodoSheetSurface
 import dev.pocketagent.appui.glass.liquidGlass
 import dev.pocketagent.appui.glass.rememberReducedMotion
 import dev.pocketagent.appui.mascot.Mascot
@@ -67,7 +70,7 @@ val LocalCardBackdrop = staticCompositionLocalOf<com.kyant.backdrop.Backdrop?> {
 fun Modifier.solidCard(shape: androidx.compose.ui.graphics.Shape): Modifier {
     val t = tint
     return this
-        .then(if (t.dark) Modifier else Modifier.shadow(10.dp, shape, ambientColor = Color.Black.copy(alpha = .05f), spotColor = Color.Black.copy(alpha = .05f)))
+        .then(if (t.dark) Modifier else Modifier.shadow(Elevation.card, shape, ambientColor = Color.Black.copy(alpha = Elevation.cardAlpha), spotColor = Color.Black.copy(alpha = Elevation.cardAlpha)))
         .clip(shape).background(t.card)
         .border(0.5.dp, if (t.dark) Color.White.copy(alpha = .10f) else Color.Black.copy(alpha = .06f), shape)
 }
@@ -131,7 +134,7 @@ fun TaskCard(
     val tone = if (blue) Tone.Blue else if (waits) Tone.Amber else Tone.Plain
     val ink = t.label
     val soft = t.secondaryLabel
-    val shape = RoundedCornerShape(if (over) 18.dp else 22.dp)
+    val shape = RoundedCornerShape(if (over) Radius.choice else Radius.task)
     val needsYouCd = stringResource(R.string.needs_you)
     val now by produceState(System.currentTimeMillis(), state) { while (blue || waits) { value = System.currentTimeMillis(); delay(1000) } } // clock: a 1 s ticker
 
@@ -277,11 +280,12 @@ private fun ResultFrame(task: Row.Task, frame: dev.pocketagent.agent.LiveFrame) 
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val launch = remember(task.pkg) { ctx.packageManager.getLaunchIntentForPackage(task.pkg) }
     val lastFrameCd = stringResource(R.string.live_last_frame)
-    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        FramePicture(frame, Modifier.width(76.dp).aspectRatio(frameAspect(frame)).clip(RoundedCornerShape(10.dp))
-            .border(0.5.dp, if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .08f), RoundedCornerShape(10.dp))
+    val imageShape = RoundedCornerShape(Radius.image)
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+        FramePicture(frame, Modifier.width(76.dp).aspectRatio(frameAspect(frame)).clip(imageShape)
+            .border(0.5.dp, if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .08f), imageShape)
             .semantics { contentDescription = lastFrameCd }, showTap = false)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.s)) {
             if (launch != null) BasicText(stringResource(R.string.live_open_on_phone, task.app),
                 Modifier.heightIn(min = 36.dp).clip(CircleShape).background(t.tertiaryFill)
                     .clickable(role = Role.Button) { runCatching { ctx.startActivity(launch) } }.padding(horizontal = 14.dp, vertical = 9.dp),
@@ -290,24 +294,23 @@ private fun ResultFrame(task: Row.Task, frame: dev.pocketagent.agent.LiveFrame) 
     }
 }
 
-/** A new step comes in from below, faded, on a soft spring (our own parameters). */
+/** A new step comes in from below, faded, on PlanMotion.stepEnter(). */
 @Composable
 private fun Entering(content: @Composable () -> Unit) {
     val reduce = rememberReducedMotion()
     val k = remember { Animatable(if (reduce) 1f else 0f) }
     LaunchedEffect(reduce) {
-        if (reduce) k.snapTo(1f) else k.animateTo(1f, spring(.88f, 300f))
+        if (reduce) k.snapTo(1f) else k.animateTo(1f, PlanMotion.stepEnter())
     }
     Box(Modifier.graphicsLayer {
         alpha = if (reduce) 1f else k.value.coerceIn(0f, 1f)
-        translationY = if (reduce) 0f else (1f - k.value) * 8.dp.toPx()
+        translationY = if (reduce) 0f else (1f - k.value) * Space.s.toPx()
     }) { content() }
 }
 
 @Composable
 private fun TaskPill(text: String, ink: Color, ground: Color) {
-    BasicText(text, Modifier.heightIn(min = 24.dp).clip(CircleShape).background(ground).padding(horizontal = 10.dp, vertical = 4.dp),
-        style = TextStyle(color = ink, fontSize = IosType.caption, fontWeight = FontWeight.Medium))
+    MiodoPill(text = text, ink = ink, ground = ground)
 }
 
 @Composable
@@ -315,7 +318,7 @@ private fun EndMark(state: TaskState, animate: Boolean) {
     val t = tint
     val scale = remember(state) { Animatable(if (animate) .94f else 1f) }
     LaunchedEffect(state, animate) {
-        if (animate) scale.animateTo(1f, spring(.92f, 300f, visibilityThreshold = .001f)) else scale.snapTo(1f)
+        if (animate) scale.animateTo(1f, PlanMotion.stepCheck(visibilityThreshold = .001f)) else scale.snapTo(1f)
     }
     val (g, c) = when (state) { TaskState.Done -> Glyph.Check to t.green; TaskState.Failed -> Glyph.Cross to t.red; else -> Glyph.Stop to Color(0xFF8E8E93) }
     Box(Modifier.size(20.dp).graphicsLayer {
@@ -370,35 +373,35 @@ private fun StepRow(text: String, state: StepState?, tone: Tone, inserted: Boole
 @Composable
 fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit, enabled: Boolean = true) {
     val t = tint
-    val shape = RoundedCornerShape(22.dp)
     Column(
-        Modifier.padding(horizontal = 16.dp).fillMaxWidth()
-            .glassCard(shape).border(1.dp, t.amberLine, shape).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.padding(horizontal = Space.l).fillMaxWidth()
+            .miodoSheetSurface(highlightAmber = true).padding(Space.l),
+        verticalArrangement = Arrangement.spacedBy(Space.m),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 30.dp, still = true) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            Box(Modifier.size(30.dp).clip(RoundedCornerShape(Radius.icon)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 30.dp, still = true) }
             Column(Modifier.weight(1f)) {
                 BasicText(stringResource(if (a.send) R.string.approve_title else R.string.approve_title_action), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
             }
         }
         // VD (tt 2026-11-18): the screen the send will happen on, beside what will be sent. The engine leaves the
         // picture out when the screen held anything sensitive.
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.Top) {
             a.frame?.let { f ->
                 val shot = stringResource(R.string.live_approve_shot)
-                FramePicture(f, Modifier.width(72.dp).aspectRatio(frameAspect(f)).clip(RoundedCornerShape(12.dp))
-                    .border(0.5.dp, if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .08f), RoundedCornerShape(12.dp))
+                val thumbShape = RoundedCornerShape(Radius.image)
+                FramePicture(f, Modifier.width(72.dp).aspectRatio(frameAspect(f)).clip(thumbShape)
+                    .border(0.5.dp, if (t.dark) Color.White.copy(alpha = .12f) else Color.Black.copy(alpha = .08f), thumbShape)
                     .semantics { contentDescription = shot })
             }
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(t.fill).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(Radius.row)).background(t.fill).padding(horizontal = Space.m, vertical = Space.s), verticalArrangement = Arrangement.spacedBy(Space.s)) {
                 Fact(stringResource(R.string.fact_app), a.app)
                 // 11-22: a sensitive tap that sends nothing names the control; there is no recipient or message.
                 if (a.send) { Fact(stringResource(R.string.fact_to), a.to); Fact(stringResource(R.string.fact_body), a.body) }
                 else Fact(stringResource(R.string.fact_action), a.action.ifBlank { "—" })
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
             CardButton(stringResource(R.string.deny), t.tertiaryFill, t.label, Modifier.weight(1f), deny, enabled)
             // Poki: Allow takes a 0.7 s hold, so a stray tap never lets a step through.
             HoldToAllowButton(stringResource(R.string.allow_hold), stringResource(R.string.allow), t.solid, t.onSolid,
@@ -411,14 +414,14 @@ fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit, enable
 @Composable
 fun HandoffCard(done: () -> Unit) {
     val t = tint
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(Radius.task)
     Column(
-        Modifier.padding(horizontal = 16.dp).fillMaxWidth()
-            .glassCard(shape).border(1.dp, t.amberLine, shape).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.padding(horizontal = Space.l).fillMaxWidth()
+            .glassCard(shape).border(1.dp, t.amberLine, shape).padding(Space.l),
+        verticalArrangement = Arrangement.spacedBy(Space.m),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 30.dp, still = true) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.m)) {
+            Box(Modifier.size(30.dp).clip(RoundedCornerShape(Radius.icon)).background(t.amberSoft), contentAlignment = Alignment.TopCenter) { MascotBust(MascotState.Idle, 30.dp, still = true) }
             Column(Modifier.weight(1f)) {
                 BasicText(stringResource(R.string.handoff_title), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
                 BasicText(stringResource(R.string.handoff_reason), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.caption))
@@ -431,7 +434,7 @@ fun HandoffCard(done: () -> Unit) {
 @Composable
 private fun Fact(label: String, value: String) {
     val t = tint
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Space.m)) {
         BasicText(label, Modifier.widthIn(min = 44.dp, max = 120.dp), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.footnote))
         BasicText(value, Modifier.weight(1f), style = TextStyle(color = t.label, fontSize = IosType.subheadline, fontWeight = FontWeight.Medium))
     }
@@ -439,12 +442,7 @@ private fun Fact(label: String, value: String) {
 
 @Composable
 private fun CardButton(text: String, ground: Color, ink: Color, modifier: Modifier, onClick: () -> Unit, enabled: Boolean = true) {
-    val source = remember { MutableInteractionSource() }
-    Box(modifier.heightIn(min = 48.dp).pressableScale(source, shape = RoundedCornerShape(21.dp)).clip(RoundedCornerShape(21.dp)).background(ground)
-        .clickable(source, null, enabled = enabled, role = Role.Button, onClick = onClick)
-        .padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-        BasicText(text, style = TextStyle(color = ink, fontSize = IosType.body, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center))
-    }
+    MiodoButton(text = text, onClick = onClick, modifier = modifier, enabled = enabled, groundOverride = ground, inkOverride = ink)
 }
 
 /**

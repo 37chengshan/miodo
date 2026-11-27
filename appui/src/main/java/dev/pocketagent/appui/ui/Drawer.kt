@@ -41,6 +41,7 @@ import dev.pocketagent.appui.glass.rememberReducedMotion
 import kotlinx.coroutines.CoroutineStart
 import dev.pocketagent.appui.R
 import dev.pocketagent.appui.mascot.MascotState
+import dev.pocketagent.appui.ui.kit.MiodoEmptyState
 import dev.pocketagent.agent.AgentSession
 import dev.pocketagent.agent.Row
 import dev.pocketagent.agent.history.ChatStorage
@@ -190,7 +191,7 @@ fun DrawerHost(open: Boolean, onOpen: (Boolean) -> Unit, panel: @Composable () -
     val reduce = rememberReducedMotion()
     // A flick hands its speed to the spring that finishes it (progress units per second).
     var flingV by remember { mutableFloatStateOf(0f) }
-    val settle = remember { spring<Float>(0.86f, 380f, visibilityThreshold = 0.0005f) }
+    val settle = remember { Physics.drawer(0.0005f) }
     LaunchedEffect(open, reduce) {
         val velocity = flingV
         flingV = 0f
@@ -317,13 +318,12 @@ fun DrawerPanel(chats: Chats, onPick: (SavedChat) -> Unit, onNew: () -> Unit, on
         }
         Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth().height(0.5.dp).background(t.line))
         if (chats.list.isEmpty()) {
-            // First empty: say it is normal and what makes one appear.
-            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                PocketPicture(MascotState.Sleep, 88.dp)
-                Spacer(Modifier.height(12.dp))
-                BasicText(stringResource(R.string.drawer_empty), style = TextStyle(color = t.secondaryLabel, fontSize = IosType.subheadline, lineHeight = 20.sp,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center))
-            }
+            // First empty: unified empty state component.
+            MiodoEmptyState(
+                message = stringResource(R.string.drawer_empty),
+                modifier = Modifier.weight(1f),
+                leading = { PocketPicture(MascotState.Sleep, 88.dp) },
+            )
         } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
             grouped.forEach { (day, items) ->
                 item(key = "h-$day") {
