@@ -98,6 +98,15 @@ class GroundingTest {
         val receipt = ledger("com.x" to "交易 08:15 123元").checkable()
         assertEquals(Grounding.Verdict.Unverified, Grounding.check("金额15123元", receipt).verdict)
         assertEquals(Grounding.Verdict.Verified, Grounding.check("金额123元", receipt).verdict)
+        // 47c58833 review: full-width digits group the same way, and a no-break space after a time is still a boundary.
+        val wide = ledger("com.x" to "总额１\u202F２３４元").checkable()
+        assertEquals(Grounding.Verdict.Unverified, Grounding.check("总额234元", wide).verdict)
+        assertEquals(Grounding.Verdict.Verified, Grounding.check("总额1234元", wide).verdict)
+        val timed = ledger("com.x" to "交易 08:15\u00A0123元").checkable()
+        assertEquals(Grounding.Verdict.Unverified, Grounding.check("金额15123元", timed).verdict)
+        assertEquals(Grounding.Verdict.Verified, Grounding.check("金额123元", timed).verdict)
+        val raw = Grounding.Claim("1\u202F234元", Grounding.Claim.Kind.NUMBER)
+        assertTrue(Grounding.appearsIn(raw, "1\u202F234元"))
     }
 
     @Test

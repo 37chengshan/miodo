@@ -67,9 +67,11 @@ object Grounding {
     /**
      * A no-break, narrow or thin space between digit groups is a thousands separator ("1 234元" is one amount, never
      * "234元"). Read before folding, which turns those spaces into plain ones; a plain space is a field boundary
-     * ("08:15 123元" is a time and an amount).
+     * ("08:15 123元" is a time and an amount, whichever space separates them).
      */
-    private val GROUP_SPACE = Regex("(?<=\\d)[\u00A0\u202F\u2009](?=\\d{3}(?!\\d))")
+    // Any decimal digit (full-width too: folding comes after), and never the space after a time's minutes.
+    private val GROUP_SPACE =
+        Regex("(?<=\\p{Nd})(?<![:：]\\p{Nd}{2})[\u00A0\u202F\u2009](?=\\p{Nd}{3}(?!\\p{Nd}))")
     private fun numberText(text: String): String = fold(GROUP_SPACE.replace(text, ","))
 
     /** The value, so "1.2" and "1.20" are the same claim. */
@@ -117,7 +119,7 @@ object Grounding {
         val needle = fold(claim.text)
         if (needle.isEmpty()) return true
         if (claim.kind == Claim.Kind.NUMBER) {
-            val wanted = NUMBER.matchEntire(needle) ?: return false
+            val wanted = NUMBER.matchEntire(numberText(claim.text)) ?: return false
             val value = numericValue(wanted) ?: return false
             val scale = wanted.groupValues[2]
             val unit = wanted.groupValues[3]
