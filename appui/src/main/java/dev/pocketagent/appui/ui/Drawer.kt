@@ -208,7 +208,9 @@ fun DrawerHost(
         if (reduce) p.snapTo(target) else p.animateTo(target, settle, velocity)
     }
     if (open) BackHandler { onOpen(false) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Paint the full host backdrop with t.page so the 18% strip beside the 82%-wide DrawerPanel
+    // never leaks a brighter window background when the chat card scales and slides right.
+    BoxWithConstraints(Modifier.fillMaxSize().background(t.page)) {
         val reach = constraints.maxWidth * 0.82f
         val tracker = remember { androidx.compose.ui.input.pointer.util.VelocityTracker() }
         var travelled by remember { mutableFloatStateOf(0f) }

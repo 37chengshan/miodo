@@ -26,8 +26,8 @@
     <string name="hello_afternoon">下午好</string>
     <string name="hello_evening">晚上好</string>
     <string name="hello_late">夜深了</string>
-    <string name="home_ask">需要%1$s做什么？</string>
-    <string name="composer_hint">给%1$s发消息</string>
+    <string name="home_ask">需要 %1$s 做什么？</string>
+    <string name="composer_hint">给 %1$s 发消息</string>
     <string name="cd_conversations">对话</string>
     <string name="new_chat">新对话</string>
     <string name="cd_mascot">Momo</string>
@@ -80,8 +80,8 @@
     <string name="shortcut_app">App</string>
     <string name="shortcut_no_app">不指定</string>
     <string name="rename_prefix">把你的名字改成</string>
-    <string name="rename_ok">好呀，以后我就叫%1$s啦 🐱</string>
-    <string name="rename_user_ok">收到，以后叫你%1$s～</string>
+    <string name="rename_ok">好呀，以后我就叫 %1$s 啦 🐱</string>
+    <string name="rename_user_ok">收到，以后叫你 %1$s～</string>
     <string name="rename_empty">想让我叫什么呀？在后面写上名字就行</string>
     <string name="name_edit">编辑名字</string>
     <string name="name_look">更改形象</string>
@@ -101,7 +101,7 @@
     <string name="issue_access">无障碍服务没开，我还不能替你操作手机</string>
     <string name="issue_model">还没填模型密钥，我还听不懂任务</string>
     <string name="issue_unlock">手机没设锁屏，发送前没法确认是你</string>
-    <string name="welcome_1_title">你好，我是%1$s</string>
+    <string name="welcome_1_title">你好，我是 %1$s</string>
     <string name="welcome_1_body">说一句话，我替你在手机上把事办了。</string>
     <string name="welcome_2_title">我会看屏幕、替你点按</string>
     <string name="welcome_2_body">需要打开无障碍服务。只有你交代任务时我才动手。</string>
@@ -184,7 +184,7 @@
     <string name="notif_channel_progress">任务进度</string>
     <string name="notif_channel_result">任务结果</string>
     <string name="notif_channel_attention">需要你</string>
-    <string name="notif_working">正在用%1$s</string>
+    <string name="notif_working">正在用 %1$s</string>
     <string name="notif_approve">等你确认</string>
     <string name="notif_approve_text">发给「%1$s」之前需要你允许</string>
     <string name="notif_approve_action_text">点「%1$s」之前需要你允许</string>
@@ -332,7 +332,7 @@
     <string name="look_avatar_large">大</string>
     <string name="look_preview_name">预览</string>
     <string name="look_preview_out">这是一条你说的话</string>
-    <string name="look_preview_in">这是%1$s的回答</string>
+    <string name="look_preview_in">这是 %1$s 的回答</string>
     <string name="agent_open_model_and_key_ui">打开「模型与密钥」</string>
     <string name="memory_undo_action">撤销忘记</string>
     <string name="cross_app_scope_title">允许使用这些应用？</string>
