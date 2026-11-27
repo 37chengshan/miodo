@@ -489,8 +489,8 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
         var homePillsH by remember { mutableIntStateOf(0) }
         if (home) { heroSeat[0] = barBottom + noticeH; heroSeat[1] = composerH.toFloat() }
         BoxWithConstraints(Modifier.fillMaxSize().padding(top = with(density) { heroSeat[0].toDp() }, bottom = with(density) { heroSeat[1].toDp() })) {
-            // Balanced upper-middle vertical seat for the larger 104dp mascot + greeting, compressing smoothly at 2x text.
-            val baseInset = (maxHeight.value * 0.26f).coerceIn(24f, 148f).dp
+            // Center the 104dp mascot + greeting near ~45% visual center of available height, compressing smoothly at 2x text.
+            val baseInset = (maxHeight.value * 0.34f).coerceIn(24f, 240f).dp
             val pillsBlock = with(density) { (homePillsH + WindowInsets.navigationBars.getBottom(density)).toDp() } + FIELD_LIFT + Space.m
             val room = maxHeight - pillsBlock - with(density) { homeHeroH.toDp() } - Space.s
             val measured = pillsShown && homePillsH > 0 && homeHeroH > 0
@@ -499,7 +499,7 @@ fun ChatPage(session: AgentSession, lang: String, onGalleryNext: (() -> Unit)?, 
             val pictureRoom = maxHeight - pillsBlock - HomeMotion.homeAvatar - Space.xs
             val inset = when {
                 !measured -> baseInset
-                greetingFits -> (room * 0.42f).coerceIn(Space.l, 168.dp)
+                greetingFits -> (room * 0.52f).coerceIn(Space.l, 260.dp)
                 else -> (pictureRoom / 2).coerceIn(Space.m, baseInset)
             }
             Box(Modifier.fillMaxSize()) {
