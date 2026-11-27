@@ -28,6 +28,14 @@ data class PlanningNode(
     val role: ElementRole,
     val label: String?,
     val state: String? = null,
+    /**
+     * The element said it is a search input (Mika's `searchField`, read from the platform's field class).
+     *
+     * The prompt names it once, in the rules line, because the measured failure was a model saying "the search bar has
+     * no ref, so I can't tap it" while an unnamed clickable row right below it was the one it needed. The flag adds no
+     * ref and changes no rule: it only says which row a query belongs in.
+     */
+    val searchField: Boolean = false,
 )
 
 class DisplayPlanningView private constructor(
@@ -416,6 +424,7 @@ class DisplayPlanningView private constructor(
                         ref = ref,
                         role = element.role,
                         label = element.label,
+                        searchField = element.searchField,
                         state = StateLine.of(
                             checkable = element.checkable,
                             checked = element.checked,

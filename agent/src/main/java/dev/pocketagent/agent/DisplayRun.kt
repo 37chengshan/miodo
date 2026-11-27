@@ -144,6 +144,13 @@ internal class DisplayRun(
      * approval left open on the old engine. False (or null) means the run does **not** pretend to be in the new app.
      */
     private val rebuildEngineFor: (suspend (pkg: String) -> ApprovalEngine?)? = null,
+    /**
+     * F2: the raw→filtered→prompt alignment, for a debug build that records observations.
+     *
+     * Null (the default) keeps every existing caller and test exactly as it was. The session passes the service's
+     * writer; the wording comes from the loop's own prompt renderer, so the third stage is what was sent.
+     */
+    private val observeTrace: dev.pocketagent.agent.display.ObserveTraceWriter? = null,
 ) {
 
     /**
@@ -328,6 +335,7 @@ internal class DisplayRun(
             // The fallback's verdict belongs to the observation generation it captured, so a readable screen is
             // never mistaken for the blank one that came before it.
             blankFrame = { observation -> textFallback?.blankFor(observation) == true },
+            observeTrace = observeTrace,
         )
         // The capture path reads the run's packages while the run is going, and nothing after it: a later run must
         // not inherit this one's set.

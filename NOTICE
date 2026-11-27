@@ -557,3 +557,42 @@ Changes made while porting (each is also stated in the file it affects):
 
 No upstream NOTICE file exists at that commit beyond `third_party/mika/NOTICE.txt`; this attribution was written from
 the LICENSE and the per-file headers.
+F2 screen reading: the collector's rules, the observation trace, and the typed degradation
+--------------------------------------------------------------------------------------------
+
+Portions derived from wangzan101/Mika (Apache-2.0) — F2.
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Source:   app/src/main/java/com/wangzan101/mika/cap/phone/a11y/ScreenReader.kt:66-113
+  Licence:  Apache-2.0 (third_party/mika/LICENSE)
+
+Taken: the keep rule (a visible, interactive node is in the table even when it has no name of its own, and it speaks
+for its children by text, content description **and hint**), the `searchField` flag read from the platform's field
+class, and the thin-container rule (a node that is neither named nor interactive nor scrollable takes no slot).
+
+Portions derived from mobilerun/portal (AGPL-3.0) — F2.
+
+  Project:  mobilerun/portal — https://github.com/mobilerun/portal
+  Commit:   49d92110ed9faeaad4c8f65b681c4a3012b1de25
+  Source:   app/src/main/java/com/mobilerun/portal/core/AccessibilityTreeBuilder.kt:30,121,164
+  Licence:  AGPL-3.0 — this app is AGPL-3.0, so the code is compatible.
+
+Taken: the post-order walk (a node is emitted after its children) and the rule that a container which fails the
+filter still lets its subtree through, so a kept child is never lost with its parent.
+
+What was changed from both, each because this repository needs it:
+
+  1. **the walk is a pure function over `ScreenNode`, not over `AccessibilityNodeInfo`.** The same rules then run in a
+     JVM test against a synthesized tree, which is the only way the JD failure can stay fixed; `M0cService.NodeAdapter`
+     is the platform adapter, and every platform read on it is guarded (`AccessibilityNodeInfo` throws once its window
+     is gone, and a read that threw halfway used to lose the whole screen).
+  2. **the ref is this project's identity, not an upstream one.** A node's ref is the platform view id when it has one,
+     otherwise `path:<windowId>:<index chain>`; Mika mints `@eN` per read and Portal mints an overlay index, and neither
+     survives a re-read here.
+  3. **every node's verdict is kept** (`RawNode.outcome`, `KeptBecause`, `DropReason`) instead of being invisible, so an
+     observation can be aligned against the raw tree and the model's prompt. This is the diagnostic the evidence
+     directory needed; it is not an upstream feature.
+  4. **a name is words, not an id.** Upstream keeps an id-only node as a label-less row; on the JD screen that produced
+     15 of 108 rows of `- (not actionable) other: ` and made the "no label, not actionable" rule unreachable. Here a
+     view id is an identity for the ref only.

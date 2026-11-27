@@ -206,6 +206,35 @@ sealed interface FrameOutcome {
 }
 
 /**
+ * Whether this picture may be used as *this* observation on *this* display.
+ *
+ * The loop asks this before it builds a vision-only view, and it is deliberately the same comparison the upload gate
+ * makes in `VisionFallback.locate`: one rule, two call sites. It exists because the seam that produces the frame is
+ * supplied by the host (`DisplayRun.visionBound`), and a host that answered with a frame of another display or an
+ * older moment would otherwise hand the model a screen it is not looking at — the measured failure mode is a picture
+ * of the owner's phone while the task runs on a virtual display.
+ *
+ * [expectedLease] null means the run is on a display with no lease (the owner's own screen); a frame that names a
+ * lease then cannot be this run's picture either.
+ */
+fun BoundFrame?.bindsTo(
+    observation: dev.pocketagent.contracts.Observation,
+    displayId: Int,
+    expectedLease: String?,
+): Boolean {
+    val frame = this ?: return false
+    if (!frame.shareable) return false
+    // The stamp carries the display, so this one comparison refuses another screen's picture as well as an older
+    // moment of this one.
+    if (frame.stamp != observation.stampForVision()) return false
+    if (frame.stamp.displayId != displayId) return false
+    if ((frame.leaseId.ifEmpty { null }) != (expectedLease?.ifEmpty { null })) return false
+    val window = observation.windows.lastOrNull { it.type == dev.pocketagent.contracts.WindowType.APPLICATION }
+        ?: return false
+    return frame.windowId == window.windowId.toString()
+}
+
+/**
  * How much of the screen the cheap channels described.
  *
  * This is its own type because the W1e prototype derived "the tree is adequate" from `textLines.isEmpty()`, which

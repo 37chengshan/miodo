@@ -219,6 +219,12 @@ class M0cService : AccessibilityService() {
         recorder = E2eRecorder(paths.e2e)
         capsuleUi = BallApprovalUi(this)
         authenticator = AndroidAuthenticator(this, capsuleUi)
+        // F2: the raw→filtered→prompt alignment is a debug artefact, exactly like `model-trace.jsonl`: it holds every
+        // node of every screen the agent read, which is private screen content and must not exist in a build the
+        // owner installs. A non-debuggable app keeps the null sink and writes nothing.
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            observeTrace = ObserveTrace(java.io.File(filesDir, ObserveTraceRecord.FILE_NAME))
+        }
     }
 
     override fun onServiceConnected() {
@@ -702,6 +708,10 @@ class M0cService : AccessibilityService() {
         onMain {
             val result = mutableListOf<CapturedWindow>()
             val skipped = mutableListOf<String>()
+            // F2: the raw side of this read, when this build records it. One trace per capture, and only while a debug
+            // build is writing them: `traceEnabled` is false in a release build, so nothing below is allocated.
+            val tracing = observeTrace.enabled
+            val reads = if (tracing) mutableListOf<TraceCapture>() else null
             for (window in all.sortedBy { it.layer }) {
                 if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                 val root = runCatching { window.root }.getOrNull()
@@ -726,6 +736,20 @@ class M0cService : AccessibilityService() {
                 if (pkg == packageName && !isInbox) continue
                 val rootBounds = android.graphics.Rect()
                 root.getBoundsInScreen(rootBounds)
+                val collected = collectWindow(root, window.id, pkg, allowOwnPkg = isInbox, record = tracing)
+                if (reads != null) {
+                    reads += TraceCapture(
+                        displayId = displayId,
+                        windowId = window.id,
+                        pkg = pkg,
+                        windowSource = lastWindowSource,
+                        captureNote = "pending",
+                        windowInventory = all.map { "w${it.id}" },
+                        nodes = collected.nodes.map { it.toTraceNode() },
+                        elements = collected.elements,
+                        truncated = collected.truncated,
+                    )
+                }
                 result += CapturedWindow(
                     pkg = pkg,
                     activity = activity,
@@ -738,13 +762,47 @@ class M0cService : AccessibilityService() {
                     rootTop = rootBounds.top,
                     rootRight = rootBounds.right,
                     rootBottom = rootBounds.bottom,
-                    elements = collectElements(root, window.id, pkg, allowOwnPkg = isInbox),
+                    elements = collected.elements,
                     displayId = displayId,
                 )
             }
             lastCaptureNote = if (skipped.isEmpty()) "ok" else skipped.joinToString(",")
+            if (reads != null) {
+                // The note and the inventory are facts about the whole read, so they are filled in once it is done.
+                pendingTrace.set(
+                    reads.map {
+                        it.copy(
+                            captureNote = lastCaptureNote,
+                            windowInventory = reads.map { read -> "w${read.windowId}:${read.pkg}" },
+                        )
+                    },
+                )
+            }
             result
         }
+
+    /**
+     * The last capture's raw record, for the observation that is about to send its table to a model.
+     *
+     * One-shot on purpose: a prompt is rendered once from one table, and a record left behind would be aligned with
+     * the *next* turn's table — the exact confusion this file exists to prevent. Null when tracing is off or when
+     * nothing has been captured since the last take.
+     */
+    private val pendingTrace = java.util.concurrent.atomic.AtomicReference<List<TraceCapture>>(emptyList())
+
+    /** The last capture's raw records, one per readable window; empty when tracing is off or already taken. */
+    fun takeTrace(): List<TraceCapture> = pendingTrace.getAndSet(emptyList())
+
+    /**
+     * The trace sink. A debug build points it at `files/observe-trace.jsonl` ([onCreate]); a release build leaves it
+     * null and pays nothing at all for a file it would never write.
+     */
+    @Volatile
+    var observeTrace: ObserveTrace = ObserveTrace(null)
+        private set
+
+    /** Writes one aligned observation record. A no-op when this build does not trace. */
+    fun writeObserveTrace(record: ObserveTraceRecord) = observeTrace.write(record)
 
     /**
      * Every window that can cover a point — the input to [dev.pocketagent.engine.HitTest].
@@ -796,89 +854,126 @@ class M0cService : AccessibilityService() {
             dev.pocketagent.engine.OcclusionWindow.capture(mapped)
         }
 
+    /**
+     * The elements the model may see on this window, from the rules in [ElementCollect].
+     *
+     * This used to be the walk itself, and the walk was the bug (F2, 2026-11-27): a node entered the table only when
+     * it was visible **and** had a resource id, some text or an edit role, so on the JD home page the unnamed
+     * clickable container around the search suggestions — the thing a tap has to land on — was not in the table at
+     * all, and the only row near the search bar was the non-actionable `搜索栏` label. The rule now lives in a pure
+     * JVM object with a test that runs the same tree, and this function is only the platform adapter.
+     */
     private fun collectElements(
         root: AccessibilityNodeInfo,
         windowId: Int,
         rootPkg: String,
         allowOwnPkg: Boolean = false,
-    ): List<Element> {
-        val out = mutableListOf<Element>()
+    ): List<Element> = collectWindow(root, windowId, rootPkg, allowOwnPkg).elements
+
+    /**
+     * [collectElements], plus the record of every node and its verdict when [record] is asked for.
+     *
+     * Separate from [collectElements] because the record is a debug build's cost: it keeps a row per visited node
+     * (451 on the JD home page) and a release build must not pay for a file it will never write.
+     */
+    private fun collectWindow(
+        root: AccessibilityNodeInfo,
+        windowId: Int,
+        rootPkg: String,
+        allowOwnPkg: Boolean = false,
+        record: Boolean = false,
+    ): CollectResult {
         val trustedChat = rootPkg == packageName || (rootPkg == "dev.pocketagent.m0target" &&
             packageManager.checkSignatures(packageName, rootPkg) == android.content.pm.PackageManager.SIGNATURE_MATCH)
-        val stack = ArrayDeque<Pair<AccessibilityNodeInfo, String>>()
-        stack.addLast(root to "")
-        var visits = 0
-        while (stack.isNotEmpty() && visits < 600) {
-            val (node, path) = stack.removeLast()
-            visits++
-            val pkg = node.packageName?.toString() ?: rootPkg
-            if (pkg == packageName && !allowOwnPkg) continue
-            val role = roleOf(node)
-            val isEditor = role == ElementRole.EDIT_TEXT
-            val hint = node.hintText?.toString()?.takeIf { it.isNotEmpty() }
-            val rawText = node.text?.toString()?.takeIf { it.isNotEmpty() }
-            val actualText = rawText.takeUnless { it == hint }
-            val ownText = rawText ?: node.contentDescription?.toString()?.takeIf { it.isNotEmpty() }
-            val text = if (isEditor) {
-                actualText ?: hint
-            } else if (ownText != null) {
-                ownText
-            } else if (node.isClickable) {
-                aggregateChildText(node, depth = 0)
+        val adapter = NodeAdapter(root, path = "", depth = 0, rootPkg = rootPkg, trustedChat = trustedChat)
+        return ElementCollect.collect(
+            root = adapter,
+            windowId = windowId,
+            ownPackage = packageName,
+            allowOwnPackage = allowOwnPkg,
+            record = record,
+        )
+    }
+
+    /**
+     * One platform node, as [ElementCollect] reads it.
+     *
+     * Every platform read is guarded: an `AccessibilityNodeInfo` throws `IllegalStateException` once its window is
+     * gone, and a read that throws halfway through an observation used to lose the whole screen.
+     */
+    private inner class NodeAdapter(
+        private val node: AccessibilityNodeInfo,
+        override val path: String,
+        override val depth: Int,
+        private val rootPkg: String,
+        private val trustedChat: Boolean,
+    ) : ScreenNode {
+        override val pkg: String = runCatching { node.packageName?.toString() }.getOrNull() ?: rootPkg
+        override val viewId: String? = runCatching { node.viewIdResourceName }.getOrNull()
+        override val className: String? = runCatching { node.className?.toString() }.getOrNull()
+        override val role: ElementRole = roleOf(node)
+        override val text: String? = runCatching { node.text?.toString() }.getOrNull()?.takeIf { it.isNotEmpty() }
+        override val contentDescription: String? =
+            runCatching { node.contentDescription?.toString() }.getOrNull()?.takeIf { it.isNotEmpty() }
+        override val hint: String? = runCatching { node.hintText?.toString() }.getOrNull()?.takeIf { it.isNotEmpty() }
+        override val visible: Boolean = runCatching { node.isVisibleToUser }.getOrDefault(false)
+        override val bounds: Bounds? = runCatching {
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            Bounds.orNull(rect.left, rect.top, rect.right, rect.bottom)
+        }.getOrNull()
+        override val clickable: Boolean = runCatching { node.isClickable }.getOrDefault(false)
+        override val editable: Boolean = runCatching { node.isEditable }.getOrDefault(false)
+        override val scrollable: Boolean = runCatching { node.isScrollable }.getOrDefault(false)
+        override val enabled: Boolean = runCatching { node.isEnabled }.getOrDefault(true)
+        override val childCount: Int = runCatching { node.childCount }.getOrDefault(0)
+        override val focused: Boolean = runCatching { node.isFocused }.getOrDefault(false)
+        override val password: Boolean = runCatching { node.isPassword }.getOrDefault(false)
+
+        /**
+         * The credential answer, computed only when a rule asks.
+         *
+         * It reads `inputType` and the resource id, so it is not free; the collector asks only for nodes it keeps.
+         */
+        override val credential: Boolean by lazy {
+            val editor = role == ElementRole.EDIT_TEXT || editable
+            editor && isCredentialNode(node)
+        }
+
+        /** The control's state, computed only for a kept node (the walk inside it costs up to 40 child reads). */
+        override val state: ControlState by lazy {
+            if (credential) ControlState.NONE else ControlState.of(LiveState(node))
+        }
+
+        override val chatEvidence: String? by lazy {
+            if (trustedChat && pkg == rootPkg && !password) {
+                runCatching { TrustedChatEvidence.read(node.extras) }.getOrNull()
             } else {
                 null
             }
-            val viewId = node.viewIdResourceName
-            // Credential fields are recognized here, before anything is copied out of the node:
-            // a password's or an OTP's *text* must never reach an Element, a journal line or a
-            // model prompt, so `value` is null and the flag tells the engine to refuse writes.
-            // The one answer, shared with the parent-label aggregation: a password flag, a hint,
-            // a view id or an input type. (`autofillHints` is a View API and is not on the node,
-            // so the rule accepts it for backends that have it but this one cannot supply it.)
-            val credential = isEditor && isCredentialNode(node)
-            val visible = node.isVisibleToUser
-            val actionable = node.isClickable || node.isEditable || role == ElementRole.EDIT_TEXT
-            if (visible && (viewId != null || text != null || role == ElementRole.EDIT_TEXT)) {
-                val bounds = Rect()
-                node.getBoundsInScreen(bounds)
-                val ref = viewId ?: "path:$windowId:$path"
-                val state = if (credential) ControlState.NONE else ControlState.of(LiveState(node))
-                // Off its list's edge: nothing is drawn there to act on. Its children are still walked.
-                val area = Bounds.orNull(bounds.left, bounds.top, bounds.right, bounds.bottom)
-                if (area != null) out += Element(
-                    ref = ref,
-                    role = role,
-                    // A credential field keeps its hint as a label but never its content.
-                    label = if (credential) hint else text,
-                    value = if (isEditor && !credential) (actualText ?: "") else null,
-                    sensitive = node.isPassword,
-                    pkg = pkg,
-                    windowId = windowId,
-                    bounds = area,
-                    visible = true,
-                    actionable = actionable,
-                    sensitiveField = credential,
-                    chatEvidence = if (trustedChat && pkg == rootPkg && !credential && !node.isPassword) {
-                        TrustedChatEvidence.read(node.extras)
-                    } else null,
-                    // TOOLS-1124 c11: let the model see which nodes are lists. Informational only — the device layer
-                    // still finds a scrollable ancestor when the named node cannot scroll.
-                    scrollable = runCatching { node.isScrollable }.getOrDefault(false),
-                    checkable = state.checkable,
-                    checked = state.checked,
-                    selected = state.selected,
-                    enabled = node.isEnabled,
-                    focused = node.isFocused,
-                    stateDescription = state.description,
-                )
-            }
-            for (index in node.childCount - 1 downTo 0) {
-                val child = node.getChild(index) ?: continue
-                val childPath = if (path.isEmpty()) index.toString() else "$path.$index"
-                stack.addLast(child to childPath)
-            }
         }
-        return out
+
+        /**
+         * The children in order, each with its **platform** index in its path.
+         *
+         * A child that is no longer reachable (its window changed mid-walk) is skipped rather than aborting the read:
+         * the rest of the screen is still a screen. Its index is not reused, so a path still names the same node the
+         * next read would.
+         */
+        override val children: Sequence<ScreenNode>
+            get() = (0 until runCatching { node.childCount }.getOrDefault(0)).asSequence()
+                .mapNotNull { index ->
+                    runCatching { node.getChild(index) }.getOrNull()?.let { index to it }
+                }
+                .map { (index, child) ->
+                    NodeAdapter(
+                        node = child,
+                        path = if (path.isEmpty()) index.toString() else "$path.$index",
+                        depth = depth + 1,
+                        rootPkg = rootPkg,
+                        trustedChat = trustedChat,
+                    )
+                }
     }
 
     /**

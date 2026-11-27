@@ -1,6 +1,7 @@
 package dev.pocketagent.agent.display
 
 import dev.pocketagent.agent.StepEvent
+import dev.pocketagent.agent.vision.bindsTo
 import dev.pocketagent.obstacle.HumanReason
 import dev.pocketagent.contracts.ActionStatus
 import dev.pocketagent.contracts.Clock
@@ -494,6 +495,13 @@ internal class DisplayAgentLoop(
      * Null keeps every existing caller and test unchanged: a host without a device layer has no display to lose.
      */
     private val displayExists: () -> Boolean = { true },
+    /**
+     * F2: raw→filtered→prompt alignment for every observation, when a debug build records it.
+     *
+     * Null (the default) is every existing caller and test: the file is a diagnostic, and a run that does not ask
+     * for it pays nothing.
+     */
+    private val observeTrace: ObserveTraceWriter? = null,
 ) {
     private val elapsed = PausableClock(clock)
 
@@ -945,51 +953,114 @@ internal class DisplayAgentLoop(
             // visible to act on. That is a moment, not a verdict: let it settle, and hand back only when it stays
             // unreadable. It does not count toward "the screen stopped changing" either.
             var view = DisplayPlanningView.from(observation, displayId, allowedPackages.current(), lastTypedElement)
-            // The tree could not describe this screen. On Android 14 that is a page whose window hands out no root
-            // (accessibilityDataSensitive), and the answer is the picture: Mika's route, which we take. Only a
-            // screen with nothing on it at all reaches NO_VIEW now.
-            // No planner that can read text means the fallback has nobody to answer it: asking for a picture
-            // would cost a capture per turn to produce a view the step must refuse.
-            val fromText = view == null && ocrFallback != null && planner is TextScreenPlanner
-            if (fromText) {
-                // M02: the tree could not describe this page, so the picture route is what is being read now.
+            // F2: which channel described the screen the model is about to read. It travels into the observation trace,
+            // because a table read from a picture has no refs at all and a reader comparing it with the raw tree
+            // without knowing that would conclude the filter lost everything.
+            var source = ScreenSource.TREE
+            // Why the tree's table could not be acted on, when it could not: the same word the handback carries.
+            var noTarget: String? = null
+            val treeHasNoTarget = view != null &&
+                view.nodes.none { it.ref != null } && view.textLines.isEmpty() && !view.visionOnly
+
+            /**
+             * Reads this display's picture as text, for the one planner that can answer it.
+             *
+             * F2: the call is here once, for the two cases that need it (a table with rows and no target, and a tree
+             * that withheld its content) — two copies of it drifted apart before, one of them skipping the
+             * package-aware fallback that carries the refusal reason the log exists for.
+             */
+            suspend fun readByOcr(): Boolean {
+                if (ocrFallback == null || planner !is TextScreenPlanner) return false
                 progress.post(RunPhase.ReadingScreen)
                 val packages = allowedPackages.current()
                 // J4: when the package-aware fallback exists it is the ONLY one called. Its null means "this picture
                 // has nothing readable" (no text, protected, no window), and asking a second fallback then took a
                 // second capture and a second OCR pass — and overwrote the first one's outcome, erasing the reason
                 // (`no_window_for_packages`) the log exists to carry.
-                view = if (ocrFallbackForPackages != null) {
+                val read = if (ocrFallbackForPackages != null) {
                     ocrFallbackForPackages.invoke(observation, packages)
                 } else {
                     ocrFallback!!.invoke(observation)
-                }
+                } ?: return false
+                view = read
+                source = ScreenSource.OCR
+                return true
             }
-            // M06b: the tree and OCR both had nothing, but a *proven* picture of this moment exists: the screen
-            // may still be read by a vision model. A refused or unproven frame changes nothing — NO_VIEW stays.
-            if (fromText && view == null && vision != null) {
-                val bound = visionBound?.invoke(observation)
+
+            /**
+             * Offers the model a picture of **this** display, when a proven one binds to this observation.
+             *
+             * The binding is the safety property: a host that answered with a frame of another display (the owner's
+             * phone while the task runs on a virtual screen), of another lease, or of an older moment would otherwise
+             * produce a vision-only view the model reads as this screen — and the picture itself is never uploaded, so
+             * the upload gate could not have caught it.
+             */
+            suspend fun readByPicture(): Boolean {
+                val provider = vision ?: return false
                 val window = observation.windows.lastOrNull {
                     it.type == dev.pocketagent.contracts.WindowType.APPLICATION
-                }
+                } ?: return false
+                val bound = visionBound?.invoke(observation)
                 visionFrame = bound
-                if (bound is dev.pocketagent.agent.vision.FrameOutcome.Proven &&
-                    bound.frame.shareable && window != null && vision.available()
-                ) {
-                    view = DisplayPlanningView.fromVision(
-                        stamp = observation.stampForPlan(),
-                        packageName = packageName,
-                        windowId = window.windowId,
-                        windowType = window.type,
-                        displayId = displayId,
-                    )
-                } else {
-                    progress.post(RunPhase.WaitingForContent, WaitReason.VisionUnavailable)
-                }
+                if (bound !is dev.pocketagent.agent.vision.FrameOutcome.Proven) return false
+                if (!bound.frame.bindsTo(observation, displayId, visionLease?.invoke())) return false
+                if (!provider.available()) return false
+                view = DisplayPlanningView.fromVision(
+                    stamp = observation.stampForPlan(),
+                    packageName = packageName,
+                    windowId = window.windowId,
+                    windowType = window.type,
+                    displayId = displayId,
+                )
+                source = ScreenSource.VISION
+                return true
             }
-            if (fromText && view != null) {
-                // A view read from text is not a tree: the model's step must be a coordinate, and the planning
-                // layer says so through this view. Reset the loading counters — the screen is readable again.
+
+            // 1. The tree described rows and none of them can be acted on: the JD shape (`- (not actionable) other:
+            //    搜索栏`, nothing tappable near it, and the model answering "the search bar has no ref, so I can't tap
+            //    it"). The order — this display's text, then this display's picture — is decided in one tested place.
+            if (treeHasNoTarget) {
+                val decision = ScreenFallback.decide(
+                    treeView = view,
+                    treeRows = view?.nodes?.size ?: 0,
+                    hasActionable = false,
+                    ocrWired = ocrFallback != null && planner is TextScreenPlanner,
+                    visionWired = vision != null && vision.available() && visionBound != null,
+                )
+                noTarget = decision.reason
+                DisplayPlanningView.logger(
+                    "no-target run=$runId display=$displayId rows=${view?.nodes?.size ?: 0} " +
+                        "reason=${decision.reason} next=${decision.step.wire}",
+                )
+                if (decision.step == ScreenSource.OCR) readByOcr()
+            }
+
+            // 2. The tree could not describe this screen. On Android 14 that is a page whose window hands out no root
+            //    (accessibilityDataSensitive), and the answer is the picture: Mika's route, which we take. Only a
+            //    screen with nothing on it at all reaches NO_VIEW now.
+            //    No planner that can read text means the fallback has nobody to answer it: asking for a picture would
+            //    cost a capture per turn to produce a view the step must reject.
+            val withheldTree = view == null
+            if (withheldTree) readByOcr()
+            // M06b: the tree and OCR both had nothing, but a *proven* picture of this moment exists: the screen may
+            // still be read by a vision model. A refused or unproven frame changes nothing — NO_VIEW stays.
+            if (withheldTree && view == null && vision != null) {
+                if (!readByPicture()) progress.post(RunPhase.WaitingForContent, WaitReason.VisionUnavailable)
+            }
+            // 3. A table of rows with no ref that OCR could not improve on is still the best evidence there is — but
+            //    a picture may exist. Same rule, same order, one decision.
+            if (treeHasNoTarget && source == ScreenSource.TREE && view != null) readByPicture()
+
+            // The one local name for "the screen was read from its picture, not its tree": every rule below that used to
+            // ask `fromText` is asking exactly this, and the degradation added a second way to reach it.
+            val readFromText = source == ScreenSource.OCR
+
+            if (view != null && readFromText) {
+                // A view read from text (or from a picture) is not a tree: the model's step must be a coordinate, and
+                // the planning layer says so through this view. Reset the loading counters — the screen is readable
+                // again, however it was read. F2: the same reset applies when the tree had rows and no target and the
+                // degradation produced a readable screen; otherwise those counters would keep the page "still loading"
+                // while the model is already acting on it.
                 blindSince = null
                 blindReads = 0
                 pageSeenSince = null
@@ -1008,7 +1079,7 @@ internal class DisplayAgentLoop(
                 // the tree refused for *this* cause and nothing about it is a transient (a picture pass cannot make
                 // the front app ours, and waiting cannot either). Counting it as NO_VIEW is the sentence this value
                 // exists to retire — on 5560 the card said it could not read a screen it had read 30 times.
-                if (!fromText && DisplayPlanningView.refusal() ==
+                if (!readFromText && DisplayPlanningView.refusal() ==
                     DisplayPlanningView.Companion.Refusal.OTHER_APP_IN_FRONT
                 ) {
                     return LoopResult.HandedBack(
@@ -1052,7 +1123,9 @@ internal class DisplayAgentLoop(
                     if (nowNotEmpty - sinceEmpty >= allowance || emptyPageReads > MAX_BLIND_READS_CEILING) {
                         return LoopResult.HandedBack(
                             LoopHandback.NO_VIEW,
-                            detail = if (windowIsEmpty) "empty_window" else null,
+                            // F2: a table that had rows and no ref is a different sentence from an empty window, and
+                            // the typed reason is what the evidence needs ("the tree was there, nothing was tappable").
+                            detail = noTarget ?: if (windowIsEmpty) "empty_window" else null,
                         )
                     }
                     settle()
@@ -1092,7 +1165,7 @@ internal class DisplayAgentLoop(
                 // window that is not there are three different sentences, and "cannot read the screen" for
                 // all of them is the line the owner already had.
                 when (val outcome = fallbackOutcome()) {
-                    null -> if (!fromText) progress.post(RunPhase.WaitingForContent, WaitReason.NoWindow)
+                    null -> if (!readFromText) progress.post(RunPhase.WaitingForContent, WaitReason.NoWindow)
                     else -> when {
                         outcome.startsWith("no_capture") ->
                             progress.post(RunPhase.WaitingForContent, WaitReason.ScreenshotUnavailable)
@@ -1232,6 +1305,17 @@ internal class DisplayAgentLoop(
             if (lookSignature != null && lookRepeats >= budget.maxIdenticalObservations - 1 && !dispatched) {
                 return LoopResult.HandedBack(LoopHandback.STRANDED)
             }
+
+            // F2: raw→filtered→prompt, for this observation, when a debug build records it. The three stages are
+            // written together and only after the view exists, so the file cannot show a table that was never sent.
+            observeTrace?.write(
+                observation = observation,
+                prompt = view?.let { planned ->
+                    planned.nodes.joinToString("\n") { dev.pocketagent.agent.ModelPrompts.rowOf(it) }
+                },
+                filtered = view?.nodes.orEmpty().map { dev.pocketagent.agent.ModelPrompts.rowOf(it) },
+                source = source,
+            )
 
             // W1d: the phone must be usable before anything is dispatched. Asked here — after a screen was read
             // and before the model is — because a locked phone would make the model plan an action that could

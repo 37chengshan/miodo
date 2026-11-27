@@ -25,9 +25,16 @@ class ReleaseFailClosedTest {
             "capture must skip own windows unless they are the inbox activity",
             "if (pkg == packageName && !isInbox) continue" in src,
         )
+        // F2 moved the element walk out of this file into `ElementCollect` (a pure function the JVM tests can run
+        // against the JD tree); the invariant is the same and must be asserted where the code now lives.
+        val collect = java.io.File("../m0c-lib/src/main/java/dev/pocketagent/m0c/ElementCollect.kt").readText()
         assertTrue(
             "elements of own windows must be excluded too",
-            "if (pkg == packageName && !allowOwnPkg) continue" in src,
+            "if (node.pkg == ownPackage && !allowOwnPackage)" in collect,
+        )
+        assertTrue(
+            "and the service must still hand the collector its own package",
+            "ownPackage = packageName" in src,
         )
         assertTrue("target package must adapt when the inbox is bundled", "val targetPackage: String" in src)
     }

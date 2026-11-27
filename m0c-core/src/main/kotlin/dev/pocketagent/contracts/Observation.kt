@@ -104,6 +104,26 @@ data class Element(
      * Never for a [sensitiveField]: the sentence can name what the field holds. See `StateLine`.
      */
     val stateDescription: String? = null,
+    /**
+     * The control's own hint text (a field's placeholder, a button's tooltip line), when it has one.
+     *
+     * Mika keeps this as [dev.pocketagent.m0c.ElementCollect]'s `UiElement.hint`/`placeholder`
+     * (`ScreenReader.kt:99`, `:104`) and it is exactly what the JD search box had and the model did not: the input
+     * area was an unnamed clickable `ViewGroup` whose child text said "可口可乐330ml24瓶", and the hint is the other
+     * half of "this is where a query goes".
+     *
+     * Not the label: [label] is what the control *is* after the hint/label rules resolve it, and a row whose only
+     * words are a placeholder is labelled by that placeholder. This field keeps the fact that it *was* a hint.
+     */
+    val hint: String? = null,
+    /**
+     * Whether the control is a search input by its own semantics (Mika `ScreenReader.kt:104`: the platform's search
+     * field class; `UiElement.searchField`).
+     *
+     * One fact, one use: the prompt names it so a model hunting for "the search box" is not left to guess between an
+     * unnamed container and a magnifier button.
+     */
+    val searchField: Boolean = false,
 )
 
 /** Kind of window an [Observation] can see. */
