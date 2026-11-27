@@ -134,7 +134,12 @@ object Readiness {
 
 /** What the app shows: the one shared answer, read where the screens already read state. */
 @Composable
-fun rememberMissing(): List<Need> = Readiness.missing.collectAsState().value
+fun rememberMissing(): List<Need> {
+    val ctx = LocalContext.current.applicationContext
+    remember(ctx) { Readiness.start(ctx) }
+    LaunchedEffect(ctx) { Readiness.refresh() }
+    return Readiness.missing.collectAsState().value
+}
 
 /** Opens the place that fixes a need. Notifications ask in place; the model opens our own page. */
 @Composable
@@ -544,18 +549,18 @@ fun IssueNotice(missing: List<Need>, fix: (Need) -> Unit, modifier: Modifier = M
         val fill by androidx.compose.animation.animateColorAsState(if (fixed) t.green.copy(alpha = .16f) else t.amberSoft, Physics.quick(), label = "fill")
         val ink = if (fixed) t.green else t.amberInk
         Row(
-            Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(fill)
-                .clickable(enabled = !fixed, role = Role.Button) { fix(need) }.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            Modifier.padding(horizontal = Space.l).fillMaxWidth().clip(RoundedCornerShape(Radius.row)).background(fill)
+                .clickable(enabled = !fixed, role = Role.Button) { fix(need) }.padding(start = Space.m, end = Space.m, top = Space.s, bottom = Space.s),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 11-22: the mark sits on the first line's centre; centred on the block it floated beside line two of three.
             val firstLine = Modifier.align(Alignment.Top).padding(top = with(androidx.compose.ui.platform.LocalDensity.current) { ((18.sp.toPx() - (if (fixed) 14 else 8).dp.toPx()) / 2).coerceAtLeast(0f).toDp() })
-            if (fixed) GlyphIcon(Glyph.Check, t.green, firstLine, size = 14.dp, weight = 2.2.dp) else Box(firstLine.size(8.dp).clip(CircleShape).background(t.amber))
-            Spacer(Modifier.width(10.dp))
+            if (fixed) GlyphIcon(Glyph.Check, t.green, firstLine, size = 14.dp, weight = 2.2.dp) else Box(firstLine.size(Space.s).clip(CircleShape).background(t.amber))
+            Spacer(Modifier.width(Space.m))
             BasicText(stringResource(if (fixed) R.string.issue_fixed else when (need) {
                 Need.Network -> R.string.issue_network; Need.Accessibility -> R.string.issue_access; Need.Model -> R.string.issue_model; else -> R.string.issue_unlock }),
                 Modifier.weight(1f), style = TextStyle(color = ink, fontSize = IosType.subheadline, lineHeight = 18.sp))
-            if (!fixed) BasicText(stringResource(R.string.need_fix), Modifier.padding(start = 8.dp), style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
+            if (!fixed) BasicText(stringResource(R.string.need_fix), Modifier.padding(start = Space.s), style = TextStyle(color = ink, fontSize = IosType.subheadline, fontWeight = FontWeight.SemiBold))
         }
     }
 }

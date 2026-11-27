@@ -108,7 +108,6 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
     val ctx = LocalContext.current
     val names = LocalNames.current
     val missing = rememberMissing()
-    val requiredMissing = remember(missing) { missing.filter { it in checklist && it !in optionalNeeds } }
     val llm = remember { ModelPrefs(ctx) }
     val voiceMode = remember { VoicePrefs(ctx).settings.mode }
     val callVoice = remember { CallPrefs(ctx) }.voice.id
@@ -117,6 +116,14 @@ private fun MainSettings(onClose: () -> Unit, go: (SettingsPage) -> Unit, onWelc
     val handsOff = remember { dev.pocketagent.m0c.HandsOffPref.get(ctx) }
     val runMode = remember { RunModePref.get(ctx) }
     val link = VdLink.port?.state?.collectAsState()?.value
+    // Guarantee the top readiness card stays strictly honest with the live model & pairing rows shown below it.
+    val requiredMissing = remember(missing, llm.hasKey, link) {
+        buildList {
+            addAll(missing.filter { it in checklist && it !in optionalNeeds })
+            if (!llm.hasKey && Need.Model !in this) add(Need.Model)
+            if (link !is dev.pocketagent.m0c.display.DebugConnectionState.Ready && Need.Pairing !in this) add(Need.Pairing)
+        }.sortedBy { checklist.indexOf(it) }
+    }
     LaunchedEffect(Unit) { LiveFpsPref.load(ctx) }
     val fps by LiveFpsPref.current.collectAsState()
     val folders = remember { dev.pocketagent.appui.folders.FolderHolder.grants }
