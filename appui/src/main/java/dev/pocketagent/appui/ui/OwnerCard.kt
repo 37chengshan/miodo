@@ -253,8 +253,8 @@ internal fun ApprovalAskCard(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ApprovalButton(stringResource(R.string.run_ui_approval_deny), t.tertiaryFill, t.label,
                 Modifier.weight(1f), live && !expired) { onDecide(false) }
-            ApprovalButton(stringResource(R.string.run_ui_approval_allow), t.amberInk, Color.White,
-                Modifier.weight(1.35f), live && !expired) { onDecide(true) }
+            HoldToAllowButton(stringResource(R.string.run_ui_approval_allow_hold), stringResource(R.string.run_ui_approval_allow),
+                t.amberInk, Color.White, Modifier.weight(1.35f), live && !expired) { onDecide(true) }
         }
         BasicText(
             stringResource(R.string.run_ui_approval_cancel),

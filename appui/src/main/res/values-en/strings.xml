@@ -42,6 +42,7 @@
     <string name="fact_action">Taps</string>
     <string name="deny">Don’t allow</string>
     <string name="allow">Allow and unlock</string>
+    <string name="allow_hold">Hold to Allow</string>
     <string name="gallery_next">Next state</string>
     <string name="composer_hint_add">Add a message</string>
     <string name="cd_back">Back</string>
@@ -428,6 +429,7 @@
     <string name="run_ui_approval_effect">Effect</string>
     <string name="run_ui_approval_left">%1$s left</string>
     <string name="run_ui_approval_allow">Allow this once</string>
+    <string name="run_ui_approval_allow_hold">Hold to Allow</string>
     <string name="run_ui_approval_deny">Don’t allow</string>
     <string name="run_ui_approval_cancel">Cancel the task</string>
     <string name="run_ui_approval_expired">Expired, nothing ran</string>

@@ -43,6 +43,7 @@
     <string name="fact_action">要点</string>
     <string name="deny">不允许</string>
     <string name="allow">允许并解锁</string>
+    <string name="allow_hold">按住允许</string>
     <string name="gallery_next">下一状态</string>
     <string name="composer_hint_add">添加一句话</string>
     <string name="cd_back">返回</string>
@@ -429,6 +430,7 @@
     <string name="run_ui_approval_effect">影响</string>
     <string name="run_ui_approval_left">还剩 %1$s</string>
     <string name="run_ui_approval_allow">批准这一次</string>
+    <string name="run_ui_approval_allow_hold">按住批准</string>
     <string name="run_ui_approval_deny">不批准</string>
     <string name="run_ui_approval_cancel">取消任务</string>
     <string name="run_ui_approval_expired">已过期，未执行</string>
