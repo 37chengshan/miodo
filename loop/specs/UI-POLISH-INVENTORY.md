@@ -2,12 +2,13 @@
 
 > 范围：在现有风格上打磨（tt 11-27 定），不换方向。基线代码 2b5086d8（含 + 菜单 788cee9a）。
 > 来源：appui 代码盘点、Poki iOS 逐页对照（refs/poki-latest/native/ios-app）、loop/specs 里的历史真机问题记录。
-> **还缺真机走查**：手机未连，vivo 上每页截图、录屏、gfxinfo 待补；下表「状态」一列以文档记录为准，没有真机复核。
+> **还缺真机走查**：手机未连，vivo 上每页截图、录屏、gfxinfo 待补。
+> **更正（11-27 模拟器走查）**：第 3 节「状态」列照抄旧文档，不可信。代码里已经处理的有：A1 设置页推入转场（PushContent）、A4 设置列表滚动位置保留、H1 深色窗口底色（Theme.Miodo）、E1 定时任务已是抽屉入口加独立页面、抽屉跟手拖动、B1–B4 全局按压缩放加轻震。以模拟器截图（scratchpad ui-walk/）和后续 vivo 走查为准。
 
 ## 1. 结论（先看这个）
 
 1. **没有间距、圆角的 token。** 共 629 处 `.dp` 直接写死数值，其中 75 处是 `RoundedCornerShape(N.dp)`，圆角一共用了 14 种不同的值（8/9/10/12/13/14/16/18/20/21/22/26/28/2）。Poki 是一套清楚的圆角阶梯：30 浮层、26 任务卡、22 气泡和卡片、18 选择卡、16 提示卡、14 行、10 图。颜色有 Tint（37 个角色），但仍有 119 处十六进制颜色、128 处直接用 White/Black。字号只有 IosType 五档，这一块是干净的。
-2. **按压反馈有三套，另外约 90 处可点击区域没有任何反馈。** 三套分别是 PressFX.pressableScale、全局 PressIndication、Play.pokeable，其余是裸 `.clickable`。这正对应 tt 11-23 提的 B1–B4：灰色方块、整行变灰、没有震动。全 App 只有 10 个文件调用了震动。
+2. **按压反馈有三套写法**：PressFX.pressableScale、全局 PressIndication、Play.pokeable。**更正（11-27 复核）**：MainActivity 在根节点把 PressIndication 装成了 LocalIndication，所以那约 90 处裸 `.clickable` 也会缩放并轻震；全 App 只有 2 处写了 `indication = null`。B1–B4 在代码层面已经处理过，剩下要做的是统一这三套写法，并在真机上复核。
 3. **组件各写各的。** 私有按钮 12 种左右（CardButton 在两个文件里各写一份、EditorButton、BarAction、RoundAction、ViewerButton、SmallTinted…），药丸 6 种，StepRow 在三个文件里各写一份，卡片表面约 10 种写法。同一个角色长得不一样，根子就在这里。
 4. **动效有 Physics 预设，但各文件还在自己写 spring 和 tween。** 37 处里只有 9 处走预设。Poki 的任务和计划动效有成套参数（PlanMotion：进场 spring 200/18、勾 300/25 延迟 0.1、交错 0.2s），我们没有对应的一套。
 5. **真机问题积压。** 11-23 的 vivo 清单里，UI 相关项大多只有根因分析，没有修复记录（见第 3 节）。
