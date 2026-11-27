@@ -32,6 +32,14 @@ data class KnowledgeEntry(
     val description: String,
     val body: String?,
     val references: List<String> = emptyList(),
+    /**
+     * F6b/SKILL01: where this came from, which version it is, and whether it is on.
+     *
+     * Carried on the entry rather than in a side table so a prompt, a report and a test all read the same value. A
+     * disabled entry never reaches this type at all (the loader drops it), which is what makes "off on the next run"
+     * true without any caller having to check.
+     */
+    val meta: KnowledgeMeta = KnowledgeMeta(),
 )
 
 /** Where entries come from. An interface so a test supplies three files instead of the real asset tree. */
@@ -98,28 +106,70 @@ class KnowledgeStore(private val entries: List<KnowledgeEntry>) {
     /** Every entry, for diagnostics and for tests that want to assert the whole catalogue parsed. */
     fun all(): List<KnowledgeEntry> = entries
 
+    /**
+     * The entries that are on, with their provenance — the report a setup page or a trace can print.
+     *
+     * Sorted by name so two runs of the same build produce the same lines; a version that changed between them is
+     * then the only difference a person sees.
+     */
+    fun inventory(): List<String> = entries
+        .sortedBy { it.name }
+        .map { "${it.name}: ${it.meta.line()}${if (it.body == null) " (no body)" else ""}" }
+
     companion object {
         /**
-         * Loads every bundled app.
+         * Loads every entry a source offers, applying the on/off switches and the version fallback.
          *
-         * A file that fails to parse is skipped rather than failing start-up: knowledge is an enhancement, and a
-         * malformed markdown file must not stop the app from opening at all.
+         * The name a switch is keyed on is the entry's **header `name`** when it has one, else the directory id: that
+         * is the stable identity a person sees in a header, and it is what a personal entry is filed under.
+         *
+         * The result carries the entries that are on; a disabled one is absent rather than hidden (see
+         * [KnowledgeMeta]). A problem is recorded per entry and returned alongside, never thrown.
          */
-        fun load(source: KnowledgeSource): KnowledgeStore {
+        fun load(
+            source: KnowledgeSource,
+            switches: KnowledgeSwitches = KnowledgeSwitches.NONE,
+            bundledVersion: String = "",
+        ): KnowledgeStore = loadWithProblems(source, switches, bundledVersion).first
+
+        /**
+         * The same load, plus what it had to skip or read past.
+         *
+         * Separate entry point rather than an out-parameter: the common caller (`EngineSession`) has nowhere to put a
+         * report, and a loader whose signature forces one would have every call site passing a throwaway list.
+         */
+        fun loadWithProblems(
+            source: KnowledgeSource,
+            switches: KnowledgeSwitches = KnowledgeSwitches.NONE,
+            bundledVersion: String = "",
+        ): Pair<KnowledgeStore, List<KnowledgeProblem>> {
+            val problems = ArrayList<KnowledgeProblem>(0)
             val entries = source.appIds().sorted().mapNotNull { id ->
                 val md = source.readAppMd(id) ?: return@mapNotNull null
                 val (meta, body) = FrontMatter.parse(md)
                 val packages = strings(meta, "packages")
                 // An entry nothing can match is dead weight: it can never be selected, so it is not an entry.
-                if (packages.isEmpty()) return@mapNotNull null
+                if (packages.isEmpty()) {
+                    problems += KnowledgeProblem(id, "no packages; nothing could ever select it")
+                    return@mapNotNull null
+                }
+                val name = (meta["name"] as? String)?.takeIf { it.isNotBlank() } ?: id
+                KnowledgeMetaRules.unknownKeys(meta).takeIf { it.isNotEmpty() }?.let {
+                    problems += KnowledgeProblem(name, "unknown header keys: ${it.joinToString(", ")}")
+                }
+                val provenance = KnowledgeMetaRules.of(name, meta, switches, bundledVersion)
+                // Off means absent: see KnowledgeMeta's header. The identity is the header name, so a switch set
+                // against a personal entry keeps working when the bundled file is renamed.
+                if (!provenance.enabled) return@mapNotNull null
                 KnowledgeEntry(
-                    name = (meta["name"] as? String)?.takeIf { it.isNotBlank() } ?: id,
+                    name = name,
                     display = (meta["display"] as? String)?.takeIf { it.isNotBlank() } ?: id,
                     packages = packages,
                     aliases = strings(meta, "aliases"),
                     description = (meta["description"] as? String).orEmpty(),
                     body = body.takeIf { it.isNotBlank() },
                     references = source.referenceNames(id).sorted(),
+                    meta = provenance,
                 )
             }
             // Sites are keyed by host rather than package; an entry with neither could never be selected.
@@ -127,18 +177,28 @@ class KnowledgeStore(private val entries: List<KnowledgeEntry>) {
                 val md = source.readSiteMd(id) ?: return@mapNotNull null
                 val (meta, body) = FrontMatter.parse(md)
                 val domains = strings(meta, "domains")
-                if (domains.isEmpty()) return@mapNotNull null
+                if (domains.isEmpty()) {
+                    problems += KnowledgeProblem(id, "no domains; nothing could ever select it")
+                    return@mapNotNull null
+                }
+                val name = (meta["name"] as? String)?.takeIf { it.isNotBlank() } ?: id
+                KnowledgeMetaRules.unknownKeys(meta).takeIf { it.isNotEmpty() }?.let {
+                    problems += KnowledgeProblem(name, "unknown header keys: ${it.joinToString(", ")}")
+                }
+                val provenance = KnowledgeMetaRules.of(name, meta, switches, bundledVersion)
+                if (!provenance.enabled) return@mapNotNull null
                 KnowledgeEntry(
-                    name = (meta["name"] as? String)?.takeIf { it.isNotBlank() } ?: id,
+                    name = name,
                     display = (meta["display"] as? String)?.takeIf { it.isNotBlank() } ?: id,
                     packages = emptyList(),
                     domains = domains,
                     aliases = strings(meta, "aliases"),
                     description = (meta["description"] as? String).orEmpty(),
                     body = body.takeIf { it.isNotBlank() },
+                    meta = provenance,
                 )
             }
-            return KnowledgeStore(entries + sites)
+            return KnowledgeStore(entries + sites) to problems
         }
 
         @Suppress("UNCHECKED_CAST")

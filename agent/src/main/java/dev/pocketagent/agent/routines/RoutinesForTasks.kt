@@ -74,12 +74,31 @@ class RoutinesForTasks(
     private val repository: RoutineRepository,
     private val recorder: RoutineRecorderHook,
     private val settings: () -> RoutineSettings,
+    /**
+     * F6b/ROUTE01: where a new route's page guard is written, or null when this build keeps no guards.
+     *
+     * A guard is what makes a replay stop when the app changed under it, so the recorder writes one whenever it can. Null
+     * is a real configuration (a test, a host with no writable directory) and means the route runs with the package
+     * check only — never that recording is off.
+     */
+    private val guards: RouteGuardStore? = null,
+    /** What the phone says about the app and page the run starts on; null when it cannot be read. */
+    private val startScreen: () -> RouteLiveScreen? = { null },
 ) {
     private val log = RunStepLog()
+    /** The page the run started on, captured at [runStarted] so a guard describes where the route begins. */
+    @Volatile
+    private var startLive: RouteLiveScreen? = null
 
-    /** Called when a run starts, before its first step, so nothing from the previous run leaks into a route. */
+    /**
+     * Called when a run starts, before its first step, so nothing from the previous run leaks into a route.
+     *
+     * The screen is read here rather than at save time: by the time a run is done it has left the page it started on, and
+     * a guard recorded from the last screen would describe the wrong one.
+     */
     fun runStarted() {
         log.reset()
+        startLive = runCatching { startScreen() }.getOrNull()
     }
 
     /** Called for every verified action line — the session's existing `applyStep` funnel. */
@@ -103,11 +122,12 @@ class RoutinesForTasks(
                 taskTitle = plan.title,
                 pkg = plan.pkg,
                 params = PlanParameters.of(plan),
-            )
+            )?.also { route -> writeGuard(route) }
         } else {
             null
         }
         log.reset()
+        startLive = null
         if (saved != null) repository.refresh()
         return saved
     }
@@ -120,4 +140,26 @@ class RoutinesForTasks(
      * [dev.pocketagent.routines.RoutineReplay] and it stops the moment a screen does not match, handing the rest back.
      */
     fun proposal(task: String, pkg: String): Routine? = repository.proposalFor(task, pkg, settings())
+
+    /**
+     * Writes the guard for a route that was just saved.
+     *
+     * Best-effort by design: a route without a guard still runs (with the package check), and refusing to save the route
+     * because its guard could not be written would lose the recording the owner just earned.
+     */
+    private fun writeGuard(route: Routine) {
+        val store = guards ?: return
+        val live = startLive ?: return
+        runCatching { store.save(route.id, RouteGuard.record(live)) }
+    }
+
+    /**
+     * The guard for a route about to run, or a package-only guard when none was written.
+     *
+     * The fallback is deliberate and is not a bug: routes recorded before this change have no guard file, and refusing
+     * them all would break every saved route on an upgrade. A package-only guard still catches "the route is for
+     * another app", which is the one drift a saved file can be checked for without a page recording.
+     */
+    fun guardFor(route: Routine): RouteGuard =
+        guards?.load(route.id) ?: RouteGuard(appPackage = route.appPackage)
 }

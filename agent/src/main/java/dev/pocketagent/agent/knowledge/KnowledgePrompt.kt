@@ -38,6 +38,9 @@ object KnowledgePrompt {
         }
         return buildString {
             appendLine(HEADER)
+            // F6b/SKILL01: the provenance travels with the segment, so a model (and a trace reader) can tell a shipped
+            // guide from an owner's note, and which version it is. One line, stable, so the prefix stays cacheable.
+            appendLine(if (chinese) "来源：${entry.meta.line()}" else "Source: ${entry.meta.line()}")
             if (entry.description.isNotBlank()) appendLine(entry.description)
             appendLine()
             appendLine(body.trim())

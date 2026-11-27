@@ -315,6 +315,47 @@ Changes from upstream, all deliberate and recorded in the files' headers:
   - **The task notification's stale-action rule** is ours: one PendingIntent per wait, and one action per wait.
     Mika's own `TaskService` action ids were the reference for the wait-key idea, not the code.
 
+Portions derived from Mika (Apache-2.0) — F6b (memory, knowledge, routes)
+-----------------------------------------------------------------------
+
+Three parts of the Mika loop's memory/knowledge/replay contract are reproduced or adapted here:
+
+  Project:  wangzan101/Mika — https://github.com/wangzan101/Mika
+  Commit:   6408516c6639e474fbd9953be4c4bf7f0e21b763
+  Files:    core/src/main/kotlin/com/wangzan101/mika/core/agent/ContextBuilder.kt
+              (ContextKind.Memory as the pinned memory layer; the `<context kind=… source=… trust=…>` envelope)
+            core/src/main/kotlin/com/wangzan101/mika/core/knowledge/KnowledgeIndex.kt
+              (the header keys as a closed set, a key nobody reads being a reported error)
+            core/src/main/kotlin/com/wangzan101/mika/core/knowledge/KnowledgeStore.kt
+              (matching stays deterministic; no model decides which guide applies)
+            core/src/main/kotlin/com/wangzan101/mika/core/replay/Route.kt
+              (Route.appVersions; RouteAnchors: three stable texts, numbers excluded)
+            core/src/main/kotlin/com/wangzan101/mika/core/replay/Replayer.kt
+              (check the foreground package and the before-anchors, then stop on the first divergence)
+  Licence:  Apache License 2.0
+  Where:    agent/src/main/java/dev/pocketagent/agent/mika/MikaMemoryPinning.kt
+            agent/src/main/java/dev/pocketagent/agent/knowledge/{KnowledgeMeta,KnowledgeStore,KnowledgePrompt}.kt
+            agent/src/main/java/dev/pocketagent/agent/routines/{RouteGuards,RoutinesForTasks}.kt
+
+Changes from upstream, each deliberate:
+
+  - **Memory is read through a function, not a list.** `MikaMemoryPinning.block` takes a reader so a rendered block
+    cannot outlive the store: "forgotten" has to mean "not in this request", and a cache is the only way that stops
+    being true. Mika's `MemoryContext` renders from a list it is given; the caller here cannot hand it a stale one.
+  - **The knowledge switch is data, not a rebuild.** Mika's knowledge is compiled in and its "off" is a build-time
+    absence; here an entry is dropped at load time by a stored switch, so the change applies to the next run of the
+    shipping APK.
+  - **A closed set of header keys is *reported*, not fatal.** Mika's `KnowledgeIndex` fails the build on an unknown or
+    misspelled key. A shipped APK cannot fail a build at runtime, so the same rule is a `KnowledgeProblem` the caller
+    can surface. The keys the shipped catalogue already uses (`open`, `sites`, `apps`, `pace`, `mode`) are listed as
+    known and not acted on, so a real typo is not buried among thirty correct files.
+  - **The route guard is a side file.** `Routine` and its `.json` format belong to this repository (`m0c-core`, with
+    its own version); adding a field there would change the format for every route already saved on a phone. Guards are
+    `RouteGuardStore` entries with their own version, and a guard that does not parse is absent, leaving the route
+    runnable under the package check. Mika stores `appVersions` inside the route because its format was never shipped.
+  - **Anchor comparison is a set, not the ordered texts.** Mika compares the first two anchor texts by membership in
+    the screen's label set; this keeps that rule (`needed = minOf(2, anchors.size)`) and says so in one place.
+
 Portions derived from wangzan101/Mika and HKUDS/PhoneGo (W2a: hand-over and resume)
 -----------------------------------------------------------------------------------
 
