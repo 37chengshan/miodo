@@ -86,6 +86,15 @@ internal class MikaRun(
         val engine: dev.pocketagent.engine.ApprovalEngine,
         /** The backend's stamp right now, for the submit-time staleness check. */
         val latestStamp: () -> dev.pocketagent.contracts.ObservationStamp? = { null },
+        /**
+         * F5C item 5: where this run publishes the loop's real turn, so every trace row can say which step it is.
+         *
+         * Null keeps every existing caller unchanged; a run built by the session passes the same object the model
+         * was given, which is what makes the trace's `turn` the loop's step rather than a constant.
+         */
+        val turnSource: MikaTurnSource? = null,
+        /** The loop's step budget, so a run that spent it can say so in its ending. */
+        val maxSteps: Int = MAX_STEPS_FOR_OPTIONS,
     )
 
     /** What a finished run tells the session. [status] is the loop's own ending, not a sentence. */
@@ -235,12 +244,15 @@ internal class MikaRun(
             basePrompt = BASE_PROMPT,
             // A step budget is the host's, not the loop's default: a screen loop that never ends is a run the owner
             // has to kill, and Mika's own default is meant for a supervised agent.
-            maxSteps = MAX_STEPS,
+            maxSteps = options.maxSteps,
             sink = EventBridge(),
             retry = RetryPolicy(),
             flags = SpeedFlags.OFF,
             clock = options.clock,
         )
+        // F5C item 5: the loop's own state is the trace's turn. Bound here, before the first model call, so even
+        // that call's row names the step it belongs to.
+        options.turnSource?.bind { loop.state.value }
         val ending: MikaTaskState = try {
             // The simple entry point: no inbox means no mid-run steer, which is what a run the session owns wants —
             // a second sentence is the session's to queue, not the loop's to consume (H9).
@@ -402,6 +414,9 @@ internal class MikaRun(
 
     private companion object {
         const val MAX_STEPS = 40
+
+        /** The same budget, visible to [Options]' default without a second number to keep in step. */
+        const val MAX_STEPS_FOR_OPTIONS = MAX_STEPS
         const val SUMMARY_CHARS = 160
         const val STOP_ACCEPT_TIMEOUT_MS = 2_000L
         const val BASE_PROMPT =

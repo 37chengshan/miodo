@@ -2573,16 +2573,16 @@ class EngineSession(
                 else -> throw IllegalStateException("model settings are not usable")
             }
             activeModelTrace?.redactCredential(pair.key.value)
+            // F5C item 5: the trace's `turn` is the loop's real step, not a constant. The model is built before the
+            // run (the run needs it), so the coordinates come from one object both sides hold: the run binds it to
+            // the loop's own state before the first call, the model asks it for each row.
+            val turns = dev.pocketagent.agent.mika.MikaTurnSource(runId = runId)
             val model = dev.pocketagent.agent.mika.MikaChatModel(
                 client = dev.pocketagent.llm.ProviderClients.create(pair.settings, pair.key),
                 name = pair.settings.model,
                 caps = dev.pocketagent.agent.mika.MIKA_CAPABILITIES,
                 streams = dev.pocketagent.llm.ProviderClients.supportsStreaming(pair.settings),
-                context = {
-                    dev.pocketagent.agent.mika.MikaRunContext(
-                        runId = runId, turn = 0, phase = "screen", attempt = 1,
-                    )
-                },
+                context = { turns.context() },
                 onEvent = { event -> activeModelTrace?.mika("call", event) },
             )
             val run = dev.pocketagent.agent.mika.MikaRun(
@@ -2606,6 +2606,7 @@ class EngineSession(
                     stopped = { activeRunId != runId },
                     engine = engine,
                     latestStamp = { engine.latestStampForRun() },
+                    turnSource = turns,
                 ),
                 ledger = ledger,
             )
