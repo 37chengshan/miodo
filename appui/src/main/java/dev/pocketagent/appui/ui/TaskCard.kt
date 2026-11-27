@@ -402,7 +402,7 @@ fun ApprovalCard(a: Waiting.Approve, deny: () -> Unit, allow: () -> Unit, enable
             CardButton(stringResource(R.string.deny), t.tertiaryFill, t.label, Modifier.weight(1f), deny, enabled)
             // Poki: Allow takes a 0.7 s hold, so a stray tap never lets a step through.
             HoldToAllowButton(stringResource(R.string.allow_hold), stringResource(R.string.allow), t.solid, t.onSolid,
-                Modifier.weight(1.35f), enabled, allow)
+                Modifier.weight(1.35f), enabled, a.requestId, allow)
         }
     }
 }

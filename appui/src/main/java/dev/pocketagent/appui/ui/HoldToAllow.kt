@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,10 +51,27 @@ internal const val HOLD_TO_ALLOW_MS = 700
  * Allow on an approval card takes a hold, as Poki's `HoldToAllowButton` (TaskCard.swift): touch and hold, the button
  * fills from the leading edge over [HOLD_TO_ALLOW_MS] and allows when it is full, so a stray tap never lets a step
  * through. Letting go early, or sliding more than 44 dp away, empties it again. TalkBack and Switch Access activate it
- * directly, as they can't hold; [a11yLabel] is what they read.
+ * directly, as they can't hold; [a11yLabel] is what they read. [identity] is the request the card shows.
  */
 @Composable
 internal fun HoldToAllowButton(
+    text: String,
+    a11yLabel: String,
+    ground: Color,
+    ink: Color,
+    modifier: Modifier,
+    enabled: Boolean,
+    identity: Any,
+    onAllow: () -> Unit,
+) {
+    // A hold belongs to the request it started on. If the card is swapped for another request under the
+    // finger, the gesture, its fill and its callback are thrown away with the old identity, so finishing that
+    // hold can never allow the new request; the new one needs its own full hold.
+    key(identity) { HoldBody(text, a11yLabel, ground, ink, modifier, enabled, onAllow) }
+}
+
+@Composable
+private fun HoldBody(
     text: String,
     a11yLabel: String,
     ground: Color,

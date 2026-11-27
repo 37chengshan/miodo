@@ -254,7 +254,7 @@ internal fun ApprovalAskCard(
             ApprovalButton(stringResource(R.string.run_ui_approval_deny), t.tertiaryFill, t.label,
                 Modifier.weight(1f), live && !expired) { onDecide(false) }
             HoldToAllowButton(stringResource(R.string.run_ui_approval_allow_hold), stringResource(R.string.run_ui_approval_allow),
-                t.amberInk, Color.White, Modifier.weight(1.35f), live && !expired) { onDecide(true) }
+                t.amberInk, Color.White, Modifier.weight(1.35f), live && !expired, approval.requestId) { onDecide(true) }
         }
         BasicText(
             stringResource(R.string.run_ui_approval_cancel),
